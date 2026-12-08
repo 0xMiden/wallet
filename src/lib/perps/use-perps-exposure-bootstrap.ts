@@ -26,8 +26,8 @@ export function isMissingEvmKeyError(err: unknown): boolean {
   return MISSING_EVM_KEY_ERROR_RE.test(message);
 }
 
-/** Queries Dexie and syncs `hasActiveTransfers` for `accountPublicKey`, returning whether active transfers exist. */
-export async function syncActivePerpsTransfers(accountPublicKey: string): Promise<boolean | undefined> {
+/** Queries Dexie for whether `accountPublicKey` has any non-restored active Perps transfers. */
+export async function queryActivePerpsTransfers(accountPublicKey: string): Promise<boolean | undefined> {
   try {
     const activeRows = await Repo.perpsTransfers
       .filter(
@@ -37,15 +37,26 @@ export async function syncActivePerpsTransfers(accountPublicKey: string): Promis
           ACTIVE_PERPS_TRANSFER_STATUSES.has(row.status)
       )
       .toArray();
-    const active = activeRows.length > 0;
-    const latest = usePerpsStore.getState();
-    if (!latest.hydratedAccountPublicKey || latest.hydratedAccountPublicKey === accountPublicKey) {
-      latest.setHasActiveTransfers(active);
-    }
-    return active;
+    return activeRows.length > 0;
   } catch {
     return undefined;
   }
+}
+
+/** Updates `hasActiveTransfers` when the store is idle or bound to `accountPublicKey`. */
+export function applyActivePerpsTransfers(accountPublicKey: string, active: boolean | undefined): void {
+  if (active === undefined) return;
+  const latest = usePerpsStore.getState();
+  if (!latest.hydratedAccountPublicKey || latest.hydratedAccountPublicKey === accountPublicKey) {
+    latest.setHasActiveTransfers(active);
+  }
+}
+
+/** Queries Dexie and syncs `hasActiveTransfers` for `accountPublicKey`, returning whether active transfers exist. */
+export async function syncActivePerpsTransfers(accountPublicKey: string): Promise<boolean | undefined> {
+  const active = await queryActivePerpsTransfers(accountPublicKey);
+  applyActivePerpsTransfers(accountPublicKey, active);
+  return active;
 }
 
 const userRoleCallTimestamps: number[] = [];
@@ -147,6 +158,49 @@ export async function fetchBurnerAccountSnapshot(
   };
 
   return { snapshot, ok: allOk };
+}
+
+export interface RefreshBurnerSnapshotsInput {
+  accountPublicKey: string;
+  infoClient: PerpsInfoClient;
+  burners: readonly PerpsBurnerMetadata[];
+  apiUrl?: string | null;
+  isCancelled?: () => boolean;
+}
+
+/**
+ * Fetches and applies fresh clearinghouse/spot/order snapshots for `burners`,
+ * dropping stale writes when account or API URL scope changes.
+ */
+export async function refreshPerpsBurnerSnapshots({
+  accountPublicKey,
+  infoClient,
+  burners,
+  apiUrl,
+  isCancelled
+}: RefreshBurnerSnapshotsInput): Promise<boolean> {
+  const results = await Promise.allSettled(
+    burners.map(async burner => {
+      const existingSnap = usePerpsStore.getState().burnerSnapshots[burner.index];
+      const prevSnapshot =
+        existingSnap && existingSnap.address.toLowerCase() === burner.address.toLowerCase() ? existingSnap : undefined;
+
+      const result = await fetchBurnerAccountSnapshot(infoClient, burner, prevSnapshot);
+      const latest = usePerpsStore.getState();
+      const accountMismatch =
+        Boolean(latest.hydratedAccountPublicKey) && latest.hydratedAccountPublicKey !== accountPublicKey;
+      const apiMismatch = Boolean(apiUrl) && Boolean(latest.hydratedApiUrl) && latest.hydratedApiUrl !== apiUrl;
+      if (isCancelled?.() || accountMismatch || apiMismatch) {
+        return false;
+      }
+      if (result.snapshot && result.snapshot !== prevSnapshot) {
+        latest.applyBurnerSnapshot(result.snapshot);
+      }
+      return result.ok;
+    })
+  );
+
+  return results.every(r => r.status === 'fulfilled' && r.value === true);
 }
 
 /**
@@ -255,25 +309,13 @@ export function usePerpsExposureBootstrap(
         perpsStore.hydrateBurners(list);
 
         const infoClient = buildPerpsInfoClient({ apiUrl });
-        const results = await Promise.allSettled(
-          list.map(async burner => {
-            const existingSnap = usePerpsStore.getState().burnerSnapshots[burner.index];
-            const prevSnapshot =
-              existingSnap && existingSnap.address.toLowerCase() === burner.address.toLowerCase()
-                ? existingSnap
-                : undefined;
-
-            const result = await fetchBurnerAccountSnapshot(infoClient, burner, prevSnapshot);
-            const latest = usePerpsStore.getState();
-            if (cancelled || latest.hydratedAccountPublicKey !== accountPublicKey || latest.hydratedApiUrl !== apiUrl) {
-              return false;
-            }
-            if (result.snapshot && result.snapshot !== prevSnapshot) {
-              latest.applyBurnerSnapshot(result.snapshot);
-            }
-            return result.ok;
-          })
-        );
+        const allOk = await refreshPerpsBurnerSnapshots({
+          accountPublicKey,
+          infoClient,
+          burners: list,
+          apiUrl,
+          isCancelled: () => cancelled
+        });
 
         if (cancelled) return;
         const latestState = usePerpsStore.getState();
@@ -281,7 +323,6 @@ export function usePerpsExposureBootstrap(
           return;
         }
 
-        const allOk = results.every(r => r.status === 'fulfilled' && r.value === true);
         if (allOk) {
           latestState.setExposureHydrated(true);
         } else {

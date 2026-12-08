@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
+import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import { runSharedPerpsTransferReconcile, usePerpsTransferReconciler } from './use-perps-transfer-reconciler';
@@ -27,16 +28,22 @@ jest.mock('lib/perps/funding/default-adapters', () => ({
   buildDefaultPerpsFundingAdapters: () => [{ rail: 'near-intents' }]
 }));
 
+let mockHookInfoClient: Record<string, unknown> = { mockInfo: true };
+
 jest.mock('lib/perps/info-client', () => ({
-  buildPerpsInfoClient: () => ({ mockInfo: true })
+  buildPerpsInfoClient: () => mockHookInfoClient
 }));
 
 jest.mock('lib/perps/exchange-client', () => ({
   buildPerpsExchangeClient: () => ({ mockExchange: true })
 }));
 
+const mockListBurners = jest.fn();
+
 jest.mock('lib/perps/signing', () => ({
-  buildWalletPerpsSigner: () => ({})
+  buildWalletPerpsSigner: () => ({
+    perpsListBurners: (...args: unknown[]) => mockListBurners(...args)
+  })
 }));
 
 jest.mock('lib/platform/storage-adapter', () => ({
@@ -66,6 +73,7 @@ describe('usePerpsTransferReconciler', () => {
     jest.clearAllMocks();
     mockDexieRows = [];
     mockStorageGet.mockResolvedValue({});
+    mockHookInfoClient = { mockInfo: true };
     usePerpsStore.getState().resetOnLock();
   });
 
@@ -339,5 +347,214 @@ describe('usePerpsTransferReconciler', () => {
     expect(mockReconcilePerpsTransfers).toHaveBeenLastCalledWith(
       expect.objectContaining({ accountId: 'acc-loading-kill', closeOnly: true })
     );
+  });
+
+  it('refreshes burnerSnapshots before clearing hasActiveTransfers on settlement and retries /info refresh failures', async () => {
+    const burner = {
+      index: 0,
+      address: '0x1111111111111111111111111111111111111111' as `0x${string}`,
+      alias: 'Main',
+      createdAt: 100
+    };
+    const zeroSnap: PerpsBurnerAccountSnapshot = {
+      burnerIndex: 0,
+      address: burner.address,
+      userRole: 'missing',
+      activated: false,
+      accountValueUsd: '0',
+      withdrawableUsd: '0',
+      spotUsdcUsd: '0',
+      clearinghouse: null,
+      openOrders: [],
+      updatedAt: 100
+    };
+    const emptyCh = {
+      marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      withdrawable: '0',
+      assetPositions: []
+    };
+
+    usePerpsStore.getState().setHydratedAccountPublicKey('acc-settle', 'https://api.hyperliquid.xyz');
+    usePerpsStore.getState().hydrateBurners([burner]);
+    usePerpsStore.getState().applyBurnerSnapshot(zeroSnap);
+    usePerpsStore.getState().setExposureHydrated(true);
+    usePerpsStore.getState().setHasActiveTransfers(true);
+
+    const observedExposure: boolean[] = [];
+    const unsubscribe = usePerpsStore.subscribe(
+      state => state.hasAnyExposure,
+      value => observedExposure.push(value)
+    );
+
+    try {
+      mockDexieRows = [{ id: 'tx-spot', accountId: 'acc-settle', status: 'settling', restoredFromBackup: false }];
+      mockReconcilePerpsTransfers.mockImplementationOnce(async () => {
+        mockDexieRows = [{ id: 'tx-spot', accountId: 'acc-settle', status: 'completed', restoredFromBackup: false }];
+        return { checked: 1, updated: 1 };
+      });
+
+      const infoClient = {
+        fetchClearinghouseState: jest.fn().mockResolvedValue(emptyCh),
+        fetchSpotClearinghouseState: jest
+          .fn()
+          .mockResolvedValue({ balances: [{ coin: 'USDC', total: '50', hold: '0' }] }),
+        fetchFrontendOpenOrders: jest.fn().mockResolvedValue([])
+      } as unknown as PerpsInfoClient;
+
+      await runSharedPerpsTransferReconcile({
+        accountId: 'acc-settle',
+        network: 'mainnet',
+        closeOnly: true,
+        adapters: [],
+        infoClient,
+        exchangeClient: {} as PerpsExchangeClient,
+        snapshot: readySnapshot()
+      });
+
+      expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('50');
+      expect(usePerpsStore.getState().totalExposureUsd).toBe(50);
+      expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+      expect(observedExposure).not.toContain(false);
+
+      // When clearing hasActiveTransfers transitions active -> false even without updated > 0, refresh still updates snapshots first.
+      usePerpsStore.getState().applyBurnerSnapshot(zeroSnap);
+      usePerpsStore.getState().setHasActiveTransfers(true);
+      mockDexieRows = [];
+      mockReconcilePerpsTransfers.mockResolvedValueOnce({ checked: 0, updated: 0 });
+      await runSharedPerpsTransferReconcile({
+        accountId: 'acc-settle',
+        network: 'mainnet',
+        closeOnly: true,
+        adapters: [],
+        infoClient,
+        exchangeClient: {} as PerpsExchangeClient,
+        snapshot: readySnapshot()
+      });
+      expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('50');
+      expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+
+      // If /info fails right when settlement finishes, exposureHydrated clears to false and the next pass retries the snapshot refresh.
+      usePerpsStore.getState().setHydratedAccountPublicKey('acc-retry', 'https://api.hyperliquid.xyz');
+      usePerpsStore.getState().hydrateBurners([burner]);
+      usePerpsStore.getState().applyBurnerSnapshot(zeroSnap);
+      usePerpsStore.getState().setExposureHydrated(true);
+      usePerpsStore.getState().setHasActiveTransfers(true);
+      mockDexieRows = [{ id: 'tx-retry', accountId: 'acc-retry', status: 'settling', restoredFromBackup: false }];
+      mockReconcilePerpsTransfers.mockImplementationOnce(async () => {
+        mockDexieRows = [{ id: 'tx-retry', accountId: 'acc-retry', status: 'completed', restoredFromBackup: false }];
+        return { checked: 1, updated: 1 };
+      });
+      const flakyInfoClient = {
+        fetchClearinghouseState: jest.fn().mockRejectedValueOnce(new Error('rpc down')).mockResolvedValue(emptyCh),
+        fetchSpotClearinghouseState: jest
+          .fn()
+          .mockRejectedValueOnce(new Error('rpc down'))
+          .mockResolvedValue({ balances: [{ coin: 'USDC', total: '25', hold: '0' }] }),
+        fetchFrontendOpenOrders: jest.fn().mockRejectedValueOnce(new Error('rpc down')).mockResolvedValue([])
+      } as unknown as PerpsInfoClient;
+
+      await runSharedPerpsTransferReconcile({
+        accountId: 'acc-retry',
+        network: 'mainnet',
+        closeOnly: true,
+        adapters: [],
+        infoClient: flakyInfoClient,
+        exchangeClient: {} as PerpsExchangeClient,
+        snapshot: readySnapshot()
+      });
+      expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+      expect(usePerpsStore.getState().exposureHydrated).toBe(false);
+
+      mockReconcilePerpsTransfers.mockResolvedValueOnce({ checked: 0, updated: 0 });
+      await runSharedPerpsTransferReconcile({
+        accountId: 'acc-retry',
+        network: 'mainnet',
+        closeOnly: true,
+        adapters: [],
+        infoClient: flakyInfoClient,
+        exchangeClient: {} as PerpsExchangeClient,
+        snapshot: readySnapshot()
+      });
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('25');
+      expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+
+      // Cold state with empty burners hydrates burners via signer.perpsListBurners before refreshing snapshots.
+      usePerpsStore.getState().resetOnLock();
+      usePerpsStore.getState().setHasActiveTransfers(true);
+      mockListBurners.mockResolvedValueOnce([burner]);
+      mockDexieRows = [{ id: 'tx-cold', accountId: 'acc-cold', status: 'settling', restoredFromBackup: false }];
+      mockReconcilePerpsTransfers.mockImplementationOnce(async () => {
+        mockDexieRows = [{ id: 'tx-cold', accountId: 'acc-cold', status: 'completed', restoredFromBackup: false }];
+        return { checked: 1, updated: 1 };
+      });
+      await runSharedPerpsTransferReconcile({
+        accountId: 'acc-cold',
+        network: 'mainnet',
+        closeOnly: true,
+        adapters: [],
+        infoClient,
+        exchangeClient: {} as PerpsExchangeClient,
+        snapshot: readySnapshot()
+      });
+      expect(mockListBurners).toHaveBeenCalledWith('acc-cold');
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('50');
+      expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+
+      // When one transfer settles (updated > 0) while a sibling transfer stays active (nextActive=true), snapshots still refresh immediately.
+      usePerpsStore.getState().resetOnLock();
+      usePerpsStore.getState().setHydratedAccountPublicKey('acc-partial', 'https://api.hyperliquid.xyz');
+      usePerpsStore.getState().hydrateBurners([burner]);
+      usePerpsStore.getState().applyBurnerSnapshot(zeroSnap);
+      usePerpsStore.getState().setHasActiveTransfers(true);
+      mockDexieRows = [
+        { id: 'tx-p1', accountId: 'acc-partial', status: 'settling', restoredFromBackup: false },
+        { id: 'tx-p2', accountId: 'acc-partial', status: 'pending', restoredFromBackup: false }
+      ];
+      mockReconcilePerpsTransfers.mockImplementationOnce(async () => {
+        mockDexieRows = [
+          { id: 'tx-p1', accountId: 'acc-partial', status: 'completed', restoredFromBackup: false },
+          { id: 'tx-p2', accountId: 'acc-partial', status: 'pending', restoredFromBackup: false }
+        ];
+        return { checked: 2, updated: 1 };
+      });
+      await runSharedPerpsTransferReconcile({
+        accountId: 'acc-partial',
+        network: 'mainnet',
+        closeOnly: false,
+        adapters: [],
+        infoClient,
+        exchangeClient: {} as PerpsExchangeClient,
+        snapshot: readySnapshot()
+      });
+      expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('50');
+      expect(usePerpsStore.getState().totalExposureUsd).toBe(50);
+
+      // Hook tick with hadActiveTransfers=true and an empty Dexie queue refreshes snapshots instead of early-returning.
+      usePerpsStore.getState().resetOnLock();
+      usePerpsStore.getState().setHydratedAccountPublicKey('acc-hook-cleared', 'https://api.hyperliquid.xyz');
+      usePerpsStore.getState().hydrateBurners([burner]);
+      usePerpsStore.getState().applyBurnerSnapshot(zeroSnap);
+      usePerpsStore.getState().setHasActiveTransfers(true);
+      mockDexieRows = [];
+      mockReconcilePerpsTransfers.mockClear();
+      mockReconcilePerpsTransfers.mockResolvedValueOnce({ checked: 0, updated: 0 });
+      mockHookInfoClient = infoClient as unknown as Record<string, unknown>;
+      const { unmount } = renderHook(() => usePerpsTransferReconciler(true, 'acc-hook-cleared', readySnapshot(), true));
+      await waitFor(() => {
+        expect(mockReconcilePerpsTransfers).toHaveBeenCalledTimes(1);
+      });
+      await waitFor(() => {
+        expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+      });
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('50');
+      expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+      unmount();
+    } finally {
+      unsubscribe();
+    }
   });
 });

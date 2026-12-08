@@ -12,11 +12,17 @@ import { reconcilePerpsTransfers } from './funding/reconciler';
 import { buildPerpsInfoClient, type PerpsInfoClient } from './info-client';
 import { buildWalletPerpsSigner } from './signing';
 import { usePerpsStore } from './store';
-import { syncActivePerpsTransfers } from './use-perps-exposure-bootstrap';
+import {
+  applyActivePerpsTransfers,
+  queryActivePerpsTransfers,
+  refreshPerpsBurnerSnapshots,
+  syncActivePerpsTransfers
+} from './use-perps-exposure-bootstrap';
 
 const PERPS_RECONCILE_INTERVAL_MS = 15_000;
 
 const inFlightReconcileByAccount = new Map<string, Promise<{ checked: number; updated: number }>>();
+const pendingSnapshotRefreshAccounts = new Set<string>();
 
 export interface SharedPerpsTransferReconcileInput {
   accountId: string;
@@ -43,6 +49,57 @@ function shouldEnforceCloseOnlyFromSnapshot(snapshot?: BridgeConfigSnapshot): bo
   return availability.state === 'unavailable' && availability.reason !== 'pending';
 }
 
+async function refreshReconciledAccountSnapshots(opts: {
+  accountId: string;
+  infoClient: PerpsInfoClient;
+  snapshot?: BridgeConfigSnapshot;
+}): Promise<boolean> {
+  if (typeof opts.infoClient.fetchClearinghouseState !== 'function') {
+    return true;
+  }
+  const initialStore = usePerpsStore.getState();
+  if (initialStore.hydratedAccountPublicKey && initialStore.hydratedAccountPublicKey !== opts.accountId) {
+    return true;
+  }
+  const apiUrl = selectPerpsConfig(opts.snapshot)?.apiUrl ?? null;
+  if (apiUrl && initialStore.hydratedApiUrl && initialStore.hydratedApiUrl !== apiUrl) {
+    return true;
+  }
+  let burners = initialStore.burners;
+  if (burners.length === 0) {
+    const signer = buildWalletPerpsSigner();
+    if (typeof signer.perpsListBurners !== 'function') {
+      return true;
+    }
+    try {
+      const list = await signer.perpsListBurners(opts.accountId);
+      const latest = usePerpsStore.getState();
+      if (
+        (latest.hydratedAccountPublicKey && latest.hydratedAccountPublicKey !== opts.accountId) ||
+        (apiUrl && latest.hydratedApiUrl && latest.hydratedApiUrl !== apiUrl)
+      ) {
+        return true;
+      }
+      if (!latest.hydratedAccountPublicKey) {
+        latest.setHydratedAccountPublicKey(opts.accountId, apiUrl);
+      }
+      latest.hydrateBurners(list);
+      burners = list;
+    } catch {
+      return false;
+    }
+  }
+  if (burners.length === 0) {
+    return true;
+  }
+  return refreshPerpsBurnerSnapshots({
+    accountPublicKey: opts.accountId,
+    infoClient: opts.infoClient,
+    burners,
+    apiUrl
+  });
+}
+
 /**
  * Serializes per-account Perps transfer reconciliation across router root and `/perps*`
  * screens and refreshes `hasActiveTransfers` after each pass.
@@ -58,17 +115,44 @@ export function runSharedPerpsTransferReconcile(
 
   const oppositeInFlight = inFlightReconcileByAccount.get(oppositeKey);
   const effectiveInput = effectiveCloseOnly === input.closeOnly ? input : { ...input, closeOnly: effectiveCloseOnly };
+  const hadActiveTransfers = usePerpsStore.getState().hasActiveTransfers;
 
+  let reconciledUpdated = 0;
   let task!: Promise<{ checked: number; updated: number }>;
   task = (async () => {
     try {
       if (oppositeInFlight) {
         await oppositeInFlight.catch(() => undefined);
       }
-      return await reconcilePerpsTransfers(effectiveInput);
+      const result = await reconcilePerpsTransfers(effectiveInput);
+      reconciledUpdated = result.updated;
+      return result;
     } finally {
       try {
-        await syncActivePerpsTransfers(input.accountId);
+        if (reconciledUpdated > 0 || hadActiveTransfers || pendingSnapshotRefreshAccounts.has(input.accountId)) {
+          const nextActive = await queryActivePerpsTransfers(input.accountId);
+          const clearedActive = hadActiveTransfers && nextActive === false;
+          if (reconciledUpdated > 0 || clearedActive || pendingSnapshotRefreshAccounts.has(input.accountId)) {
+            pendingSnapshotRefreshAccounts.add(input.accountId);
+            // Refresh settled HyperCore balances before clearing hasActiveTransfers so hasAnyExposure/canOpenPerps never drop to false.
+            const refreshOk = await refreshReconciledAccountSnapshots({
+              accountId: input.accountId,
+              infoClient: input.infoClient,
+              snapshot: input.snapshot
+            });
+            if (refreshOk) {
+              pendingSnapshotRefreshAccounts.delete(input.accountId);
+            } else {
+              const latest = usePerpsStore.getState();
+              if (!latest.hydratedAccountPublicKey || latest.hydratedAccountPublicKey === input.accountId) {
+                latest.setExposureHydrated(false);
+              }
+            }
+          }
+          applyActivePerpsTransfers(input.accountId, nextActive);
+        } else {
+          await syncActivePerpsTransfers(input.accountId);
+        }
       } finally {
         if (inFlightReconcileByAccount.get(key) === task) {
           inFlightReconcileByAccount.delete(key);
@@ -138,8 +222,16 @@ export function usePerpsTransferReconciler(
         hasAcceptedTerms = Boolean(usePerpsStore.getState().acceptedTermsVersion);
       }
 
-      const activeTransfers = await syncActivePerpsTransfers(accountPublicKey);
-      if (cancelled || (!hasAcceptedTerms && !activeTransfers)) {
+      const hadActiveTransfers = usePerpsStore.getState().hasActiveTransfers;
+      const activeTransfers = await queryActivePerpsTransfers(accountPublicKey);
+      if (cancelled) return;
+      if (
+        !hasAcceptedTerms &&
+        !activeTransfers &&
+        !hadActiveTransfers &&
+        !pendingSnapshotRefreshAccounts.has(accountPublicKey)
+      ) {
+        await syncActivePerpsTransfers(accountPublicKey);
         return;
       }
 
