@@ -201,7 +201,7 @@ import {
   relayRouteOf,
   type RelayRoute,
   startPendingRelayDeposit,
-  trackedRelayDepositId
+  trackedRelayDeposit
 } from './relay-deposit-record';
 import { agglayerBridgeArgs, agglayerBridgeCalls, relayEstimateCallsOf } from './relay-fee-estimate';
 import {
@@ -3722,7 +3722,7 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
           setRelayStep('amount');
           return;
         }
-        const trackedId = await trackedRelayDepositId(deposit);
+        const tracked = await trackedRelayDeposit(deposit);
         if (cancelled) return;
         setPickedChainId(form.chainId);
         selectTokenRef.current(form.token);
@@ -3731,8 +3731,17 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
         setRelayStartError(null);
         setStartPhase('idle');
         setPendingDeposit(deposit);
-        if (trackedId !== undefined) setBridgeTxId(trackedId);
-        setRelayStep(trackedId === undefined ? 'address' : 'processing');
+        if (tracked === undefined) {
+          setRelayStep('address');
+          return;
+        }
+        setBridgeTxId(tracked.id);
+        setRelayStep('processing');
+        if (tracked.extraInputs?.phase === 'ready' || tracked.extraInputs?.phase === 'received') {
+          void removePendingRelayDeposit(deposit.accountPublicKey, deposit.id).catch(err =>
+            console.warn('[EvmBridgeDepositScreen] the settled deposit could not be removed from the pending list', err)
+          );
+        }
       })
       .catch(err => {
         console.warn('[EvmBridgeDepositScreen] the pending deposit read failed', err);
@@ -3971,12 +3980,13 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
     async (deposit: PendingRelayDeposit) => {
       let startResult: PendingDepositStart;
       let result: ConfirmResult | undefined;
+      let trackedId: string | undefined;
       try {
         startResult = await startPendingRelayDeposit(deposit.accountPublicKey, deposit.id, async pending => {
-          const trackedId = await trackedRelayDepositId(pending);
-          if (trackedId !== undefined) {
-            if (mountedRef.current) setBridgeTxId(trackedId);
-            return true;
+          const tracked = await trackedRelayDeposit(pending);
+          if (tracked !== undefined) {
+            trackedId = tracked.id;
+            return false;
           }
           result = await handleConfirm();
           return result.kind === 'started';
@@ -3993,7 +4003,8 @@ const EvmBridgeDepositManager: React.FC<EvmBridgeDepositScreenProps> = ({
         onExit();
         return;
       }
-      if (startResult === 'started') {
+      if (startResult === 'started' || trackedId !== undefined) {
+        if (trackedId !== undefined) setBridgeTxId(trackedId);
         setRelayStep('processing');
         return;
       }

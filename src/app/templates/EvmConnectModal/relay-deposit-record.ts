@@ -111,13 +111,13 @@ export function decodeRelayDepositForm(form: Record<string, string> | undefined)
  */
 export type PendingDepositStart = 'started' | 'not-started' | 'gone';
 
-export async function trackedRelayDepositId(deposit: PendingRelayDeposit): Promise<string | undefined> {
+export async function trackedRelayDeposit(deposit: PendingRelayDeposit) {
   const row = await Repo.transactions.get(deposit.id);
   if (row === undefined) return undefined;
   if (row.type !== 'bridged-receive' || row.accountId !== deposit.accountPublicKey) {
     throw new Error('Pending relay deposit does not match its tracking row');
   }
-  return row.id;
+  return row;
 }
 
 /**
