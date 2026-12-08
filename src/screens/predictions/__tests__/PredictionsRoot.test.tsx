@@ -21,8 +21,9 @@ jest.mock('lib/woozie', () => ({
 jest.mock('app/hooks/useBackWithFallback', () => ({
   useBackWithFallback: () => jest.fn()
 }));
+let mockPresentation: 'mobile' | 'command' = 'mobile';
 jest.mock('components/flow/FlowPresentation', () => ({
-  useFlowPresentation: () => 'mobile',
+  useFlowPresentation: () => mockPresentation,
   useRegisterCommandFlowBack: jest.fn(),
   useRegisterCommandFlowTitle: jest.fn(),
   useCommandWorkbenchSlots: (footer: React.ReactNode) => footer
@@ -168,6 +169,7 @@ describe('PredictionsRoot', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPresentation = 'mobile';
     mockRuntime = { ...mockRuntime, closeOnly: false };
     act(() => {
       usePredictionsStore.setState({
@@ -204,6 +206,8 @@ describe('PredictionsRoot', () => {
 
   it('renders markets without nesting buttons and opens onboarding on first Buy click', () => {
     const { container } = render(<PredictionsRoot />);
+    expect(screen.queryByTestId('page-back')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'predictions' })).toBeInTheDocument();
     expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$100.00');
     expect(screen.getByText('Will BTC finish above $100k?')).toBeInTheDocument();
     expect(screen.getByText('$98,400')).toBeInTheDocument();
@@ -217,6 +221,27 @@ describe('PredictionsRoot', () => {
     fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
     fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
     expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
+  });
+
+  it('resets filters and scrolls to top on predictions-tab-reset and renders SubPageLayout in command mode', () => {
+    const scrollToSpy = jest.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });
+    const { unmount } = render(<PredictionsRoot />);
+
+    fireEvent.change(screen.getByTestId('predictions-search-input'), { target: { value: 'btc' } });
+    fireEvent.click(screen.getByTestId('predictions-cat-macro'));
+    act(() => {
+      window.dispatchEvent(new CustomEvent('predictions-tab-reset'));
+    });
+
+    expect(screen.getByTestId('predictions-search-input')).toHaveValue('');
+    expect(screen.getByTestId('predictions-market-card-101')).toBeInTheDocument();
+    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+    unmount();
+
+    mockPresentation = 'command';
+    render(<PredictionsRoot />);
+    expect(screen.getByTestId('predictions-root')).toBeInTheDocument();
   });
 
   it('enforces Close-Only Safe Mode banner and hides Deposit while preserving Withdraw', () => {

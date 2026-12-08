@@ -12990,10 +12990,6 @@
     "message": "Écart",
     "englishSource": "Spread"
   },
-  "predictionsBrowseCta": {
-    "message": "Explorer",
-    "englishSource": "Explore"
-  },
   "predictionsBurnerLoadErrorBody": {
     "message": "Impossible de dériver les comptes de prédiction. Déverrouillez à nouveau ou utilisez votre recovery phrase.",
     "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
@@ -13135,10 +13131,6 @@
   "predictionsDestinationAddress": {
     "message": "Adresse de destination",
     "englishSource": "Trading address"
-  },
-  "predictionsDiscoverySubtitle": {
-    "message": "Échangez des prédictions onchain",
-    "englishSource": "Trade live event odds onchain"
   },
   "predictionsEstCost": {
     "message": "Coût est.",

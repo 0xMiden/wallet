@@ -34,7 +34,11 @@ export function CommandWorkbench({
   const contentRef = useRef<HTMLDivElement>(null);
   const { owner, setFooterHost, setSummaryHost, slotContextValue } = useCommandWorkbenchSlotsState();
   const defaultTitle =
-    route.kind === 'flow' ? t(route.action === 'bridge' ? 'commandBridge' : route.action) : t('commandOperation');
+    route.kind === 'flow'
+      ? t(route.action === 'bridge' ? 'commandBridge' : route.action)
+      : route.kind === 'activity'
+        ? t('activity')
+        : t('commandOperation');
   const title = activeTitle ?? defaultTitle;
   return (
     <Dialog.Root

@@ -12985,10 +12985,6 @@
     "message": "Spread",
     "englishSource": "Spread"
   },
-  "predictionsBrowseCta": {
-    "message": "Explore",
-    "englishSource": "Explore"
-  },
   "predictionsBurnerLoadErrorBody": {
     "message": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase.",
     "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
@@ -13130,10 +13126,6 @@
   "predictionsDestinationAddress": {
     "message": "Trading address",
     "englishSource": "Trading address"
-  },
-  "predictionsDiscoverySubtitle": {
-    "message": "Trade live event odds onchain",
-    "englishSource": "Trade live event odds onchain"
   },
   "predictionsEstCost": {
     "message": "Est. cost",

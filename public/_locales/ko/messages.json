@@ -12985,10 +12985,6 @@
     "message": "스프레드",
     "englishSource": "Spread"
   },
-  "predictionsBrowseCta": {
-    "message": "보기",
-    "englishSource": "Explore"
-  },
   "predictionsBurnerLoadErrorBody": {
     "message": "예측 거래 계정을 불러올 수 없습니다. 다시 잠금 해제하거나 복구 구문을 확인하세요.",
     "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
@@ -13130,10 +13126,6 @@
   "predictionsDestinationAddress": {
     "message": "거래 주소",
     "englishSource": "Trading address"
-  },
-  "predictionsDiscoverySubtitle": {
-    "message": "온체인 이벤트 확률 거래",
-    "englishSource": "Trade live event odds onchain"
   },
   "predictionsEstCost": {
     "message": "예상 비용",

@@ -13,19 +13,16 @@ import { navigate } from 'lib/woozie';
 import { formatSignedUsd } from './formatters';
 
 export interface PredictionsHomeStripProps {
-  variant?: 'portfolio' | 'discovery';
   reveal?: boolean;
 }
 
 /**
- * Compact Predictions strip for Home overview (`Explore` and `CommandPortfolio`):
- * - `portfolio` renders beside `PerpsHomeStrip` when exposed (using a `<Skeleton>` before initial
- *   exposure snapshot completes so `$0.00` never flashes on startup).
- * - `discovery` renders a quiet compact entry row below Assets for unexposed users with trading enabled.
+ * Compact Predictions portfolio strip for Home overview (`Explore` and `CommandPortfolio`).
+ * Uses a `<Skeleton>` before initial exposure snapshot completes so `$0.00` never flashes on startup.
  */
-export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ variant = 'portfolio', reveal }) => {
+export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ reveal }) => {
   const { t } = useTranslation();
-  const { configResolved, tradeAvailable, closeOnly, canOpenPredictions } = usePredictionsAvailability({ load: false });
+  const { canOpenPredictions, closeOnly } = usePredictionsAvailability({ load: false });
 
   const loaded = usePredictionsStore(state => state.loaded);
   const exposureChecking = usePredictionsStore(state => state.exposureChecking);
@@ -34,38 +31,7 @@ export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ variant = 
   const totalExposureUsd = usePredictionsStore(state => state.totalExposureUsd);
   const burnerSnapshots = usePredictionsStore(state => state.burnerSnapshots);
 
-  if (variant === 'discovery') {
-    if (!configResolved || !tradeAvailable || closeOnly || hasAnyExposure || exposureChecking) {
-      return null;
-    }
-
-    return (
-      <div data-home-reveal={reveal ? '' : undefined}>
-        <button
-          type="button"
-          data-testid="predictions-discovery-strip"
-          onClick={() => navigate('/predictions')}
-          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-fill px-4 py-3 text-left transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
-        >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-predictions-tint text-accent-predictions-ink">
-              <Icon name={IconName.Predictions} size="sm" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-row-title font-semibold text-ink">{t('predictions')}</div>
-              <div className="truncate text-caption text-muted">{t('predictionsDiscoverySubtitle')}</div>
-            </div>
-          </div>
-          <span className="flex shrink-0 items-center gap-1 text-caption font-semibold text-accent-predictions-ink">
-            <span>{t('predictionsBrowseCta')}</span>
-            <Icon name={IconName.ChevronRight} size="xs" />
-          </span>
-        </button>
-      </div>
-    );
-  }
-
-  // Portfolio variant: never flash `$0.00` while initial exposure check is in flight
+  // Never flash `$0.00` while initial exposure check is in flight
   if (!canOpenPredictions && !hasAnyExposure && !hasActiveTransfers) {
     return null;
   }

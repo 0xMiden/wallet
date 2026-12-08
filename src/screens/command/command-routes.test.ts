@@ -29,7 +29,9 @@ it.each([
   ['/predictions/deposit', { kind: 'flow', action: 'predictions' }],
   ['/predictions/withdraw', { kind: 'flow', action: 'predictions' }],
   ['/predictions/history', { kind: 'flow', action: 'predictions' }],
-  ['/predictions/recovery', { kind: 'flow', action: 'predictions' }]
+  ['/predictions/recovery', { kind: 'flow', action: 'predictions' }],
+  ['/history', { kind: 'activity' }],
+  ['/history/prog-1', { kind: 'activity' }]
 ])('resolves registered Command route %s', (path, expected) => {
   expect(resolveCommandRoute(path)).toEqual(expected);
 });

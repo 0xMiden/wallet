@@ -35,21 +35,141 @@ async function waitForChartCanvas(page: Page): Promise<void> {
   });
 }
 
-test('captures full predictions visual matrix locally under headless Chrome', async ({ page }) => {
-  // 01 Home discovery (desktop 1280x800)
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/?screen=home-discovery-desktop&state=unexposed');
-  await expect(page.getByTestId('predictions-discovery-strip')).toBeVisible();
-  await snap(page, '01-home-discovery-desktop.png');
-
-  // 02 Explore card (mobile 390x844)
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/?screen=explore-mobile&state=unexposed');
-  await expect(page.getByTestId('predictions-explore-card')).toBeVisible();
+test('captures redesigned navigation + full predictions visual matrix locally under headless Chrome', async ({
+  page
+}) => {
+  // nav-01 & nav-02: 360x600 Popup (dark & light) + 44px touch targets + Activity button X invariance across segment clicks
+  await page.setViewportSize({ width: 360, height: 600 });
+  await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1&dark=1');
+  const activityBtn = page.getByTestId('topbar-activity-button');
+  await expect(activityBtn).toBeVisible();
+  await expect(page.getByTestId('topbar-activity-unread')).toBeVisible();
   await assertNoHorizontalOverflow(page);
-  await snap(page, '02-explore-card-mobile.png');
 
-  // 03 Desktop Command Workbench markets root (1280x800)
+  const actBox = (await activityBtn.boundingBox())!;
+  expect(actBox.width).toBeGreaterThanOrEqual(43.5);
+  expect(actBox.height).toBeGreaterThanOrEqual(43.5);
+  const segWidths = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('[role="tablist"] [role="tab"]')).map(el => el.getBoundingClientRect().width)
+  );
+  expect(segWidths).toHaveLength(5);
+  for (const w of segWidths) {
+    expect(w).toBeGreaterThanOrEqual(43.5);
+  }
+  await snap(page, 'nav-01-home-360-popup-dark.png');
+
+  // Click through Send / Receive / Earn / Swap and verify Activity button X coordinate never shifts
+  for (const label of ['Send', 'Receive', 'Earn', 'Swap', 'Home']) {
+    await page.getByRole('tab', { name: label }).click();
+    const movedBox = (await activityBtn.boundingBox())!;
+    expect(Math.abs(movedBox.x - actBox.x)).toBeLessThanOrEqual(0.5);
+  }
+
+  await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1');
+  await expect(activityBtn).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await snap(page, 'nav-02-home-360-popup-light.png');
+
+  // Verify narrow (<346px) split/mini viewport keeps >=44px targets without horizontal overflow
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1&dark=1');
+  await expect(activityBtn).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  const narrowWidths = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('[role="tablist"] [role="tab"]')).map(el => el.getBoundingClientRect().width)
+  );
+  expect(narrowWidths).toHaveLength(5);
+  for (const w of narrowWidths) {
+    expect(w).toBeGreaterThanOrEqual(43.5);
+  }
+  expect((await activityBtn.boundingBox())!.width).toBeGreaterThanOrEqual(43.5);
+
+  // nav-03: 375x812 Mobile expanded BottomNav with 5 labels (Predict must not truncate!)
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/?screen=nav-home&state=active&surface=mobile&unread=1&dark=1');
+  await expect(activityBtn).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  const labelOverflow = await page.evaluate(() => {
+    const labels = Array.from(document.querySelectorAll('[data-tabbar-footer] nav button span[aria-hidden]'));
+    return labels.map(el => ({
+      text: el.textContent,
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth
+    }));
+  });
+  expect(labelOverflow.map(l => l.text)).toEqual(['Home', 'Perps', 'Predict', 'Explore', 'Profile']);
+  for (const entry of labelOverflow) {
+    expect(entry.scrollWidth).toBeLessThanOrEqual(entry.clientWidth + 1);
+  }
+  await snap(page, 'nav-03-home-375-mobile-expanded-dark.png');
+
+  // nav-04: 400x844 Extension sidepanel dark + capture HeaderRule Y coordinate for 60px horizon check
+  await page.setViewportSize({ width: 400, height: 844 });
+  await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1&dark=1');
+  await expect(activityBtn).toBeVisible();
+  const homeRuleY = await page.evaluate(() => {
+    const rule = document.querySelector('[data-home-actions="true"] div.bg-fill.h-1');
+    return rule ? rule.getBoundingClientRect().y : -1;
+  });
+  expect(homeRuleY).toBeGreaterThan(50);
+  await snap(page, 'nav-04-home-400-sidepanel-dark.png');
+
+  // nav-05 & nav-06: Activity pushed screen (60px header-rule Y parity + stationary Search button)
+  await page.goto('/?screen=nav-activity&surface=mobile&dark=1');
+  await expect(page.getByTestId('activity-page')).toBeVisible();
+  await expect(page.getByTestId('page-back')).toBeVisible();
+  await expect(page.getByTestId('activity-view-button')).toBeVisible();
+  const searchBtn = page.getByTestId('activity-search-toggle');
+  const searchBoxBefore = await searchBtn.boundingBox();
+  expect(searchBoxBefore).not.toBeNull();
+  const activityRuleY = await page.evaluate(() => {
+    const header = document.querySelector('header');
+    const rule = header?.nextElementSibling;
+    return rule ? rule.getBoundingClientRect().y : -1;
+  });
+  expect(Math.abs(activityRuleY - homeRuleY)).toBeLessThanOrEqual(1);
+  await assertNoHorizontalOverflow(page);
+  await snap(page, 'nav-05-activity-open-400-dark.png');
+
+  await searchBtn.click();
+  await expect(page.getByTestId('tab-header-search')).toBeVisible();
+  await expect(page.getByTestId('activity-view-button')).toBeVisible();
+  const searchBoxAfter = await searchBtn.boundingBox();
+  expect(searchBoxAfter).not.toBeNull();
+  expect(Math.abs(searchBoxAfter!.x - searchBoxBefore!.x)).toBeLessThanOrEqual(1);
+  await assertNoHorizontalOverflow(page);
+  await snap(page, 'nav-06-activity-search-400-dark.png');
+
+  // nav-07 & nav-08: PredictionsRoot inside TabLayout (no Back button, BottomNav visible, conditional unread dot on Home)
+  await page.goto('/?screen=nav-predictions-tab&state=active&surface=mobile&unread=1&dark=1');
+  await expect(page.getByTestId('predictions-root')).toBeVisible();
+  await expect(page.getByTestId('page-back')).toHaveCount(0);
+  await expect(page.getByTestId('bottom-nav-unread')).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await snap(page, 'nav-07-predictions-tab-400-dark.png');
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/?screen=nav-predictions-tab&state=active&surface=mobile&unread=1&dark=1');
+  await expect(page.getByTestId('predictions-root')).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await snap(page, 'nav-08-predictions-tab-375-mobile-dark.png');
+
+  // nav-09: Clean Explore tab (zero Predictions card)
+  await page.setViewportSize({ width: 400, height: 844 });
+  await page.goto('/?screen=nav-explore-clean&surface=mobile&unread=1&dark=1');
+  await expect(page.getByTestId('predictions-explore-card')).toHaveCount(0);
+  await assertNoHorizontalOverflow(page);
+  await snap(page, 'nav-09-explore-clean-400-dark.png');
+
+  // nav-10: Command Desktop with Activity button in CommandHeader + 7-item Dock
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?screen=nav-command-desktop&state=active&surface=extension&unread=1&dark=1');
+  await expect(page.getByTestId('command-activity-button')).toBeVisible();
+  await expect(page.getByTestId('command-activity-unread')).toBeVisible();
+  await expect(page.getByTestId('predictions-home-strip')).toBeVisible();
+  await snap(page, 'nav-10-command-desktop-1280-dark.png');
+
+  // --- Core Predictions screen regression captures (03-16) ---
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/?screen=root-desktop&state=unexposed');
   await expect(page.getByTestId('predictions-root')).toBeVisible();
@@ -60,27 +180,23 @@ test('captures full predictions visual matrix locally under headless Chrome', as
   await expect(page.getByTestId('predictions-root')).not.toContainText('category:');
   await snap(page, '03-markets-root-desktop-light.png');
 
-  // 04 Mobile markets root light (390x844)
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?screen=root-mobile&state=unexposed');
   await expect(page.getByTestId('predictions-group-card-102')).toContainText('Cut 25bps');
   await assertNoHorizontalOverflow(page);
   await snap(page, '04-markets-root-mobile-light.png');
 
-  // 05 Mobile markets root dark (390x844)
   await page.goto('/?screen=root-mobile&state=unexposed&dark=1');
   await expect(page.getByTestId('predictions-market-card-101')).toBeVisible();
   await assertNoHorizontalOverflow(page);
   await snap(page, '05-markets-root-mobile-dark.png');
 
-  // 06 Binary event detail + CandlestickChart canvas (390x844)
   await page.goto('/?screen=event-binary&state=unexposed');
   await expect(page.getByTestId('predictions-detail-buy-yes')).toBeVisible();
   await waitForChartCanvas(page);
   await assertNoHorizontalOverflow(page);
   await snap(page, '06-event-detail-binary-mobile.png');
 
-  // 07 Scalar event detail + $98,400 hero + chart (390x844)
   await page.goto('/?screen=event-scalar&state=unexposed');
   await expect(page.getByTestId('predictions-detail-probability')).toContainText('$98,400');
   await expect(page.getByTestId('predictions-scalar-implied-card')).toContainText('$80,000');
@@ -89,7 +205,6 @@ test('captures full predictions visual matrix locally under headless Chrome', as
   await assertNoHorizontalOverflow(page);
   await snap(page, '07-event-detail-scalar-mobile.png');
 
-  // 08 Onboarding drawer with unclipped CTA (390x844)
   await page.goto('/?screen=onboarding&state=onboarding');
   await expect(page.getByTestId('predictions-onboarding')).toBeVisible();
   const cta = page.getByTestId('predictions-onboarding-continue');
@@ -102,7 +217,6 @@ test('captures full predictions visual matrix locally under headless Chrome', as
   await assertNoHorizontalOverflow(page);
   await snap(page, '08-onboarding-drawer-mobile.png');
 
-  // 09 Order entry Buy screen (390x844)
   await page.goto('/?screen=order-entry&state=active&side=0&action=buy');
   await expect(page.getByTestId('predictions-order-entry')).toBeVisible();
   await page.getByTestId('predictions-shares-input').fill('50');
@@ -110,33 +224,28 @@ test('captures full predictions visual matrix locally under headless Chrome', as
   await assertNoHorizontalOverflow(page);
   await snap(page, '09-order-entry-buy-mobile.png');
 
-  // 10 Desktop active Home strip (1280x800)
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/?screen=home-active-desktop&state=active');
   await expect(page.getByTestId('predictions-home-strip')).toBeVisible();
   await snap(page, '10-home-active-portfolio-desktop.png');
 
-  // 11 Position detail live (mobile 390x844)
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?screen=position-live&state=active');
   await expect(page.getByTestId('predictions-position-detail')).toBeVisible();
   await assertNoHorizontalOverflow(page);
   await snap(page, '11-position-detail-live-mobile.png');
 
-  // 12 Settled position receipt (mobile 390x844)
   await page.goto('/?screen=position-settled&state=active');
   await expect(page.getByTestId('predictions-settled-receipt')).toBeVisible();
   await expect(page.getByTestId('predictions-settled-receipt')).toContainText('$1.00');
   await assertNoHorizontalOverflow(page);
   await snap(page, '12-settled-receipt-mobile.png');
 
-  // 13 Close-Only Safe Mode (mobile 390x844)
   await page.goto('/?screen=root-mobile&state=closeOnly');
   await expect(page.getByTestId('predictions-close-only-banner')).toBeVisible();
   await assertNoHorizontalOverflow(page);
   await snap(page, '13-close-only-mobile.png');
 
-  // 14 Recovery scanner (mobile 390x844)
   await page.goto('/?screen=recovery&state=active');
   await expect(page.getByTestId('predictions-recovery')).toBeVisible();
   await page.getByTestId('predictions-recovery-scan').click();
@@ -144,24 +253,15 @@ test('captures full predictions visual matrix locally under headless Chrome', as
   await assertNoHorizontalOverflow(page);
   await snap(page, '14-recovery-mobile.png');
 
-  // 15 Deposit screen (mobile 390x844)
   await page.goto('/?screen=deposit&state=active');
   await expect(page.getByTestId('predictions-deposit')).toBeVisible();
   await expect(page.getByTestId('predictions-deposit')).toContainText('$49.75');
   await assertNoHorizontalOverflow(page);
   await snap(page, '15-deposit-mobile.png');
 
-  // 16 Withdraw screen (mobile 390x844)
   await page.goto('/?screen=withdraw&state=active');
   await expect(page.getByTestId('predictions-withdraw')).toBeVisible();
   await expect(page.getByTestId('predictions-withdraw')).toContainText('$24.00');
   await assertNoHorizontalOverflow(page);
   await snap(page, '16-withdraw-mobile.png');
-
-  // 17 Narrow 360px phone layout & zero-overflow check
-  await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto('/?screen=root-mobile&state=active');
-  await expect(page.getByTestId('predictions-root')).toBeVisible();
-  await assertNoHorizontalOverflow(page);
-  await snap(page, '17-markets-root-mobile-360px.png');
 });

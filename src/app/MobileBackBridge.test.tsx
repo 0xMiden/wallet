@@ -101,7 +101,7 @@ describe('MobileBackBridge', () => {
     renderAt('/settings/security', 3);
 
     expect(typeof mockBack.handler).toBe('function');
-    expect(mockBack.deps).toEqual(['/settings/security', 3, false, true, false, false]);
+    expect(mockBack.deps).toEqual(['/settings/security', 3, false, true, false]);
   });
 
   it('on a settings subpage with history: pops one level, like the header chevron', () => {
@@ -135,16 +135,58 @@ describe('MobileBackBridge', () => {
     expect(navigateMock).toHaveBeenCalledWith('/settings/recover-funds', HistoryAction.Replace);
   });
 
-  it('on a tab page matched exactly (/history): replaces to home and consumes', () => {
+  it('on /history with history: pops back instead of jumping directly to home', () => {
     const { handler } = renderAt('/history', 4);
 
     const result = handler();
 
     expect(result).toBe(true);
-    expect(navigateMock).toHaveBeenCalledTimes(1);
+    expect(goBackMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('on a cold-opened /history with no history: replaces to home and consumes', () => {
+    const { handler } = renderAt('/history', 0);
+
+    expect(handler()).toBe(true);
     expect(navigateMock).toHaveBeenCalledWith('/', HistoryAction.Replace);
     expect(goBackMock).not.toHaveBeenCalled();
   });
+
+  it.each(['/perps', '/predictions'])('on root tab %s: replaces to home even with history', tabPath => {
+    const { handler } = renderAt(tabPath, 3);
+
+    expect(handler()).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith('/', HistoryAction.Replace);
+    expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('on a pushed predictions subpage (/predictions/event/101) with history: calls goBack', () => {
+    const { handler } = renderAt('/predictions/event/101', 2);
+
+    expect(handler()).toBe(true);
+    expect(goBackMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('on a cold-opened predictions subpage (/predictions/event/101): replaces to /predictions', () => {
+    const { handler } = renderAt('/predictions/event/101', 0);
+
+    expect(handler()).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith('/predictions', HistoryAction.Replace);
+    expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['/activity/group-1', '/history-details/tx-1'])(
+    'on a cold-opened activity subpage (%s): replaces to /history',
+    pathname => {
+      const { handler } = renderAt(pathname, 0);
+
+      expect(handler()).toBe(true);
+      expect(navigateMock).toHaveBeenCalledWith('/history', HistoryAction.Replace);
+      expect(goBackMock).not.toHaveBeenCalled();
+    }
+  );
 
   it('on a nested tab page (/browser/dapp via startsWith): replaces to home and consumes', () => {
     const { handler } = renderAt('/browser/dapp', 0);

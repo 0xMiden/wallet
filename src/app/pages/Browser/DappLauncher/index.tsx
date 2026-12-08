@@ -38,15 +38,12 @@ import {
 import { useExploreCatalog } from 'lib/explore-config/use-explore-catalog';
 import { hapticLight } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
-import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
-import { navigate } from 'lib/woozie';
-import { PredictionsExploreCard } from 'screens/predictions/PredictionsExploreCard';
 
 import { ArcadeLanding } from './ArcadeLanding';
 import { type ExploreEmptyState, ExploreSections } from './ExploreSections';
 import { FinanceHero } from './FinanceHero';
 import { hasRevealed, markRevealed } from './reveal-once';
-import { looksLikeUrl, urlForQuery } from './search-url';
+import { urlForQuery } from './search-url';
 
 interface DappLauncherProps {
   onOpen: (url: string) => void;
@@ -84,27 +81,9 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
     () => localizeExploreCatalog(getExploreCatalog(published ?? null), locale, t('recents')),
     [published, locale, t]
   );
-  const { canOpenPredictions, closeOnly: predictionsCloseOnly } = usePredictionsAvailability({ load: false });
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const searching = query.trim().length > 0;
-  const predictionsSearchMatches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return false;
-    const keywords = [
-      t('predictions').toLowerCase(),
-      'predictions',
-      'predict',
-      'outcome',
-      'market',
-      'hip-4',
-      'hip4',
-      'polymarket'
-    ];
-    return keywords.some(kw => kw.includes(q) || q.includes(kw));
-  }, [query, t]);
-  const showPredictionsCard =
-    canOpenPredictions && (filter === 'all' || filter === 'finance') && (!searching || predictionsSearchMatches);
   const visibleCatalog = useMemo(() => {
     if (filter !== 'all' || resolveExploreSections(catalog, filter).some(({ section }) => section.kind === 'featured'))
       return catalog;
@@ -180,13 +159,6 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
   }, [searchOpen, closeSearch]);
 
   const submitSearch = () => {
-    const q = query.trim();
-    if (!looksLikeUrl(q) && results.length === 0 && showPredictionsCard && predictionsSearchMatches) {
-      hapticLight();
-      navigate('/predictions');
-      closeSearch();
-      return;
-    }
     const url = urlForQuery(query, results[0]?.url);
     if (!url) return;
     hapticLight();
@@ -318,18 +290,12 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
                     <FinanceHero items={financeItems} />
                   </motion.div>
                 )}
-                {showPredictionsCard && (
-                  <div className="px-4 pb-4">
-                    <PredictionsExploreCard closeOnly={predictionsCloseOnly} />
-                  </div>
-                )}
                 <ExploreSections
                   sections={sections}
                   recents={recents}
                   listStyle={financePage ? 'banners' : 'rows'}
                   headlines={featuredHeadlines}
                   empty={empty}
-                  hideEmpty={showPredictionsCard}
                   onOpen={onOpen}
                   reveal={pageRises}
                   firstRevealIndex={financePage && financeItems.length > 0 ? 1 : FIRST_SECTION_REVEAL}

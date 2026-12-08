@@ -262,11 +262,15 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ],
   [
     '/history/:programId?',
-    onlyReady(({ programId }) => (
-      <TabLayout>
+    onlyReady(({ programId }, ctx) =>
+      ctx.command ? (
         <AllHistory programId={programId} />
-      </TabLayout>
-    ))
+      ) : (
+        <FullScreenPage entrance="slide">
+          <AllHistory programId={programId} />
+        </FullScreenPage>
+      )
+    )
   ],
   // Arcade destinations are native Explore subpages, with the same wallet-ready guard.
   [
@@ -866,9 +870,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       return ctx.command ? (
         <PredictionsRoot />
       ) : (
-        <FullScreenPage entrance="slide">
+        <TabLayout>
           <PredictionsRoot />
-        </FullScreenPage>
+        </TabLayout>
       );
     })
   ],

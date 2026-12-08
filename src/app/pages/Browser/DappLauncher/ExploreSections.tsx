@@ -200,8 +200,6 @@ export interface ExploreSectionsProps {
   headlines?: Record<string, string>;
   /** What to show when there are no sections: "coming soon" for a chip, "no results" for a search. */
   empty: ExploreEmptyState;
-  /** Suppress empty state when an auxiliary featured card (e.g. built-in Prediction Markets) is rendered. */
-  hideEmpty?: boolean;
   onOpen: (url: string) => void;
   /** Whether sections present on mount play the reveal. */
   reveal: boolean;
@@ -217,7 +215,6 @@ export const ExploreSections: FC<ExploreSectionsProps> = ({
   recents,
   headlines = NO_HEADLINES,
   empty,
-  hideEmpty = false,
   onOpen,
   reveal,
   firstRevealIndex,
@@ -241,20 +238,18 @@ export const ExploreSections: FC<ExploreSectionsProps> = ({
     <div className="relative flex flex-col gap-5">
       <AnimatePresence initial={reveal} mode="popLayout">
         {shown.length === 0 ? (
-          hideEmpty ? null : (
-            <motion.div key={`empty-${empty.key}`} {...sectionMotion(0)} className="px-4">
-              {empty.comingSoon ? (
-                <ExploreComingSoon title={empty.title} description={empty.description} />
-              ) : (
-                <EmptyState
-                  data-testid="explore-empty"
-                  icon={empty.icon}
-                  title={empty.title}
-                  description={empty.description}
-                />
-              )}
-            </motion.div>
-          )
+          <motion.div key={`empty-${empty.key}`} {...sectionMotion(0)} className="px-4">
+            {empty.comingSoon ? (
+              <ExploreComingSoon title={empty.title} description={empty.description} />
+            ) : (
+              <EmptyState
+                data-testid="explore-empty"
+                icon={empty.icon}
+                title={empty.title}
+                description={empty.description}
+              />
+            )}
+          </motion.div>
         ) : (
           shown.map((resolved, index) => {
             const { section } = resolved;

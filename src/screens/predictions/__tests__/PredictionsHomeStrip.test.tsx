@@ -50,7 +50,7 @@ describe('PredictionsHomeStrip', () => {
       });
     });
 
-    render(<PredictionsHomeStrip variant="portfolio" />);
+    render(<PredictionsHomeStrip />);
     expect(screen.getByTestId('predictions-home-strip-skeleton')).toBeInTheDocument();
     expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
   });
@@ -97,25 +97,12 @@ describe('PredictionsHomeStrip', () => {
       });
     });
 
-    render(<PredictionsHomeStrip variant="portfolio" />);
+    render(<PredictionsHomeStrip />);
     const strip = screen.getByTestId('predictions-home-strip');
     expect(strip).toHaveTextContent('$142.50');
     expect(strip).toHaveTextContent('+$22.50');
     fireEvent.click(strip);
     expect(navigate).toHaveBeenCalledWith('/predictions');
-  });
-
-  it('shows compact discovery row only when unexposed & tradeAvailable', () => {
-    render(<PredictionsHomeStrip variant="discovery" />);
-    const card = screen.getByTestId('predictions-discovery-strip');
-    fireEvent.click(card);
-    expect(navigate).toHaveBeenCalledWith('/predictions');
-
-    act(() => {
-      usePredictionsStore.setState({ hasAnyExposure: true, loaded: true });
-    });
-    const { container } = render(<PredictionsHomeStrip variant="discovery" />);
-    expect(container).toBeEmptyDOMElement();
   });
 
   it('handles closeOnly badge, plural positions, zero positions, negative PnL, and active transfers before load', () => {
@@ -128,7 +115,7 @@ describe('PredictionsHomeStrip', () => {
         hasActiveTransfers: true
       });
     });
-    const { rerender } = render(<PredictionsHomeStrip variant="portfolio" />);
+    const { rerender } = render(<PredictionsHomeStrip />);
     expect(screen.getByTestId('predictions-home-strip-skeleton')).toBeInTheDocument();
 
     // Unavailable & no transfers/exposure returns null
@@ -136,7 +123,7 @@ describe('PredictionsHomeStrip', () => {
     act(() => {
       usePredictionsStore.setState({ hasActiveTransfers: false });
     });
-    rerender(<PredictionsHomeStrip variant="portfolio" />);
+    rerender(<PredictionsHomeStrip />);
     expect(screen.queryByTestId('predictions-home-strip-skeleton')).not.toBeInTheDocument();
 
     // CloseOnly + 2 holdings + net negative PnL
@@ -194,7 +181,7 @@ describe('PredictionsHomeStrip', () => {
         }
       });
     });
-    rerender(<PredictionsHomeStrip variant="portfolio" reveal />);
+    rerender(<PredictionsHomeStrip reveal />);
     expect(screen.getByText('predictionsCloseOnlyBadge')).toBeInTheDocument();
     expect(screen.getByText('predictionsPositionsCount')).toBeInTheDocument();
     expect(screen.getByText('-$20.00')).toBeInTheDocument();

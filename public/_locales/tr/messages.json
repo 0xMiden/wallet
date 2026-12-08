@@ -12987,10 +12987,6 @@
     "message": "Makas",
     "englishSource": "Spread"
   },
-  "predictionsBrowseCta": {
-    "message": "Keşfet",
-    "englishSource": "Explore"
-  },
   "predictionsBurnerLoadErrorBody": {
     "message": "Tahmin hesapları türetilemedi. Tekrar kilidi açın veya kurtarma ifadenizi kullanın.",
     "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
@@ -13132,10 +13128,6 @@
   "predictionsDestinationAddress": {
     "message": "İşlem adresi",
     "englishSource": "Trading address"
-  },
-  "predictionsDiscoverySubtitle": {
-    "message": "Canlı etkinlik olasılıkları",
-    "englishSource": "Trade live event odds onchain"
   },
   "predictionsEstCost": {
     "message": "Tahm. maliyet",

@@ -658,7 +658,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       </div>
 
       <PerpsHomeStrip reveal={reveal} />
-      <PredictionsHomeStrip variant="portfolio" reveal={reveal} />
+      <PredictionsHomeStrip reveal={reveal} />
 
       <AccountsDrawer open={accountsOpen} onOpenChange={setAccountsOpen} />
 
@@ -719,7 +719,6 @@ const HomeOverview: FC<HomeOverviewProps> = ({
           assetListRef={assetListRef}
         />
       )}
-      <PredictionsHomeStrip variant="discovery" reveal={reveal} />
       <WalletPostQuantumBadge account={account} />
     </>
   );

@@ -12985,10 +12985,6 @@
     "message": "價差",
     "englishSource": "Spread"
   },
-  "predictionsBrowseCta": {
-    "message": "瀏覽",
-    "englishSource": "Explore"
-  },
   "predictionsBurnerLoadErrorBody": {
     "message": "無法派生預測交易帳戶，請重新解鎖錢包。",
     "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
@@ -13130,10 +13126,6 @@
   "predictionsDestinationAddress": {
     "message": "目標交易地址",
     "englishSource": "Trading address"
-  },
-  "predictionsDiscoverySubtitle": {
-    "message": "鏈上交易熱門事件機率",
-    "englishSource": "Trade live event odds onchain"
   },
   "predictionsEstCost": {
     "message": "預計成本",

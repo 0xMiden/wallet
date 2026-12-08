@@ -12987,10 +12987,6 @@
     "message": "Спред",
     "englishSource": "Spread"
   },
-  "predictionsBrowseCta": {
-    "message": "Огляд",
-    "englishSource": "Explore"
-  },
   "predictionsBurnerLoadErrorBody": {
     "message": "Не вдалося отримати акаунти прогнозів. Розблокуйте гаманець ще раз.",
     "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
@@ -13132,10 +13128,6 @@
   "predictionsDestinationAddress": {
     "message": "Адреса призначення",
     "englishSource": "Trading address"
-  },
-  "predictionsDiscoverySubtitle": {
-    "message": "Торгуйте ймовірностями подій",
-    "englishSource": "Trade live event odds onchain"
   },
   "predictionsEstCost": {
     "message": "Оцін. витрати",

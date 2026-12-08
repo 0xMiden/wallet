@@ -12993,10 +12993,6 @@
     "message": "Diferencial",
     "englishSource": "Spread"
   },
-  "predictionsBrowseCta": {
-    "message": "Explorar",
-    "englishSource": "Explore"
-  },
   "predictionsBurnerLoadErrorBody": {
     "message": "No se pudieron derivar las cuentas de predicción. Desbloquea de nuevo o usa tu recovery phrase.",
     "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
@@ -13138,10 +13134,6 @@
   "predictionsDestinationAddress": {
     "message": "Dirección de destino",
     "englishSource": "Trading address"
-  },
-  "predictionsDiscoverySubtitle": {
-    "message": "Opera eventos en tiempo real",
-    "englishSource": "Trade live event odds onchain"
   },
   "predictionsEstCost": {
     "message": "Costo est.",

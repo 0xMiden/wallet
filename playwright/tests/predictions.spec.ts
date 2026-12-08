@@ -93,8 +93,9 @@ async function waitForDarkSurface(page: Page): Promise<void> {
   await page.waitForFunction(() => {
     if (!document.documentElement.classList.contains('dark')) return false;
     const root =
-      document.querySelector('[data-page-layer="/predictions"]:not([aria-hidden="true"]) [data-testid="predictions-root"]') ??
-      document.querySelector('[data-testid="predictions-root"]');
+      document.querySelector(
+        '[data-page-layer="/predictions"]:not([aria-hidden="true"]) [data-testid="predictions-root"]'
+      ) ?? document.querySelector('[data-testid="predictions-root"]');
     if (!root) return false;
     const bg = getComputedStyle(root).backgroundColor;
     const match = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
@@ -242,7 +243,7 @@ test.afterAll(async () => {
   if (fakePred) await fakePred.stop();
 });
 
-test('predictions full lifecycle: Home discovery, Explore search, browse-first onboarding, buy/sell, receipt, Close-Only, recovery', async ({
+test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, browse-first onboarding, buy/sell, receipt, Close-Only, recovery', async ({
   extensionContext,
   extensionId
 }) => {
@@ -250,37 +251,44 @@ test('predictions full lifecycle: Home discovery, Explore search, browse-first o
 
   await importWallet(extensionContext, extensionId);
 
-  // 1. Command shell Home shows unexposed compact discovery strip below Assets + widened 7-item Dock
+  // 1. Command shell Home shows widened 7-item Dock + CommandHeader Activity button (no discovery strip clutter)
   const page = await openExtensionPage(extensionContext, extensionId, '/');
   await expect(page.getByTestId('command-portfolio-surface')).toBeVisible({ timeout: 20_000 });
-  const discoveryStrip = page.getByTestId('predictions-discovery-strip');
-  await expect(discoveryStrip).toBeVisible({ timeout: 15_000 });
-  await discoveryStrip.scrollIntoViewIfNeeded();
+  await expect(page.getByTestId('predictions-discovery-strip')).toHaveCount(0);
+  await expect(page.getByTestId('command-activity-button')).toBeVisible({ timeout: 15_000 });
 
   const dockNav = page.getByRole('navigation', { name: /actions/i });
   await expect(dockNav.getByRole('button', { name: 'Predict' })).toBeVisible({ timeout: 15_000 });
   await expect(dockNav).toHaveClass(/max-w-\[44rem\]/);
   await snap(page, '01-home-discovery-desktop.png');
 
-  // Sidepanel keeps strictly 5 bottom navigation tabs while showing Predictions in Explore
+  // Sidepanel keeps 5 BottomNav tabs (Home, Perps, Predict, Explore, Profile), puts Activity in the topbar,
+  // and keeps Explore free of Predictions promos.
   const sidepanel = await extensionContext.newPage();
   await sidepanel.setViewportSize({ width: 390, height: 844 });
-  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/browser`, { waitUntil: 'domcontentloaded' });
-  await expect(sidepanel.getByTestId('predictions-explore-card')).toBeVisible({ timeout: 20_000 });
-  const navButtons = sidepanel.getByRole('navigation').getByRole('button');
-  expect(await navButtons.count()).toBe(5);
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/`, { waitUntil: 'domcontentloaded' });
+  await expect(sidepanel.getByTestId('topbar-activity-button')).toBeVisible({ timeout: 20_000 });
+  expect(await sidepanel.locator('[data-tabbar-footer="true"] nav button').count()).toBe(5);
   await assertNoHorizontalOverflow(sidepanel);
-  await snap(sidepanel, '02-explore-card-mobile.png');
 
-  // Explore search suppresses empty state and navigates on Enter
-  await sidepanel.getByTestId('explore-search-toggle').click();
-  const exploreInput = sidepanel.getByTestId('dapp-hero-search');
-  await exploreInput.fill('predictions');
-  await expect(sidepanel.getByTestId('predictions-explore-card')).toBeVisible();
-  await expect(sidepanel.getByTestId('explore-empty')).toHaveCount(0);
-  await exploreInput.press('Enter');
+  // Open Activity from Home topbar button (slides in over TabLayout), then navigate back to Home
+  await sidepanel.getByTestId('topbar-activity-button').click();
+  const activityLayer = await waitForMobileLayer(sidepanel, '/history');
+  await expect(activityLayer.getByTestId('activity-page')).toBeVisible({ timeout: 15_000 });
+  await activityLayer.getByTestId('page-back').click();
+  await waitForMobileLayer(sidepanel, '/');
+
+  // Explore stays clean with zero Predictions card
+  await sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Explore' }).click();
+  await expect(sidepanel.getByTestId('predictions-explore-card')).toHaveCount(0);
+  await snap(sidepanel, '02-explore-clean-mobile.png');
+
+  // Tapping Predict in BottomNav navigates to /predictions as a TabLayout root (no back button, navbar visible)
+  await sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Predict' }).click();
   const mobileRoot = await waitForMobileLayer(sidepanel, '/predictions');
   await expect(mobileRoot.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
+  await expect(mobileRoot.getByTestId('page-back')).toHaveCount(0);
+  expect(await sidepanel.locator('[data-tabbar-footer="true"] nav button').count()).toBe(5);
 
   // 2. Desktop Command workbench markets root + multi-outcome template verification
   await page.setViewportSize({ width: 1280, height: 800 });

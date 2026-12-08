@@ -524,13 +524,13 @@ export const useUserVisibleError = () => undefined;
 export const isCapacitor = () => false;
 export const hasExtensionRuntime = () => false;
 export const reloadInPlace = () => undefined;
-export const isExtension = () => false;
+export const isExtension = () => new URLSearchParams(window.location.search).get('surface') === 'extension';
 export const isIOS = () => false;
 export const isAndroid = () => false;
-export const isMobile = () => true;
+export const isMobile = () => new URLSearchParams(window.location.search).get('surface') !== 'extension';
 export const isTauri = () => false;
 export const isDesktop = () => false;
-export const getPlatform = () => 'mobile' as const;
+export const getPlatform = () => (isExtension() ? ('extension' as const) : ('mobile' as const));
 export const platform = {
   isCapacitor,
   isExtension,
@@ -574,7 +574,8 @@ export const predictionsTransfers = {
 
 const walletStoreState = {
   status: 2, // WalletStatus.Ready without runtime import of lib/shared/types
-  currentAccount: { publicKey: ACCOUNT_PUB },
+  currentAccount: { publicKey: ACCOUNT_PUB, name: 'Main Wallet' },
+  networks: [{ id: 'testnet', name: 'Testnet' }],
   balances: {
     [ACCOUNT_PUB]: [
       {
@@ -613,6 +614,32 @@ export function usePredictionsAvailability() {
     canOpenPredictions: true
   };
 }
+
+export function usePerpsAvailability() {
+  return {
+    configResolved: true,
+    tradeAvailable: true,
+    closeOnly: false,
+    canOpenPerps: true
+  };
+}
+
+export function useHasUnreadActivity(): boolean {
+  return new URLSearchParams(window.location.search).get('unread') !== '0';
+}
+
+export const subscribeBridgeConfig = () => () => undefined;
+export const getBridgeConfigSnapshot = () => STATIC_BRIDGE_SNAPSHOT;
+export const getEffectiveNetworkName = () => 'testnet';
+export const getEffectiveRpcUrl = () => 'https://rpc.testnet.miden.io';
+export const getEffectiveExplorerUrl = () => 'https://testnet.midenscan.com';
+export const getEffectiveFeeFaucetId = () => undefined;
+export const subscribeEffectiveEndpoints = () => () => undefined;
+export const getEndpointState = () => ({
+  network: 'testnet',
+  rpcUrl: 'https://rpc.testnet.miden.io',
+  feeFaucetId: undefined
+});
 
 export const syncActivePredictionsTransfers = async () => false;
 

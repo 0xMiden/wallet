@@ -12990,10 +12990,6 @@
     "message": "Spread",
     "englishSource": "Spread"
   },
-  "predictionsBrowseCta": {
-    "message": "Zobacz",
-    "englishSource": "Explore"
-  },
   "predictionsBurnerLoadErrorBody": {
     "message": "Nie można wygenerować kont prognoz. Odblokuj ponownie lub użyj frazy odzyskiwania.",
     "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
@@ -13135,10 +13131,6 @@
   "predictionsDestinationAddress": {
     "message": "Adres docelowy",
     "englishSource": "Trading address"
-  },
-  "predictionsDiscoverySubtitle": {
-    "message": "Handluj wynikami wydarzeń onchain",
-    "englishSource": "Trade live event odds onchain"
   },
   "predictionsEstCost": {
     "message": "Szac. koszt",

@@ -12991,10 +12991,6 @@
     "message": "Спред",
     "englishSource": "Spread"
   },
-  "predictionsBrowseCta": {
-    "message": "Обзор",
-    "englishSource": "Explore"
-  },
   "predictionsBurnerLoadErrorBody": {
     "message": "Не удалось получить адреса для прогнозов. Разблокируйте кошелёк заново.",
     "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
@@ -13136,10 +13132,6 @@
   "predictionsDestinationAddress": {
     "message": "Адрес назначения",
     "englishSource": "Trading address"
-  },
-  "predictionsDiscoverySubtitle": {
-    "message": "Торгуйте вероятностями событий",
-    "englishSource": "Trade live event odds onchain"
   },
   "predictionsEstCost": {
     "message": "Оценка затрат",

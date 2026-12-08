@@ -12985,10 +12985,6 @@
     "message": "スプレッド",
     "englishSource": "Spread"
   },
-  "predictionsBrowseCta": {
-    "message": "見る",
-    "englishSource": "Explore"
-  },
   "predictionsBurnerLoadErrorBody": {
     "message": "予測用アカウントを読み込めませんでした。ロック解除を再試行するかリカバリーフレーズをご確認ください。",
     "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
@@ -13130,10 +13126,6 @@
   "predictionsDestinationAddress": {
     "message": "取引アドレス",
     "englishSource": "Trading address"
-  },
-  "predictionsDiscoverySubtitle": {
-    "message": "イベント確率をオンチェーン取引",
-    "englishSource": "Trade live event odds onchain"
   },
   "predictionsEstCost": {
     "message": "推定コスト",

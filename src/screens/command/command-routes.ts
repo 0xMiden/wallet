@@ -3,6 +3,7 @@ export type CommandAction = 'send' | 'receive' | 'swap' | 'earn' | 'bridge' | 'p
 export type CommandRoute =
   | { kind: 'dashboard' }
   | { kind: 'flow'; action: CommandAction }
+  | { kind: 'activity' }
   | { kind: 'operation'; id: string };
 
 const actionRoutes: Record<string, CommandAction> = {
@@ -38,6 +39,8 @@ const operationRoutes = [
   /^\/earn\/withdraw-status\/([^/]+)$/
 ];
 
+const activityRoute = /^\/history(?:\/[^/]+)?$/;
+
 export function resolveCommandRoute(pathname: string): CommandRoute | null {
   if (pathname === '/') return { kind: 'dashboard' };
   const action = actionRoutes[pathname];
@@ -45,6 +48,7 @@ export function resolveCommandRoute(pathname: string): CommandRoute | null {
   if (earnRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'earn' };
   if (perpsRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'perps' };
   if (predictionsRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'predictions' };
+  if (activityRoute.test(pathname)) return { kind: 'activity' };
   for (const route of operationRoutes) {
     const match = route.exec(pathname);
     if (match?.[1]) return { kind: 'operation', id: match[1] };

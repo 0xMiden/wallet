@@ -1,8 +1,9 @@
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { hapticLight, hapticSelection } from 'lib/mobile/haptics';
 import type { BackupRefreshOutcome, BackupRefreshReason } from 'lib/shared/types';
 import { navigate } from 'lib/woozie';
@@ -66,14 +67,31 @@ jest.mock('components/ui', () => ({
 jest.mock('components/ui/TabHeader', () => ({
   TabHeader: ({
     title,
+    onBack,
+    backTestId = 'page-back',
+    focusTitleOnMount,
     actions,
     search
   }: {
     title: string;
+    onBack?: () => void;
+    backTestId?: string;
+    focusTitleOnMount?: boolean;
     actions?: React.ReactNode;
-    search?: { open: boolean; value: string; onChange: (value: string) => void; placeholder: string };
+    search?: {
+      open: boolean;
+      value: string;
+      onChange: (value: string) => void;
+      onEscape?: () => void;
+      placeholder: string;
+    };
   }) => (
     <header data-testid="tab-header">
+      {onBack && (
+        <button type="button" data-testid={backTestId} aria-label="back" onClick={onBack}>
+          back
+        </button>
+      )}
       {search?.open ? (
         <input
           data-testid="search-input"
@@ -81,9 +99,12 @@ jest.mock('components/ui/TabHeader', () => ({
           placeholder={search.placeholder}
           value={search.value}
           onChange={e => search.onChange(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Escape') search.onEscape?.();
+          }}
         />
       ) : (
-        <h1>{title}</h1>
+        <h1 tabIndex={focusTitleOnMount ? -1 : undefined}>{title}</h1>
       )}
       <div data-testid="tab-header-actions">{actions}</div>
     </header>
@@ -177,10 +198,25 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticSelection: jest.fn()
 }));
 
+const mockBackHandler = { fn: undefined as (() => boolean | void) | undefined };
+jest.mock('lib/mobile/useMobileBackHandler', () => ({
+  useMobileBackHandler: (handler: () => boolean | void, _deps: unknown[], options?: { overlay?: boolean }) => {
+    if (!options?.overlay) mockBackHandler.fn = handler;
+  }
+}));
+
+const mockEdgeSwipeBack = jest.fn();
+jest.mock('lib/mobile/useEdgeSwipeBack', () => ({
+  useEdgeSwipeBack: (...args: unknown[]) => mockEdgeSwipeBack(...args)
+}));
+
 const mockLocationSearch = { value: '' };
 // A replace through a location updater lands its search, like the real history would.
 jest.mock('lib/woozie', () => ({
   HistoryAction: { Push: 'pushstate', Replace: 'replacestate' },
+  goBack: jest.fn(),
+  listen: () => () => undefined,
+  createLocationState: () => ({ historyPosition: 0, href: '/history' }),
   navigate: jest.fn((to: unknown) => {
     if (typeof to === 'function') {
       mockLocationSearch.value = to({
@@ -191,7 +227,7 @@ jest.mock('lib/woozie', () => ({
       }).search;
     }
   }),
-  useLocation: () => ({ pathname: '/history', hash: '', search: mockLocationSearch.value })
+  useLocation: () => ({ pathname: '/history', hash: '', search: mockLocationSearch.value, historyPosition: 0 })
 }));
 
 type TelemetryHandle = { complete: jest.Mock; cancel: jest.Mock; fail: jest.Mock };
@@ -989,12 +1025,68 @@ describe('AllHistory — opened at a filter', () => {
     expect(screen.getByTestId('history')).toHaveAttribute('data-filter', 'all');
   });
 
-  it('follows a later link, because the tab stays mounted under the others', () => {
+  it('follows a later link to filter and view params', () => {
     const { rerender } = render(<AllHistory />);
     expect(screen.getByRole('radio', { name: 'all' })).toBeChecked();
 
     mockLocationSearch.value = '?filter=pending&view=list';
     rerender(<AllHistory />);
     expect(screen.getByRole('radio', { name: 'pending' })).toBeChecked();
+  });
+
+  it('wires header Back navigation, focuses title on mount, and keeps ViewMenu mounted while searching', () => {
+    render(<AllHistory />);
+    expect(screen.getByRole('heading', { name: 'activity' })).toHaveAttribute('tabindex', '-1');
+    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), true);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenCalledWith('/', 'replacestate');
+
+    expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
+    expect(mockBackHandler.fn?.()).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), false);
+    expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
+    const input = screen.getByPlaceholderText('searchByNameOrSymbol');
+    fireEvent.change(input, { target: { value: 'USDC' } });
+    expect(getHistory()).toHaveAttribute('data-search-query', 'USDC');
+
+    let handled: boolean | void = undefined;
+    act(() => {
+      handled = mockBackHandler.fn?.();
+    });
+    expect(handled).toBe(true);
+    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), true);
+    expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
+    expect(getHistory()).toHaveAttribute('data-search-query', '');
+
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), false);
+    const reopened = screen.getByPlaceholderText('searchByNameOrSymbol');
+    fireEvent.change(reopened, { target: { value: 'MIDEN' } });
+    fireEvent.keyDown(reopened, { key: 'Escape' });
+    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), true);
+    expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
+    expect(getHistory()).toHaveAttribute('data-search-query', '');
+    expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
+  });
+
+  it('omits duplicate TabRootHeader and disables edge swipe inside Command presentation', () => {
+    render(
+      <FlowPresentationProvider value="command">
+        <AllHistory />
+      </FlowPresentationProvider>
+    );
+    expect(screen.queryByRole('heading', { name: 'activity' })).not.toBeInTheDocument();
+    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), false);
+    expect(screen.getByRole('radio', { name: 'all' })).toBeChecked();
+    expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    const input = screen.getByPlaceholderText('searchByNameOrSymbol');
+    fireEvent.change(input, { target: { value: 'MIDEN' } });
+    expect(getHistory()).toHaveAttribute('data-search-query', 'MIDEN');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
   });
 });

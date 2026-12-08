@@ -8,14 +8,20 @@ import { goBack, HistoryAction, navigate, useLocation } from 'lib/woozie';
 import { RECOVER_FUNDS_PATH } from './pages/recover-funds-paths';
 
 // Tab pages that should go to home on back (when no history)
-const TAB_PAGES = ['/history', '/browser'];
+const TAB_PAGES = ['/browser'];
+
+const COLD_BACK_PARENTS: ReadonlyArray<readonly [prefix: string, parent: string]> = [
+  ['/predictions/', '/predictions'],
+  ['/activity/', '/history'],
+  ['/history-details/', '/history'],
+  [`${RECOVER_FUNDS_PATH}/`, RECOVER_FUNDS_PATH]
+];
 
 /**
- * Where back goes from a cold-opened Settings or Me page. A lock of the recovery page goes to the recovery page,
- * as its header chevron does. Every other page goes to Me.
+ * Where back goes from a cold-opened subpage so deep-linked subpages fall back to their section root.
  */
 function coldBackPath(pathname: string): string {
-  return pathname.startsWith(`${RECOVER_FUNDS_PATH}/`) ? RECOVER_FUNDS_PATH : '/me';
+  return COLD_BACK_PARENTS.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? '/me';
 }
 
 /**
@@ -29,7 +35,7 @@ function coldBackPath(pathname: string): string {
  *   the page was opened cold — these are real routes now and can nest, so
  *   jumping straight to the list would skip the page the chevron goes back to
  * - Me's pushed pages: pop one entry, or land on Me when opened cold
- * - Tab pages (history, Me, browser): go to home
+ * - Tab pages (Me, browser, perps, predictions root): go to home
  * - If historyPosition > 0: go back in history
  * - Other pages with no history: go to home
  * - Home with no history: return false (let system handle - minimize on Android)
@@ -40,13 +46,21 @@ export const MobileBackBridge: FC = () => {
   const inHome = pathname === '/';
   const isProfileSubpage = pathname === '/settings' || pathname === '/me/badges';
   const isSettingsSubpage = pathname.startsWith('/settings/') && !isProfileSubpage;
-  const isTabPage = pathname === '/me' || TAB_PAGES.some(tab => pathname === tab || pathname.startsWith(tab + '/'));
+  const isColdFallbackSubpage =
+    isProfileSubpage ||
+    isSettingsSubpage ||
+    COLD_BACK_PARENTS.some(([prefix]) => prefix !== `${RECOVER_FUNDS_PATH}/` && pathname.startsWith(prefix));
+  const isTabPage =
+    pathname === '/me' ||
+    pathname === '/perps' ||
+    pathname === '/predictions' ||
+    TAB_PAGES.some(tab => pathname === tab || pathname.startsWith(tab + '/'));
 
   useMobileBackHandler(() => {
     if (isIOS() && selectIsLocked(useWalletStore.getState())) return true;
 
-    // Use history for nested pages. A page opened without history returns to Profile.
-    if (isSettingsSubpage || isProfileSubpage) {
+    // Nested section subpages pop history when pushed, or return to their parent root on cold open.
+    if (isColdFallbackSubpage) {
       if (historyPosition > 0) {
         goBack();
       } else {
@@ -55,7 +69,7 @@ export const MobileBackBridge: FC = () => {
       return true;
     }
 
-    // Tab pages (history, Me, browser) -> go to home
+    // Tab pages (Me, browser, perps, predictions) -> go to home
     if (isTabPage) {
       navigate('/', HistoryAction.Replace);
       return true;
@@ -75,7 +89,7 @@ export const MobileBackBridge: FC = () => {
 
     // On home with no history - let system handle (minimize on Android)
     return false;
-  }, [pathname, historyPosition, inHome, isSettingsSubpage, isTabPage, isProfileSubpage]);
+  }, [pathname, historyPosition, inHome, isColdFallbackSubpage, isTabPage]);
 
   return null;
 };

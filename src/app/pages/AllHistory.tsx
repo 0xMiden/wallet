@@ -2,6 +2,7 @@ import React, { FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, us
 
 import { useTranslation } from 'react-i18next';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
 import { ActivityGroupedHistory } from 'app/templates/history/ActivityGroupedHistory';
@@ -10,11 +11,15 @@ import { ActivityViewMenu } from 'app/templates/history/ActivityViewMenu';
 import { ArcadeActivityHistory } from 'app/templates/history/ArcadeActivityHistory';
 import type { ActivityFilter } from 'app/templates/history/History';
 import { DeadletteredNotesNotice } from 'components/DeadletteredNotesNotice';
+import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TabHeaderAction, TabRootHeader } from 'components/ui';
-import { SegmentedControlItem } from 'components/ui/SegmentedControl';
+import { SearchInput } from 'components/ui/SearchInput';
+import { SegmentedControl, SegmentedControlItem } from 'components/ui/SegmentedControl';
 import { useAccount } from 'lib/miden/front';
 import { useMidenContext } from 'lib/miden/front/client';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
+import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { setActivityView, useActivityView } from 'lib/settings/activity-view';
 import type { ActivityView } from 'lib/settings/constants';
 import { beginFlow, FlowHandle } from 'lib/telemetry';
@@ -41,6 +46,10 @@ function filterFromSearch(
 
 const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   const { t } = useTranslation();
+  const command = useFlowPresentation() === 'command';
+  const handleBack = useBackWithFallback('/');
+  const [searchOpen, setSearchOpen] = useState(false);
+  useEdgeSwipeBack(handleBack, !searchOpen && !command);
   const account = useAccount();
   const [search, setSearch] = useState('');
   const { search: locationSearch } = useLocation();
@@ -48,14 +57,10 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   /**
    * `activity_view` is a view flow, so its terminal state is the user actually
    * seeing their activity: it completes when the list's first load settles and
-   * is cancelled when they leave before that: unmount, or the page going off
-   * screen (a tab switch, a page pushed over it), since a visited tab stays
-   * mounted. Coming back to the still-mounted tab begins no new flow, so it is
-   * one flow per mount. There is no later moment worth calling "completed":
-   * reading a list emits no such event, and inventing one (a tap on a row, say)
-   * would report every ordinary visit as abandoned. Held in a ref rather than
-   * state because settling must never re-render. Begun in a layout effect so it
-   * exists before the list's first report, which a warm cache sends on commit.
+   * is cancelled when they leave before that (unmount or a route pushed over it).
+   * Held in a ref rather than state because settling must never re-render. Begun
+   * in a layout effect so it exists before the list's first report, which a warm
+   * cache sends on commit.
    */
   const flowRef = useRef<FlowHandle | null>(null);
   useLayoutEffect(() => {
@@ -71,8 +76,8 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
     flowRef.current?.cancel();
     flowRef.current = null;
   }, [pageActive]);
-  // Activity coming on screen reads the peers' history from the encrypted backup (architecture doc
-  // 7.3, with `since`). The tab stays mounted, so the page turning active is the event, not the mount.
+  // Activity coming active reads the peers' history from the encrypted backup (architecture doc
+  // 7.3, with `since`). Only active foreground transitions trigger a backup refresh.
   const { refreshBackup } = useMidenContext();
   useEffect(() => {
     if (!pageActive) return;
@@ -101,8 +106,8 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
     ],
     [t]
   );
-  // `TabLayout` keeps this page mounted under another tab, whose location is not this page's, so off
-  // screen it keeps the search it last read on screen. Set during render, so it takes no extra commit.
+  // Hold the last search while off-screen (for example when a nested page covers this route),
+  // updating during render so returning avoids an extra commit.
   const [heldSearch, setHeldSearch] = useState(locationSearch);
   if (pageActive && heldSearch !== locationSearch) setHeldSearch(locationSearch);
   const routeSearch = pageActive ? locationSearch : heldSearch;
@@ -113,8 +118,8 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   // or a reload onto any other record keeps the saved view.
   const listAsked = linkedFilter !== undefined && new URLSearchParams(routeSearch).get('view') === 'list';
   const [filter, setFilter] = useState<ActivityFilter>('all');
-  // The location's filter also becomes the kept choice, so a link's filter survives a return to
-  // Activity through the tab, whose `/history` names none, and a remount restores the recorded one.
+  // The location's filter also becomes the kept choice, so a link's filter survives returning to
+  // `/history` later without query params, and a remount restores the recorded one.
   // Putting it on screen from the first frame is `shownFilter`'s job, below.
   useEffect(() => {
     if (linkedFilter) setFilter(linkedFilter);
@@ -133,13 +138,12 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
       HistoryAction.Replace
     );
   };
-  const [searchOpen, setSearchOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  // Remembered per device in the app's settings module, so the tab reopens in the view the user
-  // left it in. With no saved preference, Activity opens in Groups.
+  // Remembered per device in the app's settings module, so reopening Activity restores the last
+  // view. With no saved preference, Activity opens in Groups.
   const savedView = useActivityView();
-  // A link's request shows the List for that visit without changing the saved view. Switching to the
-  // Activity tab from another tab goes to `/history`, which asks for nothing.
+  // A link's request shows the List for that visit without changing the saved view. Opening
+  // `/history` from the Home topbar passes no search params.
   const view: ActivityView = listAsked ? 'list' : savedView;
   // The filter on screen: the one the location names, read directly so a link's first frame already
   // shows it (the effect above lands a render later); the kept choice otherwise.
@@ -160,50 +164,96 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   // The search button in the header shows and hides the search field. A
   // closed field also clears the query, so the list goes back to the full set.
   const toggleSearch = () => {
+    setMenuOpen(false);
     setSearchOpen(open => {
       if (open) setSearch('');
       return !open;
     });
   };
 
-  return (
-    <div className="flex-1 flex flex-col min-h-0 bg-app-bg">
-      <TabRootHeader
-        title={t('activity')}
-        search={{ open: searchOpen, value: search, onChange: setSearch, placeholder: t('searchByNameOrSymbol') }}
-        actions={
-          <>
-            <TabHeaderAction
-              label={t('activitySearch')}
-              icon={IconName.Search}
-              active={searchOpen}
-              onClick={toggleSearch}
-            />
-            <TabHeaderAction
-              ref={menuAnchorRef}
-              label={t('activityViewOptions')}
-              icon={IconName.List}
-              active={menuOpen}
-              onClick={() => setMenuOpen(open => !open)}
-              data-testid="activity-view-button"
-            />
-          </>
-        }
-        // The filter row belongs to the feed. The Groups view rolls the history up by counterparty,
-        // which is its own filtering, so it carries no row — and no filter anywhere else either:
-        // a narrowing with no visible control saying so is worse than none. The feed's choice is
-        // kept while the user is away in Groups, and the row shows it again on the way back.
-        filter={
-          view === 'list'
-            ? {
-                items: shownFilter === 'arcade' ? [...filters, { id: 'arcade', label: t('categoryArcade') }] : filters,
-                value: shownFilter,
-                onChange: pickFilter,
-                'aria-label': t('activityFilters')
-              }
-            : undefined
-        }
+  useMobileBackHandler(() => {
+    if (!searchOpen) return false;
+    setSearch('');
+    setSearchOpen(false);
+    return true;
+  }, [searchOpen]);
+
+  const closeSearch = () => {
+    setSearch('');
+    setSearchOpen(false);
+  };
+
+  const actionButtons = (
+    <>
+      <TabHeaderAction label={t('activitySearch')} icon={IconName.Search} active={searchOpen} onClick={toggleSearch} />
+      <TabHeaderAction
+        ref={menuAnchorRef}
+        label={t('activityViewOptions')}
+        icon={IconName.List}
+        active={menuOpen}
+        onClick={() => setMenuOpen(open => !open)}
+        data-testid="activity-view-button"
       />
+    </>
+  );
+
+  const filterControl =
+    view === 'list'
+      ? {
+          items:
+            shownFilter === 'arcade' ? [...filters, { id: 'arcade' as const, label: t('categoryArcade') }] : filters,
+          value: shownFilter,
+          onChange: pickFilter,
+          'aria-label': t('activityFilters')
+        }
+      : undefined;
+
+  return (
+    <div data-testid="activity-page" className="flex-1 flex flex-col min-h-0 bg-app-bg">
+      {command ? (
+        <div className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2">
+          <div className="min-w-0 flex-1">
+            {searchOpen ? (
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                onEscape={closeSearch}
+                placeholder={t('searchByNameOrSymbol')}
+                size="sm"
+                focusRing={false}
+                autoFocus
+              />
+            ) : filterControl ? (
+              <SegmentedControl
+                items={filterControl.items}
+                value={filterControl.value}
+                onChange={filterControl.onChange}
+                aria-label={filterControl['aria-label']}
+              />
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">{actionButtons}</div>
+        </div>
+      ) : (
+        <TabRootHeader
+          title={t('activity')}
+          onBack={handleBack}
+          focusTitleOnMount
+          search={{
+            open: searchOpen,
+            value: search,
+            onChange: setSearch,
+            onEscape: closeSearch,
+            placeholder: t('searchByNameOrSymbol')
+          }}
+          actions={actionButtons}
+          // The filter row belongs to the feed. The Groups view rolls the history up by counterparty,
+          // which is its own filtering, so it carries no row — and no filter anywhere else either:
+          // a narrowing with no visible control saying so is worse than none. The feed's choice is
+          // kept while the user is away in Groups, and the row shows it again on the way back.
+          filter={filterControl}
+        />
+      )}
 
       <ActivityViewMenu
         open={menuOpen}

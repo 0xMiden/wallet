@@ -120,6 +120,18 @@ describe('screen visit on the wire', () => {
       address: SECRETS[0]
     } as unknown as Parameters<typeof sendEvent>[0];
     await sendEvent(discovery, context);
+    await sendEvent(
+      { ...discovery, feature: 'predictions', entryPoint: 'bottom_nav' } as Parameters<typeof sendEvent>[0],
+      context
+    );
+    await sendEvent(
+      { ...discovery, feature: 'activity', entryPoint: 'home_actions' } as Parameters<typeof sendEvent>[0],
+      context
+    );
+    await sendEvent(
+      { ...discovery, feature: 'activity', entryPoint: 'bottom_nav' } as Parameters<typeof sendEvent>[0],
+      context
+    );
     await sendEvent({ ...discovery, feature: 'me' } as Parameters<typeof sendEvent>[0], context);
     for (const patch of [
       { discoveryAction: 'unique-secret' },
@@ -138,6 +150,26 @@ describe('screen visit on the wire', () => {
           network: 'mainnet',
           feature: 'funding',
           entryPoint: 'receive_tile',
+          discoveryAction: 'exposed',
+          surface: 'popup'
+        }
+      }),
+      expect.objectContaining({
+        eventName: 'feature_discovery',
+        props: {
+          network: 'mainnet',
+          feature: 'predictions',
+          entryPoint: 'bottom_nav',
+          discoveryAction: 'exposed',
+          surface: 'popup'
+        }
+      }),
+      expect.objectContaining({
+        eventName: 'feature_discovery',
+        props: {
+          network: 'mainnet',
+          feature: 'activity',
+          entryPoint: 'home_actions',
           discoveryAction: 'exposed',
           surface: 'popup'
         }

@@ -146,6 +146,9 @@ const mockUseAppLifecycleTelemetry = jest.fn();
 jest.mock('app/hooks/useAppLifecycleTelemetry', () => ({
   useAppLifecycleTelemetry: (ctx: unknown) => mockUseAppLifecycleTelemetry(ctx)
 }));
+jest.mock('app/hooks/useHasUnreadActivity', () => ({
+  useHasUnreadActivity: () => false
+}));
 
 // The loading spinner shown during MV3 cold-start (before hydration), or while the finishing mark holds a new wallet.
 jest.mock('app/a11y/RootSuspenseFallback', () => ({
@@ -485,7 +488,8 @@ describe('Command routing', () => {
     ['/earn/positions', 'earn-positions'],
     ['/earn/vaults/v1/deposit', 'earn-deposit-amount'],
     ['/earn/positions/p1/withdraw/review', 'earn-withdraw-review'],
-    ['/bridge/deposit', 'command-bridge']
+    ['/bridge/deposit', 'command-bridge'],
+    ['/history', 'all-history']
   ])('renders only the active %s controller in the Command workbench', (path, id) => {
     mockExtension.value = true;
     renderAt(path, { ...ready, fullPage: true });
@@ -495,15 +499,18 @@ describe('Command routing', () => {
     expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
   });
 
-  it.each(['/send/review', '/generating-transaction/tx1', '/earn/withdraw-status/tx2', '/history-details/tx3'])(
-    'keeps registered deep link %s in the Command workbench',
-    path => {
-      mockExtension.value = true;
-      renderAt(path, { ...ready, fullPage: true });
-      expect(screen.getByTestId('command-shell')).toBeInTheDocument();
-      expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
-    }
-  );
+  it.each([
+    '/send/review',
+    '/generating-transaction/tx1',
+    '/earn/withdraw-status/tx2',
+    '/history-details/tx3',
+    '/history/prog-1'
+  ])('keeps registered deep link %s in the Command workbench', path => {
+    mockExtension.value = true;
+    renderAt(path, { ...ready, fullPage: true });
+    expect(screen.getByTestId('command-shell')).toBeInTheDocument();
+    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
+  });
 
   it.each([
     ['locked', { ready: true, hydrated: true, fullPage: true, locked: true }],
@@ -888,15 +895,16 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     renderAt(`/arcade/${page}`, { ...ready, locked: true });
     expect(screen.queryByTestId(`arcade-${page}`)).toBeNull();
   });
-  it('/history/:programId passes the program id into AllHistory', () => {
+  it('/history/:programId passes the program id into AllHistory inside FullScreenPage', () => {
     renderAt('/history/prog-1', ready);
     const el = screen.getByTestId('all-history');
-    expect(screen.getByTestId('tab-layout')).toContainElement(el);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(el);
+    expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
     expect(el).toHaveAttribute('data-program-id', 'prog-1');
   });
 
   it('keeps every tab route in one page layer, and keeps that layer mounted under a slide page', () => {
-    const { container, rerender } = renderAt('/history', ready);
+    const { container, rerender } = renderAt('/browser', ready);
     const tabs = container.querySelector('[data-page-layer]');
     expect(tabs).not.toBeNull();
 
@@ -907,7 +915,7 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     expect(container.querySelector('[data-page-layer]')).toBe(tabs);
 
     // A slide page stacks over the tabs layer, which stays mounted beneath it.
-    mockLocation.pathname = '/settings/general';
+    mockLocation.pathname = '/history';
     rerender(<PageRouter />);
     expect(container.querySelectorAll('[data-page-layer]')).toHaveLength(2);
     expect(tabs?.isConnected).toBe(true);
@@ -1001,14 +1009,14 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('receive'));
   });
 
-  it('sends the retired /pending-notes to the Activity tab with its Pending filter chosen', () => {
+  it('sends the retired /pending-notes to Activity in a sliding FullScreenPage with its Pending filter chosen', () => {
     renderAt('/pending-notes', ready);
     expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/history?filter=pending&view=list');
     cleanup();
 
-    // Where that redirect lands: the Activity page, which reads `filter` off the location.
+    // Where that redirect lands: the Activity page pushed over the tab stack.
     renderAt('/history', ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('all-history'));
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('all-history'));
   });
 
   it('/history-details/:transactionId passes the id into HistoryDetails', () => {
@@ -1417,14 +1425,14 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     expect(screen.queryByTestId('predictions-root')).not.toBeInTheDocument();
   });
 
-  it('renders /predictions inside FullScreenPage (preserving 5 BottomNav tabs) and subroutes cleanly', () => {
+  it('renders /predictions inside TabLayout and subroutes in FullScreenPage when enabled', () => {
     mockPredictionsAvailability.canOpenPredictions = true;
     mockPredictionsAvailability.tradeAvailable = true;
     mockPredictionsAvailability.recoveryAvailable = true;
 
     const { unmount } = renderAt('/predictions', ready);
-    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-root'));
-    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('predictions-root'));
+    expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
     unmount();
 
     renderAt('/predictions/event/101', ready);

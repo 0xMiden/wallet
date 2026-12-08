@@ -12995,10 +12995,6 @@
     "message": "Spread",
     "englishSource": "Spread"
   },
-  "predictionsBrowseCta": {
-    "message": "Ansehen",
-    "englishSource": "Explore"
-  },
   "predictionsBurnerLoadErrorBody": {
     "message": "Isolierte Prognosekonten konnten nicht abgeleitet werden. Erneut entsperren oder Recovery Phrase nutzen.",
     "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
@@ -13140,10 +13136,6 @@
   "predictionsDestinationAddress": {
     "message": "Zieladresse",
     "englishSource": "Trading address"
-  },
-  "predictionsDiscoverySubtitle": {
-    "message": "Ereignischancen onchain handeln",
-    "englishSource": "Trade live event odds onchain"
   },
   "predictionsEstCost": {
     "message": "Gesch. Kosten",

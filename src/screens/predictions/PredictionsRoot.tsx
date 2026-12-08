@@ -15,7 +15,8 @@ import {
   SearchInput,
   SegmentedControl,
   Skeleton,
-  TabHeaderAction
+  TabHeaderAction,
+  TabRootHeader
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -93,6 +94,7 @@ export const PredictionsRoot: FC = () => {
   const [cancelOrderError, setCancelOrderError] = useState<string | null>(null);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const pendingActionRouteRef = useRef<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const flowRef = useRef<FlowHandle | null>(null);
 
   useEffect(() => {
@@ -100,6 +102,17 @@ export const PredictionsRoot: FC = () => {
     return () => {
       flowRef.current?.complete();
     };
+  }, []);
+
+  useEffect(() => {
+    const onReset = () => {
+      setSearch('');
+      setCategory('all');
+      setSortBy('volume');
+      scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    window.addEventListener('predictions-tab-reset', onReset);
+    return () => window.removeEventListener('predictions-tab-reset', onReset);
   }, []);
 
   const termsVersion = predictionsConfig?.termsVersion ?? null;
@@ -204,15 +217,21 @@ export const PredictionsRoot: FC = () => {
   const toolbarActions = (
     <div className="flex items-center gap-1.5">
       {openOrders.length > 0 && (
-        <Pill
-          size="sm"
-          tone="selected"
-          accent="predictions"
-          onClick={() => setOrdersOpen(true)}
+        <button
+          type="button"
           data-testid="predictions-open-orders-trigger"
+          onClick={() => setOrdersOpen(true)}
+          className="group -my-1.5 inline-flex min-h-11 items-center focus-visible:outline-none"
         >
-          {t('predictionsOpenOrdersChip', { count: openOrders.length })}
-        </Pill>
+          <Pill
+            size="sm"
+            tone="selected"
+            accent="predictions"
+            className="cursor-pointer group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions"
+          >
+            {t('predictionsOpenOrdersChip', { count: openOrders.length })}
+          </Pill>
+        </button>
       )}
       {command ? (
         <button
@@ -220,9 +239,9 @@ export const PredictionsRoot: FC = () => {
           aria-label={t('predictionsHistoryTitle')}
           data-testid="predictions-history-btn"
           onClick={() => navigate('/predictions/history')}
-          className="flex size-8 items-center justify-center rounded-full border border-hairline bg-page text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+          className="flex size-11 items-center justify-center rounded-full border border-hairline bg-page text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
         >
-          <Icon name={IconName.Time} size="xs" />
+          <Icon name={IconName.Time} size="md" />
         </button>
       ) : (
         <TabHeaderAction
@@ -275,7 +294,7 @@ export const PredictionsRoot: FC = () => {
             aria-pressed={isStarred}
             data-testid={`predictions-watchlist-toggle-${outcome.outcomeId}`}
             onClick={() => toggleWatchlist(outcome.outcomeId)}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+            className="-mr-1.5 -my-1.5 flex size-11 shrink-0 items-center justify-center rounded-full transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
           >
             <WatchlistStarIcon filled={isStarred} />
           </button>
@@ -399,7 +418,7 @@ export const PredictionsRoot: FC = () => {
                 toggleWatchlist(primary.outcomeId);
               }
             }}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+            className="-mr-1.5 -my-1.5 flex size-11 shrink-0 items-center justify-center rounded-full transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
           >
             <WatchlistStarIcon filled={isStarred} />
           </button>
@@ -435,13 +454,8 @@ export const PredictionsRoot: FC = () => {
     );
   };
 
-  return (
-    <SubPageLayout
-      data-testid="predictions-root"
-      title={t('predictions')}
-      onBack={handleBack}
-      headerActions={!command ? toolbarActions : undefined}
-    >
+  const bodyContent = (
+    <>
       {burnerLoadError && (
         <Notice
           tone="warning"
@@ -498,10 +512,12 @@ export const PredictionsRoot: FC = () => {
                 data-testid="predictions-burner-address"
                 data-address={activeBurner.address}
                 onClick={() => setSwitcherOpen(true)}
-                className="flex items-center gap-1 rounded-full bg-page px-2.5 py-1 text-badge text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+                className="group -my-2 inline-flex min-h-11 items-center focus-visible:outline-none"
               >
-                <span>{truncateAddress(activeBurner.address, false, 4)}</span>
-                <Icon name={IconName.ChevronDown} size="xs" fill="currentColor" />
+                <span className="flex items-center gap-1 rounded-full bg-page px-2.5 py-1 text-badge text-muted transition-colors group-hover:text-ink group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions">
+                  <span>{truncateAddress(activeBurner.address, false, 4)}</span>
+                  <Icon name={IconName.ChevronDown} size="xs" fill="currentColor" />
+                </span>
               </button>
             )}
             {command && toolbarActions}
@@ -645,33 +661,54 @@ export const PredictionsRoot: FC = () => {
           <span className="text-title-section font-bold text-ink">
             {t('predictionsMarketsHeading', { count: filteredGroups.length })}
           </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Pill
-              size="sm"
-              tone={category === 'watchlist' ? 'selected' : 'neutral'}
-              accent="predictions"
-              icon={<WatchlistStarIcon filled={category === 'watchlist'} />}
+          <div className="-my-2 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              aria-pressed={category === 'watchlist'}
               data-testid="predictions-cat-watchlist"
               onClick={() => setCategory(cur => (cur === 'watchlist' ? 'all' : 'watchlist'))}
+              className="group inline-flex min-h-11 items-center focus-visible:outline-none"
             >
-              {t('predictionsCategoryWatchlist')}
-            </Pill>
-            <Pill
-              size="sm"
-              tone={sortBy === 'volume' ? 'selected' : 'neutral'}
-              accent="predictions"
+              <Pill
+                size="sm"
+                tone={category === 'watchlist' ? 'selected' : 'neutral'}
+                accent="predictions"
+                icon={<WatchlistStarIcon filled={category === 'watchlist'} />}
+                className="cursor-pointer group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions"
+              >
+                {t('predictionsCategoryWatchlist')}
+              </Pill>
+            </button>
+            <button
+              type="button"
+              aria-pressed={sortBy === 'volume'}
               onClick={() => setSortBy('volume')}
+              className="group inline-flex min-h-11 items-center focus-visible:outline-none"
             >
-              {t('predictionsSortVolume')}
-            </Pill>
-            <Pill
-              size="sm"
-              tone={sortBy === 'ending' ? 'selected' : 'neutral'}
-              accent="predictions"
+              <Pill
+                size="sm"
+                tone={sortBy === 'volume' ? 'selected' : 'neutral'}
+                accent="predictions"
+                className="cursor-pointer group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions"
+              >
+                {t('predictionsSortVolume')}
+              </Pill>
+            </button>
+            <button
+              type="button"
+              aria-pressed={sortBy === 'ending'}
               onClick={() => setSortBy('ending')}
+              className="group inline-flex min-h-11 items-center focus-visible:outline-none"
             >
-              {t('predictionsSortEndingSoon')}
-            </Pill>
+              <Pill
+                size="sm"
+                tone={sortBy === 'ending' ? 'selected' : 'neutral'}
+                accent="predictions"
+                className="cursor-pointer group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions"
+              >
+                {t('predictionsSortEndingSoon')}
+              </Pill>
+            </button>
           </div>
         </div>
 
@@ -772,6 +809,30 @@ export const PredictionsRoot: FC = () => {
           </div>
         </DrawerContent>
       </Drawer>
-    </SubPageLayout>
+    </>
+  );
+
+  if (command) {
+    return (
+      <SubPageLayout data-testid="predictions-root" title={t('predictions')} onBack={handleBack}>
+        {bodyContent}
+      </SubPageLayout>
+    );
+  }
+
+  return (
+    <div
+      data-testid="predictions-root"
+      data-address={activeBurner?.address}
+      className="flex min-h-0 flex-1 flex-col bg-app-bg"
+    >
+      <TabRootHeader title={t('predictions')} actions={toolbarActions} />
+      <div
+        ref={scrollRef}
+        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-[calc(6rem+var(--wallet-control-safe-bottom,0px))] scroll-pb-24"
+      >
+        {bodyContent}
+      </div>
+    </div>
   );
 };

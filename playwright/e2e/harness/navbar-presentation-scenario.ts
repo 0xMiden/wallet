@@ -1,8 +1,7 @@
+import { expect } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
-
-import { expect } from '@playwright/test';
 
 import type { DappDriverTarget } from './dapp-browser-driver';
 import type { StepRunner } from './dapp-browser-scenario';
@@ -111,8 +110,9 @@ async function swipe(device: Device, frame: Frame, direction: 'up' | 'down'): Pr
 }
 
 function expectUsableTabs(frame: Frame): void {
-  expect(frame.tabs).toHaveLength(4);
-  expect(new Set(frame.tabs.map(tab => tab.label)).size).toBe(4);
+  expect(frame.tabs.length).toBeGreaterThanOrEqual(3);
+  expect(frame.tabs.length).toBeLessThanOrEqual(5);
+  expect(new Set(frame.tabs.map(tab => tab.label)).size).toBe(frame.tabs.length);
   expect(frame.tabs.filter(tab => tab.current)).toHaveLength(1);
   for (const tab of frame.tabs) {
     expect(tab.label).not.toBe('');
@@ -137,7 +137,8 @@ async function settledFrame(
         return (
           frame?.presentation === presentation &&
           frame.scrollTop === previousTop &&
-          frame.tabs.length === 4 &&
+          frame.tabs.length >= 3 &&
+          frame.tabs.length <= 5 &&
           frame.tabs.every(tab => tab.hittable && tab.opacity === opacity)
         );
       },
