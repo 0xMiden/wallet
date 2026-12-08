@@ -150,7 +150,7 @@ describe('validatePerpsUserAction', () => {
         { type: 'usdClassTransfer', amount: '50', toPerp: true, nonce: 1 },
         { closeOnly: true, maxBuilderFeeBps: 0 }
       ).ok
-    ).toBe(false);
+    ).toBe(true);
     expect(
       validatePerpsUserAction(
         { type: 'usdClassTransfer', amount: '50', toPerp: false, nonce: 1 },

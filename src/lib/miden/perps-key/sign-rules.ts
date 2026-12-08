@@ -180,9 +180,6 @@ export function validatePerpsUserAction(
       if (typeof action.toPerp !== 'boolean' || !isNonEmptyPositiveDecimal(action.amount)) {
         return { ok: false, reason: 'Malformed usdClassTransfer payload' };
       }
-      if (opts.closeOnly && action.toPerp) {
-        return { ok: false, reason: 'Close-Only mode blocks transfers into Perp margin' };
-      }
       return { ok: true };
     }
     case 'withdraw3': {
