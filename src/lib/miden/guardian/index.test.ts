@@ -4206,6 +4206,176 @@ describe('MultisigService', () => {
       expect(multisig.signProposal).not.toHaveBeenCalled();
     });
 
+    it('labels a Guardian proposal from the persisted header without loading the full account', async () => {
+      const { Multisig } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
+        '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js'
+      );
+      const accountId = '0x000000000000000000000000000001';
+      const commitment = `0x${'11'.repeat(32)}`;
+      const header = {
+        id: () => ({ toString: () => accountId }),
+        nonce: () => ({ asInt: () => 6n }),
+        to_commitment: () => ({ toHex: () => commitment })
+      };
+      const get = jest.fn(async () => header);
+      const list = jest.fn(async () => [header]);
+      const client = { accounts: { get, list } };
+      const multisig = new Multisig(
+        header as never,
+        { threshold: 1, signerCommitments: [commitment], guardianCommitment: commitment },
+        {} as never,
+        { commitment, scheme: 'falcon' } as never,
+        client as never,
+        accountId,
+        'https://node.test'
+      );
+      const labeler = multisig as unknown as {
+        resolveProposalLabel(method: string, options: object): Promise<{ nonce: number; baseCommitment: string }>;
+      };
+
+      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+        nonce: 7,
+        baseCommitment: commitment
+      });
+      expect(get).not.toHaveBeenCalled();
+      expect(list).toHaveBeenCalledTimes(1);
+
+      const trap = new WebAssembly.RuntimeError('synthetic header read trap');
+      list.mockRejectedValueOnce(trap);
+      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(trap);
+      expect(get).not.toHaveBeenCalled();
+
+      const stopped = [
+        new WasmClientPoisonedError('watchdog'),
+        new Error('Header read aborted', {
+          cause: Object.assign(new Error('Stopped'), { name: 'OperationAbortedError' })
+        }),
+        new Error('WebClient terminated')
+      ];
+      for (const error of stopped) {
+        list.mockRejectedValueOnce(error);
+        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(error);
+      }
+      expect(get).not.toHaveBeenCalled();
+
+      const abort = new DOMException('The operation was cancelled.', 'AbortError');
+      const beforeAbort = list.mock.calls.length;
+      list.mockRejectedValueOnce(abort);
+      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(abort);
+      expect(list).toHaveBeenCalledTimes(beforeAbort + 1);
+      expect(get).not.toHaveBeenCalled();
+
+      list.mockRejectedValueOnce(new Error('Invalid header for another account'));
+      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+        nonce: 7,
+        baseCommitment: commitment
+      });
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(get).toHaveBeenCalledWith(accountId);
+
+      const readTrap = () => {
+        throw trap;
+      };
+      const free = jest.fn(() => {
+        throw new Error('synthetic cleanup failure after WASM trap');
+      });
+      const trappedHeaders = [
+        { ...header, id: () => ({ toString: readTrap, free }) },
+        { ...header, nonce: () => ({ asInt: readTrap, free }) },
+        { ...header, to_commitment: () => ({ toHex: readTrap, free }) }
+      ];
+      for (const trappedHeader of trappedHeaders) {
+        list.mockResolvedValueOnce([trappedHeader]);
+        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(trap);
+      }
+      expect(free).not.toHaveBeenCalled();
+    });
+
+    it('reuses validated Guardian signer config only while the stored commitment matches', async () => {
+      const { Multisig } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
+        '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js'
+      );
+      const { AccountInspector } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
+        '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/inspector.js'
+      );
+      const accountId = '0x000000000000000000000000000001';
+      const firstSigner = `0x${'11'.repeat(32)}`;
+      const secondSigner = `0x${'22'.repeat(32)}`;
+      const makeState = (commitment: string, signer: string) => ({
+        account: { to_commitment: () => ({ toHex: () => commitment }) },
+        header: { id: () => ({ toString: () => accountId }), to_commitment: () => ({ toHex: () => commitment }) },
+        signer
+      });
+      const first = makeState(`0x${'33'.repeat(32)}`, firstSigner);
+      const replacement = makeState(`0x${'44'.repeat(32)}`, secondSigner);
+      let stored = first;
+      const get = jest.fn(async () => stored.account);
+      const list = jest.fn(async () => [stored.header]);
+      const inspect = jest.spyOn(AccountInspector, 'fromAccount').mockImplementation(account => {
+        const signer = Object.is(account, first.account) ? first.signer : replacement.signer;
+        return {
+          threshold: 1,
+          numSigners: 1,
+          signerCommitments: [signer],
+          signers: [{ commitment: signer, scheme: 'falcon' }],
+          guardianCommitment: firstSigner,
+          guardianScheme: 'falcon',
+          procedureThresholds: new Map()
+        } as ReturnType<typeof AccountInspector.fromAccount>;
+      });
+      const multisig = new Multisig(
+        first.account as never,
+        { threshold: 1, signerCommitments: [firstSigner], guardianCommitment: firstSigner },
+        {} as never,
+        { commitment: firstSigner, scheme: 'falcon' } as never,
+        { accounts: { get, list }, syncChain: jest.fn(async () => {}) } as never,
+        accountId,
+        'https://node.test'
+      );
+      const sdk = multisig as unknown as {
+        refreshConfigFromStore(): Promise<void>;
+        getLocalProposal(id: string): { accountId: string; metadata: { proposalType: string } };
+        verifyProposalMetadataBinding(proposal: unknown): Promise<void>;
+      };
+      const refresh = () => sdk.refreshConfigFromStore();
+
+      try {
+        await refresh();
+        await refresh();
+        expect(get).toHaveBeenCalledTimes(1);
+
+        stored = replacement;
+        await refresh();
+        expect(multisig.signerCommitments).toEqual([secondSigner]);
+        expect(get).toHaveBeenCalledTimes(2);
+
+        stored = first;
+        await refresh();
+        expect(multisig.signerCommitments).toEqual([firstSigner]);
+        expect(get).toHaveBeenCalledTimes(3);
+
+        multisig.signerCommitments = [secondSigner];
+        await refresh();
+        expect(multisig.signerCommitments).toEqual([firstSigner]);
+
+        const lookup = jest
+          .spyOn(sdk, 'getLocalProposal')
+          .mockReturnValue({ accountId, metadata: { proposalType: 'custom' } });
+        const verify = jest.spyOn(sdk, 'verifyProposalMetadataBinding').mockResolvedValue(undefined);
+        try {
+          await expect(multisig.createTransactionProposalRequest(firstSigner)).rejects.toThrow(
+            'Cannot execute a custom proposal via executeProposal'
+          );
+          expect(get).toHaveBeenCalledTimes(3);
+        } finally {
+          lookup.mockRestore();
+          verify.mockRestore();
+        }
+      } finally {
+        inspect.mockRestore();
+      }
+    });
+
     it('signs an imported switch proposal from the SDK cache without listing pending proposals', async () => {
       const { Multisig } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
         '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js'

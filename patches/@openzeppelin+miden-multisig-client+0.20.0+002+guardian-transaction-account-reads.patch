@@ -1,0 +1,182 @@
+diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
+--- a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
++++ b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
+@@ -213,6 +213,41 @@
+         (error.status === 400 || error.status === 422) &&
+         /unknown variant `Miden`/.test(error.body));
+ }
++function isStoppedAccountRead(error) {
++    const seen = new Set();
++    try {
++        for (let cause = error; cause && typeof cause === 'object' && !seen.has(cause); cause = cause.cause) {
++            seen.add(cause);
++            if ((typeof WebAssembly !== 'undefined' && cause instanceof WebAssembly.RuntimeError) ||
++                cause.name === 'WasmClientPoisonedError' ||
++                cause.name === 'OperationAbortedError' ||
++                cause.name === 'AbortError' ||
++                cause.message === 'Client terminated' ||
++                cause.message === 'WebClient terminated') {
++                return true;
++            }
++        }
++        return false;
++    }
++    catch {
++        return true;
++    }
++}
++function readAccountValue(handle, read) {
++    let release = true;
++    try {
++        return read(handle);
++    }
++    catch (error) {
++        release = !isStoppedAccountRead(error);
++        throw error;
++    }
++    finally {
++        if (release) {
++            handle.free?.();
++        }
++    }
++}
+ export class Multisig {
+     account;
+     threshold;
+@@ -336,7 +371,7 @@
+             return options.nonce;
+         }
+         const labelled = account ?? (await this.getStoreAccount());
+-        const next = labelled.nonce().asInt() + 1n;
++        const next = readAccountValue(labelled.nonce(), nonce => nonce.asInt()) + 1n;
+         if (next > BigInt(Number.MAX_SAFE_INTEGER)) {
+             throw new Error(`${method}: the account nonce ${next - 1n} is too large to label a proposal with as a number; pass options.nonce`);
+         }
+@@ -353,11 +388,52 @@
+      * base it has moved past, and a proposal on one it has not cannot execute.
+      */
+     async resolveProposalLabel(method, options, legacyArgs = []) {
+-        const account = await this.getStoreAccount();
+-        return {
++        const label = async (account) => ({
+             nonce: await this.resolveProposalNonce(method, options, legacyArgs, account),
+-            baseCommitment: normalizeHexWord(account.to_commitment().toHex()),
+-        };
++            baseCommitment: this.readAccountCommitment(account),
++        });
++        return (await this.withStoreAccountHeader(label)) ?? label(await this.getStoreAccount());
++    }
++    readAccountCommitment(account) {
++        return readAccountValue(account.to_commitment(), commitment => normalizeHexWord(commitment.toHex()));
++    }
++    async withStoreAccountHeader(read) {
++        const accounts = this.midenClient.accounts;
++        if (typeof accounts.list !== 'function') {
++            return null;
++        }
++        let headers;
++        try {
++            headers = await accounts.list();
++        }
++        catch (error) {
++            if (isStoppedAccountRead(error)) {
++                throw error;
++            }
++            // One unreadable row can fail the bulk list. Let the caller read just this account.
++            return null;
++        }
++        let stopped = false;
++        try {
++            for (const header of headers) {
++                const matches = readAccountValue(header.id(), id => id.toString()) === this._accountId;
++                if (matches) {
++                    return await read(header);
++                }
++            }
++            return null;
++        }
++        catch (error) {
++            stopped = isStoppedAccountRead(error);
++            throw error;
++        }
++        finally {
++            if (!stopped) {
++                for (const header of headers) {
++                    header.free?.();
++                }
++            }
++        }
+     }
+     /**
+      * Read the current ordered signer public-key commitments from account
+@@ -740,11 +816,27 @@
+      * on the cache. With no store record the cache, last read from the store or
+      * the loaded snapshot, is kept.
+      */
+-    async refreshConfigFromStore() {
++    async refreshConfigFromStore(useSnapshot = false) {
++        const cached = this.storeConfig;
++        if (cached) {
++            const commitment = await this.withStoreAccountHeader(header => this.readAccountCommitment(header));
++            if (this.storeConfig === cached && commitment === cached.commitment) {
++                this.applyDetectedConfig(cached.detected);
++                return commitment;
++            }
++        }
+         const account = await this.readStoreAccount();
++        if (!account && !useSnapshot) {
++            this.storeConfig = undefined;
++            return null;
++        }
++        const selected = account ?? this.account;
++        const detected = this.adoptConfigFromAccount(selected);
++        const commitment = this.readAccountCommitment(selected);
+         if (account) {
+-            this.adoptConfigFromAccount(account);
++            this.storeConfig = { commitment, detected };
+         }
++        return commitment;
+     }
+     /**
+      * Refresh the cache from `account` where a stale cache is tolerable (a
+@@ -769,10 +861,16 @@
+     adoptConfigFromAccount(account) {
+         const detected = AccountInspector.fromAccount(account);
+         assertCompleteDetectedConfig(detected);
++        this.storeConfig = undefined;
+         this.account = account;
++        this.applyDetectedConfig(detected);
++        return detected;
++    }
++    applyDetectedConfig(detected) {
+         this.threshold = detected.threshold;
+-        this.signerCommitments = detected.signerCommitments;
+-        this.signers = detected.signers;
++        // The Wallet can change the public signer list between refreshes.
++        this.signerCommitments = [...detected.signerCommitments];
++        this.signers = detected.signers.map(signer => ({ ...signer }));
+         this.guardianCommitment = detected.guardianCommitment;
+         this.guardianScheme = detected.guardianScheme;
+         this.procedureThresholds = new Map(detected.procedureThresholds);
+@@ -2232,9 +2330,7 @@
+         const normalizedProposalId = normalizeHexWord(proposalId);
+         // The binding probe re-executes the producer's request at the store's sync height.
+         await this.syncChain();
+-        const storeAccount = await this.getStoreAccount();
+-        this.adoptConfigFromAccount(storeAccount);
+-        const localCommitment = normalizeHexWord(storeAccount.to_commitment().toHex());
++        const localCommitment = await this.refreshConfigFromStore(true);
+         const delta = await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId);
+         const existing = this.getLocalProposal(proposalId);
+         const proposal = this.proposalFactory().fromDelta(delta, normalizedProposalId, existing?.metadata, existing?.signatures ?? []);
+@@ -2426,9 +2522,7 @@
+         // Verification and execution run at the store's sync height.
+         await this.syncChain();
+         await this.verifyProposalMetadataBinding(proposal);
+-        const storeAccount = await this.getStoreAccount();
+-        this.adoptConfigFromAccount(storeAccount);
+-        const localCommitment = normalizeHexWord(storeAccount.to_commitment().toHex());
++        const localCommitment = await this.refreshConfigFromStore(true);
+         const metadata = proposal.metadata;
+         // Reject custom proposals before any advice assembly or GUARDIAN ack push:
+         // the SDK cannot rebuild an opaque custom transaction, and the rejection
