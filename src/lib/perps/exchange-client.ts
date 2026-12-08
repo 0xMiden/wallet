@@ -259,6 +259,9 @@ export function buildPerpsExchangeClient(opts: {
         throwIfAborted(signal);
         const ensured = await opts.signer.perpsEnsureAgent(accountPublicKey, burnerIndex, options);
         if (!ensured.alreadyApproved) {
+          if (!ensured.approveAgentAction || !ensured.signature || ensured.nonce === undefined) {
+            throw new PerpsError('UNKNOWN', 'perpsErrorUnknown', 'Missing approveAgent payload');
+          }
           const resp = await postExchange(
             {
               action: ensured.approveAgentAction,

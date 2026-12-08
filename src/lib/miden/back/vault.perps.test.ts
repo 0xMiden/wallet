@@ -197,9 +197,11 @@ describe('Vault Perps key management and structured signing', () => {
     expect(JSON.stringify(ensured)).not.toContain(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).privateKey.slice(2));
 
     // Verify approveAgent EIP-712 signature recovers to burner 0 address
-    const { typedData } = hashPerpsUserAction('mainnet', ensured.approveAgentAction);
+    expect(ensured.approveAgentAction).toBeDefined();
+    expect(ensured.signature).toBeDefined();
+    const { typedData } = hashPerpsUserAction('mainnet', ensured.approveAgentAction!);
     const sigHex =
-      `${ensured.signature.r}${ensured.signature.s.slice(2)}${ensured.signature.v === 27 ? '1b' : '1c'}` as Hex;
+      `${ensured.signature!.r}${ensured.signature!.s.slice(2)}${ensured.signature!.v === 27 ? '1b' : '1c'}` as Hex;
     const approveSigner = await recoverTypedDataAddress({ ...typedData, signature: sigHex });
     expect(approveSigner.toLowerCase()).toBe(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address.toLowerCase());
 
@@ -666,6 +668,52 @@ describe('Vault Perps key management and structured signing', () => {
       expect(signed.agentAddress).toBe(rotated.agentAddress);
     } finally {
       storageSetHook = null;
+    }
+  });
+
+  it('fast-paths already-approved ensurePerpsAgent without decrypting EVM key, allocating nonces, or signing', async () => {
+    const vault = await createSeededVault();
+    const ensured = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet');
+    expect(ensured.alreadyApproved).toBe(false);
+    expect(ensured.approveAgentAction).toBeDefined();
+    expect(ensured.signature).toBeDefined();
+    expect(typeof ensured.nonce).toBe('number');
+
+    await vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', ensured.agentAddress);
+
+    let storageWrites = 0;
+    const fetchEvmSpy = jest.spyOn(
+      vault as unknown as { fetchEvmPrivateKeyForPerps: (accountPublicKey: string) => Promise<Hex> },
+      'fetchEvmPrivateKeyForPerps'
+    );
+    try {
+      storageSetHook = () => {
+        storageWrites += 1;
+      };
+
+      const fast = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet');
+      expect(fast).toEqual({
+        agentAddress: ensured.agentAddress,
+        alreadyApproved: true
+      });
+      expect(fast.approveAgentAction).toBeUndefined();
+      expect(fast.signature).toBeUndefined();
+      expect(fast.nonce).toBeUndefined();
+      expect(storageWrites).toBe(0);
+      expect(fetchEvmSpy).not.toHaveBeenCalled();
+
+      // forceRotate still rotates key, persists unapproved record, and signs approveAgent.
+      const rotated = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet', { forceRotate: true });
+      expect(rotated.alreadyApproved).toBe(false);
+      expect(rotated.agentAddress).not.toBe(ensured.agentAddress);
+      expect(rotated.approveAgentAction).toBeDefined();
+      expect(rotated.signature).toBeDefined();
+      expect(typeof rotated.nonce).toBe('number');
+      expect(storageWrites).toBeGreaterThan(0);
+      expect(fetchEvmSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      storageSetHook = null;
+      fetchEvmSpy.mockRestore();
     }
   });
 });

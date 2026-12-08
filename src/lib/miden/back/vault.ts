@@ -85,6 +85,7 @@ import {
   HotKeyRotatedOutVerdict,
   ImportedAccountBackup,
   KeyDerivation,
+  PerpsEnsureAgentResult,
   SignEvmOperation,
   WalletAccount,
   WalletBackupMaterial,
@@ -3434,24 +3435,26 @@ export class Vault {
     burnerIndex: number,
     network: HyperliquidNetwork,
     opts: { forceRotate?: boolean } = {}
-  ): Promise<{
-    agentAddress: Address;
-    approveAgentAction: Extract<HyperliquidUserActionPayload, { type: 'approveAgent' }>;
-    signature: HyperliquidWireSignature;
-    nonce: number;
-    alreadyApproved: boolean;
-  }> {
+  ): Promise<PerpsEnsureAgentResult> {
     const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
     return this.enqueuePerpsScope(this.perpsAgentQueues, scopeKey, () =>
       withError('Failed to prepare Perps trading agent', async () => {
-        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-        const burner = derivePerpsBurnerKey(evmRootKey, burnerIndex);
         const storageKey = perpsAgentSecretKeyStrgKey(scopeKey);
 
         let agentRecord: StoredPerpsAgentKey | null =
           !opts.forceRotate && (await isStored(storageKey))
             ? await fetchAndDecryptOne<StoredPerpsAgentKey>(storageKey, this.vaultKey)
             : null;
+
+        if (agentRecord?.approved) {
+          return {
+            agentAddress: agentRecord.address,
+            alreadyApproved: true
+          };
+        }
+
+        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+        const burner = derivePerpsBurnerKey(evmRootKey, burnerIndex);
 
         if (!agentRecord) {
           let candidateBytes = secp256k1.utils.randomSecretKey();

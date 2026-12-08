@@ -1947,4 +1947,46 @@ describe('perps exchange-client', () => {
       })
     ).rejects.toThrow(PerpsError);
   });
+
+  it('accepts alreadyApproved:true without approveAgent fields and rejects alreadyApproved:false missing approveAgent payload', async () => {
+    const storage = createMemoryStorage();
+    const fetchMock = jest.fn(async () => jsonRes({ status: 'ok', response: { type: 'default' } }));
+    const infoClient = buildPerpsInfoClient({
+      apiUrl: 'https://hl.test',
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+
+    const fastSigner = makeSigner({
+      perpsEnsureAgent: jest.fn(async () => ({
+        agentAddress: AGENT,
+        alreadyApproved: true
+      }))
+    });
+    const fastClient = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient,
+      signer: fastSigner,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      storage
+    });
+    await expect(fastClient.ensureAgentApproved(ACC, 0)).resolves.toBe(AGENT);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fastSigner.perpsMarkAgentApproved).not.toHaveBeenCalled();
+
+    const malformedSigner = makeSigner({
+      perpsEnsureAgent: jest.fn(async () => ({
+        agentAddress: AGENT,
+        alreadyApproved: false
+      }))
+    });
+    const malformedClient = buildPerpsExchangeClient({
+      apiUrl: 'https://hl.test',
+      infoClient,
+      signer: malformedSigner,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      storage
+    });
+    await expect(malformedClient.ensureAgentApproved(ACC, 0)).rejects.toThrow('Missing approveAgent payload');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
