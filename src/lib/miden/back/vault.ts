@@ -3228,6 +3228,23 @@ export class Vault {
     return run;
   }
 
+  private perpsBurnersQueues = new Map<string, Promise<unknown>>();
+  private perpsAgentQueues = new Map<string, Promise<unknown>>();
+
+  private enqueuePerpsScope<T>(
+    queues: Map<string, Promise<unknown>>,
+    scopeKey: string,
+    op: () => Promise<T>
+  ): Promise<T> {
+    const prevQueue = queues.get(scopeKey) ?? Promise.resolve();
+    const run = prevQueue.catch(() => undefined).then(op);
+    queues.set(
+      scopeKey,
+      run.catch(() => undefined)
+    );
+    return run;
+  }
+
   private async readOrSeedPerpsBurners(accountPublicKey: string): Promise<PerpsBurnerMetadata[]> {
     const normKey = normPerpsAccountKey(accountPublicKey);
     const storageKey = perpsBurnersStrgKey(normKey);
@@ -3250,7 +3267,9 @@ export class Vault {
   }
 
   async listPerpsBurners(accountPublicKey: string): Promise<PerpsBurnerMetadata[]> {
-    return withError('Failed to list Perps trading addresses', () => this.readOrSeedPerpsBurners(accountPublicKey));
+    return this.enqueuePerpsScope(this.perpsBurnersQueues, normPerpsAccountKey(accountPublicKey), () =>
+      withError('Failed to list Perps trading addresses', () => this.readOrSeedPerpsBurners(accountPublicKey))
+    );
   }
 
   async previewPerpsBurnerAddresses(
@@ -3280,26 +3299,28 @@ export class Vault {
   }
 
   async createPerpsBurner(accountPublicKey: string, alias?: string): Promise<PerpsBurnerMetadata> {
-    return withError('Failed to create Perps trading address', async () => {
-      const normKey = normPerpsAccountKey(accountPublicKey);
-      const existing = await this.readOrSeedPerpsBurners(accountPublicKey);
-      const maxIdx = existing.reduce((max, item) => Math.max(max, item.index), -1);
-      const nextIdx = maxIdx + 1;
-      if (nextIdx > MAX_PERPS_BURNER_INDEX) {
-        throw new PublicError('Maximum number of Perps trading addresses reached');
-      }
-      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-      const derived = derivePerpsBurnerKey(evmRootKey, nextIdx);
-      const cleanAlias = alias?.trim().slice(0, 32) || `Trading ${nextIdx + 1}`;
-      const record: PerpsBurnerMetadata = {
-        index: nextIdx,
-        address: derived.address,
-        alias: cleanAlias,
-        createdAt: Date.now()
-      };
-      await encryptAndSaveMany([[perpsBurnersStrgKey(normKey), [...existing, record]]], this.vaultKey);
-      return record;
-    });
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(this.perpsBurnersQueues, normKey, () =>
+      withError('Failed to create Perps trading address', async () => {
+        const existing = await this.readOrSeedPerpsBurners(accountPublicKey);
+        const maxIdx = existing.reduce((max, item) => Math.max(max, item.index), -1);
+        const nextIdx = maxIdx + 1;
+        if (nextIdx > MAX_PERPS_BURNER_INDEX) {
+          throw new PublicError('Maximum number of Perps trading addresses reached');
+        }
+        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+        const derived = derivePerpsBurnerKey(evmRootKey, nextIdx);
+        const cleanAlias = alias?.trim().slice(0, 32) || `Trading ${nextIdx + 1}`;
+        const record: PerpsBurnerMetadata = {
+          index: nextIdx,
+          address: derived.address,
+          alias: cleanAlias,
+          createdAt: Date.now()
+        };
+        await encryptAndSaveMany([[perpsBurnersStrgKey(normKey), [...existing, record]]], this.vaultKey);
+        return record;
+      })
+    );
   }
 
   async renamePerpsBurner(
@@ -3307,55 +3328,59 @@ export class Vault {
     burnerIndex: number,
     alias: string
   ): Promise<PerpsBurnerMetadata[]> {
-    return withError('Failed to rename Perps trading address', async () => {
-      const trimmed = alias.trim();
-      if (!trimmed || trimmed.length > 32) {
-        throw new PublicError('Trading address alias must be 1 to 32 characters');
-      }
-      const normKey = normPerpsAccountKey(accountPublicKey);
-      const list = await this.readOrSeedPerpsBurners(accountPublicKey);
-      if (!list.some(b => b.index === burnerIndex)) {
-        throw new PublicError('Perps trading address not found');
-      }
-      const updated = list.map(b => (b.index === burnerIndex ? { ...b, alias: trimmed } : b));
-      await encryptAndSaveMany([[perpsBurnersStrgKey(normKey), updated]], this.vaultKey);
-      return updated;
-    });
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(this.perpsBurnersQueues, normKey, () =>
+      withError('Failed to rename Perps trading address', async () => {
+        const trimmed = alias.trim();
+        if (!trimmed || trimmed.length > 32) {
+          throw new PublicError('Trading address alias must be 1 to 32 characters');
+        }
+        const list = await this.readOrSeedPerpsBurners(accountPublicKey);
+        if (!list.some(b => b.index === burnerIndex)) {
+          throw new PublicError('Perps trading address not found');
+        }
+        const updated = list.map(b => (b.index === burnerIndex ? { ...b, alias: trimmed } : b));
+        await encryptAndSaveMany([[perpsBurnersStrgKey(normKey), updated]], this.vaultKey);
+        return updated;
+      })
+    );
   }
 
   async restorePerpsBurners(
     accountPublicKey: string,
     discovered: Array<{ index: number; activatedOnHyperCore?: boolean }>
   ): Promise<PerpsBurnerMetadata[]> {
-    return withError('Failed to restore Perps trading addresses', async () => {
-      const normKey = normPerpsAccountKey(accountPublicKey);
-      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-      const existing = await this.readOrSeedPerpsBurners(accountPublicKey);
-      const byIndex = new Map<number, PerpsBurnerMetadata>(existing.map(b => [b.index, b]));
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(this.perpsBurnersQueues, normKey, () =>
+      withError('Failed to restore Perps trading addresses', async () => {
+        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+        const existing = await this.readOrSeedPerpsBurners(accountPublicKey);
+        const byIndex = new Map<number, PerpsBurnerMetadata>(existing.map(b => [b.index, b]));
 
-      for (const item of discovered) {
-        if (!Number.isSafeInteger(item.index) || item.index < 0 || item.index > MAX_PERPS_BURNER_INDEX) continue;
-        const current = byIndex.get(item.index);
-        if (current) {
-          if (item.activatedOnHyperCore !== undefined) {
-            byIndex.set(item.index, { ...current, activatedOnHyperCore: item.activatedOnHyperCore });
+        for (const item of discovered) {
+          if (!Number.isSafeInteger(item.index) || item.index < 0 || item.index > MAX_PERPS_BURNER_INDEX) continue;
+          const current = byIndex.get(item.index);
+          if (current) {
+            if (item.activatedOnHyperCore !== undefined) {
+              byIndex.set(item.index, { ...current, activatedOnHyperCore: item.activatedOnHyperCore });
+            }
+          } else {
+            const derived = derivePerpsBurnerKey(evmRootKey, item.index);
+            byIndex.set(item.index, {
+              index: item.index,
+              address: derived.address,
+              alias: `Trading ${item.index + 1}`,
+              createdAt: Date.now(),
+              ...(item.activatedOnHyperCore === undefined ? {} : { activatedOnHyperCore: item.activatedOnHyperCore })
+            });
           }
-        } else {
-          const derived = derivePerpsBurnerKey(evmRootKey, item.index);
-          byIndex.set(item.index, {
-            index: item.index,
-            address: derived.address,
-            alias: `Trading ${item.index + 1}`,
-            createdAt: Date.now(),
-            ...(item.activatedOnHyperCore === undefined ? {} : { activatedOnHyperCore: item.activatedOnHyperCore })
-          });
         }
-      }
 
-      const sorted = [...byIndex.values()].sort((a, b) => a.index - b.index);
-      await encryptAndSaveMany([[perpsBurnersStrgKey(normKey), sorted]], this.vaultKey);
-      return sorted;
-    });
+        const sorted = [...byIndex.values()].sort((a, b) => a.index - b.index);
+        await encryptAndSaveMany([[perpsBurnersStrgKey(normKey), sorted]], this.vaultKey);
+        return sorted;
+      })
+    );
   }
 
   async ensurePerpsAgent(
@@ -3370,57 +3395,60 @@ export class Vault {
     nonce: number;
     alreadyApproved: boolean;
   }> {
-    return withError('Failed to prepare Perps trading agent', async () => {
-      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-      const burner = derivePerpsBurnerKey(evmRootKey, burnerIndex);
-      const storageKey = perpsAgentSecretKeyStrgKey(perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network));
+    const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
+    return this.enqueuePerpsScope(this.perpsAgentQueues, scopeKey, () =>
+      withError('Failed to prepare Perps trading agent', async () => {
+        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+        const burner = derivePerpsBurnerKey(evmRootKey, burnerIndex);
+        const storageKey = perpsAgentSecretKeyStrgKey(scopeKey);
 
-      let agentRecord: StoredPerpsAgentKey | null =
-        !opts.forceRotate && (await isStored(storageKey))
-          ? await fetchAndDecryptOne<StoredPerpsAgentKey>(storageKey, this.vaultKey)
-          : null;
+        let agentRecord: StoredPerpsAgentKey | null =
+          !opts.forceRotate && (await isStored(storageKey))
+            ? await fetchAndDecryptOne<StoredPerpsAgentKey>(storageKey, this.vaultKey)
+            : null;
 
-      if (!agentRecord) {
-        let candidateBytes = secp256k1.utils.randomSecretKey();
-        let scalar = BigInt(`0x${bytesToHex(candidateBytes)}`);
-        while (scalar <= 0n || scalar >= SECP256K1_ORDER) {
-          candidateBytes = secp256k1.utils.randomSecretKey();
-          scalar = BigInt(`0x${bytesToHex(candidateBytes)}`);
+        if (!agentRecord) {
+          let candidateBytes = secp256k1.utils.randomSecretKey();
+          let scalar = BigInt(`0x${bytesToHex(candidateBytes)}`);
+          while (scalar <= 0n || scalar >= SECP256K1_ORDER) {
+            candidateBytes = secp256k1.utils.randomSecretKey();
+            scalar = BigInt(`0x${bytesToHex(candidateBytes)}`);
+          }
+          const privateKey: Hex = `0x${bytesToHex(candidateBytes)}`;
+          const account = privateKeyToAccount(privateKey);
+          agentRecord = {
+            privateKey,
+            address: account.address,
+            createdAt: Date.now(),
+            approved: false
+          };
+          await encryptAndSaveMany([[storageKey, agentRecord]], this.vaultKey);
         }
-        const privateKey: Hex = `0x${bytesToHex(candidateBytes)}`;
-        const account = privateKeyToAccount(privateKey);
-        agentRecord = {
-          privateKey,
-          address: account.address,
-          createdAt: Date.now(),
-          approved: false
+
+        const nonce = await this.allocatePerpsNonce(accountPublicKey, burnerIndex, network);
+        const approveAgentAction: Extract<HyperliquidUserActionPayload, { type: 'approveAgent' }> = {
+          type: 'approveAgent',
+          hyperliquidChain: network === 'mainnet' ? 'Mainnet' : 'Testnet',
+          signatureChainId: '0x66eee',
+          agentAddress: agentRecord.address,
+          agentName: 'Bread',
+          nonce
         };
-        await encryptAndSaveMany([[storageKey, agentRecord]], this.vaultKey);
-      }
+        const rawSig = await signPerpsUserActionTypedData(
+          privateKeyToAccount(burner.privateKey),
+          network,
+          approveAgentAction
+        );
 
-      const nonce = await this.allocatePerpsNonce(accountPublicKey, burnerIndex, network);
-      const approveAgentAction: Extract<HyperliquidUserActionPayload, { type: 'approveAgent' }> = {
-        type: 'approveAgent',
-        hyperliquidChain: network === 'mainnet' ? 'Mainnet' : 'Testnet',
-        signatureChainId: '0x66eee',
-        agentAddress: agentRecord.address,
-        agentName: 'Bread',
-        nonce
-      };
-      const rawSig = await signPerpsUserActionTypedData(
-        privateKeyToAccount(burner.privateKey),
-        network,
-        approveAgentAction
-      );
-
-      return {
-        agentAddress: agentRecord.address,
-        approveAgentAction,
-        signature: signatureToHyperliquidWire(rawSig),
-        nonce,
-        alreadyApproved: agentRecord.approved
-      };
-    });
+        return {
+          agentAddress: agentRecord.address,
+          approveAgentAction,
+          signature: signatureToHyperliquidWire(rawSig),
+          nonce,
+          alreadyApproved: agentRecord.approved
+        };
+      })
+    );
   }
 
   async markPerpsAgentApproved(
@@ -3429,17 +3457,20 @@ export class Vault {
     network: HyperliquidNetwork,
     agentAddress: Address
   ): Promise<void> {
-    return withError('Failed to mark Perps trading agent approved', async () => {
-      const storageKey = perpsAgentSecretKeyStrgKey(perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network));
-      if (!(await isStored(storageKey))) throw new PublicError('AGENT_NOT_INITIALIZED');
-      const existing = await fetchAndDecryptOne<StoredPerpsAgentKey>(storageKey, this.vaultKey);
-      if (existing.address.toLowerCase() !== agentAddress.toLowerCase()) {
-        throw new PublicError('AGENT_MISMATCH');
-      }
-      if (!existing.approved) {
-        await encryptAndSaveMany([[storageKey, { ...existing, approved: true }]], this.vaultKey);
-      }
-    });
+    const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
+    return this.enqueuePerpsScope(this.perpsAgentQueues, scopeKey, () =>
+      withError('Failed to mark Perps trading agent approved', async () => {
+        const storageKey = perpsAgentSecretKeyStrgKey(scopeKey);
+        if (!(await isStored(storageKey))) throw new PublicError('AGENT_NOT_INITIALIZED');
+        const existing = await fetchAndDecryptOne<StoredPerpsAgentKey>(storageKey, this.vaultKey);
+        if (existing.address.toLowerCase() !== agentAddress.toLowerCase()) {
+          throw new PublicError('AGENT_MISMATCH');
+        }
+        if (!existing.approved) {
+          await encryptAndSaveMany([[storageKey, { ...existing, approved: true }]], this.vaultKey);
+        }
+      })
+    );
   }
 
   async signPerpsL1Action(

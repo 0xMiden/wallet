@@ -360,4 +360,77 @@ describe('Vault Perps key management and structured signing', () => {
     await expect(vault.previewPerpsBurnerAddresses(TEST_ACC_PUB, -1, 5)).rejects.toThrow(PublicError);
     await expect(vault.previewPerpsBurnerAddresses(TEST_ACC_PUB, 0, 25)).rejects.toThrow(PublicError);
   });
+
+  it('serializes concurrent burner metadata writes and agent key lifecycle operations per scope', async () => {
+    const vault = await createSeededVault();
+    const [b1, b2] = await Promise.all([
+      vault.createPerpsBurner(TEST_ACC_PUB, 'Alpha'),
+      vault.createPerpsBurner(TEST_ACC_PUB, 'Beta')
+    ]);
+    expect([b1.index, b2.index].sort((a, b) => a - b)).toEqual([1, 2]);
+    const listedAfterCreate = await vault.listPerpsBurners(TEST_ACC_PUB);
+    expect(listedAfterCreate.map(b => b.index)).toEqual([0, 1, 2]);
+
+    await Promise.all([
+      vault.renamePerpsBurner(TEST_ACC_PUB, 1, 'Desk A'),
+      vault.restorePerpsBurners(TEST_ACC_PUB, [{ index: 2, activatedOnHyperCore: true }])
+    ]);
+    const listedAfterUpdates = await vault.listPerpsBurners(TEST_ACC_PUB);
+    expect(listedAfterUpdates.find(b => b.index === 1)?.alias).toBe('Desk A');
+    expect(listedAfterUpdates.find(b => b.index === 2)?.activatedOnHyperCore).toBe(true);
+
+    const [agentA, agentB] = await Promise.all([
+      vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet'),
+      vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet')
+    ]);
+    expect(agentB.agentAddress).toBe(agentA.agentAddress);
+    await expect(
+      Promise.all([
+        vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', agentA.agentAddress),
+        vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet', { forceRotate: true })
+      ])
+    ).resolves.toBeDefined();
+  });
+
+  it('isolates per-scope queue errors and serializes initial listPerpsBurners seeding with createPerpsBurner', async () => {
+    const vault = await createSeededVault();
+    const [listed, created] = await Promise.all([
+      vault.listPerpsBurners(TEST_ACC_PUB),
+      vault.createPerpsBurner(TEST_ACC_PUB, 'Second')
+    ]);
+    expect(listed.map(b => b.index)).toEqual([0]);
+    expect(created.index).toBe(1);
+
+    const [created2, listedDuringCreate, renamedDuringCreate] = await Promise.all([
+      vault.createPerpsBurner(TEST_ACC_PUB, 'Third'),
+      vault.listPerpsBurners(TEST_ACC_PUB),
+      vault.renamePerpsBurner(TEST_ACC_PUB, 2, 'Renamed Third')
+    ]);
+    expect(created2.index).toBe(2);
+    expect(listedDuringCreate.map(b => b.index)).toEqual([0, 1, 2]);
+    expect(renamedDuringCreate.find(b => b.index === 2)?.alias).toBe('Renamed Third');
+
+    const [renameRes, createRes] = await Promise.allSettled([
+      vault.renamePerpsBurner(TEST_ACC_PUB, 99, 'Missing'),
+      vault.createPerpsBurner(TEST_ACC_PUB, 'Fourth')
+    ]);
+    expect(renameRes.status).toBe('rejected');
+    expect(createRes).toMatchObject({ status: 'fulfilled', value: { index: 3 } });
+
+    const ensured = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet');
+    const [badApprove, goodApprove] = await Promise.allSettled([
+      vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', FORWARDER),
+      vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', ensured.agentAddress)
+    ]);
+    expect(badApprove.status).toBe('rejected');
+    expect(goodApprove.status).toBe('fulfilled');
+    const afterApprove = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet');
+    expect(afterApprove.alreadyApproved).toBe(true);
+
+    const rotatePromise = vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet', { forceRotate: true });
+    const staleApprove = vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', ensured.agentAddress);
+    const rotated = await rotatePromise;
+    expect(rotated.agentAddress).not.toBe(ensured.agentAddress);
+    await expect(staleApprove).rejects.toThrow(PublicError);
+  });
 });
