@@ -99,7 +99,8 @@ export interface RelaySubmitOptions {
    * `deduct` mode only: gives a new reviewed fee for the same calls. Before any attempt after a wait or retry, the
    * submitter calls it when the quote of the current fee ends within `RELAY_FEE_RENEW_MARGIN_SECONDS` or names another
    * sequence. The new fee replaces the current reviewed fee for the next attempt. A failure that can pass with time
-   * waits in the same retry series; any other failure ends the submit.
+   * waits in the same retry series, and the account is read again before the next call; any other failure ends the
+   * submit.
    */
   renewFee?: () => Promise<RelayReviewedFee>;
 }
@@ -447,25 +448,29 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   }
 
   /**
-   * The options of an attempt after a wait or retry. In `deduct` mode the reviewed fee is renewed (`renewFee`) when it
-   * no longer holds for `account`. A passing renewal failure waits in the same series and asks again. Without
-   * `renewFee` the attempt refuses an expired fee as before (`quote-expired`).
+   * The options and the account of an attempt after a wait or retry. In `deduct` mode the reviewed fee is renewed
+   * (`renewFee`) when it no longer holds for `account`. A passing renewal failure waits in the same series, reads the
+   * account again (another batch of the address can land during the wait, and the next quote is for the sequence of
+   * that time) and checks the fee against it before it asks again. Without `renewFee` the attempt refuses an expired
+   * fee as before (`quote-expired`).
    */
   async function renewedOptions(
     options: RelaySubmitOptions,
     account: RelayAccount,
     series: RelayRetrySeries
-  ): Promise<RelaySubmitOptions> {
+  ): Promise<{ options: RelaySubmitOptions; account: RelayAccount }> {
     const { fee, renewFee } = options;
-    if (fee === undefined || renewFee === undefined || feeHolds(fee, account)) return options;
+    let current = account;
     for (;;) {
+      if (fee === undefined || renewFee === undefined || feeHolds(fee, current)) return { options, account: current };
       try {
         const renewed = await renewFee();
-        return { ...options, fee: { ...renewed, token: relayFeeToken(renewed.token) } };
+        return { options: { ...options, fee: { ...renewed, token: relayFeeToken(renewed.token) } }, account: current };
       } catch (error) {
         const delay = series.next(error);
         if (delay === null) throw error;
         await sleep(delay);
+        current = await readAccount(series);
       }
     }
   }
@@ -490,7 +495,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     });
     for (;;) {
       try {
-        if (checkFee) options = await renewedOptions(options, account, series);
+        if (checkFee) ({ options, account } = await renewedOptions(options, account, series));
         return await attempt(calls, account, options, series);
       } catch (error) {
         if (!(error instanceof RefusedPost)) throw error;

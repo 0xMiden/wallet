@@ -1202,6 +1202,38 @@ describe('the backoff after a passing refusal', () => {
       expect(submitted(h, 1).quote).toEqual(RENEWED.quote);
     });
 
+    it('reads the account again after a wait for the renewal, and signs for the sequence it shows', async () => {
+      const h = harness();
+      // Another batch of the address lands while the renewal waits: the third read shows the next sequence.
+      h.accounts = [deductAccount({ sequence: 3n }), deductAccount({ sequence: 3n }), deductAccount({ sequence: 4n })];
+      h.posts = [unfunded, 'succeeded'];
+      const next: RelayReviewedFee = { ...RENEWED, quote: { ...RENEWED.quote, sequence: 4n } };
+      const renewFee = jest.fn(async () => next).mockRejectedValueOnce(unfunded);
+      expect((await h.submitter.submit([CALL], { fee: SOON, renewFee })).hash).toBe(hashOf('a1'));
+      expect(h.accountQueries).toHaveLength(3);
+      expect(renewFee).toHaveBeenCalledTimes(2);
+      expect(h.sleeps).toEqual([5_000, 10_000]);
+      expect(submitted(h, 1).quote).toEqual(next.quote);
+    });
+
+    it('keeps a fee that holds for the account it reads after a wait for the renewal', async () => {
+      const h = harness();
+      // The reviewed quote is for sequence 4. The first read waited and shows 3; the read after the renewal wait shows 4.
+      h.accounts = [
+        new RelayUnavailableError('network', 'down'),
+        deductAccount({ sequence: 3n }),
+        deductAccount({ sequence: 4n })
+      ];
+      const reviewed = { ...USDC_FEE, quote: { ...QUOTE_PROOF, sequence: 4n } };
+      const renewFee = jest.fn(async (): Promise<RelayReviewedFee> => {
+        throw unfunded;
+      });
+      expect((await h.submitter.submit([CALL], { fee: reviewed, renewFee })).hash).toBe(hashOf('a1'));
+      expect(renewFee).toHaveBeenCalledTimes(1);
+      expect(h.accountQueries).toHaveLength(3);
+      expect(submitted(h, 0).quote).toEqual(reviewed.quote);
+    });
+
     it('ends with the failure of the renewal when the series ends, and signs nothing more', async () => {
       const h = harness();
       h.accounts = [deductAccount()];

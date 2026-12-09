@@ -93,8 +93,9 @@ as a `cause`) gives the failures that can pass with time: no answer (`network`, 
   `simulation_failed`, or a completed `busy` wait): read the account as required, then check the reviewed fee before
   signing. A fee whose quote ends within 30 seconds (`RELAY_FEE_RENEW_MARGIN_SECONDS`) or names another sequence is
   renewed through `options.renewFee` (the provider gives it from `feeFor`, which counts the new fee in place of the
-  refused one). A passing renewal failure waits in the same series and asks again; any other renewal failure, or the
-  end of the series, ends the submit with that error. Without `renewFee`, the attempt gives `quote-expired` as before.
+  refused one). A passing renewal failure waits in the same series, reads the account again and asks again when the
+  fee does not hold for that account; any other renewal failure, or the end of the series, ends the submit with that
+  error. Without `renewFee`, the attempt gives `quote-expired` as before.
 - The first attempt that no wait precedes does not call `renewFee`: a fee that does not hold gives `quote-expired`.
 - A POST whose outcome is not known and whose job the read does not find: POST the SAME signed batch again. The relay
   answers a batch id that it knows with its job, and the batch has one Calibur nonce, so it can never execute two
