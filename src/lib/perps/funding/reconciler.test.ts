@@ -62,7 +62,10 @@ describe('perps funding reconciler', () => {
     };
     const unavailable: IPerpsTransfer = { ...deposit, id: 'other-rail', rail: 'usdcx-cctp' };
     const pollTransferStatus = jest
-      .fn<ReturnType<PerpsFundingAdapter['pollTransferStatus']>, Parameters<PerpsFundingAdapter['pollTransferStatus']>>()
+      .fn<
+        ReturnType<PerpsFundingAdapter['pollTransferStatus']>,
+        Parameters<PerpsFundingAdapter['pollTransferStatus']>
+      >()
       .mockResolvedValueOnce({ status: 'completed' })
       .mockResolvedValueOnce({ status: 'pending', errorMessage: pending.errorMessage });
     const usdClassTransfer = jest.fn();

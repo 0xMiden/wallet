@@ -273,9 +273,8 @@ describe('PerpsOrderEntry', () => {
     render(<PerpsOrderEntry coin="BTC" />);
 
     expect(screen.getByRole('radio', { name: 'perpsShort' })).toHaveAttribute('aria-checked', 'true');
-    if (!isMarket) {
-      expect(screen.getByTestId('perps-limit-price-input')).toHaveValue('101000');
-    }
+    const limitInput = screen.queryByTestId('perps-limit-price-input') as HTMLInputElement | null;
+    expect(limitInput?.value).toBe(isMarket ? undefined : '101000');
     fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.005' } });
     expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
 
