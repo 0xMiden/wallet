@@ -2779,4 +2779,121 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       releaseListNonTerminal?.();
     }
   });
+
+  it('recovers non-restored settling rows on expired/reverted/404 relay jobs when Arbitrum USDC remains and preserves Close-Only refund direction (C-62)', async () => {
+    const snap = makeSnapshot();
+    const expiredJobId = `0x${'a1'.repeat(32)}` as Hex;
+    const retriedJobId = `0x${'b2'.repeat(32)}` as Hex;
+    const txHashOld = `0x${'c3'.repeat(32)}` as Hex;
+    const txHashNew = `0x${'d4'.repeat(32)}` as Hex;
+    let balance = parseUnits('50', 6);
+    const signedBatches: unknown[] = [];
+    const fetchRelayJobFn = jest.fn();
+    const perpsSignBurnerEvmOp = jest.fn(async (_acc, _idx, req) => {
+      if (req.op === 'batch') signedBatches.push(req);
+      return { op: 'batch' as const, digest: retriedJobId, signature: `0x${'55'.repeat(65)}` as Hex };
+    });
+    const submitRelayFn = jest.fn(async () => ({
+      id: retriedJobId,
+      state: 'succeeded' as const,
+      txHash: txHashNew
+    }));
+    const rows: IPerpsTransfer[] = [];
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: {} as PerpsExchangeClient,
+      signer: { perpsSignBurnerEvmOp } as unknown as PerpsSignerPort,
+      fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n })),
+      fetchRelayAccount: jest.fn(async () => ({
+        chainId: 42161,
+        address: BURNER,
+        mode: 'sponsor' as const,
+        executor: EXECUTOR,
+        feeRecipient: null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [{ token: ARB_USDC, balance }]
+      })) as never,
+      submitRelayFn: submitRelayFn as never,
+      fetchRelayJobFn: fetchRelayJobFn as never,
+      transferStore: {
+        add: async r => {
+          rows.push({ ...r });
+        },
+        update: async (id, patch) => {
+          const idx = rows.findIndex(r => r.id === id);
+          if (idx >= 0) rows[idx] = { ...rows[idx]!, ...patch };
+        },
+        listNonTerminalByBurner: async () => []
+      }
+    });
+
+    const settlingDeposit: IPerpsTransfer = {
+      id: 'dep-settling-expired',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'settling',
+      amountUsd: '50',
+      externalId: expiredJobId,
+      createdAt: 1,
+      updatedAt: 1
+    };
+    rows.push({ ...settlingDeposit });
+
+    // 1. Expired job on non-restored settling deposit with burner balance >= 1 USDC re-relays instead of failing terminally.
+    fetchRelayJobFn.mockResolvedValueOnce({ id: expiredJobId, state: 'expired', txHash: txHashOld });
+    const recoveredExpired = await adapter.pollTransferStatus(settlingDeposit, snap);
+    expect(recoveredExpired).toMatchObject({ status: 'completed', externalId: retriedJobId, txHash: txHashNew });
+    expect(submitRelayFn).toHaveBeenCalledTimes(1);
+
+    // 2. 404 RelayApiError not_found on non-restored settling deposit with burner balance >= 1 USDC also falls through to re-relay.
+    fetchRelayJobFn.mockRejectedValueOnce(new RelayApiError('not_found', 404, 'Relay job not found'));
+    const recoveredNotFound = await adapter.pollTransferStatus(settlingDeposit, snap);
+    expect(recoveredNotFound).toMatchObject({ status: 'completed', externalId: retriedJobId, txHash: txHashNew });
+    expect(submitRelayFn).toHaveBeenCalledTimes(2);
+
+    // 3. Interrupted Close-Only refund settling job ('reverted') re-relays as Close-Only withdrawal refund (even if closeOnly flipped false).
+    const refundSettling: IPerpsTransfer = {
+      ...settlingDeposit,
+      id: 'dep-settling-refund-reverted',
+      errorMessage: 'Returning Arbitrum USDC to Miden (Close-Only mode)'
+    };
+    rows.push({ ...refundSettling });
+    fetchRelayJobFn.mockResolvedValueOnce({ id: expiredJobId, state: 'reverted', txHash: txHashOld });
+    const recoveredRefund = await adapter.pollTransferStatus(refundSettling, snap, { closeOnly: false });
+    expect(recoveredRefund).toMatchObject({ status: 'refunded', externalId: retriedJobId, txHash: txHashNew });
+    expect(submitRelayFn).toHaveBeenCalledTimes(3);
+    expect(
+      planPerpsBurnerEvmSignature(signedBatches[2], {
+        burnerAddress: BURNER,
+        cctpConfig: snap.config!.perps!.funding!.cctp!,
+        relayConfig: RELAY_CFG,
+        nowSeconds: Math.floor(Date.now() / 1000),
+        closeOnly: true,
+        withdrawTarget: {
+          executorDomain: 0,
+          midenDomain: 100,
+          executor: EXECUTOR,
+          handler: HANDLER,
+          xReserve: EXECUTOR,
+          usdc: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+          expectedMidenRecipient: midenAccountRefToXReserveRecipient(MIDEN_ACC)
+        }
+      }).op
+    ).toBe('batch');
+
+    // 4. Negative guard: reverted settling job with 0n balance stays terminal 'failed' without re-signing or submitting.
+    balance = 0n;
+    fetchRelayJobFn.mockResolvedValueOnce({ id: expiredJobId, state: 'reverted', txHash: txHashOld });
+    const settledFailed = await adapter.pollTransferStatus(settlingDeposit, snap);
+    expect(settledFailed).toMatchObject({ status: 'failed', externalId: expiredJobId, txHash: txHashOld });
+    expect(submitRelayFn).toHaveBeenCalledTimes(3);
+  });
 });

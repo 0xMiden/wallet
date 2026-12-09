@@ -1105,9 +1105,6 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       }
       const isRefund = row.direction === 'deposit' && row.errorMessage === CLOSE_ONLY_REFUND_NOTE;
       const successStatus = isRefund ? 'refunded' : 'completed';
-      if (row.status === 'settling' && isValidRelayJobId(row.externalId)) {
-        return pollRelayJobReadOnly(row.externalId, snapshot, 'settling', signal, successStatus, isRefund);
-      }
       if (isValidRelayJobId(row.externalId)) {
         try {
           const recovered = await pollRelayJobReadOnly(
@@ -1139,7 +1136,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
           }
         }
       }
-      const closeOnlyRefund = opts?.closeOnly === true && row.direction === 'deposit';
+      const closeOnlyRefund = isRefund || (opts?.closeOnly === true && row.direction === 'deposit');
       const mode = closeOnlyRefund ? 'withdraw' : row.direction;
       return relayArbitrumBatch(row, snapshot, mode, closeOnlyRefund, signal);
     }
