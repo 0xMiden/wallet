@@ -573,10 +573,11 @@ describe('PredictionsRoot', () => {
     act(() => usePredictionsStore.setState({ questionGroups: [], markets: [binary] }));
     mockRuntime = { ...mockRuntime, closeOnly: true };
     view.rerender(<PredictionsRoot />);
-    for (const side of ['yes', 'no']) {
-      fireEvent.click(screen.getByTestId(`predictions-quick-${side}-101`));
-      expect(navigate).toHaveBeenLastCalledWith('/predictions/event/101');
-    }
+    jest.mocked(navigate).mockClear();
+    fireEvent.click(screen.getByTestId('predictions-quick-yes-101'));
+    fireEvent.click(screen.getByTestId('predictions-quick-no-101'));
+    expect(navigate).toHaveBeenNthCalledWith(1, '/predictions/event/101');
+    expect(navigate).toHaveBeenNthCalledWith(2, '/predictions/event/101');
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
   });
 

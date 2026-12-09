@@ -348,6 +348,8 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     const first = await fetchPredictionBurnerAccountSnapshot(client, BURNER, [MARKET_5]);
     expect(first.snapshot).toMatchObject({
       spotUsdcAvailableUsd: '10',
+      perpWithdrawableUsd: '11',
+      perpAccountValueUsd: '21',
       openOrders: [{ oid: 19 }],
       holdings: [{ side: 1, markPx: '0.4', holdShares: '0', marketValueUsd: '4.0000' }]
     });
@@ -355,12 +357,23 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     fetchSpotClearinghouseState.mockRejectedValueOnce(new Error('Spot unavailable'));
     fetchFrontendOpenOrders.mockRejectedValueOnce(new Error('Orders unavailable'));
     fetchSettledOutcomesForHoldings.mockRejectedValueOnce(new Error('Settlement unavailable'));
+    fetchClearinghouseState.mockResolvedValueOnce({
+      marginSummary: { accountValue: '30' },
+      withdrawable: '14',
+      assetPositions: []
+    });
     const warm = await fetchPredictionBurnerAccountSnapshot(client, BURNER, [MARKET_5], first.snapshot ?? undefined);
 
     expect(warm).toMatchObject({
       ok: false,
       settledOutcomes: {},
-      snapshot: { spotUsdcUsd: '12', spotUsdcAvailableUsd: '10', openOrders: [{ oid: 19 }], perpWithdrawableUsd: '11' }
+      snapshot: {
+        spotUsdcUsd: '12',
+        spotUsdcAvailableUsd: '10',
+        openOrders: [{ oid: 19 }],
+        perpWithdrawableUsd: '14',
+        perpAccountValueUsd: '30'
+      }
     });
     expect(warm.snapshot?.holdings).toEqual(first.snapshot?.holdings);
   });
