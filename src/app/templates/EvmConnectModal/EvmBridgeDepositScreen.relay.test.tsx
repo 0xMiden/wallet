@@ -1977,6 +1977,31 @@ describe('EvmBridgeDepositScreen from a relay source: processing and success', (
     expect(mockPending).toEqual([]);
   });
 
+  it('saves one pending deposit when "Try again" is tapped twice before the first write ends', async () => {
+    await startEthDeposit();
+    await setRow('failed', { error: 'The relay did not send the deposit.' });
+    const save = jest.mocked(savePendingRelayDeposit);
+    const savedBefore = save.mock.calls.length;
+    // The first write stays out until the test lets it go, as a slow storage does.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const write = save.getMockImplementation();
+    save.mockImplementationOnce(async deposit => {
+      await held;
+      await write?.(deposit);
+    });
+    const again = screen.getByTestId('deposit-processing-relay-again');
+    fireEvent.click(again);
+    fireEvent.click(again);
+    release();
+    await settle();
+
+    expect(save.mock.calls.length - savedBefore).toBe(1);
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(2);
+  });
+
   it('offers no "Try again" for a failed row whose deposit transaction was sent', async () => {
     await startEthDeposit();
     await setRow('failed', { error: 'The deposit reverted', evmTxHash: `0x${'cd'.repeat(32)}` });

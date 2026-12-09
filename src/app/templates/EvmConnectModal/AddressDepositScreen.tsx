@@ -212,6 +212,8 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   // The pending deposits whose start this mounted screen runs. The start turn in storage guards every other page and
   // mount.
   const startedIds = useRef(new Set<string>());
+  // True while a "Try again" of a failed deposit saves its new pending record (`handleRelayAgain`).
+  const relayAgainRunning = useRef(false);
   // False after the screen is gone: a backoff series of the arrival pricing then stops before its next try.
   const screenMounted = useRef(true);
   useEffect(() => {
@@ -889,30 +891,37 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   // to the address step, so the start runs again from its first step (the arrival check, the fees and quotes at
   // arrival, the start) and makes a new row with a new backoff series. The row of a pending deposit takes its id, so
   // the new id gives the new row its own: the failed row stays failed. Nothing starts while the funds are not at the
-  // address.
+  // address. One call runs at a time: a second tap while the storage write is out would save a second record under
+  // another id.
   const handleRelayAgain = useCallback(async () => {
-    if (pendingDeposit === null) return;
-    const again: PendingRelayDeposit = { ...pendingDeposit, id: createPendingRelayDepositId() };
+    if (pendingDeposit === null || relayAgainRunning.current) return;
+    relayAgainRunning.current = true;
     try {
-      await savePendingRelayDeposit(again);
-    } catch (err) {
-      console.error('[EvmBridgeDepositScreen] the pending deposit could not be saved again', err);
-      return;
+      const again: PendingRelayDeposit = { ...pendingDeposit, id: createPendingRelayDepositId() };
+      try {
+        await savePendingRelayDeposit(again);
+      } catch (err) {
+        console.error('[EvmBridgeDepositScreen] the pending deposit could not be saved again', err);
+        return;
+      }
+      startedIds.current.delete(pendingDeposit.id);
+      setPendingDeposit(again);
+      quoteRequestedFor.current = null;
+      confirming.current = false;
+      setBridgeTxId(null);
+      setRelayStartError(null);
+      setArrivalBurn(null);
+      setArrivalPricing(null);
+      setStartPhase('idle');
+      setSlowStatus('idle');
+      setSlowError(null);
+      resetEpoch();
+      setConfirmSettled(count => count + 1);
+      setRelayStep('address');
+    } finally {
+      // Also after a write that failed: a later tap can try again.
+      relayAgainRunning.current = false;
     }
-    startedIds.current.delete(pendingDeposit.id);
-    setPendingDeposit(again);
-    quoteRequestedFor.current = null;
-    confirming.current = false;
-    setBridgeTxId(null);
-    setRelayStartError(null);
-    setArrivalBurn(null);
-    setArrivalPricing(null);
-    setStartPhase('idle');
-    setSlowStatus('idle');
-    setSlowError(null);
-    resetEpoch();
-    setConfirmSettled(count => count + 1);
-    setRelayStep('address');
   }, [
     confirming,
     pendingDeposit,
