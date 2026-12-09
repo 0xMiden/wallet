@@ -194,12 +194,15 @@ for (const theme of ['light', 'dark'] as const) {
           ({ responseEnd, domContentLoadedEventEnd, loadEventEnd }) =>
             ({ responseEnd, domContentLoadedEventEnd, loadEventEnd })
         )[0],
-        paints: performance.getEntriesByType('paint').map(({ name, startTime }) => ({ name, startTime }))
+        paints: performance.getEntriesByType('paint').map(({ name, startTime }) => ({ name, startTime })),
+        marks: performance.getEntriesByType('mark')
+          .filter(({ name }) => name.startsWith('sidebar-startup:'))
+          .map(({ name, startTime }) => ({ name, startTime }))
       })`;
       const readSnapshot = `({ summary: ${readProbe}, nativeTiming: ${includeNativeTiming ? readNativeTiming : 'undefined'} })`;
       const snapshot = await new Promise<{
         summary?: SidebarSummary;
-        nativeTiming?: Pick<SidebarTiming, 'navigation' | 'paints'> & { timeOrigin: number };
+        nativeTiming?: Pick<SidebarTiming, 'navigation' | 'paints' | 'marks'> & { timeOrigin: number };
       }>((resolveSnapshot, reject) => {
         const connection = new WebSocket(target.webSocketDebuggerUrl);
         const close = () => {
@@ -494,7 +497,7 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
-        writeFileSync(sidebarHtml, sidebarSource);
+        writeFileSync(sidebarHtml, sidebarSource.replace('<html', '<html data-sidebar-startup-probe'));
         activate();
         await expect.poll(panelCount).toBe(1);
         await expect.poll(sidebarSnapshot).toMatchObject({ present: true, summary: undefined });
@@ -554,6 +557,7 @@ for (const theme of ['light', 'dark'] as const) {
           expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
           await persistDiagnostic('warm-native-timing', { clickedAt, ...nativeTiming });
           expect.soft(nativeTiming?.paints.some(paint => paint.name === 'first-contentful-paint')).toBe(true);
+          expect.soft(nativeTiming?.marks.some(mark => mark.name === 'sidebar-startup:cached-home-inserted')).toBe(true);
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
