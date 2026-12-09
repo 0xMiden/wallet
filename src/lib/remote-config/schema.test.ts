@@ -1908,4 +1908,48 @@ describe('predictions config section', () => {
       )
     ).toBeNull();
   });
+
+  it('defaults omitted Predictions options while honoring an explicit platform switch', () => {
+    const predictions = {
+      apiUrl: validPredictions.apiUrl,
+      wsBaseUrl: validPredictions.wsBaseUrl,
+      isTestnet: false,
+      maxBuilderFeeBps: 0,
+      termsVersion: validPredictions.termsVersion,
+      platforms: { ios: false }
+    };
+    const parsed = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions }),
+      'mainnet'
+    );
+    expect(parsed?.predictions).toEqual({
+      ...predictions,
+      venue: 'hyperliquid-hip4',
+      minOrderNotionalUsd: 10,
+      platforms: { ios: false, android: true, extension: true, desktop: true }
+    });
+  });
+
+  it.each([1, 1000])('preserves the %s USD Predictions limit with CCTP as the only funding rail', min => {
+    const parsed = parseBridgeConfig(
+      doc({
+        network: 'mainnet',
+        features: { earn: true, predictions: true },
+        predictions: { ...validPredictions, minOrderNotionalUsd: min, funding: { cctp: validCctp } }
+      }),
+      'mainnet'
+    );
+    expect(parsed?.predictions?.minOrderNotionalUsd).toBe(min);
+    expect(parsed?.predictions?.funding).toEqual({ cctp: validCctp });
+  });
+
+  it('requires a Predictions section only when the feature is enabled', () => {
+    expect(
+      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: true } }), 'mainnet')
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: false } }), 'mainnet')
+        ?.features.predictions
+    ).toBe(false);
+  });
 });
