@@ -10,7 +10,7 @@ export function eligibilityFixtureUrl(): string {
   return url.origin;
 }
 
-export type EligibilityFeature = 'wallet' | 'earn' | 'swap' | 'perps';
+export type EligibilityFeature = 'wallet' | 'earn' | 'swap' | 'perps' | 'predictions';
 
 export async function setEligibilityFixtureState(
   state: EligibilityFixtureState,

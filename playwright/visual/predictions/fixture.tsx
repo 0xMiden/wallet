@@ -1,0 +1,51 @@
+// Store seeder for the fast headless Predictions visual harness.
+import {
+  ACTIVE_SNAPSHOT,
+  buildBookForMid,
+  buildCandlesForMid,
+  BURNER_0,
+  DAY_MS,
+  EMPTY_SNAPSHOT,
+  FIXTURE_GROUPS,
+  FIXTURE_MARKETS,
+  getVisualFixtureMode,
+  NOW_MS,
+  SETTLED_104,
+  type VisualFixtureMode
+} from './stubs';
+import { usePredictionsStore } from '../../../src/lib/predictions/store';
+
+export { getVisualFixtureMode, type VisualFixtureMode };
+
+export function seedPredictionsFixtureStore(mode: VisualFixtureMode = getVisualFixtureMode()): void {
+  const isExposed = mode === 'active' || mode === 'closeOnly';
+  const snap = isExposed ? ACTIVE_SNAPSHOT : EMPTY_SNAPSHOT;
+  usePredictionsStore.setState({
+    loaded: true,
+    exposureChecking: false,
+    burnerLoadError: null,
+    closeOnly: mode === 'closeOnly',
+    acceptedTermsVersion: mode === 'onboarding' ? undefined : '1',
+    burners: [{ index: 0, address: BURNER_0, alias: 'Predictions 1', createdAt: NOW_MS - 7 * DAY_MS }],
+    activeBurnerIndex: 0,
+    burnerSnapshots: { 0: snap },
+    markets: FIXTURE_MARKETS,
+    questionGroups: FIXTURE_GROUPS,
+    settledOutcomes: { 104: SETTLED_104 },
+    orderBooks: {
+      101: buildBookForMid(101, 0.64),
+      103: buildBookForMid(103, 0.46)
+    },
+    candles: {
+      '101:0:1h': buildCandlesForMid(0.64),
+      '103:0:1h': buildCandlesForMid(0.46)
+    },
+    watchlist: [101],
+    hasActiveTransfers: false,
+    hasAnyExposure: isExposed,
+    totalExposureUsd: isExposed ? 132 : 0,
+    wsStatus: 'connected',
+    lastMidUpdateAt: NOW_MS,
+    feedStale: false
+  });
+}

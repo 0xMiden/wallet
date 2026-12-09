@@ -94,6 +94,7 @@ import { ReactComponent as More } from './more.svg';
 import { ReactComponent as PendingNotes } from './pending-notes.svg';
 import { ReactComponent as Perps } from './perps.svg';
 import { ReactComponent as PhoneRestore } from './phone-restore.svg';
+import { ReactComponent as Predictions } from './predictions.svg';
 import { ReactComponent as ProfileApps } from './profile-apps.svg';
 import { ReactComponent as ProfileBadge } from './profile-badge.svg';
 import { ReactComponent as QrScan } from './qr-scan.svg';
@@ -217,6 +218,7 @@ export enum IconName {
   More = 'more',
   PendingNotes = 'pending-notes',
   Perps = 'perps',
+  Predictions = 'predictions',
   QrScan = 'qr-scan',
   PhoneRestore = 'phone-restore',
   Refresh = 'refresh',
@@ -436,6 +438,8 @@ const IconSwitch = (props: IconProps) => {
       return <More {...props} />;
     case IconName.Perps:
       return <Perps {...props} />;
+    case IconName.Predictions:
+      return <Predictions {...props} />;
     case IconName.QrScan:
       return <QrScan {...props} />;
     case IconName.PhoneRestore:

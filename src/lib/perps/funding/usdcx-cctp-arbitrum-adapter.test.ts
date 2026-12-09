@@ -7,11 +7,18 @@ import { PerpsError } from 'lib/perps/errors';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { withPerpsMutex } from 'lib/perps/lock';
+import { formatPerpsDecimal } from 'lib/perps/precision';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
 import { midenAccountRefToXReserveRecipient } from 'lib/usdcx/recipient';
 
+import {
+  buildCctpArbitrumAdapterCore,
+  CCTP_CLOSE_ONLY_REFUND_NOTE,
+  normalizeValidatedCctpConfig,
+  type CctpPollResultBase
+} from './cctp-arbitrum-core';
 import {
   buildUsdcxCctpArbitrumAdapter,
   HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2,
@@ -80,7 +87,7 @@ function makeSnapshot(
       state: 'ready',
       network: isTestnet ? 'testnet' : 'mainnet',
       version: 1,
-      allowed: { wallet: true, earn: true, swap: true, perps: true }
+      allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
     },
     config: {
       network: isTestnet ? 'testnet' : 'mainnet',
@@ -1728,7 +1735,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       state: 'ready' as const,
       network: 'mainnet' as const,
       version: 1,
-      allowed: { wallet: true, earn: true, swap: true, perps: false }
+      allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
     };
     const closeOnlySnap = makeSnapshot({ relayDeposit: false });
     closeOnlySnap.geo = closeOnlySnapshotGeo;
@@ -3167,5 +3174,272 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it('forwards relayMutexTimeoutMs in executeDeposit so long burner contention avoids 15s timeout', async () => {
+    jest.useFakeTimers();
+    try {
+      const snap = makeSnapshot();
+      const rows: IPerpsTransfer[] = [];
+      const core = buildCctpArbitrumAdapterCore<IPerpsTransfer, CctpPollResultBase>({
+        label: 'Predictions',
+        minDepositUsd: 2,
+        minWithdrawUsd: 2.5,
+        activationFeeUsd: 1,
+        withdraw3FeeUsd: 1,
+        relayMutexPrefix: 'predictions-relay',
+        depositIdPrefix: 'predictions-cctp-dep',
+        relayMutexTimeoutMs: 90_000,
+        assertValidConfig: s =>
+          normalizeValidatedCctpConfig({
+            label: 'Predictions',
+            isTestnet: Boolean(s.config?.perps?.isTestnet),
+            cctp: s.config?.perps?.funding?.cctp,
+            relay: s.config?.relay
+          }),
+        isDepositAvailable: () => true,
+        formatDecimal: formatPerpsDecimal,
+        signBurnerOp: jest.fn(),
+        estimateBurnFee: jest.fn(async () => ({
+          outcome: 'measured' as const,
+          reserve: 100_000n,
+          faucetId: FAUCET_ID,
+          scope: 'mainnet'
+        })),
+        initiateBurn: jest.fn(async () => 'miden-burn-contended-tx'),
+        getUsdcxFaucetId: () => FAUCET_ID,
+        transferStore: {
+          add: async r => {
+            rows.push({ ...r });
+          },
+          update: async (id, patch) => {
+            const idx = rows.findIndex(r => r.id === id);
+            if (idx >= 0) rows[idx] = { ...rows[idx]!, ...patch };
+          },
+          listNonTerminalByBurner: async () => []
+        },
+        markFailedBestEffort: async () => {},
+        executeWithdrawCustom: async () => {
+          throw new Error('unused');
+        }
+      });
+
+      const lockKey = `predictions-relay:${BURNER.toLowerCase()}`;
+      const holder = withPerpsMutex(
+        lockKey,
+        () =>
+          new Promise<void>(resolve => {
+            setTimeout(resolve, 20_000);
+          }),
+        30_000
+      );
+
+      let depositOutcome: { ok: true; status: string; midenTxId?: string } | { ok: false; message: string } | null =
+        null;
+      const depositPromise = core
+        .executeDeposit({
+          snapshot: snap,
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          burnerActivated: false,
+          amountUsd: '25'
+        })
+        .then(
+          res => {
+            depositOutcome = { ok: true, status: res.transfer.status, midenTxId: res.transfer.midenTxId };
+          },
+          err => {
+            depositOutcome = { ok: false, message: err instanceof Error ? err.message : String(err) };
+          }
+        );
+
+      await jest.advanceTimersByTimeAsync(20_000);
+      await Promise.all([holder, depositPromise]);
+
+      expect(depositOutcome).toEqual({
+        ok: true,
+        status: 'submitted',
+        midenTxId: 'miden-burn-contended-tx'
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.status).toBe('submitted');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('emits clearSubstage: true only on terminal poll outcomes when emitClearSubstage is enabled', async () => {
+    const baseSnap = makeSnapshot({ relayDeposit: true });
+    const baseRow: IPerpsTransfer = {
+      id: 'cctp-substage-row',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '50',
+      feeUsd: '0.025',
+      expectedNetUsd: '48.975',
+      createdAt: 1_000,
+      updatedAt: 1_000
+    };
+
+    let relayBalance = 0n;
+    let relaySubmitState: 'succeeded' | 'pending' | 'reverted' = 'succeeded';
+    let jobState: 'succeeded' | 'pending' | 'reverted' = 'succeeded';
+    let useCustomSuccess = false;
+    let nowMs = 1_000;
+
+    const buildCore = (emitClearSubstage?: boolean) =>
+      buildCctpArbitrumAdapterCore<IPerpsTransfer, CctpPollResultBase>({
+        label: 'Predictions',
+        minDepositUsd: 2,
+        minWithdrawUsd: 2.5,
+        activationFeeUsd: 1,
+        withdraw3FeeUsd: 1,
+        relayMutexPrefix: 'predictions-relay',
+        depositIdPrefix: 'predictions-cctp-dep',
+        emitClearSubstage,
+        assertValidConfig: s =>
+          normalizeValidatedCctpConfig({
+            label: 'Predictions',
+            isTestnet: Boolean(s.config?.perps?.isTestnet),
+            cctp: s.config?.perps?.funding?.cctp,
+            relay: s.config?.relay
+          }),
+        isDepositAvailable: () => true,
+        formatDecimal: formatPerpsDecimal,
+        signBurnerOp: jest.fn(async (_acc, _idx, req) =>
+          req.op === 'authorization'
+            ? {
+                op: 'authorization' as const,
+                authorization: {
+                  chainId: 42161,
+                  address: CALIBUR,
+                  nonce: 0,
+                  r: `0x${'11'.repeat(32)}` as Hex,
+                  s: `0x${'22'.repeat(32)}` as Hex,
+                  yParity: 0
+                }
+              }
+            : { op: 'batch' as const, signature: `0x${'77'.repeat(65)}` as Hex }
+        ),
+        fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n })),
+        fetchRelayAccount: jest.fn(async () => ({
+          chainId: 42161,
+          address: BURNER,
+          mode: 'sponsor' as const,
+          executor: EXECUTOR,
+          feeRecipient: null,
+          needsAuthorization: false,
+          authorizationNonce: 0,
+          salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+          sequence: 0n,
+          feeTokens: [],
+          allowedTargets: null,
+          balances: [{ token: ARB_USDC, balance: relayBalance }]
+        })),
+        submitRelayFn: jest.fn(async () => ({
+          id: `0x${'88'.repeat(32)}` as Hex,
+          state: relaySubmitState,
+          txHash: `0x${'aa'.repeat(32)}` as Hex
+        })),
+        fetchRelayJobFn: jest.fn(async q => ({
+          id: q.id,
+          state: jobState,
+          txHash: `0x${'bb'.repeat(32)}` as Hex
+        })),
+        transferStore: {
+          add: async () => {},
+          update: async () => {},
+          listNonTerminalByBurner: async () => []
+        },
+        markFailedBestEffort: async () => {},
+        executeWithdrawCustom: async () => {
+          throw new Error('unused');
+        },
+        getRemoteRecipientHex: () => `0x${'00'.repeat(16)}${'12'.repeat(16)}` as Hex,
+        getNow: () => nowMs,
+        onRelayJobSucceeded: () => (useCustomSuccess ? { status: 'settling', substage: 'predictions_sweep' } : null)
+      });
+
+    const core = buildCore(true);
+
+    // 1. Non-terminal pending & settling returns do NOT set clearSubstage
+    relayBalance = 0n;
+    const stillPending = await core.pollTransferStatus({ ...baseRow, status: 'pending', midenTxId: 'm1' }, baseSnap);
+    expect(stillPending).toEqual({ status: 'pending' });
+
+    relayBalance = parseUnits('50.02', 6);
+    relaySubmitState = 'pending';
+    const settlingRelay = await core.pollTransferStatus(baseRow, baseSnap);
+    expect(settlingRelay.status).toBe('settling');
+    expect(settlingRelay.clearSubstage).toBeUndefined();
+
+    jobState = 'pending';
+    const settlingReadOnly = await core.pollTransferStatus(
+      { ...baseRow, status: 'settling', externalId: `0x${'88'.repeat(32)}` as Hex },
+      baseSnap
+    );
+    expect(settlingReadOnly.status).toBe('settling');
+    expect(settlingReadOnly.clearSubstage).toBeUndefined();
+
+    // 2. Custom non-terminal onRelayJobSucceeded result does NOT get clearSubstage injected
+    useCustomSuccess = true;
+    relaySubmitState = 'succeeded';
+    const customBatchRes = await core.pollTransferStatus(baseRow, baseSnap);
+    expect(customBatchRes).toEqual({ status: 'settling', substage: 'predictions_sweep' });
+    useCustomSuccess = false;
+
+    // 3. Terminal outcomes from relayArbitrumBatchUnlocked emit clearSubstage: true
+    const completedBatch = await core.pollTransferStatus(baseRow, baseSnap);
+    expect(completedBatch.status).toBe('completed');
+    expect(completedBatch.clearSubstage).toBe(true);
+
+    const closeOnlySnap = makeSnapshot({ relayDeposit: false });
+    const refundedBatch = await core.pollTransferStatus(baseRow, closeOnlySnap, { closeOnly: true });
+    expect(refundedBatch.status).toBe('refunded');
+    expect(refundedBatch.clearSubstage).toBe(true);
+
+    relaySubmitState = 'reverted';
+    const failedSubmitBatch = await core.pollTransferStatus(baseRow, baseSnap);
+    expect(failedSubmitBatch.status).toBe('failed');
+    expect(failedSubmitBatch.clearSubstage).toBe(true);
+
+    const noExecSnap = makeSnapshot({ relayDeposit: false });
+    delete (noExecSnap.config as { supportedEvmChains?: Record<string, unknown> }).supportedEvmChains;
+    const missingExecBatch = await core.pollTransferStatus(baseRow, noExecSnap, { closeOnly: true });
+    expect(missingExecBatch.status).toBe('failed');
+    expect(missingExecBatch.clearSubstage).toBe(true);
+
+    relayBalance = 0n;
+    nowMs = baseRow.createdAt + 605_000;
+    const expiredPendingBatch = await core.pollTransferStatus({ ...baseRow, status: 'pending' }, baseSnap);
+    expect(expiredPendingBatch.status).toBe('failed');
+    expect(expiredPendingBatch.clearSubstage).toBe(true);
+
+    // 4. Read-only terminal outcomes preserve existing clearSubstage: true behavior
+    jobState = 'succeeded';
+    const readOnlyRefund = await core.pollTransferStatus(
+      {
+        ...baseRow,
+        status: 'settling',
+        externalId: `0x${'88'.repeat(32)}` as Hex,
+        errorMessage: CCTP_CLOSE_ONLY_REFUND_NOTE
+      },
+      baseSnap
+    );
+    expect(readOnlyRefund.status).toBe('refunded');
+    expect(readOnlyRefund.clearSubstage).toBe(true);
+
+    // 5. Omitting emitClearSubstage keeps clearSubstage unset
+    const disabledCore = buildCore(false);
+    relayBalance = parseUnits('50.02', 6);
+    relaySubmitState = 'succeeded';
+    const disabledCompleted = await disabledCore.pollTransferStatus(baseRow, baseSnap);
+    expect(disabledCompleted.status).toBe('completed');
+    expect(disabledCompleted.clearSubstage).toBeUndefined();
   });
 });

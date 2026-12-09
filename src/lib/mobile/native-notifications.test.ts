@@ -10,6 +10,7 @@ import {
   requestNotificationPermission,
   showNoteReceivedNotification,
   showPerpsAlertNotification,
+  showPredictionsAlertNotification,
   clearNoteReceivedNotification,
   setupNotificationTapListener,
   initNativeNotifications,
@@ -369,6 +370,9 @@ describe('native-notifications', () => {
       expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'miden_perps_alerts', visibility: 0 })
       );
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'miden_predictions_alerts', visibility: 0 })
+      );
       expect(LocalNotifications.addListener).toHaveBeenCalled();
     });
 
@@ -396,6 +400,35 @@ describe('native-notifications', () => {
         notifications: [
           expect.objectContaining({
             extra: { type: 'perps_alert', navigateTo: '/perps' }
+          })
+        ]
+      });
+    });
+
+    it('schedules privacy-redacted Predictions alerts on miden_predictions_alerts channel with id >= 3001 and /predictions route guard', async () => {
+      await showPredictionsAlertNotification(
+        4,
+        'Prediction market settled',
+        'Open Miden Wallet to check your settled outcome.',
+        '/predictions/event/12'
+      );
+      expect(LocalNotifications.schedule).toHaveBeenCalledWith({
+        notifications: [
+          expect.objectContaining({
+            id: 3005,
+            channelId: 'miden_predictions_alerts',
+            title: 'Prediction market settled',
+            body: 'Open Miden Wallet to check your settled outcome.',
+            extra: { type: 'predictions_alert', navigateTo: '/predictions/event/12' }
+          })
+        ]
+      });
+
+      await showPredictionsAlertNotification(0, 'Alert', 'Check details', '/evil-route');
+      expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
+        notifications: [
+          expect.objectContaining({
+            extra: { type: 'predictions_alert', navigateTo: '/predictions' }
           })
         ]
       });
@@ -430,11 +463,18 @@ describe('native-notifications', () => {
 
       mockGetMessage.mockImplementation((key: string) => key);
       await initNativeNotifications();
-      expect(LocalNotifications.createChannel).toHaveBeenLastCalledWith(
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'miden_perps_alerts',
           name: 'Perps Alerts',
           description: 'Privacy-preserving margin and order execution alerts'
+        })
+      );
+      expect(LocalNotifications.createChannel).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: 'miden_predictions_alerts',
+          name: 'Prediction Alerts',
+          description: 'Privacy-preserving outcome settlement and order alerts'
         })
       );
     });

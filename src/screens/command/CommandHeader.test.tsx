@@ -1,11 +1,12 @@
 import React from 'react';
 
 import * as Dialog from '@radix-ui/react-dialog';
-import { act, render, screen, within } from '@testing-library/react';
+import { fireEvent, act, render, screen, within } from '@testing-library/react';
 
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { WalletStatus, type WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import { navigate } from 'lib/woozie';
 import { WalletType } from 'screens/onboarding/types';
 
 import { CommandHeader } from './CommandHeader';
@@ -47,10 +48,16 @@ jest.mock('lib/remote-config/runtime', () => ({
     };
   }
 }));
+let mockHasUnreadActivity = false;
+jest.mock('app/hooks/useHasUnreadActivity', () => ({
+  useHasUnreadActivity: () => mockHasUnreadActivity
+}));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
 
 beforeEach(() => {
+  jest.clearAllMocks();
+  mockHasUnreadActivity = false;
   effectiveNetwork = 'testnet';
   effectiveRpc = 'https://test.rpc.private';
   mockBridgeConfigListeners.clear();
@@ -136,4 +143,23 @@ it('withholds the previous identity while the wallet is no longer ready', () => 
   const header = screen.getByRole('banner');
   expect(header.outerHTML).not.toContain(personal.name);
   expect(header.outerHTML).not.toContain('Testnet');
+});
+
+it('renders the top-right Activity button with unread badge and navigates to /history', () => {
+  mockHasUnreadActivity = true;
+  render(
+    <Dialog.Root>
+      <CommandHeader scope={personalScope} />
+    </Dialog.Root>
+  );
+
+  const btn = screen.getByTestId('command-activity-button');
+  expect(btn).toHaveAttribute('aria-label', 'activity, activityUnread');
+  expect(btn).toHaveClass('h-11', 'w-11', 'bg-fill');
+  expect(btn).not.toHaveClass('-mx-2.5');
+  expect(screen.getByRole('button', { name: 'commandSearch' })).toHaveClass('h-11', 'w-11', 'bg-fill');
+  expect(screen.getByTestId('command-activity-unread')).toBeInTheDocument();
+
+  fireEvent.click(btn);
+  expect(navigate).toHaveBeenCalledWith('/history');
 });

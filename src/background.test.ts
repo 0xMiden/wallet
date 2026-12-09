@@ -371,7 +371,7 @@ describe('background.ts — core service-worker listeners', () => {
     });
   });
 
-  it('deep-links perps- notifications directly to #/perps instead of Activity pending tab', () => {
+  it('deep-links perps- and predictions- notifications directly to their routes instead of Activity pending tab', () => {
     const wep = loadBackground({ target: 'firefox' });
 
     fire(wep.notifications.onClicked, 'perps-health-btc');
@@ -380,6 +380,14 @@ describe('background.ts — core service-worker listeners', () => {
     expect(wep.runtime.getURL).toHaveBeenCalledWith('fullpage.html#/perps');
     expect(wep.tabs.create).toHaveBeenCalledWith({
       url: 'chrome-extension://test-id/fullpage.html#/perps'
+    });
+
+    fire(wep.notifications.onClicked, 'predictions-settled-12');
+
+    expect(wep.notifications.clear).toHaveBeenCalledWith('predictions-settled-12');
+    expect(wep.runtime.getURL).toHaveBeenCalledWith('fullpage.html#/predictions');
+    expect(wep.tabs.create).toHaveBeenCalledWith({
+      url: 'chrome-extension://test-id/fullpage.html#/predictions'
     });
   });
 

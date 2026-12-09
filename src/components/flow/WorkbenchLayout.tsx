@@ -31,7 +31,7 @@ export function WorkbenchLayout({
   const { t } = useTranslation();
   return (
     <section
-      className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-[1.625rem] border border-accent-tint-ink/30 border-t-accent-tint-ink/55 bg-page bg-linear-to-br from-fill via-page to-fill/70 text-ink shadow-2xl ring-1 ring-inset ring-ink/5"
+      className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden rounded-[1.625rem] border border-accent-tint-ink/30 border-t-accent-tint-ink/55 bg-page bg-linear-to-br from-fill via-page to-fill/70 text-ink shadow-2xl ring-1 ring-inset ring-ink/5"
       data-testid="command-workbench"
     >
       <header className="flex shrink-0 items-center gap-3 border-b border-hairline bg-fill/40 px-4 py-3 sm:px-7 sm:py-5">
@@ -53,7 +53,7 @@ export function WorkbenchLayout({
           />
         )}
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7 sm:py-6">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7 sm:py-6">
         {composition}
         {children}
         {(summary || summaryOutlet) && (

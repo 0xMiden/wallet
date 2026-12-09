@@ -58,6 +58,7 @@ import { isWalletReadyNow, useWalletStore } from 'lib/store';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
 import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
+import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
 import { isHexAddress } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
@@ -657,6 +658,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       </div>
 
       <PerpsHomeStrip reveal={reveal} />
+      <PredictionsHomeStrip reveal={reveal} />
 
       <AccountsDrawer open={accountsOpen} onOpenChange={setAccountsOpen} />
 

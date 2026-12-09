@@ -1,52 +1,21 @@
-import React, { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
+import React, { useRef } from 'react';
 
 import * as Dialog from '@radix-ui/react-dialog';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
-import { useCommandFlowBack } from 'components/flow/FlowPresentation';
+import {
+  CommandWorkbenchSlotsProvider,
+  useCommandFlowBack,
+  useCommandWorkbenchSlots,
+  useCommandWorkbenchSlotsState
+} from 'components/flow/FlowPresentation';
 import { WorkbenchLayout } from 'components/flow/WorkbenchLayout';
 import { navigate } from 'lib/woozie';
 
 import type { CommandRoute } from './command-routes';
 
-type SlotOwner = { id: symbol; footer: boolean; summary: boolean };
-type WorkbenchSlots = {
-  footerHost: HTMLElement | null;
-  summaryHost: HTMLDivElement | null;
-  active: symbol | undefined;
-  register: (id: symbol, footer: boolean, summary: boolean) => () => void;
-};
-const SlotContext = createContext<WorkbenchSlots | null>(null);
-
-/** Keep authored controls in their controller's React context while WorkbenchLayout owns their placement. */
-export function useCommandWorkbenchSlots(footer: React.ReactNode, summary?: React.ReactNode): React.ReactNode {
-  const slots = useContext(SlotContext);
-  const owner = useRef(Symbol('command-workbench-slots'));
-  const hasFooter = footer != null;
-  const hasSummary = summary != null;
-  const register = slots?.register;
-  useLayoutEffect(() => {
-    if (!register || (!hasFooter && !hasSummary)) return;
-    return register(owner.current, hasFooter, hasSummary);
-  }, [register, hasFooter, hasSummary]);
-
-  if (!slots)
-    return (
-      <>
-        {summary}
-        {footer}
-      </>
-    );
-  if (slots.active !== owner.current) return null;
-  return (
-    <>
-      {hasSummary && slots.summaryHost && createPortal(summary, slots.summaryHost)}
-      {hasFooter && slots.footerHost && createPortal(footer, slots.footerHost)}
-    </>
-  );
-}
+export { useCommandWorkbenchSlots };
 
 export function CommandWorkbench({
   route,
@@ -59,17 +28,18 @@ export function CommandWorkbench({
 }): React.ReactElement {
   const { t } = useTranslation();
   const fallbackBack = useBackWithFallback();
-  const activeBack = useCommandFlowBack()?.activeBack;
-  const [owners, setOwners] = useState<SlotOwner[]>([]);
-  const owner = owners.at(-1);
-  const [footerHost, setFooterHost] = useState<HTMLElement | null>(null);
-  const [summaryHost, setSummaryHost] = useState<HTMLDivElement | null>(null);
-  const register = useCallback((id: symbol, footer: boolean, summary: boolean) => {
-    setOwners(current => [...current, { id, footer, summary }]);
-    return () => setOwners(current => current.filter(owner => owner.id !== id));
-  }, []);
-  const title =
-    route.kind === 'flow' ? t(route.action === 'bridge' ? 'commandBridge' : route.action) : t('commandOperation');
+  const flowContext = useCommandFlowBack();
+  const activeBack = flowContext?.activeBack;
+  const activeTitle = flowContext?.activeTitle;
+  const contentRef = useRef<HTMLDivElement>(null);
+  const { owner, setFooterHost, setSummaryHost, slotContextValue } = useCommandWorkbenchSlotsState();
+  const defaultTitle =
+    route.kind === 'flow'
+      ? t(route.action === 'bridge' ? 'commandBridge' : route.action)
+      : route.kind === 'activity'
+        ? t('activity')
+        : t('commandOperation');
+  const title = activeTitle ?? defaultTitle;
   return (
     <Dialog.Root
       open
@@ -82,6 +52,10 @@ export function CommandWorkbench({
         <Dialog.Content
           asChild
           aria-describedby={undefined}
+          onOpenAutoFocus={event => {
+            event.preventDefault();
+            contentRef.current?.focus();
+          }}
           onInteractOutside={event => event.preventDefault()}
           onEscapeKeyDown={event => {
             if (event.target instanceof HTMLElement && event.target.closest('[data-command-popover]')) {
@@ -89,9 +63,13 @@ export function CommandWorkbench({
             }
           }}
         >
-          <div className="pointer-events-auto relative flex h-full min-h-0 w-full max-w-[66rem] flex-col outline-none sm:h-fit sm:max-h-full">
+          <div
+            ref={contentRef}
+            tabIndex={-1}
+            className="pointer-events-auto relative flex h-full min-h-0 w-full min-w-0 max-w-[66rem] flex-col outline-none sm:h-fit sm:max-h-full"
+          >
             <Dialog.Title className="sr-only">{title}</Dialog.Title>
-            <SlotContext.Provider value={{ footerHost, summaryHost, active: owner?.id, register }}>
+            <CommandWorkbenchSlotsProvider value={slotContextValue}>
               <WorkbenchLayout
                 title={title}
                 onBack={activeBack ?? fallbackBack}
@@ -101,7 +79,7 @@ export function CommandWorkbench({
               >
                 {children}
               </WorkbenchLayout>
-            </SlotContext.Provider>
+            </CommandWorkbenchSlotsProvider>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

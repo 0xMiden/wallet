@@ -10,6 +10,7 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsNearIntentsFundingConfig } from 'lib/remote-config/schema';
 
 import { buildNearIntentsPerpsFundingAdapter } from './near-intents-adapter';
+import { buildNearIntentsAdapterCore } from './near-intents-core';
 
 const BURNER: Address = '0x1111111111111111111111111111111111111111';
 const DEPOSIT_ADDR = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -40,7 +41,7 @@ function makeSnapshot(): BridgeConfigSnapshot {
       state: 'ready',
       network: 'mainnet',
       version: 1,
-      allowed: { wallet: true, earn: true, swap: true, perps: true }
+      allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
     },
     config: {
       network: 'mainnet',
@@ -218,7 +219,7 @@ describe('near-intents perps funding adapter', () => {
           state: 'ready',
           network: 'mainnet',
           version: 1,
-          allowed: { wallet: true, earn: true, swap: false, perps: false }
+          allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
         }
       },
       accountPublicKey: MIDEN_ACC,
@@ -739,6 +740,128 @@ describe('near-intents perps funding adapter', () => {
         pollAbortAdapter.pollTransferStatus(pollRow, makeSnapshot(), { signal: midFlightAbort.signal })
       ).rejects.toThrow('mid-poll cancel');
       expect(fetchStatusSpy).toHaveBeenCalledTimes(1);
+      expect(fetchStatusSpy).toHaveBeenCalledWith(
+        perpsNearConfig,
+        DEPOSIT_ADDR,
+        undefined,
+        undefined,
+        undefined,
+        midFlightAbort.signal
+      );
+
+      // Malformed non-EVM withdrawal depositAddress fails closed before persisting a transfer row.
+      const badAddrStore = { add: jest.fn(), update: jest.fn() };
+      const badAddrAdapter = buildNearIntentsPerpsFundingAdapter({
+        getConfig: () => perpsNearConfig,
+        requestQuote: jest.fn(async () => ({
+          correlationId: 'corr-bad-addr',
+          quote: {
+            depositAddress: 'not-an-evm-address',
+            amountOutFormatted: '9.5'
+          }
+        })) as never,
+        exchangeClient: {} as PerpsExchangeClient,
+        infoClient: {} as PerpsInfoClient,
+        transferStore: badAddrStore
+      });
+      await expect(
+        badAddrAdapter.executeWithdraw({
+          snapshot: makeSnapshot(),
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          amountUsd: '10',
+          slippageBps: 50,
+          credential: 'pw'
+        })
+      ).rejects.toThrow('1Click quote missing HyperCore depositAddress');
+      expect(badAddrStore.add).not.toHaveBeenCalled();
+
+      // Expired poll treats numeric `{ status: 404 }` errors identically to expired 404 messages.
+      let nowMs = 100_000;
+      const expiredCore = buildNearIntentsAdapterCore<IPerpsTransfer>({
+        label: 'Perps',
+        idPrefix: 'perps-ni',
+        mutexPrefix: 'perps-spot',
+        activationFeeUsd: 1,
+        minWithdrawUsd: 2,
+        withdrawStrategy: 'perp-first',
+        getConfig: () => perpsNearConfig,
+        fetchStatus: jest.fn(async () => {
+          throw Object.assign(new Error('Not present'), { status: 404 });
+        }) as never,
+        transferStore: { add: jest.fn(), update: jest.fn() },
+        markFailedBestEffort: jest.fn(),
+        getNow: () => nowMs,
+        formatDecimal: v => String(v),
+        getNetwork: () => 'mainnet',
+        venue: {
+          fetchSpotClearinghouseState: jest.fn(),
+          usdClassTransfer: jest.fn(),
+          spotSend: jest.fn()
+        }
+      });
+      nowMs = 100_000 + 20 * 60_000 + 1;
+      await expect(
+        expiredCore.pollTransferStatus(
+          {
+            burnerAddress: BURNER,
+            direction: 'deposit',
+            depositAddress: DEPOSIT_ADDR,
+            amountUsd: '25',
+            status: 'submitted',
+            createdAt: 100_000
+          },
+          makeSnapshot()
+        )
+      ).resolves.toEqual({
+        status: 'failed',
+        errorMessage: '1Click deposit quote was not found after expiry'
+      });
+
+      // Production Perps adapter expires PENDING_DEPOSIT and 404 past quote deadline + grace while keeping earlier status intact.
+      let adapterNowMs = 100_000;
+      const adapterFetchStatus = jest.fn(async () => ({ status: 'PENDING_DEPOSIT' }));
+      const prodExpiryAdapter = buildNearIntentsPerpsFundingAdapter({
+        getConfig: () => perpsNearConfig,
+        fetchStatus: adapterFetchStatus as never,
+        exchangeClient: {} as PerpsExchangeClient,
+        infoClient: {} as PerpsInfoClient,
+        transferStore: { add: jest.fn(), update: jest.fn() },
+        getNow: () => adapterNowMs
+      });
+      const expiryRow: IPerpsTransfer = {
+        id: 'ni-expiry-poll',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'submitted',
+        midenTxId: 'miden-tx-expiry',
+        amountUsd: '25',
+        depositAddress: DEPOSIT_ADDR,
+        createdAt: 100_000,
+        updatedAt: 100_000
+      };
+      await expect(prodExpiryAdapter.pollTransferStatus(expiryRow, makeSnapshot())).resolves.toEqual({
+        status: 'submitted',
+        txHash: undefined,
+        errorMessage: undefined
+      });
+
+      adapterNowMs = 100_000 + 20 * 60_000 + 1;
+      await expect(prodExpiryAdapter.pollTransferStatus(expiryRow, makeSnapshot())).resolves.toEqual({
+        status: 'failed',
+        txHash: undefined,
+        errorMessage: '1Click deposit quote expired before deposit was received'
+      });
+
+      adapterFetchStatus.mockRejectedValueOnce(Object.assign(new Error('HTTP 404 Not Found'), { status: 404 }));
+      await expect(prodExpiryAdapter.pollTransferStatus(expiryRow, makeSnapshot())).resolves.toEqual({
+        status: 'failed',
+        errorMessage: '1Click deposit quote was not found after expiry'
+      });
     } finally {
       jest.useRealTimers();
     }

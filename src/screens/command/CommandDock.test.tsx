@@ -7,14 +7,19 @@ import { navigate } from 'lib/woozie';
 import { CommandDock } from './CommandDock';
 
 let mockCanOpenPerps = false;
+let mockCanOpenPredictions = false;
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
 jest.mock('lib/perps/use-perps-availability', () => ({
   usePerpsAvailability: () => ({ canOpenPerps: mockCanOpenPerps })
 }));
+jest.mock('lib/predictions/use-predictions-availability', () => ({
+  usePredictionsAvailability: () => ({ canOpenPredictions: mockCanOpenPredictions })
+}));
 
 beforeEach(() => {
   mockCanOpenPerps = false;
+  mockCanOpenPredictions = false;
   jest.clearAllMocks();
 });
 
@@ -63,4 +68,19 @@ test('shows the Perps shortcut as the 6th dock button with max-w-[34rem] when Pe
   expect(perpsButton).toHaveAttribute('aria-current', 'page');
   fireEvent.click(perpsButton);
   expect(navigate).toHaveBeenLastCalledWith('/perps');
+});
+
+test('widens Command dock to max-w-[44rem] only when all 7 actions including Predictions are shown', () => {
+  mockCanOpenPerps = true;
+  mockCanOpenPredictions = true;
+  render(<CommandDock activeAction="predictions" />);
+  const nav = screen.getByRole('navigation', { name: 'commandActions' });
+  expect(nav).toHaveClass('max-w-[44rem]');
+  const dock = within(nav);
+  expect(dock.getAllByRole('button')).toHaveLength(7);
+
+  const predButton = dock.getByRole('button', { name: 'commandPredictions' });
+  expect(predButton).toHaveAttribute('aria-current', 'page');
+  fireEvent.click(predButton);
+  expect(navigate).toHaveBeenLastCalledWith('/predictions');
 });

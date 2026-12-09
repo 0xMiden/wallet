@@ -31,7 +31,7 @@ const mockSnapshot = (overrides: Partial<BridgeConfigSnapshot> = {}): BridgeConf
   lastFetch: null,
   geo: {
     state: 'ready',
-    allowed: { wallet: true, earn: true, swap: true, perps: true }
+    allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
   } as unknown as BridgeConfigSnapshot['geo'],
   ...overrides
 });
@@ -53,7 +53,7 @@ describe('usePerpsAvailability', () => {
       mockSnapshot({
         geo: {
           state: 'ready',
-          allowed: { wallet: true, earn: true, swap: true, perps: false }
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
         } as unknown as BridgeConfigSnapshot['geo']
       })
     );
@@ -86,7 +86,7 @@ describe('usePerpsAvailability', () => {
       mockSnapshot({
         geo: {
           state: 'ready',
-          allowed: { wallet: true, earn: true, swap: true, perps: false }
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
         } as unknown as BridgeConfigSnapshot['geo']
       })
     );
@@ -118,7 +118,7 @@ describe('usePerpsAvailability', () => {
       mockSnapshot({
         geo: {
           state: 'ready',
-          allowed: { wallet: true, earn: true, swap: true, perps: false }
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
         } as unknown as BridgeConfigSnapshot['geo']
       })
     );

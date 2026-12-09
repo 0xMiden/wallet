@@ -13,6 +13,7 @@ import { useAccount } from 'lib/miden/front';
 import { getMidenClient, withWasmClientLock } from 'lib/miden/sdk/miden-client';
 import { resolvePublicKeyCommitments } from 'lib/miden/sdk/resolve-public-key-commitments';
 import { isExtension } from 'lib/platform';
+import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { setShowFullscreenButton, useShowFullscreenButton } from 'lib/settings/fullscreen-button';
 import { setNominalUnquotedPriceSetting, useNominalUnquotedPrice } from 'lib/settings/nominal-price';
 import { navigate } from 'lib/woozie';
@@ -29,6 +30,7 @@ const AdvancedSettings: FC = () => {
   // save, and has no effect on mainnet (lib/prices/unquoted-default).
   const nominalUnquotedPrice = useNominalUnquotedPrice();
   const showFullscreenButton = useShowFullscreenButton();
+  const { recoveryAvailable: predictionsRecoveryAvailable } = usePredictionsAvailability({ load: false });
 
   const fetchPublicKey = useCallback(async () => {
     // Wrap WASM client operations in a lock to prevent concurrent access
@@ -104,6 +106,14 @@ const AdvancedSettings: FC = () => {
             chevron
             data-testid="advanced-perps-recovery"
           />
+          {predictionsRecoveryAvailable && (
+            <ListRow
+              title={t('predictionsRecoveryLinkTitle')}
+              onClick={() => navigate('/predictions/recovery')}
+              chevron
+              data-testid="advanced-predictions-recovery"
+            />
+          )}
         </ListGroup>
       </SubPageSection>
 

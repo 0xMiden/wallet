@@ -13,6 +13,7 @@ import {
   epochCollateralFaucetId,
   RELAY_L1_CHAIN_IDS,
   type PerpsConfig,
+  type PredictionsConfig,
   type RelayChainConfig,
   type RelayConfig,
   type SupportedEvmChainConfig
@@ -244,12 +245,31 @@ export function selectPerpsConfig(s: BridgeConfigSnapshot | null | undefined): P
   return s?.config?.perps ?? null;
 }
 
+export function selectPredictionsConfig(s: BridgeConfigSnapshot | null | undefined): PredictionsConfig | null {
+  return s?.config?.predictions ?? null;
+}
+
+function selectHyperCoreRelayConfig(
+  s: BridgeConfigSnapshot | null | undefined,
+  feature: 'perps' | 'predictions'
+): RelayConfig | null {
+  return s?.config?.[feature]?.funding?.cctp?.relay ?? s?.config?.relay ?? null;
+}
+
 /**
  * Selects the Arbitrum Calibur relay config for Perps CCTP transfers, bypassing `features.relayDeposit` so
  * Close-Only Safe Mode withdrawals continue functioning cleanly even if `relayDeposit` is toggled off.
  */
 export function selectPerpsRelayConfig(s: BridgeConfigSnapshot | null | undefined): RelayConfig | null {
-  return s?.config?.perps?.funding?.cctp?.relay ?? s?.config?.relay ?? null;
+  return selectHyperCoreRelayConfig(s, 'perps');
+}
+
+/**
+ * Selects the Arbitrum Calibur relay config for Predictions CCTP transfers, bypassing `features.relayDeposit` so
+ * Close-Only Safe Mode withdrawals continue functioning cleanly even if `relayDeposit` is toggled off.
+ */
+export function selectPredictionsRelayConfig(s: BridgeConfigSnapshot | null | undefined): RelayConfig | null {
+  return selectHyperCoreRelayConfig(s, 'predictions');
 }
 
 /**

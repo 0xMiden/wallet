@@ -23,6 +23,7 @@ export type TelemetryFlow =
   | 'swap'
   | 'earn'
   | 'perps'
+  | 'predictions'
   | 'dapp_connect'
   | 'dapp_tx'
   | 'guardian_rotate'
@@ -55,6 +56,8 @@ export type TelemetryOperation =
   | 'tx_other'
   // Hyperliquid Perpetuals order submission (resting, market/trigger fill, or errored).
   | 'perps_order'
+  // Prediction Markets order submission (resting, filled, or errored).
+  | 'predictions_order'
   // Not a transaction: one prove attempt, whose outcome says whether the
   // delegated prover is healthy and whether the user paid for a fallback.
   | 'prove'
@@ -251,6 +254,7 @@ export const TELEMETRY_SCREENS = [
   'swap',
   'earn',
   'perps',
+  'predictions',
   'explore',
   'activity',
   'me',
@@ -299,8 +303,8 @@ export interface ScreenVisitEvent {
 }
 
 export const TELEMETRY_DISCOVERY_FEATURES = {
-  bottom_nav: ['overview', 'perps', 'explore', 'activity', 'me'],
-  home_actions: ['overview', 'send', 'receive', 'earn', 'swap'],
+  bottom_nav: ['overview', 'perps', 'predictions', 'explore', 'me'],
+  home_actions: ['overview', 'send', 'receive', 'earn', 'swap', 'activity'],
   receive_tile: ['funding']
 } as const;
 

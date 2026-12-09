@@ -20,6 +20,12 @@ export interface TabRootFilter<T extends string = string> {
 
 export interface TabRootHeaderProps<T extends string = string> {
   title: string;
+  /** Optional back button shown to the left of the title when pushed onto the stack. */
+  onBack?: TabHeaderProps['onBack'];
+  /** Test id for the optional back button. Defaults to `'page-back'`. */
+  backTestId?: TabHeaderProps['backTestId'];
+  /** Focus the title heading on mount when pushed onto the stack. */
+  focusTitleOnMount?: TabHeaderProps['focusTitleOnMount'];
   /** Icon actions on the right of the title, e.g. a `TabHeaderAction` search toggle. */
   actions?: ReactNode;
   /** In-header search: while open the field takes the title's place in the same row. */
@@ -29,7 +35,7 @@ export interface TabRootHeaderProps<T extends string = string> {
 }
 
 /**
- * The top of every tab root — Activity, Explore, Settings — in one piece: the 56px title row, the
+ * The top of every tab root — Predictions, Explore, Settings — in one piece: the 56px title row, the
  * 4px rule under it, 8px of air, then the filter row (or, on a tab root that does not filter, the
  * page's own content).
  *
@@ -42,10 +48,25 @@ export interface TabRootHeaderProps<T extends string = string> {
  * divider and a gap each page draws for itself is how three tab roots ended up with three of them.
  * A page's body therefore starts flush: it adds no top padding of its own.
  */
-export function TabRootHeader<T extends string = string>({ title, actions, search, filter }: TabRootHeaderProps<T>) {
+export function TabRootHeader<T extends string = string>({
+  title,
+  onBack,
+  backTestId,
+  focusTitleOnMount,
+  actions,
+  search,
+  filter
+}: TabRootHeaderProps<T>) {
   return (
     <>
-      <TabHeader title={title} actions={actions} search={search} />
+      <TabHeader
+        title={title}
+        onBack={onBack}
+        backTestId={backTestId}
+        focusTitleOnMount={focusTitleOnMount}
+        actions={actions}
+        search={search}
+      />
       {/* Ahmad's rule: 4px on `fill`, inset to the page margin, the full width of the content
           under it. Flush under the title row — the 60px budget leaves nothing above it — with 8px
           under it, so the pills (or the page's first row) do not sit on the bar. */}

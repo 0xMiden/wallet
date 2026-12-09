@@ -237,7 +237,7 @@ describe('FundingSourceDrawer', () => {
             state: 'ready',
             network: 'mainnet',
             version: 9,
-            allowed: { wallet: true, earn: true, swap: true, perps: true }
+            allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true }
           }
         }}
       />

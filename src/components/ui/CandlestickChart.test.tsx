@@ -11,8 +11,10 @@ const mockCreatePriceLine = jest.fn();
 const mockRemove = jest.fn();
 const mockApplyOptions = jest.fn();
 const mockFitContent = jest.fn();
+const mockSeriesApplyOptions = jest.fn();
 const mockAddSeries = jest.fn(() => ({
   setData: mockSetData,
+  applyOptions: mockSeriesApplyOptions,
   createPriceLine: mockCreatePriceLine,
   removePriceLine: jest.fn()
 }));
@@ -147,5 +149,42 @@ describe('CandlestickChart', () => {
       mockImportError = null;
       process.off('unhandledRejection', onUnhandled);
     }
+  });
+
+  it('renders emptyMessage when fewer than 2 candles exist and applies priceFormat + live theme updates', async () => {
+    render(
+      <CandlestickChart
+        candles={[SAMPLE_CANDLES[0]!]}
+        emptyLabel="No chart data"
+        emptyMessage="Need at least 2 intervals"
+        loadingLabel="Loading chart"
+      />
+    );
+    expect(screen.getByText('Need at least 2 intervals')).toBeInTheDocument();
+    expect(mockCreateChart).not.toHaveBeenCalled();
+
+    const priceFormat = { type: 'price' as const, precision: 2, minMove: 0.01 };
+    const { rerender } = render(
+      <CandlestickChart
+        candles={SAMPLE_CANDLES}
+        priceFormat={priceFormat}
+        emptyLabel="No chart data"
+        loadingLabel="Loading chart"
+      />
+    );
+    await waitFor(() => expect(mockCreateChart).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockSeriesApplyOptions).toHaveBeenCalledWith({ priceFormat }));
+
+    document.documentElement.classList.add('dark');
+    await waitFor(() => expect(mockApplyOptions).toHaveBeenCalled());
+    document.documentElement.classList.remove('dark');
+    rerender(
+      <CandlestickChart
+        candles={SAMPLE_CANDLES}
+        priceFormat={{ type: 'custom', minMove: 0.01, formatter: (p: number) => `${Math.round(p * 100)}c` }}
+        emptyLabel="No chart data"
+        loadingLabel="Loading chart"
+      />
+    );
   });
 });

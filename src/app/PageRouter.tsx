@@ -31,6 +31,9 @@ import { type PerpsAvailabilityState, usePerpsAvailability } from 'lib/perps/use
 import { usePerpsExposureBootstrap } from 'lib/perps/use-perps-exposure-bootstrap';
 import { usePerpsTransferReconciler } from 'lib/perps/use-perps-transfer-reconciler';
 import { isExtension } from 'lib/platform';
+import { type PredictionsAvailability, usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
+import { usePredictionsExposureBootstrap } from 'lib/predictions/use-predictions-exposure-bootstrap';
+import { usePredictionsTransferReconciler } from 'lib/predictions/use-predictions-transfer-reconciler';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { hasTelemetryChoice } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
@@ -63,6 +66,14 @@ import { PerpsRecovery } from 'screens/perps/PerpsRecovery';
 import { PerpsRoot } from 'screens/perps/PerpsRoot';
 import { PerpsWithdraw } from 'screens/perps/PerpsWithdraw';
 import { PerpsRuntimeProvider } from 'screens/perps/usePerpsRuntime';
+import { PredictionsDeposit } from 'screens/predictions/PredictionsDeposit';
+import { PredictionsEventDetail } from 'screens/predictions/PredictionsEventDetail';
+import { PredictionsHistory } from 'screens/predictions/PredictionsHistory';
+import { PredictionsOrderEntry } from 'screens/predictions/PredictionsOrderEntry';
+import { PredictionsPositionDetail } from 'screens/predictions/PredictionsPositionDetail';
+import { PredictionsRecovery } from 'screens/predictions/PredictionsRecovery';
+import { PredictionsRoot } from 'screens/predictions/PredictionsRoot';
+import { PredictionsWithdraw } from 'screens/predictions/PredictionsWithdraw';
 import { ReviewTransaction } from 'screens/send-flow/ReviewTransaction';
 import { SendFlow } from 'screens/send-flow/SendManager';
 import { SwapFlow } from 'screens/swap-flow/SwapManager';
@@ -94,7 +105,9 @@ interface RouteContext {
   hydrated: boolean;
   finishingOnboarding: boolean;
   command: boolean;
+  search: string;
   perps: PerpsAvailabilityState;
+  predictions: PredictionsAvailability;
 }
 
 type RouteFactory = Woozie.Router.ResolveResult<RouteContext>;
@@ -108,6 +121,13 @@ function decodeParam(value: string | null | undefined): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function decodeNonNegativeInt(value: string | null | undefined): number | undefined {
+  const decoded = decodeParam(value);
+  if (!decoded || !/^\d+$/.test(decoded)) return undefined;
+  const parsed = Number(decoded);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
 const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
@@ -243,11 +263,15 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ],
   [
     '/history/:programId?',
-    onlyReady(({ programId }) => (
-      <TabLayout>
+    onlyReady(({ programId }, ctx) =>
+      ctx.command ? (
         <AllHistory programId={programId} />
-      </TabLayout>
-    ))
+      ) : (
+        <FullScreenPage entrance="slide">
+          <AllHistory programId={programId} />
+        </FullScreenPage>
+      )
+    )
   ],
   // Arcade destinations are native Explore subpages, with the same wallet-ready guard.
   [
@@ -727,6 +751,58 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       );
     })
   ],
+  [
+    '/predictions/recovery',
+    onlyPredictions((_params, ctx) => commandOrSlide(ctx, <PredictionsRecovery />), { recovery: true })
+  ],
+  [
+    '/predictions/deposit',
+    onlyPredictions((_params, ctx) => {
+      if (ctx.predictions.closeOnly) return <Woozie.Redirect to="/predictions" />;
+      return commandOrSlide(ctx, <PredictionsDeposit />);
+    })
+  ],
+  ['/predictions/withdraw', onlyPredictions((_params, ctx) => commandOrSlide(ctx, <PredictionsWithdraw />))],
+  ['/predictions/history', onlyPredictions((_params, ctx) => commandOrSlide(ctx, <PredictionsHistory />))],
+  [
+    '/predictions/event/:eventId',
+    onlyPredictions(({ eventId }, ctx) => {
+      const id = decodeNonNegativeInt(eventId);
+      if (id === undefined) return <Woozie.Redirect to="/predictions" />;
+      return commandOrSlide(ctx, <PredictionsEventDetail eventId={id} />, `predictions-event-${id}`);
+    })
+  ],
+  [
+    '/predictions/trade/:outcomeId',
+    onlyPredictions(({ outcomeId }, ctx) => {
+      if (ctx.predictions.closeOnly && new URLSearchParams(ctx.search).get('action') !== 'sell') {
+        return <Woozie.Redirect to="/predictions" />;
+      }
+      const id = decodeNonNegativeInt(outcomeId);
+      if (id === undefined) return <Woozie.Redirect to="/predictions" />;
+      return commandOrSlide(ctx, <PredictionsOrderEntry outcomeId={id} />, `predictions-trade-${id}`);
+    })
+  ],
+  [
+    '/predictions/position/:encoding',
+    onlyPredictions(({ encoding }, ctx) => {
+      const enc = decodeNonNegativeInt(encoding);
+      if (enc === undefined) return <Woozie.Redirect to="/predictions" />;
+      return commandOrSlide(ctx, <PredictionsPositionDetail encoding={enc} />, `predictions-position-${enc}`);
+    })
+  ],
+  [
+    '/predictions',
+    onlyPredictions((_params, ctx) =>
+      ctx.command ? (
+        <PredictionsRoot />
+      ) : (
+        <TabLayout>
+          <PredictionsRoot />
+        </TabLayout>
+      )
+    )
+  ],
   // Miden Name: the status page first, so that `/miden-name` does not take its path.
   // The claim form navigates here with Replace, so Back from the status page skips the form.
   ['/miden-name/status/:txId', onlyReady(({ txId }) => <MidenNameRoute txId={txId ?? undefined} />)],
@@ -753,6 +829,7 @@ const PageRouter: FC = () => {
   const miden = useMidenContext();
   const finishingOnboarding = useOnboardingFinishing();
   const perps = usePerpsAvailability();
+  const predictions = usePredictionsAvailability();
   const accountId = useWalletStore(state => state.currentAccount?.publicKey);
   usePerpsExposureBootstrap(miden.ready, accountId, perps.snapshot);
   usePerpsTransferReconciler(
@@ -760,6 +837,13 @@ const PageRouter: FC = () => {
     accountId,
     perps.snapshot,
     perps.closeOnly || !perps.tradeAvailable
+  );
+  usePredictionsExposureBootstrap(miden.ready, accountId, predictions.snapshot);
+  usePredictionsTransferReconciler(
+    miden.ready && !miden.locked && predictions.configResolved,
+    accountId,
+    predictions.snapshot,
+    predictions.closeOnly || !predictions.tradeAvailable
   );
   const lockPending = backgroundLockPending.useValue();
   useLayoutEffect(() => {
@@ -780,6 +864,9 @@ const PageRouter: FC = () => {
       ? { accountId, network: getEffectiveNetworkName(), rpcUrl: getEffectiveRpcUrl() }
       : null;
 
+  const tradeSearch =
+    pathname.startsWith('/predictions/trade/') && predictions.closeOnly ? (location.search ?? '') : '';
+
   const ctx = useMemo<RouteContext>(
     () => ({
       popup: appEnv.popup,
@@ -790,9 +877,21 @@ const PageRouter: FC = () => {
       hydrated: miden.hydrated,
       finishingOnboarding,
       command: commandEnabled,
-      perps
+      search: tradeSearch,
+      perps,
+      predictions
     }),
-    [appEnv.popup, appEnv.sidePanel, appEnv.fullPage, miden, finishingOnboarding, commandEnabled, perps]
+    [
+      appEnv.popup,
+      appEnv.sidePanel,
+      appEnv.fullPage,
+      miden,
+      finishingOnboarding,
+      commandEnabled,
+      tradeSearch,
+      perps,
+      predictions
+    ]
   );
   // Once the hold is on screen its safety clock must run, however long the holder's registration still takes.
   useEffect(() => {
@@ -885,4 +984,26 @@ function isEnabledPerpsRoute(pathname: string, perps: PerpsAvailabilityState): b
 
 function onlyReady(factory: RouteFactory): RouteFactory {
   return (params, ctx) => (ctx.ready ? factory(params, ctx) : Woozie.Router.SKIP);
+}
+
+function onlyPredictions(factory: RouteFactory, { recovery = false }: { recovery?: boolean } = {}): RouteFactory {
+  return onlyReady((params, ctx) => {
+    if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
+    const allowed = recovery ? ctx.predictions.recoveryAvailable : ctx.predictions.canOpenPredictions;
+    if (!allowed) return <Woozie.Redirect to="/" />;
+    return factory(params, ctx);
+  });
+}
+
+function commandOrSlide(ctx: RouteContext, content: React.ReactElement, key?: string): React.ReactElement {
+  if (ctx.command) {
+    return key ? React.cloneElement(content, { key }) : content;
+  }
+  return key ? (
+    <FullScreenPage key={key} entrance="slide">
+      {content}
+    </FullScreenPage>
+  ) : (
+    <FullScreenPage entrance="slide">{content}</FullScreenPage>
+  );
 }

@@ -1099,7 +1099,7 @@ describe('SwapFlow / SwapManager', () => {
       state: 'ready',
       network: 'mainnet',
       version: 1,
-      allowed: { wallet: true, earn: true, swap, perps: false }
+      allowed: { wallet: true, earn: true, swap, perps: false, predictions: false }
     });
 
     it.each<[string, GeoLookup, string, string, string]>([
