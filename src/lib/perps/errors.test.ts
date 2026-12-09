@@ -1,0 +1,23 @@
+import { classifyHyperliquidError, PerpsError } from './errors';
+
+describe('perps errors', () => {
+  it('maps Hyperliquid rejection reasons and transport failures to stable codes and i18n keys', () => {
+    const marginErr = classifyHyperliquidError('Insufficient margin to open order');
+    expect(marginErr).toBeInstanceOf(PerpsError);
+    expect(marginErr.code).toBe('INSUFFICIENT_MARGIN');
+    expect(marginErr.retryable).toBe(false);
+
+    expect(classifyHyperliquidError('Order would immediately match').code).toBe('WOULD_MATCH');
+    expect(classifyHyperliquidError('Invalid price tick').code).toBe('INVALID_TICK');
+    expect(classifyHyperliquidError('User or API Wallet does not exist').code).toBe('AGENT_UNAPPROVED');
+    expect(classifyHyperliquidError('PERPS_CLOSE_ONLY').code).toBe('CLOSE_ONLY');
+    expect(classifyHyperliquidError(new Error('HTTP 429 too many requests'))).toMatchObject({
+      code: 'RATE_LIMITED',
+      retryable: true
+    });
+    expect(classifyHyperliquidError(new Error('Request aborted'))).toMatchObject({
+      code: 'NETWORK',
+      retryable: true
+    });
+  });
+});

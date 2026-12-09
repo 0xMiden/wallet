@@ -736,6 +736,115 @@ export const useWalletStore = create<WalletStore>()(
       return res.result;
     },
 
+    perpsListBurners: async accountPublicKey => {
+      const res = await request({
+        type: WalletMessageType.PerpsListBurnersRequest,
+        accountPublicKey
+      });
+      assertResponse(res.type === WalletMessageType.PerpsListBurnersResponse);
+      return res.burners;
+    },
+
+    perpsCreateBurner: async (accountPublicKey, alias) => {
+      const res = await request({
+        type: WalletMessageType.PerpsCreateBurnerRequest,
+        accountPublicKey,
+        alias
+      });
+      assertResponse(res.type === WalletMessageType.PerpsCreateBurnerResponse);
+      return res.burner;
+    },
+
+    perpsRenameBurner: async (accountPublicKey, burnerIndex, alias) => {
+      const res = await request({
+        type: WalletMessageType.PerpsRenameBurnerRequest,
+        accountPublicKey,
+        burnerIndex,
+        alias
+      });
+      assertResponse(res.type === WalletMessageType.PerpsRenameBurnerResponse);
+      return res.burners;
+    },
+
+    perpsRestoreBurners: async (accountPublicKey, discovered) => {
+      const res = await request({
+        type: WalletMessageType.PerpsRestoreBurnersRequest,
+        accountPublicKey,
+        discovered
+      });
+      assertResponse(res.type === WalletMessageType.PerpsRestoreBurnersResponse);
+      return res.burners;
+    },
+
+    perpsPreviewBurnerAddresses: async (accountPublicKey, startIndex, count) => {
+      const res = await request({
+        type: WalletMessageType.PerpsPreviewBurnerAddressesRequest,
+        accountPublicKey,
+        startIndex,
+        count
+      });
+      assertResponse(res.type === WalletMessageType.PerpsPreviewBurnerAddressesResponse);
+      return res.addresses;
+    },
+
+    perpsEnsureAgent: async (accountPublicKey, burnerIndex, opts) => {
+      const res = await request({
+        type: WalletMessageType.PerpsEnsureAgentRequest,
+        accountPublicKey,
+        burnerIndex,
+        forceRotate: opts?.forceRotate
+      });
+      assertResponse(res.type === WalletMessageType.PerpsEnsureAgentResponse);
+      return res.result;
+    },
+
+    perpsMarkAgentApproved: async (accountPublicKey, burnerIndex, agentAddress) => {
+      const res = await request({
+        type: WalletMessageType.PerpsMarkAgentApprovedRequest,
+        accountPublicKey,
+        burnerIndex,
+        agentAddress
+      });
+      assertResponse(res.type === WalletMessageType.PerpsMarkAgentApprovedResponse);
+    },
+
+    perpsSignL1Action: async (accountPublicKey, burnerIndex, action, opts) => {
+      const res = await request({
+        type: WalletMessageType.PerpsSignL1ActionRequest,
+        accountPublicKey,
+        burnerIndex,
+        action,
+        vaultAddress: opts?.vaultAddress,
+        expiresAfter: opts?.expiresAfter
+      });
+      assertResponse(res.type === WalletMessageType.PerpsSignL1ActionResponse);
+      return res.result;
+    },
+
+    perpsSignUserAction: async (accountPublicKey, burnerIndex, action, opts) => {
+      const res = await request({
+        type: WalletMessageType.PerpsSignUserActionRequest,
+        accountPublicKey,
+        burnerIndex,
+        action,
+        credential: opts?.credential,
+        authPurpose: opts?.authPurpose
+      });
+      assertResponse(res.type === WalletMessageType.PerpsSignUserActionResponse);
+      return res.result;
+    },
+
+    perpsSignBurnerEvmOp: async (accountPublicKey, burnerIndex, evmRequest) => {
+      const res = await request({
+        type: WalletMessageType.PerpsSignBurnerEvmOpRequest,
+        accountPublicKey,
+        burnerIndex,
+        request: evmRequest
+      });
+      assertResponse(res.type === WalletMessageType.PerpsSignBurnerEvmOpResponse);
+      return res.result;
+    },
+
     persistNewHotKey: async (newHotPubKey, newHotCiphertext) => {
       const res = await request({
         type: WalletMessageType.PersistNewHotKeyRequest,

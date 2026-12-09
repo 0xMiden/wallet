@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { resolveTabBarMotion } from 'lib/animation';
+import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { navigate } from 'lib/woozie';
 
 import type { CommandAction } from './command-routes';
@@ -15,6 +16,7 @@ export const COMMAND_DESTINATIONS: Record<CommandAction, string> = {
   receive: '/receive',
   swap: '/swap',
   earn: '/earn',
+  perps: '/perps',
   bridge: '/bridge/deposit'
 };
 
@@ -29,14 +31,25 @@ export const COMMAND_ACTION_ICONS = [
 export function CommandDock({ activeAction }: { activeAction?: CommandAction }): React.ReactElement {
   const { t } = useTranslation();
   const id = useId();
+  const { canOpenPerps } = usePerpsAvailability();
   const canMove = useReducedMotion() === false;
   const { highlight } = resolveTabBarMotion(!canMove);
+  const actions: readonly (readonly [CommandAction, IconName])[] = canOpenPerps
+    ? [
+        ['send', IconName.Send],
+        ['receive', IconName.Receive],
+        ['swap', IconName.Convert],
+        ['earn', IconName.Earn],
+        ['perps', IconName.Perps],
+        ['bridge', IconName.BridgeIn]
+      ]
+    : COMMAND_ACTION_ICONS;
   return (
     <nav
       aria-label={t('commandActions')}
-      className="pointer-events-auto absolute inset-x-0 bottom-4 z-20 mx-auto flex w-[calc(100%-1.5rem)] max-w-[29rem] items-stretch gap-1 rounded-[1.625rem] border border-ink/25 bg-fill bg-linear-to-b from-ink/10 to-transparent p-2 shadow-2xl ring-1 ring-inset ring-ink/5 supports-backdrop-filter:bg-fill/85 [backdrop-filter:blur(24px)_saturate(1.4)] [-webkit-backdrop-filter:blur(24px)_saturate(1.4)] sm:bottom-6 sm:gap-2 sm:p-2.5"
+      className="pointer-events-auto absolute inset-x-0 bottom-4 z-20 mx-auto flex w-[calc(100%-1.5rem)] max-w-[34rem] items-stretch gap-1 rounded-[1.625rem] border border-ink/25 bg-fill bg-linear-to-b from-ink/10 to-transparent p-2 shadow-2xl ring-1 ring-inset ring-ink/5 supports-backdrop-filter:bg-fill/85 [backdrop-filter:blur(24px)_saturate(1.4)] [-webkit-backdrop-filter:blur(24px)_saturate(1.4)] sm:bottom-6 sm:gap-2 sm:p-2.5"
     >
-      {COMMAND_ACTION_ICONS.map(([action, icon]) => (
+      {actions.map(([action, icon]) => (
         <Button
           key={action}
           size="sm"

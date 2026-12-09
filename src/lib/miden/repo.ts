@@ -28,6 +28,7 @@ import {
 } from './db/index-query';
 import {
   canSupplyRecipientEvidence,
+  IPerpsTransfer,
   ITransaction,
   ITransactionStatus,
   type ITransactionType,
@@ -40,7 +41,8 @@ export enum Table {
   SpendingLimits = 'spendingLimits',
   PortfolioObservations = 'portfolioObservations',
   PositionEvents = 'positionEvents',
-  RecipientHistory = 'recipientHistory'
+  RecipientHistory = 'recipientHistory',
+  PerpsTransfers = 'perpsTransfers'
 }
 
 /**
@@ -92,6 +94,7 @@ export const PORTFOLIO_OBSERVATIONS_V3_3_STORE =
 /** Appended in completion order (`seq`); one row per transaction and faucet (`key`). */
 export const POSITION_EVENTS_V3_5_STORE = '++seq,&key,txId,[accountId+network+faucetId+seq]';
 export const POSITION_EVENTS_V3_6_STORE = `${POSITION_EVENTS_V3_5_STORE},[accountId+network+eventAt]`;
+export const PERPS_TRANSFERS_V3_8_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
 export const SPENDING_LIMITS_V19_STORE = indexes('accountId', 'revision');
@@ -500,6 +503,11 @@ function defineSchema(target: Dexie): void {
     [Table.RecipientHistory]: 'id'
   });
 
+  // v3.8 - add crash-safe perpsTransfers table for NEAR Intents 1Click and Circle USDCx/CCTP funding legs.
+  target.version(3.8).stores({
+    [Table.PerpsTransfers]: PERPS_TRANSFERS_V3_8_STORE
+  });
+
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
   // every put, so every `.modify()` and `.update()`, through a read of the rows it replaces.
@@ -872,6 +880,7 @@ function isPlaceableInitiatedAt(value: unknown): value is number {
 export const spendingLimits = db.table<PersistedSpendingLimit, string>(Table.SpendingLimits);
 export const portfolioObservations = db.table(Table.PortfolioObservations);
 export const positionEvents = db.table(Table.PositionEvents);
+export const perpsTransfers = db.table<IPerpsTransfer, string>(Table.PerpsTransfers);
 
 /**
  * Builds an independent, uniquely-named database running the exact same version chain as the
@@ -1134,7 +1143,7 @@ const neutralizeUnfinishedTransaction = <T extends object>(tx: T): T => {
 
 export async function exportDb(): Promise<string> {
   const dump: { [tableName: string]: unknown[] } = {};
-  await db.transaction('r', transactions, async () => {
+  await db.transaction('r', [transactions, perpsTransfers], async () => {
     const rawTransactions = await transactions.toArray();
     // dApp origins stay out because a backup must not record which dApps the user used (#1416).
     const serializableTransactions = rawTransactions.map(
@@ -1155,6 +1164,10 @@ export async function exportDb(): Promise<string> {
       })
     );
     dump[Table.Transactions] = serializableTransactions;
+    const rawPerpsTransfers = await perpsTransfers.toArray();
+    if (rawPerpsTransfers.length > 0) {
+      dump[Table.PerpsTransfers] = rawPerpsTransfers.map(row => mapValues(row, toSerializable));
+    }
   });
   return JSON.stringify(dump);
 }
@@ -1185,6 +1198,14 @@ const importedExtraInputs = (extraInputs: unknown, recovered: boolean): unknown 
   return Object.fromEntries(Object.entries(extraInputs).filter(([key]) => !dropped.has(key)));
 };
 
+const IN_FLIGHT_PERPS_STATUSES = new Set(['pending', 'submitted', 'settling']);
+
+function neutralizeImportedPerpsTransfer(row: Record<string, unknown>): IPerpsTransfer {
+  const mapped = mapValues(row, fromSerializable) as unknown as IPerpsTransfer;
+  const status = IN_FLIGHT_PERPS_STATUSES.has(mapped.status) ? 'restored' : mapped.status;
+  return { ...mapped, status, restoredFromBackup: true };
+}
+
 export async function replaceTransactionHistory(rows: readonly ITransaction[] = []): Promise<void> {
   // A failed restore rolls back both the clear and the checkpoint. A finished
   // marker also invalidates an in-flight scan of the previous history.
@@ -1197,31 +1218,52 @@ export async function replaceTransactionHistory(rows: readonly ITransaction[] = 
 
 export async function importDb(dump: string): Promise<void> {
   const data = JSON.parse(dump);
+  const rawTx = data[Table.Transactions];
+  const rawPerps = data[Table.PerpsTransfers];
 
-  if (data[Table.Transactions]) {
-    const transactionsToImport = data[Table.Transactions].map((tx: object) => {
-      // Ignore dApp origins supplied by a backup, which cannot establish local attribution or access.
-      const {
-        amount,
-        dappOrigins: _dappOrigins,
-        initiatingDappOrigin: _initiatingDappOrigin,
-        recoveredBadgeNetwork: _recoveredBadgeNetwork,
-        badgeEvidenceRevision: _badgeEvidenceRevision,
-        recipientEvidence: _recipientEvidence,
-        recipientEvidencePending: _recipientEvidencePending,
-        extraInputs,
-        ...rest
-      } = mapValues(tx, fromSerializable);
-      const imported = {
-        ...rest,
-        ...(extraInputs !== undefined && { extraInputs: importedExtraInputs(extraInputs, rest.recovered === true) }),
-        ...(isBigIntSource(amount) && { amount: BigInt(amount) })
-      };
-      return neutralizeUnfinishedTransaction(imported);
-    });
+  const transactionsToImport: ITransaction[] | null = Array.isArray(rawTx)
+    ? rawTx.map((tx: object) => {
+        // Ignore dApp origins supplied by a backup, which cannot establish local attribution or access.
+        const {
+          amount,
+          dappOrigins: _dappOrigins,
+          initiatingDappOrigin: _initiatingDappOrigin,
+          recoveredBadgeNetwork: _recoveredBadgeNetwork,
+          badgeEvidenceRevision: _badgeEvidenceRevision,
+          recipientEvidence: _recipientEvidence,
+          recipientEvidencePending: _recipientEvidencePending,
+          extraInputs,
+          ...rest
+        } = mapValues(tx, fromSerializable);
+        const imported = {
+          ...rest,
+          ...(extraInputs !== undefined && { extraInputs: importedExtraInputs(extraInputs, rest.recovered === true) }),
+          ...(isBigIntSource(amount) && { amount: BigInt(amount) })
+        } as unknown as ITransaction;
+        return neutralizeUnfinishedTransaction(imported);
+      })
+    : null;
 
+  const perpsToImport = Array.isArray(rawPerps)
+    ? rawPerps.map((row: Record<string, unknown>) => neutralizeImportedPerpsTransfer(row))
+    : null;
+
+  if (transactionsToImport) {
     const { clearGuardianHistoryCheckpoints } = await import('./guardian/history-storage');
     await clearGuardianHistoryCheckpoints();
-    await replaceTransactionHistory(transactionsToImport);
+  }
+
+  if (transactionsToImport || perpsToImport) {
+    await db.transaction('rw', [transactions, recipientHistory, perpsTransfers], async () => {
+      if (transactionsToImport) {
+        await transactions.clear();
+        await recipientHistory.put(finishedRecipientHistory);
+        if (transactionsToImport.length) await transactions.bulkAdd(transactionsToImport);
+      }
+      await perpsTransfers.clear();
+      if (perpsToImport && perpsToImport.length > 0) {
+        await perpsTransfers.bulkAdd(perpsToImport);
+      }
+    });
   }
 }

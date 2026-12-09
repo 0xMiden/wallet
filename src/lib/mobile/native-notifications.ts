@@ -2,6 +2,7 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 
 import { InAppBrowser } from '@miden/dapp-browser';
 import { ACTIVITY_PENDING_PATH } from 'app/pages/activity-paths';
+import { getMessage } from 'lib/i18n/core';
 import { hapticSuccess } from 'lib/mobile/haptics';
 import { isAndroid, isMobile } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
@@ -9,6 +10,9 @@ import { navigate } from 'lib/woozie';
 
 // Notification ID for note received - using a fixed ID so new notes replace old notification
 const NOTE_RECEIVED_NOTIFICATION_ID = 1001;
+// Perps alert notifications occupy 2001+ and use Android VISIBILITY_PRIVATE lockscreen redaction.
+export const PERPS_NOTIFICATION_ID_BASE = 2001;
+export const PERPS_CHANNEL_ID = 'miden_perps_alerts';
 
 let incomingNoteTapHandler: (() => boolean) | undefined;
 
@@ -27,6 +31,11 @@ const NOTE_CHANNEL_ID = 'miden_notes';
 // 5 = IMPORTANCE_MAX - same as HIGH but also uses full-screen intent
 const IMPORTANCE_HIGH = 4;
 
+function resolveNotificationCopy(key: string, fallback: string): string {
+  const translated = getMessage(key);
+  return translated && translated !== key ? translated : fallback;
+}
+
 /**
  * Create Android notification channel with high importance for heads-up notifications.
  * Must be called before scheduling notifications on Android.
@@ -41,6 +50,18 @@ async function createNotificationChannel(): Promise<void> {
       description: 'Notifications for received notes',
       importance: IMPORTANCE_HIGH, // Required for heads-up display
       visibility: 1, // Public
+      vibration: true,
+      sound: 'default'
+    });
+    await LocalNotifications.createChannel({
+      id: PERPS_CHANNEL_ID,
+      name: resolveNotificationCopy('perpsNotificationChannelName', 'Perps Alerts'),
+      description: resolveNotificationCopy(
+        'perpsNotificationChannelDescription',
+        'Privacy-preserving margin and order execution alerts'
+      ),
+      importance: IMPORTANCE_HIGH,
+      visibility: 0, // VISIBILITY_PRIVATE: redact sensitive details on lockscreen
       vibration: true,
       sound: 'default'
     });
@@ -122,6 +143,37 @@ export async function clearNoteReceivedNotification(): Promise<void> {
     await LocalNotifications.cancel({ notifications: [{ id: NOTE_RECEIVED_NOTIFICATION_ID }] });
   } catch (error) {
     console.error('[NativeNotifications] Error clearing notification:', error);
+  }
+}
+
+export async function showPerpsAlertNotification(
+  idOffset: number,
+  title: string,
+  body: string,
+  route = '/perps'
+): Promise<void> {
+  if (!isMobile()) return;
+  const safeRoute = route.startsWith('/perps') ? route : '/perps';
+  const id = PERPS_NOTIFICATION_ID_BASE + Math.max(0, Math.trunc(idOffset));
+  try {
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id,
+          title,
+          body,
+          schedule: { at: new Date(Date.now() + 100) },
+          autoCancel: true,
+          channelId: PERPS_CHANNEL_ID,
+          extra: {
+            type: 'perps_alert',
+            navigateTo: safeRoute
+          }
+        }
+      ]
+    });
+  } catch (error) {
+    console.error('[NativeNotifications] Error showing Perps alert:', error);
   }
 }
 

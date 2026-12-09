@@ -12315,5 +12315,1149 @@
   "depositFlowDepositAgain": {
     "message": "Снова внести депозит",
     "englishSource": "Deposit again"
+  },
+  "authReasonPerpsWithdraw": {
+    "message": "Подтвердить вывод Perps",
+    "englishSource": "Confirm Perpetuals withdrawal"
+  },
+  "authReasonPerpsSpotSend": {
+    "message": "Подтвердить спот-перевод Perps",
+    "englishSource": "Confirm Perpetuals spot transfer"
+  },
+  "perps": {
+    "message": "Перпы",
+    "englishSource": "Perps"
+  },
+  "perpsPositionsCount": {
+    "message": "$count$ откр.",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenPerps": {
+    "message": "Открыть Перпы",
+    "englishSource": "Open Perpetuals"
+  },
+  "perpsOnboardingTitle": {
+    "message": "Торговля Perps",
+    "englishSource": "Trade Perpetuals"
+  },
+  "perpsOnboardingSubtitle": {
+    "message": "Плечо до $maxLeverage$x на 100+ рынках на базе Hyperliquid L1.",
+    "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
+    "placeholders": {
+      "maxleverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOnboardingShieldedTitle": {
+    "message": "Приватное пополнение и отдельный адрес",
+    "englishSource": "Shielded funding & unlinkable trading address"
+  },
+  "perpsOnboardingShieldedBody": {
+    "message": "Пополняйте с Miden через приватный USDCx на отдельный торговый адрес, не связанный с вашим аккаунтом Miden.",
+    "englishSource": "Fund from Miden with shielded USDCx into a dedicated trading address isolated from your Miden identity."
+  },
+  "perpsOnboardingActivationTitle": {
+    "message": "Разовая комиссия активации 1,00 $ USDC",
+    "englishSource": "One-time $1.00 USDC activation fee"
+  },
+  "perpsOnboardingActivationBody": {
+    "message": "HyperCore однократно удерживает 1,00 $ USDC при первом получении маржи новым адресом.",
+    "englishSource": "HyperCore deducts a one-time $1.00 USDC fee the first time each trading address receives margin."
+  },
+  "perpsOnboardingRiskTitle": {
+    "message": "Высокий риск плеча",
+    "englishSource": "High leverage risk"
+  },
+  "perpsOnboardingRiskBody": {
+    "message": "Позиции с плечом могут быть быстро ликвидированы при движении рынка против вашей маржи.",
+    "englishSource": "Leveraged positions can be liquidated rapidly if the market moves against your margin."
+  },
+  "perpsOnboardingAcceptLabel": {
+    "message": "Я понимаю риски и разовую комиссию 1,00 $ за активацию нового адреса.",
+    "englishSource": "I understand the risks and the $1.00 activation fee per new trading address."
+  },
+  "perpsOnboardingContinue": {
+    "message": "Начать торговлю",
+    "englishSource": "Start Trading"
+  },
+  "perpsCloseOnlyTitle": {
+    "message": "Режим Только Закрытие",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "perpsCloseOnlyBody": {
+    "message": "Новые сделки и депозиты приостановлены. Можно отменять ордера, закрывать позиции и выводить средства.",
+    "englishSource": "New trades and deposits are paused in your region or by configuration. You can cancel open orders, close positions, and withdraw funds."
+  },
+  "perpsTotalEquity": {
+    "message": "Общий капитал",
+    "englishSource": "Total Equity"
+  },
+  "perpsMarginUsed": {
+    "message": "Занятая маржа",
+    "englishSource": "Margin Used"
+  },
+  "perpsWithdrawable": {
+    "message": "Доступно к выводу",
+    "englishSource": "Withdrawable"
+  },
+  "perpsSpotUsdc": {
+    "message": "Спот USDC",
+    "englishSource": "Spot USDC"
+  },
+  "perpsDeposit": {
+    "message": "Внести",
+    "englishSource": "Deposit"
+  },
+  "perpsWithdraw": {
+    "message": "Вывести",
+    "englishSource": "Withdraw"
+  },
+  "perpsHistory": {
+    "message": "История",
+    "englishSource": "History"
+  },
+  "perpsOpenPositions": {
+    "message": "Открытые позиции",
+    "englishSource": "Open Positions"
+  },
+  "perpsOpenOrders": {
+    "message": "Активные ордера",
+    "englishSource": "Open Orders"
+  },
+  "perpsOpenOrdersCount": {
+    "message": "$count$ активн. ордеров",
+    "englishSource": "$count$ Open Orders",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoOpenOrders": {
+    "message": "Нет активных ордеров",
+    "englishSource": "No open orders"
+  },
+  "perpsCancelOrder": {
+    "message": "Отмена",
+    "englishSource": "Cancel"
+  },
+  "perpsCancelOrderFailed": {
+    "message": "Не удалось отменить ордер",
+    "englishSource": "Could not cancel order"
+  },
+  "perpsReduceOnlyTag": {
+    "message": "Только уменьш.",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsMarkets": {
+    "message": "Рынки",
+    "englishSource": "Markets"
+  },
+  "perpsMarketFilterAll": {
+    "message": "Все",
+    "englishSource": "All"
+  },
+  "perpsMarketFilterVolume": {
+    "message": "Объём",
+    "englishSource": "Volume"
+  },
+  "perpsMarketFilterFunding": {
+    "message": "Фандинг",
+    "englishSource": "Funding"
+  },
+  "perpsSearchMarkets": {
+    "message": "Поиск рынков",
+    "englishSource": "Search markets"
+  },
+  "perpsNoMarketsMatch": {
+    "message": "Подходящие рынки не найдены.",
+    "englishSource": "No markets match your search."
+  },
+  "perpsStaleFeedBanner": {
+    "message": "Цена устарела. Открытие новых позиций приостановлено.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
+  },
+  "perpsLong": {
+    "message": "Лонг",
+    "englishSource": "Long"
+  },
+  "perpsShort": {
+    "message": "Шорт",
+    "englishSource": "Short"
+  },
+  "perpsDistanceToLiq": {
+    "message": "$pct$% до ликв.",
+    "englishSource": "$pct$% to liq",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoLiqRisk": {
+    "message": "Без риска ликв.",
+    "englishSource": "No liq risk"
+  },
+  "perpsHealthAriaLabel": {
+    "message": "Запас маржи позиции",
+    "englishSource": "Position liquidation health"
+  },
+  "perpsSettingsTitle": {
+    "message": "Настройки Perps",
+    "englishSource": "Perps Settings"
+  },
+  "perpsSettingsButton": {
+    "message": "Настройки Perps",
+    "englishSource": "Perps settings"
+  },
+  "perpsProModeLabel": {
+    "message": "Про-режим",
+    "englishSource": "Pro Mode"
+  },
+  "perpsProModeDescription": {
+    "message": "Свечи, стакан L2, лимит/стоп-ордера и параметры TIF.",
+    "englishSource": "Show candlesticks, L2 order book, limit/stop orders, and TIF controls."
+  },
+  "perpsSlippageLabel": {
+    "message": "Макс. проскальзывание",
+    "englishSource": "Default Max Slippage"
+  },
+  "perpsBuilderFeeLabel": {
+    "message": "Комиссия кошелька",
+    "englishSource": "Wallet Builder Fee"
+  },
+  "perpsBuilderFeeValue": {
+    "message": "$bps$ bps",
+    "englishSource": "$bps$ bps",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryLinkTitle": {
+    "message": "Поиск адресов",
+    "englishSource": "Address Recovery"
+  },
+  "perpsRecoveryLinkSubtitle": {
+    "message": "Сканировать детерминированные адреса на наличие средств.",
+    "englishSource": "Scan deterministic trading addresses for existing funds."
+  },
+  "perpsTradingAddressTitle": {
+    "message": "Торговые адреса",
+    "englishSource": "Trading Addresses"
+  },
+  "perpsSwitchAddressLabel": {
+    "message": "Сменить торговый адрес",
+    "englishSource": "Switch trading address"
+  },
+  "perpsDefaultAddressName": {
+    "message": "Торговый адрес #$num$",
+    "englishSource": "Trading Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsActivatedBadge": {
+    "message": "Активен · 0 $",
+    "englishSource": "Activated · $0 fee"
+  },
+  "perpsUnactivatedBadge": {
+    "message": "Новый · 1 $",
+    "englishSource": "New · $1 init fee"
+  },
+  "perpsRenameAddress": {
+    "message": "Переим.",
+    "englishSource": "Rename"
+  },
+  "perpsSaveAlias": {
+    "message": "Сохранить",
+    "englishSource": "Save"
+  },
+  "perpsAliasPlaceholder": {
+    "message": "Имя адреса",
+    "englishSource": "Address nickname"
+  },
+  "perpsCreateAddress": {
+    "message": "Создать новый адрес",
+    "englishSource": "Create New Address"
+  },
+  "perpsCreateAddressCapReached": {
+    "message": "Уже 5 пустых адресов подряд. Пополните один перед созданием нового.",
+    "englishSource": "You already have 5 consecutive unfunded addresses. Fund one before creating more."
+  },
+  "perpsCreateWarningTitle": {
+    "message": "Комиссия активации HyperCore 1,00 $",
+    "englishSource": "HyperCore $1.00 Activation Fee"
+  },
+  "perpsCreateWarningBody": {
+    "message": "Новый адрес изолирует сделки в сети, но HyperCore взимает разово 1,00 $ USDC при первом депозите. У активных адресов комиссия 0 $.",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
+  },
+  "perpsCreateWarningConfirm": {
+    "message": "Создать (1,00 $ при 1-м вводе)",
+    "englishSource": "Create ($1.00 first deposit)"
+  },
+  "perpsCancel": {
+    "message": "Отмена",
+    "englishSource": "Cancel"
+  },
+  "perpsStatusLiquidated": {
+    "message": "Ликвидир.",
+    "englishSource": "Liquidated"
+  },
+  "perpsStatusRejected": {
+    "message": "Отклонён",
+    "englishSource": "Rejected"
+  },
+  "perpsStatusTriggered": {
+    "message": "Сработал",
+    "englishSource": "Triggered"
+  },
+  "perpsFundingQuoteFailed": {
+    "message": "Не удалось получить котировку.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "perpsFundingSubmitFailed": {
+    "message": "Не удалось отправить пополнение.",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "perpsOrderSubmitFailed": {
+    "message": "Не удалось отправить ордер. Проверьте маржу.",
+    "englishSource": "Could not submit order. Check margin and try again."
+  },
+  "perpsOrderValidationError": {
+    "message": "Проверьте параметры ордера.",
+    "englishSource": "Check your order parameters before submitting."
+  },
+  "perpsPositionActionFailed": {
+    "message": "Не удалось обновить позицию.",
+    "englishSource": "Could not update position. Try again."
+  },
+  "perpsRecoveryFailed": {
+    "message": "Ошибка сканирования адресов.",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "perpsWithdrawFailed": {
+    "message": "Ошибка вывода. Попробуйте снова.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "perpsErrorInvalidTakeProfit": {
+    "message": "Take Profit должен быть положительным.",
+    "englishSource": "Take Profit must be a positive price."
+  },
+  "perpsErrorTpAboveEntryRequired": {
+    "message": "Для Лонга Take Profit должен быть выше входа.",
+    "englishSource": "Take Profit must be above entry price for a Long."
+  },
+  "perpsErrorTpBelowEntryRequired": {
+    "message": "Для Шорта Take Profit должен быть ниже входа.",
+    "englishSource": "Take Profit must be below entry price for a Short."
+  },
+  "perpsErrorInvalidStopLoss": {
+    "message": "Stop Loss должен быть положительным.",
+    "englishSource": "Stop Loss must be a positive price."
+  },
+  "perpsErrorSlBelowEntryRequired": {
+    "message": "Для Лонга Stop Loss должен быть ниже входа.",
+    "englishSource": "Stop Loss must be below entry price for a Long."
+  },
+  "perpsErrorSlAboveEntryRequired": {
+    "message": "Для Шорта Stop Loss должен быть выше входа.",
+    "englishSource": "Stop Loss must be above entry price for a Short."
+  },
+  "perpsErrorSlPastLiquidation": {
+    "message": "Внимание: Stop Loss за ценой ликвидации может не сработать вовремя.",
+    "englishSource": "Warning: Stop Loss is past your estimated liquidation price and may not trigger before liquidation."
+  },
+  "perpsMarketTitle": {
+    "message": "$coin$-USD",
+    "englishSource": "$coin$-USD",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarkPrice": {
+    "message": "Марк.",
+    "englishSource": "Mark"
+  },
+  "perps24hChange": {
+    "message": "Изм. 24ч",
+    "englishSource": "24h Change"
+  },
+  "perpsFundingRate": {
+    "message": "Фандинг / ч",
+    "englishSource": "Funding / hr"
+  },
+  "perpsOpenInterest": {
+    "message": "Откр. интерес",
+    "englishSource": "Open Interest"
+  },
+  "perpsChartTab": {
+    "message": "График",
+    "englishSource": "Chart"
+  },
+  "perpsOrderBookTab": {
+    "message": "Стакан L2",
+    "englishSource": "Order Book"
+  },
+  "perpsPriceColumn": {
+    "message": "Цена",
+    "englishSource": "Price"
+  },
+  "perpsSizeColumn": {
+    "message": "Объём",
+    "englishSource": "Size"
+  },
+  "perpsSpreadLabel": {
+    "message": "Спред",
+    "englishSource": "Spread"
+  },
+  "perpsOrderBookEmpty": {
+    "message": "Нет данных стакана.",
+    "englishSource": "No order book depth available."
+  },
+  "perpsChartEmpty": {
+    "message": "Нет истории цен.",
+    "englishSource": "No price history available."
+  },
+  "perpsChartLoading": {
+    "message": "Загрузка графика…",
+    "englishSource": "Loading chart…"
+  },
+  "perpsEntryLineLabel": {
+    "message": "Вход",
+    "englishSource": "Entry"
+  },
+  "perpsLiqLineLabel": {
+    "message": "Ликв",
+    "englishSource": "Liq"
+  },
+  "perpsOpenLongCta": {
+    "message": "Лонг $coin$",
+    "englishSource": "Long $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenShortCta": {
+    "message": "Шорт $coin$",
+    "englishSource": "Short $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsIntervalLabel": {
+    "message": "Таймфрейм",
+    "englishSource": "Chart interval"
+  },
+  "perpsInterval15m": {
+    "message": "15м",
+    "englishSource": "15m"
+  },
+  "perpsInterval1h": {
+    "message": "1ч",
+    "englishSource": "1h"
+  },
+  "perpsInterval4h": {
+    "message": "4ч",
+    "englishSource": "4h"
+  },
+  "perpsInterval1d": {
+    "message": "1д",
+    "englishSource": "1d"
+  },
+  "perpsTradeTitle": {
+    "message": "Сделка $coin$",
+    "englishSource": "Trade $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOrderTypeMarket": {
+    "message": "Рынок",
+    "englishSource": "Market"
+  },
+  "perpsOrderTypeLimit": {
+    "message": "Лимит",
+    "englishSource": "Limit"
+  },
+  "perpsOrderTypeStopMarket": {
+    "message": "Стоп-Рын",
+    "englishSource": "Stop Mkt"
+  },
+  "perpsOrderTypeStopLimit": {
+    "message": "Стоп-Лим",
+    "englishSource": "Stop Lmt"
+  },
+  "perpsMarginCross": {
+    "message": "Кросс",
+    "englishSource": "Cross"
+  },
+  "perpsMarginIsolated": {
+    "message": "Изолир.",
+    "englishSource": "Isolated"
+  },
+  "perpsOnlyIsolatedNotice": {
+    "message": "Рынок поддерживает только изолированную маржу.",
+    "englishSource": "This market supports Isolated margin only."
+  },
+  "perpsLeverageLabel": {
+    "message": "Плечо",
+    "englishSource": "Leverage"
+  },
+  "perpsLimitPriceLabel": {
+    "message": "Лимит. цена",
+    "englishSource": "Limit price"
+  },
+  "perpsTriggerPriceLabel": {
+    "message": "Триггер-цена",
+    "englishSource": "Trigger price"
+  },
+  "perpsSizeLabel": {
+    "message": "Размер ($coin$)",
+    "englishSource": "Size ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSizePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsTifLabel": {
+    "message": "Срок действия (TIF)",
+    "englishSource": "Time in force"
+  },
+  "perpsTifGtc": {
+    "message": "GTC",
+    "englishSource": "GTC"
+  },
+  "perpsTifIoc": {
+    "message": "IOC",
+    "englishSource": "IOC"
+  },
+  "perpsTifAlo": {
+    "message": "ALO",
+    "englishSource": "ALO"
+  },
+  "perpsReduceOnlyLabel": {
+    "message": "Только уменьшение",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsTpLabel": {
+    "message": "Take Profit (опц.)",
+    "englishSource": "Take Profit (optional)"
+  },
+  "perpsSlLabel": {
+    "message": "Stop Loss (опц.)",
+    "englishSource": "Stop Loss (optional)"
+  },
+  "perpsPricePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsAvailableMargin": {
+    "message": "Доступно: $amount$",
+    "englishSource": "Available: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMinNotionalError": {
+    "message": "Мин. объём ордера — $min$ USDC.",
+    "englishSource": "Minimum order notional is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsInsufficientMarginTitle": {
+    "message": "Недостаточно маржи",
+    "englishSource": "Not enough margin"
+  },
+  "perpsInsufficientMarginBody": {
+    "message": "Для ордера требуется $required$ USDC маржи.",
+    "englishSource": "This order requires $required$ USDC in margin.",
+    "placeholders": {
+      "required": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsQuickFundCta": {
+    "message": "Пополнить с Miden",
+    "englishSource": "Fund from Miden"
+  },
+  "perpsUnactivatedFeeNotice": {
+    "message": "Первый депозит на этот адрес удержит 1,00 $ USDC активации HyperCore.",
+    "englishSource": "First deposit to this trading address deducts a $1.00 USDC HyperCore activation fee."
+  },
+  "perpsUnactivatedActivationShort": {
+    "message": "Включая -1,00 $ активации",
+    "englishSource": "Includes -$1.00 activation fee"
+  },
+  "perpsOneWayPreviewLabel": {
+    "message": "Итоговая позиция",
+    "englishSource": "Net position after fill"
+  },
+  "perpsOneWayEffectOpen": {
+    "message": "Откроет $side$ $size$ $coin$",
+    "englishSource": "Opens $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectIncrease": {
+    "message": "Увеличит $side$ до $size$ $coin$",
+    "englishSource": "Increases $side$ to $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectReduce": {
+    "message": "Сократит до $size$ $coin$",
+    "englishSource": "Reduces position to $size$ $coin$",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
+  },
+  "perpsOneWayEffectClose": {
+    "message": "Полностью закроет позицию",
+    "englishSource": "Closes position completely"
+  },
+  "perpsOneWayEffectFlip": {
+    "message": "Перевернёт в $side$ $size$ $coin$",
+    "englishSource": "Flips to $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsEstEntry": {
+    "message": "Расч. вход",
+    "englishSource": "Est. Entry"
+  },
+  "perpsEstLiqPrice": {
+    "message": "Расч. ликв.",
+    "englishSource": "Est. Liq"
+  },
+  "perpsReqMargin": {
+    "message": "Нужн. маржа",
+    "englishSource": "Req. Margin"
+  },
+  "perpsEstFee": {
+    "message": "Расч. ком.",
+    "englishSource": "Est. Fee"
+  },
+  "perpsSwipeLong": {
+    "message": "Свайп для Лонга",
+    "englishSource": "Swipe to Long"
+  },
+  "perpsSwipeShort": {
+    "message": "Свайп для Шорта",
+    "englishSource": "Swipe to Short"
+  },
+  "perpsSwipeSubmitting": {
+    "message": "Отправка ордера…",
+    "englishSource": "Submitting order…"
+  },
+  "perpsStaleOpenBlocked": {
+    "message": "Котировки устарели. Новые позиции на паузе; закрытие доступно.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
+  },
+  "perpsOrderPlaced": {
+    "message": "Ордер отправлен",
+    "englishSource": "Order submitted"
+  },
+  "perpsQuickFundTitle": {
+    "message": "Пополнить адрес",
+    "englishSource": "Fund Trading Address"
+  },
+  "perpsFundingRailNear": {
+    "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
+    "englishSource": "Miden USDCx -> HyperCore (NEAR 1Click)"
+  },
+  "perpsFundingRailCctp": {
+    "message": "Miden USDCx -> Arbitrum (Circle CCTP)",
+    "englishSource": "Miden USDCx -> Arbitrum (Circle CCTP)"
+  },
+  "perpsFundingRailUnavailable": {
+    "message": "Маршрут пополнения не настроен.",
+    "englishSource": "No funding route is currently configured."
+  },
+  "perpsFundingAmountLabel": {
+    "message": "Сумма (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "perpsFundingFeeRow": {
+    "message": "Комиссия моста",
+    "englishSource": "Bridge fee"
+  },
+  "perpsFundingInitFeeRow": {
+    "message": "Комиссия активации HyperCore",
+    "englishSource": "HyperCore activation fee"
+  },
+  "perpsFundingNetRow": {
+    "message": "Итого маржи",
+    "englishSource": "Estimated trading margin"
+  },
+  "perpsFundingEtaRow": {
+    "message": "Ожидаемое время",
+    "englishSource": "Estimated arrival"
+  },
+  "perpsFundingEtaSeconds": {
+    "message": "~$seconds$с",
+    "englishSource": "~$seconds$s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingConfirmCta": {
+    "message": "Внести $amount$ USDC",
+    "englishSource": "Deposit $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingGoFullDeposit": {
+    "message": "Открыть экран пополнения",
+    "englishSource": "Open full Deposit screen"
+  },
+  "perpsPositionTitle": {
+    "message": "Позиция $coin$",
+    "englishSource": "$coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsPositionSizeLabel": {
+    "message": "Размер",
+    "englishSource": "Size"
+  },
+  "perpsEntryPriceLabel": {
+    "message": "Цена входа",
+    "englishSource": "Entry price"
+  },
+  "perpsUnrealizedPnlLabel": {
+    "message": "Нереал. PnL",
+    "englishSource": "Unrealized PnL"
+  },
+  "perpsMarginLabel": {
+    "message": "Маржа",
+    "englishSource": "Margin"
+  },
+  "perpsFundingSinceOpen": {
+    "message": "Фандинг с открытия",
+    "englishSource": "Funding since open"
+  },
+  "perpsSharePnlCta": {
+    "message": "Поделиться",
+    "englishSource": "Share PnL"
+  },
+  "perpsClosePositionCta": {
+    "message": "Закрыть",
+    "englishSource": "Close Position"
+  },
+  "perpsReversePositionCta": {
+    "message": "Развернуть",
+    "englishSource": "Reverse"
+  },
+  "perpsEditTpSlCta": {
+    "message": "TP / SL",
+    "englishSource": "TP / SL"
+  },
+  "perpsAddRemoveMarginCta": {
+    "message": "Маржа",
+    "englishSource": "Margin"
+  },
+  "perpsPositionNotFound": {
+    "message": "Нет открытой позиции по $coin$.",
+    "englishSource": "No active position for $coin$.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseDrawerTitle": {
+    "message": "Закрыть $coin$",
+    "englishSource": "Close $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseConfirmCta": {
+    "message": "Закрыть $pct$% ($size$ $coin$)",
+    "englishSource": "Close $pct$% ($size$ $coin$)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsMarginDrawerTitle": {
+    "message": "Маржа ($coin$)",
+    "englishSource": "Adjust Margin ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarginAddTab": {
+    "message": "Добавить",
+    "englishSource": "Add"
+  },
+  "perpsMarginRemoveTab": {
+    "message": "Снять",
+    "englishSource": "Remove"
+  },
+  "perpsMarginAmountLabel": {
+    "message": "Сумма маржи (USDC)",
+    "englishSource": "Margin amount (USDC)"
+  },
+  "perpsMarginConfirmCta": {
+    "message": "Обновить маржу",
+    "englishSource": "Update Margin"
+  },
+  "perpsReverseDrawerTitle": {
+    "message": "Развернуть $coin$",
+    "englishSource": "Reverse $coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsReverseDescription": {
+    "message": "Закрывает $size$ $coin$ и открывает $size$ $coin$ в обратном направлении одним ордером.",
+    "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
+    "placeholders": {
+      "size": {
+        "content": "$3"
+      },
+      "coin": {
+        "content": "$4"
+      }
+    }
+  },
+  "perpsReverseBlockedCloseOnly": {
+    "message": "Разворот отключён в режиме Только Закрытие.",
+    "englishSource": "Reversing positions is disabled in Close-Only Safe Mode."
+  },
+  "perpsReverseConfirmCta": {
+    "message": "Развернуть в $side$",
+    "englishSource": "Reverse to $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlDrawerTitle": {
+    "message": "Изм. TP / SL ($coin$)",
+    "englishSource": "Edit TP / SL ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlConfirmCta": {
+    "message": "Сохранить TP / SL",
+    "englishSource": "Save TP / SL"
+  },
+  "perpsShareModalTitle": {
+    "message": "Карточка PnL",
+    "englishSource": "Share Position PnL"
+  },
+  "perpsShareShowDollarLabel": {
+    "message": "Показать сумму PnL в $",
+    "englishSource": "Show $ PnL amount"
+  },
+  "perpsShareDownloadCta": {
+    "message": "Скачать PNG",
+    "englishSource": "Download PNG"
+  },
+  "perpsShareCopyCta": {
+    "message": "Копировать",
+    "englishSource": "Copy Image"
+  },
+  "perpsShareCopied": {
+    "message": "Скопировано",
+    "englishSource": "Copied image"
+  },
+  "perpsShareRoiLabel": {
+    "message": "ROE",
+    "englishSource": "ROE"
+  },
+  "perpsDepositTitle": {
+    "message": "Внести USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "perpsDepositSelectAddress": {
+    "message": "Целевой торговый адрес",
+    "englishSource": "Destination trading address"
+  },
+  "perpsDepositConfirmCta": {
+    "message": "Отправить депозит",
+    "englishSource": "Submit Deposit"
+  },
+  "perpsDepositSubmitted": {
+    "message": "Депозит отправлен",
+    "englishSource": "Deposit submitted"
+  },
+  "perpsWithdrawTitle": {
+    "message": "Вывести USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "perpsWithdrawAmountLabel": {
+    "message": "Сумма вывода (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "perpsWithdrawMinError": {
+    "message": "Мин. вывод — $min$ USDC.",
+    "englishSource": "Minimum withdrawal is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawFeeNotice": {
+    "message": "HyperCore берёт фиксированную комиссию 1,00 $ USDC в Arbitrum за вывод.",
+    "englishSource": "HyperCore charges a flat $1.00 USDC Arbitrum bridge fee per withdrawal."
+  },
+  "perpsWithdrawNetRow": {
+    "message": "К получению (USDC)",
+    "englishSource": "Estimated arrival (USDC)"
+  },
+  "perpsWithdrawConfirmCta": {
+    "message": "Вывести $amount$ USDC",
+    "englishSource": "Withdraw $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawSubmitted": {
+    "message": "Вывод отправлен",
+    "englishSource": "Withdrawal submitted"
+  },
+  "perpsTransferPerpSpotTitle": {
+    "message": "Перевод Perp <-> Спот",
+    "englishSource": "Transfer Perp <-> Spot"
+  },
+  "perpsTransferToSpotCta": {
+    "message": "На Спот ($amount$)",
+    "englishSource": "Move to Spot ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTransferToPerpCta": {
+    "message": "Спот -> Perp ($amount$)",
+    "englishSource": "Move Spot -> Perp ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSpotAvailableLabel": {
+    "message": "Спот USDC: $amount$",
+    "englishSource": "Spot USDC: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryTitle": {
+    "message": "История Perps",
+    "englishSource": "Perps History"
+  },
+  "perpsHistoryTabFills": {
+    "message": "Сделки",
+    "englishSource": "Fills"
+  },
+  "perpsHistoryTabFunding": {
+    "message": "Фандинг",
+    "englishSource": "Funding"
+  },
+  "perpsHistoryTabOrders": {
+    "message": "Ордера",
+    "englishSource": "Orders"
+  },
+  "perpsHistoryTabTransfers": {
+    "message": "Переводы",
+    "englishSource": "Transfers"
+  },
+  "perpsHistoryEmpty": {
+    "message": "История пока пуста.",
+    "englishSource": "No activity recorded yet."
+  },
+  "perpsHistoryFillFee": {
+    "message": "Ком.: $fee$",
+    "englishSource": "Fee: $fee$",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryClosedPnl": {
+    "message": "Итог: $pnl$",
+    "englishSource": "Realized: $pnl$",
+    "placeholders": {
+      "pnl": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryTitle": {
+    "message": "Восстановление адресов",
+    "englishSource": "Trading Address Recovery"
+  },
+  "perpsRecoveryDescription": {
+    "message": "Сканирует детерминированные адреса с порогом пропуска 5 на балансы HyperCore.",
+    "englishSource": "Scans deterministic addresses derived from your wallet key up to gap limit 5 for HyperCore balances or activation."
+  },
+  "perpsRecoveryRunScan": {
+    "message": "Запустить скан",
+    "englishSource": "Run Gap-Limit Scan"
+  },
+  "perpsRecoveryScanNext": {
+    "message": "След. 10 адресов",
+    "englishSource": "Scan next 10"
+  },
+  "perpsRecoveryScanning": {
+    "message": "Сканирование…",
+    "englishSource": "Scanning addresses…"
+  },
+  "perpsRecoveryFoundCount": {
+    "message": "Найдено активных адресов: $count$",
+    "englishSource": "Discovered $count$ activated addresses",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryNoneFound": {
+    "message": "Активные адреса в диапазоне не найдены.",
+    "englishSource": "No activated trading addresses found in scanned range."
+  },
+  "perpsRecoveryScannedRange": {
+    "message": "Проверены индексы 0 – $highest$",
+    "englishSource": "Scanned indices 0 – $highest$",
+    "placeholders": {
+      "highest": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsAlertUrgentTitle": {
+    "message": "Срочное уведомление о позиции",
+    "englishSource": "Urgent position alert"
+  },
+  "perpsAlertCautionTitle": {
+    "message": "Предупреждение о состоянии позиции",
+    "englishSource": "Position health warning"
+  },
+  "perpsAlertMarginBody": {
+    "message": "Откройте Miden Wallet, чтобы проверить уровень маржи.",
+    "englishSource": "Open Miden Wallet to review margin health."
+  },
+  "perpsAlertFillTitle": {
+    "message": "Ордер исполнен",
+    "englishSource": "Order executed"
+  },
+  "perpsAlertFillBody": {
+    "message": "Откройте Miden Wallet, чтобы просмотреть обновлённую активность.",
+    "englishSource": "Open Miden Wallet to view updated activity."
+  },
+  "perpsNotificationChannelName": {
+    "message": "Уведомления перпов",
+    "englishSource": "Perps Alerts"
+  },
+  "perpsNotificationChannelDescription": {
+    "message": "Конфиденциальные уведомления о марже и исполнении ордеров",
+    "englishSource": "Privacy-preserving margin and order execution alerts"
+  },
+  "perpsUnavailableNoEvmKey": {
+    "message": "Perps недоступны для этого аккаунта, так как у него нет EVM-ключа.",
+    "englishSource": "Perps are unavailable for this account because it has no EVM key."
+  },
+  "perpsBurnerLoadFailed": {
+    "message": "Не удалось загрузить торговые адреса Perps. Попробуйте ещё раз.",
+    "englishSource": "Unable to load Perps trading addresses. Please try again."
   }
 }

@@ -226,6 +226,8 @@ export interface BridgeConfig {
     /** The deposit-address relay; only there when the document sets it, absent means off, and `relay` exists exactly when true. */
     relayDeposit?: boolean;
     openFullscreen?: boolean;
+    /** Hyperliquid Perps trading enable switch; Close-Only Safe Mode ignores when `perps` endpoints exist. */
+    perps?: boolean;
   };
   /**
    * Places where a feature must not start. Only the "yes" answers are kept. Absent means no place
@@ -274,7 +276,42 @@ export interface BridgeConfig {
    * `selectRelayConfig` / `getRelayConfig` (`values.ts`).
    */
   relay?: RelayConfig;
+  perps?: PerpsConfig;
   updates?: UpdatesConfig;
+}
+
+export type PerpsPlatform = 'ios' | 'android' | 'extension' | 'desktop';
+export const PERPS_PLATFORMS: readonly PerpsPlatform[] = ['ios', 'android', 'extension', 'desktop'];
+
+export interface PerpsNearIntentsFundingConfig extends NearIntentsConfig {
+  spotUsdcTokenId?: string;
+}
+
+export interface PerpsCctpFundingConfig {
+  chainId: number;
+  usdc: EvmAddress;
+  tokenMessengerWithFees: EvmAddress;
+  cctpForwarder: EvmAddress;
+  bridge2: EvmAddress;
+  hyperEvmDomain: number;
+  relay?: RelayConfig;
+}
+
+export interface PerpsFundingConfig {
+  nearIntents?: PerpsNearIntentsFundingConfig;
+  cctp?: PerpsCctpFundingConfig;
+}
+
+export interface PerpsConfig {
+  apiUrl: string;
+  wsBaseUrl: string;
+  isTestnet: boolean;
+  platforms: Record<PerpsPlatform, boolean>;
+  maxBuilderFeeBps: number;
+  builderAddress?: EvmAddress;
+  maxLeverage: number;
+  termsVersion: string;
+  funding?: PerpsFundingConfig;
 }
 
 export const MAX_HARD_UPDATE_BREAKPOINTS = 64;
@@ -436,6 +473,21 @@ function baseUrl(value: unknown, allowLocalHttp: boolean): string {
     return invalid();
   }
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+}
+
+function wsUrl(value: unknown, allowLocalHttp: boolean): string {
+  if (typeof value !== 'string') return invalid();
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return invalid();
+  }
+  const localWs = allowLocalHttp && url.protocol === 'ws:' && LOCAL_HTTP_HOSTS.includes(url.hostname);
+  if ((url.protocol !== 'wss:' && !localWs) || url.username || url.password || url.search || url.hash) {
+    return invalid();
+  }
+  return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -671,9 +723,7 @@ function relayCalibur(value: unknown): RelayCaliburConfig {
  * One set of values applies to every chain of `supportedEvmChains`. Unknown keys are ignored, as in the other
  * sections; this includes `chains`, the per-chain list of an older document shape.
  */
-function readRelay(value: ConfigValue, enabled: boolean): RelayConfig | undefined {
-  if (value === undefined) return enabled ? invalid() : undefined;
-  if (!enabled) return invalid();
+function parseRelayFields(value: unknown): RelayConfig {
   const relay = record(value);
   return {
     baseUrl: backupBaseUrl(relay.baseUrl),
@@ -682,6 +732,103 @@ function readRelay(value: ConfigValue, enabled: boolean): RelayConfig | undefine
     maxFee: relay.maxFee === undefined ? { ...DEFAULT_RELAY_MAX_FEE } : relayMaxFee(relay.maxFee),
     // The fee recipient receives funds, so the zero address is refused.
     ...(relay.feeRecipient === undefined ? {} : { feeRecipient: nonZeroEvmAddress(relay.feeRecipient) })
+  };
+}
+
+function readRelay(value: ConfigValue, enabled: boolean): RelayConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  if (!enabled) return invalid();
+  return parseRelayFields(value);
+}
+
+function readPerpsPlatforms(value: unknown): Record<PerpsPlatform, boolean> {
+  if (value === undefined) return { ios: true, android: true, extension: true, desktop: true };
+  const input = record(value);
+  return {
+    ios: input.ios === undefined ? true : requiredBoolean(input.ios),
+    android: input.android === undefined ? true : requiredBoolean(input.android),
+    extension: input.extension === undefined ? true : requiredBoolean(input.extension),
+    desktop: input.desktop === undefined ? true : requiredBoolean(input.desktop)
+  };
+}
+
+function readPerpsNearIntents(
+  value: unknown,
+  network: string,
+  allowLocalHttp: boolean,
+  allowOneClickLocalE2E: boolean
+): PerpsNearIntentsFundingConfig | undefined {
+  if (value === undefined) return undefined;
+  const localE2E = (network === 'localnet' || network === 'testnet') && allowOneClickLocalE2E;
+  if (network !== 'mainnet' && !localE2E) return undefined;
+  const config = record(value);
+  const serviceUrl = baseUrl(config.serviceUrl, localE2E && allowLocalHttp);
+  if (localE2E && !LOCAL_HTTP_HOSTS.includes(new URL(serviceUrl).hostname)) return invalid();
+  const midenAssets = nearIntentsMidenAssets(config.midenAssets);
+  const chains = nearIntentsChains(config.chains, midenAssets);
+  const spotUsdcTokenId = read(config, 'spotUsdcTokenId', token => plainText(token, 128));
+  return {
+    serviceUrl,
+    chains,
+    midenAssets,
+    ...(spotUsdcTokenId === undefined ? {} : { spotUsdcTokenId })
+  };
+}
+
+function readPerpsCctp(value: unknown): PerpsCctpFundingConfig | undefined {
+  if (value === undefined) return undefined;
+  const cctp = record(value);
+  if (!isPositiveSafeInteger(cctp.chainId)) return invalid();
+  const relay = cctp.relay === undefined ? undefined : parseRelayFields(cctp.relay);
+  return {
+    chainId: cctp.chainId,
+    usdc: nonZeroEvmAddress(cctp.usdc),
+    tokenMessengerWithFees: nonZeroEvmAddress(cctp.tokenMessengerWithFees),
+    cctpForwarder: nonZeroEvmAddress(cctp.cctpForwarder),
+    bridge2: nonZeroEvmAddress(cctp.bridge2),
+    hyperEvmDomain: domain(cctp.hyperEvmDomain),
+    ...(relay === undefined ? {} : { relay })
+  };
+}
+
+function readPerps(
+  value: ConfigValue,
+  enabled: boolean,
+  network: string,
+  allowLocalHttp: boolean,
+  allowOneClickLocalE2E: boolean
+): PerpsConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  const perps = record(value);
+  const maxBuilderFeeBps = perps.maxBuilderFeeBps === undefined ? 0 : perps.maxBuilderFeeBps;
+  if (!isSafeIntegerInRange(maxBuilderFeeBps, 0, 100)) return invalid();
+  const builderAddress = read(perps, 'builderAddress', nonZeroEvmAddress);
+  if (maxBuilderFeeBps > 0 && builderAddress === undefined) return invalid();
+  const maxLeverage = perps.maxLeverage === undefined ? 40 : perps.maxLeverage;
+  if (!isSafeIntegerInRange(maxLeverage, 1, 100)) return invalid();
+  const termsVersion = plainText(perps.termsVersion, 32);
+  let funding: PerpsFundingConfig | undefined;
+  if (perps.funding !== undefined) {
+    const fundingInput = record(perps.funding);
+    const ni = readPerpsNearIntents(fundingInput.nearIntents, network, allowLocalHttp, allowOneClickLocalE2E);
+    const cctp = readPerpsCctp(fundingInput.cctp);
+    if (ni !== undefined || cctp !== undefined) {
+      funding = {
+        ...(ni === undefined ? {} : { nearIntents: ni }),
+        ...(cctp === undefined ? {} : { cctp })
+      };
+    }
+  }
+  return {
+    apiUrl: baseUrl(perps.apiUrl, allowLocalHttp),
+    wsBaseUrl: wsUrl(perps.wsBaseUrl, allowLocalHttp),
+    isTestnet: perps.isTestnet === undefined ? false : requiredBoolean(perps.isTestnet),
+    platforms: readPerpsPlatforms(perps.platforms),
+    maxBuilderFeeBps,
+    ...(builderAddress === undefined ? {} : { builderAddress }),
+    maxLeverage,
+    termsVersion,
+    ...(funding === undefined ? {} : { funding })
   };
 }
 
@@ -1038,6 +1185,8 @@ function readConfig(
   const arcade = readArcade(body.arcade, featureSwitch(features, 'arcadeGcPurchase'));
   const backup = readBackup(body.backup, featureSwitch(features, 'encryptedBackup'));
   const relay = readRelay(body.relay, featureSwitch(features, 'relayDeposit'));
+  const perpsEnabled = featureSwitch(features, 'perps');
+  const perps = readPerps(body.perps, perpsEnabled, network, allowLocalHttp, allowOneClickLocalE2E);
   const midenName = read(body, 'midenName', value => {
     const input = record(value);
     if (!isSafeIntegerInRange(input.registryCreationBlock, 0, 0xffff_ffff)) return invalid();
@@ -1070,7 +1219,16 @@ function readConfig(
       earn: earnEnabled,
       nearIntents: featureSwitch(features, 'nearIntents'),
       ...Object.fromEntries(
-        ['fastBridge', 'bridgeIn', 'bridgeOut', 'arcadeGcPurchase', 'encryptedBackup', 'relayDeposit', 'openFullscreen']
+        [
+          'fastBridge',
+          'bridgeIn',
+          'bridgeOut',
+          'arcadeGcPurchase',
+          'encryptedBackup',
+          'relayDeposit',
+          'openFullscreen',
+          'perps'
+        ]
           .filter(name => features[name] !== undefined)
           .map(name => [name, featureSwitch(features, name)])
       )
@@ -1084,6 +1242,7 @@ function readConfig(
     ...(arcade === undefined ? {} : { arcade }),
     ...(backup === undefined ? {} : { backup }),
     ...(relay === undefined ? {} : { relay }),
+    ...(perps === undefined ? {} : { perps }),
     ...(midenName === undefined ? {} : { midenName }),
     ...(geo === undefined ? {} : { geo }),
     ...(updates === undefined ? {} : { updates })

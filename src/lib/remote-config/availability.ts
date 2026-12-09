@@ -1,7 +1,9 @@
+import { isAndroid, isDesktop, isIOS } from 'lib/platform';
+
 import type { EpochTokenRead, Probe, TokenMetadata } from './derive';
 import { getE2eOverrides, type E2eOverrides } from './e2e-overrides';
 import type { GeoFeature, GeoLookup } from './geo';
-import type { BridgeConfig, SupportedEvmChainConfig } from './schema';
+import type { BridgeConfig, PerpsPlatform, SupportedEvmChainConfig } from './schema';
 
 export const BRIDGE_FEATURES: readonly BridgeFeature[] = [
   'earnDeposit',
@@ -227,4 +229,33 @@ export function featureAvailability(
     if (failed) return failed;
   }
   return unavailable('not-configured', 'no listed route');
+}
+
+export function detectPerpsPlatform(): PerpsPlatform {
+  if (typeof window === 'undefined') return 'extension';
+  if (typeof isIOS === 'function' && isIOS()) return 'ios';
+  if (typeof isAndroid === 'function' && isAndroid()) return 'android';
+  if (typeof isDesktop === 'function' && isDesktop()) return 'desktop';
+  return 'extension';
+}
+
+/** Fail-closed trade availability: requires accepted perps endpoints, global + platform switches, and positive geo decision. */
+export function perpsTradeAvailability(
+  snapshot: AvailabilityInput,
+  platform: PerpsPlatform = detectPerpsPlatform()
+): FeatureAvailability {
+  if (snapshot.status === 'loading') return { state: 'loading' };
+  if (!snapshot.config || !snapshot.config.perps) return unavailable('not-configured', 'perps config is missing');
+  if (snapshot.config.features.perps !== true) return unavailable('off', 'features.perps is off');
+  if (!snapshot.config.perps.platforms[platform]) return unavailable('off', `perps disabled on ${platform}`);
+  if (!snapshot.geo) return unavailable('pending', 'startup feature eligibility is pending');
+  return geoFeatureGate('perps', snapshot.geo) ?? { state: 'available' };
+}
+
+/** Close-Only Safe Mode availability: unlocks whenever exposure exists and Hyperliquid endpoints are present in config. */
+export function perpsCloseOnlyAvailability(snapshot: AvailabilityInput, hasExposure: boolean): FeatureAvailability {
+  if (snapshot.status === 'loading') return { state: 'loading' };
+  if (!snapshot.config || !snapshot.config.perps) return unavailable('not-configured', 'perps config is missing');
+  if (!hasExposure) return unavailable('off', 'no perps exposure to unwind');
+  return { state: 'available' };
 }

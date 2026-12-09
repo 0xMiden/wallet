@@ -6,8 +6,17 @@ import { navigate } from 'lib/woozie';
 
 import { CommandDock } from './CommandDock';
 
+let mockCanOpenPerps = false;
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
+jest.mock('lib/perps/use-perps-availability', () => ({
+  usePerpsAvailability: () => ({ canOpenPerps: mockCanOpenPerps })
+}));
+
+beforeEach(() => {
+  mockCanOpenPerps = false;
+  jest.clearAllMocks();
+});
 
 test('moves a single decorative selection pill without replacing dock buttons', () => {
   const { rerender } = render(<CommandDock activeAction="receive" />);
@@ -40,4 +49,18 @@ test('the five Command shortcuts show decorative icons and retain their original
     fireEvent.click(button);
     expect(navigate).toHaveBeenLastCalledWith(path);
   }
+});
+
+test('shows the Perps shortcut as the 6th dock button with max-w-[34rem] when Perps is enabled', () => {
+  mockCanOpenPerps = true;
+  render(<CommandDock activeAction="perps" />);
+  const nav = screen.getByRole('navigation', { name: 'commandActions' });
+  expect(nav).toHaveClass('max-w-[34rem]');
+  const dock = within(nav);
+  expect(dock.getAllByRole('button')).toHaveLength(6);
+
+  const perpsButton = dock.getByRole('button', { name: 'perps' });
+  expect(perpsButton).toHaveAttribute('aria-current', 'page');
+  fireEvent.click(perpsButton);
+  expect(navigate).toHaveBeenLastCalledWith('/perps');
 });

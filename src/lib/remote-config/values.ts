@@ -12,6 +12,7 @@ import {
   type EarnVaultConfig,
   epochCollateralFaucetId,
   RELAY_L1_CHAIN_IDS,
+  type PerpsConfig,
   type RelayChainConfig,
   type RelayConfig,
   type SupportedEvmChainConfig
@@ -239,6 +240,18 @@ export function selectRelayConfig(s: BridgeConfigSnapshot): RelayConfig | null {
   return s.config?.features.relayDeposit === true ? (s.config.relay ?? null) : null;
 }
 
+export function selectPerpsConfig(s: BridgeConfigSnapshot | null | undefined): PerpsConfig | null {
+  return s?.config?.perps ?? null;
+}
+
+/**
+ * Selects the Arbitrum Calibur relay config for Perps CCTP transfers, bypassing `features.relayDeposit` so
+ * Close-Only Safe Mode withdrawals continue functioning cleanly even if `relayDeposit` is toggled off.
+ */
+export function selectPerpsRelayConfig(s: BridgeConfigSnapshot | null | undefined): RelayConfig | null {
+  return s?.config?.perps?.funding?.cctp?.relay ?? s?.config?.relay ?? null;
+}
+
 /**
  * The relay values for `chainId`, with its fee limit (`maxFee.l1` for a chain of `RELAY_L1_CHAIN_IDS`, else
  * `maxFee.l2`) and its optional `feeRecipient` (the recipient of a `deduct` fee, else the executor). The relay
@@ -435,6 +448,10 @@ export function getBackupBaseUrl(): string | null {
  */
 export function getRelayConfig(): RelayConfig | null {
   return selectRelayConfig(getBridgeConfigSnapshot());
+}
+
+export function getPerpsConfig(): PerpsConfig {
+  return getValue('perps config', selectPerpsConfig);
 }
 
 /**

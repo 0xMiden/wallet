@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from 'react';
 
-import { geoFeatureGate } from 'lib/remote-config/availability';
+import { geoFeatureGate, perpsTradeAvailability } from 'lib/remote-config/availability';
 import { getBridgeConfigSnapshot, subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import type { PerpsNearIntentsFundingConfig } from 'lib/remote-config/schema';
 
 import { isOneClickLocalE2EEnabled } from './e2e-gate';
 import type { NearIntentsConfig } from './types';
@@ -30,4 +31,26 @@ export function getNearIntentsConfig(
 export function useNearIntentsConfig(): NearIntentsConfig | null {
   const snapshot = useSyncExternalStore(subscribeBridgeConfig, getBridgeConfigSnapshot);
   return getNearIntentsConfig(snapshot);
+}
+
+/**
+ * Isolated 1Click configuration for Hyperliquid Perps (`perps.funding.nearIntents`). Never merges into top-level
+ * `nearIntents`. Withdrawals may pass `allowCloseOnly: true` to remain functional in Close-Only Safe Mode.
+ */
+export function getPerpsNearIntentsConfig(
+  snapshot: BridgeConfigSnapshot = getBridgeConfigSnapshot(),
+  opts?: { allowCloseOnly?: boolean }
+): PerpsNearIntentsFundingConfig | null {
+  if (snapshot.status !== 'ready' || snapshot.config?.network !== snapshot.network) return null;
+  const perpsNear = snapshot.config.perps?.funding?.nearIntents ?? null;
+  if (!perpsNear) return null;
+  if (opts?.allowCloseOnly) return perpsNear;
+  if (isOneClickLocalE2EEnabled() && snapshot.network === 'localnet') return perpsNear;
+  if (snapshot.network !== 'mainnet') return null;
+  return perpsTradeAvailability(snapshot).state === 'available' ? perpsNear : null;
+}
+
+export function usePerpsNearIntentsConfig(opts?: { allowCloseOnly?: boolean }): PerpsNearIntentsFundingConfig | null {
+  const snapshot = useSyncExternalStore(subscribeBridgeConfig, getBridgeConfigSnapshot);
+  return getPerpsNearIntentsConfig(snapshot, opts);
 }

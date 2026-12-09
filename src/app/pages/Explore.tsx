@@ -58,6 +58,7 @@ import { isWalletReadyNow, useWalletStore } from 'lib/store';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
 import { PendingDepositHomeRow } from 'screens/deposit-flow/PendingDepositHomeRow';
+import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { isHexAddress } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
@@ -658,6 +659,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
 
       {/* A deposit the user left, under the Deposit and Withdraw tiles (mock-up `.pend`). */}
       <PendingDepositHomeRow accountPublicKey={address} />
+      <PerpsHomeStrip reveal={reveal} />
 
       <AccountsDrawer open={accountsOpen} onOpenChange={setAccountsOpen} />
 

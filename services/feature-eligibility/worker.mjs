@@ -4,7 +4,7 @@ const MAXMIND_BASE = 'https://geoip.maxmind.com/geoip/v2.1/city';
 const POLICY_TTL = 60_000;
 const DECISION_TTL = 300_000;
 const LEASE_SIZE = 4;
-const FEATURES = ['wallet', 'earn', 'swap'];
+const FEATURES = ['wallet', 'earn', 'swap', 'perps'];
 const ALIASES = new Map([
   ['ny state', { country: 'US', region: 'NY' }],
   ['new york', { country: 'US', region: 'NY' }],
@@ -115,6 +115,25 @@ function nearIntentsEnabled(value) {
   });
 }
 
+function perpsEnabled(value) {
+  if (!record(value)) return false;
+  if (typeof value.apiUrl !== 'string' || value.apiUrl.length > 512) return false;
+  if (typeof value.wsBaseUrl !== 'string' || value.wsBaseUrl.length > 512) return false;
+  try {
+    const apiUrl = new URL(value.apiUrl);
+    const wsUrl = new URL(value.wsBaseUrl);
+    if (apiUrl.protocol !== 'https:' || apiUrl.username || apiUrl.password || apiUrl.search || apiUrl.hash) {
+      return false;
+    }
+    if (wsUrl.protocol !== 'wss:' || wsUrl.username || wsUrl.password || wsUrl.search || wsUrl.hash) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function readPolicy(body, network) {
   if (!record(body) || body.network !== network || !Number.isSafeInteger(body.version) || body.version <= 0) {
     throw new Error('Invalid policy');
@@ -123,14 +142,21 @@ function readPolicy(body, network) {
   if (
     !record(features) ||
     (features.earn !== undefined && typeof features.earn !== 'boolean') ||
-    (features.nearIntents !== undefined && typeof features.nearIntents !== 'boolean')
+    (features.nearIntents !== undefined && typeof features.nearIntents !== 'boolean') ||
+    (features.perps !== undefined && typeof features.perps !== 'boolean')
   ) {
     throw new Error('Invalid policy');
   }
   const nearIntents = features.nearIntents === true && nearIntentsEnabled(body.nearIntents);
-  const enabled = { wallet: true, earn: features.earn === true, swap: solverEnabled(body.swap) || nearIntents };
+  const perps = features.perps === true && perpsEnabled(body.perps);
+  const enabled = {
+    wallet: true,
+    earn: features.earn === true,
+    swap: solverEnabled(body.swap) || nearIntents,
+    perps
+  };
   if (!record(body.geo) || !record(body.geo.wallet)) throw new Error('Invalid policy');
-  const rules = { wallet: [], earn: [], swap: [] };
+  const rules = Object.fromEntries(FEATURES.map(feature => [feature, []]));
   for (const feature of FEATURES) {
     const entries = body.geo?.[feature];
     if (entries === undefined) continue;
@@ -170,7 +196,7 @@ function allowedAt(policy, place) {
         )
     ])
   );
-  return allowed.wallet ? allowed : { wallet: false, earn: false, swap: false };
+  return allowed.wallet ? allowed : { wallet: false, earn: false, swap: false, perps: false };
 }
 
 async function digest(secret, value) {
@@ -208,7 +234,7 @@ export function createService({ fetchImpl = fetch, now = Date.now, timeoutMs = 5
       cache.expires > now() &&
       record(cache.allowed) &&
       FEATURES.every(feature => typeof cache.allowed[feature] === 'boolean') &&
-      (cache.allowed.wallet || (!cache.allowed.earn && !cache.allowed.swap))
+      (cache.allowed.wallet || FEATURES.every(feature => !cache.allowed[feature]))
     );
   }
 

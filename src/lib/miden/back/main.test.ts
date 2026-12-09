@@ -242,7 +242,17 @@ jest.mock('lib/miden/back/actions', () => ({
   estimateUsdcxBurnFee: jest.fn(),
   retryDeadletteredNotes: jest.fn(async () => ({ requeued: 2 })),
   refreshBackup: jest.fn(),
-  deleteBackup: jest.fn()
+  deleteBackup: jest.fn(),
+  perpsListBurners: jest.fn(),
+  perpsCreateBurner: jest.fn(),
+  perpsRenameBurner: jest.fn(),
+  perpsRestoreBurners: jest.fn(),
+  perpsPreviewBurnerAddresses: jest.fn(),
+  perpsEnsureAgent: jest.fn(),
+  perpsMarkAgentApproved: jest.fn(),
+  perpsSignL1Action: jest.fn(),
+  perpsSignUserAction: jest.fn(),
+  perpsSignBurnerEvmOp: jest.fn()
 }));
 const Actions: any = jest.requireMock('lib/miden/back/actions');
 
@@ -1241,6 +1251,45 @@ describe('processRequest', () => {
     const operation = { op: 'message', messageHex: '0x01' };
     await dispatch({ type: WalletMessageType.SignEvmRequest, accountPublicKey: 'pk', operation, key: 'relay' });
     expect(Actions.signEvm.mock.calls[0]).toEqual(['pk', operation]);
+  });
+
+  it('dispatches all Perps requests to Actions and strips unexpected keys', async () => {
+    const burner = { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 };
+    Actions.perpsListBurners.mockResolvedValueOnce([burner]);
+    expect(await dispatch({ type: WalletMessageType.PerpsListBurnersRequest, accountPublicKey: 'pk' })).toEqual({
+      type: WalletMessageType.PerpsListBurnersResponse,
+      burners: [burner]
+    });
+
+    Actions.perpsCreateBurner.mockResolvedValueOnce(burner);
+    expect(
+      await dispatch({ type: WalletMessageType.PerpsCreateBurnerRequest, accountPublicKey: 'pk', alias: 'Alt' })
+    ).toEqual({
+      type: WalletMessageType.PerpsCreateBurnerResponse,
+      burner
+    });
+
+    const l1Res = {
+      signature: { r: `0x${'11'.repeat(32)}`, s: `0x${'22'.repeat(32)}`, v: 27 },
+      nonce: 1,
+      rawHex: '0x01',
+      agentAddress: burner.address
+    };
+    Actions.perpsSignL1Action.mockResolvedValueOnce(l1Res);
+    const l1Action = { type: 'order', orders: [] };
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsSignL1ActionRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        action: l1Action,
+        closeOnly: false
+      })
+    ).toEqual({ type: WalletMessageType.PerpsSignL1ActionResponse, result: l1Res });
+    expect(Actions.perpsSignL1Action).toHaveBeenCalledWith('pk', 0, l1Action, {
+      vaultAddress: undefined,
+      expiresAfter: undefined
+    });
   });
 
   it('GetAuthSecretKeyRequest returns the key from Actions', async () => {

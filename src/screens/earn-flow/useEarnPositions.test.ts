@@ -63,6 +63,7 @@ const defaultMockTransactions = {
 jest.mock('lib/miden/repo', () => ({
   portfolioObservations: { clear: () => mockClearPortfolioObservations() },
   positionEvents: { clear: async () => undefined },
+  perpsTransfers: { clear: async () => undefined },
   get transactions() {
     return mockRepoTransactionsOverride ?? defaultMockTransactions;
   }

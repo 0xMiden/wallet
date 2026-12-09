@@ -4,6 +4,7 @@
 
 - [FEAT][all] Deposit through NEAR Intents from the Deposit flow: it is a route beside the deposit-address routes, with the same amount, review, address and progress screens, and no longer a tab of Receive. Home shows the newest pending deposit, and a one-time notice says when its funds arrive. The connect-wallet page is removed: when the deposit relay is off, Deposit offers NEAR Intents alone, or says why it is not available.
 - [FIX][all] Open NEAR Intents Deposit as soon as its token catalog is ready, even if the deposit relay is slow or unavailable.
+- [FEAT][all] Add native Hyperliquid perpetual futures trading with deterministic multi-burner addresses, Simple/Pro charts, funding rails, and Close-Only Safe Mode.
 - [FIX][all] Retry the startup eligibility check once after reconnecting so Swap and Earn can recover from an offline launch.
 - [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
 - [FEAT][all] Deposit Circle USDC with a deposit address: the relay sends the Circle deposit (an xReserve deposit, or a forwarded burn on Circle's executor route) from the account's own EVM address, with no connected wallet. In `deduct` mode the review keeps a relay fee reserve from the relay's estimate of the fee and shows it beside the Circle fee, and when the funds arrive the wallet sizes the deposit or the burn from the signed relay fee. For Circle USDC, the relay shows Circle and also Epoch when it supports the same token contract.

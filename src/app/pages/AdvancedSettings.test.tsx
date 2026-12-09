@@ -257,6 +257,14 @@ describe('AdvancedSettings (page)', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/settings/recover-funds');
   });
 
+  it('navigates to Perps trading address recovery when its row is pressed', async () => {
+    await renderWithResolvedKey();
+
+    fireEvent.click(screen.getByTestId('advanced-perps-recovery'));
+
+    expect(mockNavigate).toHaveBeenCalledWith('/perps/recovery');
+  });
+
   it('navigates to the guarded account-file export when its row is pressed', async () => {
     await renderWithResolvedKey();
 

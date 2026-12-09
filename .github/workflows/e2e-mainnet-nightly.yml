@@ -913,6 +913,10 @@ jobs:
         id: wallet-observe-usdcx-round-trip
         if: ${{ !cancelled() && !inputs.swaps_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' }}
         run: E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-bridge-loop bash scripts/wallet-e2e/run.sh usdcx-round-trip xvfb-run -a yarn playwright test mainnet-bridge-loop.spec.ts --config playwright.mainnet.config.ts
+      - name: Run perps mainnet round trip
+        id: wallet-observe-perps-round-trip
+        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' }}
+        run: E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-perps-loop bash scripts/wallet-e2e/run.sh perps-round-trip xvfb-run -a yarn playwright test mainnet-perps-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Retain mainnet swap checkpoint
         if: always() && hashFiles('test-results/mainnet-swap-state/roundtrip.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -953,6 +957,12 @@ jobs:
           if [ -f test-results/mainnet-spend.json ]; then
             { echo '### Mainnet spend'; echo '```json'; cat test-results/mainnet-spend.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Publish the perps summary
+        if: always()
+        run: |
+          if [ -f test-results/mainnet-perps-summary.md ]; then
+            cat test-results/mainnet-perps-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Sanitize NEAR process log tails
         if: failure() || cancelled()
         run: |
@@ -982,6 +992,8 @@ jobs:
             test-results/mainnet-near-recovery.json
             test-results/mainnet-near-diagnostics.md
             test-results/mainnet-usdcx-payouts.md
+            test-results/mainnet-perps-summary.json
+            test-results/mainnet-perps-summary.md
           retention-days: 90
           if-no-files-found: ignore
       - name: Report recovery-only coverage
@@ -1068,6 +1080,7 @@ jobs:
           REPORT_WAIT_NEAR_REVERSE: ${{ steps.wallet-wait-near-reverse.outcome }}
           REPORT_INVOCATION_NATIVE_ROUND_TRIP: ${{ steps.native-roundtrip.outcome }}
           REPORT_INVOCATION_USDCX_ROUND_TRIP: ${{ steps.wallet-observe-usdcx-round-trip.outcome }}
+          REPORT_INVOCATION_PERPS_ROUND_TRIP: ${{ steps.wallet-observe-perps-round-trip.outcome }}
         run: node scripts/wallet-e2e/job.cjs assemble
       - name: Upload Wallet E2E report
         if: always() && steps.wallet-report-assemble.outcome == 'success'

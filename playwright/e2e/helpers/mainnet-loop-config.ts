@@ -5,6 +5,10 @@ import { Address } from '@miden-sdk/miden-sdk';
 import { parseTokenList } from '../../../src/lib/token-list/parse';
 
 export const MAINNET_NIGHTLY_ONE_CLICK_URL = 'https://1click.chaindefuser.com';
+export const HYPERCORE_SPOT_USDC_TOKEN_ID = '0x6d1e7cde53ba9467b783cb7c530ce054';
+export const HYPERCORE_SPOT_USDC_ASSET_ID = `1cs_v1:hypercore:hip1:${HYPERCORE_SPOT_USDC_TOKEN_ID}`;
+export const HYPERLIQUID_MAINNET_API_URL = 'https://api.hyperliquid.xyz';
+export const HYPERLIQUID_MAINNET_WS_URL = 'wss://api.hyperliquid.xyz/ws';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -154,20 +158,105 @@ export function qualifyMainnetLoopConfig(document: unknown, catalog: unknown, to
   }
   if (!Object.keys(chains).length)
     throw new Error('No published stablecoin route with supported all-in fee accounting');
+  const validateOriginUrl = (value: unknown, protocol: 'https:' | 'wss:', message: string): string => {
+    if (typeof value !== 'string') throw new Error(message);
+    const parsed = new URL(value);
+    if (parsed.protocol !== protocol || parsed.username || parsed.password || parsed.search || parsed.hash) {
+      throw new Error(message);
+    }
+    return value.replace(/\/+$/, '');
+  };
+
   const previous = record(document.nearIntents) ? document.nearIntents : {};
-  const publishedServiceUrl = previous.serviceUrl ?? MAINNET_NIGHTLY_ONE_CLICK_URL;
-  if (typeof publishedServiceUrl !== 'string') throw new Error('Invalid real 1Click service');
-  const url = new URL(publishedServiceUrl);
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
-    throw new Error('Invalid real 1Click service');
+  validateOriginUrl(previous.serviceUrl ?? MAINNET_NIGHTLY_ONE_CLICK_URL, 'https:', 'Invalid real 1Click service');
+
+  let perpsConfig: Record<string, unknown> | undefined;
+  if (document.perps !== undefined && !record(document.perps)) {
+    throw new Error('Invalid published perps configuration');
+  }
+  const previousPerps = record(document.perps) ? document.perps : {};
+  const perpsApiUrl = validateOriginUrl(
+    previousPerps.apiUrl ?? HYPERLIQUID_MAINNET_API_URL,
+    'https:',
+    'Invalid perps API URL'
+  );
+  const perpsWsUrl = validateOriginUrl(
+    previousPerps.wsBaseUrl ?? HYPERLIQUID_MAINNET_WS_URL,
+    'wss:',
+    'Invalid perps WS URL'
+  );
+  if (previousPerps.funding !== undefined && !record(previousPerps.funding)) {
+    throw new Error('Invalid published perps funding configuration');
+  }
+  const previousPerpsFunding = record(previousPerps.funding) ? previousPerps.funding : {};
+  if (previousPerpsFunding.nearIntents !== undefined) {
+    if (!record(previousPerpsFunding.nearIntents)) throw new Error('Invalid published perps NEAR Intents configuration');
+    if (previousPerpsFunding.nearIntents.serviceUrl !== undefined) {
+      validateOriginUrl(
+        previousPerpsFunding.nearIntents.serviceUrl,
+        'https:',
+        'Invalid perps NEAR Intents service URL'
+      );
+    }
+  }
+
+  const listedHypercoreUsdc = catalog.find(asset => asset.assetId === HYPERCORE_SPOT_USDC_ASSET_ID);
+  if (listedHypercoreUsdc) {
+    if (
+      listedHypercoreUsdc.blockchain !== 'hypercore' ||
+      listedHypercoreUsdc.symbol !== 'USDC' ||
+      listedHypercoreUsdc.decimals !== 8 ||
+      typeof listedHypercoreUsdc.contractAddress !== 'string' ||
+      listedHypercoreUsdc.contractAddress.toLowerCase() !== HYPERCORE_SPOT_USDC_TOKEN_ID
+    ) {
+      throw new Error('The live catalog disagrees with the verified HyperCore USDC asset');
+    }
+    perpsConfig = {
+      apiUrl: perpsApiUrl,
+      wsBaseUrl: perpsWsUrl,
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      maxLeverage: 40,
+      termsVersion: '1',
+      funding: {
+        ...(previousPerpsFunding.cctp !== undefined ? { cctp: previousPerpsFunding.cctp } : {}),
+        nearIntents: {
+          serviceUrl: MAINNET_NIGHTLY_ONE_CLICK_URL,
+          spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
+          midenAssets: { usdcx: { assetId: nativeAssetId, faucetId: hex, decimals: native.decimals } },
+          chains: {
+            hypercore: {
+              name: 'HyperCore',
+              addressKind: 'evm',
+              tokens: {
+                USDC: {
+                  assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
+                  decimals: 8,
+                  contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID,
+                  miden: ['usdcx']
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+  }
+
   return {
     ...document,
-    features: { ...document.features, nearIntents: true },
+    features: {
+      ...document.features,
+      nearIntents: true,
+      ...(perpsConfig ? { perps: true } : {})
+    },
     nearIntents: {
       // The direct service preserves the nightly's signed quote checks and recovery checkpoint binding.
       serviceUrl: MAINNET_NIGHTLY_ONE_CLICK_URL,
       midenAssets: { usdcx: { assetId: nativeAssetId, faucetId: hex, decimals: native.decimals } },
       chains
-    }
+    },
+    ...(perpsConfig ? { perps: perpsConfig } : {})
   };
 }

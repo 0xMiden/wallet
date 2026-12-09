@@ -1,4 +1,4 @@
-import React, { FC, ReactNode } from 'react';
+import React, { FC } from 'react';
 
 import classNames from 'clsx';
 import { useTranslation } from 'react-i18next';
@@ -10,7 +10,7 @@ import { NetworkChipKind, NetworkLogo } from 'components/NetworkChip';
 import { PageHeader } from 'components/PageHeader';
 import { TokenLogo } from 'components/TokenLogo';
 import { AnimatedNumber } from 'components/ui/AnimatedNumber';
-import { Card } from 'components/ui/Card';
+import { MetricCard } from 'components/ui/MetricCard';
 import { Notice } from 'components/ui/Notice';
 import { Pill } from 'components/ui/Pill';
 import { UsdAmount } from 'components/ui/TokenAmount';
@@ -164,17 +164,7 @@ export const EarnFlowHeader: FC<{ subject?: EarnSubject }> = ({ subject }) => {
 /** One figure of the earn summary: a `fill` card with the spec's section label over a row value.
  *  `cn` rather than `clsx` so a caller's padding or colour REPLACES the base one instead of
  *  racing it in the stylesheet. */
-export const MetricCard: FC<{ label: string; value: ReactNode; valueClassName?: string; className?: string }> = ({
-  label,
-  value,
-  valueClassName,
-  className
-}) => (
-  <Card padding="none" className={cn('flex flex-col items-center justify-center px-3 py-3', className)}>
-    <div className="text-center text-label text-muted">{label}</div>
-    <div className={cn('mt-1 text-center text-value text-ink', valueClassName)}>{value}</div>
-  </Card>
-);
+export { MetricCard };
 
 export interface EarnHeroProps {
   /** Stable id for the caption, which is what names the section to assistive tech. */

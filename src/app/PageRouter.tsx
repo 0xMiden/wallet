@@ -27,6 +27,9 @@ import { useMidenContext } from 'lib/miden/front';
 import { isMidenNameSupported } from 'lib/miden/name/config';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { type PerpsAvailabilityState, usePerpsAvailability } from 'lib/perps/use-perps-availability';
+import { usePerpsExposureBootstrap } from 'lib/perps/use-perps-exposure-bootstrap';
+import { usePerpsTransferReconciler } from 'lib/perps/use-perps-transfer-reconciler';
 import { isExtension } from 'lib/platform';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { hasTelemetryChoice } from 'lib/settings/helpers';
@@ -52,6 +55,15 @@ import { GeneratingTransactionPage } from 'screens/generating-transaction/Genera
 import MidenNameClaim from 'screens/miden-name/MidenNameClaim';
 import MidenNameStatus from 'screens/miden-name/MidenNameStatus';
 import { NearIntentsDepositPage } from 'screens/near-intents-flow/NearIntentsDepositPage';
+import { PerpsDeposit } from 'screens/perps/PerpsDeposit';
+import { PerpsHistory } from 'screens/perps/PerpsHistory';
+import { PerpsMarketDetail } from 'screens/perps/PerpsMarketDetail';
+import { PerpsOrderEntry } from 'screens/perps/PerpsOrderEntry';
+import { PerpsPositionDetail } from 'screens/perps/PerpsPositionDetail';
+import { PerpsRecovery } from 'screens/perps/PerpsRecovery';
+import { PerpsRoot } from 'screens/perps/PerpsRoot';
+import { PerpsWithdraw } from 'screens/perps/PerpsWithdraw';
+import { PerpsRuntimeProvider } from 'screens/perps/usePerpsRuntime';
 import { ReviewTransaction } from 'screens/send-flow/ReviewTransaction';
 import { SendFlow } from 'screens/send-flow/SendManager';
 import { SwapFlow } from 'screens/swap-flow/SwapManager';
@@ -83,6 +95,7 @@ interface RouteContext {
   hydrated: boolean;
   finishingOnboarding: boolean;
   command: boolean;
+  perps: PerpsAvailabilityState;
 }
 
 type RouteFactory = Woozie.Router.ResolveResult<RouteContext>;
@@ -595,6 +608,126 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ],
   // The retired Pending notes page: an old link or a restored URL still lands where it went.
   ['/pending-notes', () => <Woozie.Redirect to={ACTIVITY_PENDING_PATH} />],
+  [
+    '/perps/recovery',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.recoveryAvailable) return <Woozie.Redirect to="/" />;
+      return ctx.command ? (
+        <PerpsRecovery />
+      ) : (
+        <FullScreenPage entrance="slide">
+          <PerpsRecovery />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/deposit',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      if (ctx.perps.closeOnly) return <Woozie.Redirect to="/perps" />;
+      return ctx.command ? (
+        <PerpsDeposit />
+      ) : (
+        <FullScreenPage entrance="slide">
+          <PerpsDeposit />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/withdraw',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      return ctx.command ? (
+        <PerpsWithdraw />
+      ) : (
+        <FullScreenPage entrance="slide">
+          <PerpsWithdraw />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/history',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      return ctx.command ? (
+        <PerpsHistory />
+      ) : (
+        <FullScreenPage entrance="slide">
+          <PerpsHistory />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/market/:coin',
+    onlyReady(({ coin }, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      const decoded = decodeParam(coin);
+      if (!decoded) return <Woozie.Redirect to="/perps" />;
+      return ctx.command ? (
+        <PerpsMarketDetail key={`perps-market-${decoded}`} coin={decoded} />
+      ) : (
+        <FullScreenPage key={`perps-market-${decoded}`} entrance="slide">
+          <PerpsMarketDetail coin={decoded} />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/trade/:coin',
+    onlyReady(({ coin }, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      if (ctx.perps.closeOnly) return <Woozie.Redirect to="/perps" />;
+      const decoded = decodeParam(coin);
+      if (!decoded) return <Woozie.Redirect to="/perps" />;
+      return ctx.command ? (
+        <PerpsOrderEntry key={`perps-trade-${decoded}`} coin={decoded} />
+      ) : (
+        <FullScreenPage key={`perps-trade-${decoded}`} entrance="slide">
+          <PerpsOrderEntry coin={decoded} />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/position/:coin',
+    onlyReady(({ coin }, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      const decoded = decodeParam(coin);
+      if (!decoded) return <Woozie.Redirect to="/perps" />;
+      return ctx.command ? (
+        <PerpsPositionDetail key={`perps-position-${decoded}`} coin={decoded} />
+      ) : (
+        <FullScreenPage key={`perps-position-${decoded}`} entrance="slide">
+          <PerpsPositionDetail coin={decoded} />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      return ctx.command ? (
+        <PerpsRoot />
+      ) : (
+        <TabLayout>
+          <PerpsRoot />
+        </TabLayout>
+      );
+    })
+  ],
   // Miden Name: the status page first, so that `/miden-name` does not take its path.
   // The claim form navigates here with Replace, so Back from the status page skips the form.
   ['/miden-name/status/:txId', onlyReady(({ txId }) => <MidenNameRoute txId={txId ?? undefined} />)],
@@ -620,7 +753,15 @@ const PageRouter: FC = () => {
   const appEnv = useAppEnv();
   const miden = useMidenContext();
   const finishingOnboarding = useOnboardingFinishing();
+  const perps = usePerpsAvailability();
   const accountId = useWalletStore(state => state.currentAccount?.publicKey);
+  usePerpsExposureBootstrap(miden.ready, accountId, perps.snapshot);
+  usePerpsTransferReconciler(
+    miden.ready && !miden.locked && perps.configResolved,
+    accountId,
+    perps.snapshot,
+    perps.closeOnly || !perps.tradeAvailable
+  );
   const lockPending = backgroundLockPending.useValue();
   useLayoutEffect(() => {
     if (miden.locked || lockPending || !ONBOARDING_HANDOFF_ROUTES.has(pathname)) clearOnboardingPasskeyPassword();
@@ -653,9 +794,10 @@ const PageRouter: FC = () => {
       locked: miden.locked,
       hydrated: miden.hydrated,
       finishingOnboarding,
-      command: commandEnabled
+      command: commandEnabled,
+      perps
     }),
-    [appEnv.popup, appEnv.sidePanel, appEnv.fullPage, miden, finishingOnboarding, commandEnabled]
+    [appEnv.popup, appEnv.sidePanel, appEnv.fullPage, miden, finishingOnboarding, commandEnabled, perps]
   );
   // Once the hold is on screen its safety clock must run, however long the holder's registration still takes.
   useEffect(() => {
@@ -686,6 +828,8 @@ const PageRouter: FC = () => {
     page.type === FullScreenPage &&
     (page.props.entrance ?? defaultPageEntrance()) === 'slide';
   const walletOpen = ctx.ready && !ctx.locked && ctx.hydrated;
+  const perpsRuntimeActive =
+    walletOpen && Boolean(accountId) && !lockPending && perps.configResolved && isEnabledPerpsRoute(pathname, perps);
   // The banner follows the router's own root view (not locked, hydrated, ready, and not holding for
   // onboarding to finish) and stays off the onboarding and recovery routes.
   const appView = resolveRootView(ctx) === 'app';
@@ -723,12 +867,26 @@ const PageRouter: FC = () => {
       data-sidebar-home-view={ctx.sidePanel && pathname === '/' && appView ? '' : undefined}
     >
       {showCountdown && <MainnetCountdownBanner />}
-      <div className="relative min-h-0 flex-1">{layered}</div>
+      <div className="relative min-h-0 flex-1">
+        <PerpsRuntimeProvider active={perpsRuntimeActive} skipTransferReconcile>
+          {layered}
+        </PerpsRuntimeProvider>
+      </div>
     </div>
   );
 };
 
 export default PageRouter;
+
+function isEnabledPerpsRoute(pathname: string, perps: PerpsAvailabilityState): boolean {
+  if (pathname === '/perps/recovery') {
+    return perps.recoveryAvailable;
+  }
+  if (pathname === '/perps' || pathname.startsWith('/perps/')) {
+    return perps.canOpenPerps;
+  }
+  return false;
+}
 
 function onlyReady(factory: RouteFactory): RouteFactory {
   return (params, ctx) => (ctx.ready ? factory(params, ctx) : Woozie.Router.SKIP);

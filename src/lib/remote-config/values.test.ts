@@ -23,6 +23,9 @@ import {
   getMidenUsdc,
   getRelayChain,
   getRelayConfig,
+  getPerpsConfig,
+  selectPerpsConfig,
+  selectPerpsRelayConfig,
   selectBackupBaseUrl,
   selectRelayChain,
   selectRelayConfig,
@@ -763,5 +766,55 @@ describe('getters', () => {
     expect(selectAgglayerRegistryToken(unread, USDC, 11155111, 3)).toMatchObject({
       midenFaucetId: elsewhere.midenFaucetId
     });
+  });
+
+  it('reads Perps config and selects CCTP relay bypassing features.relayDeposit', () => {
+    const perpsRelay: RelayConfig = {
+      baseUrl: 'https://perps-relay.example',
+      executor: '0x4444444444444444444444444444444444444444',
+      calibur: {
+        address: '0x5555555555555555555555555555555555555555',
+        runtimeHash: `0x${'bb'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1'
+      },
+      maxFee: { l1: 5_000_000, l2: 500_000 }
+    };
+    const baseSnap = snapshot();
+    if (!baseSnap.config) throw new Error('missing base config');
+    const base: BridgeConfigSnapshot = {
+      ...baseSnap,
+      config: {
+        ...baseSnap.config,
+        features: { ...baseSnap.config.features, relayDeposit: false, perps: false },
+        perps: {
+          apiUrl: 'https://api.hyperliquid.xyz',
+          wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+          isTestnet: false,
+          platforms: { ios: true, android: true, extension: true, desktop: true },
+          maxBuilderFeeBps: 0,
+          maxLeverage: 40,
+          termsVersion: '2026-12-07',
+          funding: {
+            cctp: {
+              chainId: 42161,
+              usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+              tokenMessengerWithFees: '0x1111111111111111111111111111111111111111',
+              cctpForwarder: '0x2222222222222222222222222222222222222222',
+              bridge2: '0x3333333333333333333333333333333333333333',
+              hyperEvmDomain: 19,
+              relay: perpsRelay
+            }
+          }
+        }
+      }
+    };
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(baseSnap);
+    expect(selectPerpsConfig(base)?.apiUrl).toBe('https://api.hyperliquid.xyz');
+    expect(selectRelayConfig(base)).toBeNull();
+    expect(selectPerpsRelayConfig(base)).toEqual(perpsRelay);
+    expect(() => getPerpsConfig()).toThrow(BridgeConfigUnavailableError);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(base);
+    expect(getPerpsConfig().apiUrl).toBe('https://api.hyperliquid.xyz');
   });
 });

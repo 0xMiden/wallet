@@ -85,6 +85,7 @@ interface BubblePress {
 interface BottomNavTabProps {
   item: BottomNavItem;
   active: boolean;
+  compact: boolean;
   onSelect: (id: string) => void;
   bubble: BubblePress;
   registerTab: (id: string, el: HTMLButtonElement | null) => void;
@@ -92,10 +93,18 @@ interface BottomNavTabProps {
 }
 
 /**
- * One tab: a 64 x 48 hit area over the bubble, with a 24px icon that pops when the tab becomes
- * active. A pressed tab dips, and the bubble dips with it while the tab is the active one.
+ * One tab: a 64 x 48 hit area over the bubble (compact 60 / 56px at 5+ tabs), with a 24px icon that
+ * pops when the tab becomes active. A pressed tab dips, and the bubble dips with it while the tab is the active one.
  */
-const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, onSelect, bubble, registerTab, presentation }) => {
+const BottomNavTab: FC<BottomNavTabProps> = ({
+  item,
+  active,
+  compact,
+  onSelect,
+  bubble,
+  registerTab,
+  presentation
+}) => {
   const reduceMotion = useReducedMotion();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const iconRef = useRef<HTMLSpanElement>(null);
@@ -156,7 +165,8 @@ const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, onSelect, bubble, r
       onClick={() => onSelect(item.id)}
       {...handlers}
       className={cn(
-        'relative flex h-12 w-16 items-center justify-center rounded-full p-1 transition-colors',
+        'relative flex h-12 items-center justify-center rounded-full p-1 transition-colors',
+        compact ? 'w-15 max-[359px]:w-14' : 'w-16',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-primary/30',
         active ? 'text-accent-primary' : 'text-muted'
       )}
@@ -222,6 +232,7 @@ function slideFrame(first: DOMRect, last: { x: number; y: number; width: number;
 export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, className, presentation }) => {
   const reduceMotion = useReducedMotion();
   const tabs = useRef(new Map<string, HTMLButtonElement>());
+  const navRowRef = useRef<HTMLDivElement>(null);
   // The slot is placed at the active tab and dips with it; the bubble inside it slides. Two
   // elements, because a dip played on the sliding element would cancel the slide.
   const slotRef = useRef<HTMLSpanElement>(null);
@@ -301,6 +312,25 @@ export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, class
   }, [activeId, itemsKey, reduceMotion]);
 
   useEffect(() => {
+    const row = navRowRef.current;
+    if (!row || typeof ResizeObserver === 'undefined') return undefined;
+    const syncSlot = () => {
+      const slot = slotRef.current;
+      const tab = tabs.current.get(activeId);
+      if (!slot || !tab) return;
+      slot.style.left = `${tab.offsetLeft + BUBBLE_INSET_PX}px`;
+      slot.style.top = `${tab.offsetTop + BUBBLE_INSET_PX}px`;
+      slot.style.width = `${tab.offsetWidth - 2 * BUBBLE_INSET_PX}px`;
+      slot.style.height = `${tab.offsetHeight - 2 * BUBBLE_INSET_PX}px`;
+    };
+    const observer = new ResizeObserver(syncSlot);
+    observer.observe(row);
+    const activeTab = tabs.current.get(activeId);
+    if (activeTab) observer.observe(activeTab);
+    return () => observer.disconnect();
+  }, [activeId, itemsKey]);
+
+  useEffect(() => {
     const el = bubbleRef.current;
     return () => {
       if (el) cancelSpring(el);
@@ -317,7 +347,7 @@ export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, class
         className
       )}
     >
-      <div className="relative flex items-center justify-center gap-1">
+      <div ref={navRowRef} className="relative flex items-center justify-center gap-1">
         {/* One bubble for every tab, placed at the active one and sliding over when `activeId`
             changes. Click-free: the owner decides whether a tap navigates (and buzzes). */}
         <span ref={slotRef} aria-hidden className="pointer-events-none absolute">
@@ -334,6 +364,7 @@ export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, class
             key={item.id}
             item={item}
             active={item.id === activeId}
+            compact={items.length >= 5}
             onSelect={onChange}
             bubble={bubble}
             registerTab={registerTab}

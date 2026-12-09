@@ -5,6 +5,8 @@ import {
   type AvailabilityInput,
   type BridgeFeature,
   featureAvailability,
+  perpsCloseOnlyAvailability,
+  perpsTradeAvailability,
   type FeatureAvailability
 } from './availability';
 import type { DerivedBridgeConfig, DerivedChainConfig, Probe } from './derive';
@@ -308,7 +310,7 @@ describe('startup feature eligibility', () => {
     state: 'ready',
     network: 'testnet',
     version: 1,
-    allowed: { wallet: true, earn, swap: true }
+    allowed: { wallet: true, earn, swap: true, perps: true }
   });
 
   it('keeps legacy availability when the backend snapshot has no startup decision', () => {
@@ -346,5 +348,59 @@ describe('startup feature eligibility', () => {
   it('does not apply the Earn decision to withdrawals or other features', () => {
     expect(featureAvailability('fastBridgeOut', withDecision(decision(false)))).toEqual(AVAILABLE);
     expect(featureAvailability('fastBridgeOut', withDecision({ state: 'failed' }))).toEqual(AVAILABLE);
+  });
+});
+
+describe('Perps dual availability (trade vs Close-Only)', () => {
+  const basePerps = {
+    apiUrl: 'https://api.hyperliquid.xyz',
+    wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+    isTestnet: false,
+    platforms: { ios: true, android: true, extension: true, desktop: true },
+    maxBuilderFeeBps: 0,
+    maxLeverage: 40,
+    termsVersion: '2026-12-07'
+  };
+
+  function perpsReady(perpsAllowed: boolean | undefined, featuresPerps = true, platformOn = true) {
+    const snapshot = ready();
+    if (!snapshot.config) throw new Error('missing config');
+    snapshot.config.features.perps = featuresPerps;
+    snapshot.config.perps = {
+      ...basePerps,
+      platforms: { ...basePerps.platforms, extension: platformOn }
+    };
+    if (perpsAllowed !== undefined) {
+      snapshot.geo = {
+        state: 'ready',
+        network: 'testnet',
+        version: 1,
+        allowed: { wallet: true, earn: true, swap: true, perps: perpsAllowed }
+      };
+    }
+    return snapshot;
+  }
+
+  it('fails closed when geo decision is absent, loading, failed, or restricted', () => {
+    expect(perpsTradeAvailability(perpsReady(undefined), 'extension')).toMatchObject({ reason: 'pending' });
+    expect(perpsTradeAvailability({ ...perpsReady(true), geo: { state: 'loading' } }, 'extension')).toMatchObject({
+      reason: 'pending'
+    });
+    expect(perpsTradeAvailability({ ...perpsReady(true), geo: { state: 'failed' } }, 'extension')).toMatchObject({
+      reason: 'service-down'
+    });
+    expect(perpsTradeAvailability(perpsReady(false), 'extension')).toMatchObject({ reason: 'restricted' });
+    expect(perpsTradeAvailability(perpsReady(true, false), 'extension')).toMatchObject({ reason: 'off' });
+    expect(perpsTradeAvailability(perpsReady(true, true, false), 'extension')).toMatchObject({ reason: 'off' });
+    expect(perpsTradeAvailability(perpsReady(true), 'extension')).toEqual(AVAILABLE);
+  });
+
+  it('unlocks Close-Only Safe Mode whenever exposure exists and endpoints remain in config, bypassing geo and kill switches', () => {
+    const restricted = perpsReady(false, false, false);
+    expect(perpsCloseOnlyAvailability(restricted, false)).toMatchObject({ reason: 'off' });
+    expect(perpsCloseOnlyAvailability(restricted, true)).toEqual(AVAILABLE);
+    expect(
+      perpsCloseOnlyAvailability({ ...perpsReady(undefined, false, false), geo: { state: 'failed' } }, true)
+    ).toEqual(AVAILABLE);
   });
 });
