@@ -15,7 +15,7 @@ import { useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 
 export interface HomeAlertsBellProps {
-  variant?: 'topbar' | 'command';
+  variant?: 'topbar' | 'command' | 'card';
   className?: string;
 }
 
@@ -72,6 +72,37 @@ export const HomeAlertsBell: FC<HomeAlertsBellProps> = ({ variant = 'topbar', cl
           className="top-0.5 right-0.5 ring-0"
         />
       </div>
+    );
+  }
+
+  if (variant === 'card') {
+    return (
+      <button
+        type="button"
+        data-testid="home-alerts-bell"
+        aria-label={ariaLabel}
+        onClick={e => {
+          e.stopPropagation();
+          handleOpen();
+        }}
+        className={classNames(
+          'relative flex size-9 shrink-0 items-center justify-center rounded-full',
+          'bg-pure-white/15 text-card-ink ring-1 ring-inset ring-pure-white/20',
+          'transition-colors hover:bg-pure-white/25',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pure-white/60',
+          urgentCount > 0 && 'text-negative-ink',
+          className
+        )}
+      >
+        <Icon name={iconName} size="sm" />
+        <UnreadDot
+          unread={unreadCount > 0}
+          placement="badge"
+          label={t('alertsUnreadLabel', { count: unreadCount })}
+          data-testid="home-alerts-bell-unread"
+          className="top-0 right-0 ring-0"
+        />
+      </button>
     );
   }
 

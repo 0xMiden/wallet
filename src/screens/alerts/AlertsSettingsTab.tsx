@@ -240,7 +240,12 @@ export const AlertsSettingsTab: FC = () => {
         </div>
 
         {permissionStatus === 'denied' && (
-          <Notice tone="caution" role="alert" errorId="alertsPermissionDenied" title={t('alertsPermissionDeniedTitle')}>
+          <Notice
+            tone="caution"
+            role="alert"
+            errorId="alertsPermissionDeniedTitle"
+            title={t('alertsPermissionDeniedTitle')}
+          >
             {t('alertsPermissionDeniedSettingsBody')}
           </Notice>
         )}

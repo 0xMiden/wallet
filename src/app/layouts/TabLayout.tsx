@@ -40,7 +40,6 @@ import { isDesktop, isIOS, isMobile } from 'lib/platform';
 import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { PropsWithChildren } from 'lib/props-with-children';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
-import { HomeAlertsBell } from 'screens/alerts/HomeAlertsBell';
 
 /**
  * Layout for tab-based pages (Home, Perps, Predictions, Explore, Profile).
@@ -439,7 +438,6 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
             onChange={handleActionChange}
             className="min-w-0 flex-1 px-0"
           />
-          <HomeAlertsBell variant="topbar" />
           <motion.button
             type="button"
             data-testid="topbar-activity-button"

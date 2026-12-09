@@ -520,7 +520,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
                 <Notice
                   tone="caution"
                   role="alert"
-                  errorId="alertsPermissionDenied"
+                  errorId="alertsPermissionDeniedTitle"
                   data-testid="quick-alert-denied-notice"
                   title={t('alertsPermissionDeniedTitle')}
                 >
@@ -609,7 +609,9 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
                     value={targetInput}
                     onChange={e => handleTargetInputChange(e.target.value)}
                     error={errorMsg ?? undefined}
-                    errorId="alertsValidationInvalidTarget"
+                    errorId={
+                      target.kind === 'prediction' ? 'alertsValidationInvalidOdds' : 'alertsValidationInvalidPrice'
+                    }
                     data-testid="quick-alert-target-input"
                   />
 
