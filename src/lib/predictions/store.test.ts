@@ -68,7 +68,49 @@ describe('Predictions Zustand store', () => {
     unsub();
   });
 
-  it('re-marks existing holdings when applyMarkets updates quotes and clears markets on resetOnLock', () => {
+  it('clears the session and calls the remaining reset hooks when a socket teardown fails', () => {
+    const unsubscribeFailed = registerPredictionsWsResetHook(() => {
+      throw new Error('Socket already closed');
+    });
+    const nextHook = jest.fn();
+    const unsubscribeNext = registerPredictionsWsResetHook(nextHook);
+    const store = usePredictionsStore.getState();
+    store.setHydratedAccountPublicKey('account', 'https://api.example');
+    store.setHasActiveTransfers(true);
+
+    try {
+      store.resetOnLock();
+      expect(nextHook).toHaveBeenCalledTimes(1);
+      expect(usePredictionsStore.getState()).toMatchObject({
+        hydratedAccountPublicKey: null,
+        hydratedApiUrl: null,
+        hasActiveTransfers: false,
+        hasAnyExposure: false
+      });
+    } finally {
+      unsubscribeNext();
+      unsubscribeFailed();
+    }
+  });
+
+  it('keeps available equity components when a balance source has no finite amount', () => {
+    expect(
+      computePredictionBurnerEquityUsd({
+        spotUsdcUsd: 'NaN',
+        perpAccountValueUsd: '-3',
+        outcomeSharesValueUsd: '5'
+      })
+    ).toBe(2);
+    expect(
+      computePredictionBurnerEquityUsd({
+        spotUsdcUsd: '10',
+        perpAccountValueUsd: 'NaN',
+        outcomeSharesValueUsd: 'NaN'
+      })
+    ).toBe(10);
+  });
+
+  it('re-marks the NO holding when applyMarkets updates quotes and clears markets on resetOnLock', () => {
     usePredictionsStore.getState().hydrateBurners([
       {
         index: 0,
@@ -87,15 +129,15 @@ describe('Predictions Zustand store', () => {
       perpAccountValueUsd: '0',
       outcomeSharesValueUsd: '5.0000',
       clearinghouse: null,
-      spotBalances: [{ coin: '+50', token: 50, total: '10', hold: '0' }],
+      spotBalances: [{ coin: '+51', token: 51, total: '10', hold: '0' }],
       holdings: [
         {
           outcomeId: 5,
-          side: 0,
-          encoding: 50,
-          balanceCoin: '+50',
-          coin: '#50',
-          assetId: 100_000_050,
+          side: 1,
+          encoding: 51,
+          balanceCoin: '+51',
+          coin: '#51',
+          assetId: 100_000_051,
           shares: '10',
           holdShares: '0',
           availableShares: '10',
@@ -147,10 +189,10 @@ describe('Predictions Zustand store', () => {
     ]);
 
     const updatedSnap = usePredictionsStore.getState().burnerSnapshots[0]!;
-    expect(updatedSnap.holdings[0]!.markPx).toBe('0.75');
-    expect(updatedSnap.holdings[0]!.marketValueUsd).toBe('7.5000');
-    expect(updatedSnap.outcomeSharesValueUsd).toBe('7.5000');
-    expect(usePredictionsStore.getState().totalExposureUsd).toBe(17.5);
+    expect(updatedSnap.holdings[0]!.markPx).toBe('0.25');
+    expect(updatedSnap.holdings[0]!.marketValueUsd).toBe('2.5000');
+    expect(updatedSnap.outcomeSharesValueUsd).toBe('2.5000');
+    expect(usePredictionsStore.getState().totalExposureUsd).toBe(12.5);
 
     usePredictionsStore.getState().resetOnLock();
     expect(usePredictionsStore.getState().markets).toEqual([]);
@@ -222,9 +264,19 @@ describe('Predictions Zustand store', () => {
     expect(usePredictionsStore.getState().burnerSnapshots[0]!.holdings[0]!.marketValueUsd).toBe('10.0000');
     expect(usePredictionsStore.getState().totalExposureUsd).toBe(45);
 
+    const settled = { ...usePredictionsStore.getState().settledOutcomes[5]!, settledAt: 200 };
+    usePredictionsStore.getState().applySettledOutcomes({ 5: settled });
+    const remarked = usePredictionsStore.getState().burnerSnapshots[0]!;
+    expect(remarked.holdings[0]!.settled).toEqual(settled);
+    expect(usePredictionsStore.getState().totalExposureUsd).toBe(45);
+
+    usePredictionsStore.getState().applySettledOutcomes({ 5: settled });
+    expect(usePredictionsStore.getState().burnerSnapshots[0]).toBe(remarked);
+
     // Scoped prefs isolation across accounts & networks + resetOnLock clearing
     expect(buildPredictionsPrefsStorageKey('AcctA', 'testnet')).toBe('predictions_prefs_v1:accta:testnet');
     expect(buildPredictionsPrefsStorageKey(null)).toBe('predictions_prefs_v1');
+    expect(buildPredictionsPrefsStorageKey(' AcctA ', ' ')).toBe('predictions_prefs_v1:accta:default');
 
     await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctA', networkScope: 'testnet' });
     usePredictionsStore.getState().acceptTerms('v1');
