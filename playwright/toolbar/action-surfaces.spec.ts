@@ -643,14 +643,19 @@ for (const theme of ['light', 'dark'] as const) {
         expect(captureTimes).toHaveLength(compositor.frameCount);
         expect(captureTimes.length).toBeGreaterThan(1);
         expect(
-          captureTimes.every(
-            (time, i) => time >= captureStartedAt && time <= captureEndedAt && (i === 0 || time > captureTimes[i - 1])
-          ),
+          captureTimes.every((time, i) => {
+            const previous = captureTimes[i - 1];
+            return time >= captureStartedAt && time <= captureEndedAt && (previous === undefined || time > previous);
+          }),
           'capture timestamps are ordered and inside recorder lifetime'
         ).toBe(true);
         if (paintAt === undefined || reopenAt === undefined) throw new Error('Native reopen timing is missing');
         const openedAt = captureTimes[compositor.firstOpenFrame];
+        const previousFrameAt = captureTimes[compositor.firstContentFrame - 1];
         const visibleAt = captureTimes[compositor.firstContentFrame];
+        if (openedAt === undefined || previousFrameAt === undefined || visibleAt === undefined) {
+          throw new Error('Native compositor frame is missing a capture timestamp');
+        }
         expect(openedAt).toBeGreaterThanOrEqual(reopenAt);
         expect(paintAt).toBeGreaterThanOrEqual(reopenAt);
         expect(paintAt).toBeLessThanOrEqual(captureEndedAt);
@@ -658,7 +663,7 @@ for (const theme of ['light', 'dark'] as const) {
           captureTimes,
           reopenAt,
           openedAt,
-          previousFrameAt: captureTimes[compositor.firstContentFrame - 1],
+          previousFrameAt,
           visibleAt,
           paintAt,
           visibleAfterPaintMs: visibleAt - paintAt
