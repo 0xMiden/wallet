@@ -57,7 +57,6 @@ const readEntry = (network: string): unknown => mockStorage.get(`bridge_config_v
 const mockReadStored = jest.fn(async (network: string): Promise<unknown> => readEntry(network));
 const mockFetch = jest.fn<Promise<StoredBridgeConfig>, [string]>();
 jest.mock('./source', () => ({
-  BRIDGE_CONFIG_CACHE_SCOPE: '',
   bridgeConfigCacheKey: (network: string) => `bridge_config_v1:${network}`,
   readStoredBridgeConfig: (network: string) => mockReadStored(network),
   fetchAndStoreBridgeConfig: (network: string) => mockFetch(network)
