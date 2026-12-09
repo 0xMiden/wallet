@@ -75,6 +75,10 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockRefreshSnapshot.mockReset();
+    mockRefreshSnapshot.mockResolvedValue(undefined);
+    mockUsdClassTransfer.mockReset();
+    mockUsdClassTransfer.mockResolvedValue({});
     delete (mockAdapter as PerpsFundingAdapter).getMinWithdrawUsd;
     mockCloseOnly = false;
     mockHasHardwareProtector = false;
@@ -372,5 +376,253 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     expect(observedDuringDepositRefresh).toEqual([{ active: true, exposure: true }]);
     expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
     expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+  });
+
+  it('synchronously disables Submit and clears stale quote while PerpsDeposit and PerpsWithdraw re-quotes are pending (C-69)', async () => {
+    mockHasHardwareProtector = true;
+
+    // 1) PerpsDeposit: resolve initial $50 quote -> edit amountUsd to '75' with pending quote -> switch burner with pending quote.
+    let resolveDepQuote2!: (q: Awaited<ReturnType<typeof mockAdapter.quoteDeposit>>) => void;
+    let resolveDepQuote3!: (q: Awaited<ReturnType<typeof mockAdapter.quoteDeposit>>) => void;
+    mockAdapter.quoteDeposit
+      .mockResolvedValueOnce({
+        rail: 'near-intents',
+        direction: 'deposit',
+        inputAmountUsd: '50',
+        feeUsd: '0.25',
+        activationFeeUsd: '0',
+        estimatedNetUsd: '49.75',
+        estimatedSeconds: 20
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveDepQuote2 = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveDepQuote3 = resolve;
+          })
+      );
+
+    const depositView = render(<PerpsDeposit />);
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-deposit-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByText('$49.75')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '75' } });
+    expect(screen.getByTestId('perps-deposit-submit')).toBeDisabled();
+    expect(screen.queryByText('$49.75')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('perps-deposit-submit'));
+    expect(mockAdapter.executeDeposit).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(typeof resolveDepQuote2).toBe('function'));
+    await act(async () => {
+      resolveDepQuote2({
+        rail: 'near-intents',
+        direction: 'deposit',
+        inputAmountUsd: '75',
+        feeUsd: '0.40',
+        activationFeeUsd: '0',
+        estimatedNetUsd: '74.60',
+        estimatedSeconds: 20
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-deposit-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByText('$74.60')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('perps-deposit-burner-1'));
+    expect(screen.getByTestId('perps-deposit-submit')).toBeDisabled();
+    expect(screen.queryByText('$74.60')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('perps-deposit-submit'));
+    expect(mockAdapter.executeDeposit).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(typeof resolveDepQuote3).toBe('function'));
+    await act(async () => {
+      resolveDepQuote3({
+        rail: 'near-intents',
+        direction: 'deposit',
+        inputAmountUsd: '75',
+        feeUsd: '0.40',
+        activationFeeUsd: '1',
+        estimatedNetUsd: '73.60',
+        estimatedSeconds: 20
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-deposit-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByText('$73.60')).toBeInTheDocument();
+
+    // Changing slippageBps immediately disables Submit and clears stale quote; out-of-order stale rejection/resolution is ignored.
+    let rejectDepQuote4!: (err: Error) => void;
+    let resolveDepQuote5!: (q: Awaited<ReturnType<typeof mockAdapter.quoteDeposit>>) => void;
+    mockAdapter.quoteDeposit
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectDepQuote4 = reject;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveDepQuote5 = resolve;
+          })
+      );
+    act(() => {
+      usePerpsStore.setState({ slippageBps: 100 });
+    });
+    expect(screen.getByTestId('perps-deposit-submit')).toBeDisabled();
+    expect(screen.queryByText('$73.60')).not.toBeInTheDocument();
+
+    await waitFor(() => expect(typeof rejectDepQuote4).toBe('function'));
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '80' } });
+    await waitFor(() => expect(typeof resolveDepQuote5).toBe('function'));
+    // Late rejection from previous key must NOT render an error for the active '80' quote.
+    await act(async () => {
+      rejectDepQuote4(new Error('stale quote error'));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await act(async () => {
+      resolveDepQuote5({
+        rail: 'near-intents',
+        direction: 'deposit',
+        inputAmountUsd: '80',
+        feeUsd: '0.45',
+        activationFeeUsd: '1',
+        estimatedNetUsd: '78.55',
+        estimatedSeconds: 20
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-deposit-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByText('$78.55')).toBeInTheDocument();
+
+    // Invalid amount clears quote synchronously, and rejection -> edit clears error synchronously while pending.
+    mockAdapter.quoteDeposit.mockRejectedValueOnce(new Error('quote fail'));
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '0' } });
+    expect(screen.getByTestId('perps-deposit-submit')).toBeDisabled();
+    expect(screen.queryByText('$78.55')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '85' } });
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsFundingQuoteFailed');
+    });
+    let resolveDepQuote6!: (q: Awaited<ReturnType<typeof mockAdapter.quoteDeposit>>) => void;
+    mockAdapter.quoteDeposit.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveDepQuote6 = resolve;
+        })
+    );
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '90' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() => expect(typeof resolveDepQuote6).toBe('function'));
+    depositView.unmount();
+
+    // 2) PerpsWithdraw: resolve initial $25 quote -> edit amountUsd to '50' with pending quote -> Submit disables immediately.
+    let resolveWdQuote2!: (q: Awaited<ReturnType<typeof mockAdapter.quoteWithdraw>>) => void;
+    mockAdapter.quoteWithdraw
+      .mockResolvedValueOnce({
+        rail: 'near-intents',
+        direction: 'withdraw',
+        inputAmountUsd: '25',
+        feeUsd: '1',
+        activationFeeUsd: '0',
+        estimatedNetUsd: '24',
+        estimatedSeconds: 30
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveWdQuote2 = resolve;
+          })
+      );
+
+    render(<PerpsWithdraw />);
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-withdraw-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByText('$24.00')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '50' } });
+    expect(screen.getByTestId('perps-withdraw-submit')).toBeDisabled();
+    expect(screen.queryByText('$24.00')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+    expect(mockAdapter.executeWithdraw).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(typeof resolveWdQuote2).toBe('function'));
+    await act(async () => {
+      resolveWdQuote2({
+        rail: 'near-intents',
+        direction: 'withdraw',
+        inputAmountUsd: '50',
+        feeUsd: '1',
+        activationFeeUsd: '0',
+        estimatedNetUsd: '49',
+        estimatedSeconds: 30
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-withdraw-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByText('$49.00')).toBeInTheDocument();
+
+    // Changing slippageBps invalidates withdraw quote immediately; below-min clears quote without quoting.
+    let resolveWdQuote3!: (q: Awaited<ReturnType<typeof mockAdapter.quoteWithdraw>>) => void;
+    mockAdapter.quoteWithdraw.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveWdQuote3 = resolve;
+        })
+    );
+    act(() => {
+      usePerpsStore.setState({ slippageBps: 150 });
+    });
+    expect(screen.getByTestId('perps-withdraw-submit')).toBeDisabled();
+    expect(screen.queryByText('$49.00')).not.toBeInTheDocument();
+    await waitFor(() => expect(typeof resolveWdQuote3).toBe('function'));
+    await act(async () => {
+      resolveWdQuote3({
+        rail: 'near-intents',
+        direction: 'withdraw',
+        inputAmountUsd: '50',
+        feeUsd: '1',
+        activationFeeUsd: '0',
+        estimatedNetUsd: '49',
+        estimatedSeconds: 30
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-withdraw-submit')).not.toBeDisabled();
+    });
+
+    const withdrawCallsBeforeInvalid = mockAdapter.quoteWithdraw.mock.calls.length;
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '1.5' } });
+    expect(screen.getByTestId('perps-withdraw-submit')).toBeDisabled();
+    expect(screen.queryByText('$49.00')).not.toBeInTheDocument();
+    expect(mockAdapter.quoteWithdraw).toHaveBeenCalledTimes(withdrawCallsBeforeInvalid);
+
+    mockAdapter.quoteWithdraw.mockRejectedValueOnce(new Error('wd quote err'));
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '30' } });
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+    });
+    let resolveWdQuote4!: (q: Awaited<ReturnType<typeof mockAdapter.quoteWithdraw>>) => void;
+    mockAdapter.quoteWithdraw.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveWdQuote4 = resolve;
+        })
+    );
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '35' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() => expect(typeof resolveWdQuote4).toBe('function'));
   });
 });

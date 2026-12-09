@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -8,7 +8,7 @@ import { Button, ButtonVariant, Card, ErrorLine, Notice } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
-import { type PerpsFundingQuote, selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
+import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import { usePerpsStore } from 'lib/perps/store';
 import { runTrackedPerpsTransfer } from 'lib/perps/use-perps-exposure-bootstrap';
@@ -16,6 +16,7 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer'
 import { goBack } from 'lib/woozie';
 
 import { formatNegativeUsd } from './formatters';
+import { usePerpsFundingQuote } from './usePerpsFundingQuote';
 import { usePerpsRuntime } from './usePerpsRuntime';
 import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
 
@@ -25,8 +26,6 @@ import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
  */
 export const PerpsWithdraw: FC = () => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
   const { snapshot, perpsConfig, accountPublicKey, exchangeClient, infoClient, refreshSnapshot } = usePerpsRuntime();
   const { hasHardwareProtector } = useHardwareProtector();
 
@@ -43,8 +42,7 @@ export const PerpsWithdraw: FC = () => {
   useRefreshBurnerSnapshot(activeBurner?.index, refreshSnapshot);
 
   const [amountUsd, setAmountUsd] = useState('25');
-  const [quote, setQuote] = useState<PerpsFundingQuote | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<{ key: string | null; message: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [transferringSpot, setTransferringSpot] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
@@ -60,43 +58,47 @@ export const PerpsWithdraw: FC = () => {
   const amountNum = Number(amountUsd);
   const belowMin = amountUsd.trim() !== '' && (!Number.isFinite(amountNum) || amountNum < minWithdrawUsd);
 
-  useEffect(() => {
-    if (!adapter || !activeBurner || !accountPublicKey || belowMin || amountUsd.trim() === '') {
-      setQuote(null);
-      return undefined;
-    }
-
-    let cancelled = false;
-    setErrorMsg(null);
-
-    void adapter
-      .quoteWithdraw({
+  const {
+    requestKey,
+    quote,
+    error: quoteError
+  } = usePerpsFundingQuote<'perpsWithdrawFailed'>({
+    enabled: !belowMin && amountUsd.trim() !== '',
+    adapter,
+    accountPublicKey,
+    burner: activeBurner
+      ? {
+          index: activeBurner.index,
+          address: activeBurner.address
+        }
+      : null,
+    amountUsd,
+    slippageBps,
+    snapshot,
+    fetchQuote: trimmedAmount => {
+      if (!adapter || !activeBurner) {
+        return Promise.reject(new Error('Missing withdraw quote parameters'));
+      }
+      return adapter.quoteWithdraw({
         snapshot,
         accountPublicKey,
         burnerIndex: activeBurner.index,
         burnerAddress: activeBurner.address,
-        amountUsd: amountUsd.trim(),
+        amountUsd: trimmedAmount,
         slippageBps
-      })
-      .then(result => {
-        if (!cancelled) setQuote(result);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setQuote(null);
-          setErrorMsg(tRef.current('perpsWithdrawFailed'));
-        }
       });
+    },
+    quoteErrorId: 'perpsWithdrawFailed',
+    quoteErrorMessage: t('perpsWithdrawFailed')
+  });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [accountPublicKey, activeBurner, adapter, amountUsd, belowMin, slippageBps, snapshot]);
+  const errorMsg =
+    (submitError && submitError.key === requestKey ? submitError.message : null) ?? quoteError?.message ?? null;
 
   const executeWithdrawWithCredential = async (credential?: string) => {
     if (!adapter || !activeBurner || !quote || belowMin || submitting) return;
     setSubmitting(true);
-    setErrorMsg(null);
+    setSubmitError(null);
     try {
       await runTrackedPerpsTransfer(accountPublicKey, () =>
         adapter.executeWithdraw({
@@ -115,7 +117,7 @@ export const PerpsWithdraw: FC = () => {
       goBack();
     } catch {
       setPassword('');
-      setErrorMsg(t('perpsWithdrawFailed'));
+      setSubmitError({ key: requestKey, message: t('perpsWithdrawFailed') });
     } finally {
       setSubmitting(false);
     }
@@ -127,14 +129,14 @@ export const PerpsWithdraw: FC = () => {
       void executeWithdrawWithCredential(undefined);
       return;
     }
-    setErrorMsg(null);
+    setSubmitError(null);
     setAuthOpen(true);
   };
 
   const handleSpotToPerp = async () => {
     if (!exchangeClient || !activeBurner || Number(spotUsdcStr) <= 0 || transferringSpot) return;
     setTransferringSpot(true);
-    setErrorMsg(null);
+    setSubmitError(null);
     const network = perpsConfig?.isTestnet ? 'testnet' : 'mainnet';
     try {
       await exchangeClient.usdClassTransfer(
@@ -147,7 +149,7 @@ export const PerpsWithdraw: FC = () => {
       );
       await refreshSnapshot(activeBurner.index);
     } catch {
-      setErrorMsg(t('perpsWithdrawFailed'));
+      setSubmitError({ key: requestKey, message: t('perpsWithdrawFailed') });
     } finally {
       setTransferringSpot(false);
     }

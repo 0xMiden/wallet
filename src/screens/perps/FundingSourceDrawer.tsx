@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
@@ -8,7 +8,7 @@ import { Button, ButtonVariant, ErrorLine, Notice, Pill } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
-import { type PerpsFundingQuote, selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
+import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { runTrackedPerpsTransfer } from 'lib/perps/use-perps-exposure-bootstrap';
@@ -17,6 +17,7 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer'
 import { navigate } from 'lib/woozie';
 
 import { formatNegativeUsd } from './formatters';
+import { usePerpsFundingQuote } from './usePerpsFundingQuote';
 
 export interface FundingSourceDrawerProps {
   open: boolean;
@@ -51,21 +52,24 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
   onFunded
 }) => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
   const [amountUsd, setAmountUsd] = useState(initialAmountUsd);
-  const [quote, setQuote] = useState<PerpsFundingQuote | null>(null);
-  const [errorId, setErrorId] = useState<'perpsFundingQuoteFailed' | 'perpsFundingSubmitFailed' | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [prevInitialAmountUsd, setPrevInitialAmountUsd] = useState(initialAmountUsd);
+  const [submitError, setSubmitError] = useState<{
+    key: string | null;
+    errorId: 'perpsFundingSubmitFailed';
+    message: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
+  if (open !== prevOpen || initialAmountUsd !== prevInitialAmountUsd) {
+    setPrevOpen(open);
+    setPrevInitialAmountUsd(initialAmountUsd);
     if (open) {
       setAmountUsd(initialAmountUsd);
-      setErrorId(null);
-      setErrorMsg(null);
+      setSubmitError(null);
     }
-  }, [initialAmountUsd, open]);
+  }
 
   const adapters = useMemo(
     () => (exchangeClient && infoClient ? buildDefaultPerpsFundingAdapters({ exchangeClient, infoClient }) : []),
@@ -74,49 +78,48 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
 
   const adapter = useMemo(() => selectPerpsFundingAdapter(adapters, snapshot, 'deposit'), [adapters, snapshot]);
 
-  useEffect(() => {
-    if (!open || !adapter || !accountPublicKey) return undefined;
-    const numeric = Number(amountUsd);
-    if (!Number.isFinite(numeric) || numeric <= 0) {
-      setQuote(null);
-      return undefined;
-    }
-
-    let cancelled = false;
-    setErrorId(null);
-    setErrorMsg(null);
-
-    void adapter
-      .quoteDeposit({
+  const {
+    requestKey,
+    quote,
+    error: quoteError
+  } = usePerpsFundingQuote<'perpsFundingQuoteFailed'>({
+    enabled: open,
+    adapter,
+    accountPublicKey,
+    burner: {
+      index: burnerIndex,
+      address: burnerAddress,
+      activated: burnerActivated
+    },
+    amountUsd,
+    slippageBps,
+    snapshot,
+    fetchQuote: trimmedAmount => {
+      if (!adapter) {
+        return Promise.reject(new Error('Missing funding adapter'));
+      }
+      return adapter.quoteDeposit({
         snapshot,
         accountPublicKey,
         burnerIndex,
         burnerAddress,
         burnerActivated,
-        amountUsd: amountUsd.trim(),
+        amountUsd: trimmedAmount,
         slippageBps
-      })
-      .then(result => {
-        if (!cancelled) setQuote(result);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setQuote(null);
-          setErrorId('perpsFundingQuoteFailed');
-          setErrorMsg(tRef.current('perpsFundingQuoteFailed'));
-        }
       });
+    },
+    quoteErrorId: 'perpsFundingQuoteFailed',
+    quoteErrorMessage: t('perpsFundingQuoteFailed')
+  });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [accountPublicKey, adapter, amountUsd, burnerActivated, burnerAddress, burnerIndex, open, slippageBps, snapshot]);
+  const activeSubmitError = submitError && submitError.key === requestKey ? submitError : null;
+  const errorId = activeSubmitError?.errorId ?? quoteError?.errorId ?? null;
+  const errorMsg = activeSubmitError?.message ?? quoteError?.message ?? null;
 
   const handleDeposit = async () => {
     if (!adapter || !quote || submitting) return;
     setSubmitting(true);
-    setErrorId(null);
-    setErrorMsg(null);
+    setSubmitError(null);
     try {
       await runTrackedPerpsTransfer(accountPublicKey, () =>
         adapter.executeDeposit({
@@ -132,8 +135,11 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
       onFunded?.();
       onOpenChange(false);
     } catch {
-      setErrorId('perpsFundingSubmitFailed');
-      setErrorMsg(t('perpsFundingSubmitFailed'));
+      setSubmitError({
+        key: requestKey,
+        errorId: 'perpsFundingSubmitFailed',
+        message: t('perpsFundingSubmitFailed')
+      });
     } finally {
       setSubmitting(false);
     }

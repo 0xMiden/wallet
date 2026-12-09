@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -7,7 +7,7 @@ import { Button, ErrorLine, Notice, Pill } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
-import { type PerpsFundingQuote, selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
+import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import { usePerpsStore } from 'lib/perps/store';
 import { runTrackedPerpsTransfer } from 'lib/perps/use-perps-exposure-bootstrap';
@@ -16,13 +16,12 @@ import { goBack } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
 
 import { formatNegativeUsd } from './formatters';
+import { usePerpsFundingQuote } from './usePerpsFundingQuote';
 import { usePerpsRuntime } from './usePerpsRuntime';
 import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
 
 export const PerpsDeposit: FC = () => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
   const { closeOnly, snapshot, accountPublicKey, exchangeClient, infoClient, refreshSnapshot } = usePerpsRuntime();
 
   const burners = usePerpsStore(state => state.burners);
@@ -32,9 +31,11 @@ export const PerpsDeposit: FC = () => {
 
   const [selectedIndex, setSelectedIndex] = useState(activeBurnerIndex);
   const [amountUsd, setAmountUsd] = useState('50');
-  const [quote, setQuote] = useState<PerpsFundingQuote | null>(null);
-  const [errorId, setErrorId] = useState<'perpsFundingQuoteFailed' | 'perpsFundingSubmitFailed' | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<{
+    key: string | null;
+    errorId: 'perpsFundingSubmitFailed';
+    message: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const selectedBurner = useMemo(
@@ -52,49 +53,49 @@ export const PerpsDeposit: FC = () => {
   );
   const adapter = useMemo(() => selectPerpsFundingAdapter(adapters, snapshot, 'deposit'), [adapters, snapshot]);
 
-  useEffect(() => {
-    if (!adapter || !selectedBurner || !accountPublicKey) return undefined;
-    const numeric = Number(amountUsd);
-    if (!Number.isFinite(numeric) || numeric <= 0) {
-      setQuote(null);
-      return undefined;
-    }
-
-    let cancelled = false;
-    setErrorId(null);
-    setErrorMsg(null);
-
-    void adapter
-      .quoteDeposit({
+  const {
+    requestKey,
+    quote,
+    error: quoteError
+  } = usePerpsFundingQuote<'perpsFundingQuoteFailed'>({
+    adapter,
+    accountPublicKey,
+    burner: selectedBurner
+      ? {
+          index: selectedBurner.index,
+          address: selectedBurner.address,
+          activated
+        }
+      : null,
+    amountUsd,
+    slippageBps,
+    snapshot,
+    fetchQuote: trimmedAmount => {
+      if (!adapter || !selectedBurner) {
+        return Promise.reject(new Error('Missing deposit quote parameters'));
+      }
+      return adapter.quoteDeposit({
         snapshot,
         accountPublicKey,
         burnerIndex: selectedBurner.index,
         burnerAddress: selectedBurner.address,
         burnerActivated: activated,
-        amountUsd: amountUsd.trim(),
+        amountUsd: trimmedAmount,
         slippageBps
-      })
-      .then(result => {
-        if (!cancelled) setQuote(result);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setQuote(null);
-          setErrorId('perpsFundingQuoteFailed');
-          setErrorMsg(tRef.current('perpsFundingQuoteFailed'));
-        }
       });
+    },
+    quoteErrorId: 'perpsFundingQuoteFailed',
+    quoteErrorMessage: t('perpsFundingQuoteFailed')
+  });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [accountPublicKey, activated, adapter, amountUsd, selectedBurner, slippageBps, snapshot]);
+  const activeSubmitError = submitError && submitError.key === requestKey ? submitError : null;
+  const errorId = activeSubmitError?.errorId ?? quoteError?.errorId ?? null;
+  const errorMsg = activeSubmitError?.message ?? quoteError?.message ?? null;
 
   const handleSubmit = async () => {
     if (!adapter || !selectedBurner || !quote || submitting || closeOnly) return;
     setSubmitting(true);
-    setErrorId(null);
-    setErrorMsg(null);
+    setSubmitError(null);
     try {
       await runTrackedPerpsTransfer(accountPublicKey, () =>
         adapter.executeDeposit({
@@ -110,8 +111,11 @@ export const PerpsDeposit: FC = () => {
       await refreshSnapshot(selectedBurner.index);
       goBack();
     } catch {
-      setErrorId('perpsFundingSubmitFailed');
-      setErrorMsg(t('perpsFundingSubmitFailed'));
+      setSubmitError({
+        key: requestKey,
+        errorId: 'perpsFundingSubmitFailed',
+        message: t('perpsFundingSubmitFailed')
+      });
     } finally {
       setSubmitting(false);
     }
