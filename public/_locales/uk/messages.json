@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "Ви отримуєте",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "Комісія за маршрутизацію",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "Включено до суми, яку ви отримуєте",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "Котирування депозиту для цієї суми недоступне. Спробуйте ще раз або оновіть сторінку.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "Котирування змінилося. Перегляньте нову суму та підтвердьте ще раз.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "Орієнтовний час",
     "englishSource": "Estimated time"
