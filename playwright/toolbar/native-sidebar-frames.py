@@ -72,12 +72,13 @@ def document_background(frame):
     return {'x': EDGE_START, 'y': y, 'rgb': rgb}
 
 
-def analyze(video, capture_left=0):
+def analyze(video, capture_left=0, passthrough=False):
     with subprocess.Popen(
         [
             'ffmpeg', '-nostdin', '-v', 'error', '-threads', '1',
             '-filter_threads', '1', '-i', video, '-vf',
             f'crop=664:900:{760 - capture_left}:96,scale=332:300',
+            *(['-fps_mode', 'passthrough'] if passthrough else []),
             '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-',
         ],
         stdout=subprocess.PIPE,
@@ -118,6 +119,7 @@ def analyze(video, capture_left=0):
         content_by_frame[index] = has_body or has_edge_content(changed_columns(baseline, edge))
     document_frame = next(i for i in range(first_badge, len(frames)) if frames[i][3] is not None)
     return {
+        'frameCount': len(frames),
         'firstOpenFrame': first_open,
         'firstBadgeFrame': first_badge,
         'firstContentFrame': content_by_frame.index(True, first_open),
@@ -127,4 +129,4 @@ def analyze(video, capture_left=0):
 
 
 if __name__ == '__main__':
-    print(json.dumps(analyze(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 0)))
+    print(json.dumps(analyze(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 0, '--passthrough' in sys.argv[3:])))

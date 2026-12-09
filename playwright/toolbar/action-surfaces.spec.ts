@@ -527,9 +527,11 @@ for (const theme of ['light', 'dark'] as const) {
         if (!display) throw new Error('Native toolbar recording requires the isolated X11 display');
         const captureLeft = 600;
         const videoPath = testInfo.outputPath(`${theme}-warm-native-sidebar.mp4`);
+        const captureStartedAt = Date.now();
         const recorder = spawn('ffmpeg', [
           '-loglevel',
-          'error',
+          'info',
+          '-copyts',
           '-progress',
           'pipe:1',
           '-stats_period',
@@ -544,6 +546,14 @@ for (const theme of ['light', 'dark'] as const) {
           `${display}+${captureLeft},0`,
           '-t',
           '30',
+          '-vf',
+          'showinfo=checksum=0,setpts=PTS-STARTPTS',
+          '-fps_mode',
+          'passthrough',
+          '-enc_time_base',
+          '1:1000000',
+          '-video_track_timescale',
+          '1000000',
           '-c:v',
           'libx264',
           '-preset',
@@ -557,11 +567,13 @@ for (const theme of ['light', 'dark'] as const) {
           videoPath
         ]);
         let progress = '';
-        let errors = '';
+        let recorderLog = '';
+        let paintAt: number | undefined;
+        let reopenAt: number | undefined;
         recorder.stdout.on('data', data => (progress += String(data)));
-        recorder.stderr.on('data', data => (errors += String(data)));
-        recorder.on('error', error => (errors += error.message));
-        recorder.stdin.on('error', error => (errors += error.message));
+        recorder.stderr.on('data', data => (recorderLog += String(data)));
+        recorder.on('error', error => (recorderLog += error.message));
+        recorder.stdin.on('error', error => (recorderLog += error.message));
         const exited = new Promise<number | null>(resolveExit => recorder.once('close', resolveExit));
         try {
           await expect.poll(() => /frame=[1-9]\d*/.test(progress), { message: 'native recording started' }).toBe(true);
@@ -569,13 +581,15 @@ for (const theme of ['light', 'dark'] as const) {
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
-          const clickedAt = activate();
+          reopenAt = activate();
           await new Promise(resolve => setTimeout(resolve, 1200));
           const { present, summary, nativeTiming } = await sidebarSnapshot(undefined, true);
           expect(present, 'the toolbar opened the packaged sidebar').toBe(true);
           expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
-          await persistDiagnostic('warm-native-timing', { clickedAt, ...nativeTiming });
-          expect.soft(nativeTiming?.paints.some(paint => paint.name === 'first-contentful-paint')).toBe(true);
+          const firstPaint = nativeTiming?.paints.find(paint => paint.name === 'first-contentful-paint');
+          if (nativeTiming && firstPaint) paintAt = nativeTiming.timeOrigin + firstPaint.startTime;
+          await persistDiagnostic('warm-native-timing', { clickedAt: reopenAt, ...nativeTiming });
+          expect.soft(firstPaint).toBeDefined();
           expect.soft(nativeTiming?.marks.some(mark => mark.name === 'sidebar-startup:cached-home-inserted')).toBe(true);
           expect.soft(nativeTiming?.marks.some(mark => mark.name === 'sidebar-startup:stylesheet-loaded')).toBe(true);
         } finally {
@@ -585,19 +599,22 @@ for (const theme of ['light', 'dark'] as const) {
           }
           const status = await exited;
           writeFileSync(sidebarHtml, instrumentedSidebarSource);
-          expect(status, errors || 'native recording finalized').toBe(0);
+          expect(status, status === 0 ? 'native recording finalized' : recorderLog.slice(-4000)).toBe(0);
           await testInfo.attach('warm-native-sidebar', { path: videoPath, contentType: 'video/mp4' });
         }
+        const captureEndedAt = Date.now();
         const compositor: {
+          frameCount: number;
           firstOpenFrame: number;
           firstContentFrame: number;
           firstDocumentBackground: { frame: number; x: number; y: number; rgb: [number, number, number] };
           blankFrames: number[];
         } = JSON.parse(
-          execFileSync('/usr/bin/python3', [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath, String(captureLeft)], {
-            encoding: 'utf8',
-            timeout: 15000
-          })
+          execFileSync(
+            '/usr/bin/python3',
+            [resolve('playwright/toolbar/native-sidebar-frames.py'), videoPath, String(captureLeft), '--passthrough'],
+            { encoding: 'utf8', timeout: 15000 }
+          )
         );
         await persistDiagnostic('warm-native-compositor', compositor);
         const blankFrames = compositor.firstContentFrame - compositor.firstOpenFrame;
@@ -613,6 +630,39 @@ for (const theme of ['light', 'dark'] as const) {
           compositor.blankFrames.filter(frame => frame >= compositor.firstContentFrame),
           'native sidebar has no blank frames after its first wallet paint'
         ).toEqual([]);
+
+        // x11grab stamps each frame before capture. Read its absolute PTS before setpts rebases the video.
+        expect(recorderLog).toMatch(/showinfo[^\n]*config in time_base:\s*1\/1000000,/);
+        const captureTimes = Array.from(
+          recorderLog.matchAll(/showinfo[^\n]*\bn:\s*(\d+)\s+pts:\s*(\d+)/g),
+          ([, index, pts], offset) => {
+            expect(Number(index)).toBe(offset);
+            return Number(pts) / 1000;
+          }
+        );
+        expect(captureTimes).toHaveLength(compositor.frameCount);
+        expect(captureTimes.length).toBeGreaterThan(1);
+        expect(
+          captureTimes.every(
+            (time, i) => time >= captureStartedAt && time <= captureEndedAt && (i === 0 || time > captureTimes[i - 1])
+          ),
+          'capture timestamps are ordered and inside recorder lifetime'
+        ).toBe(true);
+        if (paintAt === undefined || reopenAt === undefined) throw new Error('Native reopen timing is missing');
+        const openedAt = captureTimes[compositor.firstOpenFrame];
+        const visibleAt = captureTimes[compositor.firstContentFrame];
+        expect(openedAt).toBeGreaterThanOrEqual(reopenAt);
+        expect(paintAt).toBeGreaterThanOrEqual(reopenAt);
+        expect(paintAt).toBeLessThanOrEqual(captureEndedAt);
+        await persistDiagnostic('warm-native-frame-clock', {
+          captureTimes,
+          reopenAt,
+          openedAt,
+          previousFrameAt: captureTimes[compositor.firstContentFrame - 1],
+          visibleAt,
+          paintAt,
+          visibleAfterPaintMs: visibleAt - paintAt
+        });
       });
       await neutralBackdrop.close();
       await foreground?.bringToFront();
