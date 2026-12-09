@@ -1948,8 +1948,8 @@ describe('predictions config section', () => {
       parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: true } }), 'mainnet')
     ).toBeNull();
     expect(
-      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: false } }), 'mainnet')
-        ?.features.predictions
+      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: false } }), 'mainnet')?.features
+        .predictions
     ).toBe(false);
   });
 });
