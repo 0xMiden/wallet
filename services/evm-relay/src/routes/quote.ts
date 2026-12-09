@@ -87,6 +87,12 @@ interface BatchFee {
   sequence: bigint;
 }
 
+/** The refusal of a relayer that cannot pay the gas, with its log line: a fixed text and the chain id only. */
+function relayerUnfunded(chain: ChainConfig): ApiError {
+  console.error(`evm-relay: the relayer account cannot pay the gas on chain ${chain.chainId}.`);
+  return new ApiError(503, 'relayer_unfunded', 'The relayer cannot pay the gas now. Try again later.');
+}
+
 /**
  * Check the request, simulate the batch with a fee call at its end, and price its gas. The two routes share every
  * check and every term of the gas rule. Only the account of the batch self-call changes (`simulateAs`): the code read
@@ -119,7 +125,14 @@ async function batchFee(context: RequestContext, simulateAs: SimulationAccount):
   const call: QuoteCall = { evmAddress: request.evmAddress, relayer, data, feeToken: request.feeToken, calibration };
   if (simulateAs === 'relayer') call.simulateAs = relayer;
   const state = await readChain(context, chain, call);
-  if (state.batchEstimate === null) throw new ApiError(409, 'simulation_failed', 'The batch fails in simulation.');
+  const maxFeePerGas = maxFeeOf(state);
+  if (state.batchEstimate === null) {
+    // The estimate route runs the batch as the relayer, so a relayer with no funds reverts a batch that moves value:
+    // the revert then says nothing about the calls. The signed calibration batch is empty, so its gas is a lower
+    // bound of the gas of any batch. A relayer that cannot pay it is refused as unfunded, with the same code.
+    if (state.relayerBalance < state.calibration.signed * maxFeePerGas) throw relayerUnfunded(chain);
+    throw new ApiError(409, 'simulation_failed', 'The batch fails in simulation.');
+  }
   const gas = quoteGasOf({
     batchEstimate: state.batchEstimate,
     calibration: state.calibration,
@@ -129,11 +142,7 @@ async function batchFee(context: RequestContext, simulateAs: SimulationAccount):
   });
   // The relay route refuses a batch whose gas the relayer cannot pay. Refuse here with the same code, so the wallet
   // knows it before the user sends funds to the deposit address. The relay route keeps its own exact check.
-  if (state.relayerBalance < gas * maxFeeOf(state)) {
-    // A fixed text and the chain id only.
-    console.error(`evm-relay: the relayer account cannot pay the gas on chain ${chain.chainId}.`);
-    throw new ApiError(503, 'relayer_unfunded', 'The relayer cannot pay the gas now. Try again later.');
-  }
+  if (state.relayerBalance < gas * maxFeePerGas) throw relayerUnfunded(chain);
   const exact = await feeIn(context.prices, chain, request.feeToken, {
     gas,
     gasPrice: state.baseFee + state.priorityFee,

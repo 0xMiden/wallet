@@ -169,7 +169,7 @@ A price is accepted only as plain decimal text above 0 (at most 30 integer digit
 3. Three estimates of the calibration batch (below).
 4. The next Calibur relay sequence, the native balance of the relayer, and `decimals()` for an ERC-20 fee token whose decimals are absent from the cache.
 
-A revert of the batch estimate gives `409 simulation_failed`. A relayer balance below `quote gas × maxFeePerGas` (twice the base fee plus the priority fee, as in the relay) gives `503 relayer_unfunded` and the log line of the relay route, before any price read: the wallet then knows that the relay cannot run before the user sends funds to the deposit address. The relay route keeps its own check with the gas limit of the relay itself. Any RPC error, also a node that refuses a state override in `eth_estimateGas`, gives `502 rpc_unavailable`. A revert of the calibration batch gives `503 service_unavailable` and a log line. Then the route prices the quote gas (Fee rule, Prices) and answers. The Worker signs the quote. The wallet includes the signature when it submits the batch.
+A relayer balance below the signed calibration estimate × `maxFeePerGas` (twice the base fee plus the priority fee, as in the relay) gives `503 relayer_unfunded` and the log line of the relay route when the batch estimate reverts; this estimate is a lower bound for any batch, so the failed simulation cannot obscure an unfunded relayer. If the relayer can pay that lower bound, a revert gives `409 simulation_failed`. When the batch estimate succeeds, the exact `quote gas × maxFeePerGas` check gives `503 relayer_unfunded` as before, before any price read. The wallet then knows that the relay cannot run before the user sends funds to the deposit address. The relay route keeps its own check with the gas limit of the relay itself. Any RPC error, also a node that refuses a state override in `eth_estimateGas`, gives `502 rpc_unavailable`. A revert of the calibration batch gives `503 service_unavailable` and a log line. Then the route prices the quote gas (Fee rule, Prices) and answers. The Worker signs the quote. The wallet includes the signature when it submits the batch.
 
 ### Estimate
 
@@ -421,7 +421,7 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 - Submit the quote's `gas`, `validUntil` and `signature` with the batch. Use `batchNonceOf(sequence)` for the batch nonce.
 - The response has `Cache-Control: private, no-store`.
 - The caller IP is charged on `read:<CF-Connecting-IP>` and the address on `read-address:<evmAddress>`, as `GET /v1/account`.
-- Errors: `400 fee_not_needed` in `sponsor` mode (for any body, before the body is read); `invalid_request` for a malformed body, an unknown field, 0 or more than 7 calls, a non-boolean `authorization` or the relayer as `evmAddress`; `unsupported_chain`; `target_not_allowed` for a call of the request outside `allowedTargets` (the fee call is not checked); `fee_token_not_accepted`; `409 simulation_failed` when the calls revert; `503 relayer_unfunded` when the relayer balance is below the quote gas at the relay's `maxFeePerGas`; `503 price_unavailable`; `502 rpc_unavailable`; `rate_limited`, `origin_not_allowed`, `method_not_allowed` (`Allow: POST`), `payload_too_large` and `service_unavailable`.
+- Errors: `400 fee_not_needed` in `sponsor` mode (for any body, before the body is read); `invalid_request` for a malformed body, an unknown field, 0 or more than 7 calls, a non-boolean `authorization` or the relayer as `evmAddress`; `unsupported_chain`; `target_not_allowed` for a call of the request outside `allowedTargets` (the fee call is not checked); `fee_token_not_accepted`; `409 simulation_failed` when the calls revert and the relayer can pay the signed calibration estimate at the relay's `maxFeePerGas`; `503 relayer_unfunded` when the relayer balance is below that lower bound after a failed simulation or below the quote gas after a successful simulation; `503 price_unavailable`; `502 rpc_unavailable`; `rate_limited`, `origin_not_allowed`, `method_not_allowed` (`Allow: POST`), `payload_too_large` and `service_unavailable`.
 
 `POST /v1/estimate` (`deduct` mode) gives the fee of a batch before the funds are at the deposit address (see Estimate):
 
@@ -585,7 +585,7 @@ A batch that a wallet signed for the old executor is refused after the change, b
 
 ### Read the `relayer_unfunded` log
 
-`POST /v1/relay` answers `503 relayer_unfunded` when the relayer balance is below `gasLimit × maxFeePerGas` of the relay. `POST /v1/quote` and `POST /v1/estimate` answer it when the balance is below the quote gas at that `maxFeePerGas`. Then the Worker writes one line to the Workers logs (Cloudflare dashboard, the Worker, Observability or Logs):
+`POST /v1/relay` answers `503 relayer_unfunded` when the relayer balance is below `gasLimit × maxFeePerGas` of the relay. `POST /v1/quote` and `POST /v1/estimate` answer it when the batch estimate succeeds and the balance is below the quote gas at that `maxFeePerGas`, or when the batch estimate fails and the balance is below the signed calibration estimate at that `maxFeePerGas`. Then the Worker writes one line to the Workers logs (Cloudflare dashboard, the Worker, Observability or Logs):
 
 ```
 evm-relay: the relayer account cannot pay the gas on chain <chainId>.
