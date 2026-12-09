@@ -1486,6 +1486,49 @@ describe('near-intents perps funding adapter', () => {
     });
   });
 
+  it('fails a NaN deposit quote deadline at the created-at window plus grace', async () => {
+    const createdAt = 1_700_000_000_000;
+    let nowMs = createdAt + 20 * 60_000;
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => perpsNearConfig,
+      requestQuote: jest.fn(),
+      fetchStatus: jest.fn(async () => ({ status: 'PENDING_DEPOSIT' }) as OneClickStatusResponse),
+      getNow: () => nowMs,
+      exchangeClient: {} as PerpsExchangeClient,
+      infoClient: {} as PerpsInfoClient,
+      transferStore: { add: jest.fn(), update: jest.fn() }
+    });
+    const row: IPerpsTransfer = {
+      id: 'nan-deadline-dep',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'pending',
+      amountUsd: '25',
+      midenTxId: 'miden-tx-nan',
+      depositAddress: DEPOSIT_ADDR,
+      quoteDeadline: Number.NaN,
+      createdAt,
+      updatedAt: createdAt + 30_000
+    };
+    const snap = makeSnapshot();
+
+    expect(await adapter.pollTransferStatus(row, snap)).toEqual({
+      status: 'pending',
+      txHash: undefined,
+      errorMessage: undefined
+    });
+
+    nowMs += 1;
+    expect(await adapter.pollTransferStatus(row, snap)).toEqual({
+      status: 'failed',
+      txHash: undefined,
+      errorMessage: '1Click deposit quote expired before deposit was received'
+    });
+  });
+
   it('wakes Miden transaction processor only after deposit is marked submitted and swallows wake failures', async () => {
     const events: string[] = [];
     const wakeTransactionProcessor = jest.fn(async () => {
