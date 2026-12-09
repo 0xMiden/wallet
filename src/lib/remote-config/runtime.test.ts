@@ -1823,6 +1823,120 @@ describe('startup eligibility', () => {
     }
   });
 
+  it.each(['idle', 'with a pending failed refresh'])(
+    'recovers startup eligibility from the refreshed policy when reconnecting %s',
+    async refreshState => {
+      seed(13);
+      failFetch('offline');
+      mockLookup
+        .mockImplementationOnce(async (_network, _version, options) => {
+          options?.onFailure?.('request_failed', 'transport_error');
+          return null;
+        })
+        .mockImplementationOnce(async (network, version) =>
+          version === 14 ? { network, version, allowed: { wallet: true, earn: true, swap: false } } : null
+        );
+      expect(await initFeatureEligibility()).toMatchObject({ state: 'failed' });
+
+      const cachedDerivation = gate();
+      let pendingRefresh: Promise<BridgeConfigSnapshot> | undefined;
+      if (refreshState === 'with a pending failed refresh') {
+        mockDerive.mockImplementationOnce(async document => {
+          await cachedDerivation.opened;
+          return derivedFor(document, Date.now());
+        });
+        pendingRefresh = _refreshBridgeConfigForTest();
+        await flush();
+        expect(mockDerive).toHaveBeenLastCalledWith(expect.objectContaining({ version: 13 }));
+      }
+
+      serve(14);
+      window.dispatchEvent(new Event('online'));
+      await flush();
+      cachedDerivation.release();
+      await pendingRefresh;
+      await flush();
+
+      expect(mockLookup).toHaveBeenNthCalledWith(2, 'testnet', 14, undefined);
+      expect(getBridgeConfigSnapshot().config?.version).toBe(14);
+      expect(getBridgeConfigSnapshot().geo).toEqual({
+        state: 'ready',
+        network: 'testnet',
+        version: 14,
+        allowed: { wallet: true, earn: true, swap: false }
+      });
+      window.dispatchEvent(new Event('online'));
+      setVisibility('hidden');
+      setVisibility('visible');
+      await flush();
+      expect(mockLookup).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it('does not look up eligibility when the network changes during the reconnect refresh', async () => {
+    seed(13);
+    failFetch('offline');
+    mockLookup.mockImplementationOnce(async (_network, _version, options) => {
+      options?.onFailure?.('request_failed', 'transport_error');
+      return null;
+    });
+    const failed = await initFeatureEligibility();
+    expect(failed).toMatchObject({ state: 'failed' });
+
+    const configRefresh = gate();
+    mockFetch.mockImplementationOnce(async network => {
+      await configRefresh.opened;
+      return storeEntry(network, 14);
+    });
+    window.dispatchEvent(new Event('online'));
+    await flush();
+
+    for (const network of ['devnet', 'testnet']) {
+      mockNetwork = network;
+      mockEndpointListeners.forEach(listener => listener());
+    }
+    configRefresh.release();
+    await flush();
+
+    expect(mockLookup).toHaveBeenCalledTimes(1);
+    expect(getBridgeConfigSnapshot().geo).toBe(failed);
+  });
+
+  it.each([
+    { requestFailure: 'body_read_error', recovers: true },
+    { requestFailure: 'http_error', recovers: false },
+    { requestFailure: 'response_too_large', recovers: false },
+    { requestFailure: 'json_decode_error', recovers: false }
+  ])('applies the reconnect recovery rule for $requestFailure', async ({ requestFailure, recovers }) => {
+    seed(13);
+    serve(13);
+    mockLookup.mockImplementationOnce(async (_network, _version, options) => {
+      options?.onFailure?.('request_failed', requestFailure);
+      return null;
+    });
+    const failed = await initFeatureEligibility();
+    expect(failed).toMatchObject({
+      state: 'failed',
+      diagnostics: { startupEligibilityRequestFailure: requestFailure }
+    });
+
+    failFetch('offline');
+    window.dispatchEvent(new Event('online'));
+    setVisibility('hidden');
+    setVisibility('visible');
+    window.dispatchEvent(new Event('online'));
+    await flush();
+
+    expect(mockLookup).toHaveBeenCalledTimes(recovers ? 2 : 1);
+    if (recovers) {
+      expect(mockLookup).toHaveBeenNthCalledWith(2, 'testnet', 13, undefined);
+      expect(getBridgeConfigSnapshot().lastFetch?.ok).toBe(false);
+      expect(getBridgeConfigSnapshot().geo).toMatchObject({ state: 'ready', version: 13 });
+    } else {
+      expect(getBridgeConfigSnapshot().geo).toBe(failed);
+    }
+  });
+
   it('runs one recovery lookup after a transport failure despite overlapping reconnect and visibility signals', async () => {
     seed(13);
     failFetch('offline');
