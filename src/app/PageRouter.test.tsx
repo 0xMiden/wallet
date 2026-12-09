@@ -43,8 +43,9 @@ import { resolveRootView } from './root-view';
 // Mutable mock state (prefixed `mock*` so the jest hoister lets factories close
 // over them). Each render reads pathname/trigger/env/miden from these objects.
 // ---------------------------------------------------------------------------
-const mockLocation: { pathname: string; trigger: string | null } = {
+const mockLocation: { pathname: string; search: string; trigger: string | null } = {
   pathname: '/',
+  search: '',
   trigger: null
 };
 const mockEnv = { popup: false, fullPage: false, sidePanel: false, confirmWindow: false };
@@ -361,8 +362,9 @@ type Ctx = {
   confirmWindow?: boolean;
 };
 
-function renderAt(pathname: string, ctx: Ctx = {}, trigger: string | null = null) {
+function renderAt(pathname: string, ctx: Ctx = {}, trigger: string | null = null, search = '') {
   mockLocation.pathname = pathname;
+  mockLocation.search = search;
   mockLocation.trigger = trigger;
   mockEnv.popup = ctx.popup ?? false;
   mockEnv.fullPage = ctx.fullPage ?? false;
@@ -410,6 +412,22 @@ describe('Command routing', () => {
     expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
     expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
+  });
+
+  it('opens a pending-deposit link on the Deposit flow, not on the Command bridge', () => {
+    mockExtension.value = true;
+    renderAt('/bridge/deposit', { ...ready, fullPage: true }, null, '?pending=dep-1');
+    expect(screen.getByTestId('bridge-deposit')).toBeInTheDocument();
+    expect(screen.getByTestId('full-screen-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('command-bridge')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('command-shell')).not.toBeInTheDocument();
+  });
+
+  it('keeps the Command bridge for a deposit link whose query names no pending deposit', () => {
+    mockExtension.value = true;
+    renderAt('/bridge/deposit', { ...ready, fullPage: true }, null, '?source=home');
+    expect(screen.getByTestId('command-bridge')).toBeInTheDocument();
+    expect(screen.getByTestId('command-shell')).toBeInTheDocument();
   });
 
   it.each(['/send/review', '/generating-transaction/tx1', '/earn/withdraw-status/tx2', '/history-details/tx3'])(

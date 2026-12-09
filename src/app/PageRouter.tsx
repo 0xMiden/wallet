@@ -38,6 +38,7 @@ import { CommandShell } from 'screens/command/CommandShell';
 import { ADDRESS_BOOK_PATH } from 'screens/contacts/contact-paths';
 import { ContactDetailPage } from 'screens/contacts/ContactDetailPage';
 import { NewContactPage } from 'screens/contacts/NewContactPage';
+import { isDepositScreenPath, PENDING_DEPOSIT_PARAM } from 'screens/deposit-flow/pending-deposit-route';
 import DeveloperSettings from 'screens/developer-settings/DeveloperSettings';
 import EarnDepositAmount from 'screens/earn-flow/EarnDepositAmount';
 import EarnDepositReview from 'screens/earn-flow/EarnDepositReview';
@@ -603,7 +604,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
 
 const PageRouter: FC = () => {
   const location = Woozie.useLocation();
-  const { trigger, pathname, navigationSource } = location;
+  const { trigger, pathname, search, navigationSource } = location;
 
   // Scroll to top after new location pushed.
   useLayoutEffect(() => {
@@ -624,7 +625,11 @@ const PageRouter: FC = () => {
   useLayoutEffect(() => {
     if (miden.locked || lockPending || !ONBOARDING_HANDOFF_ROUTES.has(pathname)) clearOnboardingPasskeyPassword();
   }, [miden.locked, lockPending, pathname]);
-  const commandRoute = resolveCommandRoute(pathname);
+  // A pending-deposit link (`/bridge/deposit?pending=<id>`: the arrival notice, the Home row) names one relay deposit,
+  // which only the Deposit flow shows. It gets no Command route, so the full-page window draws `BridgeDeposit` for it
+  // and not the Command bridge, which reads no pending deposit.
+  const pendingDepositLink = isDepositScreenPath(pathname) && new URLSearchParams(search).has(PENDING_DEPOSIT_PARAM);
+  const commandRoute = pendingDepositLink ? null : resolveCommandRoute(pathname);
   const commandEnabled =
     isExtension() &&
     appEnv.fullPage &&
