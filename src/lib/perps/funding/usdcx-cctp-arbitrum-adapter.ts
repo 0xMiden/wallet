@@ -360,6 +360,95 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       : fetchRelayJob(query, { baseUrl: relay.baseUrl, signal });
   };
 
+  async function buildWithdrawHop2Calls(
+    snapshot: BridgeConfigSnapshot,
+    cctp: ReturnType<typeof assertValidPerpsCctpConfig>['cctp'],
+    accountPublicKey: string,
+    burnerAddr: Address,
+    burnAmount: bigint,
+    signal?: AbortSignal
+  ): Promise<{ approveCall: BatchCall; burnCall: BatchCall; feeTotalAmount: bigint }> {
+    throwIfAborted(signal);
+    const source = resolveArbitrumWithdrawExecutorSource(snapshot, cctp);
+    if (!source) throw new Error('Missing Arbitrum xReserve executor config for withdrawal');
+    const remoteRecipient = getRemoteRecipient(accountPublicKey);
+    const intent = buildExecutorBurnIntent(formatUnits(burnAmount, 6), source, remoteRecipient, burnerAddr);
+    const quotePromise = fetchCctp({
+      sourceDomain: source.domain,
+      destinationDomain: source.target.domain,
+      baseUrl: source.irisApi,
+      amount: intent.value,
+      feeToken: cctp.usdc,
+      destinationCaller: intent.destinationCaller,
+      hookData: intent.hookData
+    });
+    const quote = signal ? await awaitWithAbort(quotePromise, signal) : await quotePromise;
+    const args = buildDepositForBurnWithHookAndFeesArgs(
+      source,
+      intent,
+      { signedQuote: quote.signedQuote, feeTotalAmount: quote.feeTotalAmount },
+      burnerAddr
+    );
+    const approveData = encodeFunctionData({
+      abi: ERC20_APPROVE_ABI,
+      functionName: 'approve',
+      args: [cctp.tokenMessengerWithFees, intent.value + quote.feeTotalAmount]
+    });
+    const burnData = encodeFunctionData({
+      abi: TOKEN_MESSENGER_WITH_FEES_ABI,
+      functionName: 'depositForBurnWithHookAndFees',
+      args
+    });
+    return {
+      approveCall: { to: cctp.usdc.toLowerCase() as Address, value: 0n, data: approveData },
+      burnCall: { to: cctp.tokenMessengerWithFees.toLowerCase() as Address, value: 0n, data: burnData },
+      feeTotalAmount: quote.feeTotalAmount
+    };
+  }
+
+  async function estimateWithdrawHop2FeeUnits(
+    snapshot: BridgeConfigSnapshot,
+    cctp: ReturnType<typeof assertValidPerpsCctpConfig>['cctp'],
+    relay: ReturnType<typeof assertValidPerpsCctpConfig>['relay'],
+    relayChain: ReturnType<typeof assertValidPerpsCctpConfig>['relayChain'],
+    accountPublicKey: string,
+    burnerAddr: Address,
+    expectedNetUnits: bigint,
+    signal?: AbortSignal
+  ): Promise<bigint> {
+    const fallbackFeeUnits = parseUnits(ARBITRUM_RELAY_ESTIMATE_FEE_USD, 6);
+    try {
+      const calls = await buildWithdrawHop2Calls(
+        snapshot,
+        cctp,
+        accountPublicKey,
+        burnerAddr,
+        expectedNetUnits,
+        signal
+      );
+      const account = await readRelayAccount(relayChain, burnerAddr, [cctp.usdc], relay, signal);
+      let relayFee = 0n;
+      if (account.mode === 'deduct') {
+        const relayQuote = await readRelayQuote(
+          relayChain,
+          burnerAddr,
+          cctp.usdc,
+          [calls.approveCall, calls.burnCall],
+          relay,
+          signal
+        );
+        relayFee = relayQuote.fee;
+      }
+      return calls.feeTotalAmount + relayFee;
+    } catch (err) {
+      throwIfAborted(signal);
+      if (expectedNetUnits < SMALL_BURN_QUOTE_THRESHOLD_UNITS) {
+        throw err;
+      }
+      return fallbackFeeUnits;
+    }
+  }
+
   async function pollRelayJobReadOnly(
     externalId: Hex,
     snapshot: BridgeConfigSnapshot,
@@ -542,40 +631,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         };
       }
 
-      const source = resolveArbitrumWithdrawExecutorSource(snapshot, cctp);
-      if (!source) throw new Error('Missing Arbitrum xReserve executor config for withdrawal');
-      const remoteRecipient = getRemoteRecipient(row.accountId);
-      const intent = buildExecutorBurnIntent(formatUnits(burnAmount, 6), source, remoteRecipient, burnerAddr);
-      const quote = await fetchCctp({
-        sourceDomain: source.domain,
-        destinationDomain: source.target.domain,
-        baseUrl: source.irisApi,
-        amount: intent.value,
-        feeToken: cctp.usdc,
-        destinationCaller: intent.destinationCaller,
-        hookData: intent.hookData
-      });
-      const args = buildDepositForBurnWithHookAndFeesArgs(
-        source,
-        intent,
-        { signedQuote: quote.signedQuote, feeTotalAmount: quote.feeTotalAmount },
-        burnerAddr
-      );
-      const approveData = encodeFunctionData({
-        abi: ERC20_APPROVE_ABI,
-        functionName: 'approve',
-        args: [cctp.tokenMessengerWithFees, intent.value + quote.feeTotalAmount]
-      });
-      const burnData = encodeFunctionData({
-        abi: TOKEN_MESSENGER_WITH_FEES_ABI,
-        functionName: 'depositForBurnWithHookAndFees',
-        args
-      });
-      return {
-        approveCall: { to: cctp.usdc.toLowerCase() as Address, value: 0n, data: approveData },
-        burnCall: { to: cctp.tokenMessengerWithFees.toLowerCase() as Address, value: 0n, data: burnData },
-        feeTotalAmount: quote.feeTotalAmount
-      };
+      return buildWithdrawHop2Calls(snapshot, cctp, row.accountId, burnerAddr, burnAmount, signal);
     };
 
     // Reserve conservative 0.05 USDC headroom for deduct fee + forward fee if full balance arrived
@@ -897,12 +953,23 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     },
 
     async quoteWithdraw(input: PerpsFundingWithdrawInput) {
-      assertValidPerpsCctpConfig(input.snapshot);
+      const { cctp, relay, relayChain } = assertValidPerpsCctpConfig(input.snapshot);
       const gross = new BigNumber(input.amountUsd);
       if (!gross.isFinite() || gross.lt(PERPS_CCTP_MIN_WITHDRAW_USD)) {
         throw new RangeError(`Minimum Arbitrum withdrawal is $${PERPS_CCTP_MIN_WITHDRAW_USD}`);
       }
-      const fee = new BigNumber(PERPS_WITHDRAW3_FEE_USD).plus('0.025');
+      const expectedNetUsd = BigNumber.max(0, gross.minus(PERPS_WITHDRAW3_FEE_USD));
+      const expectedNetUnits = parseUnits(formatPerpsDecimal(expectedNetUsd.decimalPlaces(6, BigNumber.ROUND_DOWN)), 6);
+      const hop2FeeUnits = await estimateWithdrawHop2FeeUnits(
+        input.snapshot,
+        cctp,
+        relay,
+        relayChain,
+        input.accountPublicKey,
+        input.burnerAddress.toLowerCase() as Address,
+        expectedNetUnits
+      );
+      const fee = new BigNumber(PERPS_WITHDRAW3_FEE_USD).plus(formatUnits(hop2FeeUnits, 6));
       return {
         rail: 'usdcx-cctp',
         direction: 'withdraw',
@@ -915,7 +982,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     },
 
     async executeWithdraw(input: PerpsFundingWithdrawInput) {
-      const { perps } = assertValidPerpsCctpConfig(input.snapshot);
+      const { perps, cctp, relay, relayChain } = assertValidPerpsCctpConfig(input.snapshot);
       const gross = new BigNumber(input.amountUsd);
       if (!gross.isFinite() || gross.lt(PERPS_CCTP_MIN_WITHDRAW_USD)) {
         throw new RangeError(`Minimum Arbitrum withdrawal is $${PERPS_CCTP_MIN_WITHDRAW_USD}`);
@@ -929,10 +996,30 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
             throw new Error('Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish');
           }
           throwIfAborted(signal);
+          const expectedNetUsd = BigNumber.max(0, gross.minus(PERPS_WITHDRAW3_FEE_USD));
+          const expectedNetUnits = parseUnits(
+            formatPerpsDecimal(expectedNetUsd.decimalPlaces(6, BigNumber.ROUND_DOWN)),
+            6
+          );
+          const hop2FeeUnits = await estimateWithdrawHop2FeeUnits(
+            input.snapshot,
+            cctp,
+            relay,
+            relayChain,
+            input.accountPublicKey,
+            input.burnerAddress.toLowerCase() as Address,
+            expectedNetUnits,
+            signal
+          );
+          throwIfAborted(signal);
+          if (expectedNetUnits <= hop2FeeUnits || expectedNetUnits - hop2FeeUnits < MIN_CCTP_BURN_UNITS) {
+            throw new RangeError('Arbitrum CCTP and relay fees leave less than the 1 USDC minimum bridge payout');
+          }
           const network = perps.isTestnet ? 'testnet' : 'mainnet';
           const now = getNow();
           const suffix = Math.random().toString(36).slice(2, 8);
           const transferId = `perps-cctp-wd-${input.burnerIndex}-${now}-${suffix}`;
+          const totalFeeUsd = new BigNumber(PERPS_WITHDRAW3_FEE_USD).plus(formatUnits(hop2FeeUnits, 6));
           const pendingRow: IPerpsTransfer = {
             id: transferId,
             accountId: input.accountPublicKey,
@@ -942,8 +1029,8 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
             rail: 'usdcx-cctp',
             status: 'pending',
             amountUsd: formatPerpsDecimal(gross),
-            feeUsd: formatPerpsDecimal(PERPS_WITHDRAW3_FEE_USD),
-            expectedNetUsd: formatPerpsDecimal(BigNumber.max(0, gross.minus(PERPS_WITHDRAW3_FEE_USD))),
+            feeUsd: formatPerpsDecimal(totalFeeUsd),
+            expectedNetUsd: formatPerpsDecimal(expectedNetUsd),
             createdAt: now,
             updatedAt: now
           };

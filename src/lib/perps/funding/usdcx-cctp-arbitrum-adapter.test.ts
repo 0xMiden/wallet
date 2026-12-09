@@ -2368,4 +2368,198 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       txHash
     });
   });
+
+  it('quotes live Hop-2 CCTP + relay fees in quoteWithdraw and rejects executeWithdraw before withdraw3 when fees breach MIN_CCTP_BURN_UNITS (C-59)', async () => {
+    const snap = makeSnapshot();
+    const rows: IPerpsTransfer[] = [];
+    const withdraw3 = jest.fn(async () => ({ status: 'ok' }));
+    let relayMode: 'sponsor' | 'deduct' = 'deduct';
+    const fetchCctpQuote = jest.fn(async () => ({
+      signedQuote: '0x1234' as Hex,
+      feeTotalAmount: 400_000n // $0.40
+    }));
+    const fetchRelayQuote = jest.fn(async () => ({
+      chainId: 42161,
+      token: ARB_USDC,
+      recipient: EXECUTOR,
+      fee: 200_000n, // $0.20 (total Hop-2 = $0.60 > $0.50 headroom on $2.50 withdrawal)
+      gas: 120_000n,
+      sequence: 0n,
+      validUntil: Math.floor(Date.now() / 1000) + 600,
+      signature: '0x55' as Hex
+    }));
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: { withdraw3 } as unknown as PerpsExchangeClient,
+      signer: {} as PerpsSignerPort,
+      fetchCctpQuote,
+      fetchRelayAccount: jest.fn(async () => ({
+        chainId: 42161,
+        address: BURNER,
+        mode: relayMode,
+        executor: EXECUTOR,
+        feeRecipient: relayMode === 'deduct' ? EXECUTOR : null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
+        allowedTargets: null,
+        balances: [{ token: ARB_USDC, balance: 0n }]
+      })),
+      fetchRelayQuote,
+      transferStore: {
+        add: async r => {
+          rows.push({ ...r });
+        },
+        update: async () => {},
+        listNonTerminalByBurner: async () => []
+      }
+    });
+
+    // 1. $2.50 withdraw ($1.50 HyperCore net): live Hop-2 fee = $0.60 -> total fee $1.60, estimatedNetUsd $0.90;
+    //    executeWithdraw must fail closed BEFORE adding pending row or invoking withdraw3.
+    const liveQuote = await adapter.quoteWithdraw({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '2.5',
+      slippageBps: 50
+    });
+    expect(liveQuote.feeUsd).toBe('1.6');
+    expect(liveQuote.estimatedNetUsd).toBe('0.9');
+
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '2.5',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/1 USDC|minimum/i);
+    expect(withdraw3).not.toHaveBeenCalled();
+    expect(rows).toHaveLength(0);
+
+    // 2. Switching to sponsor relay (relayFee = 0) leaves $1.50 - $0.40 = $1.10 >= $1.00 -> succeeds and records feeUsd='1.4'.
+    relayMode = 'sponsor';
+    const sponsoredWd = await adapter.executeWithdraw({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '2.5',
+      slippageBps: 50
+    });
+    expect(sponsoredWd.transfer.feeUsd).toBe('1.4');
+    expect(sponsoredWd.transfer.expectedNetUsd).toBe('1.5');
+    expect(withdraw3).toHaveBeenCalledTimes(1);
+
+    // 3. Unreachable live Hop-2 quote on small (< $5 net) withdrawal fails closed cleanly,
+    //    while >= $5 net falls back conservatively to 0.025 (and still rejects explicit fee breach).
+    fetchCctpQuote.mockRejectedValueOnce(new Error('iris unavailable'));
+    await expect(
+      adapter.quoteWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '2.5',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('iris unavailable');
+    fetchCctpQuote.mockRejectedValueOnce(new Error('iris unavailable'));
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '2.5',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('iris unavailable');
+    expect(withdraw3).toHaveBeenCalledTimes(1);
+
+    fetchCctpQuote.mockResolvedValueOnce({ signedQuote: '0x1234' as Hex, feeTotalAmount: 8_500_000n });
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/1 USDC|minimum/i);
+    expect(withdraw3).toHaveBeenCalledTimes(1);
+
+    fetchCctpQuote.mockRejectedValueOnce(new Error('iris unavailable'));
+    await expect(
+      adapter.quoteWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).resolves.toMatchObject({ feeUsd: '1.025', estimatedNetUsd: '8.975' });
+
+    // 4. Extracted buildWithdrawHop2Calls threads AbortSignal through fetchCctp during relayArbitrumBatch.
+    let releaseCctpAbort!: () => void;
+    fetchCctpQuote.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseCctpAbort = () => resolve({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n });
+        })
+    );
+    const abortCtrl = new AbortController();
+    let balanceOverride: bigint | null = null;
+    const prevAdapter = adapter;
+    const abortAdapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: { withdraw3 } as unknown as PerpsExchangeClient,
+      signer: {} as PerpsSignerPort,
+      fetchCctpQuote,
+      fetchRelayAccount: jest.fn(async () => ({
+        chainId: 42161,
+        address: BURNER,
+        mode: 'sponsor' as const,
+        executor: EXECUTOR,
+        feeRecipient: null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [{ token: ARB_USDC, balance: balanceOverride ?? parseUnits('10', 6) }]
+      }))
+    });
+    void prevAdapter;
+    balanceOverride = parseUnits('10', 6);
+    const stalledRelayPoll = abortAdapter.pollTransferStatus(
+      {
+        id: 'wd-cctp-abort',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'withdraw',
+        rail: 'usdcx-cctp',
+        status: 'submitted',
+        amountUsd: '10',
+        expectedNetUsd: '9',
+        createdAt: 1,
+        updatedAt: 1
+      },
+      snap,
+      { signal: abortCtrl.signal }
+    );
+    await new Promise(resolve => setTimeout(resolve, 10));
+    abortCtrl.abort(new Error('outer cancel'));
+    await expect(stalledRelayPoll).rejects.toThrow();
+    releaseCctpAbort?.();
+  });
 });
