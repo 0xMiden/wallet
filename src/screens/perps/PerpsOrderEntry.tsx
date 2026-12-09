@@ -100,7 +100,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const { t } = useTranslation();
   const location = useLocation();
   const commandDrafts = useOptionalCommandDrafts();
-  const perpsDraft = commandDrafts?.readDraft('perps');
+  const perpsDraft = commandDrafts?.readDraft('send' as 'perps');
   const runtime = usePerpsRuntime();
   const command = useFlowPresentation() === 'command';
   const {
