@@ -94,6 +94,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let schedulerInstalled = false;
 let startupGeo: GeoLookup | undefined;
 let startupEligibility: Promise<GeoLookup> | undefined;
+let stopStartupRecovery: (() => void) | undefined;
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -422,7 +423,7 @@ function unavailableReasons(snapshot: BridgeConfigSnapshot): UnavailableReason[]
   const reasons = BRIDGE_FEATURES.flatMap(feature => {
     const availability = featureAvailability(feature, snapshot, overrides);
     if (availability.state !== 'unavailable' || availability.reason === 'pending') return [];
-    // The startup decision is made once per page and lands on its own lookup, so no document poll can change it.
+    // Eligibility has its own startup lookup and recovery, independent of document polling.
     const fromStartupDecision =
       feature === 'earnDeposit' && earnGate?.state === 'unavailable' && earnGate.reason === availability.reason;
     return fromStartupDecision ? [] : [availability.reason];
@@ -531,10 +532,37 @@ export async function ensureBridgeConfig(): Promise<BridgeConfigSnapshot> {
   }
 }
 
-/** One eligibility decision for this page lifetime. Ordinary document refreshes never repeat it. */
+/** Keep a valid decision for the page lifetime. A failed startup may recover once when connectivity returns. */
 export function initFeatureEligibility(): Promise<GeoLookup> {
   if (startupEligibility) return startupEligibility;
+  const startupNetwork = getEffectiveNetworkName();
+  let canRecover = false;
   startupGeo = { state: 'loading' };
+
+  const recover = () => {
+    if (!navigator.onLine) return;
+    const initial = startupEligibility;
+    // A reconnect can arrive before startup finishes recording the failure.
+    void initial?.then(failed => {
+      if (startupEligibility !== initial || !canRecover || failed.state !== 'failed') return;
+      stopStartupRecovery?.();
+      if (getEffectiveNetworkName() !== startupNetwork) return;
+      startupEligibility = recoverStartupEligibility(startupNetwork, failed);
+    });
+  };
+
+  if (typeof window !== 'undefined') {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') recover();
+    };
+    window.addEventListener('online', recover);
+    document.addEventListener('visibilitychange', onVisible);
+    stopStartupRecovery = () => {
+      window.removeEventListener('online', recover);
+      document.removeEventListener('visibilitychange', onVisible);
+      stopStartupRecovery = undefined;
+    };
+  }
   startupEligibility = (async (): Promise<GeoLookup> => {
     let geo: GeoLookup;
     const diagnostics: StartupEligibilityDiagnostics = {
@@ -544,6 +572,7 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
     };
     const onFailure = (reason: StartupEligibilityReason, requestFailure?: BoundedJsonFailure) => {
       diagnostics.startupEligibilityReason = reason;
+      canRecover = reason === 'request_failed' && (requestFailure === 'transport_error' || requestFailure === 'timeout');
       const startupEligibilityRequestFailure = retainedStartupRequestFailure(reason, requestFailure);
       if (startupEligibilityRequestFailure)
         diagnostics.startupEligibilityRequestFailure = startupEligibilityRequestFailure;
@@ -557,6 +586,7 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
         diagnostics.startupEligibilityReason = 'unexpected';
         decision = await lookupFeatureEligibility(snapshot.network, snapshot.config.version, { onFailure });
       }
+      if (!snapshot.config && snapshot.lastFetch?.ok === false) canRecover = true;
       if (!decision && snapshot.config) {
         const state = states.get(snapshot.network);
         if (state) {
@@ -566,6 +596,7 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
             diagnostics.startupEligibilityStage = 'eligibility_retry';
             diagnostics.startupEligibilityReason = 'unexpected';
             diagnostics.startupEligibilityRetry = 'retry_failed';
+            canRecover = false;
             decision = await lookupFeatureEligibility(refreshed.network, refreshed.config.version, { onFailure });
           } else if (refreshed.lastFetch?.ok === false) {
             diagnostics.startupEligibilityStage = 'config_refresh';
@@ -577,6 +608,7 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
           }
         }
       }
+      if (snapshot.network !== startupNetwork) canRecover = false;
       geo = decision ? { state: 'ready', ...decision } : { state: 'failed', diagnostics: { ...diagnostics } };
     } catch {
       diagnostics.startupEligibilityReason =
@@ -584,12 +616,33 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
       delete diagnostics.startupEligibilityRequestFailure;
       geo = { state: 'failed', diagnostics: { ...diagnostics } };
     }
+    if (geo.state === 'ready' || !canRecover) stopStartupRecovery?.();
     startupGeo = geo;
     states.forEach(state => publish(state));
     return geo;
   })();
   states.forEach(state => publish(state));
   return startupEligibility;
+}
+
+async function recoverStartupEligibility(
+  network: string,
+  failed: Extract<GeoLookup, { state: 'failed' }>
+): Promise<GeoLookup> {
+  try {
+    const snapshot = await ensureBridgeConfig();
+    if (snapshot.network !== network || !snapshot.config || getEffectiveNetworkName() !== network || startupGeo !== failed)
+      return failed;
+    const decision = await lookupFeatureEligibility(network, snapshot.config.version);
+    if (!decision || getEffectiveNetworkName() !== network || startupGeo !== failed) return failed;
+
+    const geo: GeoLookup = { state: 'ready', ...decision };
+    startupGeo = geo;
+    states.forEach(state => publish(state));
+    return geo;
+  } catch {
+    return failed;
+  }
 }
 
 /** Test-only: fetches and re-derives now, awaited. */
@@ -624,6 +677,7 @@ export function _resetBridgeConfigRuntimeForTest(): void {
   holds = 0;
   if (schedulerInstalled) document.removeEventListener('visibilitychange', onVisibilityChange);
   schedulerInstalled = false;
+  stopStartupRecovery?.();
   startupGeo = undefined;
   startupEligibility = undefined;
 }
