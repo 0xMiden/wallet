@@ -2683,6 +2683,7 @@
   "perpsCreateAddress": "Créer une adresse",
   "perpsCreateAddressCapReached": "5 adresses vides consécutives atteintes. Approvisionnez-en une avant d'en créer.",
   "perpsCreateWarningTitle": "Frais d'activation HyperCore de 1,00 $",
+  "perpsCreateWarningBody": "Une nouvelle adresse garde vos positions dissociées on-chain, mais HyperCore facture 1,00 $ USDC au premier dépôt. Les adresses activées ont 0 $ de frais.",
   "perpsCreateWarningConfirm": "Créer (1,00 $ au 1er dépôt)",
   "perpsCancel": "Annuler",
   "perpsStatusLiquidated": "Liquidé",

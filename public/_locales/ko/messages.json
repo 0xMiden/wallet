@@ -12551,6 +12551,10 @@
     "message": "HyperCore $1.00 활성화 수수료",
     "englishSource": "HyperCore $1.00 Activation Fee"
   },
+  "perpsCreateWarningBody": {
+    "message": "새 주소는 온체인 연결성을 분리하지만 HyperCore는 첫 입금 시 1회 $1.00 USDC를 부과합니다. 활성화된 주소는 초기 수수료가 $0입니다.",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
+  },
   "perpsCreateWarningConfirm": {
     "message": "생성 (첫 입금 시 $1.00)",
     "englishSource": "Create ($1.00 first deposit)"

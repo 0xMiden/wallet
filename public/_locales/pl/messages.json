@@ -12556,6 +12556,10 @@
     "message": "Opłata aktywacyjna HyperCore 1,00 $",
     "englishSource": "HyperCore $1.00 Activation Fee"
   },
+  "perpsCreateWarningBody": {
+    "message": "Nowy adres izoluje Twoje pozycje on-chain, ale HyperCore pobiera jednorazowo 1,00 $ USDC przy pierwszej wpłacie. Aktywne adresy mają 0 $ opłaty.",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
+  },
   "perpsCreateWarningConfirm": {
     "message": "Utwórz (1,00 $ przy 1. wpłacie)",
     "englishSource": "Create ($1.00 first deposit)"

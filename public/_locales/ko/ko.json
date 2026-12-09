@@ -2688,6 +2688,7 @@
   "perpsCreateAddress": "새 주소 만들기",
   "perpsCreateAddressCapReached": "연속 5개의 미충전 주소가 있습니다. 추가 생성 전 하나를 충전하세요.",
   "perpsCreateWarningTitle": "HyperCore $1.00 활성화 수수료",
+  "perpsCreateWarningBody": "새 주소는 온체인 연결성을 분리하지만 HyperCore는 첫 입금 시 1회 $1.00 USDC를 부과합니다. 활성화된 주소는 초기 수수료가 $0입니다.",
   "perpsCreateWarningConfirm": "생성 (첫 입금 시 $1.00)",
   "perpsCancel": "취소",
   "perpsStatusLiquidated": "청산됨",

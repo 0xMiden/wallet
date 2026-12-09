@@ -12553,6 +12553,10 @@
     "message": "Комісія активації HyperCore 1,00 $",
     "englishSource": "HyperCore $1.00 Activation Fee"
   },
+  "perpsCreateWarningBody": {
+    "message": "Нова адреса розділяє позиції в мережі, але HyperCore бере разово 1,00 $ USDC при першому депозиті. Активовані адреси мають 0 $ комісії.",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
+  },
   "perpsCreateWarningConfirm": {
     "message": "Створити (1,00 $ при 1-му вводі)",
     "englishSource": "Create ($1.00 first deposit)"

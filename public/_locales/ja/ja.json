@@ -2688,6 +2688,7 @@
   "perpsCreateAddress": "新規アドレスを作成",
   "perpsCreateAddressCapReached": "未使用アドレスが連続 5 件あります。作成前にいずれかへ入金してください。",
   "perpsCreateWarningTitle": "HyperCore $1.00 有効化手数料",
+  "perpsCreateWarningBody": "新しい取引アドレスはオンチェーンの関連性を分離しますが、初回入金時に HyperCore が $1.00 USDC を徴収します。有効化済みアドレスは初期手数料 $0 です。",
   "perpsCreateWarningConfirm": "作成（初回入金時 $1.00）",
   "perpsCancel": "キャンセル",
   "perpsStatusLiquidated": "清算済",

@@ -2688,6 +2688,7 @@
   "perpsCreateAddress": "创建新地址",
   "perpsCreateAddressCapReached": "已有连续 5 个未充值地址，请先充值后再创建。",
   "perpsCreateWarningTitle": "HyperCore $1.00 激活费用",
+  "perpsCreateWarningBody": "新地址可保持链上仓位去关联，但首次充值时 HyperCore 会扣除 $1.00 USDC。已激活地址无初始化费用。",
   "perpsCreateWarningConfirm": "创建（首充扣 $1.00）",
   "perpsCancel": "取消",
   "perpsStatusLiquidated": "已强平",

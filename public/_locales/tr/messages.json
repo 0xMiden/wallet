@@ -12553,6 +12553,10 @@
     "message": "HyperCore 1,00 $ Aktivasyon Ücreti",
     "englishSource": "HyperCore $1.00 Activation Fee"
   },
+  "perpsCreateWarningBody": {
+    "message": "Yeni adres pozisyonları zincir üstünde ayırır ancak HyperCore ilk yatırmada 1,00 $ USDC ücret alır. Aktif adreslerde ilk ücret 0 $ dır.",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
+  },
   "perpsCreateWarningConfirm": {
     "message": "Oluştur (İlk yatırma 1,00 $)",
     "englishSource": "Create ($1.00 first deposit)"

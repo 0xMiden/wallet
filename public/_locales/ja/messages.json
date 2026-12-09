@@ -12551,6 +12551,10 @@
     "message": "HyperCore $1.00 有効化手数料",
     "englishSource": "HyperCore $1.00 Activation Fee"
   },
+  "perpsCreateWarningBody": {
+    "message": "新しい取引アドレスはオンチェーンの関連性を分離しますが、初回入金時に HyperCore が $1.00 USDC を徴収します。有効化済みアドレスは初期手数料 $0 です。",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
+  },
   "perpsCreateWarningConfirm": {
     "message": "作成（初回入金時 $1.00）",
     "englishSource": "Create ($1.00 first deposit)"

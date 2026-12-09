@@ -2686,6 +2686,7 @@
   "perpsCreateAddress": "Створити адресу",
   "perpsCreateAddressCapReached": "Вже 5 порожніх адрес поспіль. Поповніть одну перед створенням.",
   "perpsCreateWarningTitle": "Комісія активації HyperCore 1,00 $",
+  "perpsCreateWarningBody": "Нова адреса розділяє позиції в мережі, але HyperCore бере разово 1,00 $ USDC при першому депозиті. Активовані адреси мають 0 $ комісії.",
   "perpsCreateWarningConfirm": "Створити (1,00 $ при 1-му вводі)",
   "perpsCancel": "Скасувати",
   "perpsStatusLiquidated": "Ліквідовано",

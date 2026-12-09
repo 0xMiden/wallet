@@ -2686,6 +2686,7 @@
   "perpsCreateAddress": "Yeni Adres Oluştur",
   "perpsCreateAddressCapReached": "Ardışık 5 boş adres limitine ulaştınız. Önce birini fonlayın.",
   "perpsCreateWarningTitle": "HyperCore 1,00 $ Aktivasyon Ücreti",
+  "perpsCreateWarningBody": "Yeni adres pozisyonları zincir üstünde ayırır ancak HyperCore ilk yatırmada 1,00 $ USDC ücret alır. Aktif adreslerde ilk ücret 0 $ dır.",
   "perpsCreateWarningConfirm": "Oluştur (İlk yatırma 1,00 $)",
   "perpsCancel": "Vazgeç",
   "perpsStatusLiquidated": "Likide",

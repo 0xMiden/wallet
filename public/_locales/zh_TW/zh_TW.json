@@ -2688,6 +2688,7 @@
   "perpsCreateAddress": "建立新地址",
   "perpsCreateAddressCapReached": "已有連續 5 個未入金地址，請先入金後再建立。",
   "perpsCreateWarningTitle": "HyperCore $1.00 啟用費用",
+  "perpsCreateWarningBody": "新地址可保持鏈上倉位去關聯，但首次入金時 HyperCore 會扣除 $1.00 USDC。已啟用地址初期手續費為 $0。",
   "perpsCreateWarningConfirm": "建立（首存扣 $1.00）",
   "perpsCancel": "取消",
   "perpsStatusLiquidated": "已強平",
