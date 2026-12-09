@@ -47,7 +47,21 @@ jest.mock('lib/store', () => ({
 }));
 
 jest.mock('lib/ui/drawer', () => ({
-  Drawer: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
+  Drawer: ({
+    open,
+    onOpenChange,
+    children
+  }: {
+    open: boolean;
+    onOpenChange?: (next: boolean) => void;
+    children: React.ReactNode;
+  }) =>
+    open ? (
+      <div>
+        <button type="button" data-testid="drawer-dismiss-trigger" onClick={() => onOpenChange?.(false)} />
+        {children}
+      </div>
+    ) : null,
   DrawerContent: ({ children, 'data-testid': testId }: { children: React.ReactNode; 'data-testid'?: string }) => (
     <div data-testid={testId}>{children}</div>
   ),
@@ -170,7 +184,7 @@ describe('PredictionsRoot', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockPresentation = 'mobile';
-    mockRuntime = { ...mockRuntime, closeOnly: false };
+    mockRuntime = { ...mockRuntime, closeOnly: false, accountPublicKey: 'mid1acct' };
     act(() => {
       usePredictionsStore.setState({
         loaded: true,
@@ -375,5 +389,204 @@ describe('PredictionsRoot', () => {
     rerender(<PredictionsRoot />);
     fireEvent.click(screen.getByText('retry'));
     expect(mockRuntime.refreshMarkets).toHaveBeenCalled();
+  });
+
+  it('rounds portfolio equity and available Spot cash down cleanly without .toFixed(2) inflation', () => {
+    act(() => {
+      const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: {
+            ...snap,
+            spotUsdcUsd: '99.999',
+            spotUsdcAvailableUsd: '99.999',
+            perpAccountValueUsd: '26.000',
+            outcomeSharesValueUsd: '32.009',
+            holdings: [
+              {
+                outcomeId: 999,
+                side: 0,
+                encoding: 9990,
+                balanceCoin: '+9990',
+                coin: '#9990',
+                assetId: 100_099_990,
+                shares: '100',
+                holdShares: '0',
+                availableShares: '100',
+                markPx: '0.32009',
+                entryNtlUsd: '25',
+                marketValueUsd: '32.009'
+              }
+            ]
+          }
+        }
+      });
+    });
+
+    render(<PredictionsRoot />);
+    expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$158.00');
+    expect(screen.getByText(/"amount":"\$99\.99"/)).toBeInTheDocument();
+    expect(screen.getByText('$32.00')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-burner-address'));
+    expect(screen.getByTestId('predictions-trading-address-switcher')).toHaveTextContent('$158.00');
+  });
+
+  it('locks concurrent/duplicate cancel & switcher mutations, blocks mid-rename row/drawer switches, isolates refresh errors, and ignores stale completions', async () => {
+    const mockCancelOrders = jest.fn();
+    const refreshSpy = jest.fn().mockRejectedValue(new Error('refresh down'));
+    mockRuntime = {
+      ...mockRuntime,
+      refreshSnapshot: refreshSpy,
+      venueClient: { cancelOrders: mockCancelOrders } as unknown as null
+    };
+    act(() => {
+      const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
+      usePredictionsStore.setState({
+        burners: [
+          { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 },
+          { index: 1, address: '0x2222222222222222222222222222222222222222', alias: 'Alt', createdAt: 2 }
+        ],
+        burnerSnapshots: {
+          0: {
+            ...snap,
+            openOrders: [
+              { coin: '#1010', limitPx: '0.55', oid: 77, side: 'B', sz: '10', origSz: '10', timestamp: 1 },
+              { coin: '#1010', limitPx: '0.52', oid: 78, side: 'B', sz: '5', origSz: '5', timestamp: 2 }
+            ]
+          }
+        }
+      });
+    });
+
+    let resolve77!: (res: Array<{ status: string }>) => void;
+    let resolve78!: (res: Array<{ status: string }>) => void;
+    mockCancelOrders
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolve77 = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolve78 = resolve;
+          })
+      );
+
+    const { rerender } = render(<PredictionsRoot />);
+    fireEvent.click(screen.getByTestId('predictions-open-orders-trigger'));
+    const cancelBtns = screen.getAllByText('predictionsCancelOrder').map(el => el.closest('button')!);
+    expect(cancelBtns).toHaveLength(2);
+
+    fireEvent.click(cancelBtns[0]!);
+    fireEvent.click(cancelBtns[0]!);
+    fireEvent.click(cancelBtns[1]!);
+    expect(mockCancelOrders).toHaveBeenCalledTimes(2);
+    expect(cancelBtns[0]).toHaveAttribute('aria-busy', 'true');
+    expect(cancelBtns[1]).toHaveAttribute('aria-busy', 'true');
+
+    await act(async () => {
+      resolve77([{ status: 'ok' }]);
+      await Promise.resolve();
+    });
+    expect(cancelBtns[0]).not.toHaveAttribute('aria-busy');
+    expect(cancelBtns[1]).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText('predictionsCancelOrderFailed')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolve78([{ status: 'ok' }]);
+      await Promise.resolve();
+    });
+    expect(cancelBtns[1]).not.toHaveAttribute('aria-busy');
+    expect(screen.queryByText('predictionsCancelOrderFailed')).not.toBeInTheDocument();
+
+    // Cancel stale completion after account switch ignores refreshSnapshot and error state
+    refreshSpy.mockClear();
+    let rejectStaleCancel!: (err: Error) => void;
+    mockCancelOrders.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectStaleCancel = reject;
+        })
+    );
+    fireEvent.click(cancelBtns[0]!);
+    mockRuntime = { ...mockRuntime, accountPublicKey: 'mid1other' };
+    rerender(<PredictionsRoot />);
+    await act(async () => {
+      rejectStaleCancel(new Error('stale cancel err'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('predictionsCancelOrderFailed')).not.toBeInTheDocument();
+    expect(refreshSpy).not.toHaveBeenCalled();
+
+    // Switch back to mid1acct, close orders drawer, and verify switcher rename & create locks + stale completion guards
+    fireEvent.click(screen.getByTestId('drawer-dismiss-trigger'));
+    mockRuntime = { ...mockRuntime, accountPublicKey: 'mid1acct' };
+    rerender(<PredictionsRoot />);
+    fireEvent.click(screen.getByTestId('predictions-burner-address'));
+
+    let resolveRename!: (rows: Array<Record<string, unknown>>) => void;
+    mockRenameBurner.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveRename = resolve;
+        })
+    );
+    fireEvent.click(screen.getAllByLabelText('predictionsRenameAddressAria')[0]!);
+    const renameInput = screen.getByDisplayValue('Main');
+    fireEvent.change(renameInput, { target: { value: 'MainRenamed' } });
+    fireEvent.click(screen.getByText('confirm'));
+    fireEvent.click(screen.getByText('confirm'));
+    expect(mockRenameBurner).toHaveBeenCalledTimes(1);
+
+    // Mid-rename: clicking another burner row or dismissing drawer does NOT switch active burner or close rename input
+    fireEvent.click(screen.getByTestId('predictions-burner-row-1'));
+    fireEvent.click(screen.getByTestId('drawer-dismiss-trigger'));
+    expect(usePredictionsStore.getState().activeBurnerIndex).toBe(0);
+    expect(screen.getByDisplayValue('MainRenamed')).toBeInTheDocument();
+
+    // Switching account while rename is pending drops stale rename result and closes rename editor
+    mockRuntime = { ...mockRuntime, accountPublicKey: 'mid1other' };
+    rerender(<PredictionsRoot />);
+    await act(async () => {
+      resolveRename([
+        { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'MainRenamed', createdAt: 1 },
+        { index: 1, address: '0x2222222222222222222222222222222222222222', alias: 'Alt', createdAt: 2 }
+      ]);
+      await Promise.resolve();
+    });
+    expect(usePredictionsStore.getState().burners[0]?.alias).toBe('Main');
+
+    // Re-open switcher on mid1acct, double-click create confirmation -> once, and test stale create after account switch
+    mockRuntime = { ...mockRuntime, accountPublicKey: 'mid1acct' };
+    rerender(<PredictionsRoot />);
+    fireEvent.click(screen.getByTestId('predictions-burner-address'));
+    let resolveCreate!: (created: Record<string, unknown>) => void;
+    mockCreateBurner.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveCreate = resolve;
+        })
+    );
+    fireEvent.click(screen.getByTestId('predictions-create-address-btn'));
+    fireEvent.click(screen.getByTestId('predictions-create-burner-confirm'));
+    fireEvent.click(screen.getByTestId('predictions-create-burner-confirm'));
+    expect(mockCreateBurner).toHaveBeenCalledTimes(1);
+
+    mockRuntime = { ...mockRuntime, accountPublicKey: 'mid1other' };
+    rerender(<PredictionsRoot />);
+    await act(async () => {
+      resolveCreate({
+        index: 2,
+        address: '0x3333333333333333333333333333333333333333',
+        alias: 'Gamma',
+        createdAt: 3
+      });
+      await Promise.resolve();
+    });
+    expect(usePredictionsStore.getState().burners).toHaveLength(2);
+    expect(usePredictionsStore.getState().activeBurnerIndex).toBe(0);
   });
 });

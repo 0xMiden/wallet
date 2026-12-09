@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, SwipeToConfirm } from 'components/ui';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, SwipeToConfirm, UsdAmount } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
@@ -49,10 +49,13 @@ export const PredictionsWithdraw: FC = () => {
   const burnerSnap = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
   const spotUsdcStr = burnerSnap?.spotUsdcAvailableUsd ?? burnerSnap?.spotUsdcUsd ?? '0';
   const perpWithdrawableStr = burnerSnap?.perpWithdrawableUsd ?? '0';
-  const combinedUsd = useMemo(
-    () => BigNumber.max(0, new BigNumber(spotUsdcStr)).plus(BigNumber.max(0, new BigNumber(perpWithdrawableStr))),
-    [perpWithdrawableStr, spotUsdcStr]
-  );
+  const combinedUsd = useMemo(() => {
+    const spotBn = new BigNumber(spotUsdcStr);
+    const perpBn = new BigNumber(perpWithdrawableStr);
+    const safeSpot = spotBn.isFinite() ? BigNumber.max(0, spotBn) : new BigNumber(0);
+    const safePerp = perpBn.isFinite() ? BigNumber.max(0, perpBn) : new BigNumber(0);
+    return safeSpot.plus(safePerp);
+  }, [perpWithdrawableStr, spotUsdcStr]);
 
   const availableAdapters = useMemo<PredictionsFundingAdapter[]>(
     () => fundingAdapters.filter(a => a.isAvailable(snapshot, 'withdraw')),
@@ -63,14 +66,32 @@ export const PredictionsWithdraw: FC = () => {
   const [amountUsd, setAmountUsd] = useState('25');
   const [quote, setQuote] = useState<PredictionsFundingQuote | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [sweepingPerp, setSweepingPerp] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [password, setPassword] = useState('');
   const [activeWithdraws, setActiveWithdraws] = useState<IPredictionsTransfer[]>([]);
+  const [transfersLoaded, setTransfersLoaded] = useState(false);
+  const submittingRef = useRef(false);
+  const sweepingPerpRef = useRef(false);
+  const mountedRef = useRef(true);
+  const accountPublicKeyRef = useRef(accountPublicKey);
+  accountPublicKeyRef.current = accountPublicKey;
 
   useEffect(() => {
-    if (!accountPublicKey) return undefined;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setTransfersLoaded(false);
+    setActiveWithdraws([]);
+    if (!accountPublicKey) {
+      return undefined;
+    }
     let cancelled = false;
     void Repo.predictionsTransfers
       .where('accountId')
@@ -80,18 +101,32 @@ export const PredictionsWithdraw: FC = () => {
       .then(rows => {
         if (!cancelled) {
           setActiveWithdraws(rows.filter(isActiveWithdrawTransfer));
+          setTransfersLoaded(true);
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) {
+          setActiveWithdraws([]);
+          setTransfersLoaded(true);
+        }
+      });
     return () => {
       cancelled = true;
     };
   }, [accountPublicKey]);
 
   useEffect(() => {
+    setAuthOpen(false);
+    setPassword('');
+    setAuthErrorMsg(null);
+    setErrorMsg(null);
+  }, [accountPublicKey]);
+
+  useEffect(() => {
     setQuote(null);
     setErrorMsg(null);
-  }, [activeBurnerIndex, selectedRail]);
+    setAuthErrorMsg(null);
+  }, [accountPublicKey, activeBurnerIndex, selectedRail]);
 
   const adapter = useMemo(
     () => availableAdapters.find(a => a.rail === selectedRail) ?? availableAdapters[0],
@@ -163,57 +198,110 @@ export const PredictionsWithdraw: FC = () => {
     snapshotKey
   ]);
 
+  const hasActiveBurnerWithdraw = activeBurner
+    ? activeWithdraws.some(r => r.burnerIndex === activeBurner.index)
+    : false;
+
   const executeWithdrawWithCredential = async (credential?: string) => {
-    if (!adapter || !activeBurner || !quote || belowMin || exceedsAvailable || submitting) return;
+    if (
+      !accountPublicKey ||
+      !adapter ||
+      !activeBurner ||
+      !quote ||
+      !transfersLoaded ||
+      hasActiveBurnerWithdraw ||
+      belowMin ||
+      exceedsAvailable ||
+      submitting ||
+      submittingRef.current ||
+      sweepingPerp ||
+      sweepingPerpRef.current
+    ) {
+      return;
+    }
+    const capturedAccountKey = accountPublicKey;
+    const capturedBurnerIndex = activeBurner.index;
+    const capturedEpoch = usePredictionsStore.getState().sessionEpoch;
+    submittingRef.current = true;
     setSubmitting(true);
     setErrorMsg(null);
+    setAuthErrorMsg(null);
     try {
       await adapter.executeWithdraw({
         snapshot,
-        accountPublicKey,
-        burnerIndex: activeBurner.index,
+        accountPublicKey: capturedAccountKey,
+        burnerIndex: capturedBurnerIndex,
         burnerAddress: activeBurner.address,
         amountUsd: amountUsd.trim(),
         slippageBps,
         credential
       });
-      setPassword('');
-      setAuthOpen(false);
-      await syncActivePredictionsTransfers(accountPublicKey);
-      await refreshSnapshot(activeBurner.index);
+      if (accountPublicKeyRef.current !== capturedAccountKey) return;
+      if (mountedRef.current) {
+        setPassword('');
+        setAuthOpen(false);
+        setErrorMsg(null);
+        setAuthErrorMsg(null);
+      }
+      await syncActivePredictionsTransfers(capturedAccountKey, capturedEpoch).catch(() => undefined);
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      await refreshSnapshot(capturedBurnerIndex, undefined, { force: true }).catch(() => undefined);
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
       navigate('/predictions');
     } catch (err) {
-      setPassword('');
+      if (mountedRef.current && accountPublicKeyRef.current === capturedAccountKey) {
+        setPassword('');
+      }
       const classified =
         err instanceof PredictionsError ? err : classifyPredictionsError(err, 'predictionsWithdrawFailed');
       if (classified.code === 'NETWORK' || classified.code === 'RATE_LIMITED') {
-        await syncActivePredictionsTransfers(accountPublicKey);
+        if (accountPublicKeyRef.current !== capturedAccountKey) return;
+        await syncActivePredictionsTransfers(capturedAccountKey, capturedEpoch).catch(() => undefined);
+        if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
         const rows = await Repo.predictionsTransfers
           .where('accountId')
-          .equals(accountPublicKey)
+          .equals(capturedAccountKey)
           .reverse()
           .sortBy('createdAt')
           .catch(() => [] as IPredictionsTransfer[]);
         const activeRows = rows.filter(isActiveWithdrawTransfer);
+        if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
         setActiveWithdraws(activeRows);
-        if (activeBurner && activeRows.some(r => r.burnerIndex === activeBurner.index)) {
+        if (activeRows.some(r => r.burnerIndex === capturedBurnerIndex)) {
           setAuthOpen(false);
+          setAuthErrorMsg(null);
+          setErrorMsg(null);
+          return;
         }
       }
-      setErrorMsg(t(classified.userErrorId));
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      if (credential !== undefined) {
+        setAuthErrorMsg(t(classified.userErrorId));
+      } else {
+        setErrorMsg(t(classified.userErrorId));
+      }
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
   const handleConfirmWithdraw = () => {
     if (
+      !accountPublicKey ||
       !adapter ||
       !activeBurner ||
       !quote ||
+      !transfersLoaded ||
+      hasActiveBurnerWithdraw ||
       belowMin ||
       exceedsAvailable ||
       submitting ||
+      submittingRef.current ||
+      sweepingPerp ||
+      sweepingPerpRef.current ||
       hasHardwareProtector === null
     ) {
       return;
@@ -227,38 +315,57 @@ export const PredictionsWithdraw: FC = () => {
   };
 
   const handleSweepPerpToSpot = async () => {
-    if (!venueClient || !activeBurner || Number(perpWithdrawableStr) <= 0 || sweepingPerp) return;
+    if (
+      !accountPublicKey ||
+      !venueClient ||
+      !activeBurner ||
+      Number(perpWithdrawableStr) <= 0 ||
+      sweepingPerp ||
+      sweepingPerpRef.current ||
+      submitting ||
+      submittingRef.current
+    ) {
+      return;
+    }
+    const capturedAccountKey = accountPublicKey;
+    const capturedBurnerIndex = activeBurner.index;
+    sweepingPerpRef.current = true;
     setSweepingPerp(true);
     setErrorMsg(null);
-    const network = predictionsConfig?.isTestnet ? 'testnet' : 'mainnet';
+    const isTestnet = predictionsConfig?.isTestnet ?? snapshot.network !== 'mainnet';
+    const network = isTestnet ? 'testnet' : 'mainnet';
     try {
       await venueClient.usdClassTransfer(
         network,
-        accountPublicKey,
-        activeBurner.index,
+        capturedAccountKey,
+        capturedBurnerIndex,
         activeBurner.address,
         perpWithdrawableStr,
         false
       );
-      await refreshSnapshot(activeBurner.index);
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      await refreshSnapshot(capturedBurnerIndex, undefined, { force: true }).catch(() => undefined);
     } catch (err) {
-      const classified =
-        err instanceof PredictionsError ? err : classifyPredictionsError(err, 'predictionsWithdrawFailed');
-      setErrorMsg(t(classified.userErrorId));
+      if (mountedRef.current && accountPublicKeyRef.current === capturedAccountKey) {
+        const classified =
+          err instanceof PredictionsError ? err : classifyPredictionsError(err, 'predictionsWithdrawFailed');
+        setErrorMsg(t(classified.userErrorId));
+      }
     } finally {
-      setSweepingPerp(false);
+      sweepingPerpRef.current = false;
+      if (mountedRef.current) {
+        setSweepingPerp(false);
+      }
     }
   };
 
-  const hasActiveBurnerWithdraw = activeBurner
-    ? activeWithdraws.some(r => r.burnerIndex === activeBurner.index)
-    : false;
-
   const canSubmit =
-    Boolean(adapter && activeBurner && quote) &&
+    Boolean(accountPublicKey && adapter && activeBurner && quote) &&
+    transfersLoaded &&
     !belowMin &&
     !exceedsAvailable &&
     !hasActiveBurnerWithdraw &&
+    !sweepingPerp &&
     !submitting &&
     hasHardwareProtector !== null;
 
@@ -309,7 +416,7 @@ export const PredictionsWithdraw: FC = () => {
         <div className="flex items-center justify-between text-caption text-muted">
           <span>{t('predictionsWithdrawAmountLabel')}</span>
           <span className="tabular-nums">
-            {t('predictionsCashAvailableWithAmount', { amount: formatUsdDisplay(combinedUsd.toFixed(2)) })}
+            {t('predictionsCashAvailableWithAmount', { amount: formatUsdDisplay(combinedUsd, { rounding: 'down' }) })}
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -345,11 +452,11 @@ export const PredictionsWithdraw: FC = () => {
         <div className="flex flex-col gap-2 rounded-2xl border border-hairline bg-fill p-4 text-body-sm tabular-nums">
           <div className="flex items-center justify-between">
             <span className="text-muted">{t('predictionsFundingFeeRow')}</span>
-            <span className="text-ink">{`-${formatUsdDisplay(quote.feeUsd)}`}</span>
+            <UsdAmount amount={quote.feeUsd} rounding="up" renderText={text => `-${text}`} className="text-ink" />
           </div>
           <div className="flex items-center justify-between border-t border-hairline pt-2 font-bold">
             <span className="text-ink">{t('predictionsWithdrawNetRow')}</span>
-            <span className="text-ink">{formatUsdDisplay(quote.estimatedNetUsd)}</span>
+            <UsdAmount amount={quote.estimatedNetUsd} rounding="down" className="text-ink" />
           </div>
         </div>
       )}
@@ -358,13 +465,16 @@ export const PredictionsWithdraw: FC = () => {
         <Card surface="fill" padding="tile" className="flex flex-col gap-2 border border-hairline">
           <div className="text-row-title font-semibold text-ink">{t('predictionsSweepPerpTitle')}</div>
           <div className="text-caption text-muted tabular-nums">
-            {t('predictionsSweepPerpBody', { amount: formatUsdDisplay(perpWithdrawableStr) })}
+            {t('predictionsSweepPerpBody', {
+              amount: formatUsdDisplay(perpWithdrawableStr, { rounding: 'down' })
+            })}
           </div>
           <Button
             size="sm"
             variant={ButtonVariant.Secondary}
             title={t('predictionsSweepPerpCta')}
             isLoading={sweepingPerp}
+            disabled={submitting || sweepingPerp}
             onClick={() => void handleSweepPerpToSpot()}
           />
         </Card>
@@ -376,7 +486,11 @@ export const PredictionsWithdraw: FC = () => {
         open={authOpen}
         onOpenChange={next => {
           setAuthOpen(next);
-          if (!next) setPassword('');
+          if (!next) {
+            setPassword('');
+            setAuthErrorMsg(null);
+            setErrorMsg(null);
+          }
         }}
         screenKey="predictions-withdraw-auth"
       >
@@ -388,7 +502,15 @@ export const PredictionsWithdraw: FC = () => {
             className="flex flex-col gap-3 px-4 pb-6"
             onSubmit={e => {
               e.preventDefault();
-              if (password.length > 0 && !submitting) {
+              if (
+                password.length > 0 &&
+                !submitting &&
+                !submittingRef.current &&
+                transfersLoaded &&
+                !hasActiveBurnerWithdraw &&
+                !sweepingPerp &&
+                !sweepingPerpRef.current
+              ) {
                 void executeWithdrawWithCredential(password);
               }
             }}
@@ -405,7 +527,7 @@ export const PredictionsWithdraw: FC = () => {
               data-testid="predictions-withdraw-password"
               className="h-11 rounded-xl border border-hairline bg-fill px-3 text-body text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
             />
-            <ErrorLine errorId="predictionsWithdrawFailed">{errorMsg}</ErrorLine>
+            <ErrorLine errorId="predictionsWithdrawFailed">{authErrorMsg}</ErrorLine>
             <Button
               type="submit"
               accent="predictions"

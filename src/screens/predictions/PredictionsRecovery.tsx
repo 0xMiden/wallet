@@ -1,12 +1,13 @@
 import React, { FC, useCallback, useEffect, useRef, useState } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
-import { Button, ButtonVariant, Card, ErrorLine, Pill } from 'components/ui';
+import { Button, ButtonVariant, Card, ErrorLine, Pill, UsdAmount } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { MAX_PREDICTIONS_BURNER_INDEX } from 'lib/miden/predictions-key/derive';
 import { PREDICTIONS_RECOVERY_BATCH_SIZE } from 'lib/predictions/config';
 import {
   type DiscoveredPredictionBurnerDetail,
@@ -31,6 +32,7 @@ export const PredictionsRecovery: FC = () => {
   const handleBack = useBackWithFallback('/settings/advanced');
 
   const { accountPublicKey, venueClient, canOpenPredictions, refreshSnapshot } = usePredictionsRuntime();
+  const burners = usePredictionsStore(s => s.burners);
   const activeBurnerIndex = usePredictionsStore(s => s.activeBurnerIndex);
   const hydrateBurners = usePredictionsStore(s => s.hydrateBurners);
   const setActiveBurner = usePredictionsStore(s => s.setActiveBurner);
@@ -42,9 +44,13 @@ export const PredictionsRecovery: FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const addressCacheRef = useRef<Map<number, Address>>(new Map());
   const scanAbortRef = useRef<AbortController | null>(null);
+  const accountEpochRef = useRef(0);
 
   useEffect(() => {
+    accountEpochRef.current += 1;
     scanAbortRef.current?.abort();
+    scanAbortRef.current = null;
+    setScanning(false);
     addressCacheRef.current.clear();
     setDiscovered([]);
     setHighestScanned(null);
@@ -67,9 +73,13 @@ export const PredictionsRecovery: FC = () => {
     async (index: number): Promise<Address> => {
       const cached = addressCacheRef.current.get(index);
       if (cached) return cached;
+      const epoch = accountEpochRef.current;
       const signer = buildWalletPredictionsSigner();
       const batchStart = Math.floor(index / PREVIEW_BATCH_SIZE) * PREVIEW_BATCH_SIZE;
       const list = await signer.predictionsPreviewBurnerAddresses(accountPublicKey, batchStart, PREVIEW_BATCH_SIZE);
+      if (accountEpochRef.current !== epoch) {
+        throw new Error('Stale predictions burner preview discarded on account change');
+      }
       for (const item of list) {
         addressCacheRef.current.set(item.index, item.address);
       }
@@ -85,99 +95,69 @@ export const PredictionsRecovery: FC = () => {
   const hydrateRecovered = async (
     signer: ReturnType<typeof buildWalletPredictionsSigner>,
     items: DiscoveredPredictionBurnerDetail[],
-    signal: AbortSignal
+    signal: AbortSignal,
+    epoch: number
   ) => {
-    if (items.length === 0 || signal.aborted) return;
+    if (items.length === 0 || signal.aborted || accountEpochRef.current !== epoch) return;
     setHasRestoredBurners(true);
     const latest = await signer.predictionsListBurners(accountPublicKey).catch(() => null);
-    if (signal.aborted) return;
+    if (signal.aborted || accountEpochRef.current !== epoch) return;
     if (latest) hydrateBurners(latest);
-    await Promise.allSettled(items.map(item => refreshSnapshot(item.index)));
+    await Promise.allSettled(items.map(item => refreshSnapshot(item.index, signal, { force: true })));
   };
 
-  const runGapScan = async () => {
+  const runScan = async (mode: 'gap' | 'next-batch') => {
     if (!venueClient || !accountPublicKey || scanning) return;
     scanAbortRef.current?.abort();
     const controller = new AbortController();
     scanAbortRef.current = controller;
-    setScanning(true);
-    setErrorMsg(null);
-    const signer = buildWalletPredictionsSigner();
-    try {
-      const result = await scanPredictionsBurners({
-        accountPublicKey,
-        deriveAddress,
-        venueClient,
-        signer,
-        signal: controller.signal,
-        onDiscovered: detail => {
-          if (controller.signal.aborted) return;
-          appendDiscovered([detail]);
-          void signer
-            .predictionsRestoreBurners(accountPublicKey, [
-              { index: detail.index, activatedOnHyperCore: detail.activatedOnHyperCore }
-            ])
-            .then(() => hydrateRecovered(signer, [detail], controller.signal))
-            .catch(() => undefined);
-        }
-      });
-      if (!controller.signal.aborted) {
-        appendDiscovered(result.discovered);
-        setHighestScanned(result.highestScannedIndex);
-        await hydrateRecovered(signer, result.discovered, controller.signal);
-      }
-    } catch {
-      if (!controller.signal.aborted) {
-        setErrorMsg(t('predictionsRecoveryFailed'));
-      }
-    } finally {
-      if (scanAbortRef.current === controller) {
-        setScanning(false);
-      }
-    }
-  };
-
-  const scanNextBatch = async () => {
-    if (!venueClient || !accountPublicKey || scanning) return;
-    scanAbortRef.current?.abort();
-    const controller = new AbortController();
-    scanAbortRef.current = controller;
+    const scanEpoch = accountEpochRef.current;
     setScanning(true);
     setErrorMsg(null);
     const signer = buildWalletPredictionsSigner();
     const startIndex = (highestScanned ?? -1) + 1;
     try {
-      const result = await scanNextPredictionsBurnerBatch({
-        accountPublicKey,
-        startIndex,
-        batchSize: PREDICTIONS_RECOVERY_BATCH_SIZE,
-        deriveAddress,
-        venueClient,
-        signer,
-        signal: controller.signal,
-        onDiscovered: detail => {
-          if (controller.signal.aborted) return;
-          appendDiscovered([detail]);
-          void signer
-            .predictionsRestoreBurners(accountPublicKey, [
-              { index: detail.index, activatedOnHyperCore: detail.activatedOnHyperCore }
-            ])
-            .then(() => hydrateRecovered(signer, [detail], controller.signal))
-            .catch(() => undefined);
-        }
-      });
-      if (!controller.signal.aborted) {
+      const handleDiscovered = (detail: DiscoveredPredictionBurnerDetail) => {
+        if (controller.signal.aborted || accountEpochRef.current !== scanEpoch) return;
+        appendDiscovered([detail]);
+      };
+      const result =
+        mode === 'gap'
+          ? await scanPredictionsBurners({
+              accountPublicKey,
+              deriveAddress,
+              venueClient,
+              signer,
+              signal: controller.signal,
+              onDiscovered: handleDiscovered
+            })
+          : await scanNextPredictionsBurnerBatch({
+              accountPublicKey,
+              startIndex,
+              batchSize: PREDICTIONS_RECOVERY_BATCH_SIZE,
+              deriveAddress,
+              venueClient,
+              signer,
+              signal: controller.signal,
+              onDiscovered: handleDiscovered
+            });
+      if (!controller.signal.aborted && accountEpochRef.current === scanEpoch) {
         appendDiscovered(result.discovered);
-        setHighestScanned(result.highestScannedIndex);
-        await hydrateRecovered(signer, result.discovered, controller.signal);
+        setHighestScanned(prev =>
+          prev === null ? result.highestScannedIndex : Math.max(prev, result.highestScannedIndex)
+        );
+        await hydrateRecovered(signer, result.discovered, controller.signal, scanEpoch);
       }
     } catch {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && accountEpochRef.current === scanEpoch) {
         setErrorMsg(t('predictionsRecoveryFailed'));
       }
     } finally {
       if (scanAbortRef.current === controller) {
-        setScanning(false);
+        scanAbortRef.current = null;
+        if (accountEpochRef.current === scanEpoch) {
+          setScanning(false);
+        }
       }
     }
   };
@@ -199,16 +179,16 @@ export const PredictionsRecovery: FC = () => {
           disabled={!venueClient || !accountPublicKey || scanning}
           data-testid="predictions-recovery-scan"
           title={t('predictionsRecoveryScanButton')}
-          onClick={() => void runGapScan()}
+          onClick={() => void runScan('gap')}
         />
-        {highestScanned !== null && highestScanned < 19 && (
+        {highestScanned !== null && highestScanned < MAX_PREDICTIONS_BURNER_INDEX && (
           <Button
             variant={ButtonVariant.Secondary}
             size="lg"
             disabled={scanning}
             data-testid="predictions-recovery-scan-more"
             title={t('predictionsRecoveryScanMore')}
-            onClick={() => void scanNextBatch()}
+            onClick={() => void runScan('next-batch')}
           />
         )}
       </div>
@@ -229,44 +209,65 @@ export const PredictionsRecovery: FC = () => {
 
       {discovered.length > 0 && (
         <div className="flex flex-col gap-2">
-          {discovered.map(item => (
-            <Card
-              key={item.index}
-              surface="fill"
-              padding="tile"
-              data-testid={`predictions-recovered-burner-${item.index}`}
-              className="flex items-center justify-between gap-3 border border-hairline"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-row-title font-semibold text-ink">
-                    {t('predictionsDefaultAddressName', { num: item.index + 1 })}
-                  </span>
-                  {item.index === activeBurnerIndex && (
-                    <Pill size="tag" tone="selected" accent="predictions">
-                      {t('predictionsActiveAddressBadge')}
-                    </Pill>
-                  )}
+          {discovered.map(item => {
+            const spotBn = new BigNumber(item.spotUsdcUsd);
+            const perpBn = new BigNumber(item.perpWithdrawableUsd);
+            const availableCash = (spotBn.isFinite() ? BigNumber.max(0, spotBn) : new BigNumber(0)).plus(
+              perpBn.isFinite() ? BigNumber.max(0, perpBn) : new BigNumber(0)
+            );
+            const sharesText =
+              item.outcomeSharesCount === 1
+                ? t('predictionsSharesAvailableLabelOne')
+                : t('predictionsSharesAvailableLabel', { count: item.outcomeSharesCount });
+
+            return (
+              <Card
+                key={item.index}
+                surface="fill"
+                padding="tile"
+                data-testid={`predictions-recovered-burner-${item.index}`}
+                className="flex items-center justify-between gap-3 border border-hairline"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-row-title font-semibold text-ink">
+                      {t('predictionsDefaultAddressName', { num: item.index + 1 })}
+                    </span>
+                    {item.index === activeBurnerIndex && (
+                      <Pill size="tag" tone="selected" accent="predictions">
+                        {t('predictionsActiveAddressBadge')}
+                      </Pill>
+                    )}
+                  </div>
+                  <div className="text-caption text-muted tabular-nums">{truncateAddress(item.address, false, 6)}</div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1 text-caption text-muted tabular-nums">
+                    <span>{t('available')}</span>
+                    <UsdAmount amount={availableCash} rounding="down" />
+                    <span aria-hidden="true">{'·'}</span>
+                    <span>{sharesText}</span>
+                  </div>
                 </div>
-                <div className="text-caption text-muted tabular-nums">{truncateAddress(item.address, false, 6)}</div>
-                <div className="mt-0.5 text-caption text-muted tabular-nums">
-                  {`Spot ${formatUsdDisplay(item.spotUsdcUsd)} · Shares ${item.outcomeSharesCount}`}
-                </div>
-              </div>
-              {canOpenPredictions && (
-                <Button
-                  size="sm"
-                  variant={ButtonVariant.Secondary}
-                  className="border border-hairline bg-page text-ink hover:bg-fill-pressed"
-                  title={t('predictionsOpenBurnerCta')}
-                  onClick={() => {
-                    setActiveBurner(item.index);
-                    navigate('/predictions');
-                  }}
-                />
-              )}
-            </Card>
-          ))}
+                {canOpenPredictions && (
+                  <Button
+                    size="sm"
+                    variant={ButtonVariant.Secondary}
+                    disabled={
+                      scanning ||
+                      !burners.some(
+                        b => b.index === item.index && b.address.toLowerCase() === item.address.toLowerCase()
+                      )
+                    }
+                    className="border border-hairline bg-page text-ink hover:bg-fill-pressed"
+                    title={t('predictionsOpenBurnerCta')}
+                    onClick={() => {
+                      setActiveBurner(item.index);
+                      navigate('/predictions');
+                    }}
+                  />
+                )}
+              </Card>
+            );
+          })}
         </div>
       )}
     </SubPageLayout>

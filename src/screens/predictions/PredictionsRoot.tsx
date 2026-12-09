@@ -16,7 +16,8 @@ import {
   SegmentedControl,
   Skeleton,
   TabHeaderAction,
-  TabRootHeader
+  TabRootHeader,
+  UsdAmount
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -90,8 +91,23 @@ export const PredictionsRoot: FC = () => {
   const [sortBy, setSortBy] = useState<MarketSort>('volume');
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
-  const [cancelingOid, setCancelingOid] = useState<number | null>(null);
+  const [cancelingOids, setCancelingOids] = useState<ReadonlySet<number>>(() => new Set());
   const [cancelOrderError, setCancelOrderError] = useState<string | null>(null);
+  const cancelingOidsRef = useRef(new Set<number>());
+  const mountedRef = useRef(true);
+  const accountPublicKeyRef = useRef(accountPublicKey);
+  accountPublicKeyRef.current = accountPublicKey;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setCancelOrderError(null);
+  }, [accountPublicKey, activeBurnerIndex]);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const pendingActionRouteRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -193,24 +209,40 @@ export const PredictionsRoot: FC = () => {
   }, [category, displayGroups, search, sortBy, watchlist]);
 
   const handleCancelOrder = async (coin: string, oid: number) => {
-    if (!venueClient || !activeBurner || cancelingOid === oid) return;
+    if (!venueClient || !activeBurner || !accountPublicKey || cancelingOidsRef.current.has(oid)) return;
     const parsed = parseOutcomeCoin(coin);
     if (!parsed) return;
-    setCancelingOid(oid);
+    const capturedAccountKey = accountPublicKey;
+    cancelingOidsRef.current.add(oid);
+    setCancelingOids(prev => {
+      const next = new Set(prev);
+      next.add(oid);
+      return next;
+    });
     setCancelOrderError(null);
     try {
       await venueClient.cancelOrders({
-        accountPublicKey,
+        accountPublicKey: capturedAccountKey,
         burnerIndex: activeBurner.index,
         burnerAddress: activeBurner.address,
         cancels: [{ outcomeId: parsed.outcomeId, side: parsed.side, oid }]
       });
-      await refreshSnapshot(activeBurner.index);
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      await refreshSnapshot(activeBurner.index, undefined, { force: true }).catch(() => undefined);
     } catch (err) {
-      const classified = classifyPredictionsError(err, 'predictionsCancelOrderFailed');
-      setCancelOrderError(t(classified.userErrorId));
+      if (mountedRef.current && accountPublicKeyRef.current === capturedAccountKey) {
+        const classified = classifyPredictionsError(err, 'predictionsCancelOrderFailed');
+        setCancelOrderError(t(classified.userErrorId));
+      }
     } finally {
-      setCancelingOid(null);
+      cancelingOidsRef.current.delete(oid);
+      if (mountedRef.current) {
+        setCancelingOids(prev => {
+          const next = new Set(prev);
+          next.delete(oid);
+          return next;
+        });
+      }
     }
   };
 
@@ -500,9 +532,12 @@ export const PredictionsRoot: FC = () => {
             {!loaded ? (
               <Skeleton className="mt-1 h-8 w-28 rounded-lg" />
             ) : (
-              <span data-testid="predictions-portfolio-equity" className="text-display font-bold text-ink tabular-nums">
-                {formatUsdDisplay((Number.isFinite(totalEquityUsd) ? totalEquityUsd : 0).toFixed(2))}
-              </span>
+              <UsdAmount
+                data-testid="predictions-portfolio-equity"
+                amount={Number.isFinite(totalEquityUsd) ? totalEquityUsd : 0}
+                rounding="down"
+                className="text-display font-bold text-ink tabular-nums"
+              />
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -528,7 +563,9 @@ export const PredictionsRoot: FC = () => {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-muted tabular-nums">
             <span>
               {t('predictionsCashAvailableWithAmount', {
-                amount: formatUsdDisplay((Number.isFinite(spotUsdcAvailableUsd) ? spotUsdcAvailableUsd : 0).toFixed(2))
+                amount: formatUsdDisplay(Number.isFinite(spotUsdcAvailableUsd) ? spotUsdcAvailableUsd : 0, {
+                  rounding: 'down'
+                })
               })}
             </span>
             <span>
@@ -618,7 +655,7 @@ export const PredictionsRoot: FC = () => {
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-                    <span className="text-value font-bold text-ink">{formatUsdDisplay(valNum.toFixed(2))}</span>
+                    <UsdAmount amount={valNum} rounding="down" className="text-value font-bold text-ink" />
                     {hasPnl && (
                       <span
                         className={cn(
@@ -798,7 +835,8 @@ export const PredictionsRoot: FC = () => {
                       variant={ButtonVariant.Destructive}
                       size="sm"
                       className="border border-hairline bg-page hover:bg-fill-pressed"
-                      isLoading={cancelingOid === order.oid}
+                      isLoading={cancelingOids.has(order.oid)}
+                      disabled={cancelingOids.has(order.oid)}
                       title={t('predictionsCancelOrder')}
                       onClick={() => void handleCancelOrder(order.coin, order.oid)}
                     />

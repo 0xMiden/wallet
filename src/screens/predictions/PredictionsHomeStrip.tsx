@@ -3,8 +3,7 @@ import React, { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { Pill, Skeleton } from 'components/ui';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { Pill, Skeleton, UsdAmount } from 'components/ui';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { cn } from 'lib/ui/util';
@@ -111,7 +110,7 @@ export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ reveal }) 
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-          <span className="text-value text-ink">{formatUsdDisplay(totalExposureUsd.toFixed(2))}</span>
+          <UsdAmount amount={totalExposureUsd} rounding="down" className="text-value text-ink" />
           {hasCostBasis && (
             <span
               className={cn(

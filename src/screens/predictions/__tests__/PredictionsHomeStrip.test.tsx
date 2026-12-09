@@ -185,5 +185,23 @@ describe('PredictionsHomeStrip', () => {
     expect(screen.getByText('predictionsCloseOnlyBadge')).toBeInTheDocument();
     expect(screen.getByText('predictionsPositionsCount')).toBeInTheDocument();
     expect(screen.getByText('-$20.00')).toBeInTheDocument();
+
+    // Rounds exposure DOWN ($80.009 -> $80.00) and preserves sub-cent signed P&L (-0.001 -> -$0.0010)
+    act(() => {
+      const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: {
+            ...snap,
+            spotUsdcUsd: '50.009',
+            outcomeSharesValueUsd: '30',
+            holdings: [{ ...snap.holdings[0]!, entryNtlUsd: '20.001', marketValueUsd: '20' }]
+          }
+        }
+      });
+    });
+    rerender(<PredictionsHomeStrip reveal />);
+    expect(screen.getByText('$80.00')).toBeInTheDocument();
+    expect(screen.getByText('-$0.0010')).toBeInTheDocument();
   });
 });

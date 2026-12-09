@@ -1,7 +1,8 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import { navigate } from 'lib/woozie';
@@ -48,6 +49,10 @@ jest.mock('lib/ui/drawer', () => ({
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
 }));
 
+const mockUnsubCandle = jest.fn();
+const mockUnsubBook = jest.fn();
+const mockSubscribeOutcomeCandles = jest.fn(() => mockUnsubCandle);
+const mockSubscribeOutcomeBook = jest.fn(() => mockUnsubBook);
 const mockVenueClient = {
   fetchOutcomeCandles: jest.fn().mockResolvedValue([]),
   fetchMergedOrderBook: jest.fn().mockResolvedValue({
@@ -60,8 +65,8 @@ const mockVenueClient = {
     noAsks: [{ px: '0.55', sz: '20', n: 1 }]
   }),
   getWsConnection: () => ({
-    subscribeOutcomeCandles: () => () => {},
-    subscribeOutcomeBook: () => () => {},
+    subscribeOutcomeCandles: mockSubscribeOutcomeCandles,
+    subscribeOutcomeBook: mockSubscribeOutcomeBook,
     reset: jest.fn()
   })
 };
@@ -233,5 +238,81 @@ describe('PredictionsEventDetail', () => {
     mockCloseOnly = true;
     rerender(<PredictionsEventDetail eventId={9999} />);
     expect(screen.getByText('predictionsOutcomeNotFound')).toBeInTheDocument();
+
+    // Holding market value rounds DOWN instead of .toFixed(2) rounding up
+    act(() => {
+      usePredictionsStore.setState({
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+        activeBurnerIndex: 0,
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            spotUsdcUsd: '10',
+            perpWithdrawableUsd: '0',
+            perpAccountValueUsd: '0',
+            outcomeSharesValueUsd: '32.009',
+            clearinghouse: null,
+            spotBalances: [],
+            openOrders: [],
+            updatedAt: 1,
+            holdings: [
+              {
+                outcomeId: 103,
+                side: 0,
+                encoding: 1030,
+                balanceCoin: '+1030',
+                coin: '#1030',
+                assetId: 100_001_030,
+                shares: '71',
+                holdShares: '0',
+                availableShares: '71',
+                markPx: '0.45',
+                entryNtlUsd: '30',
+                marketValueUsd: '32.009'
+              }
+            ]
+          }
+        }
+      });
+    });
+    rerender(<PredictionsEventDetail eventId={103} />);
+    expect(screen.getByText(/\$32\.00 ·/)).toBeInTheDocument();
+  });
+
+  it('unsubscribes WS streams on pageActive=false and re-fetches plus re-subscribes on resume (F33)', async () => {
+    const { rerender, unmount } = render(
+      <PageActiveContext.Provider value={true}>
+        <PredictionsEventDetail eventId={103} />
+      </PageActiveContext.Provider>
+    );
+
+    await waitFor(() => expect(mockVenueClient.fetchOutcomeCandles).toHaveBeenCalledTimes(1));
+    expect(mockVenueClient.fetchMergedOrderBook).toHaveBeenCalledTimes(1);
+    expect(mockSubscribeOutcomeCandles).toHaveBeenCalledTimes(1);
+    expect(mockSubscribeOutcomeBook).toHaveBeenCalledTimes(1);
+    expect(mockUnsubCandle).not.toHaveBeenCalled();
+    expect(mockUnsubBook).not.toHaveBeenCalled();
+
+    rerender(
+      <PageActiveContext.Provider value={false}>
+        <PredictionsEventDetail eventId={103} />
+      </PageActiveContext.Provider>
+    );
+    expect(mockUnsubCandle).toHaveBeenCalledTimes(1);
+    expect(mockUnsubBook).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <PageActiveContext.Provider value={true}>
+        <PredictionsEventDetail eventId={103} />
+      </PageActiveContext.Provider>
+    );
+    await waitFor(() => expect(mockVenueClient.fetchOutcomeCandles).toHaveBeenCalledTimes(2));
+    expect(mockVenueClient.fetchMergedOrderBook).toHaveBeenCalledTimes(2);
+    expect(mockSubscribeOutcomeCandles).toHaveBeenCalledTimes(2);
+    expect(mockSubscribeOutcomeBook).toHaveBeenCalledTimes(2);
+    unmount();
   });
 });

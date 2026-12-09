@@ -21,13 +21,14 @@ jest.mock('components/flow/FlowPresentation', () => ({
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 
 const mockCancelOrders = jest.fn().mockResolvedValue([{ status: 'ok' }]);
-const mockFetchSettledOutcome = jest.fn().mockResolvedValue({
+const defaultSettled104 = {
   outcomeId: 104,
-  settledPxBySide: ['1', '0'],
+  settledPxBySide: ['1', '0'] as [string, string],
   settleFractionSide0: 1,
   winningSide: 0,
   settledAt: 1_700_000_000_000
-});
+};
+const mockFetchSettledOutcome = jest.fn(async (outcomeId: number) => (outcomeId === 104 ? defaultSettled104 : null));
 const mockFetchUserFillsByTime = jest.fn().mockResolvedValue([]);
 const mockVenueClient = {
   cancelOrders: mockCancelOrders,
@@ -35,19 +36,27 @@ const mockVenueClient = {
   fetchUserFillsByTime: mockFetchUserFillsByTime
 };
 
+const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
 let mockCloseOnly = false;
+let mockAccountPublicKey = 'mid1acct';
 jest.mock('../usePredictionsRuntime', () => ({
   usePredictionsRuntime: () => ({
     closeOnly: mockCloseOnly,
-    accountPublicKey: 'mid1acct',
+    accountPublicKey: mockAccountPublicKey,
     venueClient: mockVenueClient,
-    refreshSnapshot: jest.fn().mockResolvedValue(undefined)
+    refreshSnapshot: mockRefreshSnapshot
   })
 }));
 
 describe('PredictionsPositionDetail', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockAccountPublicKey = 'mid1acct';
+    mockRefreshSnapshot.mockResolvedValue(undefined);
+    mockFetchSettledOutcome.mockImplementation(async (outcomeId: number) =>
+      outcomeId === 104 ? defaultSettled104 : null
+    );
+    mockFetchUserFillsByTime.mockResolvedValue([]);
     mockCloseOnly = false;
     act(() => {
       usePredictionsStore.setState({
@@ -208,5 +217,329 @@ describe('PredictionsPositionDetail', () => {
 
     rerender(<PredictionsPositionDetail encoding={5} />);
     expect(screen.getByText('predictionsOutcomeNotFound')).toBeInTheDocument();
+  });
+
+  it('omits settled payout and realized PnL when !holding and !settled even if market has live price and fills', async () => {
+    mockFetchSettledOutcome.mockResolvedValueOnce(null);
+    mockFetchUserFillsByTime.mockResolvedValueOnce([
+      {
+        coin: '#1040',
+        side: 'B',
+        sz: '10',
+        px: '0.4',
+        time: 10,
+        closedPnl: '0',
+        hash: '0x1',
+        oid: 1,
+        crossed: true,
+        fee: '0',
+        startPosition: '0',
+        dir: 'Open Long',
+        tid: 1
+      }
+    ]);
+    act(() => {
+      const prevMarkets = usePredictionsStore.getState().markets;
+      const baseMarket = prevMarkets[0]!;
+      usePredictionsStore.setState({
+        markets: [
+          ...prevMarkets,
+          {
+            ...baseMarket,
+            outcomeId: 104,
+            yesPx: '0.65',
+            noPx: '0.35',
+            sideSpecs: [
+              { ...baseMarket.sideSpecs[0], encoding: 1040, coin: '#1040' },
+              { ...baseMarket.sideSpecs[1], encoding: 1041, coin: '#1041' }
+            ],
+            settled: false
+          }
+        ],
+        burnerSnapshots: {
+          0: {
+            ...usePredictionsStore.getState().burnerSnapshots[0]!,
+            holdings: [],
+            openOrders: []
+          }
+        }
+      });
+    });
+
+    render(<PredictionsPositionDetail encoding={1040} />);
+    await waitFor(() => expect(mockFetchSettledOutcome).toHaveBeenCalledWith(104, expect.any(AbortSignal)));
+    await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText('predictionsSettledPayoutLabel')).not.toBeInTheDocument();
+    expect(screen.queryByText('predictionsRealizedPnlLabel')).not.toBeInTheDocument();
+    expect(screen.queryByText('$6.50')).not.toBeInTheDocument();
+  });
+
+  it('clears settledFillSummary immediately when switching activeBurnerIndex', async () => {
+    mockFetchUserFillsByTime.mockResolvedValueOnce([
+      {
+        coin: '#1040',
+        side: 'B',
+        sz: '15',
+        px: '0.5',
+        time: 10,
+        closedPnl: '0',
+        hash: '0x1',
+        oid: 1,
+        crossed: true,
+        fee: '0',
+        startPosition: '0',
+        dir: 'Open Long',
+        tid: 1
+      }
+    ]);
+    // Keep burner 1's fetchUserFillsByTime pending so burner 0 metrics cannot leak
+    let resolveBurner1!: (rows: unknown[]) => void;
+    mockFetchUserFillsByTime.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveBurner1 = resolve;
+        })
+    );
+    act(() => {
+      usePredictionsStore.setState({
+        burners: [
+          { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 },
+          { index: 1, address: '0x2222222222222222222222222222222222222222', alias: 'Alt', createdAt: 2 }
+        ],
+        burnerSnapshots: {
+          0: { ...usePredictionsStore.getState().burnerSnapshots[0]!, holdings: [], openOrders: [] },
+          1: {
+            ...usePredictionsStore.getState().burnerSnapshots[0]!,
+            burnerIndex: 1,
+            address: '0x2222222222222222222222222222222222222222',
+            holdings: [],
+            openOrders: []
+          }
+        }
+      });
+    });
+
+    render(<PredictionsPositionDetail encoding={1040} />);
+    const receipt = await screen.findByTestId('predictions-settled-receipt');
+    await waitFor(() => expect(receipt).toHaveTextContent('predictionsSettledSharesLabel'));
+    expect(receipt).toHaveTextContent('$7.50');
+
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 1 });
+    });
+
+    await waitFor(() => expect(receipt).not.toHaveTextContent('$7.50'));
+    expect(receipt).not.toHaveTextContent('predictionsSettledSharesLabel');
+    await act(async () => {
+      resolveBurner1([]);
+      await Promise.resolve();
+    });
+  });
+
+  it('renders SettledPositionReceipt without Buy/Sell CTAs for settled holdings (with or without entryNtlUsd) and suppresses CTAs when market.settled is true', async () => {
+    const settledRecord = {
+      outcomeId: 101,
+      settledPxBySide: ['1', '0'] as [string, string],
+      settleFractionSide0: 1,
+      winningSide: 0 as const,
+      settledAt: 1_700_000_000_000
+    };
+    act(() => {
+      const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
+      usePredictionsStore.setState({
+        settledOutcomes: { 101: settledRecord },
+        burnerSnapshots: {
+          0: {
+            ...snap,
+            holdings: [
+              { ...snap.holdings[0]!, shares: '10', availableShares: '10', entryNtlUsd: '4', settled: settledRecord }
+            ]
+          }
+        }
+      });
+    });
+
+    const { rerender } = render(<PredictionsPositionDetail encoding={1010} />);
+    const receipt = await screen.findByTestId('predictions-settled-receipt');
+    expect(receipt).toHaveTextContent('$4.00');
+    expect(receipt).toHaveTextContent('$10.00');
+    expect(receipt).toHaveTextContent('+$6.00');
+    expect(screen.queryByTestId('predictions-position-sell-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-position-buy-more-btn')).not.toBeInTheDocument();
+    expect(mockFetchUserFillsByTime).not.toHaveBeenCalled();
+
+    // Settled holding missing entryNtlUsd falls back to fills without redundant refetch on 15s holding identity churn
+    mockFetchUserFillsByTime.mockResolvedValueOnce([
+      {
+        coin: '#1010',
+        side: 'B',
+        sz: '10',
+        px: '0.3',
+        time: 10,
+        closedPnl: '0',
+        hash: '0x1',
+        oid: 1,
+        crossed: true,
+        fee: '0',
+        startPosition: '0',
+        dir: 'Open Long',
+        tid: 1
+      }
+    ]);
+    act(() => {
+      const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: {
+            ...snap,
+            holdings: [
+              {
+                ...snap.holdings[0]!,
+                shares: '10',
+                availableShares: '10',
+                entryNtlUsd: undefined,
+                settled: settledRecord
+              }
+            ]
+          }
+        }
+      });
+    });
+
+    await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('predictions-settled-receipt')).toHaveTextContent('$3.00'));
+    expect(screen.getByTestId('predictions-settled-receipt')).toHaveTextContent('+$7.00');
+
+    act(() => {
+      const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: { ...snap, updatedAt: 2, holdings: [{ ...snap.holdings[0]! }] }
+        }
+      });
+    });
+    expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1);
+
+    // Active holding where market.settled is already true (and settled outcome missing) hides both CTAs without empty footer
+    mockFetchSettledOutcome.mockResolvedValueOnce(null);
+    act(() => {
+      const prevMarkets = usePredictionsStore.getState().markets;
+      const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
+      usePredictionsStore.setState({
+        settledOutcomes: {},
+        markets: [{ ...prevMarkets[0]!, settled: true }],
+        burnerSnapshots: {
+          0: {
+            ...snap,
+            holdings: [
+              { ...snap.holdings[0]!, shares: '10', availableShares: '10', entryNtlUsd: '4', settled: undefined }
+            ]
+          }
+        }
+      });
+    });
+    rerender(<PredictionsPositionDetail encoding={1010} />);
+    await waitFor(() => expect(screen.queryByTestId('predictions-position-sell-btn')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('predictions-position-buy-more-btn')).not.toBeInTheDocument();
+  });
+
+  it('locks duplicate same-oid cancels, keeps concurrent multi-oid spinners independent, isolates refresh errors, and drops stale completions', async () => {
+    act(() => {
+      const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: {
+            ...snap,
+            openOrders: [
+              { coin: '#1010', limitPx: '0.6', oid: 77, side: 'B', sz: '10', origSz: '10', timestamp: 1 },
+              { coin: '#1010', limitPx: '0.58', oid: 78, side: 'B', sz: '5', origSz: '5', timestamp: 2 }
+            ]
+          }
+        }
+      });
+    });
+
+    let resolve77!: (res: Array<{ status: string }>) => void;
+    let resolve78!: (res: Array<{ status: string }>) => void;
+    mockCancelOrders
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolve77 = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolve78 = resolve;
+          })
+      );
+    mockRefreshSnapshot.mockRejectedValue(new Error('snapshot unavailable'));
+
+    const { rerender, unmount } = render(<PredictionsPositionDetail encoding={1010} />);
+    const cancelButtons = screen.getAllByText('predictionsCancelOrder').map(el => el.closest('button')!);
+    expect(cancelButtons).toHaveLength(2);
+
+    fireEvent.click(cancelButtons[0]!);
+    fireEvent.click(cancelButtons[0]!);
+    fireEvent.click(cancelButtons[1]!);
+    expect(mockCancelOrders).toHaveBeenCalledTimes(2);
+    expect(cancelButtons[0]).toHaveAttribute('aria-busy', 'true');
+    expect(cancelButtons[1]).toHaveAttribute('aria-busy', 'true');
+
+    await act(async () => {
+      resolve77([{ status: 'ok' }]);
+      await Promise.resolve();
+    });
+    expect(cancelButtons[0]).not.toHaveAttribute('aria-busy');
+    expect(cancelButtons[1]).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText('predictionsPositionActionFailed')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolve78([{ status: 'ok' }]);
+      await Promise.resolve();
+    });
+    expect(cancelButtons[1]).not.toHaveAttribute('aria-busy');
+    expect(screen.queryByText('predictionsPositionActionFailed')).not.toBeInTheDocument();
+
+    jest.clearAllMocks();
+    let rejectStaleCancel!: (err: Error) => void;
+    mockCancelOrders.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectStaleCancel = reject;
+        })
+    );
+    fireEvent.click(cancelButtons[0]!);
+    mockAccountPublicKey = 'mid1other';
+    rerender(<PredictionsPositionDetail encoding={1010} />);
+    await act(async () => {
+      rejectStaleCancel(new Error('late failure'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('predictionsPositionActionFailed')).not.toBeInTheDocument();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+
+    jest.clearAllMocks();
+    mockAccountPublicKey = 'mid1acct';
+    rerender(<PredictionsPositionDetail encoding={1010} />);
+    let resolveUnmountCancel!: (res: Array<{ status: string }>) => void;
+    mockCancelOrders.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveUnmountCancel = resolve;
+        })
+    );
+    fireEvent.click(screen.getAllByText('predictionsCancelOrder')[0]!);
+    unmount();
+    await act(async () => {
+      resolveUnmountCancel([{ status: 'ok' }]);
+      await Promise.resolve();
+    });
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
   });
 });

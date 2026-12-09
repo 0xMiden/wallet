@@ -17,11 +17,18 @@ export function formatProbabilityPct(px: string | number | undefined): string {
   return `${Math.round(pct)}%`;
 }
 
-/** Formats a signed USD amount (`+$12.50` / `-$4.20`). */
+/** Formats a signed USD amount (`+$12.50` / `-$4.20`), preserving adaptive precision without `-0` sign prefixes. */
 export function formatSignedUsd(value: number): string {
-  if (!Number.isFinite(value)) return '$0.00';
-  const prefix = value > 0 ? '+' : value < 0 ? '-' : '';
-  return `${prefix}${formatUsdDisplay(Math.abs(value).toFixed(2))}`;
+  if (!Number.isFinite(value) || value === 0 || Object.is(value, -0)) {
+    return formatUsdDisplay(0);
+  }
+  const formatted = formatUsdDisplay(value);
+  if (formatted === formatUsdDisplay(0)) return formatted;
+  if (value > 0) {
+    if (formatted.startsWith('$')) return `+${formatted}`;
+    if (formatted.startsWith('<$')) return `<+${formatted.slice(1)}`;
+  }
+  return formatted;
 }
 
 /** Formats a signed percentage (`+4.2%` / `-1.8%`). */

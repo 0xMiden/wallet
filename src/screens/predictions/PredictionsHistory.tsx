@@ -51,6 +51,7 @@ export const PredictionsHistory: FC = () => {
   const [transfers, setTransfers] = useState<IPredictionsTransfer[]>([]);
 
   useEffect(() => {
+    setTransfers([]);
     if (!accountPublicKey) return undefined;
     let cancelled = false;
     void Repo.predictionsTransfers
@@ -61,7 +62,9 @@ export const PredictionsHistory: FC = () => {
       .then(rows => {
         if (!cancelled) setTransfers(rows);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) setTransfers([]);
+      });
     return () => {
       cancelled = true;
     };
@@ -140,7 +143,7 @@ export const PredictionsHistory: FC = () => {
                     {Number.isFinite(pnl) && Math.abs(pnl) > 0 && (
                       <span className="text-body-sm font-semibold text-ink">{formatSignedUsd(pnl)}</span>
                     )}
-                    <span className="text-badge text-muted">{new Date(fill.time).toLocaleDateString()}</span>
+                    <span className="text-badge text-muted">{new Date(fill.time).toLocaleDateString(locale)}</span>
                   </div>
                 </Card>
               );

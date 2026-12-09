@@ -1,10 +1,9 @@
-import React, { FC, useState } from 'react';
+import React, { FC, useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { AlertSheet, Button, ButtonVariant, ErrorLine, Notice, Pill } from 'components/ui';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { AlertSheet, Button, ButtonVariant, ErrorLine, Notice, Pill, UsdAmount } from 'components/ui';
 import { MAX_PREDICTIONS_BURNER_INDEX } from 'lib/miden/predictions-key/derive';
 import { PREDICTIONS_MAX_CONSECUTIVE_UNFUNDED_BURNERS } from 'lib/predictions/config';
 import { classifyPredictionsError } from 'lib/predictions/errors';
@@ -78,6 +77,25 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
   const [creating, setCreating] = useState(false);
   const [savingRename, setSavingRename] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const savingRenameRef = useRef(false);
+  const creatingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const accountPublicKeyRef = useRef(accountPublicKey);
+  accountPublicKeyRef.current = accountPublicKey;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setConfirmCreateOpen(false);
+    setEditingIndex(null);
+    setAliasInput('');
+    setActionError(null);
+  }, [accountPublicKey]);
 
   const unfundedStreak = trailingUnfundedCount(burners, burnerSnapshots);
   const maxIndexReached = burners.some(b => b.index >= MAX_PREDICTIONS_BURNER_INDEX);
@@ -86,30 +104,41 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
   const handleSaveRename = async (index: number) => {
     const trimmed = aliasInput.trim();
     if (!trimmed || !accountPublicKey) {
-      setEditingIndex(null);
+      if (!savingRenameRef.current) setEditingIndex(null);
       return;
     }
-    if (savingRename) return;
+    if (savingRename || savingRenameRef.current) return;
+    const capturedAccountKey = accountPublicKey;
+    savingRenameRef.current = true;
     setSavingRename(true);
     setActionError(null);
     try {
-      const updated = await predictionsRenameBurner(accountPublicKey, index, trimmed);
+      const updated = await predictionsRenameBurner(capturedAccountKey, index, trimmed);
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
       hydrateBurners(updated);
       setEditingIndex(null);
     } catch (err) {
-      const classified = classifyPredictionsError(err, 'predictionsPositionActionFailed');
-      setActionError(t(classified.userErrorId));
+      if (mountedRef.current && accountPublicKeyRef.current === capturedAccountKey) {
+        const classified = classifyPredictionsError(err, 'predictionsPositionActionFailed');
+        setActionError(t(classified.userErrorId));
+      }
     } finally {
-      setSavingRename(false);
+      savingRenameRef.current = false;
+      if (mountedRef.current) {
+        setSavingRename(false);
+      }
     }
   };
 
   const handleConfirmCreate = async () => {
-    if (creating || !accountPublicKey || capReached || closeOnly) return;
+    if (creating || creatingRef.current || !accountPublicKey || capReached || closeOnly) return;
+    const capturedAccountKey = accountPublicKey;
+    creatingRef.current = true;
     setCreating(true);
     setActionError(null);
     try {
-      const created = await predictionsCreateBurner(accountPublicKey);
+      const created = await predictionsCreateBurner(capturedAccountKey);
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
       const latestBurners = usePredictionsStore.getState?.()?.burners ?? burners;
       const merged = latestBurners.some(b => b.index === created.index)
         ? latestBurners.map(b => (b.index === created.index ? created : b))
@@ -119,11 +148,16 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
       setConfirmCreateOpen(false);
       onOpenChange(false);
     } catch (err) {
-      const classified = classifyPredictionsError(err, 'predictionsPositionActionFailed');
-      setActionError(t(classified.userErrorId));
-      setConfirmCreateOpen(false);
+      if (mountedRef.current && accountPublicKeyRef.current === capturedAccountKey) {
+        const classified = classifyPredictionsError(err, 'predictionsPositionActionFailed');
+        setActionError(t(classified.userErrorId));
+        setConfirmCreateOpen(false);
+      }
     } finally {
-      setCreating(false);
+      creatingRef.current = false;
+      if (mountedRef.current) {
+        setCreating(false);
+      }
     }
   };
 
@@ -133,6 +167,7 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
         open={open}
         onOpenChange={nextOpen => {
           if (!nextOpen) {
+            if (savingRenameRef.current || creatingRef.current) return;
             setActionError(null);
             setEditingIndex(null);
           }
@@ -164,13 +199,15 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
+                      disabled={savingRename || creating}
                       data-testid={`predictions-burner-row-${burner.index}`}
                       data-address={burner.address}
                       onClick={() => {
+                        if (savingRenameRef.current || creatingRef.current) return;
                         setActiveBurner(burner.index);
                         onOpenChange(false);
                       }}
-                      className="flex min-w-0 flex-1 flex-col text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+                      className="flex min-w-0 flex-1 flex-col text-left outline-none disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-accent-predictions"
                     >
                       <span className="truncate text-row-title font-semibold text-ink">{displayName}</span>
                       <span className="text-caption text-muted tabular-nums">
@@ -186,20 +223,24 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
                     </button>
 
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <span className="text-body-sm font-semibold text-ink tabular-nums">
-                        {formatUsdDisplay(equity.toFixed(2))}
-                      </span>
+                      <UsdAmount
+                        amount={equity}
+                        rounding="down"
+                        className="text-body-sm font-semibold text-ink tabular-nums"
+                      />
                       <Pill size="xs" tone={snap?.activated ? 'positive' : 'page'}>
                         {snap?.activated ? t('predictionsActivatedBadge') : t('predictionsUnactivatedBadge')}
                       </Pill>
                       <button
                         type="button"
+                        disabled={savingRename || creating}
                         aria-label={t('predictionsRenameAddressAria')}
                         onClick={() => {
+                          if (savingRenameRef.current || creatingRef.current) return;
                           setEditingIndex(burner.index);
                           setAliasInput(displayName);
                         }}
-                        className="flex size-7 items-center justify-center rounded-full text-muted hover:bg-fill-pressed hover:text-ink"
+                        className="flex size-7 items-center justify-center rounded-full text-muted hover:bg-fill-pressed hover:text-ink disabled:opacity-40"
                       >
                         <Icon name={IconName.Edit} size="xs" />
                       </button>
@@ -211,16 +252,19 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
                       <input
                         type="text"
                         value={aliasInput}
+                        disabled={savingRename}
                         onChange={e => setAliasInput(e.target.value)}
                         onKeyDown={e => {
-                          if (e.key === 'Enter') void handleSaveRename(burner.index);
+                          if (e.key === 'Enter' && !savingRenameRef.current) void handleSaveRename(burner.index);
                         }}
-                        className="min-w-0 flex-1 rounded-xl border border-hairline bg-page px-2.5 py-1.5 text-body-sm text-ink outline-none focus:border-accent-predictions"
+                        className="min-w-0 flex-1 rounded-xl border border-hairline bg-page px-2.5 py-1.5 text-body-sm text-ink outline-none disabled:opacity-50 focus:border-accent-predictions"
                         autoFocus
                       />
                       <Button
                         size="sm"
                         accent="predictions"
+                        isLoading={savingRename}
+                        disabled={savingRename}
                         title={t('confirm')}
                         onClick={() => void handleSaveRename(burner.index)}
                       />
@@ -240,10 +284,13 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
                 <Button
                   variant={ButtonVariant.Secondary}
                   size="lg"
-                  disabled={capReached}
+                  disabled={capReached || savingRename || creating}
                   data-testid="predictions-create-address-btn"
                   title={t('predictionsCreateAddressButton')}
-                  onClick={() => setConfirmCreateOpen(true)}
+                  onClick={() => {
+                    if (savingRenameRef.current || creatingRef.current) return;
+                    setConfirmCreateOpen(true);
+                  }}
                 />
               </div>
             )}
@@ -253,13 +300,14 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
 
       <AlertSheet
         open={confirmCreateOpen}
+        dismissible={!creating}
         title={t('predictionsCreateAddressConfirmTitle')}
         actionLabel={t('predictionsCreateAddressConfirmCta')}
         cancelLabel={t('cancel')}
         actionTestId="predictions-create-burner-confirm"
         cancelTestId="predictions-create-burner-cancel"
         onAction={() => void handleConfirmCreate()}
-        onCancel={() => setConfirmCreateOpen(false)}
+        onCancel={creating ? undefined : () => setConfirmCreateOpen(false)}
         screenKey="predictions-create-burner-warning"
       >
         {t('predictionsCreateAddressConfirmBody')}

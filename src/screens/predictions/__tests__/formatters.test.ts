@@ -23,8 +23,12 @@ describe('predictions formatters', () => {
 
     expect(formatSignedUsd(Number.NaN)).toBe('$0.00');
     expect(formatSignedUsd(0)).toBe('$0.00');
+    expect(formatSignedUsd(-0)).toBe('$0.00');
     expect(formatSignedUsd(12.5)).toBe('+$12.50');
     expect(formatSignedUsd(-4.2)).toBe('-$4.20');
+    expect(formatSignedUsd(0.001)).toBe('+$0.0010');
+    expect(formatSignedUsd(-0.001)).toBe('-$0.0010');
+    expect(formatSignedUsd(-1e-30)).toBe('>-$0.00000000000000000001');
 
     expect(formatSignedPct(Number.NaN)).toBe('0.0%');
     expect(formatSignedPct(0)).toBe('0.0%');

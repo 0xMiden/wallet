@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
   Button,
@@ -40,6 +41,8 @@ import { WatchlistStarIcon } from './WatchlistStarIcon';
 
 type DetailTab = 'book' | 'rules';
 
+const formatHoldingValue = (marketValueUsd: string): string => formatUsdDisplay(marketValueUsd, { rounding: 'down' });
+
 const CANDLE_PRICE_FORMAT = {
   type: 'custom' as const,
   minMove: 0.01,
@@ -66,6 +69,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   const locale = i18n.resolvedLanguage ?? 'en';
   const handleBack = useBackWithFallback('/predictions');
   const command = useFlowPresentation() === 'command';
+  const pageActive = usePageActive();
 
   const { closeOnly, predictionsConfig, venueClient } = usePredictionsRuntime();
 
@@ -111,9 +115,9 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   const [candlesLoaded, setCandlesLoaded] = useState(candles.length > 0);
   const showChartSkeleton = !candlesLoaded && candles.length === 0;
 
-  // Fetch initial candles + subscribe WS updates
+  // Fetch initial candles + subscribe WS updates while pageActive
   useEffect(() => {
-    if (!venueClient || resolvedOutcomeId === undefined) return undefined;
+    if (!venueClient || resolvedOutcomeId === undefined || !pageActive) return undefined;
     const controller = new AbortController();
     setCandlesLoaded((usePredictionsStore.getState().candles[candleKey]?.length ?? 0) > 0);
     const endTime = Date.now();
@@ -149,11 +153,11 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       controller.abort();
       unsubCandle();
     };
-  }, [activeSide, applyCandles, candleKey, interval, resolvedOutcomeId, venueClient]);
+  }, [activeSide, applyCandles, candleKey, interval, pageActive, resolvedOutcomeId, venueClient]);
 
-  // Fetch initial merged L2 book + subscribe WS updates
+  // Fetch initial merged L2 book + subscribe WS updates while pageActive
   useEffect(() => {
-    if (!venueClient || resolvedOutcomeId === undefined) return undefined;
+    if (!venueClient || resolvedOutcomeId === undefined || !pageActive) return undefined;
     const controller = new AbortController();
 
     void venueClient
@@ -172,7 +176,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       controller.abort();
       unsubBook();
     };
-  }, [applyOrderBook, resolvedOutcomeId, venueClient]);
+  }, [applyOrderBook, pageActive, resolvedOutcomeId, venueClient]);
 
   const l2Snapshot = useMemo<L2BookSnapshot | null>(() => {
     if (!mergedBook || !outcome) return null;
@@ -407,27 +411,30 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       {/* Live Position Banner */}
       {activeHoldings.length > 0 && (
         <div className="flex flex-col gap-2">
-          {activeHoldings.map(h => (
-            <button
-              key={h.encoding}
-              type="button"
-              onClick={() => navigate(`/predictions/position/${h.encoding}`)}
-              className="flex items-center justify-between gap-3 rounded-2xl border border-accent-predictions bg-accent-predictions-tint p-3.5 text-left transition-[background-color] hover:bg-fill-pressed"
-            >
-              <div className="min-w-0">
-                <div className="text-row-title font-semibold text-accent-predictions-ink">
-                  {t('predictionsHoldingBannerTitle', {
-                    shares: formatSharesCount(h.shares),
-                    side: h.side === 0 ? outcome.sideSpecs[0]?.shortLabel : outcome.sideSpecs[1]?.shortLabel
-                  })}
+          {activeHoldings.map(h => {
+            const marketValueText = formatHoldingValue(h.marketValueUsd);
+            return (
+              <button
+                key={h.encoding}
+                type="button"
+                onClick={() => navigate(`/predictions/position/${h.encoding}`)}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-accent-predictions bg-accent-predictions-tint p-3.5 text-left transition-[background-color] hover:bg-fill-pressed"
+              >
+                <div className="min-w-0">
+                  <div className="text-row-title font-semibold text-accent-predictions-ink">
+                    {t('predictionsHoldingBannerTitle', {
+                      shares: formatSharesCount(h.shares),
+                      side: h.side === 0 ? outcome.sideSpecs[0]?.shortLabel : outcome.sideSpecs[1]?.shortLabel
+                    })}
+                  </div>
+                  <div className="text-caption text-muted tabular-nums">
+                    {`${marketValueText} · ${formatOutcomeCents(h.markPx, locale)}`}
+                  </div>
                 </div>
-                <div className="text-caption text-muted tabular-nums">
-                  {`${formatUsdDisplay(Number(h.marketValueUsd).toFixed(2))} · ${formatOutcomeCents(h.markPx, locale)}`}
-                </div>
-              </div>
-              <Icon name={IconName.ChevronRight} size="sm" className="shrink-0 text-accent-predictions-ink" />
-            </button>
-          ))}
+                <Icon name={IconName.ChevronRight} size="sm" className="shrink-0 text-accent-predictions-ink" />
+              </button>
+            );
+          })}
         </div>
       )}
 

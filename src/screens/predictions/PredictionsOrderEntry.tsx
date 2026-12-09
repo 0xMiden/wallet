@@ -4,7 +4,18 @@ import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
-import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, SegmentedControl, SwipeToConfirm } from 'components/ui';
+import { usePageActive } from 'app/layouts/page-active';
+import {
+  Button,
+  ButtonVariant,
+  Card,
+  ErrorLine,
+  Notice,
+  Pill,
+  SegmentedControl,
+  SwipeToConfirm,
+  UsdAmount
+} from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PREDICTIONS_MIN_ORDER_NOTIONAL_USD } from 'lib/predictions/config';
@@ -37,6 +48,10 @@ import { usePredictionsRuntime } from './usePredictionsRuntime';
 type OrderAction = 'buy' | 'sell';
 type OrderTypeMode = 'market' | 'limit';
 
+function pxToClampedCents(px: number): string {
+  return String(Math.min(99, Math.max(1, Math.round(px * 100))));
+}
+
 export interface PredictionsOrderEntryProps {
   outcomeId: number;
 }
@@ -50,6 +65,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? 'en';
   const handleBack = useBackWithFallback(`/predictions/event/${outcomeId}`);
+  const pageActive = usePageActive();
   const { closeOnly, predictionsConfig, accountPublicKey, venueClient, refreshSnapshot } = usePredictionsRuntime();
 
   const location = useLocation();
@@ -83,8 +99,9 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const [side, setSide] = useState<PredictionSideIndex>(initialSide);
   const [orderType, setOrderType] = useState<OrderTypeMode>(initialPx ? 'limit' : 'market');
   const [limitCentsInput, setLimitCentsInput] = useState(() => {
-    if (initialPx && Number(initialPx) > 0 && Number(initialPx) < 1) {
-      return String(Math.round(Number(initialPx) * 100));
+    const parsed = Number(initialPx);
+    if (initialPx && Number.isFinite(parsed) && parsed > 0 && parsed < 1) {
+      return pxToClampedCents(parsed);
     }
     return '50';
   });
@@ -95,6 +112,17 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const seededLimitKeyRef = useRef<string | null>(null);
   const editedLimitByKeyRef = useRef<Map<string, string>>(new Map());
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const accountPublicKeyRef = useRef(accountPublicKey);
+  accountPublicKeyRef.current = accountPublicKey;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const outcome = useMemo(() => markets.find(m => m.outcomeId === outcomeId), [markets, outcomeId]);
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
@@ -103,15 +131,15 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   useEffect(() => {
     setErrorId(null);
     setErrorMsg(null);
-  }, [activeBurnerIndex]);
+  }, [accountPublicKey, activeBurnerIndex]);
 
   useEffect(() => {
     if (closeOnly) setAction('sell');
   }, [closeOnly]);
 
-  // Fetch initial L2 orderbook and subscribe live updates
+  // Fetch initial L2 orderbook and subscribe live updates while pageActive
   useEffect(() => {
-    if (!venueClient) return undefined;
+    if (!venueClient || !pageActive) return undefined;
     const controller = new AbortController();
     void venueClient
       .fetchMergedOrderBook(outcomeId, controller.signal)
@@ -125,7 +153,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       controller.abort();
       unsub();
     };
-  }, [applyOrderBook, outcomeId, venueClient]);
+  }, [applyOrderBook, outcomeId, pageActive, venueClient]);
 
   // Default limit cents once per (outcomeId, side) load so 15s quote polls never overwrite user edits
   const seedKey = `${outcomeId}:${side}:${initialPx ?? ''}`;
@@ -142,7 +170,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       seededLimitKeyRef.current = seedKey;
       const parsed = Number(initialPx);
       if (hadSeededBefore && Number.isFinite(parsed) && parsed > 0 && parsed < 1) {
-        setLimitCentsInput(String(Math.min(99, Math.max(1, Math.round(parsed * 100)))));
+        setLimitCentsInput(pxToClampedCents(parsed));
       }
       return;
     }
@@ -150,7 +178,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     const refPx = side === 0 ? Number(outcome.yesPx) : Number(outcome.noPx);
     if (Number.isFinite(refPx) && refPx > 0 && refPx < 1) {
       seededLimitKeyRef.current = seedKey;
-      setLimitCentsInput(String(Math.min(99, Math.max(1, Math.round(refPx * 100)))));
+      setLimitCentsInput(pxToClampedCents(refPx));
     }
   }, [initialPx, initialSide, outcome, seedKey, side]);
 
@@ -233,6 +261,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       }),
     [activeBuilderFeeBps, execPxStr, sharesInt]
   );
+  const maxPayoutDisplay = `${formatUsdDisplay(payoutSummary.maxPayoutUsd, { rounding: 'down' })} (+${formatUsdDisplay(payoutSummary.netProfitUsd, { rounding: 'down' })})`;
 
   const minNotionalUsd = predictionsConfig?.minOrderNotionalUsd ?? PREDICTIONS_MIN_ORDER_NOTIONAL_USD;
   const estNotionalUsd = sharesInt * Number(execPxStr);
@@ -281,8 +310,10 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       setOnboardingOpen(true);
       return;
     }
-    if (!canSubmit || !venueClient || !activeBurner || !outcome) return;
+    if (!canSubmit || !venueClient || !activeBurner || !outcome || !accountPublicKey || submittingRef.current) return;
 
+    const capturedAccountKey = accountPublicKey;
+    submittingRef.current = true;
     setSubmitting(true);
     setErrorId(null);
     setErrorMsg(null);
@@ -305,18 +336,19 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       if (builderConfig && consentedForBurner < builderConfig.feeBps && predictionsConfig) {
         await venueClient.approveBuilderFee(
           predictionsConfig.isTestnet ? 'testnet' : 'mainnet',
-          accountPublicKey,
+          capturedAccountKey,
           activeBurner.index,
           activeBurner.address,
           builderConfig.address,
           builderConfig.feeBps
         );
+        if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
         setBuilderFeeConsent(builderConfig.feeBps, activeBurner.address);
       }
 
       const tif: PredictionOrderTif = orderType === 'market' ? 'Ioc' : 'Gtc';
       await venueClient.placeOrder({
-        accountPublicKey,
+        accountPublicKey: capturedAccountKey,
         burnerIndex: activeBurner.index,
         burnerAddress: activeBurner.address,
         outcomeId: outcome.outcomeId,
@@ -328,15 +360,22 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
         closeOnly,
         builder: action === 'buy' && !closeOnly ? builderConfig : null
       });
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
 
-      await refreshSnapshot(activeBurner.index);
+      await refreshSnapshot(activeBurner.index, undefined, { force: true }).catch(() => undefined);
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
       navigate('/predictions');
     } catch (err) {
-      const classified = classifyPredictionsError(err);
-      setErrorId(classified.userErrorId);
-      setErrorMsg(t(classified.userErrorId));
+      if (mountedRef.current && accountPublicKeyRef.current === capturedAccountKey) {
+        const classified = classifyPredictionsError(err);
+        setErrorId(classified.userErrorId);
+        setErrorMsg(t(classified.userErrorId));
+      }
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -525,14 +564,16 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
             <span className="text-caption text-muted">{t('predictionsSharesLabel')}</span>
             {sharesInt > 0 && (
               <span className="text-badge text-muted tabular-nums">
-                {t('predictionsEstUsdValue', { amount: formatUsdDisplay(payoutSummary.costUsd.toFixed(2)) })}
+                {t('predictionsEstUsdValue', {
+                  amount: formatUsdDisplay(payoutSummary.costUsd, { rounding: action === 'buy' ? 'up' : 'down' })
+                })}
               </span>
             )}
           </div>
           <span className="text-caption text-muted tabular-nums">
             {action === 'buy'
               ? t('predictionsCashAvailableWithAmount', {
-                  amount: formatUsdDisplay(spotUsdcBalance.toFixed(2))
+                  amount: formatUsdDisplay(spotUsdcBalance, { rounding: 'down' })
                 })
               : availableShares === 1
                 ? t('predictionsSharesAvailableLabelOne')
@@ -596,7 +637,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       )}
       {!invalidLimitPrice && !insufficientShares && belowMinNotional && (
         <ErrorLine errorId="predictionsOrderValidationError">
-          {t('predictionsBelowMinNotionalError', { min: formatUsdDisplay(minNotionalUsd.toFixed(2)) })}
+          {t('predictionsBelowMinNotionalError', { min: formatUsdDisplay(minNotionalUsd, { rounding: 'up' }) })}
         </ErrorLine>
       )}
 
@@ -617,8 +658,8 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
           }
         >
           {t('predictionsInsufficientSpotBody', {
-            needed: formatUsdDisplay(reservationUsd.toFixed(2)),
-            available: formatUsdDisplay(spotUsdcBalance.toFixed(2))
+            needed: formatUsdDisplay(reservationUsd, { rounding: 'up' }),
+            available: formatUsdDisplay(spotUsdcBalance, { rounding: 'down' })
           })}
         </Notice>
       )}
@@ -654,7 +695,11 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
 
         <div className="flex items-center justify-between">
           <span className="text-muted">{action === 'buy' ? t('predictionsEstCost') : t('predictionsEstProceeds')}</span>
-          <span className="font-semibold text-ink">{formatUsdDisplay(payoutSummary.costUsd.toFixed(2))}</span>
+          <UsdAmount
+            amount={payoutSummary.costUsd}
+            rounding={action === 'buy' ? 'up' : 'down'}
+            className="font-semibold text-ink"
+          />
         </div>
 
         {action === 'buy' && (
@@ -662,7 +707,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center justify-between">
                 <span className="text-muted">{t('predictionsMaxReservation')}</span>
-                <span className="font-semibold text-ink">{formatUsdDisplay(reservationUsd.toFixed(2))}</span>
+                <UsdAmount amount={reservationUsd} rounding="up" className="font-semibold text-ink" />
               </div>
               <span className="text-badge text-muted">
                 {t('predictionsMaxReservationHint', { pct: (slippageBps / 100).toFixed(1) })}
@@ -670,9 +715,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
             </div>
             <div className="flex items-center justify-between border-t border-hairline pt-2">
               <span className="text-muted">{t('predictionsPayoutOnWin')}</span>
-              <span className="font-bold text-positive-tint-ink">
-                {`${formatUsdDisplay(payoutSummary.maxPayoutUsd.toFixed(2))} (+${formatUsdDisplay(payoutSummary.netProfitUsd.toFixed(2))})`}
-              </span>
+              <span className="font-bold text-positive-tint-ink">{maxPayoutDisplay}</span>
             </div>
           </>
         )}
