@@ -94,6 +94,25 @@ describe('nearDepositHomeStateOf', () => {
   it('shows no waiting row without a valid deadline', () => {
     expect(nearDepositHomeStateOf(nearTrackingFixture({ fundingDeadline: 'never' }), 0)).toBeNull();
   });
+
+  it.each<[IOneClickPhase, number]>([
+    ['depositing', DEADLINE - 1],
+    ['depositing', DEADLINE],
+    ['pending-deposit', DEADLINE - 1],
+    ['pending-deposit', DEADLINE + 1]
+  ])('shows %s with a recorded origin payment at %i as received', (phase, now) => {
+    const tracking = nearTrackingFixture({ phase, originTransactionHash: '0xpaid' });
+    expect(nearDepositHomeStateOf(tracking, now)).toBe('received');
+  });
+
+  it('keeps the deadline rule for an empty origin hash and for an incomplete deposit with a payment', () => {
+    const noHash = nearTrackingFixture({ phase: 'depositing', originTransactionHash: '' });
+    expect(nearDepositHomeStateOf(noHash, DEADLINE - 1)).toBe('waiting');
+    expect(nearDepositHomeStateOf(noHash, DEADLINE)).toBeNull();
+    const incomplete = nearTrackingFixture({ phase: 'incomplete-deposit', originTransactionHash: '0xpaid' });
+    expect(nearDepositHomeStateOf(incomplete, DEADLINE - 1)).toBe('waiting');
+    expect(nearDepositHomeStateOf(incomplete, DEADLINE)).toBeNull();
+  });
 });
 
 describe('readNearDeposits', () => {

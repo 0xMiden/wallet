@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import type { IOneClickPhase, IOneClickTrackingData, ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import { depositDeadlineMs, nearIntentsTrackingOf } from 'screens/near-intents-flow/deposit-status';
 
 /** A NEAR Intents deposit into Miden of one account: its tracking row id, its start time and its tracking data. */
@@ -42,10 +43,13 @@ export function nearDepositStageOf(phase: IOneClickPhase): NearDepositStage {
 /**
  * The state of the Home row of a NEAR Intents deposit at `now`, or null when Home does not show it:
  * - `waiting`: the address waits for the deposit and its deadline did not pass.
- * - `received`: 1Click saw the deposit and the bridge is in progress (`known-deposit-tx`, `processing`).
+ * - `received`: 1Click saw the deposit and the bridge is in progress (`known-deposit-tx`, `processing`), or the row
+ *   still waits and has a recorded origin payment (`nearIntentsDepositHasKnownPayment`): the deposit page shows that
+ *   row as a detected deposit and Activity shows it Pending, and it does not expire at the deadline.
  * Home does not show a deposit that arrived on Miden, that closed, or whose address expired.
  */
 export function nearDepositHomeStateOf(tracking: IOneClickTrackingData, now: number): 'waiting' | 'received' | null {
+  if (nearIntentsDepositHasKnownPayment(tracking)) return 'received';
   switch (tracking.phase) {
     case 'depositing':
     case 'pending-deposit':
