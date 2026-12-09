@@ -80,7 +80,7 @@ function resolveRowQuoteDeadlineMs(
 ): number {
   return resolveQuoteDeadlineMs(
     [row.quoteDeadline, statusRes?.quoteResponse?.quoteRequest?.deadline, statusRes?.quoteResponse?.quote?.deadline],
-    row.createdAt + QUOTE_DEADLINE_WINDOW_MS
+    Number.NaN
   );
 }
 
