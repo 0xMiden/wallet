@@ -149,16 +149,13 @@ export async function queueClaimRedPacketTransaction(params: {
   const existingPack = await Repo.claimPackets.get(packId);
   const alreadyClaimedHere =
     existingPack?.claimedSlotIndex !== undefined &&
-    existingPack.slots.some(
-      s => s.index === existingPack.claimedSlotIndex && s.status === 'claimed'
-    );
+    existingPack.slots.some(s => s.index === existingPack.claimedSlotIndex && s.status === 'claimed');
   if (alreadyClaimedHere) {
     throw new ClaimPacketAlreadyClaimedError();
   }
 
   const clientWrapper = await getMidenClient();
-  const rpcClient =
-    clientWrapper.network !== 'mock' ? new RpcClient(getRpcEndpoint()) : undefined;
+  const rpcClient = clientWrapper.network !== 'mock' ? new RpcClient(getRpcEndpoint()) : undefined;
 
   const statuses = await checkPacketSlotStatuses({
     slots: reconstructedSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifierHex })),
@@ -228,9 +225,7 @@ export async function queueClaimRedPacketTransaction(params: {
         ...existingPack,
         updatedAt: now,
         claimedSlotIndex: built.slotIndex,
-        slots: existingPack.slots.map(s =>
-          s.index === built.slotIndex ? { ...s, status: 'pending', txId } : s
-        )
+        slots: existingPack.slots.map(s => (s.index === built.slotIndex ? { ...s, status: 'pending', txId } : s))
       }
     : {
         packId,

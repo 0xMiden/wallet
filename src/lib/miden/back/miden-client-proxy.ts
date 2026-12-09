@@ -1654,11 +1654,7 @@ export const midenClientProxy = {
     }
     const resultB64 = await this.call(
       'buildClaimPacketConsumeRequest',
-      [
-        accountId,
-        JSON.stringify(slots),
-        secretWordBytes32 ? bytesToB64(secretWordBytes32) : ''
-      ],
+      [accountId, JSON.stringify(slots), secretWordBytes32 ? bytesToB64(secretWordBytes32) : ''],
       { deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS }
     );
     if (resultB64 == null) {

@@ -7,8 +7,8 @@ import {
   Word
 } from '@miden-sdk/miden-sdk/lazy';
 
-import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { accountRefToSdk, feeAwareRequestBuilder, randomFeeSalt, walletAccountIdToSdk } from 'lib/miden/sdk/helpers';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 
 import {
   bytesToHex,
@@ -29,11 +29,7 @@ import {
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
 import { DEFAULT_CLAIM_LINK_BASE_URL, encodeClaimLinkUrl } from './payload';
 import { loadClaimPacketScript } from './script';
-import {
-  hex32ToWord,
-  reconstructPacketSlotForReclaim,
-  reconstructPacketSlotFromPayload
-} from './transport';
+import { hex32ToWord, reconstructPacketSlotForReclaim, reconstructPacketSlotFromPayload } from './transport';
 import type {
   ClaimPacketDistribution,
   ClaimPacketMode,
@@ -107,9 +103,7 @@ export async function buildCreateRedPacketRequest(
   const senderHex = normalizeAccountHex15(
     senderAccountId.startsWith('0x') ? senderAccountId : walletAccountIdToSdk(senderAccountId).toString()
   );
-  const faucetHex = normalizeAccountHex15(
-    faucetId.startsWith('0x') ? faucetId : accountRefToSdk(faucetId).toString()
-  );
+  const faucetHex = normalizeAccountHex15(faucetId.startsWith('0x') ? faucetId : accountRefToSdk(faucetId).toString());
 
   let feeDustFaucetHex: string | undefined;
   let effectiveFeeDustPerSlot = params.feeDustPerSlot;
@@ -181,14 +175,10 @@ export async function buildCreateRedPacketRequest(
             previewDecimals: displayDecimals
           };
 
-    const reconstructed = await reconstructPacketSlotFromPayload(
-      slotPayload,
-      mode === 'individual' ? 0 : i,
-      {
-        script: slotScript,
-        senderAccount
-      }
-    );
+    const reconstructed = await reconstructPacketSlotFromPayload(slotPayload, mode === 'individual' ? 0 : i, {
+      script: slotScript,
+      senderAccount
+    });
     slots.push({ ...reconstructed, slotIndex: i });
   }
 
@@ -361,9 +351,7 @@ export interface BuildClaimPacketSlotRequestParams {
  * accounts work cleanly), enforces `delegateTransaction === false`, and optionally stages
  * the secret in memory.
  */
-export async function buildClaimPacketSlotRequest(
-  params: BuildClaimPacketSlotRequestParams
-): Promise<{
+export async function buildClaimPacketSlotRequest(params: BuildClaimPacketSlotRequestParams): Promise<{
   slotIndex: number;
   noteId: string;
   nullifierHex: string;

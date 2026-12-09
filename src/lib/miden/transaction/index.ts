@@ -11,12 +11,9 @@ import { configKey } from 'lib/bridge/core/routes';
 import { assertBridgeOperationCurrent, bridgeOperationOf, hasBridgeOperation } from 'lib/bridge/operation';
 import { assertCompactEpochScope, assertEpochReviewedOutput } from 'lib/epoch/bridge';
 import { getMessage } from 'lib/i18n/core';
-import {
-  ClaimPacketDelegationForbiddenError,
-  deleteEphemeralClaimSecret,
-  MAX_RED_PACKET_SLOTS,
-  peekEphemeralClaimSecret
-} from 'lib/miden/claim-links';
+import { deleteEphemeralClaimSecret, peekEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
+import { ClaimPacketDelegationForbiddenError } from 'lib/miden/claim-links/errors';
+import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import {
   clearGuardianServiceFor,
@@ -4955,14 +4952,10 @@ const generateGuardianTransaction = async (
         await assertPriorCandidateSettled(transaction, service);
         const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
         try {
-          proposalResult = await service.createClaimPacketConsumeProposal(
-            claimPacketSlots,
-            secretBytes32,
-            bytes => {
-              // Keep secret-bearing request bytes strictly in RAM for co-signing; never persist to Dexie.
-              transaction.requestBytes = bytes;
-            }
-          );
+          proposalResult = await service.createClaimPacketConsumeProposal(claimPacketSlots, secretBytes32, bytes => {
+            // Keep secret-bearing request bytes strictly in RAM for co-signing; never persist to Dexie.
+            transaction.requestBytes = bytes;
+          });
         } finally {
           if (!isReclaim) {
             deleteEphemeralClaimSecret(transaction.id);

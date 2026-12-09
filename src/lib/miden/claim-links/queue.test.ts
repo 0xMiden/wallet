@@ -153,7 +153,9 @@ describe('claim-links queue orchestration', () => {
 
     const storedRow = await Repo.transactions.get(res.txId);
     expect(storedRow?.approvedOutputNoteIds).toEqual(['0xnote0', '0xnote1']);
-    expect(JSON.stringify(storedRow)).not.toContain('aa'.repeat(16));
+    expect(JSON.stringify(storedRow, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))).not.toContain(
+      'aa'.repeat(16)
+    );
   });
 
   it('queues secret claim with zero secret/requestBytes in Dexie, enforces local prove and 1-claim guard', async () => {
@@ -196,9 +198,9 @@ describe('claim-links queue orchestration', () => {
       ...storedPack!,
       slots: storedPack!.slots.map(s => ({ ...s, status: 'claimed' as const }))
     });
-    await expect(
-      queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload })
-    ).rejects.toThrow(ClaimPacketAlreadyClaimedError);
+    await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload })).rejects.toThrow(
+      ClaimPacketAlreadyClaimedError
+    );
   });
 
   it('queues sender reclaim transaction without needing Vault secret', async () => {

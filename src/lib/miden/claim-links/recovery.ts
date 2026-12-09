@@ -1,7 +1,7 @@
 import { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 
 import { ITransactionStatus } from 'lib/miden/db/types';
-import { Repo } from 'lib/miden/repo';
+import * as Repo from 'lib/miden/repo';
 
 import { checkPacketSlotStatuses } from './transport';
 import type { IClaimPacketRecord, IClaimPacketSlotRecord } from './types';

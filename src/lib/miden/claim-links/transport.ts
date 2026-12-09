@@ -21,8 +21,8 @@ import {
   Word
 } from '@miden-sdk/miden-sdk/lazy';
 
-import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { accountRefToSdk, resolveHeldFungibleAsset, walletAccountIdToSdk } from 'lib/miden/sdk/helpers';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 
 import { bytes32ToLimbs, deriveSlotMaterial, limbsToBytes32, normalizeAccountHex15 } from './crypto';
 import { loadClaimPacketScript } from './script';
@@ -124,9 +124,7 @@ export async function reconstructPacketSlotFromPayload(
   const digestWord = Poseidon2.hashElements(new FeltArray(secretWord.toFelts()));
   const script = options?.script ?? (await loadClaimPacketScript());
 
-  const storage = new NoteStorage(
-    new FeltArray([...digestWord.toFelts(), new Felt(BigInt(payload.reclaimHeight))])
-  );
+  const storage = new NoteStorage(new FeltArray([...digestWord.toFelts(), new Felt(BigInt(payload.reclaimHeight))]));
   const assets = buildPacketAssets(
     options?.senderAccount,
     payload.faucetIdHex,
@@ -137,11 +135,7 @@ export async function reconstructPacketSlotFromPayload(
 
   const note = new Note(
     new NoteAssets(assets),
-    new NoteMetadata(
-      walletAccountIdToSdk(payload.senderAccountIdHex),
-      NoteType.Private,
-      new NoteTag(material.tag)
-    ),
+    new NoteMetadata(walletAccountIdToSdk(payload.senderAccountIdHex), NoteType.Private, new NoteTag(material.tag)),
     new NoteRecipient(serialWord, script, storage)
   );
 
@@ -175,9 +169,7 @@ export async function reconstructPacketSlotForReclaim(params: {
   const script = params.script ?? (await loadClaimPacketScript());
   const serialWord = hex32ToWord(params.slot.serialHex);
   const digestWord = Word.fromHex(params.slot.digestHex);
-  const storage = new NoteStorage(
-    new FeltArray([...digestWord.toFelts(), new Felt(BigInt(params.reclaimHeight))])
-  );
+  const storage = new NoteStorage(new FeltArray([...digestWord.toFelts(), new Felt(BigInt(params.reclaimHeight))]));
   const amount = BigInt(params.slot.amount);
   const feeDustAmount = params.slot.feeDustAmount ? BigInt(params.slot.feeDustAmount) : undefined;
   const assets = buildPacketAssets(undefined, params.faucetId, amount, params.feeDustFaucetId, feeDustAmount);

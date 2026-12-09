@@ -4,8 +4,8 @@ import { BREAD_CONNECT_QUEUE_KEY, BREAD_CONNECT_SESSION_KEYS } from 'lib/bread-c
 import { OPEN_LINK_SESSION_KEYS } from 'lib/dapp-browser/open-link-keys';
 import { EXPLORE_CONFIG_FLOOR_KEY } from 'lib/explore-config/floor-key';
 import { preparePlatformCredentialWipeInTurn } from 'lib/miden/back/platform-unlock-store';
-import { inStorageTurn, rereadStorageCache } from 'lib/miden/front/storage';
 import { clearEphemeralClaimSecrets } from 'lib/miden/claim-links/ephemeral-secrets';
+import { inStorageTurn, rereadStorageCache } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
 import { ENDPOINT_OVERRIDE_STORAGE_KEY, forgetDeveloperNetworkChoice } from 'lib/miden-chain/effective-endpoints';
 import { primeNativeAssetId, resetNativeAssetCache } from 'lib/miden-chain/native-asset';

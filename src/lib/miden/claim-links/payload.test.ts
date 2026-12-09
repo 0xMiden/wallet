@@ -212,7 +212,7 @@ describe('claim-links binary payload codec & URL parser', () => {
         faucetIdHex: FAUCET,
         amounts: [10n],
         keyBytes: KEY,
-        previewSymbol: 'TOO_LONG_SYM',
+        previewSymbol: 'TOO_LONG_SYMB',
         previewDecimals: 6
       })
     ).toThrow(ClaimPacketPayloadError);

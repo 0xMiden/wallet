@@ -175,8 +175,7 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
     },
     Poseidon2: {
       hashElements: jest.fn(
-        (arr: FakeFeltArray) =>
-          new FakeWord(BigUint64Array.from(arr.items.slice(0, 4).map(f => f.value ^ 0x5555n)))
+        (arr: FakeFeltArray) => new FakeWord(BigUint64Array.from(arr.items.slice(0, 4).map(f => f.value ^ 0x5555n)))
       )
     },
     TransactionRequestBuilder: FakeTransactionRequestBuilder
@@ -371,9 +370,9 @@ describe('claim-links lifecycle & transport', () => {
       reclaimHeight: 50
     });
 
-    await expect(
-      buildReclaimPacketRequest({ packet: created.packetRecord, currentBlockHeight: 49 })
-    ).rejects.toThrow(ClaimPacketPayloadError);
+    await expect(buildReclaimPacketRequest({ packet: created.packetRecord, currentBlockHeight: 49 })).rejects.toThrow(
+      ClaimPacketPayloadError
+    );
 
     const reclaimed = await buildReclaimPacketRequest({
       packet: created.packetRecord,
@@ -418,9 +417,7 @@ describe('claim-links lifecycle & transport', () => {
     expect(offline.get(slot0.noteId.toLowerCase())?.isSpent).toBe(false);
 
     const mockRpc = {
-      getNullifierCommitHeights: jest.fn(async () => [
-        { nullifier: { toHex: () => slot0.nullifier }, blockNum: 25 }
-      ]),
+      getNullifierCommitHeights: jest.fn(async () => [{ nullifier: { toHex: () => slot0.nullifier }, blockNum: 25 }]),
       getNotesById: jest.fn(async () => [{ noteId: { toString: () => slot1.noteId }, inclusionProof: { ok: true } }])
     } as unknown as RpcClient;
 
@@ -441,7 +438,12 @@ describe('claim-links lifecycle & transport', () => {
     const { reconstructPacketSlotFromPayload } = await import('./transport');
     const rec = await reconstructPacketSlotFromPayload(payload, 0);
 
-    await importReconstructedPacketNote({ client: fakeClient, reconstructed: rec, createdAtBlock: 10, rpcClient: mockRpc });
+    await importReconstructedPacketNote({
+      client: fakeClient,
+      reconstructed: rec,
+      createdAtBlock: 10,
+      rpcClient: mockRpc
+    });
     await importReconstructedPacketNote({ client: fakeClient, reconstructed: rec, createdAtBlock: 10 });
     expect((fakeClient.notes.import as jest.Mock).mock.calls).toHaveLength(2);
   });

@@ -40,9 +40,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isSerializedNoteScript(value: unknown): value is SerializedNoteScript {
   if (!isRecord(value)) return false;
   return (
-    typeof value.root === 'string' &&
-    typeof value.byteLength === 'number' &&
-    typeof value.serializedBase64 === 'string'
+    typeof value.root === 'string' && typeof value.byteLength === 'number' && typeof value.serializedBase64 === 'string'
   );
 }
 

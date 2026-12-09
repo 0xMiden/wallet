@@ -808,13 +808,7 @@ const DISPATCH: Record<string, DispatchFn> = {
       assertWasmHoldCurrent(context.hold, 'in offscreen buildPswapConsumeRequest', step)
     ),
 
-  buildClaimPacketConsumeRequest: async (
-    _context,
-    client,
-    accountId: string,
-    slotsJson: string,
-    secretB64: string
-  ) => {
+  buildClaimPacketConsumeRequest: async (_context, client, accountId: string, slotsJson: string, secretB64: string) => {
     const slots = JSON.parse(slotsJson);
     let secretBytes: Uint8Array | undefined;
     if (secretB64) {

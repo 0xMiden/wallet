@@ -42,12 +42,9 @@ import { clearConnectivityIssue, markConnectivityIssue } from 'lib/miden/activit
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import { PublicError } from 'lib/miden/back/defaults';
 import { isOffscreenAvailable, proveViaOffscreen } from 'lib/miden/back/offscreen-prover';
-import {
-  buildConsumeClaimRequestFromLink,
-  importReconstructedPacketNote,
-  reconstructPacketSlotForReclaim,
-  type IConsumeClaimPacketLink
-} from 'lib/miden/claim-links';
+import { buildConsumeClaimRequestFromLink } from 'lib/miden/claim-links/lifecycle';
+import { importReconstructedPacketNote, reconstructPacketSlotForReclaim } from 'lib/miden/claim-links/transport';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
 import { ensureSdkWasmReady, isOtherNetworkGuardian } from 'lib/miden-chain/constants';
@@ -2363,8 +2360,7 @@ export class MidenClientInterface {
     slots: readonly IConsumeClaimPacketLink[],
     secretWordBytes32?: Uint8Array
   ): Promise<Uint8Array> {
-    const rpcClient =
-      this.network !== 'mock' ? new RpcClient(new Endpoint(getEffectiveRpcUrl())) : undefined;
+    const rpcClient = this.network !== 'mock' ? new RpcClient(new Endpoint(getEffectiveRpcUrl())) : undefined;
     let importedAny = false;
     for (const link of slots) {
       const existing = await this.client.notes.get(link.noteId).catch(() => null);

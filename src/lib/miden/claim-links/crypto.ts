@@ -214,7 +214,7 @@ export function splitPacketAmount(
     const span = ceiling > 1n ? ceiling - 1n : 0n;
     const unit = Math.min(0.999999999999, Math.max(0, rng()));
     const raw = 1n + BigInt(Math.floor(Number(span <= 1_000_000_000n ? span : 1_000_000_000n) * unit));
-    const share = span > 1_000_000_000n ? 1n + ((span * raw) / 1_000_000_000n) : raw;
+    const share = span > 1_000_000_000n ? 1n + (span * raw) / 1_000_000_000n : raw;
     const clamped = share < 1n ? 1n : share > maxSafe ? maxSafe : share;
     result.push(clamped);
     remaining -= clamped;

@@ -3,7 +3,8 @@ const state = {
   accounts: [] as any[],
   settings: {} as any,
   currentAccount: null as any,
-  ownMnemonic: false
+  ownMnemonic: false,
+  claimPacketSecrets: new Map<string, any>()
 };
 
 export class Vault {
@@ -114,5 +115,21 @@ export class Vault {
 
   async getAuthSecretKey(key: string) {
     return `secret:${key}`;
+  }
+
+  async saveClaimPacketSecret(bundle: { packId: string }) {
+    state.claimPacketSecrets.set(bundle.packId, bundle);
+  }
+
+  async getClaimPacketSecret(packId: string) {
+    return state.claimPacketSecrets.get(packId) ?? null;
+  }
+
+  async deleteClaimPacketSecret(packId: string) {
+    state.claimPacketSecrets.delete(packId);
+  }
+
+  async clearAllClaimPacketSecrets() {
+    state.claimPacketSecrets.clear();
   }
 }

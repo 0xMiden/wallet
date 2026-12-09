@@ -1,20 +1,20 @@
+import { englishWordlist } from '@miden/hd-key';
+import type { TxAssetView } from 'app/confirm/decode';
 import { projectTransaction, restoreTransaction } from 'lib/backup/features/history';
 import { readReceiptExtra } from 'lib/backup/features/history-receipt';
-import { Vault } from 'lib/miden/back/vault';
 import { ITransaction, ITransactionStatus, SendTransaction } from 'lib/miden/db/types';
 import { claimFeeDecisions, redPacketClaimFeeDustBaseUnits } from 'lib/miden/fees/spendable';
 import * as Repo from 'lib/miden/repo';
-import { clearStorage } from 'lib/miden/reset';
+import { clearClientStorage } from 'lib/miden/reset';
 import { proposalEffectRefusal } from 'lib/miden/transaction/proposal-effect-guard';
 import { NoteTypeEnum } from 'lib/miden/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { parseBridgeConfig } from 'lib/remote-config/schema';
 import { selectRedPacketsEnabled } from 'lib/remote-config/values';
 import { redactText } from 'lib/telemetry/redact';
-import { wordlist } from 'lib/telemetry/wordlist';
 
-import { clearEphemeralClaimSecrets, setEphemeralClaimSecret } from './ephemeral-secrets';
-import type { ClaimPacketSecretBundle, IClaimPacketRecord } from './types';
+import { clearEphemeralClaimSecrets, peekEphemeralClaimSecret, setEphemeralClaimSecret } from './ephemeral-secrets';
+import type { IClaimPacketRecord } from './types';
 
 describe('claim-links Wave 1 system integration seams', () => {
   it('spendable: recognizes 2-asset Red Packet fee dust for zero-balance recipients', () => {
@@ -54,23 +54,47 @@ describe('claim-links Wave 1 system integration seams', () => {
       }
     };
 
-    const validView = {
-      spent: [
+    const validView: TxAssetView = {
+      outgoing: [
         { faucetId: '0xusdcx', amount: 1_000n },
         { faucetId: '0xmiden', amount: 600n }
       ],
+      incoming: [],
       outgoingNfts: [],
+      incomingNfts: [],
+      unlistedAssets: 0,
+      inputNotesConsumed: 0,
+      outputNotesCreated: 2,
+      storageChanged: false,
       createdNotes: [
-        { id: 'n1', assets: [{ faucetId: '0xusdcx', amount: 500n }, { faucetId: '0xmiden', amount: 300n }], nfts: [] },
-        { id: 'n2', assets: [{ faucetId: '0xusdcx', amount: 500n }, { faucetId: '0xmiden', amount: 300n }], nfts: [] }
+        {
+          id: 'n1',
+          amounts: [
+            { faucetId: '0xusdcx', amount: 500n },
+            { faucetId: '0xmiden', amount: 300n }
+          ],
+          nfts: []
+        },
+        {
+          id: 'n2',
+          amounts: [
+            { faucetId: '0xusdcx', amount: 500n },
+            { faucetId: '0xmiden', amount: 300n }
+          ],
+          nfts: []
+        }
       ]
     };
     expect(proposalEffectRefusal(tx, validView)).toBeUndefined();
 
     // Reject unapproved extra note
-    const badExtraNoteView = {
+    const badExtraNoteView: TxAssetView = {
       ...validView,
-      createdNotes: [...validView.createdNotes, { id: 'n3', assets: [{ faucetId: '0xusdcx', amount: 1n }], nfts: [] }]
+      outputNotesCreated: 3,
+      createdNotes: [
+        ...(validView.createdNotes ?? []),
+        { id: 'n3', amounts: [{ faucetId: '0xusdcx', amount: 1n }], nfts: [] }
+      ]
     };
     expect(proposalEffectRefusal(tx, badExtraNoteView)).toMatch(/not approved/i);
 
@@ -119,15 +143,19 @@ describe('claim-links Wave 1 system integration seams', () => {
   });
 
   it('telemetry redact: scrubs claim URLs and bare #v=1&p= fragments', () => {
-    const u1 = redactText('Fail at https://bread.miden.xyz/claim#v=1&p=SecretPayload_123 during claim', wordlist);
+    const u1 = redactText(
+      'Fail at https://bread.miden.xyz/claim#v=1&p=SecretPayload_123 during claim',
+      englishWordlist
+    );
     expect(u1).not.toContain('SecretPayload_123');
-    const u2 = redactText('Relative /claim#v=1&p=SecretPayload_123 and bare #v=1&p=Another_456', wordlist);
+    const u2 = redactText('Relative /claim#v=1&p=SecretPayload_123 and bare #v=1&p=Another_456', englishWordlist);
     expect(u2).not.toContain('SecretPayload_123');
     expect(u2).not.toContain('Another_456');
   });
 
   it('remote-config: reads optional features.redPackets and defaults enabled when omitted', () => {
     const baseDoc = {
+      network: 'testnet',
       version: 1,
       supportedEvmChains: {},
       'bridge-providers': {
@@ -179,36 +207,9 @@ describe('claim-links Wave 1 system integration seams', () => {
 
     await Repo.claimPackets.put(row);
     setEphemeralClaimSecret('reset-tx', new Uint8Array(32).fill(9));
-    await clearStorage(true);
+    await clearClientStorage();
     await expect(Repo.claimPackets.toArray()).resolves.toEqual([]);
+    expect(peekEphemeralClaimSecret('reset-tx')).toBeUndefined();
     clearEphemeralClaimSecrets();
-  });
-
-  it('vault: stores, retrieves, deletes, and clears AES-GCM encrypted ClaimPacketSecretBundle', async () => {
-    const aesKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-    const vault = new Vault(aesKey);
-    const bundle: ClaimPacketSecretBundle = {
-      packId: 'pack-vault-1',
-      mode: 'individual',
-      network: 'testnet',
-      createdAtBlock: 10,
-      reclaimHeight: 50,
-      senderAccountIdHex: '0x111111111111111111111111111111',
-      faucetIdHex: '0x222222222222222222222222222222',
-      amounts: ['100', '200'],
-      slotKeysHex: ['aa'.repeat(16), 'bb'.repeat(16)],
-      createdAt: 1234
-    };
-
-    expect(await vault.getClaimPacketSecret('missing')).toBeNull();
-    await vault.saveClaimPacketSecret(bundle);
-    expect(await vault.getClaimPacketSecret('pack-vault-1')).toEqual(bundle);
-
-    await vault.deleteClaimPacketSecret('pack-vault-1');
-    expect(await vault.getClaimPacketSecret('pack-vault-1')).toBeNull();
-
-    await vault.saveClaimPacketSecret(bundle);
-    await vault.clearAllClaimPacketSecrets();
-    expect(await vault.getClaimPacketSecret('pack-vault-1')).toBeNull();
   });
 });

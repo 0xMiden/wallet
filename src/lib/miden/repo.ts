@@ -10,6 +10,7 @@ import Dexie, {
   type Table as TransactionTable
 } from 'dexie';
 
+import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import {
   annotateCrash,
   snapshotCrashDiagnostics,
@@ -26,7 +27,6 @@ import {
   RANGE_BOUND,
   yieldToEventLoop
 } from './db/index-query';
-import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import {
   canSupplyRecipientEvidence,
   IPerpsTransfer,
