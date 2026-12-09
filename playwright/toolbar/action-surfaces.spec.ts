@@ -487,6 +487,10 @@ for (const theme of ['light', 'dark'] as const) {
       await test.step('update the wallet before recording its warm reopen', async () => {
         expect((await sidebarSnapshot(updateFixtureSettings)).present).toBe(true);
       });
+      const foreground = context.pages().find(item => !item.isClosed() && item.url().includes('/fullpage.html'));
+      const neutralBackdrop = await context.newPage();
+      await neutralBackdrop.setContent('<body style="background:#e0e0e0"><h1>Control tab</h1></body>');
+      await neutralBackdrop.bringToFront();
       await test.step('open the packaged sidebar before starting capture', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
@@ -586,6 +590,8 @@ for (const theme of ['light', 'dark'] as const) {
           'native sidebar has no blank frames after its first wallet paint'
         ).toEqual([]);
       });
+      await neutralBackdrop.close();
+      await foreground?.bringToFront();
       await test.step('validate the cached Home and live layout on a separate reopen', async () => {
         activate();
         await expect.poll(panelCount).toBe(0);
