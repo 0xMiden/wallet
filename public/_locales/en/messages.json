@@ -13833,16 +13833,16 @@
     "englishSource": "Risk acceptance required"
   },
   "predictionsOnboardingRiskBody": {
-    "message": "Event shares pay $0.00 to $1.00 USDC at resolution and you can lose your entire purchase amount.",
-    "englishSource": "Event shares pay $0.00 to $1.00 USDC at resolution and you can lose your entire purchase amount."
+    "message": "Event shares pay 0.00 to 1.00 USDC at resolution and you can lose your entire purchase amount.",
+    "englishSource": "Event shares pay 0.00 to 1.00 USDC at resolution and you can lose your entire purchase amount."
   },
   "predictionsOnboardingRiskTitle": {
     "message": "Outcome risk disclosure",
     "englishSource": "Outcome risk disclosure"
   },
   "predictionsOnboardingSettlementBody": {
-    "message": "Markets trade in integer shares from $0.01 to $0.99 and settle automatically in Spot USDC.",
-    "englishSource": "Markets trade in integer shares from $0.01 to $0.99 and settle automatically in Spot USDC."
+    "message": "Markets trade in integer shares from 0.01 to 0.99 USDC and settle automatically in Spot USDC.",
+    "englishSource": "Markets trade in integer shares from 0.01 to 0.99 USDC and settle automatically in Spot USDC."
   },
   "predictionsOnboardingSettlementTitle": {
     "message": "Spot USDC settlement",
