@@ -207,11 +207,13 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     };
   }, [publicKey, networkName, rpcUrl]);
   // A change of the account, the network, the RPC or the page on screen ends the submit that is out: its request is
-  // aborted, a late answer saves and opens nothing, and the flow leaves its submitting state, so the review can be
-  // used or left. The Receive form this flow replaces reset the same way.
+  // aborted, a late answer saves and opens nothing, and the flow leaves its submitting state and puts the slide back
+  // (a completed slide takes no second confirmation until its reset key changes), so the review can be used or left.
+  // The Receive form this flow replaces reset the same way.
   useEffect(() => {
     submittingRef.current = false;
     setSubmitting(false);
+    setSlideResetKey(count => count + 1);
     return () => {
       submissionGenRef.current += 1;
       submissionAbort.current?.abort();

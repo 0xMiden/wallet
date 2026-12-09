@@ -640,6 +640,7 @@ describe('NearDepositFlow review and slide', () => {
     jest.mocked(requestOneClickQuote).mockReturnValue(new Promise(resolve => (answer = resolve)));
     fireEvent.click(screen.getByRole('button', { name: 'slide' }));
     expect(reviewProps?.confirmDisabled).toBe(true);
+    const resetKey = reviewProps?.confirmResetKey;
     const [, , , , signal] = jest.mocked(requestOneClickQuote).mock.calls[0] ?? [];
 
     mockPublicKey = 'other-account';
@@ -652,6 +653,8 @@ describe('NearDepositFlow review and slide', () => {
     expect(navigate).not.toHaveBeenCalled();
     expect(screen.queryByTestId('near-deposit-submit-failed')).not.toBeInTheDocument();
     expect(reviewProps?.confirmDisabled).toBe(false);
+    // The slide is put back: a completed slide takes no second confirmation until its reset key changes.
+    expect(reviewProps?.confirmResetKey).not.toBe(resetKey);
     expect(signal?.aborted).toBe(true);
     // The back works again: the review is not a dead end.
     act(() => {
@@ -666,6 +669,7 @@ describe('NearDepositFlow review and slide', () => {
     jest.mocked(requestOneClickQuote).mockReturnValue(new Promise(resolve => (answer = resolve)));
     jest.mocked(persistNearIntentsDeposit).mockResolvedValue('row 1');
     fireEvent.click(screen.getByRole('button', { name: 'slide' }));
+    const resetKey = reviewProps?.confirmResetKey;
     const [, , , , signal] = jest.mocked(requestOneClickQuote).mock.calls[0] ?? [];
 
     mockPageActive = false;
@@ -677,10 +681,11 @@ describe('NearDepositFlow review and slide', () => {
     expect(persistNearIntentsDeposit).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
     expect(signal?.aborted).toBe(true);
-    // Back on screen, the slide can run again.
+    // Back on screen, the slide can run again: it is enabled and put back.
     mockPageActive = true;
     view.rerender(<NearDepositFlow {...props()} />);
     expect(reviewProps?.confirmDisabled).toBe(false);
+    expect(reviewProps?.confirmResetKey).not.toBe(resetKey);
   });
 
   it('refuses a second slide and the back while a submit is out, and says a failed save', async () => {
