@@ -13421,6 +13421,14 @@
     "message": "Não foi possível carregar os endereços de negociação de Perps. Tente novamente.",
     "englishSource": "Unable to load Perps trading addresses. Please try again."
   },
+  "authReasonPredictionsSpotSend": {
+    "message": "Confirmar transferência Spot de previsões",
+    "englishSource": "Confirm Predictions spot transfer"
+  },
+  "authReasonPredictionsWithdraw": {
+    "message": "Confirmar saque de previsões",
+    "englishSource": "Confirm Predictions withdrawal"
+  },
   "commandPredictions": {
     "message": "Prever",
     "englishSource": "Predict"
@@ -13437,6 +13445,26 @@
     "message": "Taxa de ativação",
     "englishSource": "Account activation fee"
   },
+  "predictionsActiveAddressBadge": {
+    "message": "Active",
+    "englishSource": "Active"
+  },
+  "predictionsAlertFillBody": {
+    "message": "Abra a Miden Wallet para conferir sua atividade.",
+    "englishSource": "Open Miden Wallet to review your outcome activity."
+  },
+  "predictionsAlertFillTitle": {
+    "message": "Ordem de previsão atualizada",
+    "englishSource": "Prediction order updated"
+  },
+  "predictionsAlertSettledBody": {
+    "message": "Abra a Miden Wallet para ver o resultado.",
+    "englishSource": "Open Miden Wallet to check your settled outcome."
+  },
+  "predictionsAlertSettledTitle": {
+    "message": "Mercado de previsão liquidado",
+    "englishSource": "Prediction market settled"
+  },
   "predictionsAllOutcomes": {
     "message": "Todos os resultados",
     "englishSource": "All outcomes"
@@ -13452,6 +13480,15 @@
   "predictionsBackToMarkets": {
     "message": "Mercados",
     "englishSource": "Markets"
+  },
+  "predictionsBelowMinNotionalError": {
+    "message": "O valor mínimo da ordem é $min$.",
+    "englishSource": "Minimum order value is $min$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
   },
   "predictionsBookEmpty": {
     "message": "Sem liquidez no livro",
@@ -13488,6 +13525,10 @@
   "predictionsCancelOrder": {
     "message": "Cancelar",
     "englishSource": "Cancel"
+  },
+  "predictionsCancelOrderFailed": {
+    "message": "Não foi possível cancelar a ordem.",
+    "englishSource": "Could not cancel order."
   },
   "predictionsCashAvailableLabel": {
     "message": "Saldo USDC disponível",
@@ -13558,6 +13599,10 @@
     "message": "Apenas a venda de cotas existentes e o saque de USDC são permitidos.",
     "englishSource": "Only selling existing outcome shares and withdrawing USDC are permitted."
   },
+  "predictionsCostBasisLabel": {
+    "message": "Cost basis",
+    "englishSource": "Cost basis"
+  },
   "predictionsCreateAddressButton": {
     "message": "Criar novo endereço",
     "englishSource": "Create fresh trading address"
@@ -13611,6 +13656,14 @@
     "message": "Endereço de destino",
     "englishSource": "Trading address"
   },
+  "predictionsEmptyBookBody": {
+    "message": "Switch to Limit or try another outcome while the order book replenishes.",
+    "englishSource": "Switch to Limit or try another outcome while the order book replenishes."
+  },
+  "predictionsEmptyBookTitle": {
+    "message": "No liquidity available",
+    "englishSource": "No liquidity available"
+  },
   "predictionsEstCost": {
     "message": "Custo est.",
     "englishSource": "Est. cost"
@@ -13623,6 +13676,15 @@
     "message": "Retorno est.",
     "englishSource": "Est. proceeds"
   },
+  "predictionsEstUsdValue": {
+    "message": "≈ $amount$",
+    "englishSource": "≈ $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "predictionsEstimatedSpotCredit": {
     "message": "Crédito USDC Spot",
     "englishSource": "Spot USDC credit"
@@ -13634,6 +13696,10 @@
   "predictionsExploreBadge": {
     "message": "HIP-4",
     "englishSource": "HIP-4"
+  },
+  "predictionsExploreLiveBadge": {
+    "message": "Ao vivo",
+    "englishSource": "Live"
   },
   "predictionsExploreLiveMarketsSubtitle": {
     "message": "$count$ mercados ativos disponíveis",
@@ -13652,6 +13718,10 @@
     "message": "Contratos de eventos e probabilidades",
     "englishSource": "Event contracts & live probabilities"
   },
+  "predictionsExploreSubtitleShort": {
+    "message": "Negocie probabilidades ao vivo",
+    "englishSource": "Trade live event odds"
+  },
   "predictionsFeedStaleBody": {
     "message": "Preços ao vivo pausados. Reconectando automaticamente.",
     "englishSource": "Live price updates paused. Reconnecting automatically before allowing new trades."
@@ -13668,6 +13738,10 @@
     "message": "Taxa estimada",
     "englishSource": "Estimated fee"
   },
+  "predictionsFundingQuoteFailed": {
+    "message": "Não foi possível obter cotação. Tente novamente.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
   "predictionsFundingRailCctp": {
     "message": "Ponte USDC Arbitrum",
     "englishSource": "Arbitrum USDC Bridge"
@@ -13679,6 +13753,10 @@
   "predictionsFundingRailNear": {
     "message": "USDC Spot instantâneo (NEAR)",
     "englishSource": "Instant Spot USDC (NEAR)"
+  },
+  "predictionsFundingSubmitFailed": {
+    "message": "Não foi possível enviar a transferência.",
+    "englishSource": "Funding transfer could not be submitted."
   },
   "predictionsHighSlippageBody": {
     "message": "O preço estimado varia $pct$% do valor médio.",
@@ -13725,6 +13803,10 @@
     "message": "Valor implícito",
     "englishSource": "Implied value"
   },
+  "predictionsInsufficientSharesError": {
+    "message": "Excede as cotas disponíveis.",
+    "englishSource": "Exceeds available shares."
+  },
   "predictionsInsufficientSpotBody": {
     "message": "A ordem requer $needed$, saldo disponível é $available$.",
     "englishSource": "Order requires $needed$, Spot USDC balance is $available$.",
@@ -13740,6 +13822,14 @@
   "predictionsInsufficientSpotTitle": {
     "message": "USDC Spot insuficiente",
     "englishSource": "Insufficient Spot USDC"
+  },
+  "predictionsInsufficientWalletUsdc": {
+    "message": "Exceeds available wallet USDC balance.",
+    "englishSource": "Exceeds available wallet USDC balance."
+  },
+  "predictionsInvalidLimitPrice": {
+    "message": "Insira um preço limite entre 1¢ e 99¢.",
+    "englishSource": "Enter a limit price between 1¢ and 99¢."
   },
   "predictionsLimitPriceCents": {
     "message": "Preço limite (¢)",
@@ -13795,6 +13885,15 @@
     "message": "Reserva máx.",
     "englishSource": "Max reservation"
   },
+  "predictionsMaxReservationHint": {
+    "message": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "englishSource": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
   "predictionsMoreOutcomes": {
     "message": "+$count$ resultados",
     "englishSource": "+$count$ more outcomes",
@@ -13803,6 +13902,10 @@
         "content": "$1"
       }
     }
+  },
+  "predictionsMoreOutcomesOne": {
+    "message": "+1 outro resultado",
+    "englishSource": "+1 more outcome"
   },
   "predictionsNo": {
     "message": "Não",
@@ -13815,6 +13918,14 @@
   "predictionsNoOpenOrders": {
     "message": "Sem ordens abertas",
     "englishSource": "No open orders"
+  },
+  "predictionsNotificationChannelDescription": {
+    "message": "Alertas privados de ordens e liquidações",
+    "englishSource": "Privacy-preserving outcome settlement and order alerts"
+  },
+  "predictionsNotificationChannelName": {
+    "message": "Alertas de previsões",
+    "englishSource": "Prediction Alerts"
   },
   "predictionsOnboardingAcceptLabel": {
     "message": "Entendo os riscos e as regras de liquidação",
@@ -13841,16 +13952,16 @@
     "englishSource": "Risk acceptance required"
   },
   "predictionsOnboardingRiskBody": {
-    "message": "Cotas pagam de $0.00 a $1.00 USDC na liquidação; há risco de perda total.",
-    "englishSource": "Event shares pay $0.00 to $1.00 USDC at resolution and you can lose your entire purchase amount."
+    "message": "As ações de evento pagam de 0,00 a 1,00 USDC na liquidação, e você pode perder todo o valor da sua compra.",
+    "englishSource": "Event shares pay 0.00 to 1.00 USDC at resolution and you can lose your entire purchase amount."
   },
   "predictionsOnboardingRiskTitle": {
     "message": "Aviso de risco",
     "englishSource": "Outcome risk disclosure"
   },
   "predictionsOnboardingSettlementBody": {
-    "message": "Cotas inteiras de $0.01 a $0.99 com liquidação automática em USDC Spot.",
-    "englishSource": "Markets trade in integer shares from $0.01 to $0.99 and settle automatically in Spot USDC."
+    "message": "Os mercados negociam em frações inteiras de 0,01 a 0,99 USDC e são liquidados automaticamente em USDC à vista.",
+    "englishSource": "Markets trade in integer shares from 0.01 to 0.99 USDC and settle automatically in Spot USDC."
   },
   "predictionsOnboardingSettlementTitle": {
     "message": "Liquidação em USDC Spot",
@@ -13893,9 +14004,17 @@
     "message": "Mercado",
     "englishSource": "Market"
   },
+  "predictionsOrderSubmitFailed": {
+    "message": "Falha ao enviar ordem. Verifique o saldo.",
+    "englishSource": "Could not submit order. Check balance and try again."
+  },
   "predictionsOrderTitle": {
     "message": "Enviar ordem",
     "englishSource": "Place order"
+  },
+  "predictionsOrderValidationError": {
+    "message": "Verifique os detalhes da ordem antes de enviar.",
+    "englishSource": "Check your order details before submitting."
   },
   "predictionsOutcomeFallbackTitle": {
     "message": "Resultado #$id$",
@@ -13927,6 +14046,10 @@
       }
     }
   },
+  "predictionsOutcomesCountOne": {
+    "message": "1 resultado",
+    "englishSource": "1 outcome"
+  },
   "predictionsPayoutOnWin": {
     "message": "Retorno se vencer",
     "englishSource": "Payout if right"
@@ -13938,6 +14061,10 @@
   "predictionsPortfolioValue": {
     "message": "Saldo previsões",
     "englishSource": "Predictions balance"
+  },
+  "predictionsPositionActionFailed": {
+    "message": "Não foi possível atualizar as cotas.",
+    "englishSource": "Could not update shares. Try again."
   },
   "predictionsPositionDetailTitle": {
     "message": "Posição",
@@ -13952,9 +14079,21 @@
       }
     }
   },
+  "predictionsPositionsCountOne": {
+    "message": "1 posição",
+    "englishSource": "1 position"
+  },
+  "predictionsRealizedPnlLabel": {
+    "message": "Net P&L",
+    "englishSource": "Net P&L"
+  },
   "predictionsRecoveryDescription": {
     "message": "Escaneia endereços de previsões em busca de USDC ou cotas.",
     "englishSource": "Scan wallet-derived isolated prediction addresses for USDC or outcome shares."
+  },
+  "predictionsRecoveryFailed": {
+    "message": "Falha ao escanear endereços.",
+    "englishSource": "Address scan failed. Try again."
   },
   "predictionsRecoveryLinkTitle": {
     "message": "Recuperar saldos de previsões",
@@ -13971,6 +14110,15 @@
   "predictionsRecoveryScanMore": {
     "message": "Escanear próximos",
     "englishSource": "Scan next batch"
+  },
+  "predictionsRecoveryScannedRange": {
+    "message": "Scanned addresses #1–$count$",
+    "englishSource": "Scanned addresses #1–$count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   },
   "predictionsRecoveryTitle": {
     "message": "Recuperação de previsões",
@@ -13996,12 +14144,24 @@
     "message": "Nível escalar implícito",
     "englishSource": "Implied scalar level"
   },
+  "predictionsScalarChartUnitHint": {
+    "message": "0–100¢ · $low$–$high$",
+    "englishSource": "0–100¢ · $low$–$high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
   "predictionsScalarFormulaNote": {
     "message": "Fração escalar igual a (Final - $low$) / ($high$ - $low$).",
     "englishSource": "Scalar payout fraction equals clamped (Final - $low$) / ($high$ - $low$).",
     "placeholders": {
       "low": {
-        "content": "$1"
+        "content": "$3"
       },
       "high": {
         "content": "$2"
@@ -14017,6 +14177,21 @@
       },
       "high": {
         "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeSubtitle": {
+    "message": "Faixa $low$ – $high$ · $pct$ da faixa",
+    "englishSource": "Range $low$ – $high$ · $pct$ of range",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
       }
     }
   },
@@ -14036,13 +14211,29 @@
     "message": "Vender posição",
     "englishSource": "Sell position"
   },
+  "predictionsSettledAtLabel": {
+    "message": "Liquidado",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledAutoUsdcNote": {
+    "message": "Cotas vencedoras são liquidadas automaticamente no seu saldo Spot USDC.",
+    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
+  },
   "predictionsSettledBadge": {
     "message": "Liquidado",
     "englishSource": "Settled"
   },
+  "predictionsSettledPayoutLabel": {
+    "message": "Payout credited",
+    "englishSource": "Payout credited"
+  },
   "predictionsSettledReceiptTitle": {
     "message": "Recibo de liquidação",
     "englishSource": "Settlement receipt"
+  },
+  "predictionsSettledSharesLabel": {
+    "message": "Shares settled",
+    "englishSource": "Shares settled"
   },
   "predictionsSharesAvailableLabel": {
     "message": "$count$ cotas disp.",
@@ -14052,6 +14243,10 @@
         "content": "$1"
       }
     }
+  },
+  "predictionsSharesAvailableLabelOne": {
+    "message": "1 cota em carteira",
+    "englishSource": "1 share held"
   },
   "predictionsSharesLabel": {
     "message": "Cotas",
@@ -14156,6 +14351,10 @@
     "message": "Valor de saque (USDC)",
     "englishSource": "Withdraw amount (USDC)"
   },
+  "predictionsWithdrawFailed": {
+    "message": "Saque falhou. Tente novamente.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
   "predictionsWithdrawFeeNotice": {
     "message": "Saque mínimo de $min$ USDC. Saldos são reconciliados automaticamente.",
     "englishSource": "Minimum withdrawal $min$ USDC. Withdrawals reconcile Spot and linked subaccount USDC automatically.",
@@ -14164,6 +14363,14 @@
         "content": "$1"
       }
     }
+  },
+  "predictionsWithdrawInFlightBody": {
+    "message": "Wait for the active withdrawal to finish in History before starting another.",
+    "englishSource": "Wait for the active withdrawal to finish in History before starting another."
+  },
+  "predictionsWithdrawInFlightTitle": {
+    "message": "Withdrawal in progress",
+    "englishSource": "Withdrawal in progress"
   },
   "predictionsWithdrawMinError": {
     "message": "Informe pelo menos $min$ USDC",
@@ -14189,212 +14396,5 @@
   "predictionsYourPositions": {
     "message": "Suas posições",
     "englishSource": "Your positions"
-  },
-  "authReasonPredictionsWithdraw": {
-    "message": "Confirmar saque de previsões",
-    "englishSource": "Confirm Predictions withdrawal"
-  },
-  "authReasonPredictionsSpotSend": {
-    "message": "Confirmar transferência Spot de previsões",
-    "englishSource": "Confirm Predictions spot transfer"
-  },
-  "predictionsCancelOrderFailed": {
-    "message": "Não foi possível cancelar a ordem.",
-    "englishSource": "Could not cancel order."
-  },
-  "predictionsFundingQuoteFailed": {
-    "message": "Não foi possível obter cotação. Tente novamente.",
-    "englishSource": "Could not fetch a funding quote. Try again."
-  },
-  "predictionsFundingSubmitFailed": {
-    "message": "Não foi possível enviar a transferência.",
-    "englishSource": "Funding transfer could not be submitted."
-  },
-  "predictionsOrderSubmitFailed": {
-    "message": "Falha ao enviar ordem. Verifique o saldo.",
-    "englishSource": "Could not submit order. Check balance and try again."
-  },
-  "predictionsOrderValidationError": {
-    "message": "Verifique os detalhes da ordem antes de enviar.",
-    "englishSource": "Check your order details before submitting."
-  },
-  "predictionsPositionActionFailed": {
-    "message": "Não foi possível atualizar as cotas.",
-    "englishSource": "Could not update shares. Try again."
-  },
-  "predictionsRecoveryFailed": {
-    "message": "Falha ao escanear endereços.",
-    "englishSource": "Address scan failed. Try again."
-  },
-  "predictionsWithdrawFailed": {
-    "message": "Saque falhou. Tente novamente.",
-    "englishSource": "Withdrawal failed. Try again."
-  },
-  "predictionsAlertFillTitle": {
-    "message": "Ordem de previsão atualizada",
-    "englishSource": "Prediction order updated"
-  },
-  "predictionsAlertFillBody": {
-    "message": "Abra a Miden Wallet para conferir sua atividade.",
-    "englishSource": "Open Miden Wallet to review your outcome activity."
-  },
-  "predictionsAlertSettledTitle": {
-    "message": "Mercado de previsão liquidado",
-    "englishSource": "Prediction market settled"
-  },
-  "predictionsAlertSettledBody": {
-    "message": "Abra a Miden Wallet para ver o resultado.",
-    "englishSource": "Open Miden Wallet to check your settled outcome."
-  },
-  "predictionsNotificationChannelName": {
-    "message": "Alertas de previsões",
-    "englishSource": "Prediction Alerts"
-  },
-  "predictionsNotificationChannelDescription": {
-    "message": "Alertas privados de ordens e liquidações",
-    "englishSource": "Privacy-preserving outcome settlement and order alerts"
-  },
-  "predictionsBelowMinNotionalError": {
-    "message": "O valor mínimo da ordem é $min$.",
-    "englishSource": "Minimum order value is $min$.",
-    "placeholders": {
-      "min": {
-        "content": "$1"
-      }
-    }
-  },
-  "predictionsExploreLiveBadge": {
-    "message": "Ao vivo",
-    "englishSource": "Live"
-  },
-  "predictionsExploreSubtitleShort": {
-    "message": "Negocie probabilidades ao vivo",
-    "englishSource": "Trade live event odds"
-  },
-  "predictionsInsufficientSharesError": {
-    "message": "Excede as cotas disponíveis.",
-    "englishSource": "Exceeds available shares."
-  },
-  "predictionsInvalidLimitPrice": {
-    "message": "Insira um preço limite entre 1¢ e 99¢.",
-    "englishSource": "Enter a limit price between 1¢ and 99¢."
-  },
-  "predictionsMoreOutcomesOne": {
-    "message": "+1 outro resultado",
-    "englishSource": "+1 more outcome"
-  },
-  "predictionsOutcomesCountOne": {
-    "message": "1 resultado",
-    "englishSource": "1 outcome"
-  },
-  "predictionsPositionsCountOne": {
-    "message": "1 posição",
-    "englishSource": "1 position"
-  },
-  "predictionsScalarRangeSubtitle": {
-    "message": "Faixa $low$ – $high$ · $pct$ da faixa",
-    "englishSource": "Range $low$ – $high$ · $pct$ of range",
-    "placeholders": {
-      "low": {
-        "content": "$1"
-      },
-      "high": {
-        "content": "$2"
-      },
-      "pct": {
-        "content": "$3"
-      }
-    }
-  },
-  "predictionsSettledAtLabel": {
-    "message": "Liquidado",
-    "englishSource": "Settled"
-  },
-  "predictionsSettledAutoUsdcNote": {
-    "message": "Cotas vencedoras são liquidadas automaticamente no seu saldo Spot USDC.",
-    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
-  },
-  "predictionsSharesAvailableLabelOne": {
-    "message": "1 cota em carteira",
-    "englishSource": "1 share held"
-  },
-  "predictionsActiveAddressBadge": {
-    "message": "Active",
-    "englishSource": "Active"
-  },
-  "predictionsCostBasisLabel": {
-    "message": "Cost basis",
-    "englishSource": "Cost basis"
-  },
-  "predictionsEmptyBookTitle": {
-    "message": "No liquidity available",
-    "englishSource": "No liquidity available"
-  },
-  "predictionsEmptyBookBody": {
-    "message": "Switch to Limit or try another outcome while the order book replenishes.",
-    "englishSource": "Switch to Limit or try another outcome while the order book replenishes."
-  },
-  "predictionsEstUsdValue": {
-    "message": "≈ $amount$",
-    "englishSource": "≈ $amount$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
-  },
-  "predictionsInsufficientWalletUsdc": {
-    "message": "Exceeds available wallet USDC balance.",
-    "englishSource": "Exceeds available wallet USDC balance."
-  },
-  "predictionsMaxReservationHint": {
-    "message": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
-    "englishSource": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
-    "placeholders": {
-      "pct": {
-        "content": "$1"
-      }
-    }
-  },
-  "predictionsRealizedPnlLabel": {
-    "message": "Net P&L",
-    "englishSource": "Net P&L"
-  },
-  "predictionsRecoveryScannedRange": {
-    "message": "Scanned addresses #1–$count$",
-    "englishSource": "Scanned addresses #1–$count$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
-  "predictionsScalarChartUnitHint": {
-    "message": "0–100¢ · $low$–$high$",
-    "englishSource": "0–100¢ · $low$–$high$",
-    "placeholders": {
-      "low": {
-        "content": "$1"
-      },
-      "high": {
-        "content": "$2"
-      }
-    }
-  },
-  "predictionsSettledPayoutLabel": {
-    "message": "Payout credited",
-    "englishSource": "Payout credited"
-  },
-  "predictionsSettledSharesLabel": {
-    "message": "Shares settled",
-    "englishSource": "Shares settled"
-  },
-  "predictionsWithdrawInFlightTitle": {
-    "message": "Withdrawal in progress",
-    "englishSource": "Withdrawal in progress"
-  },
-  "predictionsWithdrawInFlightBody": {
-    "message": "Wait for the active withdrawal to finish in History before starting another.",
-    "englishSource": "Wait for the active withdrawal to finish in History before starting another."
   }
 }

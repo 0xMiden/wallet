@@ -1,12 +1,21 @@
+import BigNumber from 'bignumber.js';
+import type { Address } from 'viem';
+
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
 import { fetchOneClickStatus, requestOneClickQuote } from 'lib/one-click/client';
 import { getPredictionsNearIntentsConfig } from 'lib/one-click/config';
 import { initiateOneClickMidenDeposit } from 'lib/one-click/tracking';
 import { wakePerpsMidenTransactionProcessor } from 'lib/perps/funding/adapter';
 import { buildNearIntentsAdapterCore } from 'lib/perps/funding/near-intents-core';
-import { PREDICTIONS_HYPERCORE_ACTIVATION_FEE_USD, PREDICTIONS_WITHDRAW3_MIN_USD } from 'lib/predictions/config';
+import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
+import {
+  PREDICTIONS_DUST_EXPOSURE_USD,
+  PREDICTIONS_HYPERCORE_ACTIVATION_FEE_USD,
+  PREDICTIONS_WITHDRAW3_MIN_USD
+} from 'lib/predictions/config';
 import { formatPredictionsDecimal } from 'lib/predictions/precision';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import {
   buildDexiePredictionsTransferStore,
@@ -14,6 +23,8 @@ import {
   markPredictionsTransferFailedBestEffort,
   sumAvailableFundingUsd,
   type PredictionsFundingAdapter,
+  type PredictionsFundingPollOptions,
+  type PredictionsFundingPollResult,
   type PredictionsTransferStore
 } from './adapter';
 
@@ -37,7 +48,7 @@ export function buildNearIntentsPredictionsFundingAdapter(
 ): PredictionsFundingAdapter {
   const transferStore = deps.transferStore ?? buildDexiePredictionsTransferStore();
   const getNow = deps.getNow ?? (() => Date.now());
-  return buildNearIntentsAdapterCore<IPredictionsTransfer>({
+  const core = buildNearIntentsAdapterCore<IPredictionsTransfer>({
     label: 'Predictions',
     idPrefix: 'pred-ni',
     mutexPrefix: 'predictions-spot',
@@ -74,4 +85,87 @@ export function buildNearIntentsPredictionsFundingAdapter(
       sumAvailableFundingUsd: (addr, signal) => sumAvailableFundingUsd(deps.venueClient, addr, signal)
     }
   });
+
+  async function trySweepLandedPerpToSpot(
+    row: IPredictionsTransfer,
+    snapshot: BridgeConfigSnapshot,
+    opts?: PredictionsFundingPollOptions
+  ): Promise<boolean> {
+    const outerSignal = opts?.signal;
+    throwIfAborted(outerSignal);
+    const network = snapshot.config?.predictions?.isTestnet ? 'testnet' : 'mainnet';
+    const burnerAddr = row.burnerAddress.toLowerCase() as Address;
+    try {
+      await withPerpsMutex(
+        `predictions-spot:${burnerAddr}`,
+        lockSignal =>
+          withLinkedSignal(outerSignal, lockSignal, async signal => {
+            throwIfAborted(signal);
+            const ch = await deps.venueClient.fetchClearinghouseState(burnerAddr, signal);
+            const perpWithdrawable = BigNumber.max(0, new BigNumber(ch?.withdrawable ?? '0'));
+            if (perpWithdrawable.gt(PREDICTIONS_DUST_EXPOSURE_USD)) {
+              throwIfAborted(signal);
+              await deps.venueClient.usdClassTransfer(
+                network,
+                row.accountId,
+                row.burnerIndex,
+                burnerAddr,
+                formatPredictionsDecimal(perpWithdrawable),
+                false,
+                signal
+              );
+            }
+          }),
+        90_000
+      );
+      return true;
+    } catch (err) {
+      throwIfAborted(outerSignal);
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw err;
+      }
+      return false;
+    }
+  }
+
+  async function sweepLandedPerpToSpot(
+    row: IPredictionsTransfer,
+    snapshot: BridgeConfigSnapshot,
+    opts?: PredictionsFundingPollOptions
+  ): Promise<PredictionsFundingPollResult> {
+    if (await trySweepLandedPerpToSpot(row, snapshot, opts)) {
+      return { status: 'completed', clearSubstage: true };
+    }
+    return {
+      status: 'settling',
+      substage: 'awaiting-hypercore-sweep',
+      sweepPendingSince: row.sweepPendingSince ?? getNow()
+    };
+  }
+
+  return {
+    ...core,
+    async pollTransferStatus(row, snapshot, opts) {
+      const shouldSweepDeposit =
+        row.direction === 'deposit' &&
+        row.restoredFromBackup !== true &&
+        row.status !== 'restored' &&
+        opts?.closeOnly !== true;
+
+      if (shouldSweepDeposit && row.status === 'settling' && row.substage === 'awaiting-hypercore-sweep') {
+        return sweepLandedPerpToSpot(row, snapshot, opts);
+      }
+
+      const poll = await core.pollTransferStatus(row, snapshot, opts);
+      if (shouldSweepDeposit && poll.status === 'settling') {
+        await trySweepLandedPerpToSpot(row, snapshot, opts);
+        return poll;
+      }
+      if (shouldSweepDeposit && poll.status === 'completed') {
+        const swept = await sweepLandedPerpToSpot(row, snapshot, opts);
+        return { ...poll, ...swept };
+      }
+      return poll;
+    }
+  };
 }

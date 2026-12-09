@@ -53,7 +53,7 @@ function makeStore() {
 }
 
 describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
-  it('forwards AbortSignal through fetchStatus and completes deposits directly without Perp sweep', async () => {
+  it('forwards AbortSignal through fetchStatus, auto-sweeps landed Perp margin to Spot, and retries safely on transient failure', async () => {
     const fetchStatus = jest.fn(async () => ({
       correlationId: 'c1',
       status: 'SUCCESS' as const,
@@ -66,38 +66,115 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
         nearTxHashes: []
       }
     }));
+    const fetchClearinghouseState = jest
+      .fn()
+      .mockResolvedValueOnce({ withdrawable: '0' })
+      .mockResolvedValueOnce({ withdrawable: '14.648664' })
+      .mockResolvedValueOnce({ withdrawable: '14.648664' })
+      .mockResolvedValueOnce({ withdrawable: '14.648664' });
+    const usdClassTransfer = jest
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('temporary RPC hiccup'))
+      .mockResolvedValueOnce(undefined);
 
     const adapter = buildNearIntentsPredictionsFundingAdapter({
       getConfig: () => NEAR_CFG,
       fetchStatus: fetchStatus as unknown as typeof import('lib/one-click/client').fetchOneClickStatus,
       venueClient: {
         fetchSpotClearinghouseState: jest.fn(),
-        fetchClearinghouseState: jest.fn(),
-        usdClassTransfer: jest.fn(),
+        fetchClearinghouseState: fetchClearinghouseState as never,
+        usdClassTransfer,
         spotSend: jest.fn()
-      }
+      },
+      getNow: () => 12_000
     });
 
+    const baseDepositRow: IPredictionsTransfer = {
+      id: 't1',
+      accountId: 'acc',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'submitted',
+      amountUsd: '25',
+      depositAddress: DEPOSIT_ADDR,
+      createdAt: 1,
+      updatedAt: 1
+    };
+
     const ac = new AbortController();
-    const res = await adapter.pollTransferStatus(
+    const resNoPerp = await adapter.pollTransferStatus(baseDepositRow, SNAPSHOT, { signal: ac.signal });
+    expect(resNoPerp).toEqual({
+      status: 'completed',
+      txHash: '0xdest',
+      errorMessage: undefined,
+      clearSubstage: true
+    });
+    expect(fetchStatus).toHaveBeenCalledWith(NEAR_CFG, DEPOSIT_ADDR, undefined, undefined, undefined, ac.signal);
+    expect(usdClassTransfer).not.toHaveBeenCalled();
+
+    // Landed Perp margin is automatically swept to Spot (`toPerp: false`).
+    const resSwept = await adapter.pollTransferStatus(baseDepositRow, SNAPSHOT, { signal: ac.signal });
+    expect(resSwept).toEqual({
+      status: 'completed',
+      txHash: '0xdest',
+      errorMessage: undefined,
+      clearSubstage: true
+    });
+    expect(usdClassTransfer).toHaveBeenCalledWith(
+      'mainnet',
+      'acc',
+      0,
+      BURNER.toLowerCase(),
+      '14.648664',
+      false,
+      expect.any(AbortSignal)
+    );
+
+    // Transient sweep failure parks the row in `settling` / `awaiting-hypercore-sweep`, then retries directly without re-polling 1Click.
+    const resParked = await adapter.pollTransferStatus(baseDepositRow, SNAPSHOT, { signal: ac.signal });
+    expect(resParked).toEqual({
+      status: 'settling',
+      txHash: '0xdest',
+      errorMessage: undefined,
+      substage: 'awaiting-hypercore-sweep',
+      sweepPendingSince: 12_000
+    });
+    fetchStatus.mockClear();
+    const resRetry = await adapter.pollTransferStatus(
       {
-        id: 't1',
-        accountId: 'acc',
-        burnerIndex: 0,
-        burnerAddress: BURNER,
-        direction: 'deposit',
-        rail: 'near-intents',
-        status: 'submitted',
-        amountUsd: '25',
-        depositAddress: DEPOSIT_ADDR,
-        createdAt: 1,
-        updatedAt: 1
+        ...baseDepositRow,
+        status: 'settling',
+        substage: 'awaiting-hypercore-sweep',
+        sweepPendingSince: 12_000
       },
       SNAPSHOT,
       { signal: ac.signal }
     );
-    expect(res).toEqual({ status: 'completed', txHash: '0xdest', errorMessage: undefined });
-    expect(fetchStatus).toHaveBeenCalledWith(NEAR_CFG, DEPOSIT_ADDR, undefined, undefined, undefined, ac.signal);
+    expect(fetchStatus).not.toHaveBeenCalled();
+    expect(resRetry).toEqual({ status: 'completed', clearSubstage: true });
+
+    // Close-Only or restored rows bypass the sweep.
+    await expect(
+      adapter.pollTransferStatus(baseDepositRow, SNAPSHOT, { closeOnly: true, signal: ac.signal })
+    ).resolves.toEqual({ status: 'completed', txHash: '0xdest', errorMessage: undefined });
+    await expect(
+      adapter.pollTransferStatus({ ...baseDepositRow, restoredFromBackup: true }, SNAPSHOT, { signal: ac.signal })
+    ).resolves.toEqual({ status: 'completed', txHash: '0xdest', errorMessage: undefined });
+
+    // Missing withdrawable defaults to 0 (no sweep), while AbortError rethrows instead of parking in settling.
+    fetchClearinghouseState.mockResolvedValueOnce({});
+    await expect(adapter.pollTransferStatus(baseDepositRow, SNAPSHOT, { signal: ac.signal })).resolves.toEqual({
+      status: 'completed',
+      txHash: '0xdest',
+      errorMessage: undefined,
+      clearSubstage: true
+    });
+    const abortErr = Object.assign(new Error('aborted'), { name: 'AbortError' });
+    fetchClearinghouseState.mockRejectedValueOnce(abortErr);
+    await expect(adapter.pollTransferStatus(baseDepositRow, SNAPSHOT)).rejects.toThrow('aborted');
   });
 
   it('pre-checks Spot+Perp balance before persisting pending, moves only Spot deficit from Perp, and never rolls back on failure', async () => {
@@ -276,5 +353,93 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
 
     fetchStatus.mockRejectedValueOnce(new Error('HTTP 404 Not Found'));
     await expect(adapter.pollTransferStatus(submittedRow, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
+  });
+
+  it('sweeps landed Perp margin to Spot while 1Click status is still PROCESSING without promoting row to completed', async () => {
+    const fetchStatus = jest.fn(async () => ({
+      correlationId: 'c-settling',
+      status: 'PROCESSING' as const,
+      updatedAt: '2026-12-08T00:00:00Z',
+      quoteResponse: { correlationId: 'c-settling', quote: { depositAddress: DEPOSIT_ADDR } },
+      swapDetails: {
+        originChainTxHashes: [],
+        destinationChainTxHashes: [{ hash: '0xhl-send' }],
+        intentHashes: [],
+        nearTxHashes: []
+      }
+    }));
+    const fetchClearinghouseState = jest
+      .fn()
+      .mockResolvedValueOnce({ withdrawable: '14.648664' })
+      .mockResolvedValueOnce({ withdrawable: '0' })
+      .mockResolvedValueOnce({ withdrawable: '14.648664' })
+      .mockResolvedValueOnce({ withdrawable: '14.648664' });
+    const usdClassTransfer = jest
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('temporary HL hiccup'));
+
+    const adapter = buildNearIntentsPredictionsFundingAdapter({
+      getConfig: () => NEAR_CFG,
+      fetchStatus: fetchStatus as unknown as typeof import('lib/one-click/client').fetchOneClickStatus,
+      venueClient: {
+        fetchSpotClearinghouseState: jest.fn(),
+        fetchClearinghouseState: fetchClearinghouseState as never,
+        usdClassTransfer,
+        spotSend: jest.fn()
+      },
+      getNow: () => 25_000
+    });
+
+    const depositRow: IPredictionsTransfer = {
+      id: 't-settling',
+      accountId: 'acc',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'submitted',
+      amountUsd: '15',
+      depositAddress: DEPOSIT_ADDR,
+      createdAt: 1,
+      updatedAt: 1
+    };
+
+    const resSwept = await adapter.pollTransferStatus(depositRow, SNAPSHOT);
+    expect(resSwept).toEqual({
+      status: 'settling',
+      txHash: '0xhl-send',
+      errorMessage: undefined
+    });
+    expect(usdClassTransfer).toHaveBeenCalledTimes(1);
+    expect(usdClassTransfer).toHaveBeenCalledWith(
+      'mainnet',
+      'acc',
+      0,
+      BURNER.toLowerCase(),
+      '14.648664',
+      false,
+      expect.any(AbortSignal)
+    );
+
+    // When withdrawable is 0 (dust/not yet landed), no sweep is sent.
+    usdClassTransfer.mockClear();
+    await expect(adapter.pollTransferStatus(depositRow, SNAPSHOT)).resolves.toMatchObject({ status: 'settling' });
+    expect(usdClassTransfer).not.toHaveBeenCalled();
+
+    // Non-abort error during best-effort sweep is swallowed and keeps `settling`.
+    await expect(adapter.pollTransferStatus(depositRow, SNAPSHOT)).resolves.toMatchObject({ status: 'settling' });
+    expect(usdClassTransfer).toHaveBeenCalledTimes(1);
+
+    // AbortError propagates instead of being swallowed.
+    usdClassTransfer.mockRejectedValueOnce(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    await expect(adapter.pollTransferStatus(depositRow, SNAPSHOT)).rejects.toThrow('aborted');
+
+    // closeOnly skips best-effort sweep while still tracking status.
+    usdClassTransfer.mockClear();
+    await expect(adapter.pollTransferStatus(depositRow, SNAPSHOT, { closeOnly: true })).resolves.toMatchObject({
+      status: 'settling'
+    });
+    expect(usdClassTransfer).not.toHaveBeenCalled();
   });
 });
