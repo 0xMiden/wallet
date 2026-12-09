@@ -8,8 +8,11 @@ import { getEarnMarket } from 'lib/remote-config/values';
 import { getCurrentMidenBlock } from './chain';
 import { EpochCollateralNoteMismatchError } from './collateral-guard';
 import {
+  type EarnDepositReview,
+  EarnDepositReviewChangedError,
   type OpenEarnPositionArgs,
   openEarnPosition,
+  quoteEarnDeposit,
   pollEarnIntentStatus,
   reconcileEarnDeposits,
   resolveEarnIntentOutcome
@@ -555,16 +558,32 @@ const mockCreateEarnP2IDENote = createEarnP2IDENote as jest.MockedFunction<typeo
  * by transactions.guardian.test.ts, not here.)
  */
 describe('openEarnPosition guards', () => {
-  const baseArgs = (): OpenEarnPositionArgs => ({
-    amount: 1_000_000n,
-    collateral: TEST_MIDEN_USDC,
-    evmAddress: SPONSOR,
-    market: TEST_EARN_MARKET,
-    protocol: 'dummy-lending',
-    senderPublicKey: 'mtst1sender',
-    deps: { signTransaction: jest.fn(), guardianProvider: {} } as never,
-    onRowCreated: jest.fn()
-  });
+  /** The deposit with a review quoted for exactly that deposit: 0.9917 of 1 USDC, floor 1% under it. */
+  const baseArgs = (overrides: Partial<Omit<OpenEarnPositionArgs, 'review'>> = {}): OpenEarnPositionArgs => {
+    const args = {
+      amount: 1_000_000n,
+      collateral: TEST_MIDEN_USDC,
+      evmAddress: SPONSOR,
+      market: TEST_EARN_MARKET,
+      protocol: 'dummy-lending' as const,
+      senderPublicKey: 'mtst1sender',
+      deps: { signTransaction: jest.fn(), guardianProvider: {} } as never,
+      onRowCreated: jest.fn(),
+      ...overrides
+    };
+    const review: EarnDepositReview = {
+      amountAtomic: args.amount.toString(),
+      collateralFaucetId: args.collateral.faucetId,
+      marketUid: args.market.marketUid,
+      allocatorUrl: TEST_ALLOCATOR_URL,
+      outputDecimals: 6,
+      expectedAtomic: '991700',
+      minimumAtomic: '981783',
+      expiresAt: Date.now() + 60_000
+    };
+    return { ...args, review };
+  };
+  const QUOTE = { success: true, tokenOut: '991700' };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -572,7 +591,7 @@ describe('openEarnPosition guards', () => {
   });
 
   it('rejects a non-positive deposit amount before any SDK work', async () => {
-    await expect(openEarnPosition({ ...baseArgs(), amount: 0n })).rejects.toThrow(
+    await expect(openEarnPosition(baseArgs({ amount: 0n }))).rejects.toThrow(
       'Deposit amount must be greater than zero.'
     );
 
@@ -580,9 +599,7 @@ describe('openEarnPosition guards', () => {
   });
 
   it('rejects an invalid EVM address before any SDK work', async () => {
-    await expect(openEarnPosition({ ...baseArgs(), evmAddress: 'not-an-address' })).rejects.toThrow(
-      'valid EVM address'
-    );
+    await expect(openEarnPosition(baseArgs({ evmAddress: 'not-an-address' }))).rejects.toThrow('valid EVM address');
 
     expect(mockGetSdk).not.toHaveBeenCalled();
   });
@@ -602,7 +619,7 @@ describe('openEarnPosition guards', () => {
     mockCreateEarnP2IDENote.mockResolvedValue({ success: true, noteId: 'note-1', txId: 'tx-1' });
     mockGetSdk.mockResolvedValue({
       getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
-      getIntentQuote: jest.fn().mockResolvedValue({ success: true }),
+      getIntentQuote: jest.fn().mockResolvedValue(QUOTE),
       solveIntent: jest.fn(async options => {
         mockGetBridgeConfigSnapshot.mockReturnValue(changedSnapshot);
         await options.createMidenP2IDENote(TEST_MIDEN_USDC.faucetId, '1000000', TEST_ALLOCATOR_ACCOUNT, 5_000, [1n]);
@@ -642,14 +659,14 @@ describe('openEarnPosition guards', () => {
     mockCreateEarnP2IDENote.mockRejectedValue(error);
     mockGetSdk.mockResolvedValue({
       getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
-      getIntentQuote: jest.fn().mockResolvedValue({ success: true }),
+      getIntentQuote: jest.fn().mockResolvedValue(QUOTE),
       solveIntent: jest.fn(async options => {
         await options.createMidenP2IDENote(TEST_MIDEN_USDC.faucetId, '1000000', TEST_ALLOCATOR_ACCOUNT, 5_000, [1n]);
         return { nonce: 'nonce-1' };
       })
     } as never);
 
-    await expect(openEarnPosition({ ...baseArgs(), spendingLimitAuthorization })).rejects.toBe(error);
+    await expect(openEarnPosition(baseArgs({ spendingLimitAuthorization }))).rejects.toBe(error);
     expect(mockCreateEarnP2IDENote).toHaveBeenCalledWith(
       expect.objectContaining({
         spendingLimitAuthorization,
@@ -665,7 +682,7 @@ describe('openEarnPosition guards', () => {
     mockGetSdk.mockResolvedValue({ getTaskData } as never);
 
     await expect(
-      openEarnPosition({ ...baseArgs(), collateral: { ...TEST_MIDEN_USDC, faucetId: '0xreviewed' } })
+      openEarnPosition(baseArgs({ collateral: { ...TEST_MIDEN_USDC, faucetId: '0xreviewed' } }))
     ).rejects.toThrow('stop');
 
     expect(getTaskData).toHaveBeenCalledWith(
@@ -698,7 +715,7 @@ describe('openEarnPosition guards', () => {
       listing: AAVE_V3_LISTING
     });
 
-    await expect(openEarnPosition({ ...baseArgs(), market })).rejects.toThrow('stop');
+    await expect(openEarnPosition(baseArgs({ market }))).rejects.toThrow('stop');
 
     expect(getEarnMarket).not.toHaveBeenCalled();
     expect(getTaskData).toHaveBeenCalledWith(
@@ -731,7 +748,7 @@ describe('openEarnPosition guards', () => {
     });
     mockGetSdk.mockResolvedValue({
       getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
-      getIntentQuote: jest.fn().mockResolvedValue({ success: true }),
+      getIntentQuote: jest.fn().mockResolvedValue(QUOTE),
       solveIntent: jest.fn(async options => {
         await options.createMidenP2IDENote(TEST_MIDEN_USDC.faucetId, '1000000', TEST_ALLOCATOR_ACCOUNT, 5_000, [1n]);
         return { nonce: 'nonce-1' };
@@ -739,7 +756,7 @@ describe('openEarnPosition guards', () => {
     } as never);
     mockCreateEarnP2IDENote.mockRejectedValue(new Error('stop-after-forward'));
 
-    await expect(openEarnPosition({ ...baseArgs(), market, protocol: '1delta' })).rejects.toThrow('stop-after-forward');
+    await expect(openEarnPosition(baseArgs({ market, protocol: '1delta' }))).rejects.toThrow('stop-after-forward');
 
     expect(mockCreateEarnP2IDENote).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -756,7 +773,7 @@ describe('openEarnPosition guards', () => {
     const requestNote = (faucet: string, amount: string, allocatorId: string) => {
       mockGetSdk.mockResolvedValue({
         getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
-        getIntentQuote: jest.fn().mockResolvedValue({ success: true }),
+        getIntentQuote: jest.fn().mockResolvedValue(QUOTE),
         solveIntent: jest.fn(async options => {
           noteResult = await options.createMidenP2IDENote(faucet, amount, allocatorId, 5_000, [1n]);
           return { nonce: 'nonce-1' };
@@ -811,5 +828,133 @@ describe('openEarnPosition guards', () => {
     }).not.toThrow();
     await expect(pending).rejects.toMatchObject({ name: 'BridgeConfigUnavailableError', value: 'epoch.allocatorUrl' });
     expect(mockGetSdk).not.toHaveBeenCalled();
+  });
+
+  describe('the reviewed floor (#1350)', () => {
+    const sdkQuoting = (quote: unknown) => {
+      const sdk = {
+        getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
+        getIntentQuote: jest.fn().mockResolvedValue(quote),
+        solveIntent: jest.fn(async options => {
+          await options.createMidenP2IDENote(TEST_MIDEN_USDC.faucetId, '1000000', TEST_ALLOCATOR_ACCOUNT, 5_000, [1n]);
+          return { nonce: 'nonce-1' };
+        })
+      };
+      mockGetSdk.mockResolvedValue(sdk as never);
+      return sdk;
+    };
+
+    beforeEach(() => {
+      mockCreateEarnP2IDENote.mockResolvedValue({ success: true, noteId: 'note-1', txId: 'tx-1' });
+    });
+
+    it('sends the reviewed floor as the intent minimum, never zero', async () => {
+      const sdk = sdkQuoting(QUOTE);
+
+      await expect(openEarnPosition(baseArgs())).resolves.toEqual({ txId: 'tx-1' });
+
+      expect(sdk.getTaskData).toHaveBeenCalledWith(
+        expect.objectContaining({ intentData: expect.objectContaining({ minTokenOut: '981783' }) })
+      );
+    });
+
+    it.each([
+      ['a credit below the floor', { success: true, tokenOut: '981782' }],
+      ['no credit', { success: true }],
+      ['a credit that is not an amount', { success: true, tokenOut: 'abc' }]
+    ])('refuses %s before the collateral note exists', async (_label, quote) => {
+      const sdk = sdkQuoting(quote);
+
+      await expect(openEarnPosition(baseArgs())).rejects.toBeInstanceOf(EarnDepositReviewChangedError);
+
+      expect(sdk.solveIntent).not.toHaveBeenCalled();
+      expect(mockCreateEarnP2IDENote).not.toHaveBeenCalled();
+    });
+
+    it('takes a credit Epoch gives as a decimal amount', async () => {
+      sdkQuoting({ success: true, tokenOut: '0.9917' });
+
+      await expect(openEarnPosition(baseArgs())).resolves.toEqual({ txId: 'tx-1' });
+    });
+
+    it.each<[string, (review: EarnDepositReview) => EarnDepositReview]>([
+      ['another amount', review => ({ ...review, amountAtomic: '2000000' })],
+      ['another collateral', review => ({ ...review, collateralFaucetId: '0xother' })],
+      ['another market', review => ({ ...review, marketUid: 'AAVE_V3:1:0xother' })],
+      ['a zero floor', review => ({ ...review, minimumAtomic: '0' })]
+    ])('refuses a review quoted for %s before any SDK work', async (_label, change) => {
+      const args = baseArgs();
+
+      await expect(openEarnPosition({ ...args, review: change(args.review) })).rejects.toBeInstanceOf(
+        EarnDepositReviewChangedError
+      );
+
+      expect(mockGetSdk).not.toHaveBeenCalled();
+    });
+
+    it('refuses a review quoted on another allocator', async () => {
+      const args = baseArgs();
+      const sdk = sdkQuoting(QUOTE);
+
+      await expect(
+        openEarnPosition({ ...args, review: { ...args.review, allocatorUrl: 'https://other-allocator.test' } })
+      ).rejects.toBeInstanceOf(EarnDepositReviewChangedError);
+
+      expect(sdk.getIntentQuote).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('quoteEarnDeposit', () => {
+  const target = {
+    amount: 1_000_000n,
+    collateral: TEST_MIDEN_USDC,
+    market: TEST_EARN_MARKET,
+    outputDecimals: 6,
+    evmAddress: SPONSOR,
+    senderPublicKey: 'mtst1sender'
+  };
+  const sdkQuoting = (quote: unknown) => {
+    const sdk = {
+      getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
+      getIntentQuote: jest.fn().mockResolvedValue(quote),
+      solveIntent: jest.fn()
+    };
+    mockGetSdk.mockResolvedValue(sdk as never);
+    return sdk;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetBlock.mockResolvedValue(1000);
+  });
+
+  it('reads the credit and sets the floor 1% under it, submitting nothing', async () => {
+    const sdk = sdkQuoting({ success: true, tokenOut: '991700' });
+
+    await expect(quoteEarnDeposit(target)).resolves.toMatchObject({
+      amountAtomic: '1000000',
+      collateralFaucetId: TEST_MIDEN_USDC.faucetId,
+      marketUid: TEST_EARN_MARKET.marketUid,
+      allocatorUrl: TEST_ALLOCATOR_URL,
+      outputDecimals: 6,
+      expectedAtomic: '991700',
+      minimumAtomic: '981783'
+    });
+    expect(sdk.getTaskData).toHaveBeenCalledWith(
+      expect.objectContaining({ intentData: expect.objectContaining({ minTokenOut: '0' }) })
+    );
+    expect(sdk.solveIntent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a failed quote', { success: false, error: 'no route' }],
+    ['no credit', { success: true }],
+    ['a credit too small to have a floor', { success: true, tokenOut: '1' }],
+    ['a decimal credit finer than the token', { success: true, tokenOut: '0.1234567' }]
+  ])('is unavailable for %s', async (_label, quote) => {
+    sdkQuoting(quote);
+
+    await expect(quoteEarnDeposit(target)).rejects.toThrow('earnDepositQuoteUnavailable');
   });
 });

@@ -17,9 +17,18 @@ export {
   buildEarnTaskDataParams,
   getEarnQuote,
   buildEarnIntent,
-  earnCollateralFaucetId
+  earnCollateralFaucetId,
+  quoteEarnDeposit,
+  EarnDepositReviewChangedError
 } from './earn';
-export type { OpenEarnPositionArgs, EarnIntentParams, EarnQuote, EarnIntentOutcome, EpochLegStatus } from './earn';
+export type {
+  OpenEarnPositionArgs,
+  EarnIntentParams,
+  EarnQuote,
+  EarnIntentOutcome,
+  EpochLegStatus,
+  EarnDepositReview
+} from './earn';
 export {
   buildEarnWithdrawTaskDataParams,
   gaslessEarnWithdrawalToMiden,
