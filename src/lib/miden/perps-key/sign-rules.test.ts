@@ -235,6 +235,20 @@ describe('planPerpsBurnerEvmSignature', () => {
     expect(plan.digest).toMatch(/^0x[0-9a-f]{64}$/);
   });
 
+  it('normalizes mixed-case cctpConfig.usdc in validateApproveCall', () => {
+    const plan = planPerpsBurnerEvmSignature(validDepositBatch, {
+      burnerAddress: BURNER,
+      cctpConfig: {
+        ...CCTP,
+        usdc: '0xAF88d065e77c8cC2239327C5EDb3A432268e5831'
+      },
+      relayConfig: RELAY,
+      nowSeconds: NOW,
+      closeOnly: false
+    });
+    expect(plan.op).toBe('batch');
+  });
+
   it('rejects Arbitrum->HyperCore deposit batch when closeOnly is true, arbitrary transfer calls, or wrong mintRecipient', () => {
     expect(() =>
       planPerpsBurnerEvmSignature(validDepositBatch, {

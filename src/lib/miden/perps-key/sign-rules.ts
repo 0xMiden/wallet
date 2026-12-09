@@ -322,7 +322,7 @@ function decodeComposableHookFrames(hookData: Hex): DecodedHookFrame[] {
 }
 
 function validateApproveCall(call: BatchCall, usdc: Address, messenger: Address): void {
-  if (call.to !== usdc || call.value !== 0n) {
+  if (call.to !== lower(usdc) || call.value !== 0n) {
     throw new PerpsSignRuleError('approve', 'call 0 must target Arbitrum USDC with zero value');
   }
   try {
