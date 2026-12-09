@@ -14,7 +14,9 @@ let mockOrderSearch = '?side=0&action=buy';
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (k: string, vars?: Record<string, unknown>) =>
-      vars && ('needed' in vars || 'available' in vars || 'amount' in vars) ? `${k}:${JSON.stringify(vars)}` : k,
+      vars && ('needed' in vars || 'available' in vars || 'amount' in vars || 'filled' in vars || 'pct' in vars)
+        ? `${k}:${JSON.stringify(vars)}`
+        : k,
     i18n: { resolvedLanguage: 'en' }
   })
 }));
@@ -419,6 +421,81 @@ describe('PredictionsOrderEntry', () => {
     render(<PredictionsOrderEntry outcomeId={101} />);
     await waitFor(() => expect(screen.getByText('predictionsEmptyBookTitle')).toBeInTheDocument());
     expect(screen.getByTestId('predictions-order-submit')).toBeDisabled();
+  });
+
+  it('distinguishes an order larger than visible depth from one with a high estimated price drift', async () => {
+    mockFetchMergedOrderBook.mockResolvedValueOnce({
+      outcomeId: 101,
+      yesCoin: '#1010',
+      time: 1,
+      yesBids: [],
+      yesAsks: [
+        { px: '0.5', sz: '12', n: 1 },
+        { px: '0.6', sz: '10', n: 1 }
+      ],
+      noBids: [],
+      noAsks: []
+    });
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    const shares = screen.getByTestId('predictions-shares-input');
+    fireEvent.change(shares, { target: { value: '30' } });
+    await screen.findByText('predictionsLowDepthTitle');
+    expect(screen.getByText(/predictionsLowDepthBody:.*"filled":"22"/)).toBeInTheDocument();
+    expect(screen.queryByText('predictionsHighSlippageTitle')).not.toBeInTheDocument();
+
+    fireEvent.change(shares, { target: { value: '22' } });
+    expect(screen.queryByText('predictionsLowDepthTitle')).not.toBeInTheDocument();
+    expect(screen.getByText('predictionsHighSlippageTitle')).toBeInTheDocument();
+    expect(screen.getByText(/predictionsHighSlippageBody:.*"pct":"9\.1"/)).toBeInTheDocument();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+  });
+
+  it('uses cached Spot cash when the balance list has no USDC row and offers the deposit route for a shortfall', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.50';
+    const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
+    act(() =>
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: { ...snapshot, spotUsdcUsd: '10', spotBalances: [{ coin: 'OTHER', token: 1, total: '500', hold: '20' }] }
+        }
+      })
+    );
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '30' } });
+    await screen.findByText('predictionsInsufficientSpotTitle');
+    expect(screen.getByText(/"available":"\$10\.00"/)).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'predictionsDeposit' }));
+    expect(navigate).toHaveBeenCalledWith('/predictions/deposit');
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+  });
+
+  it('restores a sell link from the hash and caps Max at the one unreserved share', async () => {
+    const previousUrl = window.location.href;
+    mockOrderSearch = '';
+    window.history.replaceState(null, '', '#/predictions/trade/101?side=0&action=sell&px=0.6');
+    try {
+      const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
+      act(() =>
+        usePredictionsStore.setState({
+          activeBurnerIndex: 99,
+          burnerSnapshots: {
+            0: { ...snapshot, holdings: [{ ...snapshot.holdings[0]!, holdShares: '29', availableShares: '1' }] }
+          }
+        })
+      );
+      render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(60);
+      expect(screen.getByText('predictionsSharesAvailableLabelOne')).toBeInTheDocument();
+      expect(screen.getByText('predictionsInsufficientSharesError')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('predictions-max-shares-btn'));
+      expect(screen.getByTestId('predictions-shares-input')).toHaveValue(1);
+      expect(screen.getByTestId('predictions-order-submit')).toBeEnabled();
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      await waitFor(() => expect(mockFetchMergedOrderBook).toHaveBeenCalled());
+    } finally {
+      window.history.replaceState(null, '', previousUrl);
+    }
   });
 
   it('rounds needed reservation UP and available cash DOWN across sub-cent insufficient-balance boundaries', async () => {

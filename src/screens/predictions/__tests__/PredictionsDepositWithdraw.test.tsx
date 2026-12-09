@@ -133,7 +133,12 @@ const mockAdapter = {
 
 const mockUsdClassTransfer = jest.fn().mockResolvedValue(undefined);
 const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
-let mockAdapters: Array<Omit<typeof mockAdapter, 'rail'> & { rail: 'near-intents' | 'usdcx-cctp' }> = [mockAdapter];
+let mockAdapters: Array<
+  Omit<typeof mockAdapter, 'rail' | 'getMinWithdrawUsd'> & {
+    rail: 'near-intents' | 'usdcx-cctp';
+    getMinWithdrawUsd?: () => number;
+  }
+> = [mockAdapter];
 let mockCloseOnly = false;
 let mockAccountPublicKey = 'mid1acct';
 let mockPredictionsConfig: { termsVersion: string; isTestnet: boolean } | null = { termsVersion: '1', isTestnet: true };
@@ -248,6 +253,127 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       expect(submit).toBeEnabled();
     }
   );
+
+  it.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw]
+  ] as const)('leaves %s disabled without an active account or burner', async (flow, Screen, quote) => {
+    mockAccountPublicKey = '';
+    mockAdapters = [];
+    const listTransfers = jest.fn().mockResolvedValue([]);
+    mockListTransfersImpl = listTransfers;
+    act(() => {
+      usePredictionsStore.setState({ burners: [], burnerSnapshots: {} });
+    });
+
+    render(<Screen />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId(`predictions-${flow}-submit`)).toBeDisabled();
+    expect(listTransfers).not.toHaveBeenCalled();
+    expect(quote).not.toHaveBeenCalled();
+  });
+
+  it('uses the available CCTP deposit route and fallback burner when the default choices are absent', async () => {
+    const quoteDeposit = jest.fn().mockResolvedValue({
+      rail: 'usdcx-cctp',
+      direction: 'deposit',
+      inputAmountUsd: '50',
+      feeUsd: '0.2',
+      activationFeeUsd: '0',
+      estimatedNetUsd: '49.8',
+      estimatedSeconds: 90
+    });
+    mockAdapters = [{ ...mockAdapter, rail: 'usdcx-cctp', quoteDeposit }];
+    mockPredictionsConfig = null;
+    mockNativeAssetId = 'cctp-faucet';
+    mockWalletBalances = [{ tokenId: 'cctp-faucet', balance: 80 }];
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 9 });
+    });
+
+    const view = render(<PredictionsDeposit />);
+    expect(screen.getByTestId('predictions-deposit-available')).toHaveTextContent('$80.00');
+    await waitFor(() =>
+      expect(quoteDeposit).toHaveBeenCalledWith(
+        expect.objectContaining({ burnerIndex: 0, amountUsd: '50', burnerActivated: true })
+      )
+    );
+    expect(await screen.findByText('$49.80')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-deposit-submit')).toBeEnabled();
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
+
+    mockWalletBalances = [{ tokenId: 'cctp-faucet', balance: Number.NaN }];
+    view.rerender(<PredictionsDeposit />);
+    expect(screen.queryByTestId('predictions-deposit-max')).not.toBeInTheDocument();
+    expect(mockExecuteDeposit).not.toHaveBeenCalled();
+  });
+
+  it('shows submitted and settling deposits with an awaiting-sweep label only where applicable', async () => {
+    const row = { direction: 'deposit', rail: 'near-intents', burnerIndex: 0, createdAt: 1, updatedAt: 1 };
+    mockTransferRows = [
+      { ...row, id: 'd-submitted', status: 'submitted', amountUsd: '31' },
+      {
+        ...row,
+        id: 'd-settling',
+        status: 'settling',
+        amountUsd: '22',
+        substage: 'awaiting-hypercore-sweep'
+      },
+      { ...row, id: 'd-completed', status: 'completed', amountUsd: '19' },
+      { ...row, id: 'w-settling', direction: 'withdraw', status: 'settling', amountUsd: '13' },
+      { ...row, id: 'd-restored', status: 'pending', amountUsd: '11', restoredFromBackup: true }
+    ];
+
+    render(<PredictionsDeposit />);
+    expect(await screen.findByText('predictionsPendingTransfers')).toBeInTheDocument();
+    expect(screen.getByText('$31.00 · predictionsFundingRailNear')).toBeInTheDocument();
+    expect(screen.getByText('$22.00 · predictionsFundingRailNear')).toBeInTheDocument();
+    expect(screen.getAllByText('predictionsAwaitingSweep')).toHaveLength(1);
+    expect(screen.queryByText('$19.00 · predictionsFundingRailNear')).not.toBeInTheDocument();
+    expect(screen.queryByText('$13.00 · predictionsFundingRailNear')).not.toBeInTheDocument();
+    expect(screen.queryByText('$11.00 · predictionsFundingRailNear')).not.toBeInTheDocument();
+  });
+
+  it('uses unreserved Spot funds and re-quotes on the chosen withdrawal rail', async () => {
+    const quoteWithdraw = jest.fn().mockResolvedValue({
+      rail: 'usdcx-cctp',
+      direction: 'withdraw',
+      inputAmountUsd: '13.42',
+      feeUsd: '0.05',
+      activationFeeUsd: '0',
+      estimatedNetUsd: '13.37',
+      estimatedSeconds: 45
+    });
+    mockAdapters = [mockAdapter, { ...mockAdapter, rail: 'usdcx-cctp', getMinWithdrawUsd: undefined, quoteWithdraw }];
+    const state = usePredictionsStore.getState();
+    act(() => {
+      usePredictionsStore.setState({
+        activeBurnerIndex: 9,
+        burnerSnapshots: {
+          0: { ...state.burnerSnapshots[0]!, spotUsdcAvailableUsd: '13.429', perpWithdrawableUsd: 'NaN' }
+        }
+      });
+    });
+
+    render(<PredictionsWithdraw />);
+    expect(screen.getByText('predictionsCashAvailableWithAmount:$13.42')).toBeInTheDocument();
+    expect(screen.getByText('predictionsInsufficientSpotTitle')).toBeInTheDocument();
+    expect(mockQuoteWithdraw).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('predictionsFundingRailCctp'));
+    fireEvent.click(screen.getByTestId('predictions-withdraw-max'));
+    expect(screen.getByTestId('predictions-withdraw-amount')).toHaveValue('13.42');
+    await waitFor(() =>
+      expect(quoteWithdraw).toHaveBeenCalledWith(expect.objectContaining({ burnerIndex: 0, amountUsd: '13.42' }))
+    );
+    expect(await screen.findByText('$13.37')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-withdraw-submit')).toBeEnabled();
+    expect(mockExecuteWithdraw).not.toHaveBeenCalled();
+  });
 
   it('quotes and executes Spot-first deposit via SwipeToConfirm', async () => {
     act(() => {
