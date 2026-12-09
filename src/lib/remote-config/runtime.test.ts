@@ -1847,8 +1847,9 @@ describe('startup eligibility', () => {
         });
         pendingRefresh = _refreshBridgeConfigForTest();
         await flush();
-        expect(mockDerive).toHaveBeenLastCalledWith(expect.objectContaining({ version: 13 }));
       }
+      expect(mockDerive).toHaveBeenCalledTimes(refreshState === 'idle' ? 1 : 2);
+      expect(mockDerive).toHaveBeenLastCalledWith(expect.objectContaining({ version: 13 }));
 
       serve(14);
       window.dispatchEvent(new Event('online'));
@@ -1927,14 +1928,12 @@ describe('startup eligibility', () => {
     window.dispatchEvent(new Event('online'));
     await flush();
 
+    const snapshot = getBridgeConfigSnapshot();
     expect(mockLookup).toHaveBeenCalledTimes(recovers ? 2 : 1);
-    if (recovers) {
-      expect(mockLookup).toHaveBeenNthCalledWith(2, 'testnet', 13, undefined);
-      expect(getBridgeConfigSnapshot().lastFetch?.ok).toBe(false);
-      expect(getBridgeConfigSnapshot().geo).toMatchObject({ state: 'ready', version: 13 });
-    } else {
-      expect(getBridgeConfigSnapshot().geo).toBe(failed);
-    }
+    expect(mockLookup.mock.calls.slice(1)).toEqual(recovers ? [['testnet', 13, undefined]] : []);
+    expect(snapshot.lastFetch?.ok).toBe(!recovers);
+    expect(snapshot.geo).toMatchObject(recovers ? { state: 'ready', version: 13 } : failed);
+    expect(snapshot.geo === failed).toBe(!recovers);
   });
 
   it('runs one recovery lookup after a transport failure despite overlapping reconnect and visibility signals', async () => {
