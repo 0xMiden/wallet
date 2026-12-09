@@ -107,7 +107,13 @@ let perpsBackendCache: {
   fetchedAt: number;
   result: PerpsBackendEligibilityResult;
 } | null = null;
-let perpsBackendInFlight: Promise<PerpsBackendEligibilityResult> | null = null;
+let perpsBackendInFlight: {
+  network: string;
+  token: number;
+  promise: Promise<PerpsBackendEligibilityResult>;
+} | null = null;
+let perpsBackendRequestToken = 0;
+let perpsBackendLatestToken = 0;
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -653,15 +659,23 @@ export function ensurePerpsBackendEligibility(
   options: { forceRefresh?: boolean } = {}
 ): Promise<PerpsBackendEligibilityResult> {
   const now = Date.now();
+  const effectiveNetwork = getEffectiveNetworkName();
+  const currentVersion = states.get(effectiveNetwork)?.snapshot.config?.version;
   if (
     !options.forceRefresh &&
     perpsBackendCache &&
-    perpsBackendCache.network === getEffectiveNetworkName() &&
+    perpsBackendCache.network === effectiveNetwork &&
+    perpsBackendCache.version === currentVersion &&
     now - perpsBackendCache.fetchedAt < PERPS_BACKEND_ELIGIBILITY_TTL_MS
   ) {
     return Promise.resolve(perpsBackendCache.result);
   }
-  if (!options.forceRefresh && perpsBackendInFlight) return perpsBackendInFlight;
+  if (!options.forceRefresh && perpsBackendInFlight && perpsBackendInFlight.network === effectiveNetwork) {
+    return perpsBackendInFlight.promise;
+  }
+
+  const token = ++perpsBackendRequestToken;
+  perpsBackendLatestToken = token;
 
   const run = (async (): Promise<PerpsBackendEligibilityResult> => {
     try {
@@ -701,20 +715,24 @@ export function ensurePerpsBackendEligibility(
         decision,
         ...(allowed ? {} : { reason: 'restricted' })
       };
-      perpsBackendCache = {
-        network: snapshot.network,
-        version: activeVersion,
-        fetchedAt: Date.now(),
-        result
-      };
+      if (token >= perpsBackendLatestToken && getEffectiveNetworkName() === snapshot.network) {
+        perpsBackendCache = {
+          network: snapshot.network,
+          version: activeVersion,
+          fetchedAt: Date.now(),
+          result
+        };
+      }
       return result;
     } catch {
       return { allowed: false, reason: 'unexpected' };
     } finally {
-      perpsBackendInFlight = null;
+      if (perpsBackendInFlight?.token === token) {
+        perpsBackendInFlight = null;
+      }
     }
   })();
 
-  perpsBackendInFlight = run;
+  perpsBackendInFlight = { network: effectiveNetwork, token, promise: run };
   return run;
 }

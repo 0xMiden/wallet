@@ -1924,4 +1924,147 @@ describe('ensurePerpsBackendEligibility', () => {
     });
     await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: false });
   });
+
+  it('invalidates perpsBackendCache on config version changes and isolates in-flight lookups across network switches and forceRefresh (C-65 / F-70)', async () => {
+    seed(13);
+    serve(13);
+    mockLookup.mockResolvedValueOnce({
+      network: 'testnet',
+      version: 13,
+      allowed: { wallet: true, earn: true, swap: true, perps: true }
+    });
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: true });
+    expect(mockLookup).toHaveBeenCalledTimes(1);
+
+    // 1. Advancing stored config version within the 5-minute TTL invalidates perpsBackendCache.
+    serve(14);
+    await _refreshBridgeConfigForTest();
+    mockLookup.mockResolvedValueOnce({
+      network: 'testnet',
+      version: 14,
+      allowed: { wallet: true, earn: true, swap: true, perps: false }
+    });
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({
+      allowed: false,
+      reason: 'restricted'
+    });
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+    expect(mockLookup).toHaveBeenLastCalledWith('testnet', 14, expect.any(Object));
+    // Re-calling on the same version 14 hits cache.
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: false, reason: 'restricted' });
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+
+    // 2. Network switch while a lookup is in-flight does not join the prior network's perpsBackendInFlight promise.
+    _resetBridgeConfigRuntimeForTest();
+    seed(15);
+    serve(15);
+    seed(20, { network: 'mainnet' });
+    const testnetGate = gate();
+    mockLookup.mockImplementationOnce(async () => {
+      await testnetGate.opened;
+      return { network: 'testnet', version: 15, allowed: { wallet: true, earn: true, swap: true, perps: true } };
+    });
+    const pendingTestnet = ensurePerpsBackendEligibility();
+    await flush();
+
+    mockNetwork = 'mainnet';
+    mockLookup.mockResolvedValueOnce({
+      network: 'mainnet',
+      version: 20,
+      allowed: { wallet: true, earn: true, swap: true, perps: false }
+    });
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: false, reason: 'restricted' });
+    testnetGate.release();
+    await expect(pendingTestnet).resolves.toMatchObject({ allowed: true });
+    // Mainnet's cached denial must not be overwritten by the late-resolving testnet promise.
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: false, reason: 'restricted' });
+
+    // 3. Stale non-forced lookup completing after forceRefresh: true cannot overwrite forceRefresh cache or clear its in-flight slot,
+    //    and same-network concurrent lookups coalesce onto one in-flight request.
+    _resetBridgeConfigRuntimeForTest();
+    mockNetwork = 'testnet';
+    seed(16);
+    serve(16);
+    const coalesceGate = gate();
+    mockLookup.mockClear().mockImplementationOnce(async () => {
+      await coalesceGate.opened;
+      return { network: 'testnet', version: 16, allowed: { wallet: true, earn: true, swap: true, perps: true } };
+    });
+    const coalescedA = ensurePerpsBackendEligibility();
+    const coalescedB = ensurePerpsBackendEligibility();
+    await flush();
+    expect(mockLookup).toHaveBeenCalledTimes(1);
+    coalesceGate.release();
+    await expect(Promise.all([coalescedA, coalescedB])).resolves.toEqual([
+      {
+        allowed: true,
+        decision: { network: 'testnet', version: 16, allowed: { wallet: true, earn: true, swap: true, perps: true } }
+      },
+      {
+        allowed: true,
+        decision: { network: 'testnet', version: 16, allowed: { wallet: true, earn: true, swap: true, perps: true } }
+      }
+    ]);
+
+    _resetBridgeConfigRuntimeForTest();
+    seed(16);
+    serve(16);
+    const staleGate = gate();
+    const forceGate = gate();
+    mockLookup
+      .mockClear()
+      .mockImplementationOnce(async () => {
+        await staleGate.opened;
+        return { network: 'testnet', version: 16, allowed: { wallet: true, earn: true, swap: true, perps: false } };
+      })
+      .mockImplementationOnce(async () => {
+        await forceGate.opened;
+        return { network: 'testnet', version: 16, allowed: { wallet: true, earn: true, swap: true, perps: true } };
+      });
+    const staleCall = ensurePerpsBackendEligibility();
+    await flush();
+    const forcedCall = ensurePerpsBackendEligibility({ forceRefresh: true });
+    await flush();
+
+    // Settling staleCall while forceRefresh is still in-flight must not clear perpsBackendInFlight or block coalescing.
+    staleGate.release();
+    await expect(staleCall).resolves.toMatchObject({ allowed: false, reason: 'restricted' });
+    const joinedForced = ensurePerpsBackendEligibility();
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+
+    forceGate.release();
+    await expect(Promise.all([forcedCall, joinedForced])).resolves.toEqual([
+      {
+        allowed: true,
+        decision: { network: 'testnet', version: 16, allowed: { wallet: true, earn: true, swap: true, perps: true } }
+      },
+      {
+        allowed: true,
+        decision: { network: 'testnet', version: 16, allowed: { wallet: true, earn: true, swap: true, perps: true } }
+      }
+    ]);
+
+    // Also confirm a fast forceRefresh finishing BEFORE an older non-forced lookup isn't overwritten when the older call finishes later.
+    _resetBridgeConfigRuntimeForTest();
+    seed(17);
+    serve(17);
+    const lateGate = gate();
+    mockLookup
+      .mockClear()
+      .mockImplementationOnce(async () => {
+        await lateGate.opened;
+        return { network: 'testnet', version: 17, allowed: { wallet: true, earn: true, swap: true, perps: false } };
+      })
+      .mockResolvedValueOnce({
+        network: 'testnet',
+        version: 17,
+        allowed: { wallet: true, earn: true, swap: true, perps: true }
+      });
+    const olderCall = ensurePerpsBackendEligibility();
+    await flush();
+    await expect(ensurePerpsBackendEligibility({ forceRefresh: true })).resolves.toMatchObject({ allowed: true });
+    lateGate.release();
+    await olderCall;
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: true });
+  });
 });
