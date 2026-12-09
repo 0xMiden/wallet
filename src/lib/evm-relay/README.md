@@ -58,14 +58,14 @@ submitter.check(job: RelayJobRef): Promise<RelayJobCheck>
 - `onJob`: runs after the batch is signed and BEFORE each POST, also before the POST of a retry (its id is new). The
   caller stores the job durably (for example on the transaction row). A throw ends the submit, and nothing is posted.
 - `fee`: `deduct` mode only. The fee that the user reviewed, from a checked quote (see the fee rule). Each attempt and
-  each retry signs exactly this fee.
+  retry signs the reviewed fee or a replacement returned by `renewFee`.
 
 ### Retries
 
 Each retry reads the account again, runs the guards again, awaits `beforeSign`, signs a new batch, awaits `onJob`
-and posts. A retry signs the same reviewed fee as the first attempt, and never asks for a quote itself (a backoff
-retry can renew the fee through `renewFee`, see below). A retry with a new signature happens only after a POST that
-the relay refused (the job was not stored):
+and posts. A retry uses the same reviewed fee unless `renewFee` returns a replacement (see below); the submitter never
+asks for a quote itself. A retry with a new signature happens only after a POST that the relay refused (the job was
+not stored):
 
 - `stale_request`: sign again.
 - `simulation_failed`: sign again only when a fresh account read shows another `sequence` than the signed one
@@ -87,12 +87,15 @@ as a `cause`) gives the failures that can pass with time: no answer (`network`, 
 `relayer_unfunded`, `busy`, `rate_limited`, `rpc_unavailable`, `service_unavailable`, `price_unavailable`,
 `internal_error`, and `unknown_error` with status 429 or 5xx. Every other failure ends the submit at once.
 
-- A passing failure of `GET /v1/account`: read again.
-- A passing refusal of the first POST of a batch (the relay stored no job): read the account again, sign a NEW batch
-  (`beforeSign` and `onJob` run again) and post it. In `deduct` mode, when the quote of the fee ends within 30 seconds
-  (`RELAY_FEE_RENEW_MARGIN_SECONDS`) or names another sequence, the submitter first asks `options.renewFee` for a new
-  fee (the provider gives it from `feeFor`, which counts the new fee in the place of the refused one). Without
-  `renewFee`, such a fee gives `quote-expired` as before.
+- A passing failure of `GET /v1/account`: read again. If that read waited before the first attempt, the submitter
+  checks the reviewed fee before signing.
+- Any retry that signs a NEW batch, after a refusal or another retry path (`stale_request`, changed-sequence
+  `simulation_failed`, or a completed `busy` wait): read the account as required, then check the reviewed fee before
+  signing. A fee whose quote ends within 30 seconds (`RELAY_FEE_RENEW_MARGIN_SECONDS`) or names another sequence is
+  renewed through `options.renewFee` (the provider gives it from `feeFor`, which counts the new fee in place of the
+  refused one). A passing renewal failure waits in the same series and asks again; any other renewal failure, or the
+  end of the series, ends the submit with that error. Without `renewFee`, the attempt gives `quote-expired` as before.
+- The first attempt that no wait precedes does not call `renewFee`: a fee that does not hold gives `quote-expired`.
 - A POST whose outcome is not known and whose job the read does not find: POST the SAME signed batch again. The relay
   answers a batch id that it knows with its job, and the batch has one Calibur nonce, so it can never execute two
   times. The submitter never signs again for this submit. A refusal of such a later POST proves nothing (the route

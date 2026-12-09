@@ -1155,6 +1155,65 @@ describe('the backoff after a passing refusal', () => {
       expect(await failure(h.submitter.submit([CALL], { fee: SOON, renewFee }))).toBe(above);
       expect(h.signRequests).toHaveLength(1);
     });
+
+    it('renews a fee whose quote ended while the first account read waited', async () => {
+      const h = harness();
+      h.accounts = [new RelayUnavailableError('network', 'down'), deductAccount()];
+      const ended = { ...USDC_FEE, quote: { ...QUOTE_PROOF, validUntil: START_SECONDS + 3 } };
+      const renewFee = jest.fn(async () => RENEWED);
+      expect((await h.submitter.submit([CALL], { fee: ended, renewFee })).hash).toBe(hashOf('a1'));
+      expect(h.sleeps).toEqual([5_000]);
+      expect(renewFee).toHaveBeenCalledTimes(1);
+      expect(h.signRequests).toHaveLength(1);
+      expect(submitted(h, 0).calls[1]).toEqual(buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 900n }));
+      expect(submitted(h, 0).quote).toEqual(RENEWED.quote);
+    });
+
+    it('keeps a fee that still holds after the first account read waited', async () => {
+      const h = harness();
+      h.accounts = [new RelayUnavailableError('network', 'down'), deductAccount()];
+      const renewFee = jest.fn(async () => RENEWED);
+      await h.submitter.submit([CALL], { fee: USDC_FEE, renewFee });
+      expect(renewFee).not.toHaveBeenCalled();
+      expect(submitted(h, 0).quote).toEqual(QUOTE_PROOF);
+    });
+
+    it('asks for no new fee before a first attempt that no wait precedes', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      const ended = { ...USDC_FEE, quote: { ...QUOTE_PROOF, validUntil: START_SECONDS - 1 } };
+      const renewFee = jest.fn(async () => RENEWED);
+      expect(await failure(h.submitter.submit([CALL], { fee: ended, renewFee }))).toMatchObject({
+        reason: 'quote-expired'
+      });
+      expect(renewFee).not.toHaveBeenCalled();
+      expect(h.signRequests).toHaveLength(0);
+    });
+
+    it('waits in the series and asks again when the renewal fails with a passing failure', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded, 'succeeded'];
+      const renewFee = jest.fn(async () => RENEWED).mockRejectedValueOnce(unfunded);
+      expect((await h.submitter.submit([CALL], { fee: SOON, renewFee })).hash).toBe(hashOf('a1'));
+      expect(renewFee).toHaveBeenCalledTimes(2);
+      expect(h.sleeps).toEqual([5_000, 10_000]);
+      expect(h.signRequests).toHaveLength(2);
+      expect(submitted(h, 1).quote).toEqual(RENEWED.quote);
+    });
+
+    it('ends with the failure of the renewal when the series ends, and signs nothing more', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded];
+      const renewFee = jest.fn(async (): Promise<RelayReviewedFee> => {
+        throw unfunded;
+      });
+      expect(await failure(h.submitter.submit([CALL], { fee: SOON, renewFee }))).toBe(unfunded);
+      expect(h.sleeps).toEqual(BACKOFF_MS);
+      expect(renewFee).toHaveBeenCalledTimes(9);
+      expect(h.signRequests).toHaveLength(1);
+    });
   });
 });
 
