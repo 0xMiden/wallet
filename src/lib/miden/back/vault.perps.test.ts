@@ -716,4 +716,80 @@ describe('Vault Perps key management and structured signing', () => {
       fetchEvmSpy.mockRestore();
     }
   });
+
+  it('rejects sub-bps approveBuilderFee rounding escapes and unauthorized L1 order/modify builder payloads', async () => {
+    const vault = await createSeededVault();
+    const ensured = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet');
+    await vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', ensured.agentAddress);
+
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'mainnet',
+        {
+          type: 'approveBuilderFee',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          maxFeeRate: '0.0149%',
+          builder: FORWARDER,
+          nonce: 1
+        },
+        { closeOnly: false, allowedBuilder: FORWARDER, maxBuilderFeeBps: 1 }
+      )
+    ).rejects.toThrow(PublicError);
+
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'mainnet',
+        {
+          type: 'approveBuilderFee',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          maxFeeRate: '0.0049%',
+          builder: FORWARDER,
+          nonce: 1
+        },
+        { closeOnly: false, allowedBuilder: FORWARDER, maxBuilderFeeBps: 0 }
+      )
+    ).rejects.toThrow(PublicError);
+
+    const openWithBuilder = {
+      type: 'order',
+      orders: [{ a: 0, b: true, p: '100000', s: '0.01', r: false, t: { limit: { tif: 'Gtc' } } }],
+      grouping: 'na',
+      builder: { b: FORWARDER.toLowerCase(), f: 50 }
+    };
+    await expect(
+      vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', openWithBuilder, {
+        closeOnly: false,
+        allowedBuilder: FORWARDER,
+        maxBuilderFeeBps: 4
+      })
+    ).rejects.toThrow(PublicError);
+
+    await expect(
+      vault.signPerpsL1Action(
+        TEST_ACC_PUB,
+        0,
+        'mainnet',
+        {
+          type: 'modify',
+          oid: 1,
+          order: { a: 0, b: true, p: '100000', s: '0.01', r: false, t: { limit: { tif: 'Gtc' } } },
+          builder: { b: FORWARDER, f: 10 }
+        },
+        { closeOnly: false, allowedBuilder: FORWARDER, maxBuilderFeeBps: 5 }
+      )
+    ).rejects.toThrow(PublicError);
+
+    const signedOrder = await vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', openWithBuilder, {
+      closeOnly: false,
+      allowedBuilder: FORWARDER,
+      maxBuilderFeeBps: 5
+    });
+    expect(signedOrder.agentAddress).toBe(ensured.agentAddress);
+  });
 });

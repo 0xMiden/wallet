@@ -1175,6 +1175,8 @@ export async function perpsSignL1Action(
   return withPerpsVault(vault =>
     vault.signPerpsL1Action(accountPublicKey, burnerIndex, policy.network, action, {
       closeOnly: policy.closeOnly,
+      allowedBuilder: policy.perpsConfig.builderAddress,
+      maxBuilderFeeBps: policy.perpsConfig.maxBuilderFeeBps,
       vaultAddress: opts?.vaultAddress,
       expiresAfter: opts?.expiresAfter
     })

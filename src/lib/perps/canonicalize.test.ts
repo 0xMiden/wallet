@@ -49,7 +49,13 @@ describe('perps canonicalize', () => {
     });
     expect(Object.keys(action)).toEqual(['type', 'orders', 'grouping', 'builder']);
     expect(action.builder).toEqual({ b: BUILDER.toLowerCase(), f: 50 }); // 5 bps = 50 tenths-of-bps
-    expect(validatePerpsL1Action(action, { closeOnly: false })).toEqual({ ok: true });
+    expect(validatePerpsL1Action(action, { closeOnly: false, allowedBuilder: BUILDER, maxBuilderFeeBps: 5 })).toEqual({
+      ok: true
+    });
+    expect(validatePerpsL1Action(action, { closeOnly: false }).ok).toBe(false);
+    expect(validatePerpsL1Action(action, { closeOnly: false, allowedBuilder: BUILDER, maxBuilderFeeBps: 4 }).ok).toBe(
+      false
+    );
     expect(hashPerpsL1Action('mainnet', action, 1).digest).toMatch(/^0x[0-9a-f]{64}$/);
 
     // Reduce-only orders MUST strip builder so Close-Only unwinds never stall on builder fee consent.

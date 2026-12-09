@@ -294,6 +294,8 @@ describe('Actions Perps backend handlers', () => {
       { type: 'order', orders: [] },
       {
         closeOnly: false,
+        allowedBuilder: TEST_BUILDER,
+        maxBuilderFeeBps: 5,
         vaultAddress: undefined,
         expiresAfter: undefined
       }

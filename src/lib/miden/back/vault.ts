@@ -3527,12 +3527,22 @@ export class Vault {
     burnerIndex: number,
     network: HyperliquidNetwork,
     action: unknown,
-    opts: { closeOnly: boolean; vaultAddress?: Address; expiresAfter?: number }
+    opts: {
+      closeOnly: boolean;
+      allowedBuilder?: Address;
+      maxBuilderFeeBps?: number;
+      vaultAddress?: Address;
+      expiresAfter?: number;
+    }
   ): Promise<{ signature: HyperliquidWireSignature; nonce: number; rawHex: Hex; agentAddress: Address }> {
     const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
     return this.enqueuePerpsScope(this.perpsAgentQueues, scopeKey, () =>
       withError('Failed to sign Perps L1 action', async () => {
-        const check = validatePerpsL1Action(action, { closeOnly: opts.closeOnly });
+        const check = validatePerpsL1Action(action, {
+          closeOnly: opts.closeOnly,
+          allowedBuilder: opts.allowedBuilder,
+          maxBuilderFeeBps: opts.maxBuilderFeeBps
+        });
         if (!check.ok) throw new PublicError(check.reason);
 
         const storageKey = perpsAgentSecretKeyStrgKey(scopeKey);

@@ -131,6 +131,85 @@ describe('validatePerpsL1Action', () => {
     ).toBe(false);
     expect(validatePerpsL1Action({ type: 'cancel', cancels: [{ a: 0, o: 42 }] }, { closeOnly: true }).ok).toBe(true);
     expect(validatePerpsL1Action({ type: 'vaultTransfer', amount: '10' }, { closeOnly: true }).ok).toBe(false);
+
+    const openOrder = {
+      type: 'order',
+      orders: [{ a: 0, b: true, p: '100000', s: '0.01', r: false, t: { limit: { tif: 'Gtc' } } }],
+      grouping: 'na',
+      builder: { b: `0x${USDC.slice(2).toUpperCase()}`, f: 50 }
+    };
+    expect(
+      validatePerpsL1Action(openOrder, {
+        closeOnly: false,
+        allowedBuilder: USDC,
+        maxBuilderFeeBps: 5
+      })
+    ).toEqual({ ok: true });
+    expect(validatePerpsL1Action(openOrder, { closeOnly: false }).ok).toBe(false);
+    expect(
+      validatePerpsL1Action(openOrder, {
+        closeOnly: true,
+        allowedBuilder: USDC,
+        maxBuilderFeeBps: 5
+      }).ok
+    ).toBe(false);
+    expect(
+      validatePerpsL1Action(
+        {
+          ...openOrder,
+          orders: [{ a: 0, b: false, p: '100000', s: '0.01', r: true, t: { limit: { tif: 'Ioc' } } }]
+        },
+        { closeOnly: false, allowedBuilder: USDC, maxBuilderFeeBps: 5 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePerpsL1Action(openOrder, {
+        closeOnly: false,
+        allowedBuilder: BURNER,
+        maxBuilderFeeBps: 5
+      }).ok
+    ).toBe(false);
+    expect(
+      validatePerpsL1Action(
+        { ...openOrder, builder: { b: FEE_RECIPIENT, f: 51 } },
+        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 5 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePerpsL1Action(
+        { ...openOrder, builder: { b: FEE_RECIPIENT, f: -1 } },
+        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 5 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePerpsL1Action(
+        { ...openOrder, builder: { b: FEE_RECIPIENT, f: 1.5 } },
+        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 5 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePerpsL1Action(
+        {
+          type: 'modify',
+          oid: 1,
+          order: { a: 0, b: true, p: '100000', s: '0.01', r: false, t: { limit: { tif: 'Gtc' } } },
+          builder: { b: FEE_RECIPIENT, f: 10 }
+        },
+        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 5 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePerpsL1Action(
+        {
+          type: 'batchModify',
+          modifies: [
+            { oid: 1, order: { a: 0, b: true, p: '100000', s: '0.01', r: false, t: { limit: { tif: 'Gtc' } } } }
+          ],
+          builder: { b: FEE_RECIPIENT, f: 10 }
+        },
+        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 5 }
+      ).ok
+    ).toBe(false);
   });
 });
 
@@ -175,6 +254,48 @@ describe('validatePerpsUserAction', () => {
         { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(true);
+    expect(
+      validatePerpsUserAction(
+        { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0.07%', nonce: 1 },
+        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 7 }
+      ).ok
+    ).toBe(true);
+    for (const rate of ['0.0149%', '0.014%', '0.0101%']) {
+      expect(
+        validatePerpsUserAction(
+          { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: rate, nonce: 1 },
+          { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 1 }
+        ).ok
+      ).toBe(false);
+    }
+    for (const rate of ['0.0549%', '0.054%', '0.0501%']) {
+      expect(
+        validatePerpsUserAction(
+          { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: rate, nonce: 1 },
+          { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 5 }
+        ).ok
+      ).toBe(false);
+    }
+    for (const rate of ['0.0049%', '0.0001%']) {
+      expect(
+        validatePerpsUserAction(
+          { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: rate, nonce: 1 },
+          { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 0 }
+        ).ok
+      ).toBe(false);
+    }
+    expect(
+      validatePerpsUserAction(
+        { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0%', nonce: 1 },
+        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 0 }
+      ).ok
+    ).toBe(true);
+    expect(
+      validatePerpsUserAction(
+        { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0%', nonce: 1 },
+        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: -1 }
+      ).ok
+    ).toBe(false);
     expect(
       validatePerpsUserAction(
         { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0%', nonce: 1 },
