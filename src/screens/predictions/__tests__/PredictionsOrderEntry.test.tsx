@@ -3,6 +3,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { durations } from 'lib/animation';
 import { computeMaxBuyShares, computeOrderReservationUsd, computeOutcomeMarketLimitCap } from 'lib/predictions/math';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { navigate } from 'lib/woozie';
@@ -328,15 +329,21 @@ describe('PredictionsOrderEntry', () => {
     fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
     const submit = screen.getByTestId('predictions-order-submit');
     await waitFor(() => expect(submit).toBeEnabled());
-    fireEvent.click(submit, { detail: 0 });
 
-    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
-    expect(mockApproveBuilderFee).not.toHaveBeenCalled();
-    expect(mockPlaceOrder).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
-    fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
-    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    jest.useFakeTimers();
+    try {
+      fireEvent.click(submit, { detail: 0 });
+      expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+      fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
 
+      act(() => jest.advanceTimersByTime(durations.page * 1000));
+    } finally {
+      jest.useRealTimers();
+    }
     fireEvent.click(submit, { detail: 0 });
     await waitFor(() =>
       expect(mockApproveBuilderFee).toHaveBeenCalledWith(
