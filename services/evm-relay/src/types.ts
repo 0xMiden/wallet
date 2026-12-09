@@ -107,7 +107,10 @@ export interface AccountResponse {
    * `feeTokens` of the chain in config order. Empty in `sponsor` mode.
    */
   feeTokens: Hex[];
-  /** The allowed call targets of the chain, or null when any target is allowed. */
+  /**
+   * The allowed call targets of the chain: its `allowedTargets`, else the targets of its `allowedCalls`. Null when any
+   * target is allowed.
+   */
   allowedTargets: Hex[] | null;
   /** One balance for each token of the `tokens` query, in query order. */
   balances: AccountBalance[];

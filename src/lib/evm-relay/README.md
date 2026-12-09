@@ -381,7 +381,9 @@ the store's open-job watch follows a batch whose outcome is not known. `lib/epoc
 over the relay provider and pins this.
 
 The Compact, the deposit token and the Compact's `register` are targets of the batch: a chain whose `allowedTargets`
-is not null must name them.
+is not null must name them. A relay whose chain has call rules (`allowedCalls`, see `services/evm-relay/README.md`)
+must also have a rule for each of these calls, and for the recovery calls above, or it refuses them with
+`target_not_allowed`.
 
 ### The reconciler and a stored job (`lib/miden/activity/bridge-receive.ts`)
 
