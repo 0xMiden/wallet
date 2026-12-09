@@ -413,6 +413,138 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     expect(emptyClient.fetchUserRole).toHaveBeenCalledTimes(2);
   });
 
+  it('uses loaded scalar bounds and conservatively values incomplete balance data', async () => {
+    const scalarBounds = { isScalar: true as const, low: 10, high: 30, unit: 'points' };
+    const fetchSettledOutcomesForHoldings = jest.fn().mockResolvedValue({
+      5: { outcomeId: 5, settledPxBySide: ['0.75', '0.25'], settleFractionSide0: 0.75 }
+    });
+    const client = {
+      fetchClearinghouseState: jest.fn().mockResolvedValue({ marginSummary: {} }),
+      fetchSpotClearinghouseState: jest.fn().mockResolvedValue({
+        balances: [
+          { coin: 'USDC', token: 0, total: 'NaN', hold: 'NaN' },
+          { coin: '+50', token: 50, total: '4', hold: 'NaN' },
+          { coin: '+71', token: 71, total: '2', hold: '3' }
+        ]
+      }),
+      fetchFrontendOpenOrders: jest.fn().mockResolvedValue([]),
+      fetchUserRole: jest.fn(),
+      fetchSettledOutcomesForHoldings
+    } as unknown as PredictionVenueClient;
+    const { snapshot, ok } = await fetchPredictionBurnerAccountSnapshot(client, BURNER, [
+      { ...MARKET_5, scalarBounds }
+    ]);
+
+    expect(ok).toBe(true);
+    expect(fetchSettledOutcomesForHoldings).toHaveBeenCalledWith([5, 7], undefined, { 5: scalarBounds });
+    expect(snapshot).toMatchObject({
+      spotUsdcAvailableUsd: '0',
+      perpAccountValueUsd: '0',
+      perpWithdrawableUsd: '0',
+      outcomeSharesValueUsd: '4.0000',
+      holdings: [
+        { outcomeId: 5, availableShares: '4', markPx: '0.75', marketValueUsd: '3.0000' },
+        { outcomeId: 7, side: 1, availableShares: '0', markPx: '0.5', marketValueUsd: '1.0000' }
+      ]
+    });
+    expect(client.fetchUserRole).not.toHaveBeenCalled();
+  });
+
+  it('keeps a known activated role through empty or temporarily unavailable balance reads', async () => {
+    const fetchClearinghouseState = jest.fn().mockResolvedValue({ marginSummary: { accountValue: '0' } });
+    const fetchSpotClearinghouseState = jest.fn().mockResolvedValue({});
+    const fetchFrontendOpenOrders = jest.fn().mockResolvedValue([]);
+    const fetchUserRole = jest.fn().mockResolvedValueOnce('agent').mockRejectedValueOnce(new Error('Role unavailable'));
+    const client = {
+      fetchClearinghouseState,
+      fetchSpotClearinghouseState,
+      fetchFrontendOpenOrders,
+      fetchUserRole,
+      fetchSettledOutcomesForHoldings: jest.fn()
+    } as unknown as PredictionVenueClient;
+
+    const initial = await fetchPredictionBurnerAccountSnapshot(client, BURNER, []);
+    expect(initial.snapshot).toMatchObject({ userRole: 'agent', activated: true, spotBalances: [] });
+
+    const warm = await fetchPredictionBurnerAccountSnapshot(client, BURNER, [], initial.snapshot ?? undefined);
+    expect(warm.snapshot).toMatchObject({ userRole: 'agent', activated: true });
+    expect(fetchUserRole).toHaveBeenCalledTimes(1);
+
+    const cold = await fetchPredictionBurnerAccountSnapshot(client, BURNER, []);
+    expect(cold.snapshot).toMatchObject({ userRole: 'missing', activated: false });
+
+    fetchClearinghouseState.mockRejectedValueOnce(new Error('Clearinghouse unavailable'));
+    fetchSpotClearinghouseState.mockRejectedValueOnce(new Error('Spot unavailable'));
+    fetchFrontendOpenOrders.mockRejectedValueOnce(new Error('Orders unavailable'));
+    const unavailable = await fetchPredictionBurnerAccountSnapshot(client, BURNER, [], initial.snapshot ?? undefined);
+    expect(unavailable).toEqual({ snapshot: initial.snapshot, settledOutcomes: {}, ok: false });
+    expect(unavailable.snapshot).toBe(initial.snapshot);
+  });
+
+  it('ignores settlement responses from the previous API when switching endpoints', async () => {
+    const accountId = 'acc-endpoint-swap';
+    const nextUrl = 'https://second.example';
+    const nextSnapshot: BridgeConfigSnapshot = {
+      ...SNAPSHOT,
+      config: {
+        ...SNAPSHOT.config!,
+        predictions: { ...SNAPSHOT.config!.predictions!, apiUrl: nextUrl }
+      }
+    };
+    (Repo as unknown as { __predRows: unknown[] }).__predRows.push({ id: 'active', accountId, status: 'settling' });
+    const predictionsListBurners = jest.fn().mockResolvedValue([{ ...BURNER, alias: 'Predictions 1', createdAt: 1 }]);
+    (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
+
+    const settlement = { 5: { outcomeId: 5, settledPxBySide: ['1', '0'], settleFractionSide0: 1 } };
+    let resolvePrevious!: (value: typeof settlement) => void;
+    const previousRead = new Promise<typeof settlement>(resolve => {
+      resolvePrevious = resolve;
+    });
+    const fetchOldSettlement = jest.fn((_ids: number[], _signal?: AbortSignal) => previousRead);
+    const disposePrevious = jest.fn();
+    const commonClient = {
+      fetchClearinghouseState: jest.fn().mockResolvedValue({ marginSummary: { accountValue: '0' } }),
+      fetchFrontendOpenOrders: jest.fn().mockResolvedValue([]),
+      fetchUserRole: jest.fn()
+    };
+    (createPredictionVenueClient as jest.Mock)
+      .mockReturnValueOnce({
+        ...commonClient,
+        fetchSpotClearinghouseState: jest.fn().mockResolvedValue({ balances: [{ coin: '+50', total: '4' }] }),
+        fetchSettledOutcomesForHoldings: fetchOldSettlement,
+        dispose: disposePrevious
+      })
+      .mockReturnValueOnce({
+        ...commonClient,
+        fetchSpotClearinghouseState: jest.fn().mockResolvedValue({ balances: [{ coin: 'USDC', total: '10' }] }),
+        fetchSettledOutcomesForHoldings: jest.fn()
+      });
+
+    const { rerender } = renderHook(({ snapshot }) => usePredictionsExposureBootstrap(true, accountId, snapshot), {
+      initialProps: { snapshot: SNAPSHOT }
+    });
+    await waitFor(() => expect(fetchOldSettlement).toHaveBeenCalledTimes(1));
+    const previousSignal = fetchOldSettlement.mock.calls[0]?.[1];
+
+    rerender({ snapshot: nextSnapshot });
+    await waitFor(() =>
+      expect(usePredictionsStore.getState()).toMatchObject({
+        hydratedApiUrl: nextUrl,
+        exposureHydrated: true,
+        burnerSnapshots: { 0: { spotUsdcUsd: '10', holdings: [] } }
+      })
+    );
+
+    expect(previousSignal?.aborted).toBe(true);
+    await act(async () => {
+      resolvePrevious(settlement);
+      await previousRead;
+    });
+    expect(disposePrevious).toHaveBeenCalled();
+    expect(usePredictionsStore.getState().settledOutcomes).toEqual({});
+    expect(usePredictionsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('10');
+  });
+
   it('re-resolves cold scalar settlements after fetchMarkets and aborts in-flight bootstrap on unmount', async () => {
     const scalarMarket: PredictionOutcomeMarket = {
       venue: 'hyperliquid-hip4',

@@ -114,7 +114,7 @@ describe('HIP-4 info client', () => {
             { index: 1, name: '#70', tokens: [2, 0] }
           ]
         },
-        [{ midPx: '0.123456', dayNtlVlm: '15' }, { coin: '#70', midPx: '1', dayNtlVlm: 'NaN' }, {}]
+        [{ midPx: '0.123456', dayNtlVlm: '15' }, { coin: '#70/USDC', midPx: '1', dayNtlVlm: 'NaN' }, {}]
       ]
     );
 
@@ -132,6 +132,30 @@ describe('HIP-4 info client', () => {
       },
       { groupKey: 'o:7', title: 'Standalone outcome', totalDayNtlVlm: 0, settled: false }
     ]);
+  });
+
+  it('keeps a fully settled question visible without spot metadata or quotes', () => {
+    const { outcomes, groups } = normalizeHip4Markets(
+      {
+        outcomes: [
+          { outcome: 5, name: 'First settled option' },
+          { outcome: 6, name: 'Second settled option' },
+          { outcome: -1, name: 'Unassigned option' }
+        ],
+        questions: [
+          { question: 2, name: 'Closed question', namedOutcomes: [5, 6], settledNamedOutcomes: [5, 6] },
+          { question: -0.5, namedOutcomes: [5] }
+        ]
+      },
+      [],
+      [{}, []]
+    );
+
+    expect(outcomes).toMatchObject([
+      { outcomeId: 5, settled: true, questionId: 2, yesPx: '0.5' },
+      { outcomeId: 6, settled: true, questionId: 2, yesPx: '0.5' }
+    ]);
+    expect(groups).toMatchObject([{ groupKey: 'q:2', title: 'Closed question', settled: true }]);
   });
 
   it('normalizes winning-side-only settlements and leaves unresolved results uncached', async () => {
@@ -201,6 +225,12 @@ describe('HIP-4 info client', () => {
       h: '0.0001',
       l: '0.0001'
     });
+
+    expect(
+      invertCandlesForSide1([
+        { t: 10, T: 20, s: '#50', i: '1m', o: '0.5', c: '0.5', h: '0.2', l: '0.8', v: '1', n: 1 }
+      ])[0]
+    ).toMatchObject({ h: '0.8', l: '0.2' });
 
     // Query scoped holdings (including deduplicated IDs) -> repeated calls hit immutable cache!
     const s1 = await info.fetchSettledOutcomesForHoldings([5, 5, 11]);
@@ -440,6 +470,34 @@ describe('HIP-4 info client', () => {
     expect(groups[0]!.title).toBe('Barcelona wins La Liga');
     expect(groups[0]!.title).not.toBe('UNRELATED OUTCOME 50 TITLE');
     expect(groups[0]!.title).not.toBe('Market #50');
+  });
+
+  it('starts a fresh settlement read after the sole subscriber cancels', async () => {
+    let requestSignal: AbortSignal | null | undefined;
+    const fetchImpl = jest
+      .fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockImplementationOnce((_url, init) => {
+        requestSignal = init?.signal;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+            once: true
+          });
+        });
+      })
+      .mockResolvedValueOnce(jsonRes({ winningSide: 1 }));
+    const info = buildHip4InfoClient({ apiUrl: 'https://api.example', fetchImpl, storage: createMemoryStorage() });
+    const controller = new AbortController();
+    const first = info.fetchSettledOutcome(5, controller.signal);
+    const cancelled = expect(first).rejects.toThrow(/request aborted/i);
+
+    controller.abort();
+    await cancelled;
+    expect(requestSignal?.aborted).toBe(true);
+
+    const settled = await info.fetchSettledOutcome(5);
+    expect(settled).toMatchObject({ outcomeId: 5, settledPxBySide: ['0', '1'] });
+    await expect(info.fetchSettledOutcome(5)).resolves.toBe(settled);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it('coalesces concurrent fetchSettledOutcome calls cleanly and hydrates scalar bounds on cold holdings lookup', async () => {
