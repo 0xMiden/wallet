@@ -22,7 +22,8 @@ jest.mock('lib/woozie', () => ({
 }));
 let mockDraft: PerpsOrderDraft | undefined;
 jest.mock('screens/command/command-drafts', () => ({
-  useOptionalCommandDrafts: () => (mockDraft ? { readDraft: () => mockDraft } : null)
+  useOptionalCommandDrafts: () =>
+    mockDraft ? { readDraft: (action: string) => (action === 'perps' ? mockDraft : undefined) } : null
 }));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
