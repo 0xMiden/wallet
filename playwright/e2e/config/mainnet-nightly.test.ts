@@ -95,6 +95,35 @@ describe('mainnet nightly workflow', () => {
     expect(body).toContain('cat test-results/mainnet-usdcx-payouts.md >> "$GITHUB_STEP_SUMMARY"');
   });
 
+  it('runs the live Perps mainnet loop after USDCx bridges and publishes its sanitized summary', () => {
+    const main = jobText('mainnet-nightly');
+    const usdcx = main.indexOf('yarn playwright test mainnet-bridge-loop.spec.ts');
+    const perpsRun = main.indexOf('yarn playwright test mainnet-perps-loop.spec.ts');
+    const summaryStep = main.indexOf('      - name: Publish the perps summary\n');
+    expect(perpsRun).toBeGreaterThan(usdcx);
+    expect(summaryStep).toBeGreaterThan(perpsRun);
+    expect(main).toContain(
+      'E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-perps-loop bash scripts/wallet-e2e/run.sh perps-round-trip xvfb-run -a yarn playwright test mainnet-perps-loop.spec.ts --config playwright.mainnet.config.ts --retries=0'
+    );
+    const runStep = main.slice(main.indexOf('      - name: Run perps mainnet round trip\n'), main.indexOf('\n      - name:', main.indexOf('      - name: Run perps mainnet round trip\n') + 1));
+    for (const guard of [
+      '!inputs.swaps_only',
+      '!inputs.bridges_only',
+      '!inputs.loops_only',
+      "recovery_only != 'true'",
+      "recovery_cleared == 'true'",
+      "legacy_cleared == 'true'",
+      "native-roundtrip.outcome == 'success'"
+    ]) {
+      expect(runStep).toContain(guard);
+    }
+    const publishBody = main.slice(summaryStep, main.indexOf('\n      - name:', summaryStep + 1));
+    expect(publishBody).toMatch(/\n {8}if: always\(\)\n/);
+    expect(publishBody).toContain('test-results/mainnet-perps-summary.md');
+    expect(main).toContain('test-results/mainnet-perps-summary.json');
+    expect(main).toContain('REPORT_INVOCATION_PERPS_ROUND_TRIP: ${{ steps.wallet-observe-perps-round-trip.outcome }}');
+  });
+
   it('fails the AggLayer job when the Ethereum key is empty', () => {
     const agglayer = jobText('mainnet-agglayer');
     const guard = agglayer.indexOf('E2E_MAINNET_EVM_KEY is empty');
