@@ -139,3 +139,28 @@ export async function markPerpsTransferFailedBestEffort(
     // Best-effort status update; preserve the original dispatch error.
   }
 }
+
+/** Wakes the Miden background transaction processor after queuing an outgoing deposit row. */
+export async function wakePerpsMidenTransactionProcessor(): Promise<void> {
+  try {
+    const { isExtension } = await import('lib/platform');
+    if (isExtension()) {
+      const { requestSWTransactionProcessing } = await import('lib/miden/activity');
+      requestSWTransactionProcessing();
+      return;
+    }
+    const [{ startBackgroundTransactionProcessing }, { zustandProvider }, { useWalletStore }, { WalletStatus }] =
+      await Promise.all([
+        import('lib/miden/activity'),
+        import('lib/miden/front/guardian-sync'),
+        import('lib/store'),
+        import('lib/shared/types')
+      ]);
+    const walletState = useWalletStore.getState?.();
+    if (walletState?.status === WalletStatus.Ready && typeof walletState.signTransaction === 'function') {
+      startBackgroundTransactionProcessing(walletState.signTransaction, false, zustandProvider);
+    }
+  } catch (err) {
+    console.warn('[perps] Failed to wake Miden transaction processor:', err);
+  }
+}

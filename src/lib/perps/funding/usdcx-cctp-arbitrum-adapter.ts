@@ -44,8 +44,10 @@ import {
   buildDexiePerpsTransferStore,
   isAmbiguousHyperliquidError,
   markPerpsTransferFailedBestEffort,
+  wakePerpsMidenTransactionProcessor,
   type PerpsFundingAdapter,
   type PerpsFundingDepositInput,
+  type PerpsFundingExecutionResult,
   type PerpsFundingPollOptions,
   type PerpsFundingPollResult,
   type PerpsFundingWithdrawInput,
@@ -218,6 +220,7 @@ export interface UsdcxCctpArbitrumAdapterDeps {
     signal?: AbortSignal
   ) => Promise<Awaited<ReturnType<typeof fetchRelayJob>>>;
   transferStore?: PerpsTransferStore;
+  wakeTransactionProcessor?: () => void | Promise<void>;
   getRemoteRecipientHex?: (accountPublicKey: string) => Hex;
   getNow?: () => number;
 }
@@ -301,6 +304,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
   const initiateBurn = deps.initiateBurn ?? initiateUsdcxBurn;
   const getUsdcxFaucetId = deps.getUsdcxFaucetId ?? requireUsdcxFaucetId;
   const transferStore = deps.transferStore ?? buildDexiePerpsTransferStore();
+  const wakeTransactionProcessor = deps.wakeTransactionProcessor ?? wakePerpsMidenTransactionProcessor;
   const getRemoteRecipient = deps.getRemoteRecipientHex ?? midenAccountRefToXReserveRecipient;
   const getNow = deps.getNow ?? (() => Date.now());
 
@@ -905,79 +909,88 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       if (!gross.isFinite() || gross.lt(PERPS_CCTP_MIN_DEPOSIT_USD)) {
         throw new RangeError(`Minimum Arbitrum deposit is $${PERPS_CCTP_MIN_DEPOSIT_USD}`);
       }
-      return withPerpsMutex(`perps-relay:${input.burnerAddress.toLowerCase()}`, async signal => {
-        const active = await listNonTerminalWithAbort(input.accountPublicKey, input.burnerAddress, signal);
-        if (active.length > 0) {
-          throw new Error('Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish');
-        }
-        const feeEst = await awaitWithAbort(estimateBurnFee(input.accountPublicKey, cctp.chainId), signal);
-        if (feeEst.outcome !== 'measured') {
-          throw new Error('Miden USDCx burn fee reserve unavailable');
-        }
-        throwIfAborted(signal);
-        const faucetId = getUsdcxFaucetId();
-        const amountBase = parseUnits(input.amountUsd, 6);
-        const bridgeFeeUsd = await awaitWithAbort(resolveDepositBridgeFeeUsd(input, cctp, amountBase), signal);
-        throwIfAborted(signal);
-        const totalFeeUsd = bridgeFeeUsd.plus(ARBITRUM_RELAY_ESTIMATE_FEE_USD);
-        const now = getNow();
-        const activationFee = input.burnerActivated ? 0 : PERPS_HYPERCORE_ACTIVATION_FEE_USD;
-        const suffix = Math.random().toString(36).slice(2, 8);
-        const transferId = `perps-cctp-dep-${input.burnerIndex}-${now}-${suffix}`;
-        const pendingRow: IPerpsTransfer = {
-          id: transferId,
-          accountId: input.accountPublicKey,
-          burnerIndex: input.burnerIndex,
-          burnerAddress: input.burnerAddress,
-          direction: 'deposit',
-          rail: 'usdcx-cctp',
-          status: 'pending',
-          amountUsd: formatPerpsDecimal(input.amountUsd),
-          feeUsd: formatPerpsDecimal(totalFeeUsd),
-          expectedNetUsd: formatPerpsDecimal(
-            BigNumber.max(0, new BigNumber(input.amountUsd).minus(totalFeeUsd).minus(activationFee))
-          ),
-          createdAt: now,
-          updatedAt: now
-        };
-        await transferStore.add(pendingRow);
-
-        let midenTxId: string;
-        try {
+      const result = await withPerpsMutex<PerpsFundingExecutionResult>(
+        `perps-relay:${input.burnerAddress.toLowerCase()}`,
+        async signal => {
+          const active = await listNonTerminalWithAbort(input.accountPublicKey, input.burnerAddress, signal);
+          if (active.length > 0) {
+            throw new Error('Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish');
+          }
+          const feeEst = await awaitWithAbort(estimateBurnFee(input.accountPublicKey, cctp.chainId), signal);
+          if (feeEst.outcome !== 'measured') {
+            throw new Error('Miden USDCx burn fee reserve unavailable');
+          }
           throwIfAborted(signal);
-          midenTxId = await initiateBurn({
-            senderPublicKey: input.accountPublicKey,
-            faucetId,
-            amount: amountBase,
-            destinationAddress: input.burnerAddress,
-            destinationChainId: cctp.chainId,
-            networkFeeBudget: {
-              faucetId: feeEst.faucetId,
-              maxAmount: feeEst.reserve.toString(),
-              scope: feeEst.scope
-            },
-            signal
-          });
-        } catch (err) {
-          await markPerpsTransferFailedBestEffort(transferStore, transferId, err, getNow());
-          throw err;
-        }
+          const faucetId = getUsdcxFaucetId();
+          const amountBase = parseUnits(input.amountUsd, 6);
+          const bridgeFeeUsd = await awaitWithAbort(resolveDepositBridgeFeeUsd(input, cctp, amountBase), signal);
+          throwIfAborted(signal);
+          const totalFeeUsd = bridgeFeeUsd.plus(ARBITRUM_RELAY_ESTIMATE_FEE_USD);
+          const now = getNow();
+          const activationFee = input.burnerActivated ? 0 : PERPS_HYPERCORE_ACTIVATION_FEE_USD;
+          const suffix = Math.random().toString(36).slice(2, 8);
+          const transferId = `perps-cctp-dep-${input.burnerIndex}-${now}-${suffix}`;
+          const pendingRow: IPerpsTransfer = {
+            id: transferId,
+            accountId: input.accountPublicKey,
+            burnerIndex: input.burnerIndex,
+            burnerAddress: input.burnerAddress,
+            direction: 'deposit',
+            rail: 'usdcx-cctp',
+            status: 'pending',
+            amountUsd: formatPerpsDecimal(input.amountUsd),
+            feeUsd: formatPerpsDecimal(totalFeeUsd),
+            expectedNetUsd: formatPerpsDecimal(
+              BigNumber.max(0, new BigNumber(input.amountUsd).minus(totalFeeUsd).minus(activationFee))
+            ),
+            createdAt: now,
+            updatedAt: now
+          };
+          await transferStore.add(pendingRow);
 
-        const updatedAt = getNow();
-        await transferStore.update(transferId, {
-          status: 'submitted',
-          midenTxId,
-          updatedAt
-        });
-        return {
-          transfer: {
-            ...pendingRow,
+          let midenTxId: string;
+          try {
+            throwIfAborted(signal);
+            midenTxId = await initiateBurn({
+              senderPublicKey: input.accountPublicKey,
+              faucetId,
+              amount: amountBase,
+              destinationAddress: input.burnerAddress,
+              destinationChainId: cctp.chainId,
+              networkFeeBudget: {
+                faucetId: feeEst.faucetId,
+                maxAmount: feeEst.reserve.toString(),
+                scope: feeEst.scope
+              },
+              signal
+            });
+          } catch (err) {
+            await markPerpsTransferFailedBestEffort(transferStore, transferId, err, getNow());
+            throw err;
+          }
+
+          const updatedAt = getNow();
+          await transferStore.update(transferId, {
             status: 'submitted',
             midenTxId,
             updatedAt
-          }
-        };
-      });
+          });
+          return {
+            transfer: {
+              ...pendingRow,
+              status: 'submitted',
+              midenTxId,
+              updatedAt
+            }
+          };
+        }
+      );
+      try {
+        await wakeTransactionProcessor();
+      } catch (err) {
+        console.warn('[perps] Failed to wake Miden transaction processor after USDCx CCTP deposit:', err);
+      }
+      return result;
     },
 
     async quoteWithdraw(input: PerpsFundingWithdrawInput) {

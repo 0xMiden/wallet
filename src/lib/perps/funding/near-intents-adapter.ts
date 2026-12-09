@@ -19,6 +19,7 @@ import {
   buildDexiePerpsTransferStore,
   isAmbiguousHyperliquidError,
   markPerpsTransferFailedBestEffort,
+  wakePerpsMidenTransactionProcessor,
   type PerpsFundingAdapter,
   type PerpsFundingDepositInput,
   type PerpsFundingPollResult,
@@ -211,6 +212,7 @@ export interface NearIntentsPerpsAdapterDeps {
   exchangeClient: PerpsExchangeClient;
   infoClient: PerpsInfoClient;
   transferStore?: PerpsTransferStore;
+  wakeTransactionProcessor?: () => void | Promise<void>;
   getNow?: () => number;
 }
 
@@ -220,6 +222,7 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
   const fetchStatus = deps.fetchStatus ?? fetchOneClickStatus;
   const initiateMidenDeposit = deps.initiateMidenDeposit ?? initiateOneClickMidenDeposit;
   const transferStore = deps.transferStore ?? buildDexiePerpsTransferStore();
+  const wakeTransactionProcessor = deps.wakeTransactionProcessor ?? wakePerpsMidenTransactionProcessor;
   const getNow = deps.getNow ?? (() => Date.now());
 
   function requireConfig(input: { snapshot: PerpsFundingDepositInput['snapshot']; allowCloseOnly: boolean }) {
@@ -339,6 +342,11 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
         midenTxId,
         updatedAt
       });
+      try {
+        await wakeTransactionProcessor();
+      } catch (err) {
+        console.warn('[perps] Failed to wake Miden transaction processor after NEAR Intents deposit:', err);
+      }
       return {
         transfer: {
           ...pendingRow,

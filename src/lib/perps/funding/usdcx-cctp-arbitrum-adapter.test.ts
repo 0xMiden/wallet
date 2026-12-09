@@ -3011,4 +3011,94 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     expect(withdraw3).not.toHaveBeenCalled();
     expect(rows).toHaveLength(0);
   });
+
+  it('wakes Miden transaction processor only after deposit is marked submitted and swallows wake failures', async () => {
+    const snap = makeSnapshot();
+    const events: string[] = [];
+    const wakeTransactionProcessor = jest.fn(async () => {
+      events.push('wakeTransactionProcessor');
+    });
+    const initiateBurn = jest.fn(async () => {
+      events.push('initiateBurn');
+      return 'miden-burn-wake-1';
+    });
+    const rows: IPerpsTransfer[] = [];
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: {} as PerpsExchangeClient,
+      signer: {} as PerpsSignerPort,
+      estimateBurnFee: jest.fn(async () => ({
+        outcome: 'measured' as const,
+        reserve: 0n,
+        faucetId: FAUCET_ID,
+        scope: 'mainnet'
+      })),
+      initiateBurn,
+      getUsdcxFaucetId: () => FAUCET_ID,
+      fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n })),
+      wakeTransactionProcessor,
+      transferStore: {
+        add: async r => {
+          events.push(`add:${r.status}`);
+          rows.push({ ...r });
+        },
+        update: async (id, patch) => {
+          events.push(`update:${patch.status ?? 'patch'}:${patch.midenTxId ?? ''}`);
+          const idx = rows.findIndex(r => r.id === id);
+          if (idx >= 0) rows[idx] = { ...rows[idx]!, ...patch };
+        },
+        listNonTerminalByBurner: async () => []
+      }
+    });
+
+    const ok = await adapter.executeDeposit({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '25',
+      slippageBps: 50
+    });
+    expect(ok.transfer.status).toBe('submitted');
+    expect(events).toEqual([
+      'add:pending',
+      'initiateBurn',
+      'update:submitted:miden-burn-wake-1',
+      'wakeTransactionProcessor'
+    ]);
+
+    wakeTransactionProcessor.mockClear();
+    initiateBurn.mockRejectedValueOnce(new Error('burn queue failed'));
+    await expect(
+      adapter.executeDeposit({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('burn queue failed');
+    expect(wakeTransactionProcessor).not.toHaveBeenCalled();
+
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      wakeTransactionProcessor.mockRejectedValueOnce(new Error('wake failed'));
+      const res = await adapter.executeDeposit({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '25',
+        slippageBps: 50
+      });
+      expect(res.transfer.status).toBe('submitted');
+      expect(res.transfer.midenTxId).toBe('miden-burn-wake-1');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

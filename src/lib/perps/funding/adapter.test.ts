@@ -1,11 +1,31 @@
+import { requestSWTransactionProcessing, startBackgroundTransactionProcessing } from 'lib/miden/activity';
 import type { IPerpsTransfer } from 'lib/miden/db/types';
+import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import * as Repo from 'lib/miden/repo';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
+import { isExtension } from 'lib/platform';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
-import { buildDexiePerpsTransferStore } from './adapter';
+import { buildDexiePerpsTransferStore, wakePerpsMidenTransactionProcessor } from './adapter';
 import { buildDefaultPerpsFundingAdapters } from './default-adapters';
+
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isExtension: jest.fn(() => false)
+}));
+jest.mock('lib/miden/activity', () => ({
+  requestSWTransactionProcessing: jest.fn(),
+  startBackgroundTransactionProcessing: jest.fn()
+}));
+jest.mock('lib/miden/front/guardian-sync', () => ({
+  zustandProvider: { kind: 'mock-guardian-provider' }
+}));
+jest.mock('lib/store', () => ({
+  useWalletStore: { getState: jest.fn(() => ({ status: 'IDLE' })) }
+}));
 
 jest.mock('lib/evm-relay/client', () => ({
   fetchRelayAccount: jest.fn(async () => ({
@@ -149,5 +169,64 @@ describe('buildDexiePerpsTransferStore', () => {
     );
     expect(fetchUserNonFundingLedgerUpdates).toHaveBeenCalledTimes(1);
     expect(res.status).toBe('submitted');
+  });
+});
+
+describe('wakePerpsMidenTransactionProcessor', () => {
+  const mockedIsExtension = jest.mocked(isExtension);
+  const mockedRequestSW = jest.mocked(requestSWTransactionProcessing);
+  const mockedStartBg = jest.mocked(startBackgroundTransactionProcessing);
+  const mockedGetState = jest.mocked(useWalletStore.getState);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedIsExtension.mockReturnValue(false);
+    mockedGetState.mockReturnValue({ status: WalletStatus.Idle } as unknown as ReturnType<
+      typeof useWalletStore.getState
+    >);
+  });
+
+  it('calls requestSWTransactionProcessing on extension without touching off-extension loop', async () => {
+    mockedIsExtension.mockReturnValue(true);
+    await wakePerpsMidenTransactionProcessor();
+    expect(mockedRequestSW).toHaveBeenCalledTimes(1);
+    expect(mockedStartBg).not.toHaveBeenCalled();
+  });
+
+  it('calls startBackgroundTransactionProcessing when off-extension and WalletStatus.Ready', async () => {
+    const signTransaction = jest.fn();
+    mockedGetState.mockReturnValue({
+      status: WalletStatus.Ready,
+      signTransaction
+    } as unknown as ReturnType<typeof useWalletStore.getState>);
+    await wakePerpsMidenTransactionProcessor();
+    expect(mockedStartBg).toHaveBeenCalledWith(signTransaction, false, zustandProvider);
+    expect(mockedRequestSW).not.toHaveBeenCalled();
+  });
+
+  it('does not start off-extension loop when wallet is Locked or Idle', async () => {
+    for (const status of [WalletStatus.Locked, WalletStatus.Idle]) {
+      mockedGetState.mockReturnValue({
+        status,
+        signTransaction: jest.fn()
+      } as unknown as ReturnType<typeof useWalletStore.getState>);
+      await wakePerpsMidenTransactionProcessor();
+      expect(mockedStartBg).not.toHaveBeenCalled();
+      expect(mockedRequestSW).not.toHaveBeenCalled();
+    }
+  });
+
+  it('swallows wake errors without rejecting', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      mockedIsExtension.mockReturnValue(true);
+      mockedRequestSW.mockImplementationOnce(() => {
+        throw new Error('intercom unavailable');
+      });
+      await expect(wakePerpsMidenTransactionProcessor()).resolves.toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

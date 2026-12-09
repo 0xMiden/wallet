@@ -1218,4 +1218,124 @@ describe('near-intents perps funding adapter', () => {
       errorMessage: '1Click transfer failed'
     });
   });
+
+  it('wakes Miden transaction processor only after deposit is marked submitted and swallows wake failures', async () => {
+    const events: string[] = [];
+    const wakeTransactionProcessor = jest.fn(async () => {
+      events.push('wakeTransactionProcessor');
+    });
+    const initiateMidenDeposit = jest.fn(async () => {
+      events.push('initiateMidenDeposit');
+      return 'miden-tx-wake-1';
+    });
+    const savedRows: IPerpsTransfer[] = [];
+
+    const makeQuote = () =>
+      ({
+        correlationId: 'corr-wake',
+        timestamp: '2026-12-07T00:00:00Z',
+        signature: 'ed25519:sig',
+        quoteRequest: {
+          dry: false,
+          swapType: 'EXACT_INPUT',
+          slippageTolerance: 50,
+          originAsset: 'nep141:miden-usdc.omft.near',
+          depositType: 'ORIGIN_CHAIN',
+          destinationAsset: 'nep141:hl-usdc.omft.near',
+          amount: '25000000',
+          refundTo: MIDEN_ACC,
+          refundType: 'ORIGIN_CHAIN',
+          recipient: BURNER,
+          recipientType: 'DESTINATION_CHAIN',
+          deadline: '2026-12-08T00:00:00Z'
+        },
+        quote: {
+          amountIn: '25000000',
+          amountInFormatted: '25',
+          amountInUsd: '25',
+          minAmountIn: '25000000',
+          amountOut: '24900000',
+          amountOutFormatted: '24.9',
+          amountOutUsd: '24.9',
+          minAmountOut: '24500000',
+          depositAddress: DEPOSIT_ADDR,
+          deadline: '2026-12-08T00:00:00Z',
+          timeEstimate: 15
+        }
+      }) as OneClickQuoteResponse;
+
+    const requestQuote = jest.fn(async () => makeQuote());
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => perpsNearConfig,
+      requestQuote: requestQuote as unknown as typeof import('lib/one-click/client').requestOneClickQuote,
+      initiateMidenDeposit:
+        initiateMidenDeposit as unknown as typeof import('lib/one-click/tracking').initiateOneClickMidenDeposit,
+      wakeTransactionProcessor,
+      exchangeClient: {} as PerpsExchangeClient,
+      infoClient: {} as PerpsInfoClient,
+      transferStore: {
+        add: async row => {
+          events.push(`add:${row.status}`);
+          savedRows.push({ ...row });
+        },
+        update: async (id, patch) => {
+          events.push(`update:${patch.status ?? 'patch'}:${patch.midenTxId ?? ''}`);
+          const idx = savedRows.findIndex(r => r.id === id);
+          if (idx >= 0) savedRows[idx] = { ...savedRows[idx]!, ...patch };
+        }
+      }
+    });
+
+    const ok = await adapter.executeDeposit({
+      snapshot: makeSnapshot(),
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '25',
+      slippageBps: 50
+    });
+    expect(ok.transfer.status).toBe('submitted');
+    expect(events).toEqual([
+      'add:pending',
+      'initiateMidenDeposit',
+      'update:submitted:miden-tx-wake-1',
+      'wakeTransactionProcessor'
+    ]);
+
+    // Failure in initiateMidenDeposit must NOT wake the processor.
+    wakeTransactionProcessor.mockClear();
+    initiateMidenDeposit.mockRejectedValueOnce(new Error('queue failed'));
+    await expect(
+      adapter.executeDeposit({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('queue failed');
+    expect(wakeTransactionProcessor).not.toHaveBeenCalled();
+
+    // Rejection in wakeTransactionProcessor must still resolve the submitted transfer.
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      wakeTransactionProcessor.mockRejectedValueOnce(new Error('wake failed'));
+      const res = await adapter.executeDeposit({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '25',
+        slippageBps: 50
+      });
+      expect(res.transfer.status).toBe('submitted');
+      expect(res.transfer.midenTxId).toBe('miden-tx-wake-1');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });
