@@ -1790,6 +1790,25 @@ describe('perps config section', () => {
         'testnet'
       )
     ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({
+          network: 'mainnet',
+          features: { earn: true, perps: true },
+          perps: {
+            ...validPerps,
+            funding: {
+              ...validPerps.funding,
+              nearIntents: {
+                ...validPerps.funding.nearIntents,
+                spotUsdcTokenId: 'invalid-token-id'
+              }
+            }
+          }
+        }),
+        'mainnet'
+      )
+    ).toBeNull();
   });
 });
 
@@ -1879,6 +1898,12 @@ describe('predictions config section', () => {
     expect(
       parseBridgeConfig(
         doc({ features: { earn: true, predictions: true }, predictions: { ...validPredictions, venue: 'unknown' } }),
+        'testnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({ features: { earn: true, predictions: true }, predictions: { ...validPredictions, venue: 'polymarket' } }),
         'testnet'
       )
     ).toBeNull();

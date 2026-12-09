@@ -106,7 +106,6 @@ export interface PerpsBackendEligibilityResult {
   decision?: FeatureEligibility;
   reason?: string;
 }
-export type PredictionsBackendEligibilityResult = PerpsBackendEligibilityResult;
 
 type RawBackendEligibilityResult = { ok: true; decision: FeatureEligibility } | { ok: false; reason: string };
 
@@ -118,7 +117,10 @@ const backendEligibilityCache = new Map<
     result: RawBackendEligibilityResult;
   }
 >();
-const backendEligibilityInFlight = new Map<string, { token: number; promise: Promise<RawBackendEligibilityResult> }>();
+const backendEligibilityInFlight = new Map<
+  string,
+  { token: number; version: number | undefined; promise: Promise<RawBackendEligibilityResult> }
+>();
 let backendEligibilityRequestToken = 0;
 const backendEligibilityLatestTokenByNetwork = new Map<string, number>();
 
@@ -766,19 +768,29 @@ async function resolveSharedBackendEligibility(
   }
 
   const existing = !options.forceRefresh ? backendEligibilityInFlight.get(network) : undefined;
-  if (existing) return existing.promise;
+  if (existing && existing.version === currentVersion) return existing.promise;
 
   const token = ++backendEligibilityRequestToken;
   backendEligibilityLatestTokenByNetwork.set(network, token);
+  const updateInFlightVersion = (version: number) => {
+    const entry = backendEligibilityInFlight.get(network);
+    if (entry?.token === token) {
+      entry.version = version;
+    }
+  };
 
   let run: Promise<RawBackendEligibilityResult> | undefined;
   run = (async (): Promise<RawBackendEligibilityResult> => {
     try {
       const snapshot = await ensureBridgeConfig();
+      if (snapshot.network !== network) {
+        return { ok: false, reason: 'network_mismatch' };
+      }
       if (!snapshot.config) {
         return { ok: false, reason: 'config_unavailable' };
       }
       let activeVersion = snapshot.config.version;
+      updateInFlightVersion(activeVersion);
       let failureReason: StartupEligibilityReason | undefined;
       let decision = await lookupFeatureEligibility(snapshot.network, activeVersion, {
         onFailure: reason => {
@@ -792,6 +804,7 @@ async function resolveSharedBackendEligibility(
           const refreshed = state.snapshot;
           if (refreshed.config && refreshed.config.version > activeVersion) {
             activeVersion = refreshed.config.version;
+            updateInFlightVersion(activeVersion);
             failureReason = undefined;
             decision = await lookupFeatureEligibility(refreshed.network, activeVersion, {
               onFailure: reason => {
@@ -800,6 +813,17 @@ async function resolveSharedBackendEligibility(
             });
           }
         }
+      }
+      const latestVersion = states.get(network)?.snapshot.config?.version;
+      if (latestVersion !== undefined && latestVersion > activeVersion) {
+        activeVersion = latestVersion;
+        updateInFlightVersion(activeVersion);
+        failureReason = undefined;
+        decision = await lookupFeatureEligibility(network, activeVersion, {
+          onFailure: reason => {
+            failureReason = reason;
+          }
+        });
       }
       if (!decision) {
         return { ok: false, reason: failureReason ?? 'eligibility_unavailable' };
@@ -825,7 +849,7 @@ async function resolveSharedBackendEligibility(
     }
   })();
 
-  backendEligibilityInFlight.set(network, { token, promise: run });
+  backendEligibilityInFlight.set(network, { token, version: currentVersion, promise: run });
   return run;
 }
 
@@ -845,6 +869,6 @@ export async function ensurePerpsBackendEligibility(
  */
 export async function ensurePredictionsBackendEligibility(
   options: { forceRefresh?: boolean } = {}
-): Promise<PredictionsBackendEligibilityResult> {
+): Promise<PerpsBackendEligibilityResult> {
   return projectBackendEligibility(await resolveSharedBackendEligibility(options), 'predictions');
 }

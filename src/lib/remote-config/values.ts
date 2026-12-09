@@ -249,12 +249,19 @@ export function selectPredictionsConfig(s: BridgeConfigSnapshot | null | undefin
   return s?.config?.predictions ?? null;
 }
 
+function selectHyperCoreRelayConfig(
+  s: BridgeConfigSnapshot | null | undefined,
+  feature: 'perps' | 'predictions'
+): RelayConfig | null {
+  return s?.config?.[feature]?.funding?.cctp?.relay ?? s?.config?.relay ?? null;
+}
+
 /**
  * Selects the Arbitrum Calibur relay config for Perps CCTP transfers, bypassing `features.relayDeposit` so
  * Close-Only Safe Mode withdrawals continue functioning cleanly even if `relayDeposit` is toggled off.
  */
 export function selectPerpsRelayConfig(s: BridgeConfigSnapshot | null | undefined): RelayConfig | null {
-  return s?.config?.perps?.funding?.cctp?.relay ?? s?.config?.relay ?? null;
+  return selectHyperCoreRelayConfig(s, 'perps');
 }
 
 /**
@@ -262,7 +269,7 @@ export function selectPerpsRelayConfig(s: BridgeConfigSnapshot | null | undefine
  * Close-Only Safe Mode withdrawals continue functioning cleanly even if `relayDeposit` is toggled off.
  */
 export function selectPredictionsRelayConfig(s: BridgeConfigSnapshot | null | undefined): RelayConfig | null {
-  return s?.config?.predictions?.funding?.cctp?.relay ?? s?.config?.relay ?? null;
+  return selectHyperCoreRelayConfig(s, 'predictions');
 }
 
 /**
@@ -465,10 +472,6 @@ export function getRelayConfig(): RelayConfig | null {
 
 export function getPerpsConfig(): PerpsConfig {
   return getValue('perps config', selectPerpsConfig);
-}
-
-export function getPredictionsConfig(): PredictionsConfig {
-  return getValue('predictions config', selectPredictionsConfig);
 }
 
 /**

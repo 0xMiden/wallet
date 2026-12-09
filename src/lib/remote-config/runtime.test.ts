@@ -2237,37 +2237,88 @@ describe('ensurePerpsBackendEligibility & ensurePredictionsBackendEligibility', 
     await expect(ensurePredictionsBackendEligibility()).resolves.toMatchObject({ allowed: false });
   });
 
-  it('scopes inFlight lookups by network so switching network mid-flight does not borrow the old network result', async () => {
+  it('does not coalesce same-network callers onto a stale-version in-flight lookup and retries once when version advances mid-lookup', async () => {
     seed(13);
-    seed(4, { network: 'devnet' });
-    const testnetGate = gate();
+    serve(14);
+    const v13Gate = gate();
     mockLookup
       .mockImplementationOnce(async (network, version) => {
-        await testnetGate.opened;
+        await v13Gate.opened;
         return {
           network,
           version,
-          allowed: { wallet: true, earn: false, swap: false, perps: false, predictions: false }
+          allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true }
         };
       })
       .mockImplementationOnce(async (network, version) => ({
         network,
         version,
-        allowed: { wallet: true, earn: false, swap: false, perps: true, predictions: true }
+        allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+      }))
+      .mockImplementationOnce(async (network, version) => ({
+        network,
+        version,
+        allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
       }));
 
-    const testnetReq = ensurePredictionsBackendEligibility();
+    const v13Req = ensurePredictionsBackendEligibility();
     await flush();
-    mockNetwork = 'devnet';
-    followEffectiveNetwork();
+    await _refreshBridgeConfigForTest();
+
+    const v14Req = ensurePredictionsBackendEligibility();
+    await expect(v14Req).resolves.toMatchObject({ allowed: false, reason: 'restricted' });
+
+    v13Gate.release();
+    await expect(v13Req).resolves.toMatchObject({
+      allowed: false,
+      reason: 'restricted',
+      decision: { network: 'testnet', version: 14 }
+    });
+    expect(mockLookup).toHaveBeenCalledTimes(3);
+    expect(mockLookup).toHaveBeenNthCalledWith(1, 'testnet', 13, expect.any(Object));
+    expect(mockLookup).toHaveBeenNthCalledWith(2, 'testnet', 14, expect.any(Object));
+    expect(mockLookup).toHaveBeenNthCalledWith(3, 'testnet', 14, expect.any(Object));
+
+    _resetBridgeConfigRuntimeForTest();
+    mockLookup.mockClear();
+    seed(13);
+    serve(14);
+    const failRetryGate = gate();
+    mockLookup
+      .mockImplementationOnce(async (network, version) => {
+        await failRetryGate.opened;
+        return {
+          network,
+          version,
+          allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true }
+        };
+      })
+      .mockImplementationOnce(async (_network, _version, options) => {
+        options?.onFailure?.('request_failed');
+        return null;
+      });
+
+    const staleReq = ensurePredictionsBackendEligibility();
     await flush();
-    const devnetRes = await ensurePredictionsBackendEligibility();
-    expect(devnetRes.allowed).toBe(true);
-    expect(devnetRes.decision?.network).toBe('devnet');
-    testnetGate.release();
-    const testnetRes = await testnetReq;
-    expect(testnetRes.allowed).toBe(false);
-    expect(testnetRes.decision?.network).toBe('testnet');
+    await _refreshBridgeConfigForTest();
+    failRetryGate.release();
+    await expect(staleReq).resolves.toEqual({ allowed: false, reason: 'request_failed' });
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+    expect(mockLookup).toHaveBeenNthCalledWith(2, 'testnet', 14, expect.any(Object));
+  });
+
+  it('fails closed with network_mismatch when the effective network switches while ensureBridgeConfig is pending', async () => {
+    mockFetch.mockImplementationOnce(async network => {
+      mockNetwork = 'mainnet';
+      return storeEntry(network, 13);
+    });
+    seed(20, { network: 'mainnet' });
+
+    await expect(ensurePredictionsBackendEligibility()).resolves.toEqual({
+      allowed: false,
+      reason: 'network_mismatch'
+    });
+    expect(mockLookup).not.toHaveBeenCalled();
   });
 
   it('invalidates perpsBackendCache on config version changes and isolates in-flight lookups across network switches and forceRefresh (C-65 / F-70)', async () => {

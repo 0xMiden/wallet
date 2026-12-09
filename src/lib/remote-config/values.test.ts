@@ -24,7 +24,6 @@ import {
   getRelayChain,
   getRelayConfig,
   getPerpsConfig,
-  getPredictionsConfig,
   selectPerpsConfig,
   selectPerpsRelayConfig,
   selectPredictionsConfig,
@@ -835,40 +834,55 @@ describe('getters', () => {
     };
     const baseSnap = snapshot();
     if (!baseSnap.config) throw new Error('missing base config');
+    const cctpFunding = {
+      chainId: 42161,
+      usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' as const,
+      tokenMessengerWithFees: '0x1111111111111111111111111111111111111111' as const,
+      cctpForwarder: '0x2222222222222222222222222222222222222222' as const,
+      bridge2: '0x3333333333333333333333333333333333333333' as const,
+      hyperEvmDomain: 19
+    };
+    const predictionsConfig = {
+      venue: 'hyperliquid-hip4' as const,
+      apiUrl: 'https://api.hyperliquid.xyz',
+      wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      minOrderNotionalUsd: 10,
+      termsVersion: '2026-12-08',
+      funding: {
+        cctp: {
+          ...cctpFunding,
+          relay: predictionsRelay
+        }
+      }
+    };
     const base: BridgeConfigSnapshot = {
       ...baseSnap,
       config: {
         ...baseSnap.config,
         features: { ...baseSnap.config.features, relayDeposit: false, predictions: false },
-        predictions: {
-          venue: 'hyperliquid-hip4',
-          apiUrl: 'https://api.hyperliquid.xyz',
-          wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
-          isTestnet: false,
-          platforms: { ios: true, android: true, extension: true, desktop: true },
-          maxBuilderFeeBps: 0,
-          minOrderNotionalUsd: 10,
-          termsVersion: '2026-12-08',
-          funding: {
-            cctp: {
-              chainId: 42161,
-              usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
-              tokenMessengerWithFees: '0x1111111111111111111111111111111111111111',
-              cctpForwarder: '0x2222222222222222222222222222222222222222',
-              bridge2: '0x3333333333333333333333333333333333333333',
-              hyperEvmDomain: 19,
-              relay: predictionsRelay
-            }
-          }
-        }
+        predictions: predictionsConfig
       }
     };
-    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(baseSnap);
     expect(selectPredictionsConfig(base)?.apiUrl).toBe('https://api.hyperliquid.xyz');
     expect(selectRelayConfig(base)).toBeNull();
     expect(selectPredictionsRelayConfig(base)).toEqual(predictionsRelay);
-    expect(() => getPredictionsConfig()).toThrow(BridgeConfigUnavailableError);
-    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(base);
-    expect(getPredictionsConfig().apiUrl).toBe('https://api.hyperliquid.xyz');
+    const fallbackRelay: RelayConfig = { ...predictionsRelay, baseUrl: 'https://fallback-relay.example' };
+    const withTopLevelRelay: BridgeConfigSnapshot = {
+      ...baseSnap,
+      config: {
+        ...baseSnap.config,
+        features: { ...baseSnap.config.features, relayDeposit: false, predictions: false },
+        relay: fallbackRelay,
+        predictions: {
+          ...predictionsConfig,
+          funding: { cctp: cctpFunding }
+        }
+      }
+    };
+    expect(selectPredictionsRelayConfig(withTopLevelRelay)).toEqual(fallbackRelay);
+    expect(selectPredictionsRelayConfig(EMPTY)).toBeNull();
   });
 });

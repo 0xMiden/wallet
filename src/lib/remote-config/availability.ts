@@ -287,14 +287,6 @@ export function predictionsTradeAvailability(
   return externalMarketTradeAvailability('predictions', snapshot, platform);
 }
 
-/** Close-Only Safe Mode availability: unlocks whenever predictions exposure exists and config endpoints remain defined. */
-export function predictionsCloseOnlyAvailability(
-  snapshot: AvailabilityInput,
-  hasExposure: boolean
-): FeatureAvailability {
-  return externalMarketCloseOnlyAvailability('predictions', snapshot, hasExposure);
-}
-
 export interface ResolvedPredictionsAvailability {
   tradeAvailability: FeatureAvailability;
   closeOnlyAvailability: FeatureAvailability;
@@ -303,8 +295,6 @@ export interface ResolvedPredictionsAvailability {
   canOpenPredictions: boolean;
   recoveryAvailable: boolean;
   configResolved: boolean;
-  pending: boolean;
-  reason?: UnavailableReason;
 }
 
 export function resolvePredictionsAvailability(
@@ -318,18 +308,22 @@ export function resolvePredictionsAvailability(
   }
 ): ResolvedPredictionsAvailability {
   const tradeAvailability = predictionsTradeAvailability(snapshot, options.platform);
-  const closeOnlyAvailability = predictionsCloseOnlyAvailability(snapshot, options.hasAnyExposure);
+  const closeOnlyAvailability = externalMarketCloseOnlyAvailability('predictions', snapshot, options.hasAnyExposure);
   const tradeAvailable = tradeAvailability.state === 'available';
   const geoPending = tradeAvailability.state === 'unavailable' && tradeAvailability.reason === 'pending';
-  const closeOnly = !tradeAvailable && !geoPending && closeOnlyAvailability.state === 'available';
+  const closeOnly =
+    !tradeAvailable &&
+    !geoPending &&
+    !options.accountMismatch &&
+    !options.apiUrlMismatch &&
+    closeOnlyAvailability.state === 'available';
   const canOpenPredictions = tradeAvailable || closeOnly;
   const recoveryAvailable = snapshot.config?.predictions !== undefined;
   const configResolved =
     snapshot.status === 'ready' &&
-    (tradeAvailable ||
+    (!recoveryAvailable ||
+      tradeAvailable ||
       (!geoPending && !options.exposureChecking && !options.accountMismatch && !options.apiUrlMismatch));
-  const pending = !configResolved || tradeAvailability.state === 'loading' || geoPending;
-  const reason = tradeAvailability.state === 'unavailable' ? tradeAvailability.reason : undefined;
   return {
     tradeAvailability,
     closeOnlyAvailability,
@@ -337,8 +331,6 @@ export function resolvePredictionsAvailability(
     closeOnly,
     canOpenPredictions,
     recoveryAvailable,
-    configResolved,
-    pending,
-    ...(reason === undefined ? {} : { reason })
+    configResolved
   };
 }
