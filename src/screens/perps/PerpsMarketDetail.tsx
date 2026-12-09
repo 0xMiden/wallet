@@ -336,15 +336,15 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
             padding="none"
             data-testid="perps-market-open-position-card"
             onClick={() => navigate(`/perps/position/${encodeURIComponent(coin)}`)}
-            className="flex min-h-11 w-full items-center justify-between gap-2 px-3.5 py-2.5 text-caption tabular-nums"
+            className="flex min-h-11 w-full items-center justify-between gap-1.5 px-3 py-2.5 text-caption tabular-nums"
           >
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="text-muted">{t('perpsOpenPositions')}</span>
-              <Pill size="xs" tone={isLong ? 'positive' : 'negative'}>
+              <span className="whitespace-nowrap text-muted">{t('perpsPositionTitle', { coin })}</span>
+              <Pill size="xs" tone={isLong ? 'positive' : 'negative'} className="shrink-0">
                 {sideLevLabel}
               </Pill>
             </div>
-            <span className="inline-flex shrink-0 items-center gap-2 font-semibold">
+            <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold">
               <span className="text-ink">{valText}</span>
               <span className={pnlClass}>{pnlText}</span>
               <Icon name={IconName.ChevronRight} size="xs" className="text-muted" />

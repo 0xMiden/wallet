@@ -273,9 +273,9 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                   type="button"
                   data-testid={`markets-spot-row-${row.symbol}`}
                   onClick={() => navigate(`/token-detail/${encodeURIComponent(row.tokenId)}?from=markets`)}
-                  className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40 md:grid md:grid-cols-[minmax(0,2.2fr)_104px_88px_72px_minmax(0,1fr)] md:items-center md:gap-3"
+                  className="flex min-h-11 min-w-0 flex-1 items-center gap-2 min-[390px]:gap-3 rounded-xl py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40 md:grid md:grid-cols-[minmax(0,2.2fr)_104px_88px_72px_minmax(0,1fr)] md:items-center md:gap-3"
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-2 min-[390px]:gap-3">
                     <TokenLogo faucetId={row.tokenId} size="md" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
@@ -300,7 +300,9 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                         )}
                       </div>
                       <div className="truncate text-caption text-muted tabular-nums md:hidden">{mobileSubtitle}</div>
-                      <div className="hidden truncate text-caption text-muted md:block">{row.symbol}</div>
+                      <div className="hidden truncate text-caption text-muted md:block">
+                        {duplicateSymbol ? spotVenueLabel : row.symbol}
+                      </div>
                     </div>
                   </div>
 
@@ -310,7 +312,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                       <Sparkline
                         points={spark.points}
                         minRange={spark.minRange}
-                        width={56}
+                        width={44}
                         height={24}
                         strokeWidth={1.6}
                         areaOpacity={spark.direction === 'neutral' ? 0 : 0.1}
@@ -318,10 +320,10 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                         color={spark.color}
                       />
                     ) : (
-                      <span className="inline-block h-6 w-14" />
+                      <span className="inline-block h-6 w-11" />
                     )}
                   </div>
-                  <div className="min-w-[82px] shrink-0 text-right tabular-nums md:hidden">
+                  <div className="min-w-[74px] shrink-0 text-right tabular-nums md:hidden">
                     <div className="text-value font-semibold text-ink">{priceText}</div>
                     <div className={cn('text-caption font-semibold', spark.deltaTone)}>{deltaText}</div>
                   </div>

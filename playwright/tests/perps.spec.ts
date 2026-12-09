@@ -154,37 +154,61 @@ test('perps full lifecycle: eligibility, onboarding, burners, trading, PnL, with
 }) => {
   test.setTimeout(360_000);
 
-  // 1. Geolock hidden when perps=false & $0 exposure, then revealed when perps=true
-  await setEligibilityFixtureState('allowed', { wallet: true, earn: true, swap: true, perps: false });
+  // 1. Geolock hidden when perps=false & $0 exposure (Markets collapses to Spot-only), then revealed when perps=true
+  await setEligibilityFixtureState('allowed', {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: false,
+    predictions: false
+  });
   await importWallet(extensionContext, extensionId);
 
   const page = await openExtensionPage(extensionContext, extensionId, '/');
   await expect(page.getByTestId('command-portfolio-surface')).toBeVisible({ timeout: 20_000 });
-  const perpsDockButton = page.getByRole('navigation').getByRole('button', { name: 'Perps' });
-  await expect(perpsDockButton).toHaveCount(0);
+  const marketsDockButton = page.getByRole('navigation').getByRole('button', { name: 'Markets', exact: true });
+  await expect(marketsDockButton).toBeVisible({ timeout: 20_000 });
+  await marketsDockButton.click();
+  await expect(page.getByTestId('markets-spot-view')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('markets-lens-rail')).toHaveCount(0);
+  await expect(page.getByTestId('markets-lens-perps')).toHaveCount(0);
 
   const sidepanel = await extensionContext.newPage();
   await sidepanel.setViewportSize({ width: 390, height: 844 });
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/`, { waitUntil: 'domcontentloaded' });
   const sideNav = sidepanel.getByRole('navigation');
   await expect(sideNav).toBeVisible({ timeout: 20_000 });
-  const sidePerpsTab = sideNav.getByRole('button', { name: 'Perps' });
-  await expect(sidePerpsTab).toHaveCount(0);
+  await expect(sideNav.getByRole('button', { name: 'Perps' })).toHaveCount(0);
+  await sideNav.getByRole('button', { name: 'Markets' }).click();
+  await expect(sidepanel.getByTestId('markets-spot-view')).toBeVisible({ timeout: 15_000 });
+  await expect(sidepanel.getByTestId('markets-lens-perps')).toHaveCount(0);
 
-  await setEligibilityFixtureState('allowed', { wallet: true, earn: true, swap: true, perps: true });
+  await setEligibilityFixtureState('allowed', {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: true,
+    predictions: false
+  });
   await forgetFixtureConfig(page, 'testnet');
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(perpsDockButton).toBeVisible({ timeout: 20_000 });
+  await expect(marketsDockButton).toBeVisible({ timeout: 20_000 });
 
   await sidepanel.reload({ waitUntil: 'domcontentloaded' });
-  await expect(sidePerpsTab).toBeVisible({ timeout: 20_000 });
+  await expect(sidepanel.getByTestId('markets-lens-perps')).toBeVisible({ timeout: 20_000 });
   await sidepanel.close();
 
-  await perpsDockButton.click();
-  await expect(page.getByTestId('perps-onboarding')).toBeVisible({ timeout: 15_000 });
+  await marketsDockButton.click();
+  await expect(page.getByTestId('markets-lens-perps')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('markets-lens-perps').click();
+  await expect(page.getByTestId('perps-root')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('perps-market-row-BTC')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('perps-enable-banner')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('perps-enable-trigger').click();
+  await expect(page.getByTestId('perps-onboarding-drawer')).toBeVisible({ timeout: 15_000 });
   await page.getByTestId('perps-onboarding-consent').click();
   await page.getByTestId('perps-onboarding-continue').click();
-  await expect(page.getByTestId('perps-root')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('perps-burner-switcher-trigger')).toBeVisible({ timeout: 15_000 });
 
   // 2. Multi-burner switcher: rename Burner #0, cancel then confirm $1.00 create modal, switch back to #0
   const perpsRoot = page.getByTestId('perps-root');
