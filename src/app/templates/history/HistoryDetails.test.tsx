@@ -1175,13 +1175,14 @@ describe('HistoryDetails', () => {
       await renderAndLoad({ transactionId: 'one-click-history' });
 
       expect(rowByLabel('oneClickProviderStatus')).toHaveTextContent(statusLabel);
-      if (providerStatus !== 'KNOWN_DEPOSIT_TX') {
-        expect(screen.queryByTestId('history-near-intents-deposit-button')).not.toBeInTheDocument();
-      }
-      if (providerStatus === 'REFUNDED') {
-        expect(rowByLabel('oneClickRefundAmount')).toHaveTextContent('0.4 USDC');
-        expect(rowByLabel('oneClickFailureReason')).toHaveTextContent(refundReason);
-      }
+      const openDeposit = screen.queryByTestId('history-near-intents-deposit-button');
+      expect(openDeposit !== null).toBe(providerStatus === 'KNOWN_DEPOSIT_TX');
+      expect(rowByLabel('oneClickRefundAmount')?.textContent?.includes('0.4 USDC') ?? false).toBe(
+        providerStatus === 'REFUNDED'
+      );
+      expect(rowByLabel('oneClickFailureReason')?.textContent?.includes(refundReason) ?? false).toBe(
+        providerStatus === 'REFUNDED'
+      );
     } finally {
       now.mockRestore();
     }

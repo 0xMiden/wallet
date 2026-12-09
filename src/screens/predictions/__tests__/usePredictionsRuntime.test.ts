@@ -175,14 +175,14 @@ describe('usePredictionsRuntime', () => {
       await result.current.refreshMarkets();
       await result.current.refreshSnapshot();
     });
-    expect(result.current.marketsError).toBe(false);
     expect(mockFetchMarkets).not.toHaveBeenCalled();
     expect(mockFetchSpot).not.toHaveBeenCalled();
-
     expect(mockListBurners.mock.calls).toEqual(accountPublicKey ? [[accountPublicKey]] : []);
-    expect(result.current).toMatchObject(
-      hasConfig ? { venueClient: expect.any(Object) } : { venueClient: null, fundingAdapters: [], marketsLoading: false }
-    );
+    expect(result.current.venueClient !== null).toBe(hasConfig);
+    expect(result.current).toMatchObject({
+      marketsError: false,
+      ...(hasConfig ? {} : { fundingAdapters: [], marketsLoading: false })
+    });
   });
 
   it('retains cached markets on refresh failure and reports a missing signing key separately', async () => {
