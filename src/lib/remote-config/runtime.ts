@@ -544,7 +544,7 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
     const initial = startupEligibility;
     // A reconnect can arrive before startup finishes recording the failure.
     void initial?.then(failed => {
-      if (startupEligibility !== initial || !canRecover || failed.state !== 'failed') return;
+      if (startupEligibility !== initial || !canRecover || failed.state !== 'failed' || !navigator.onLine) return;
       stopStartupRecovery?.();
       if (getEffectiveNetworkName() !== startupNetwork) return;
       startupEligibility = recoverStartupEligibility(startupNetwork, failed);
@@ -599,10 +599,12 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
             canRecover = false;
             decision = await lookupFeatureEligibility(refreshed.network, refreshed.config.version, { onFailure });
           } else if (refreshed.lastFetch?.ok === false) {
-            diagnostics.startupEligibilityStage = 'config_refresh';
-            diagnostics.startupEligibilityReason = 'config_unavailable';
             diagnostics.startupEligibilityRetry = 'refresh_failed';
-            delete diagnostics.startupEligibilityRequestFailure;
+            if (!canRecover) {
+              diagnostics.startupEligibilityStage = 'config_refresh';
+              diagnostics.startupEligibilityReason = 'config_unavailable';
+              delete diagnostics.startupEligibilityRequestFailure;
+            }
           } else {
             diagnostics.startupEligibilityRetry = 'config_not_advanced';
           }
