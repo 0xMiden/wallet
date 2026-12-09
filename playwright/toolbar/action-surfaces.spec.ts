@@ -243,7 +243,7 @@ for (const theme of ['light', 'dark'] as const) {
           reject(new Error('Sidebar debugging connection failed'));
         });
       });
-      return { present: true, targetId: target.id, ...snapshot };
+      return { present: true, targetId: target.id, summary: snapshot.summary, nativeTiming: snapshot.nativeTiming };
     };
     const persistDiagnostic = async (name: string, value: unknown) => {
       const path = testInfo.outputPath(`${theme}-${name}.json`);
