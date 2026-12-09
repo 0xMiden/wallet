@@ -14393,31 +14393,38 @@
   },
   "alertsActionAddMargin": {
     "message": "Add Margin",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Add Margin"
   },
   "alertsActionReview": {
     "message": "Review",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Review"
   },
   "alertsActionTrade": {
     "message": "Trade",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Trade"
   },
   "alertsActionViewMarket": {
     "message": "View Market",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "View Market"
   },
   "alertsAddRuleCta": {
     "message": "Add Alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Add Alert"
   },
   "alertsBellMutedAria": {
     "message": "Alerts (Muted)",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Alerts (Muted)"
   },
   "alertsBellUnreadAria": {
     "message": "Alerts ($count$ unread)",
     "englishSource": "(untranslated)",
+    "rejectedSource": "Alerts ($count$ unread)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14426,63 +14433,78 @@
   },
   "alertsBridgeSettlementRuleTitle": {
     "message": "Bridge Settlement Update",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Bridge Settlement Update"
   },
   "alertsBurnerWatchDesc": {
     "message": "Monitor open perps and prediction positions when the app is closed.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Monitor open perps and prediction positions when the app is closed."
   },
   "alertsBurnerWatchTitle": {
     "message": "Watch Trading Accounts",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Watch Trading Accounts"
   },
   "alertsCategoriesSectionTitle": {
     "message": "Alert Categories",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Alert Categories"
   },
   "alertsCategoryPerps": {
     "message": "Perps",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Perps"
   },
   "alertsCategoryPredictions": {
     "message": "Predictions",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Predictions"
   },
   "alertsCategoryPrices": {
     "message": "Prices",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Prices"
   },
   "alertsCategoryWallet": {
     "message": "Wallet",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Wallet"
   },
   "alertsChartTargetTag": {
     "message": "Alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Alert"
   },
   "alertsClearInbox": {
     "message": "Clear all",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Clear all"
   },
   "alertsCreateCta": {
     "message": "Create Alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Create Alert"
   },
   "alertsCreateRuleCta": {
     "message": "Create Alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Create Alert"
   },
   "alertsCrossMarginCloseCta": {
     "message": "Reduce or Close Position",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Reduce or Close Position"
   },
   "alertsCrossMarginDepositCta": {
     "message": "Deposit Collateral",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Deposit Collateral"
   },
   "alertsCrossMarginRescueBody": {
     "message": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
     "englishSource": "(untranslated)",
+    "rejectedSource": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -14491,11 +14513,13 @@
   },
   "alertsCrossMarginRescueNoticeTitle": {
     "message": "Cross-Margin Protection",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Cross-Margin Protection"
   },
   "alertsCrossMarginRescueTitle": {
     "message": "$coin$-USD Margin Rescue",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$coin$-USD Margin Rescue",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -14504,11 +14528,13 @@
   },
   "alertsCrossMarginTpSlCta": {
     "message": "Edit Take Profit / Stop Loss",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Edit Take Profit / Stop Loss"
   },
   "alertsCurrentOddsLabel": {
     "message": "Current $side$ probability",
     "englishSource": "(untranslated)",
+    "rejectedSource": "Current $side$ probability",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -14517,19 +14543,23 @@
   },
   "alertsCurrentPriceLabel": {
     "message": "Current price",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Current price"
   },
   "alertsDelete": {
     "message": "Delete",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Delete"
   },
   "alertsDeleteRuleAria": {
     "message": "Delete alert rule",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Delete alert rule"
   },
   "alertsDetailBellActiveAria": {
     "message": "Manage alerts ($count$ active)",
     "englishSource": "(untranslated)",
+    "rejectedSource": "Manage alerts ($count$ active)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14538,95 +14568,118 @@
   },
   "alertsDetailBellAria": {
     "message": "Set alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Set alert"
   },
   "alertsDirectionAbove": {
     "message": "Crosses above",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Crosses above"
   },
   "alertsDirectionAboveShort": {
     "message": "above",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "above"
   },
   "alertsDirectionAria": {
     "message": "Trigger direction",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Trigger direction"
   },
   "alertsDirectionBelow": {
     "message": "Crosses below",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Crosses below"
   },
   "alertsDirectionBelowShort": {
     "message": "below",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "below"
   },
   "alertsDismiss": {
     "message": "Dismiss",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Dismiss"
   },
   "alertsDone": {
     "message": "Done",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Done"
   },
   "alertsEnableOsNotifications": {
     "message": "Enable Notifications",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Enable Notifications"
   },
   "alertsExistingForTarget": {
     "message": "Alerts on this asset",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Alerts on this asset"
   },
   "alertsFilterAll": {
     "message": "All",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "All"
   },
   "alertsFocus1h": {
     "message": "1h",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "1h"
   },
   "alertsFocus24h": {
     "message": "24h",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "24h"
   },
   "alertsFocus4h": {
     "message": "4h",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "4h"
   },
   "alertsFocus8h": {
     "message": "8h",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "8h"
   },
   "alertsFocusMuteLabel": {
     "message": "Focus Mute",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Focus Mute"
   },
   "alertsFocusMutedBannerBody": {
     "message": "Alert sound and banner notifications are paused.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Alert sound and banner notifications are paused."
   },
   "alertsFocusMutedBannerTitle": {
     "message": "Focus Mute active",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Focus Mute active"
   },
   "alertsFocusOff": {
     "message": "Off",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Off"
   },
   "alertsInboxAllRead": {
     "message": "All caught up",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "All caught up"
   },
   "alertsInboxEmptyDesc": {
     "message": "Price targets, margin warnings, and wallet updates will appear here.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Price targets, margin warnings, and wallet updates will appear here."
   },
   "alertsInboxEmptyTitle": {
     "message": "No alerts yet",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "No alerts yet"
   },
   "alertsInboxUnreadCount": {
     "message": "$count$ unread",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$count$ unread",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14636,6 +14689,7 @@
   "alertsMarginGuardrailTitle": {
     "message": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
     "englishSource": "(untranslated)",
+    "rejectedSource": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
     "placeholders": {
       "caution": {
         "content": "$1"
@@ -14647,19 +14701,23 @@
   },
   "alertsMarkAllRead": {
     "message": "Mark all read",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Mark all read"
   },
   "alertsMasterToggleDesc": {
     "message": "Evaluate price, position, and wallet rules.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Evaluate price, position, and wallet rules."
   },
   "alertsMasterToggleTitle": {
     "message": "Enable Alerts",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Enable Alerts"
   },
   "alertsMismatchBody": {
     "message": "This notification was triggered for $account$. Switch accounts to view its full details.",
     "englishSource": "(untranslated)",
+    "rejectedSource": "This notification was triggered for $account$. Switch accounts to view its full details.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -14669,6 +14727,7 @@
   "alertsMismatchTitle": {
     "message": "Alert belongs to $account$",
     "englishSource": "(untranslated)",
+    "rejectedSource": "Alert belongs to $account$",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -14677,43 +14736,53 @@
   },
   "alertsModePctMove": {
     "message": "24h % Move",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "24h % Move"
   },
   "alertsModePriceTarget": {
     "message": "Price Target",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Price Target"
   },
   "alertsNoteTagWakeupDesc": {
     "message": "Privacy-preserving incoming note wakeups (14-bit prefix).",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Privacy-preserving incoming note wakeups (14-bit prefix)."
   },
   "alertsNoteTagWakeupTitle": {
     "message": "Note Wakeup Push",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Note Wakeup Push"
   },
   "alertsNoteWakeupRuleTitle": {
     "message": "Incoming Note Wakeup",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Incoming Note Wakeup"
   },
   "alertsOsPermissionLabel": {
     "message": "System permission",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "System permission"
   },
   "alertsPctDirectionDown": {
     "message": "Drop",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Drop"
   },
   "alertsPctDirectionEither": {
     "message": "Either way",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Either way"
   },
   "alertsPctDirectionUp": {
     "message": "Surge",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Surge"
   },
   "alertsPctDownLabel": {
     "message": "down $pct$% (24h)",
     "englishSource": "(untranslated)",
+    "rejectedSource": "down $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14723,6 +14792,7 @@
   "alertsPctEitherLabel": {
     "message": "moves $pct$% (24h)",
     "englishSource": "(untranslated)",
+    "rejectedSource": "moves $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14731,15 +14801,18 @@
   },
   "alertsPctThresholdLabel": {
     "message": "24h change threshold (%)",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "24h change threshold (%)"
   },
   "alertsPctThresholdPlaceholder": {
     "message": "e.g. 5",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "e.g. 5"
   },
   "alertsPctUpLabel": {
     "message": "up $pct$% (24h)",
     "englishSource": "(untranslated)",
+    "rejectedSource": "up $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14748,111 +14821,138 @@
   },
   "alertsPermDenied": {
     "message": "Blocked",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Blocked"
   },
   "alertsPermGranted": {
     "message": "Allowed",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Allowed"
   },
   "alertsPermissionDeniedInlineBody": {
     "message": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox."
   },
   "alertsPermissionDeniedSettingsBody": {
     "message": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts."
   },
   "alertsPermissionDeniedTitle": {
     "message": "OS Notifications Blocked",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "OS Notifications Blocked"
   },
   "alertsPermissionPrimerBody": {
     "message": "Allow system notifications so Bread can alert you even when minimized or locked.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Allow system notifications so Bread can alert you even when minimized or locked."
   },
   "alertsPermPrompt": {
     "message": "Not asked",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Not asked"
   },
   "alertsPermUnsupported": {
     "message": "In-app only",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "In-app only"
   },
   "alertsPerpsFillsRuleTitle": {
     "message": "Perps Order Fills",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Perps Order Fills"
   },
   "alertsPickAssetEmpty": {
     "message": "No matching tokens or markets found.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "No matching tokens or markets found."
   },
   "alertsPickAssetSearchPlaceholder": {
     "message": "Search tokens, perps, or predictions",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Search tokens, perps, or predictions"
   },
   "alertsPickAssetTitle": {
     "message": "Choose Asset",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Choose Asset"
   },
   "alertsPredictionFillsRuleTitle": {
     "message": "Prediction Order Fills",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Prediction Order Fills"
   },
   "alertsPredictionSettlementRuleTitle": {
     "message": "Prediction Settlements",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Prediction Settlements"
   },
   "alertsPreviewLockscreenBadge": {
     "message": "Lockscreen Preview",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Lockscreen Preview"
   },
   "alertsPreviewRedactedBody": {
     "message": "Open Bread to review details privately.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Open Bread to review details privately."
   },
   "alertsPreviewRedactedTitle": {
     "message": "Bread Wallet Alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Bread Wallet Alert"
   },
   "alertsPreviewRichBody": {
     "message": "Public price alert — balances and positions stay end-to-end encrypted.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Public price alert — balances and positions stay end-to-end encrypted."
   },
   "alertsPreviewRichTitle": {
     "message": "BTC crossed target price",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "BTC crossed target price"
   },
   "alertsPreviewTimestampNow": {
     "message": "now",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "now"
   },
   "alertsPrivacyPrivateDesc": {
     "message": "Hide amounts, positions, and market names on the lock screen.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Hide amounts, positions, and market names on the lock screen."
   },
   "alertsPrivacyPrivateTitle": {
     "message": "Private",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Private"
   },
   "alertsPrivacyRichDesc": {
     "message": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE."
   },
   "alertsPrivacyRichTitle": {
     "message": "Rich Preview",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Rich Preview"
   },
   "alertsPrivacySectionSubtitle": {
     "message": "Control how alerts appear while your device is locked",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Control how alerts appear while your device is locked"
   },
   "alertsPrivacySectionTitle": {
     "message": "Lockscreen Privacy",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Lockscreen Privacy"
   },
   "alertsQuickTitleOdds": {
     "message": "Alert when $side$ hits",
     "englishSource": "(untranslated)",
+    "rejectedSource": "Alert when $side$ hits",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -14862,6 +14962,7 @@
   "alertsQuickTitlePrice": {
     "message": "$asset$ Price Alert",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$asset$ Price Alert",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -14870,71 +14971,88 @@
   },
   "alertsQuietAllowUrgentDesc": {
     "message": "Liquidation risk alerts still break through during quiet hours.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Liquidation risk alerts still break through during quiet hours."
   },
   "alertsQuietAllowUrgentTitle": {
     "message": "Allow Urgent Alerts",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Allow Urgent Alerts"
   },
   "alertsQuietEndLabel": {
     "message": "End",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "End"
   },
   "alertsQuietHoursSectionTitle": {
     "message": "Quiet Hours",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Quiet Hours"
   },
   "alertsQuietHoursToggleDesc": {
     "message": "Silence non-urgent alerts during scheduled hours.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Silence non-urgent alerts during scheduled hours."
   },
   "alertsQuietHoursToggleTitle": {
     "message": "Enable Quiet Hours",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Enable Quiet Hours"
   },
   "alertsQuietStartLabel": {
     "message": "Start",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Start"
   },
   "alertsRemoteBadge": {
     "message": "Push",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Push"
   },
   "alertsRemotePushSectionSubtitle": {
     "message": "Zero-egress unless explicitly opted in",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Zero-egress unless explicitly opted in"
   },
   "alertsRemotePushSectionTitle": {
     "message": "Background Push Relay",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Background Push Relay"
   },
   "alertsRemotePushToggleDesc": {
     "message": "Sync price rules and receive end-to-end encrypted wakeup pushes.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Sync price rules and receive end-to-end encrypted wakeup pushes."
   },
   "alertsRemotePushToggleTitle": {
     "message": "Enable E2EE Push Notifications",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Enable E2EE Push Notifications"
   },
   "alertsRemotePushUnavailableDesc": {
     "message": "Push relay service is not configured for this build. Local alerts remain active.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Push relay service is not configured for this build. Local alerts remain active."
   },
   "alertsRepeatHint": {
     "message": "Re-arm automatically after a 0.5% move back across target.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Re-arm automatically after a 0.5% move back across target."
   },
   "alertsRepeatLabel": {
     "message": "Repeat Alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Repeat Alert"
   },
   "alertsResumeAlerts": {
     "message": "Resume",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Resume"
   },
   "alertsRulesActiveSummary": {
     "message": "$active$ active of $total$",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$active$ active of $total$",
     "placeholders": {
       "active": {
         "content": "$1"
@@ -14946,123 +15064,153 @@
   },
   "alertsRuleSavedTitle": {
     "message": "Alert Created",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Alert Created"
   },
   "alertsRulesEmptyDesc": {
     "message": "Set targets on any token, perp market, or prediction outcome.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Set targets on any token, perp market, or prediction outcome."
   },
   "alertsRulesEmptyTitle": {
     "message": "No active rules",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "No active rules"
   },
   "alertsRuleTypeAria": {
     "message": "Alert rule type",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Alert rule type"
   },
   "alertsSendTestCta": {
     "message": "Send Test Notification",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Send Test Notification"
   },
   "alertsSettingsTitle": {
     "message": "Notifications",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Notifications"
   },
   "alertsSeverityCaution": {
     "message": "Caution",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Caution"
   },
   "alertsSeverityUrgent": {
     "message": "Urgent",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Urgent"
   },
   "alertsSnooze24h": {
     "message": "Snooze 24h",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Snooze 24h"
   },
   "alertsStatusActive": {
     "message": "Active",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Active"
   },
   "alertsStatusExpired": {
     "message": "Expired",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Expired"
   },
   "alertsStatusPaused": {
     "message": "Paused",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Paused"
   },
   "alertsStatusSnoozed": {
     "message": "Snoozed",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Snoozed"
   },
   "alertsStatusTriggered": {
     "message": "Triggered",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Triggered"
   },
   "alertsSwitchAccount": {
     "message": "Switch Account",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Switch Account"
   },
   "alertsTabInbox": {
     "message": "Inbox",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Inbox"
   },
   "alertsTabRules": {
     "message": "Rules",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Rules"
   },
   "alertsTabsAria": {
     "message": "Alerts sections",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Alerts sections"
   },
   "alertsTabSettings": {
     "message": "Settings",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Settings"
   },
   "alertsTargetPriceLabel": {
     "message": "Target price (USD)",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Target price (USD)"
   },
   "alertsTargetPricePlaceholder": {
     "message": "e.g. 100000",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "e.g. 100000"
   },
   "alertsTargetProbabilityLabel": {
     "message": "Target probability (%)",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Target probability (%)"
   },
   "alertsTargetProbabilityPlaceholder": {
     "message": "e.g. 65",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "e.g. 65"
   },
   "alertsTestDetailedBody": {
     "message": "Your local and push notification pipeline is active.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Your local and push notification pipeline is active."
   },
   "alertsTestDetailedTitle": {
     "message": "Bread Test Notification",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Bread Test Notification"
   },
   "alertsTestFeedbackSent": {
     "message": "Test notification dispatched.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Test notification dispatched."
   },
   "alertsTestFeedbackSuppressed": {
     "message": "Alerts are currently paused or muted.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Alerts are currently paused or muted."
   },
   "alertsTestRedactedBody": {
     "message": "Open Bread to verify notification settings.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Open Bread to verify notification settings."
   },
   "alertsTestRedactedTitle": {
     "message": "Bread Wallet Alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Bread Wallet Alert"
   },
   "alertsTimeDaysAgo": {
     "message": "$count$d ago",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$count$d ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15072,6 +15220,7 @@
   "alertsTimeHoursAgo": {
     "message": "$count$h ago",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$count$h ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15080,11 +15229,13 @@
   },
   "alertsTimeJustNow": {
     "message": "now",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "now"
   },
   "alertsTimeMinutesAgo": {
     "message": "$count$m ago",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$count$m ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15093,19 +15244,23 @@
   },
   "alertsTitle": {
     "message": "Alerts",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Alerts"
   },
   "alertsToggleRuleAria": {
     "message": "Toggle alert rule",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Toggle alert rule"
   },
   "alertsUnreadDotAria": {
     "message": "Unread alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Unread alert"
   },
   "alertsUnreadLabel": {
     "message": "$count$ unread alerts",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$count$ unread alerts",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15114,39 +15269,48 @@
   },
   "alertsValidationInvalidOdds": {
     "message": "Enter a probability between 1% and 99%.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Enter a probability between 1% and 99%."
   },
   "alertsValidationInvalidPct": {
     "message": "Enter a percentage between 0.5% and 500%.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Enter a percentage between 0.5% and 500%."
   },
   "alertsValidationInvalidPrice": {
     "message": "Enter a valid positive price.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Enter a valid positive price."
   },
   "alertsCancel": {
     "message": "Cancel",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Cancel"
   },
   "alertsCategoriesPausedByMaster": {
     "message": "Paused while Alerts are turned off.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Paused while Alerts are turned off."
   },
   "alertsClearConfirmBody": {
     "message": "This removes every alert from your inbox history.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "This removes every alert from your inbox history."
   },
   "alertsClearConfirmCta": {
     "message": "Clear Inbox",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Clear Inbox"
   },
   "alertsClearConfirmTitle": {
     "message": "Clear all alerts?",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Clear all alerts?"
   },
   "alertsDeltaPctHint": {
     "message": "$pct$ from current price",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$pct$ from current price",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -15156,6 +15320,7 @@
   "alertsDeltaPtsHint": {
     "message": "$pts$ pts from current probability",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$pts$ pts from current probability",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15164,11 +15329,13 @@
   },
   "alertsEditRule": {
     "message": "Edit",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Edit"
   },
   "alertsEngineCautionPositionDetailedBody": {
     "message": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15184,6 +15351,7 @@
   "alertsEngineCautionPositionDetailedTitle": {
     "message": "$coin$ position margin caution ($distance$% away)",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$coin$ position margin caution ($distance$% away)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15195,23 +15363,28 @@
   },
   "alertsEngineCautionPositionRedactedBody": {
     "message": "A leveraged position is approaching its margin threshold.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "A leveraged position is approaching its margin threshold."
   },
   "alertsEngineCautionPositionTitle": {
     "message": "Position health alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Position health alert"
   },
   "alertsEngineFillBatchRedactedBody": {
     "message": "Multiple orders filled.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Multiple orders filled."
   },
   "alertsEngineFillRedactedTitle": {
     "message": "Bread",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Bread"
   },
   "alertsEngineFillSingleDetailedTitle": {
     "message": "$asset$ order filled",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$asset$ order filled",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -15220,11 +15393,13 @@
   },
   "alertsEngineFillSingleRedactedBody": {
     "message": "An order was filled.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "An order was filled."
   },
   "alertsEnginePctMoveBody": {
     "message": "$symbol$ is at $current$ USD ($pct$ 24h).",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$symbol$ is at $current$ USD ($pct$ 24h).",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15240,6 +15415,7 @@
   "alertsEnginePctMoveTitle": {
     "message": "$symbol$ moved $pct$ in 24h",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$symbol$ moved $pct$ in 24h",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15252,6 +15428,7 @@
   "alertsEnginePerpsAboveTitle": {
     "message": "$coin$-PERP crossed above $target$",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$coin$-PERP crossed above $target$",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15264,6 +15441,7 @@
   "alertsEnginePerpsBatchFillTitle": {
     "message": "$count$ Perps orders filled",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$count$ Perps orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15273,6 +15451,7 @@
   "alertsEnginePerpsBelowTitle": {
     "message": "$coin$-PERP dropped below $target$",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$coin$-PERP dropped below $target$",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15285,6 +15464,7 @@
   "alertsEnginePerpsPctBody": {
     "message": "$coin$-PERP is trading around $price$ USD ($pct$).",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$coin$-PERP is trading around $price$ USD ($pct$).",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15300,6 +15480,7 @@
   "alertsEnginePerpsPctTitle": {
     "message": "$coin$-PERP moved $pct$ in 24h",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$coin$-PERP moved $pct$ in 24h",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15312,6 +15493,7 @@
   "alertsEnginePerpsPriceBody": {
     "message": "$coin$-PERP mark price is $price$ USD.",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$coin$-PERP mark price is $price$ USD.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15324,6 +15506,7 @@
   "alertsEnginePredictionBody": {
     "message": "$label$: $side$ is now $pct$%.",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$label$: $side$ is now $pct$%.",
     "placeholders": {
       "label": {
         "content": "$1"
@@ -15339,6 +15522,7 @@
   "alertsEnginePredictionTitle": {
     "message": "$side$ odds crossed $pct$%",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$side$ odds crossed $pct$%",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -15351,6 +15535,7 @@
   "alertsEnginePredictionsBatchFillTitle": {
     "message": "$count$ Prediction orders filled",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$count$ Prediction orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15360,6 +15545,7 @@
   "alertsEnginePriceAboveTitle": {
     "message": "$symbol$ crossed above $target$",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$symbol$ crossed above $target$",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15372,6 +15558,7 @@
   "alertsEnginePriceBelowTitle": {
     "message": "$symbol$ dropped below $target$",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$symbol$ dropped below $target$",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15384,6 +15571,7 @@
   "alertsEnginePriceBody": {
     "message": "$symbol$ is now $current$ (target $target$ USD).",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$symbol$ is now $current$ (target $target$ USD).",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15398,35 +15586,43 @@
   },
   "alertsEngineRedactedMarketBody": {
     "message": "A market price alert triggered.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "A market price alert triggered."
   },
   "alertsEngineRedactedMoveBody": {
     "message": "A 24h market move alert triggered.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "A 24h market move alert triggered."
   },
   "alertsEngineRedactedPredictionBody": {
     "message": "A prediction market odds alert triggered.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "A prediction market odds alert triggered."
   },
   "alertsEngineRedactedPriceBody": {
     "message": "A price alert you set just triggered.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "A price alert you set just triggered."
   },
   "alertsEngineRedactedTitle": {
     "message": "Bread Alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Bread Alert"
   },
   "alertsEngineRedactedVolBody": {
     "message": "A market volatility alert triggered.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "A market volatility alert triggered."
   },
   "alertsEngineSettledDetailedBody": {
     "message": "Tap to review settlement status.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Tap to review settlement status."
   },
   "alertsEngineSettledDetailedTitle": {
     "message": "Outcome #$id$ settled",
     "englishSource": "(untranslated)",
+    "rejectedSource": "Outcome #$id$ settled",
     "placeholders": {
       "id": {
         "content": "$1"
@@ -15435,15 +15631,18 @@
   },
   "alertsEngineSettledRedactedBody": {
     "message": "Open Bread to check your settled outcome.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Open Bread to check your settled outcome."
   },
   "alertsEngineSettledRedactedTitle": {
     "message": "Prediction market settled",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Prediction market settled"
   },
   "alertsEngineUrgentPositionDetailedBody": {
     "message": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15459,6 +15658,7 @@
   "alertsEngineUrgentPositionDetailedTitle": {
     "message": "$coin$ liquidation danger ($distance$% away)",
     "englishSource": "(untranslated)",
+    "rejectedSource": "$coin$ liquidation danger ($distance$% away)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15470,27 +15670,33 @@
   },
   "alertsEngineUrgentPositionRedactedBody": {
     "message": "A leveraged position needs immediate margin review.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "A leveraged position needs immediate margin review."
   },
   "alertsEngineUrgentPositionTitle": {
     "message": "Urgent position alert",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Urgent position alert"
   },
   "alertsInboxFilteredEmptyDesc": {
     "message": "Try switching categories or view all alerts.",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Try switching categories or view all alerts."
   },
   "alertsInboxFilteredEmptyTitle": {
     "message": "No matching alerts",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "No matching alerts"
   },
   "alertsPredictionSideAria": {
     "message": "Prediction outcome side",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Prediction outcome side"
   },
   "alertsPresetMinusPts": {
     "message": "-$pts$ pts",
     "englishSource": "(untranslated)",
+    "rejectedSource": "-$pts$ pts",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15500,6 +15706,7 @@
   "alertsPresetPlusPts": {
     "message": "+$pts$ pts",
     "englishSource": "(untranslated)",
+    "rejectedSource": "+$pts$ pts",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15508,14 +15715,17 @@
   },
   "alertsShowAllFilter": {
     "message": "Show all",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Show all"
   },
   "alertsUnsnooze": {
     "message": "Unsnooze",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Unsnooze"
   },
   "alertsSaveChangesCta": {
     "message": "Save Changes",
-    "englishSource": "(untranslated)"
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Save Changes"
   }
 }
