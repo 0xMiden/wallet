@@ -13415,6 +13415,14 @@
     "message": "Perps işlem adresleri yüklenemedi. Lütfen tekrar deneyin.",
     "englishSource": "Unable to load Perps trading addresses. Please try again."
   },
+  "authReasonPredictionsSpotSend": {
+    "message": "Tahmin Spot transferini onayla",
+    "englishSource": "Confirm Predictions spot transfer"
+  },
+  "authReasonPredictionsWithdraw": {
+    "message": "Tahmin çekimini onayla",
+    "englishSource": "Confirm Predictions withdrawal"
+  },
   "commandPredictions": {
     "message": "Tahmin",
     "englishSource": "Predict"
@@ -13431,6 +13439,26 @@
     "message": "Etkinleştirme ücreti",
     "englishSource": "Account activation fee"
   },
+  "predictionsActiveAddressBadge": {
+    "message": "Active",
+    "englishSource": "Active"
+  },
+  "predictionsAlertFillBody": {
+    "message": "Etkinliğinizi görmek için Miden Wallet’ı açın.",
+    "englishSource": "Open Miden Wallet to review your outcome activity."
+  },
+  "predictionsAlertFillTitle": {
+    "message": "Tahmin emri güncellendi",
+    "englishSource": "Prediction order updated"
+  },
+  "predictionsAlertSettledBody": {
+    "message": "Sonucu kontrol etmek için Miden Wallet’ı açın.",
+    "englishSource": "Open Miden Wallet to check your settled outcome."
+  },
+  "predictionsAlertSettledTitle": {
+    "message": "Tahmin piyasası sonuçlandı",
+    "englishSource": "Prediction market settled"
+  },
   "predictionsAllOutcomes": {
     "message": "Tüm sonuçlar",
     "englishSource": "All outcomes"
@@ -13446,6 +13474,15 @@
   "predictionsBackToMarkets": {
     "message": "Piyasalar",
     "englishSource": "Markets"
+  },
+  "predictionsBelowMinNotionalError": {
+    "message": "Minimum emir tutarı $min$.",
+    "englishSource": "Minimum order value is $min$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
   },
   "predictionsBookEmpty": {
     "message": "Emir defteri boş",
@@ -13482,6 +13519,10 @@
   "predictionsCancelOrder": {
     "message": "İptal",
     "englishSource": "Cancel"
+  },
+  "predictionsCancelOrderFailed": {
+    "message": "Emir iptal edilemedi.",
+    "englishSource": "Could not cancel order."
   },
   "predictionsCashAvailableLabel": {
     "message": "Kullanılabilir USDC",
@@ -13552,6 +13593,10 @@
     "message": "Yalnızca mevcut payları satmaya ve USDC çekmeye izin verilir.",
     "englishSource": "Only selling existing outcome shares and withdrawing USDC are permitted."
   },
+  "predictionsCostBasisLabel": {
+    "message": "Cost basis",
+    "englishSource": "Cost basis"
+  },
   "predictionsCreateAddressButton": {
     "message": "Yeni işlem adresi oluştur",
     "englishSource": "Create fresh trading address"
@@ -13605,6 +13650,14 @@
     "message": "İşlem adresi",
     "englishSource": "Trading address"
   },
+  "predictionsEmptyBookBody": {
+    "message": "Switch to Limit or try another outcome while the order book replenishes.",
+    "englishSource": "Switch to Limit or try another outcome while the order book replenishes."
+  },
+  "predictionsEmptyBookTitle": {
+    "message": "No liquidity available",
+    "englishSource": "No liquidity available"
+  },
   "predictionsEstCost": {
     "message": "Tahm. maliyet",
     "englishSource": "Est. cost"
@@ -13617,6 +13670,15 @@
     "message": "Tahm. gelir",
     "englishSource": "Est. proceeds"
   },
+  "predictionsEstUsdValue": {
+    "message": "≈ $amount$",
+    "englishSource": "≈ $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
   "predictionsEstimatedSpotCredit": {
     "message": "Spot USDC kredisi",
     "englishSource": "Spot USDC credit"
@@ -13628,6 +13690,10 @@
   "predictionsExploreBadge": {
     "message": "HIP-4",
     "englishSource": "HIP-4"
+  },
+  "predictionsExploreLiveBadge": {
+    "message": "Canlı",
+    "englishSource": "Live"
   },
   "predictionsExploreLiveMarketsSubtitle": {
     "message": "$count$ aktif tahmin piyasası",
@@ -13646,6 +13712,10 @@
     "message": "Etkinlik sözleşmeleri ve olasılıklar",
     "englishSource": "Event contracts & live probabilities"
   },
+  "predictionsExploreSubtitleShort": {
+    "message": "Canlı etkinlik oranlarını al-sat yap",
+    "englishSource": "Trade live event odds"
+  },
   "predictionsFeedStaleBody": {
     "message": "Canlı fiyat akışı durakladı. Yeniden bağlanıyor.",
     "englishSource": "Live price updates paused. Reconnecting automatically before allowing new trades."
@@ -13662,6 +13732,10 @@
     "message": "Tahmini ücret",
     "englishSource": "Estimated fee"
   },
+  "predictionsFundingQuoteFailed": {
+    "message": "Transfer teklifi alınamadı. Tekrar deneyin.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
   "predictionsFundingRailCctp": {
     "message": "Arbitrum USDC Köprüsü",
     "englishSource": "Arbitrum USDC Bridge"
@@ -13673,6 +13747,10 @@
   "predictionsFundingRailNear": {
     "message": "Anlık Spot USDC (NEAR)",
     "englishSource": "Instant Spot USDC (NEAR)"
+  },
+  "predictionsFundingSubmitFailed": {
+    "message": "Transfer gönderilemedi.",
+    "englishSource": "Funding transfer could not be submitted."
   },
   "predictionsHighSlippageBody": {
     "message": "Tahmini dolum orta fiyattan %$pct$ sapıyor.",
@@ -13719,6 +13797,10 @@
     "message": "Örtük değer",
     "englishSource": "Implied value"
   },
+  "predictionsInsufficientSharesError": {
+    "message": "Mevcut payları aşıyor.",
+    "englishSource": "Exceeds available shares."
+  },
   "predictionsInsufficientSpotBody": {
     "message": "Emir $needed$ gerektiriyor, mevcut Spot USDC $available$.",
     "englishSource": "Order requires $needed$, Spot USDC balance is $available$.",
@@ -13734,6 +13816,14 @@
   "predictionsInsufficientSpotTitle": {
     "message": "Yetersiz Spot USDC",
     "englishSource": "Insufficient Spot USDC"
+  },
+  "predictionsInsufficientWalletUsdc": {
+    "message": "Exceeds available wallet USDC balance.",
+    "englishSource": "Exceeds available wallet USDC balance."
+  },
+  "predictionsInvalidLimitPrice": {
+    "message": "1¢ ile 99¢ arasında bir limit fiyat girin.",
+    "englishSource": "Enter a limit price between 1¢ and 99¢."
   },
   "predictionsLimitPriceCents": {
     "message": "Limit fiyat (¢)",
@@ -13789,6 +13879,15 @@
     "message": "Maks. rezervasyon",
     "englishSource": "Max reservation"
   },
+  "predictionsMaxReservationHint": {
+    "message": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "englishSource": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
   "predictionsMoreOutcomes": {
     "message": "+$count$ sonuç daha",
     "englishSource": "+$count$ more outcomes",
@@ -13797,6 +13896,10 @@
         "content": "$1"
       }
     }
+  },
+  "predictionsMoreOutcomesOne": {
+    "message": "+1 sonuç daha",
+    "englishSource": "+1 more outcome"
   },
   "predictionsNo": {
     "message": "Hayır",
@@ -13809,6 +13912,14 @@
   "predictionsNoOpenOrders": {
     "message": "Açık emir yok",
     "englishSource": "No open orders"
+  },
+  "predictionsNotificationChannelDescription": {
+    "message": "Gizlilik odaklı emir ve uzlaşma bildirimleri",
+    "englishSource": "Privacy-preserving outcome settlement and order alerts"
+  },
+  "predictionsNotificationChannelName": {
+    "message": "Tahmin Bildirimleri",
+    "englishSource": "Prediction Alerts"
   },
   "predictionsOnboardingAcceptLabel": {
     "message": "Tahmin piyasası risklerini ve uzlaşma kurallarını anlıyorum",
@@ -13835,16 +13946,16 @@
     "englishSource": "Risk acceptance required"
   },
   "predictionsOnboardingRiskBody": {
-    "message": "Sonuç payları 0,00–1,00 USDC öder; yatırdığınız tutarın tamamını kaybedebilirsiniz.",
-    "englishSource": "Event shares pay $0.00 to $1.00 USDC at resolution and you can lose your entire purchase amount."
+    "message": "Etkinlik hisseleri, sonuçlandırma anında 0,00 ila 1,00 USDC arasında ödeme yapar ve satın alma tutarınızın tamamını kaybedebilirsiniz.",
+    "englishSource": "Event shares pay 0.00 to 1.00 USDC at resolution and you can lose your entire purchase amount."
   },
   "predictionsOnboardingRiskTitle": {
     "message": "Risk bildirimi",
     "englishSource": "Outcome risk disclosure"
   },
   "predictionsOnboardingSettlementBody": {
-    "message": "0,01–0,99 USDC tam paylarla işlem görür ve otomatik olarak Spot USDC olarak ödenir.",
-    "englishSource": "Markets trade in integer shares from $0.01 to $0.99 and settle automatically in Spot USDC."
+    "message": "Piyasalarda 0,01 ile 0,99 USDC arasındaki tamsayı hisselerle işlem yapılır ve hesaplaşmalar otomatik olarak Spot USDC cinsinden gerçekleştirilir.",
+    "englishSource": "Markets trade in integer shares from 0.01 to 0.99 USDC and settle automatically in Spot USDC."
   },
   "predictionsOnboardingSettlementTitle": {
     "message": "Spot USDC takası",
@@ -13887,9 +13998,17 @@
     "message": "Piyasa",
     "englishSource": "Market"
   },
+  "predictionsOrderSubmitFailed": {
+    "message": "Emir gönderilemedi. Bakiyenizi kontrol edin.",
+    "englishSource": "Could not submit order. Check balance and try again."
+  },
   "predictionsOrderTitle": {
     "message": "Emir ver",
     "englishSource": "Place order"
+  },
+  "predictionsOrderValidationError": {
+    "message": "Göndermeden önce emir bilgilerini kontrol edin.",
+    "englishSource": "Check your order details before submitting."
   },
   "predictionsOutcomeFallbackTitle": {
     "message": "Sonuç #$id$",
@@ -13921,6 +14040,10 @@
       }
     }
   },
+  "predictionsOutcomesCountOne": {
+    "message": "1 sonuç",
+    "englishSource": "1 outcome"
+  },
   "predictionsPayoutOnWin": {
     "message": "Doğruysa ödeme",
     "englishSource": "Payout if right"
@@ -13932,6 +14055,10 @@
   "predictionsPortfolioValue": {
     "message": "Tahmin bakiyesi",
     "englishSource": "Predictions balance"
+  },
+  "predictionsPositionActionFailed": {
+    "message": "Paylar güncellenemedi.",
+    "englishSource": "Could not update shares. Try again."
   },
   "predictionsPositionDetailTitle": {
     "message": "Pozisyon",
@@ -13946,9 +14073,21 @@
       }
     }
   },
+  "predictionsPositionsCountOne": {
+    "message": "1 pozisyon",
+    "englishSource": "1 position"
+  },
+  "predictionsRealizedPnlLabel": {
+    "message": "Net P&L",
+    "englishSource": "Net P&L"
+  },
   "predictionsRecoveryDescription": {
     "message": "Türetilen tahmin adreslerinde USDC veya sonuç payı arar.",
     "englishSource": "Scan wallet-derived isolated prediction addresses for USDC or outcome shares."
+  },
+  "predictionsRecoveryFailed": {
+    "message": "Adres taraması başarısız oldu.",
+    "englishSource": "Address scan failed. Try again."
   },
   "predictionsRecoveryLinkTitle": {
     "message": "Tahmin bakiyelerini tara",
@@ -13965,6 +14104,15 @@
   "predictionsRecoveryScanMore": {
     "message": "Sonrakileri tara",
     "englishSource": "Scan next batch"
+  },
+  "predictionsRecoveryScannedRange": {
+    "message": "Scanned addresses #1–$count$",
+    "englishSource": "Scanned addresses #1–$count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   },
   "predictionsRecoveryTitle": {
     "message": "Tahmin bakiyesi kurtarma",
@@ -13990,12 +14138,24 @@
     "message": "Örtük skaler seviye",
     "englishSource": "Implied scalar level"
   },
+  "predictionsScalarChartUnitHint": {
+    "message": "0–100¢ · $low$–$high$",
+    "englishSource": "0–100¢ · $low$–$high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
   "predictionsScalarFormulaNote": {
     "message": "Skaler ödeme oranı: (Nihai - $low$) / ($high$ - $low$).",
     "englishSource": "Scalar payout fraction equals clamped (Final - $low$) / ($high$ - $low$).",
     "placeholders": {
       "low": {
-        "content": "$1"
+        "content": "$3"
       },
       "high": {
         "content": "$2"
@@ -14011,6 +14171,21 @@
       },
       "high": {
         "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeSubtitle": {
+    "message": "Aralık $low$ – $high$ · aralığın $pct$ oranı",
+    "englishSource": "Range $low$ – $high$ · $pct$ of range",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
       }
     }
   },
@@ -14030,13 +14205,29 @@
     "message": "Pozisyonu sat",
     "englishSource": "Sell position"
   },
+  "predictionsSettledAtLabel": {
+    "message": "Sonuçlandı",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledAutoUsdcNote": {
+    "message": "Kazanan paylar otomatik olarak Spot USDC bakiyenize aktarılır.",
+    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
+  },
   "predictionsSettledBadge": {
     "message": "Uzlaştı",
     "englishSource": "Settled"
   },
+  "predictionsSettledPayoutLabel": {
+    "message": "Payout credited",
+    "englishSource": "Payout credited"
+  },
   "predictionsSettledReceiptTitle": {
     "message": "Uzlaşma makbuzu",
     "englishSource": "Settlement receipt"
+  },
+  "predictionsSettledSharesLabel": {
+    "message": "Shares settled",
+    "englishSource": "Shares settled"
   },
   "predictionsSharesAvailableLabel": {
     "message": "$count$ pay mevcut",
@@ -14046,6 +14237,10 @@
         "content": "$1"
       }
     }
+  },
+  "predictionsSharesAvailableLabelOne": {
+    "message": "1 pay mevcut",
+    "englishSource": "1 share held"
   },
   "predictionsSharesLabel": {
     "message": "Paylar",
@@ -14150,6 +14345,10 @@
     "message": "Çekim tutarı (USDC)",
     "englishSource": "Withdraw amount (USDC)"
   },
+  "predictionsWithdrawFailed": {
+    "message": "Çekim başarısız oldu. Tekrar deneyin.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
   "predictionsWithdrawFeeNotice": {
     "message": "Minimum çekim $min$ USDC. Bakiyeler otomatik dengelenir.",
     "englishSource": "Minimum withdrawal $min$ USDC. Withdrawals reconcile Spot and linked subaccount USDC automatically.",
@@ -14158,6 +14357,14 @@
         "content": "$1"
       }
     }
+  },
+  "predictionsWithdrawInFlightBody": {
+    "message": "Wait for the active withdrawal to finish in History before starting another.",
+    "englishSource": "Wait for the active withdrawal to finish in History before starting another."
+  },
+  "predictionsWithdrawInFlightTitle": {
+    "message": "Withdrawal in progress",
+    "englishSource": "Withdrawal in progress"
   },
   "predictionsWithdrawMinError": {
     "message": "En az $min$ USDC girin",
@@ -14183,212 +14390,5 @@
   "predictionsYourPositions": {
     "message": "Pozisyonlarınız",
     "englishSource": "Your positions"
-  },
-  "authReasonPredictionsWithdraw": {
-    "message": "Tahmin çekimini onayla",
-    "englishSource": "Confirm Predictions withdrawal"
-  },
-  "authReasonPredictionsSpotSend": {
-    "message": "Tahmin Spot transferini onayla",
-    "englishSource": "Confirm Predictions spot transfer"
-  },
-  "predictionsCancelOrderFailed": {
-    "message": "Emir iptal edilemedi.",
-    "englishSource": "Could not cancel order."
-  },
-  "predictionsFundingQuoteFailed": {
-    "message": "Transfer teklifi alınamadı. Tekrar deneyin.",
-    "englishSource": "Could not fetch a funding quote. Try again."
-  },
-  "predictionsFundingSubmitFailed": {
-    "message": "Transfer gönderilemedi.",
-    "englishSource": "Funding transfer could not be submitted."
-  },
-  "predictionsOrderSubmitFailed": {
-    "message": "Emir gönderilemedi. Bakiyenizi kontrol edin.",
-    "englishSource": "Could not submit order. Check balance and try again."
-  },
-  "predictionsOrderValidationError": {
-    "message": "Göndermeden önce emir bilgilerini kontrol edin.",
-    "englishSource": "Check your order details before submitting."
-  },
-  "predictionsPositionActionFailed": {
-    "message": "Paylar güncellenemedi.",
-    "englishSource": "Could not update shares. Try again."
-  },
-  "predictionsRecoveryFailed": {
-    "message": "Adres taraması başarısız oldu.",
-    "englishSource": "Address scan failed. Try again."
-  },
-  "predictionsWithdrawFailed": {
-    "message": "Çekim başarısız oldu. Tekrar deneyin.",
-    "englishSource": "Withdrawal failed. Try again."
-  },
-  "predictionsAlertFillTitle": {
-    "message": "Tahmin emri güncellendi",
-    "englishSource": "Prediction order updated"
-  },
-  "predictionsAlertFillBody": {
-    "message": "Etkinliğinizi görmek için Miden Wallet’ı açın.",
-    "englishSource": "Open Miden Wallet to review your outcome activity."
-  },
-  "predictionsAlertSettledTitle": {
-    "message": "Tahmin piyasası sonuçlandı",
-    "englishSource": "Prediction market settled"
-  },
-  "predictionsAlertSettledBody": {
-    "message": "Sonucu kontrol etmek için Miden Wallet’ı açın.",
-    "englishSource": "Open Miden Wallet to check your settled outcome."
-  },
-  "predictionsNotificationChannelName": {
-    "message": "Tahmin Bildirimleri",
-    "englishSource": "Prediction Alerts"
-  },
-  "predictionsNotificationChannelDescription": {
-    "message": "Gizlilik odaklı emir ve uzlaşma bildirimleri",
-    "englishSource": "Privacy-preserving outcome settlement and order alerts"
-  },
-  "predictionsBelowMinNotionalError": {
-    "message": "Minimum emir tutarı $min$.",
-    "englishSource": "Minimum order value is $min$.",
-    "placeholders": {
-      "min": {
-        "content": "$1"
-      }
-    }
-  },
-  "predictionsExploreLiveBadge": {
-    "message": "Canlı",
-    "englishSource": "Live"
-  },
-  "predictionsExploreSubtitleShort": {
-    "message": "Canlı etkinlik oranlarını al-sat yap",
-    "englishSource": "Trade live event odds"
-  },
-  "predictionsInsufficientSharesError": {
-    "message": "Mevcut payları aşıyor.",
-    "englishSource": "Exceeds available shares."
-  },
-  "predictionsInvalidLimitPrice": {
-    "message": "1¢ ile 99¢ arasında bir limit fiyat girin.",
-    "englishSource": "Enter a limit price between 1¢ and 99¢."
-  },
-  "predictionsMoreOutcomesOne": {
-    "message": "+1 sonuç daha",
-    "englishSource": "+1 more outcome"
-  },
-  "predictionsOutcomesCountOne": {
-    "message": "1 sonuç",
-    "englishSource": "1 outcome"
-  },
-  "predictionsPositionsCountOne": {
-    "message": "1 pozisyon",
-    "englishSource": "1 position"
-  },
-  "predictionsScalarRangeSubtitle": {
-    "message": "Aralık $low$ – $high$ · aralığın $pct$ oranı",
-    "englishSource": "Range $low$ – $high$ · $pct$ of range",
-    "placeholders": {
-      "low": {
-        "content": "$1"
-      },
-      "high": {
-        "content": "$2"
-      },
-      "pct": {
-        "content": "$3"
-      }
-    }
-  },
-  "predictionsSettledAtLabel": {
-    "message": "Sonuçlandı",
-    "englishSource": "Settled"
-  },
-  "predictionsSettledAutoUsdcNote": {
-    "message": "Kazanan paylar otomatik olarak Spot USDC bakiyenize aktarılır.",
-    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
-  },
-  "predictionsSharesAvailableLabelOne": {
-    "message": "1 pay mevcut",
-    "englishSource": "1 share held"
-  },
-  "predictionsActiveAddressBadge": {
-    "message": "Active",
-    "englishSource": "Active"
-  },
-  "predictionsCostBasisLabel": {
-    "message": "Cost basis",
-    "englishSource": "Cost basis"
-  },
-  "predictionsEmptyBookTitle": {
-    "message": "No liquidity available",
-    "englishSource": "No liquidity available"
-  },
-  "predictionsEmptyBookBody": {
-    "message": "Switch to Limit or try another outcome while the order book replenishes.",
-    "englishSource": "Switch to Limit or try another outcome while the order book replenishes."
-  },
-  "predictionsEstUsdValue": {
-    "message": "≈ $amount$",
-    "englishSource": "≈ $amount$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
-  },
-  "predictionsInsufficientWalletUsdc": {
-    "message": "Exceeds available wallet USDC balance.",
-    "englishSource": "Exceeds available wallet USDC balance."
-  },
-  "predictionsMaxReservationHint": {
-    "message": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
-    "englishSource": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
-    "placeholders": {
-      "pct": {
-        "content": "$1"
-      }
-    }
-  },
-  "predictionsRealizedPnlLabel": {
-    "message": "Net P&L",
-    "englishSource": "Net P&L"
-  },
-  "predictionsRecoveryScannedRange": {
-    "message": "Scanned addresses #1–$count$",
-    "englishSource": "Scanned addresses #1–$count$",
-    "placeholders": {
-      "count": {
-        "content": "$1"
-      }
-    }
-  },
-  "predictionsScalarChartUnitHint": {
-    "message": "0–100¢ · $low$–$high$",
-    "englishSource": "0–100¢ · $low$–$high$",
-    "placeholders": {
-      "low": {
-        "content": "$1"
-      },
-      "high": {
-        "content": "$2"
-      }
-    }
-  },
-  "predictionsSettledPayoutLabel": {
-    "message": "Payout credited",
-    "englishSource": "Payout credited"
-  },
-  "predictionsSettledSharesLabel": {
-    "message": "Shares settled",
-    "englishSource": "Shares settled"
-  },
-  "predictionsWithdrawInFlightTitle": {
-    "message": "Withdrawal in progress",
-    "englishSource": "Withdrawal in progress"
-  },
-  "predictionsWithdrawInFlightBody": {
-    "message": "Wait for the active withdrawal to finish in History before starting another.",
-    "englishSource": "Wait for the active withdrawal to finish in History before starting another."
   }
 }
