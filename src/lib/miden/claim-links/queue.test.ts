@@ -1,0 +1,234 @@
+import * as Repo from 'lib/miden/repo';
+import { getIntercom } from 'lib/store';
+
+import { clearEphemeralClaimSecrets, peekEphemeralClaimSecret } from './ephemeral-secrets';
+import { ClaimPacketAlreadyClaimedError, ClaimPacketDelegationForbiddenError, ClaimPacketPayloadError } from './errors';
+import {
+  queueClaimRedPacketTransaction,
+  queueCreateRedPacketTransaction,
+  queueReclaimRedPacketTransaction
+} from './queue';
+
+const mockIntercomRequest = jest.fn(async () => ({ type: 'SAVE_CLAIM_PACKET_SECRET_RESPONSE' }));
+const mockRequestSWTransactionProcessing = jest.fn();
+
+jest.mock('lib/store', () => ({
+  getIntercom: () => ({
+    request: mockIntercomRequest
+  })
+}));
+
+jest.mock('lib/miden/activity', () => ({
+  requestSWTransactionProcessing: () => mockRequestSWTransactionProcessing()
+}));
+
+jest.mock('lib/miden/sdk/miden-client', () => ({
+  getMidenClient: jest.fn(async () => ({
+    network: 'mock',
+    client: {
+      getSyncHeight: jest.fn(async () => 100)
+    }
+  }))
+}));
+
+jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
+  RpcClient: jest.fn()
+}));
+
+jest.mock('lib/miden-chain/constants', () => ({
+  getRpcEndpoint: jest.fn()
+}));
+
+const SENDER = '0x112233445566778899001122334455';
+const FAUCET = '0x998877665544332211009988776655';
+
+jest.mock('./lifecycle', () => {
+  const actual = jest.requireActual('./lifecycle');
+  return {
+    ...actual,
+    buildCreateRedPacketRequest: jest.fn(async () => ({
+      requestBytes: Uint8Array.of(1, 2, 3),
+      approvedOutputNoteIds: ['0xnote0', '0xnote1'],
+      packetRecord: {
+        packId: 'pack-q-1',
+        role: 'sent',
+        mode: 'group',
+        network: 'testnet',
+        senderAccountId: SENDER,
+        faucetId: FAUCET,
+        totalAmount: '200',
+        slotCount: 2,
+        createdAtBlock: 100,
+        reclaimHeight: 200,
+        createdAt: 1,
+        updatedAt: 1,
+        slots: [
+          {
+            index: 0,
+            noteId: '0xnote0',
+            nullifier: '0xnull0',
+            serialHex: '0x'.padEnd(66, '1'),
+            digestHex: '0x'.padEnd(66, '2'),
+            tag: 1,
+            amount: '100',
+            status: 'pending'
+          },
+          {
+            index: 1,
+            noteId: '0xnote1',
+            nullifier: '0xnull1',
+            serialHex: '0x'.padEnd(66, '3'),
+            digestHex: '0x'.padEnd(66, '4'),
+            tag: 2,
+            amount: '100',
+            status: 'pending'
+          }
+        ]
+      },
+      secretBundle: {
+        packId: 'pack-q-1',
+        mode: 'group',
+        network: 'testnet',
+        createdAtBlock: 100,
+        reclaimHeight: 200,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        amounts: ['100', '100'],
+        slotKeysHex: ['aa'.repeat(16)],
+        createdAt: 1
+      },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    })),
+    buildClaimPacketSlotRequest: jest.fn(async ({ ephemeralTokenId }: { ephemeralTokenId: string }) => {
+      const { setEphemeralClaimSecret } = jest.requireActual('./ephemeral-secrets');
+      setEphemeralClaimSecret(ephemeralTokenId, new Uint8Array(32).fill(7));
+      return {
+        slotIndex: 0,
+        noteId: '0xnote0',
+        nullifierHex: '0xnull0',
+        serialHex: '0x'.padEnd(66, '1'),
+        digestHex: '0x'.padEnd(66, '2'),
+        tag: 1,
+        amount: 100n,
+        requestBytes: Uint8Array.of(9, 9),
+        secretWordBytes32: new Uint8Array(32).fill(7)
+      };
+    })
+  };
+});
+
+jest.mock('./transport', () => ({
+  reconstructPacketSlotFromPayload: jest.fn(async (_payload: unknown, i: number) => ({
+    slotIndex: i,
+    noteId: `0xnote${i}`,
+    nullifierHex: `0xnull${i}`
+  })),
+  checkPacketSlotStatuses: jest.fn(async () => new Map())
+}));
+
+describe('claim-links queue orchestration', () => {
+  beforeEach(async () => {
+    await Repo.db.open();
+    await Repo.transactions.clear();
+    await Repo.claimPackets.clear();
+    clearEphemeralClaimSecrets();
+    jest.clearAllMocks();
+  });
+
+  it('queues red packet creation without secrets in Dexie and encrypts secrets via Vault IPC', async () => {
+    const res = await queueCreateRedPacketTransaction({
+      accountId: SENDER,
+      faucetId: FAUCET,
+      totalAmount: 200n,
+      slotCount: 2,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 100
+    });
+
+    expect(mockIntercomRequest).toHaveBeenCalledTimes(1);
+    expect(mockRequestSWTransactionProcessing).toHaveBeenCalledTimes(1);
+    expect(res.shareUrls).toEqual(['https://bread.miden.xyz/claim#v=1&p=test']);
+
+    const storedRow = await Repo.transactions.get(res.txId);
+    expect(storedRow?.approvedOutputNoteIds).toEqual(['0xnote0', '0xnote1']);
+    expect(JSON.stringify(storedRow)).not.toContain('aa'.repeat(16));
+  });
+
+  it('queues secret claim with zero secret/requestBytes in Dexie, enforces local prove and 1-claim guard', async () => {
+    const payload = {
+      version: 1 as const,
+      mode: 'group' as const,
+      network: 'testnet' as const,
+      equalSplit: true,
+      slotCount: 2,
+      slotIndex: 0,
+      createdAtBlock: 100,
+      reclaimHeight: 200,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      amounts: [100n, 100n],
+      keyBytes: new Uint8Array(16).fill(1)
+    };
+
+    await expect(
+      queueClaimRedPacketTransaction({
+        accountId: '0xclaimer',
+        payload,
+        delegateTransaction: true
+      })
+    ).rejects.toThrow(ClaimPacketDelegationForbiddenError);
+
+    const claim = await queueClaimRedPacketTransaction({
+      accountId: '0xclaimer',
+      payload
+    });
+
+    const row = await Repo.transactions.get(claim.txId);
+    expect(row?.delegateTransaction).toBe(false);
+    expect((row as { requestBytes?: Uint8Array }).requestBytes).toBeUndefined();
+    expect(peekEphemeralClaimSecret(claim.txId)).toEqual(new Uint8Array(32).fill(7));
+
+    // Mark claimed and verify 1-claim-per-wallet guard
+    const storedPack = await Repo.claimPackets.get(claim.packId);
+    await Repo.claimPackets.put({
+      ...storedPack!,
+      slots: storedPack!.slots.map(s => ({ ...s, status: 'claimed' as const }))
+    });
+    await expect(
+      queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload })
+    ).rejects.toThrow(ClaimPacketAlreadyClaimedError);
+  });
+
+  it('queues sender reclaim transaction without needing Vault secret', async () => {
+    const created = await queueCreateRedPacketTransaction({
+      accountId: SENDER,
+      faucetId: FAUCET,
+      totalAmount: 200n,
+      slotCount: 2,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 100
+    });
+
+    await expect(
+      queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet: created.packetRecord,
+        currentBlockHeight: 150
+      })
+    ).rejects.toThrow(ClaimPacketPayloadError);
+
+    const reclaim = await queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet: created.packetRecord,
+      currentBlockHeight: 200
+    });
+    expect(reclaim.noteIds).toEqual(['0xnote0', '0xnote1']);
+    const reclaimRow = await Repo.transactions.get(reclaim.txId);
+    expect(reclaimRow?.extraInputs?.claimPacketReclaimSlots).toHaveLength(2);
+    expect(getIntercom()).toBeDefined();
+  });
+});

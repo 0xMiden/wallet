@@ -1,5 +1,6 @@
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
+import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidUserActionPayload, HyperliquidWireSignature } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
@@ -139,6 +140,12 @@ export enum WalletMessageType {
   PredictionsSignUserActionResponse = 'PREDICTIONS_SIGN_USER_ACTION_RESPONSE',
   PredictionsSignBurnerEvmOpRequest = 'PREDICTIONS_SIGN_BURNER_EVM_OP_REQUEST',
   PredictionsSignBurnerEvmOpResponse = 'PREDICTIONS_SIGN_BURNER_EVM_OP_RESPONSE',
+  SaveClaimPacketSecretRequest = 'SAVE_CLAIM_PACKET_SECRET_REQUEST',
+  SaveClaimPacketSecretResponse = 'SAVE_CLAIM_PACKET_SECRET_RESPONSE',
+  GetClaimPacketSecretRequest = 'GET_CLAIM_PACKET_SECRET_REQUEST',
+  GetClaimPacketSecretResponse = 'GET_CLAIM_PACKET_SECRET_RESPONSE',
+  DeleteClaimPacketSecretRequest = 'DELETE_CLAIM_PACKET_SECRET_REQUEST',
+  DeleteClaimPacketSecretResponse = 'DELETE_CLAIM_PACKET_SECRET_RESPONSE',
   PersistNewHotKeyRequest = 'PERSIST_NEW_HOT_KEY_REQUEST',
   PersistNewHotKeyResponse = 'PERSIST_NEW_HOT_KEY_RESPONSE',
   SwapHotKeyRequest = 'SWAP_HOT_KEY_REQUEST',
@@ -1673,6 +1680,34 @@ export interface GetAuthSecretKeyResponse extends WalletMessageBase {
   key: string;
 }
 
+export interface SaveClaimPacketSecretRequest extends WalletMessageBase {
+  type: WalletMessageType.SaveClaimPacketSecretRequest;
+  bundle: ClaimPacketSecretBundle;
+}
+
+export interface SaveClaimPacketSecretResponse extends WalletMessageBase {
+  type: WalletMessageType.SaveClaimPacketSecretResponse;
+}
+
+export interface GetClaimPacketSecretRequest extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSecretRequest;
+  packId: string;
+}
+
+export interface GetClaimPacketSecretResponse extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSecretResponse;
+  bundle: ClaimPacketSecretBundle | null;
+}
+
+export interface DeleteClaimPacketSecretRequest extends WalletMessageBase {
+  type: WalletMessageType.DeleteClaimPacketSecretRequest;
+  packId: string;
+}
+
+export interface DeleteClaimPacketSecretResponse extends WalletMessageBase {
+  type: WalletMessageType.DeleteClaimPacketSecretResponse;
+}
+
 export interface ConfirmationRequest extends WalletMessageBase {
   type: WalletMessageType.ConfirmationRequest;
   id: string;
@@ -1902,6 +1937,9 @@ export type WalletRequest =
   | PredictionsSignL1ActionRequest
   | PredictionsSignUserActionRequest
   | PredictionsSignBurnerEvmOpRequest
+  | SaveClaimPacketSecretRequest
+  | GetClaimPacketSecretRequest
+  | DeleteClaimPacketSecretRequest
   | PersistNewHotKeyRequest
   | SwapHotKeyRequest
   | ImportHotKeyPairRequest
@@ -2006,6 +2044,9 @@ export type WalletResponse =
   | PredictionsSignL1ActionResponse
   | PredictionsSignUserActionResponse
   | PredictionsSignBurnerEvmOpResponse
+  | SaveClaimPacketSecretResponse
+  | GetClaimPacketSecretResponse
+  | DeleteClaimPacketSecretResponse
   | PersistNewHotKeyResponse
   | SwapHotKeyResponse
   | ImportHotKeyPairResponse

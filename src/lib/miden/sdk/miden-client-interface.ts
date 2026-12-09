@@ -42,6 +42,12 @@ import { clearConnectivityIssue, markConnectivityIssue } from 'lib/miden/activit
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import { PublicError } from 'lib/miden/back/defaults';
 import { isOffscreenAvailable, proveViaOffscreen } from 'lib/miden/back/offscreen-prover';
+import {
+  buildConsumeClaimRequestFromLink,
+  importReconstructedPacketNote,
+  reconstructPacketSlotForReclaim,
+  type IConsumeClaimPacketLink
+} from 'lib/miden/claim-links';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
 import { ensureSdkWasmReady, isOtherNetworkGuardian } from 'lib/miden-chain/constants';
@@ -2346,6 +2352,54 @@ export class MidenClientInterface {
     assertLive: AssertLive = noAssertLive
   ): Promise<Uint8Array> {
     return buildGcSaleRequest(this.client, accountId, { noteId, fillAmount, creatorAccountId }, assertLive);
+  }
+
+  /**
+   * Build the fee-aware request to consume or reclaim one or more Red Packet notes in memory,
+   * importing any missing private note with its chain inclusion proof into this client first.
+   */
+  async buildClaimPacketConsumeRequest(
+    accountId: string,
+    slots: readonly IConsumeClaimPacketLink[],
+    secretWordBytes32?: Uint8Array
+  ): Promise<Uint8Array> {
+    const rpcClient =
+      this.network !== 'mock' ? new RpcClient(new Endpoint(getEffectiveRpcUrl())) : undefined;
+    let importedAny = false;
+    for (const link of slots) {
+      const existing = await this.client.notes.get(link.noteId).catch(() => null);
+      if (existing) continue;
+      const reconstructed = await reconstructPacketSlotForReclaim({
+        slot: {
+          index: link.slotIndex,
+          serialHex: link.serialHex,
+          digestHex: link.digestHex,
+          tag: link.tag,
+          amount: link.amount,
+          feeDustAmount: link.feeDustAmount
+        },
+        senderAccountId: link.senderAccountId,
+        faucetId: link.faucetId,
+        feeDustFaucetId: link.feeDustFaucetId,
+        reclaimHeight: link.reclaimHeight
+      });
+      await importReconstructedPacketNote({
+        client: this.client,
+        reconstructed,
+        createdAtBlock: link.createdAtBlock,
+        rpcClient
+      });
+      importedAny = true;
+    }
+    if (importedAny && this.network === 'mock') {
+      await this.client.sync();
+    }
+    return buildConsumeClaimRequestFromLink({
+      client: this.client,
+      accountId,
+      slots,
+      secretWordBytes32
+    });
   }
 
   async sendTransaction(dbTransaction: SendTransaction, onStage?: LeafStage): Promise<TransactionResult> {

@@ -808,6 +808,23 @@ const DISPATCH: Record<string, DispatchFn> = {
       assertWasmHoldCurrent(context.hold, 'in offscreen buildPswapConsumeRequest', step)
     ),
 
+  buildClaimPacketConsumeRequest: async (
+    _context,
+    client,
+    accountId: string,
+    slotsJson: string,
+    secretB64: string
+  ) => {
+    const slots = JSON.parse(slotsJson);
+    let secretBytes: Uint8Array | undefined;
+    if (secretB64) {
+      const bin = atob(secretB64);
+      secretBytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) secretBytes[i] = bin.charCodeAt(i);
+    }
+    return client.buildClaimPacketConsumeRequest(accountId, slots, secretBytes);
+  },
+
   // Deferred reach-through READS moved offscreen (issue #260, slice 7a). Each reads
   // the OFFSCREEN client's canonical synced state — the whole point, since flag-on
   // the SW client is dormant and these formerly read stale data off it. The results

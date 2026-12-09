@@ -15,6 +15,7 @@ import {
 } from '@openzeppelin/miden-multisig-client';
 
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
@@ -1032,6 +1033,27 @@ export class MultisigService {
         'custom_transaction',
         'PSWAP consume proposal'
       );
+    });
+  }
+
+  /**
+   * Build and propose a Red Packet consume or reclaim request using `buildClaimPacketConsumeRequest`.
+   * Keeps the built bytes strictly in memory (`onBuiltInMemory`) so claim secrets never hit Dexie.
+   */
+  async createClaimPacketConsumeProposal(
+    slots: readonly IConsumeClaimPacketLink[],
+    secretWordBytes32?: Uint8Array,
+    onBuiltInMemory?: (requestBytes: Uint8Array) => void
+  ): Promise<Proposal> {
+    const isReclaim = slots.every(slot => slot.isReclaim === true);
+    const label = isReclaim ? 'Red Packet reclaim proposal' : 'Red Packet consume proposal';
+    return await this.withChainSyncedHold(label, async (hold, client) => {
+      const requestBytes = await this.proposalStep(isReclaim ? 'reclaim_build' : 'custom_request_build', () =>
+        midenClientProxy.buildClaimPacketConsumeRequest(this.accountId, slots, secretWordBytes32)
+      );
+      assertWasmHoldCurrent(hold, `${label}: after the claim packet request build`);
+      onBuiltInMemory?.(requestBytes);
+      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label);
     });
   }
 

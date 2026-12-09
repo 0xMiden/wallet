@@ -230,6 +230,8 @@ export interface BridgeConfig {
     perps?: boolean;
     /** Prediction Markets trading enable switch; Close-Only Safe Mode ignores when `predictions` endpoints exist. */
     predictions?: boolean;
+    /** Private claimable Bread Links / Red Packets toggle. */
+    redPackets?: boolean;
   };
   /**
    * Places where a feature must not start. Only the "yes" answers are kept. Absent means no place
@@ -1325,7 +1327,8 @@ function readConfig(
           'relayDeposit',
           'openFullscreen',
           'perps',
-          'predictions'
+          'predictions',
+          'redPackets'
         ]
           .filter(name => features[name] !== undefined)
           .map(name => [name, featureSwitch(features, name)])

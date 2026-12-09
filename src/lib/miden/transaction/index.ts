@@ -11,6 +11,12 @@ import { configKey } from 'lib/bridge/core/routes';
 import { assertBridgeOperationCurrent, bridgeOperationOf, hasBridgeOperation } from 'lib/bridge/operation';
 import { assertCompactEpochScope, assertEpochReviewedOutput } from 'lib/epoch/bridge';
 import { getMessage } from 'lib/i18n/core';
+import {
+  ClaimPacketDelegationForbiddenError,
+  deleteEphemeralClaimSecret,
+  MAX_RED_PACKET_SLOTS,
+  peekEphemeralClaimSecret
+} from 'lib/miden/claim-links';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import {
   clearGuardianServiceFor,
@@ -1979,6 +1985,53 @@ const requireRecordedRequest = (transaction: ITransaction): Uint8Array => {
 const requireBridgedSendRecordedRequest = requireRecordedRequest;
 const requireRegisterNameRecordedRequest = requireRecordedRequest;
 
+const requireClaimPacketRecordedRequest = (transaction: ITransaction): Uint8Array => {
+  if (!transaction.requestBytes?.length) {
+    throw new ProposalEffectRefusedError(
+      transaction.type,
+      'the transaction has no request bytes of its own',
+      getMessage('proposalEffectRefused')
+    );
+  }
+  const claimPacket = transaction.type === 'send' ? transaction.extraInputs?.claimPacket : undefined;
+  const builtNoteIds = transaction.approvedOutputNoteIds;
+  if (
+    !claimPacket ||
+    !builtNoteIds ||
+    builtNoteIds.length < 1 ||
+    builtNoteIds.length > MAX_RED_PACKET_SLOTS ||
+    builtNoteIds.length !== claimPacket.slotCount
+  ) {
+    throw new ProposalEffectRefusedError(
+      transaction.type,
+      'the Red Packet transaction has no valid recorded output notes',
+      getMessage('proposalEffectRefused')
+    );
+  }
+  return transaction.requestBytes;
+};
+
+const claimPacketConsumeSlotsOf = (transaction: ITransaction) => {
+  if (transaction.type !== 'consume') return undefined;
+  if (transaction.extraInputs?.claimPacketReclaimSlots?.length) {
+    return transaction.extraInputs.claimPacketReclaimSlots;
+  }
+  if (transaction.extraInputs?.claimPacketClaim) {
+    return [transaction.extraInputs.claimPacketClaim];
+  }
+  return undefined;
+};
+
+const clearInMemoryClaimPacketSecretIfNeeded = (transaction: ITransaction) => {
+  const slots = claimPacketConsumeSlotsOf(transaction);
+  if (!slots || slots.length === 0) return;
+  const isReclaim = slots.every(slot => slot.isReclaim === true);
+  if (!isReclaim) {
+    deleteEphemeralClaimSecret(transaction.id);
+    transaction.requestBytes = undefined;
+  }
+};
+
 export const EPOCH_BRIDGE_ABANDONED_ERROR =
   'This bridge was already abandoned, so its collateral note was not submitted.';
 
@@ -2702,6 +2755,42 @@ const generateTransactionWithProvider = async (
           // Only an eligible claim is stamped: a rotation-funding claim shares this leaf, and an entry on it would decide
           // nothing while its crossing relabelled it Not confirmed with no verdict ever coming (#1081).
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
+          const claimPacketSlots = claimPacketConsumeSlotsOf(transaction);
+          if (claimPacketSlots && claimPacketSlots.length > 0) {
+            const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
+            if (!isReclaim && transaction.delegateTransaction === true) {
+              throw new ClaimPacketDelegationForbiddenError();
+            }
+            const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
+            try {
+              const preparedPacketBytes = await midenClientProxy.buildClaimPacketConsumeRequest(
+                transaction.accountId,
+                claimPacketSlots,
+                secretBytes32
+              );
+              // Secret claim transactions ALWAYS prove locally (delegateTransaction = false) and never persist
+              // `preparedPacketBytes` into Dexie or encrypted backups.
+              const delegate = isReclaim ? transaction.delegateTransaction : false;
+              return await runStampedWriteLeaf(
+                transaction.id,
+                attempt,
+                (stamp, submitGate) =>
+                  midenClientProxy.newTransaction(
+                    transaction.accountId,
+                    preparedPacketBytes,
+                    delegate,
+                    signer,
+                    stamp,
+                    submitGate
+                  ),
+                { gated: true }
+              );
+            } finally {
+              if (!isReclaim) {
+                deleteEphemeralClaimSecret(transaction.id);
+              }
+            }
+          }
           const gcPurchase = gcPurchaseOf(transaction);
           // A GC purchase's request is built right before it runs, so it binds a height the node still serves and the
           // sale note the lineage holds now; a row that failed keeps the bytes of its last attempt until this rebuild.
@@ -2733,6 +2822,20 @@ const generateTransactionWithProvider = async (
           );
         }
         case 'send': {
+          const sendTx = transaction as SendTransaction;
+          if (sendTx.extraInputs?.claimPacket) {
+            const claimPacketBytes = requireClaimPacketRecordedRequest(transaction);
+            return runStampedWriteLeaf(transaction.id, attemptContextOf(transaction), (stamp, submitGate) =>
+              midenClientProxy.newTransaction(
+                transaction.accountId,
+                claimPacketBytes,
+                transaction.delegateTransaction,
+                signer,
+                stamp,
+                submitGate
+              )
+            );
+          }
           // The staged send stamps `executing`/`proving`/`submitting` as it runs so the
           // generating-transaction screen can time the proof + submit steps (#524).
           // Those stamps are keyed by the ROW id, which the offscreen write DTO
@@ -4204,6 +4307,7 @@ const generateDirectSwitchGuardianTransaction = async (
     await completeSwitchGuardianTransaction(transaction, result, undefined, guardianProvider, commitUnconfirmed);
     await stampPostSubmitStage(transaction.id, 'complete');
   });
+  clearInMemoryClaimPacketSecretIfNeeded(transaction);
 };
 
 /**
@@ -4772,8 +4876,17 @@ const generateGuardianTransaction = async (
       service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
       await releaseUnabandonedCandidate(transaction, service);
       await assertPriorCandidateSettled(transaction, service);
-      const { recallBlocks, calendarRecallTarget } = sendTx.extraInputs ?? {};
-      if (recallBlocks || calendarRecallTarget !== undefined) {
+      const { recallBlocks, calendarRecallTarget, claimPacket } = sendTx.extraInputs ?? {};
+      if (claimPacket) {
+        const claimPacketBytes = requireClaimPacketRecordedRequest(transaction);
+        proposalResult = await proposeRebased(
+          service,
+          transaction,
+          claimPacketBytes,
+          'claim_packet_send',
+          GUARDIAN_EXPIRATION_DELTA_BLOCKS
+        );
+      } else if (recallBlocks || calendarRecallTarget !== undefined) {
         // TEMP WORKAROUND (OpenZeppelin/guardian#366): the multisig client's
         // P2ID send proposal has no reclaim support, so the expiration the
         // user picked used to be silently dropped on Guardian accounts -
@@ -4831,6 +4944,32 @@ const generateGuardianTransaction = async (
     }
     case 'consume': {
       const consumeTx = transaction as ConsumeTransaction;
+      const claimPacketSlots = claimPacketConsumeSlotsOf(transaction);
+      if (claimPacketSlots && claimPacketSlots.length > 0) {
+        const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
+        if (!isReclaim && transaction.delegateTransaction === true) {
+          throw new ClaimPacketDelegationForbiddenError();
+        }
+        service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
+        await releaseUnabandonedCandidate(transaction, service);
+        await assertPriorCandidateSettled(transaction, service);
+        const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
+        try {
+          proposalResult = await service.createClaimPacketConsumeProposal(
+            claimPacketSlots,
+            secretBytes32,
+            bytes => {
+              // Keep secret-bearing request bytes strictly in RAM for co-signing; never persist to Dexie.
+              transaction.requestBytes = bytes;
+            }
+          );
+        } finally {
+          if (!isReclaim) {
+            deleteEphemeralClaimSecret(transaction.id);
+          }
+        }
+        break;
+      }
       const gcPurchase = gcPurchaseOf(transaction);
       if (gcPurchase) {
         service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
@@ -6009,6 +6148,8 @@ const generateGuardianTransaction = async (
       return;
     }
     throw error;
+  } finally {
+    clearInMemoryClaimPacketSecretIfNeeded(transaction);
   }
 
   // From the landing on, so a client replaced by the commit wait or the Guardian sync is not retired for this result.
@@ -6148,6 +6289,7 @@ const generateGuardianTransaction = async (
 
     await stampPostSubmitStage(transaction.id, 'complete');
   });
+  clearInMemoryClaimPacketSecretIfNeeded(transaction);
 };
 
 export const generateTransactionsLoop = async (

@@ -36,6 +36,8 @@ import {
   currentAccountUpdated
 } from 'lib/miden/back/store';
 import { Vault, type GuardianBindingPatch } from 'lib/miden/back/vault';
+import { clearEphemeralClaimSecrets } from 'lib/miden/claim-links/ephemeral-secrets';
+import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsBurnerEvmWithdrawTarget } from 'lib/miden/perps-key/sign-rules';
@@ -650,6 +652,7 @@ export async function lockForResetInTurn() {
     onBackupLock();
     // Synchronous fire-and-forget Perps teardown; never await inside WASM lock.
     onPerpsLock();
+    clearEphemeralClaimSecrets();
     locked();
     // Only the vault being locked gives up its insert-key sink; one an unlock in
     // flight just installed stays (#878).
@@ -2045,4 +2048,16 @@ export function prepareRecoveryTransaction(transactionId: string) {
 
 export function releaseRecoveryAuthorization(transactionId: string) {
   return clearRecoveryAuthorization(transactionId);
+}
+
+export function saveClaimPacketSecret(bundle: ClaimPacketSecretBundle): Promise<void> {
+  return withUnlocked(({ vault }) => vault.saveClaimPacketSecret(bundle));
+}
+
+export function getClaimPacketSecret(packId: string): Promise<ClaimPacketSecretBundle | null> {
+  return withUnlocked(({ vault }) => vault.getClaimPacketSecret(packId));
+}
+
+export function deleteClaimPacketSecret(packId: string): Promise<void> {
+  return withUnlocked(({ vault }) => vault.deleteClaimPacketSecret(packId));
 }

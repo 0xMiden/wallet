@@ -192,7 +192,16 @@ export function projectExtra(tx: ITransaction): HistoryRowExtra | undefined {
         ge: pickDecimal(purchase, 'expectedAmount')
       });
     }
-    case 'send':
+    case 'send': {
+      const claimPacket = raw.claimPacket;
+      if (!isRecord(claimPacket)) return undefined;
+      return compact({
+        cp: pickString(claimPacket, 'packId'),
+        cm: pickString(claimPacket, 'mode'),
+        cs: pickNumber(claimPacket, 'slotCount'),
+        cr: pickNumber(claimPacket, 'reclaimHeight')
+      });
+    }
     case 'execute':
     case 'switch-signature-scheme':
     case 'update-procedure-threshold':
@@ -515,7 +524,23 @@ export function restoreExtraInputs(row: HistoryRow): Record<string, unknown> | u
               expectedAmount: extraString(x, 'ge')
             }
           };
-    case 'send':
+    case 'send': {
+      const packId = extraString(x, 'cp');
+      const mode = extraString(x, 'cm');
+      const slotCount = extraNumber(x, 'cs');
+      const reclaimHeight = extraNumber(x, 'cr');
+      if (!packId || !mode || slotCount === undefined || reclaimHeight === undefined) return undefined;
+      return {
+        claimPacket: {
+          packId,
+          mode: mode === 'individual' ? 'individual' : 'group',
+          slotCount,
+          reclaimHeight,
+          faucetId: row.f,
+          totalAmount: row.a ?? '0'
+        }
+      };
+    }
     case 'execute':
     case 'switch-signature-scheme':
     case 'update-procedure-threshold':

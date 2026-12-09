@@ -4,6 +4,7 @@ import { v4 as uuid } from 'uuid';
 import type { BridgeOperationSnapshot } from 'lib/bridge/operation';
 import type { EpochReviewedOutput } from 'lib/epoch/types';
 import type { RelayJobRef } from 'lib/evm-relay/types';
+import type { IClaimPacketBackupHeader, IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import type { ClaimFeeNote } from 'lib/miden/fees/spendable';
 import type {
   NearIntentsConfig,
@@ -242,6 +243,8 @@ export interface ISendExtraInputs {
   calendarRecallTarget?: string;
   /** Written only by older builds: a NEAR Intents send is now a `bridged-send` row with `provider: 'near-intents'`. */
   oneClick?: IOneClickTrackingData;
+  /** Non-secret bounded Red Packet summary header (<160B). Secrets NEVER live here. */
+  claimPacket?: IClaimPacketBackupHeader;
 }
 
 /**
@@ -972,10 +975,17 @@ export interface IConsumeGcPurchaseExtraInputs {
   };
 }
 
+export interface IConsumeClaimPacketExtraInputs {
+  claimPacketClaim?: IConsumeClaimPacketLink;
+  /** Batch sender reclaim of multiple unclaimed expired Red Packet slots. */
+  claimPacketReclaimSlots?: IConsumeClaimPacketLink[];
+}
+
 export type IConsumeExtraInputs = Partial<IConsumeBridgeInExtraInputs> &
   Partial<IConsumeSwapSettleExtraInputs> &
   Partial<IConsumeGcPurchaseExtraInputs> &
-  Partial<IConsumeMidenNameExtraInputs>;
+  Partial<IConsumeMidenNameExtraInputs> &
+  Partial<IConsumeClaimPacketExtraInputs>;
 
 /**
  * Sub-phase of a transaction while `status === GeneratingTransaction` (or
@@ -1624,6 +1634,8 @@ export class SendTransaction implements ITransaction {
   secondaryAccountId: string;
   faucetId: string;
   noteType: NoteType;
+  requestBytes?: Uint8Array;
+  approvedOutputNoteIds?: string[];
   transactionId?: string;
   status: ITransactionStatus;
   initiatedAt: number;

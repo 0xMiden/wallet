@@ -26,6 +26,7 @@ import {
   RANGE_BOUND,
   yieldToEventLoop
 } from './db/index-query';
+import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import {
   canSupplyRecipientEvidence,
   IPerpsTransfer,
@@ -44,7 +45,8 @@ export enum Table {
   PositionEvents = 'positionEvents',
   RecipientHistory = 'recipientHistory',
   PerpsTransfers = 'perpsTransfers',
-  PredictionsTransfers = 'predictionsTransfers'
+  PredictionsTransfers = 'predictionsTransfers',
+  ClaimPackets = 'claimPackets'
 }
 
 /**
@@ -98,6 +100,7 @@ export const POSITION_EVENTS_V3_5_STORE = '++seq,&key,txId,[accountId+network+fa
 export const POSITION_EVENTS_V3_6_STORE = `${POSITION_EVENTS_V3_5_STORE},[accountId+network+eventAt]`;
 export const PERPS_TRANSFERS_V3_8_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
 export const PREDICTIONS_TRANSFERS_V3_9_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
+export const CLAIM_PACKETS_V4_STORE = 'packId,role,senderAccountId,createdAt,reclaimHeight';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
 export const SPENDING_LIMITS_V19_STORE = indexes('accountId', 'revision');
@@ -516,6 +519,11 @@ function defineSchema(target: Dexie): void {
     [Table.PredictionsTransfers]: PREDICTIONS_TRANSFERS_V3_9_STORE
   });
 
+  // v4 - add non-secret claimPackets metadata table (omitted from exports, cleared on import).
+  target.version(4).stores({
+    [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE
+  });
+
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
   // every put, so every `.modify()` and `.update()`, through a read of the rows it replaces.
@@ -890,6 +898,7 @@ export const portfolioObservations = db.table(Table.PortfolioObservations);
 export const positionEvents = db.table(Table.PositionEvents);
 export const perpsTransfers = db.table<IPerpsTransfer, string>(Table.PerpsTransfers);
 export const predictionsTransfers = db.table<IPredictionsTransfer, string>(Table.PredictionsTransfers);
+export const claimPackets = db.table<IClaimPacketRecord, string>(Table.ClaimPackets);
 
 /**
  * Builds an independent, uniquely-named database running the exact same version chain as the
@@ -1277,20 +1286,25 @@ export async function importDb(dump: string): Promise<void> {
   }
 
   if (transactionsToImport || perpsToImport || predictionsToImport) {
-    await db.transaction('rw', [transactions, recipientHistory, perpsTransfers, predictionsTransfers], async () => {
-      if (transactionsToImport) {
-        await transactions.clear();
-        await recipientHistory.put(finishedRecipientHistory);
-        if (transactionsToImport.length) await transactions.bulkAdd(transactionsToImport);
+    await db.transaction(
+      'rw',
+      [transactions, recipientHistory, perpsTransfers, predictionsTransfers, claimPackets],
+      async () => {
+        if (transactionsToImport) {
+          await transactions.clear();
+          await recipientHistory.put(finishedRecipientHistory);
+          if (transactionsToImport.length) await transactions.bulkAdd(transactionsToImport);
+        }
+        await perpsTransfers.clear();
+        if (perpsToImport && perpsToImport.length > 0) {
+          await perpsTransfers.bulkAdd(perpsToImport);
+        }
+        await predictionsTransfers.clear();
+        if (predictionsToImport && predictionsToImport.length > 0) {
+          await predictionsTransfers.bulkAdd(predictionsToImport);
+        }
+        await claimPackets.clear();
       }
-      await perpsTransfers.clear();
-      if (perpsToImport && perpsToImport.length > 0) {
-        await perpsTransfers.bulkAdd(perpsToImport);
-      }
-      await predictionsTransfers.clear();
-      if (predictionsToImport && predictionsToImport.length > 0) {
-        await predictionsTransfers.bulkAdd(predictionsToImport);
-      }
-    });
+    );
   }
 }

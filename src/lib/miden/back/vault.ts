@@ -43,6 +43,7 @@ import {
   savePlain,
   STORAGE_ITEM_NOT_FOUND
 } from 'lib/miden/back/safe-storage';
+import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import { signableArbitraryElements } from 'lib/miden/dapp-sign-inputs';
 import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
@@ -285,7 +286,9 @@ enum StorageEntity {
   PerpsNonceHwm = 'perpsnoncehwm',
   PredictionsBurners = 'predictionsburners',
   PredictionsAgentSecretKey = 'predictionsagentsecretkey',
-  PredictionsNonceHwm = 'predictionsnoncehwm'
+  PredictionsNonceHwm = 'predictionsnoncehwm',
+  ClaimPacketSecret = 'claimpacketsecret',
+  ClaimPacketSecretIds = 'claimpacketsecretids'
 }
 
 const checkStrgKey = createStorageKey(StorageEntity.Check);
@@ -322,6 +325,8 @@ const perpsNonceHwmStrgKey = createDynamicStorageKey(StorageEntity.PerpsNonceHwm
 const predictionsBurnersStrgKey = createDynamicStorageKey(StorageEntity.PredictionsBurners);
 const predictionsAgentSecretKeyStrgKey = createDynamicStorageKey(StorageEntity.PredictionsAgentSecretKey);
 const predictionsNonceHwmStrgKey = createDynamicStorageKey(StorageEntity.PredictionsNonceHwm);
+const claimPacketSecretStrgKey = createDynamicStorageKey(StorageEntity.ClaimPacketSecret);
+const claimPacketSecretIdsStrgKey = createStorageKey(StorageEntity.ClaimPacketSecretIds);
 
 interface StoredHyperCoreAgentKey {
   privateKey: Hex;
@@ -4280,6 +4285,57 @@ export class Vault {
       throw new PublicError('Accounts not found');
     }
     return accounts;
+  }
+
+  async saveClaimPacketSecret(bundle: ClaimPacketSecretBundle): Promise<void> {
+    return withError('Failed to save claim packet secret', async () => {
+      const existingIds = (await isStored(claimPacketSecretIdsStrgKey))
+        ? await fetchAndDecryptOne<string[]>(claimPacketSecretIdsStrgKey, this.vaultKey)
+        : [];
+      const nextIds = existingIds.includes(bundle.packId) ? existingIds : [...existingIds, bundle.packId];
+      await encryptAndSaveMany(
+        [
+          [claimPacketSecretStrgKey(bundle.packId), bundle],
+          [claimPacketSecretIdsStrgKey, nextIds]
+        ],
+        this.vaultKey
+      );
+    });
+  }
+
+  async getClaimPacketSecret(packId: string): Promise<ClaimPacketSecretBundle | null> {
+    return withError('Failed to read claim packet secret', async () => {
+      const key = claimPacketSecretStrgKey(packId);
+      if (!(await isStored(key))) return null;
+      return await fetchAndDecryptOne<ClaimPacketSecretBundle>(key, this.vaultKey);
+    });
+  }
+
+  async deleteClaimPacketSecret(packId: string): Promise<void> {
+    return withError('Failed to delete claim packet secret', async () => {
+      const keysToRemove = [claimPacketSecretStrgKey(packId)];
+      if (await isStored(claimPacketSecretIdsStrgKey)) {
+        const existingIds = await fetchAndDecryptOne<string[]>(claimPacketSecretIdsStrgKey, this.vaultKey);
+        const nextIds = existingIds.filter(id => id !== packId);
+        if (nextIds.length === 0) {
+          keysToRemove.push(claimPacketSecretIdsStrgKey);
+        } else {
+          await encryptAndSaveMany([[claimPacketSecretIdsStrgKey, nextIds]], this.vaultKey);
+        }
+      }
+      await removeMany(keysToRemove);
+    });
+  }
+
+  async clearAllClaimPacketSecrets(): Promise<void> {
+    return withError('Failed to clear claim packet secrets', async () => {
+      const ids = (await isStored(claimPacketSecretIdsStrgKey))
+        ? await fetchAndDecryptOne<string[]>(claimPacketSecretIdsStrgKey, this.vaultKey)
+        : [];
+      const keys = ids.map(id => claimPacketSecretStrgKey(id));
+      keys.push(claimPacketSecretIdsStrgKey);
+      await removeMany(keys);
+    });
   }
 }
 

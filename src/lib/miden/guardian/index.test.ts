@@ -128,11 +128,13 @@ const mockRawWebClient = {
 };
 const mockBuildPswapCancelRequest = jest.fn();
 const mockBuildPswapConsumeRequest = jest.fn(async (..._args: unknown[]) => new Uint8Array([6, 6, 1]));
+const mockBuildClaimPacketConsumeRequest = jest.fn(async (..._args: unknown[]) => new Uint8Array([6, 6, 2]));
 const mockMidenClient = {
   getAccount: (...args: unknown[]) => mockGetAccount(...args),
   syncState: () => mockSyncState(),
   buildPswapCancelRequest: (...args: unknown[]) => mockBuildPswapCancelRequest(...args),
   buildPswapConsumeRequest: (...args: unknown[]) => mockBuildPswapConsumeRequest(...args),
+  buildClaimPacketConsumeRequest: (...args: unknown[]) => mockBuildClaimPacketConsumeRequest(...args),
   client: mockRawWebClient
 };
 // The slice-2 offscreen client proxy reads getAccount through the `lib/...` alias

@@ -5,6 +5,7 @@ import { OPEN_LINK_SESSION_KEYS } from 'lib/dapp-browser/open-link-keys';
 import { EXPLORE_CONFIG_FLOOR_KEY } from 'lib/explore-config/floor-key';
 import { preparePlatformCredentialWipeInTurn } from 'lib/miden/back/platform-unlock-store';
 import { inStorageTurn, rereadStorageCache } from 'lib/miden/front/storage';
+import { clearEphemeralClaimSecrets } from 'lib/miden/claim-links/ephemeral-secrets';
 import * as Repo from 'lib/miden/repo';
 import { ENDPOINT_OVERRIDE_STORAGE_KEY, forgetDeveloperNetworkChoice } from 'lib/miden-chain/effective-endpoints';
 import { primeNativeAssetId, resetNativeAssetCache } from 'lib/miden-chain/native-asset';
@@ -129,6 +130,7 @@ function removeSessionStorageExcept(keep: readonly string[]): void {
  */
 export async function clearStorage(clearDb: boolean = true, keep: readonly string[] = PRESERVED_STORAGE_KEYS) {
   await clearPlatformKeyValueStorage(keep);
+  clearEphemeralClaimSecrets();
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
   if (clearDb) {
@@ -140,6 +142,7 @@ export async function clearStorage(clearDb: boolean = true, keep: readonly strin
     await Repo.spendingLimits.clear();
     await Repo.perpsTransfers.clear();
     await Repo.predictionsTransfers.clear();
+    await Repo.claimPackets.clear();
   }
   await resetNativeAssetCache();
   // Rediscover now rather than on first use: the wallet being created or imported reads its
@@ -181,6 +184,7 @@ export async function resetStorageDestructive({
   // The reload after it would hold again the request links Bread held for the wallet it removes. On desktop the
   // key-value clear empties localStorage, and the extension's service worker has none.
   if (isMobile()) localStorage.removeItem(BREAD_CONNECT_QUEUE_KEY);
+  clearEphemeralClaimSecrets();
   await clearPlatformKeyValueStorage(keepEndpointOverride ? PRESERVED_STORAGE_KEYS : DEVELOPER_RESET_KEPT_KEYS);
   try {
     await Repo.db.delete();
@@ -191,6 +195,7 @@ export async function resetStorageDestructive({
     await Repo.spendingLimits.clear().catch(() => {});
     await Repo.perpsTransfers.clear().catch(() => {});
     await Repo.predictionsTransfers.clear().catch(() => {});
+    await Repo.claimPackets.clear().catch(() => {});
     await Repo.portfolioObservations.clear().catch(() => {});
     await Repo.positionEvents.clear().catch(() => {});
     throw err;
@@ -223,9 +228,11 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
 }
 
 export async function clearClientStorage(): Promise<void> {
+  clearEphemeralClaimSecrets();
   await runClientStorageCleanup(false, false);
   await Repo.perpsTransfers.clear();
   await Repo.predictionsTransfers.clear();
+  await Repo.claimPackets.clear();
 }
 
 /**
@@ -235,5 +242,7 @@ export async function clearClientStorage(): Promise<void> {
  * keep them so post-restore UI cleanup never deletes the new vault.
  */
 export async function clearClientStorageAfterRestore(): Promise<void> {
+  clearEphemeralClaimSecrets();
   await runClientStorageCleanup(isDesktop(), true);
+  await Repo.claimPackets.clear();
 }

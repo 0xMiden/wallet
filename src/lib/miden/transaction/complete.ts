@@ -292,6 +292,15 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
   const midenNameClaims = midenNameClaimLinksOf(nameClaimInputs);
   let displayMessage = reclaimed ? 'Reclaimed' : 'Received';
   if (midenNameClaims.length > 0) displayMessage = 'Name received';
+  const claimPacketSlots =
+    dbTransaction?.type === 'consume'
+      ? (dbTransaction.extraInputs?.claimPacketReclaimSlots ??
+        (dbTransaction.extraInputs?.claimPacketClaim ? [dbTransaction.extraInputs.claimPacketClaim] : undefined))
+      : undefined;
+  if (claimPacketSlots && claimPacketSlots.length > 0) {
+    const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
+    displayMessage = isReclaim ? 'Red Packet reclaimed' : 'Red Packet claimed';
+  }
   const secondaryAccountId = reclaimed ? undefined : sender;
   const { resultBytes, deliveries } = await withCompletionStep('result_serialize', async () => keptOrThrow(bytes));
   // A GC purchase consumed the whole sale note, but received only what its fill bought; the rest went back out as
@@ -317,6 +326,29 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
       resultBytes
     })
   );
+
+  // Sync ClaimPackets store when a Red Packet claim or reclaim lands (best-effort).
+  if (claimPacketSlots && claimPacketSlots.length > 0) {
+    try {
+      const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
+      const packId = claimPacketSlots[0]!.packId;
+      const packet = await Repo.claimPackets.get(packId);
+      if (packet) {
+        const touchedNoteIds = new Set(claimPacketSlots.map(s => s.noteId.toLowerCase()));
+        await Repo.claimPackets.put({
+          ...packet,
+          updatedAt: Date.now(),
+          slots: packet.slots.map(slot =>
+            touchedNoteIds.has(slot.noteId.toLowerCase())
+              ? { ...slot, status: isReclaim ? 'reclaimed' : 'claimed', claimedAt: Date.now(), txId: transactionId }
+              : slot
+          )
+        });
+      }
+    } catch {
+      // Non-fatal UI sync update
+    }
+  }
 
   // A note parked by an EVM→Miden intent, or minted for a tracked deposit, settles its bridge row. Must never fail the
   // consume itself.
@@ -1092,13 +1124,33 @@ export const completeSendTransaction = async (tx: SendTransaction, result: Trans
     // Completed is correct even when the relay failed: the assets have left the
     // account, so Failed would be untrue and would offer a Retry that spends a
     // second time. But it must not read as an unqualified success either.
-    displayMessage: noteDelivery === 'undelivered' ? undeliveredDisplayMessage('Sent') : 'Sent',
+    displayMessage: tx.extraInputs?.claimPacket
+      ? 'Red Packet sent'
+      : noteDelivery === 'undelivered'
+        ? undeliveredDisplayMessage('Sent')
+        : 'Sent',
     transactionId: landedId(),
     outputNoteIds,
     noteDelivery,
     completedAt: Math.floor(Date.now() / 1000), // seconds
     resultBytes: keptValue(landed.resultBytes) ?? result.serialize()
   });
+
+  if (tx.extraInputs?.claimPacket?.packId) {
+    try {
+      const packet = await Repo.claimPackets.get(tx.extraInputs.claimPacket.packId);
+      if (packet) {
+        await Repo.claimPackets.put({
+          ...packet,
+          txId: landedId(),
+          updatedAt: Date.now(),
+          slots: packet.slots.map(slot => (slot.status === 'pending' ? { ...slot, status: 'unclaimed' } : slot))
+        });
+      }
+    } catch {
+      // Non-fatal UI sync update
+    }
+  }
 };
 
 /** The stored message of a landed bridged-send. A NEAR Intents send can go to a chain that is not EVM. */
