@@ -572,6 +572,41 @@ async function reconcileUsdcxExecutorRow(
     }
   }
   const manual = leg.executeAttempt;
+  const job = leg.executeRelayJob;
+  if (job) {
+    const checked = await checkRowRelayJob(row, inputs, job, target.chain.id);
+    const succeeded = checked?.state === 'succeeded';
+    if (!succeeded && checked?.state !== 'reverted' && checked?.state !== 'expired') return;
+    await updateBridgedReceivePhase(
+      row.id,
+      'delivering',
+      {
+        cctp: {
+          sourceDomain: leg.sourceDomain,
+          executeRelayJob: undefined,
+          executeAttempt: succeeded && manual ? { ...manual, phase: 'known', hash: checked.hash } : undefined,
+          ...(succeeded && { executeTxHash: checked.hash })
+        }
+      },
+      undefined,
+      {
+        onlyIfNoExecuteHash: true,
+        canUpdate: current => {
+          const latest = current.extraInputs;
+          return (
+            !current.recovered &&
+            latest?.provider === 'usdcx' &&
+            latest.phase === 'delivering' &&
+            latest.sourceAddress === inputs.sourceAddress &&
+            latest.evmTxHash === inputs.evmTxHash &&
+            latest.cctp?.executeRelayJob?.id === job.id &&
+            (!owned || cctpSourceStillCurrent(row, current))
+          );
+        }
+      }
+    );
+    return;
+  }
   if (
     original &&
     leg.message &&

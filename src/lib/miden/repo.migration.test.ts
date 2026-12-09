@@ -222,9 +222,142 @@ describe('transactions upgrades', () => {
     expect(byId['restored-spent']).toMatchObject({ relayAttempts: 4, nextRelayAt: now + 1800 });
     expect(byId['undelivered-unspent']).toMatchObject({ relayAttempts: 2, nextRelayAt: now + 1800 });
     for (const row of Object.values(byId)) expect(row).not.toHaveProperty('badgeEvidenceRevision');
-    expect(repo!.db.verno).toBe(3.3);
+    expect(repo!.db.verno).toBe(3.7);
 
     repo!.db.close();
     await Dexie.delete(DB_NAME);
+  });
+
+  it('upgrades a populated 3.3 database to 3.4 carrying forward all tables and adding status/heldNoteIds indexes without rewriting blobs', async () => {
+    await Dexie.delete(DB_NAME);
+    const legacy = new Dexie(DB_NAME);
+    legacy.version(3.3).stores({
+      transactions:
+        'id,accountId,transactionId,initiatedAt,completedAt,noteId,*noteIds,noteDelivery,extraInputs.destinationAddress,extraInputs.swapOrderTxId,spendingLimitAuthorizationId,type,[badgeNetwork+status+type],[badgeNetwork+status+type+badgeEvidenceRevision],[recoveredBadgeNetwork+status+type+badgeEvidenceRevision]',
+      spendingLimits: 'accountId,revision',
+      portfolioObservations: '[accountId+network+rpcUrl+currency+bucket],[accountId+network+rpcUrl+currency+capturedAt]'
+    });
+    await legacy.open();
+    await legacy.table('transactions').bulkPut([
+      { ...bigRow('send-v33', 'send'), status: 2, completedAt: 1000 },
+      { ...bigRow('exec-v33', 'execute'), status: 2, completedAt: 1000, heldNoteIds: ['n-1', 'n-2'] },
+      { ...bigRow('queued-v33', 'consume'), status: 0, completedAt: undefined }
+    ]);
+    await legacy
+      .table('spendingLimits')
+      .put({ accountId: 'acc', limit: '50', revision: 'rev-1', createdAt: 1, updatedAt: 1 });
+    await legacy.table('portfolioObservations').put({
+      accountId: 'acc',
+      network: 'mainnet',
+      rpcUrl: 'https://rpc',
+      currency: 'USD',
+      bucket: 900_000,
+      capturedAt: 900_000,
+      value: '12.34',
+      coverage: 'complete',
+      coverageKey: 'k'
+    });
+    legacy.close();
+
+    let repo: typeof import('./repo');
+    jest.isolateModules(() => {
+      repo = require('./repo');
+    });
+    const written: string[] = [];
+    repo!.transactions.hook('updating', (_mods, primKey) => {
+      written.push(String(primKey));
+    });
+
+    await repo!.db.open();
+    expect(repo!.db.verno).toBe(3.7);
+    expect(written).toEqual([]);
+    expect((await repo!.transactions.get('send-v33'))?.resultBytes).toBeDefined();
+    expect(await repo!.spendingLimits.get('acc')).toMatchObject({ limit: '50' });
+    expect(await repo!.portfolioObservations.count()).toBe(1);
+    expect(await repo!.transactions.where('status').equals(0).primaryKeys()).toEqual(['queued-v33']);
+    expect(await repo!.transactions.where('[status+type]').equals([2, 'send']).primaryKeys()).toEqual(['send-v33']);
+    expect(await repo!.transactions.where('[status+completedAt]').between([2, 500], [2, 1500]).primaryKeys()).toEqual([
+      'exec-v33',
+      'send-v33'
+    ]);
+    expect(await repo!.transactions.where('heldNoteIds').equals('n-2').primaryKeys()).toEqual(['exec-v33']);
+
+    repo!.db.close();
+    await Dexie.delete(DB_NAME);
+  });
+
+  it('recomputes recipient evidence from v3.6 history before trusting an indexed hit', async () => {
+    await Dexie.delete(DB_NAME);
+    let repo: typeof import('./repo');
+    jest.isolateModules(() => {
+      repo = require('./repo');
+    });
+
+    const legacy = new Dexie(DB_NAME);
+    legacy.version(3.6).stores({ transactions: repo!.TRANSACTIONS_V3_4_STORE });
+    const sender = 'mtst1sender';
+    const real = '0x0000000000000000000000000000000000000001';
+    const forged = '0x0000000000000000000000000000000000000002';
+    try {
+      await legacy.table('transactions').bulkPut([
+        { ...bigRow('legacy-send', 'send'), accountId: `${sender}_route`, secondaryAccountId: real },
+        {
+          ...bigRow('legacy-restored', 'send'),
+          accountId: sender,
+          secondaryAccountId: forged,
+          restoredFromBackup: true,
+          recipientEvidence: [sender, forged]
+        }
+      ]);
+      legacy.close();
+
+      await expect(repo!.hasSentToRecipient(sender, forged)).resolves.toBe(false);
+      await expect(repo!.hasSentToRecipient(sender, real)).resolves.toBe(true);
+      const restored = await repo!.transactions.get('legacy-restored');
+      expect(restored?.recipientEvidence).toBeUndefined();
+      expect(restored?.resultBytes).toEqual(new Uint8Array(1024));
+    } finally {
+      legacy.close();
+      repo!.db.close();
+      await Dexie.delete(DB_NAME);
+    }
+  });
+
+  it('resumes the next batch after a cloned compound primary key', async () => {
+    await Dexie.delete(DB_NAME);
+    let repo: typeof import('./repo');
+    jest.isolateModules(() => {
+      repo = require('./repo');
+    });
+    const legacy = new Dexie(DB_NAME);
+    legacy.version(3.6).stores({ transactions: repo!.TRANSACTIONS_V3_4_STORE });
+    const sender = 'mtst1sender';
+    const recipient = '0x0000000000000000000000000000000000000001';
+    const table = repo!.transactions;
+    const bulkGet = table.bulkGet.bind(table);
+    let reads = 0;
+    const spy = jest.spyOn(table, 'bulkGet').mockImplementation(keys => {
+      if (++reads > 6) throw new Error('recipient history did not advance past the first compound key page');
+      return bulkGet(keys);
+    });
+
+    try {
+      await legacy
+        .table('transactions')
+        .bulkPut([
+          ...Array.from({ length: 16 }, (_, index) => ({ ...bigRow('prior', 'consume'), id: [index] })),
+          { ...bigRow('next-batch', 'send'), id: [16], accountId: sender, secondaryAccountId: recipient }
+        ]);
+      legacy.close();
+
+      await expect(repo!.hasSentToRecipient(sender, recipient)).resolves.toBe(true);
+      const progress = await repo!.db.table(repo!.Table.RecipientHistory).get('history');
+      expect(progress).toEqual({ id: 'history', complete: true });
+    } finally {
+      spy.mockRestore();
+      legacy.close();
+      repo!.db.close();
+      await Dexie.delete(DB_NAME);
+    }
   });
 });

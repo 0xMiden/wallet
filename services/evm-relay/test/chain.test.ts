@@ -79,8 +79,8 @@ class FakeNode {
   selfEstimateError: RpcError | null = null;
   /** The account whose self-call estimate answers `selfEstimateError`. */
   selfEstimateAccount: Hex = ADDRESS;
-  /** The `decimals()` answer of a token: a number, or an error. */
-  decimals: number | RpcError = 6;
+  /** The `decimals()` answer of a token: a number, an error, or null (a result that is not hex). */
+  decimals: number | RpcError | null = 6;
   /** The `eth_getTransactionReceipt` result of each hash. A missing hash answers null. */
   readonly receipts = new Map<string, unknown>();
 
@@ -117,6 +117,7 @@ class FakeNode {
       }
       case 'eth_call':
         if (isDecimalsCall(call)) {
+          if (this.decimals === null) return { jsonrpc: '2.0', id, result: null };
           return typeof this.decimals === 'number'
             ? {
                 jsonrpc: '2.0',
@@ -466,10 +467,16 @@ describe('readRelay', () => {
     await expect(setup(node).reader.readRelay(chainOf(), call)).rejects.toBeInstanceOf(RpcUnavailableError);
   });
 
-  it.each(FAILURES)('maps an RPC failure (%s) to RpcUnavailableError', async failWith => {
+  // The message reaches a log line (routes/quote.ts), so it must never hold the RPC URL, which is a secret.
+  it.each(FAILURES)('maps an RPC failure (%s) to RpcUnavailableError with no secret in its message', async failWith => {
     const node = new FakeNode();
     node.failWith = failWith;
-    await expect(setup(node).reader.readRelay(chainOf(), call)).rejects.toBeInstanceOf(RpcUnavailableError);
+    const error = await setup(node)
+      .reader.readRelay(chainOf(), call)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RpcUnavailableError);
+    expect(String(error)).not.toContain(TEST_RPC_URL);
+    expect(String(error)).not.toContain('secret');
   });
 });
 
@@ -594,6 +601,22 @@ describe('createRpcReader quote read', () => {
     }
   );
 
+  it('maps a decimals() result that is not hex to RpcUnavailableError without caching it', async () => {
+    const node = new FakeNode();
+    node.decimals = null;
+    const { reader, decimals } = setup(node);
+    await expect(reader.readQuote(chainOf(), quoteCall)).rejects.toBeInstanceOf(RpcUnavailableError);
+    expect(decimals.size).toBe(0);
+  });
+
+  it('maps a non-revert decimals() RPC error to RpcUnavailableError without caching it', async () => {
+    const node = new FakeNode();
+    node.decimals = { code: -32005, message: 'request limit exceeded' };
+    const { reader, decimals } = setup(node);
+    await expect(reader.readQuote(chainOf(), quoteCall)).rejects.toBeInstanceOf(RpcUnavailableError);
+    expect(decimals.size).toBe(0);
+  });
+
   it('reads a revert of the batch as a null estimate', async () => {
     const node = new FakeNode();
     node.selfEstimateError = { code: 3, message: 'execution reverted' };
@@ -652,10 +675,44 @@ describe('createRpcReader quote read', () => {
     await expect(setup(node).reader.readQuote(chainOf(), quoteCall)).rejects.toBeInstanceOf(RpcUnavailableError);
   });
 
-  it.each(FAILURES)('maps an RPC failure (%s) to RpcUnavailableError', async failWith => {
+  // The message reaches the quote route's log line: it names the call that failed, never a revert that the read took.
+  it.each<[string, (node: FakeNode) => void, string]>([
+    [
+      'a decimals() result that is not hex, with a batch that reverts',
+      node => {
+        node.selfEstimateError = { code: 3, message: 'execution reverted' };
+        node.decimals = null;
+      },
+      'quote batch result 9 (decimals): invalid result'
+    ],
+    [
+      'a rate limit of the calibration self estimate',
+      node => {
+        node.selfEstimateAccount = CALIBRATION_ADDRESS;
+        node.selfEstimateError = { code: -32005, message: 'request limit exceeded' };
+      },
+      'quote batch result 4 (calibration self estimate): RPC error -32005'
+    ]
+  ])('names the failing call of %s', async (_name, arrange, message) => {
+    const node = new FakeNode();
+    arrange(node);
+    const error = await setup(node)
+      .reader.readQuote(chainOf(), quoteCall)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RpcUnavailableError);
+    expect(error).toHaveProperty('message', message);
+  });
+
+  // The message reaches a log line (routes/quote.ts), so it must never hold the RPC URL, which is a secret.
+  it.each(FAILURES)('maps an RPC failure (%s) to RpcUnavailableError with no secret in its message', async failWith => {
     const node = new FakeNode();
     node.failWith = failWith;
-    await expect(setup(node).reader.readQuote(chainOf(), quoteCall)).rejects.toBeInstanceOf(RpcUnavailableError);
+    const error = await setup(node)
+      .reader.readQuote(chainOf(), quoteCall)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RpcUnavailableError);
+    expect(String(error)).not.toContain(TEST_RPC_URL);
+    expect(String(error)).not.toContain('secret');
   });
 });
 

@@ -298,6 +298,51 @@ describe('useRelayFeeReserve', () => {
     await waitFor(() => expect(noPrice.result.current.status).toBe('unavailable'));
   });
 
+  it('exposes the Circle estimate only for a ready reserve and a usdcx fee, and changes the object with the estimate', async () => {
+    let answer: (value: { fee: bigint }) => void = () => undefined;
+    mockEstimate.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0a' }] } })
+    });
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+
+    expect(result.current.perRelay.usdcx).toBeNull();
+    expect(result.current.circleEstimate).toBeUndefined();
+
+    await act(async () => answer({ fee: 10_000n }));
+    expect(result.current.circleEstimate).toBe(10_000n);
+    const first = result.current;
+    expect(result.current.perRelay.usdcx).toBe(20_000n);
+
+    mockEstimate.mockResolvedValueOnce({ fee: 12_000n });
+    rerender(input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0b' }] } }));
+    await waitFor(() => expect(result.current.circleEstimate).toBe(12_000n));
+    expect(result.current.perRelay.usdcx).toBe(24_000n);
+    expect(result.current).not.toBe(first);
+  });
+
+  it('gives the new Circle estimate when the reserve of the route stays at the fee limit', async () => {
+    // Twice each estimate is above the fee limit of 50_000, so the reserve is the limit for both.
+    mockEstimate.mockResolvedValueOnce({ fee: 30_000n }).mockResolvedValueOnce({ fee: 40_000n });
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0a' }] } })
+    });
+    await waitFor(() => expect(result.current.circleEstimate).toBe(30_000n));
+    expect(result.current.perRelay.usdcx).toBe(50_000n);
+
+    rerender(input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0b' }] } }));
+    await waitFor(() => expect(result.current.circleEstimate).toBe(40_000n));
+    expect(result.current.perRelay.usdcx).toBe(50_000n);
+  });
+
+  it('does not expose a Circle estimate when the reserve is unavailable or the estimate is not a fee', async () => {
+    mockEstimate.mockRejectedValueOnce(new RelayRefusedError('fee-price-unavailable'));
+    const { result } = renderHook(() => useRelayFeeReserve(input({ estimateCalls: { usdcx: [CALL] } })));
+    await waitFor(() => expect(result.current.status).toBe('unavailable'));
+
+    expect(result.current.circleEstimate).toBeUndefined();
+  });
+
   it('asks nothing while it is not active', async () => {
     renderHook(() => useRelayFeeReserve(input({ active: false, estimateCalls: AGGLAYER_CALLS })));
     await flush();
@@ -319,6 +364,91 @@ describe('useRelayFeeReserve', () => {
       jest.advanceTimersByTime(RELAY_FEE_ESTIMATE_REFRESH_MS);
     });
     expect(mockEstimate).toHaveBeenCalledTimes(2);
+  });
+
+  // Circle signs the sample quote of its estimate calls again every 45 s, so the calls of the route change.
+  it('keeps the last estimate of a route while the estimate of its new calls is in flight', async () => {
+    let answer: (value: { fee: bigint }) => void = () => undefined;
+    mockEstimate
+      .mockResolvedValueOnce({ fee: 10_000n })
+      .mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0a' }] } })
+    });
+    await waitFor(() => expect(result.current.perRelay.usdcx).toBe(20_000n));
+
+    rerender(input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0b' }] } }));
+    await flush();
+    expect(mockEstimate).toHaveBeenCalledTimes(2);
+    expect(result.current.perRelay.usdcx).toBe(20_000n);
+    expect(result.current.circleEstimate).toBe(10_000n);
+
+    await act(async () => answer({ fee: 15_000n }));
+    expect(result.current.perRelay.usdcx).toBe(30_000n);
+    expect(result.current.circleEstimate).toBe(15_000n);
+  });
+
+  it('drops an estimate when its calls are no longer wanted', async () => {
+    const answers: Array<(value: { fee: bigint }) => void> = [];
+    mockEstimate.mockImplementation(() => new Promise(resolve => answers.push(resolve)));
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0a' }] } })
+    });
+    await flush();
+
+    rerender(input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0b' }] } }));
+    await flush();
+    await act(async () => answers[0]?.({ fee: 10_000n }));
+    expect(result.current.perRelay.usdcx).toBeNull();
+    expect(result.current.circleEstimate).toBeUndefined();
+
+    await act(async () => answers[1]?.({ fee: 15_000n }));
+    expect(result.current.perRelay.usdcx).toBe(30_000n);
+    expect(result.current.circleEstimate).toBe(15_000n);
+  });
+
+  it('drops the late answer of calls that the route no longer wants', async () => {
+    let answerOld: (value: { fee: bigint }) => void = () => undefined;
+    mockEstimate
+      .mockReturnValueOnce(new Promise(resolve => (answerOld = resolve)))
+      .mockResolvedValueOnce({ fee: 15_000n });
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0a' }] } })
+    });
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.perRelay.usdcx).toBeNull();
+
+    rerender(input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0b' }] } }));
+    await waitFor(() => expect(result.current.perRelay.usdcx).toBe(30_000n));
+    await act(async () => answerOld({ fee: 1_000n }));
+    expect(result.current.perRelay.usdcx).toBe(30_000n);
+    expect(result.current.circleEstimate).toBe(15_000n);
+  });
+
+  it('forgets the calls that a route no longer wants, and asks for them again when they come back', async () => {
+    const first = input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0a' }] } });
+    const { rerender } = renderHook(props => useRelayFeeReserve(props), { initialProps: first });
+    await flush();
+    rerender(input({ estimateCalls: { usdcx: [{ ...CALL, data: '0x0b' }] } }));
+    await flush();
+    rerender(first);
+    await flush();
+
+    expect(mockEstimate).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives no reserve again while the first estimate of another token is in flight', async () => {
+    mockEstimate.mockResolvedValueOnce({ fee: 10_000n }).mockReturnValueOnce(new Promise(() => undefined));
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ estimateCalls: { usdcx: [CALL] } })
+    });
+    await waitFor(() => expect(result.current.perRelay.usdcx).toBe(20_000n));
+
+    // Another token: its estimate is not the estimate of the first token.
+    rerender(input({ token: NATIVE, decimals: 18, estimateCalls: { usdcx: [CALL] } }));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.perRelay.usdcx).toBeNull();
+    expect(result.current.circleEstimate).toBeUndefined();
   });
 
   it('keeps the same object while the values do not change', async () => {

@@ -1,15 +1,15 @@
 {
   "name": "miden-wallet",
-  "version": "1.18.2",
+  "version": "1.19.1",
   "private": true,
   "engines": {
     "node": ">=22.0.0"
   },
-  "midenClientCliVersion": "0.18.2",
-  "midenClientCliProtocolVersion": "0.18.0",
+  "midenClientCliVersion": "0.19.0",
+  "midenClientCliProtocolVersion": "0.19.0",
   "midenClientCliGit": {
     "url": "https://github.com/0xMiden/rust-sdk",
-    "rev": "502b7b79fa87a486121b86e2101aafe5e05cd02d"
+    "rev": "fcbfca7408ecc21e883e3931cb8bc4686fea0ac6"
   },
   "scripts": {
     "postinstall": "rimraf node_modules/@openzeppelin/miden-multisig-client/node_modules/@miden-sdk && patch-package && yarn build:hd-key && yarn build:bread-connect",
@@ -38,11 +38,11 @@
     "build:bg": "vite build --config vite.background.config.ts",
     "build:ext": "vite build --config vite.extension.config.ts",
     "build:cs": "cross-env CS_ENTRY=contentScript vite build --config vite.contentScripts.config.ts && cross-env CS_ENTRY=addToWindow vite build --config vite.contentScripts.config.ts",
-    "build:chrome": "rimraf dist/chrome_unpacked && cross-env TARGET_BROWSER=chrome yarn build:bg && cross-env TARGET_BROWSER=chrome yarn build:cs && cross-env TARGET_BROWSER=chrome MANIFEST_VERSION=3 yarn build:ext && TARGET_BROWSER=chrome yarn zip",
+    "build:chrome": "rimraf dist/chrome_unpacked && cross-env TARGET_BROWSER=chrome yarn build:bg && cross-env TARGET_BROWSER=chrome yarn build:cs && cross-env TARGET_BROWSER=chrome MANIFEST_VERSION=3 yarn build:ext && node scripts/check-single-sdk-wasm.mjs dist/chrome_unpacked && TARGET_BROWSER=chrome yarn zip",
     "build:firefox": "cross-env TARGET_BROWSER=firefox yarn build:bg && cross-env TARGET_BROWSER=firefox yarn build:cs && cross-env TARGET_BROWSER=firefox MANIFEST_VERSION=2 yarn build:ext && TARGET_BROWSER=firefox yarn zip",
     "build:safari": "cross-env TARGET_BROWSER=safari yarn build:bg && cross-env TARGET_BROWSER=safari yarn build:cs && cross-env TARGET_BROWSER=safari MANIFEST_VERSION=2 yarn build:ext && TARGET_BROWSER=safari yarn zip",
-    "build:mobile": "rimraf ./dist/mobile && cross-env MODE_ENV=production vite build --config vite.mobile.config.ts",
-    "build:mobile:dev": "cross-env MODE_ENV=development vite build --config vite.mobile.config.ts",
+    "build:mobile": "rimraf ./dist/mobile && cross-env MODE_ENV=production vite build --config vite.mobile.config.ts && node scripts/check-single-sdk-wasm.mjs dist/mobile",
+    "build:mobile:dev": "cross-env MODE_ENV=development vite build --config vite.mobile.config.ts && node scripts/check-single-sdk-wasm.mjs dist/mobile",
     "build:mobile:devnet": "cross-env MIDEN_NETWORK=devnet yarn build:mobile",
     "mobile:sync": "yarn build:mobile && npx cap sync",
     "mobile:sync:devnet": "cross-env MIDEN_NETWORK=devnet yarn mobile:sync",
@@ -105,6 +105,9 @@
     "test:e2e:stored-override:build": "cross-env E2E_NETWORK=localhost MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES=false yarn test:e2e:blockchain:build",
     "test:e2e:stored-override:run": "cross-env E2E_NETWORK=localhost playwright test --config playwright.stored-override.config.ts",
     "test:e2e:stored-override": "yarn test:e2e:stored-override:build && yarn test:e2e:stored-override:run",
+    "test:e2e:multi-device:build": "cross-env E2E_NETWORK=testnet MIDEN_WALLET_API_URL=http://127.0.0.1:8787 yarn test:e2e:blockchain:build",
+    "test:e2e:multi-device:run": "cross-env E2E_NETWORK=testnet playwright test --config playwright.multi-device.config.ts",
+    "test:e2e:multi-device": "yarn test:e2e:multi-device:build && yarn test:e2e:multi-device:run",
     "test:e2e:bridge:run": "playwright test --config playwright.bridge.config.ts",
     "test:e2e:bridge": "yarn test:e2e:blockchain:build && playwright test --config playwright.bridge.config.ts",
     "test:e2e:bridge:testnet": "cross-env E2E_NETWORK=testnet yarn test:e2e:bridge",
@@ -143,7 +146,7 @@
     "createTranslationFile": "ts-node --project ./tsconfig-utility.json ./utility/generateLanguageFiles.ts && ts-node --project ./tsconfig-utility.json ./utility/generateLanguageFiles.ts -e && node ./format-locales.js",
     "storybook": "storybook dev -p 6006",
     "build:storybook": "storybook build -c .storybook -o storybook-deploy/public",
-    "build:desktop": "rimraf ./dist/desktop && cross-env MODE_ENV=production vite build --config vite.desktop.config.ts",
+    "build:desktop": "rimraf ./dist/desktop && cross-env MODE_ENV=production vite build --config vite.desktop.config.ts && node scripts/check-single-sdk-wasm.mjs dist/desktop",
     "build:desktop:dev": "cross-env MODE_ENV=development vite build --config vite.desktop.config.ts",
     "desktop:dev": "yarn build:desktop:dev && yarn tauri dev",
     "desktop:build": "yarn build:desktop && yarn tauri build",
@@ -175,9 +178,9 @@
     "@floating-ui/react": "^0.27.16",
     "@hookform/resolvers": "^3.9.0",
     "@miden-sdk/bread-connect": "link:./packages/bread-connect",
-    "@miden-sdk/miden-sdk": "0.18.1",
-    "@miden-sdk/miden-wallet-adapter-base": "0.18.1",
-    "@miden-sdk/miden-wallet-adapter-miden": "0.18.1",
+    "@miden-sdk/miden-sdk": "0.19.0",
+    "@miden-sdk/miden-wallet-adapter-base": "0.19.0",
+    "@miden-sdk/miden-wallet-adapter-miden": "0.19.0",
     "@miden/dapp-browser": "link:./packages/dapp-browser",
     "@miden/hd-key": "link:./packages/hd-key",
     "@miden/native-prover": "link:./packages/native-prover",
@@ -185,8 +188,8 @@
     "@noble/ciphers": "^1.3.0",
     "@noble/curves": "^1.9.7",
     "@noble/hashes": "^1.4.0",
-    "@openzeppelin/guardian-client": "0.19.1",
-    "@openzeppelin/miden-multisig-client": "0.19.1",
+    "@openzeppelin/guardian-client": "0.20.0",
+    "@openzeppelin/miden-multisig-client": "0.20.0",
     "@peculiar/webcrypto": "1.1.6",
     "@radix-ui/react-dialog": "1.1.17",
     "@radix-ui/react-slot": "^1.2.3",
@@ -277,9 +280,9 @@
     "@capacitor/cli": "8.6.2",
     "@chromatic-com/storybook": "^1.5.0",
     "@cloudflare/workers-types": "5.20261019.1",
-    "@miden-sdk/miden-wallet-adapter-react": "0.18.1",
-    "@miden-sdk/react": "0.18.1",
-    "@miden-sdk/vite-plugin": "0.18.1",
+    "@miden-sdk/miden-wallet-adapter-react": "0.19.0",
+    "@miden-sdk/react": "0.19.0",
+    "@miden-sdk/vite-plugin": "0.19.0",
     "@playwright/test": "^1.48.2",
     "@resvg/resvg-js": "^2.6.2",
     "@serh11p/jest-webextension-mock": "4.0.0",
@@ -349,6 +352,7 @@
     "eslint-plugin-testing-library": "^6.0.1",
     "fake-indexeddb": "^4.0.1",
     "fast-check": "4.10.2",
+    "gpt-tokenizer": "4.1.1",
     "hygen": "^6.2.11",
     "jest": "^30.2.0",
     "jest-environment-jsdom": "^30.2.0",
@@ -383,7 +387,7 @@
     ]
   },
   "resolutions": {
-    "@miden-sdk/miden-sdk": "0.18.1",
+    "@miden-sdk/miden-sdk": "0.19.0",
     "strip-ansi": "6.0.1",
     "webpack": "^5",
     "**/@types/react": "18.2.76",
@@ -446,7 +450,7 @@
     "**/postcss-modules-scope/postcss-selector-parser": "7.1.7",
     "**/@metamask/utils/uuid": "11.1.1",
     "**/@storybook/addon-actions/uuid": "11.1.1",
-    "**/@miden-sdk/miden-sdk": "0.18.1"
+    "**/@miden-sdk/miden-sdk": "0.19.0"
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
 }

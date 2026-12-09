@@ -1,6 +1,6 @@
 import { type Dispatch, type SetStateAction, useCallback } from 'react';
 
-import { EIP1193Provider, parseUnits, toHex } from 'viem';
+import { type Address, EIP1193Provider, parseUnits, toHex } from 'viem';
 import type { useSwitchChain, useWriteContract } from 'wagmi';
 
 import { AGGLAYER_BRIDGE_ABI, midenAddrToEvmAddr } from 'lib/agglayer';
@@ -54,6 +54,8 @@ interface AgglayerDepositInput {
   setSlowStatus: Dispatch<SetStateAction<SlowBridgeStatus>>;
   setSlowError: Dispatch<SetStateAction<DepositError | null>>;
   setAwaitingNextConfirmation: Dispatch<SetStateAction<boolean>>;
+  /** Throws when the connected external wallet is not the one the deposit was reviewed with. */
+  assertReviewedEvmWallet: (allowDisconnected?: boolean) => Promise<void>;
 }
 
 /**
@@ -83,7 +85,8 @@ export function useAgglayerDeposit({
   settleFailedSend,
   setSlowStatus,
   setSlowError,
-  setAwaitingNextConfirmation
+  setAwaitingNextConfirmation,
+  assertReviewedEvmWallet
 }: AgglayerDepositInput) {
   // What the Agglayer route bridges: the typed amount, less the relay fee reserve in `deduct` mode.
   const agglayerAmount = bridgeAmounts.agglayer;
@@ -109,6 +112,7 @@ export function useAgglayerDeposit({
       let step: BridgeReceiveFailureStep = 'precheck_route';
       let depositHash: `0x${string}` | undefined;
       try {
+        await assertReviewedEvmWallet();
         // AggLayer bridges any asset: native ETH rides as `msg.value` with the zero
         // token address; an ERC-20 is approved to the bridge first, unless its allowance
         // already covers the deposit, and then bridged with its own address and no value.
@@ -159,6 +163,7 @@ export function useAgglayerDeposit({
         // wallet prompt, instead of with the Sign SDK's "Invalid permissions for call.". It comes after the
         // balance check because adding and switching the chain is itself a wallet prompt.
         step = 'precheck_session_chain';
+        await assertReviewedEvmWallet();
         if (depositSource.client === 'native_reown') await prepareNativeSessionChain(agglayerChainId);
         step = 'precheck_allowance';
         // An allowance that covers the deposit needs no approval: no second prompt, gas or receipt,
@@ -203,15 +208,18 @@ export function useAgglayerDeposit({
             break;
           }
           case 'native_reown': {
-            const sendNative = async (call: BatchCall) =>
-              NativeReown.sendTransaction({
+            const sendNative = async (call: BatchCall) => {
+              const feeFields = await readNativeFeeFields(agglayerChainId);
+              await assertReviewedEvmWallet();
+              return NativeReown.sendTransaction({
                 chainId: agglayerChainId,
                 from: evmAddress,
                 to: call.to,
                 value: toHex(call.value),
                 data: call.data,
-                ...(await readNativeFeeFields(agglayerChainId))
+                ...feeFields
               });
+            };
             if (approveCall !== null) {
               step = 'wallet_approve';
               const approval = await sendNative(approveCall);
@@ -235,10 +243,13 @@ export function useAgglayerDeposit({
             // A USDCx deposit switches the wallet to Arc or Base, so switch it back first.
             // wagmi takes the typed call: the same target, arguments and value as the encoded one.
             step = 'precheck_session_chain';
+            await assertReviewedEvmWallet();
             await switchChainAsync({ chainId: agglayerChainId });
             if (approveCall !== null) {
               step = 'wallet_approve';
+              await assertReviewedEvmWallet();
               const approvalHash = await writeContract.mutateAsync({
+                account: evmAddress as Address,
                 chainId: agglayerChainId,
                 abi: ERC20_APPROVE_ABI,
                 address: approveCall.to,
@@ -250,7 +261,9 @@ export function useAgglayerDeposit({
               await waitForEvmReceipt(approvalHash, chain);
             }
             step = 'wallet_deposit';
+            await assertReviewedEvmWallet();
             hash = await writeContract.mutateAsync({
+              account: evmAddress as Address,
               chainId: agglayerChainId,
               abi: AGGLAYER_BRIDGE_ABI,
               address: depositCall.to,
@@ -289,6 +302,7 @@ export function useAgglayerDeposit({
       agglayerRecovery,
       agglayerAmount,
       agglayerChainId,
+      assertReviewedEvmWallet,
       depositError,
       depositSource,
       ensureBalanceCovers,

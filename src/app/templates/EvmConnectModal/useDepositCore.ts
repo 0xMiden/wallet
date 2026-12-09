@@ -8,13 +8,15 @@ import { useSwitchChain, useWriteContract } from 'wagmi';
 
 import { ReceiveStep } from 'app/pages/Receive/steps';
 import { useNavigator } from 'components/Navigator';
-import { useEpochStore } from 'lib/epoch';
+import { evmToMidenMinTokenOut, useEpochStore } from 'lib/epoch';
+import { getEvmConnection } from 'lib/epoch/client';
 import { initiateBridgedReceiveTransaction } from 'lib/miden/activity';
 import { startBridgeReceiveSubmission } from 'lib/miden/activity/bridge-receive';
 import { getNativeAssetId } from 'lib/miden-chain/native-asset';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { selectNativeEthFaucet } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
+import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { CIRCLE_USDC_DECIMALS, CIRCLE_USDC_SYMBOL, USDCX_DECIMALS } from 'lib/usdcx/constant';
 import { getChain } from 'lib/walletconnect/config';
@@ -28,16 +30,18 @@ import { EMPTY_BALANCE, shownBalance } from './deposit-balance-stamps';
 import { errorMessage } from './deposit-errors';
 import type { RelayFormReport } from './deposit-handover';
 import {
+  canQuoteUsdcxFor,
   circleBalanceHeld,
   circleFeeShortfall,
+  currentFastQuoteOf,
   ETH_DECIMALS,
   ETH_SYMBOL,
-  fastQuoteMatches,
+  fastComparisonReadyOf,
   holdsCircleBalance,
   isValidAmount,
   outputSymbolFor,
   quotedAmountOf,
-  quotesUsdcxFee,
+  stepForReceiveRoute,
   toBaseUnits
 } from './deposit-screen-helpers';
 import {
@@ -73,7 +77,9 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     relayGasMode,
     pendingDepositId,
     reportDeposit,
-    initialForm
+    initialForm,
+    fundFlow,
+    retainDepositAttempt
   } = props;
   const { t } = useTranslation();
   const { navigateTo, goBack, cardStack, activeRoute } = useNavigator();
@@ -85,11 +91,28 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
   );
   const writeContract = useWriteContract();
   const { switchChainAsync } = useSwitchChain();
+  // The external wallet that a deposit was reviewed with must still be the connected one. A relay source has no
+  // external wallet: the relay signs for its own address, so there is nothing to compare.
+  const assertReviewedEvmWallet = useCallback(
+    async (allowDisconnected = false) => {
+      if (relaySource !== undefined) return;
+      const { address } = await getEvmConnection();
+      if (allowDisconnected && !address) return;
+      if (address?.toLowerCase() !== evmAddress.toLowerCase()) {
+        throw walletRaised(new Error('Bridge operation terms changed'));
+      }
+    },
+    [evmAddress, relaySource]
+  );
 
   const epochStatus = useEpochStore(s => s.status);
   const epochFlow = useEpochStore(s => s.flow);
   const epochQuote = useEpochStore(s => s.quote);
   const epochError = useEpochStore(s => s.error);
+  const epochWalletReply = useEpochStore(s => {
+    if (s.status !== 'failed' || s.intent?.nativeFailure?.nativeOrigin !== 'request_expired') return undefined;
+    return s.intent.strandedDeposit ? 'locked' : 'unconfirmed';
+  });
   const compactWatchClosed = useEpochStore(s => s.compactWatchClosed);
   const quoteEVMToMiden = useEpochStore(s => s.quoteEVMToMiden);
   const quoteEVMToMidenSend = useEpochStore(s => s.quoteEVMToMidenSend);
@@ -100,6 +123,19 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
   // deposit, nor change the amount, token or wallet it was confirmed with. Once the row exists the screen stays on the
   // status page until it closes, so the lock holds for the rest of the screen.
   const confirming = useRef(false);
+  const mountedRef = useRef(true);
+  const releaseDepositRef = useRef<(() => void) | undefined>(undefined);
+  const releaseDepositAttempt = useCallback(() => {
+    releaseDepositRef.current?.();
+    releaseDepositRef.current = undefined;
+  }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      releaseDepositAttempt();
+    };
+  }, [releaseDepositAttempt]);
   // Bumped by a confirm that ends without a row, so the quote effect runs over whatever it skipped during the confirm.
   const [confirmSettled, setConfirmSettled] = useState(0);
   // A relay source runs the deposit-address flow in the place of the Navigator steps.
@@ -125,13 +161,14 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     activeRoute,
     confirming,
     clearTokenState,
-    resetEpoch,
     setSlowStatus,
     setSlowError
   });
   const {
     token,
     route,
+    setRoute,
+    routeChosen,
     amount,
     bridgeConfig,
     sourceChainId,
@@ -143,6 +180,7 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     nativeUsdFaucetId,
     agglayerChainId,
     agglayerRecovery,
+    sharedFastToken,
     fastKey,
     fastToken,
     usdcSymbol,
@@ -196,18 +234,23 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     allocatorUrl,
     agglayerRecovery
   });
-  const { relayRoute, relayReserves, bridgeAmounts, relayFeeHooksOf, arrivalCircleBurn } = fees;
+  const { relayRoute, relayReserves, bridgeAmounts, relayFeeHooksOf, arrivalCircleBurn, pendingDeposit } = fees;
 
-  // Circle's display quote follows the amount the user settled on, not every keystroke. A relay source quotes Circle's
-  // USDC on its Epoch route too, so the route sheet can show the fee of both routes. A relay source in `deduct` mode
-  // quotes the amount that the Circle route bridges.
-  const usdcxQuoted = quotesUsdcxFee(route, relay, token);
-  const [debouncedUsdcxAmount] = useDebounce(usdcxQuoted ? quotedAmountOf(bridgeAmounts.usdcx) : '', 500);
-  // Only an Epoch token on the Fast route is quoted; Slow (AggLayer) and Circle need no quote.
-  const [debouncedAmount] = useDebounce(
-    fastKey !== null && route === 'epoch' && isValidAmount(amount) ? amount.trim() : '',
-    500
-  );
+  // Circle's display quote follows the amount the user settled on, not every keystroke. It is quoted on every route
+  // of Circle's USDC, so the route sheet can show the fee of both routes. A relay source in `deduct` mode quotes the
+  // amount that the Circle route bridges.
+  const canQuoteUsdcx = canQuoteUsdcxFor(token, usdcxAvailable, usdcxSource);
+  const [debouncedUsdcxAmount] = useDebounce(canQuoteUsdcx ? quotedAmountOf(bridgeAmounts.usdcx) : '', 500);
+  const onRouteStep = activeRoute?.name === ReceiveStep.ShowBridgePageRoute;
+  const canPreselectFast = onRouteStep && !routeChosen && route !== 'epoch' && !!sharedFastToken;
+  const quoteToken = fastToken ?? (onRouteStep ? sharedFastToken : undefined);
+  const canQuoteEpoch = !!quoteToken && fastAvailability.state === 'available';
+  const [debouncedAmount] = useDebounce(canQuoteEpoch && isValidAmount(amount) ? amount.trim() : '', 500);
+
+  useEffect(() => {
+    const step = stepForReceiveRoute(activeRoute?.name);
+    if (step) fundFlow?.enterStep(step);
+  }, [activeRoute?.name, fundFlow]);
 
   useEffect(() => {
     resetEpoch();
@@ -227,7 +270,7 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     fastKey,
     token
   });
-  const { usdcBalance, circleUsdcBalance, ethBalance, erc20Balances, selectedBalance } = balances;
+  const { usdcBalance, circleUsdcBalance, ethBalance, erc20Balances, selectedBalance, epochBalances } = balances;
 
   const { readBalanceOrFail, ensureBalanceCovers, depositError, settleFailedSend } = useDepositErrors({
     t,
@@ -243,11 +286,10 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     relay,
     evmAddress,
     midenAccount,
-    route,
-    fastKey,
     fastNative,
     evmUsdc,
-    midenUsdc,
+    quoteToken,
+    canQuoteEpoch,
     allocatorUrl,
     debouncedAmount,
     confirming,
@@ -264,7 +306,8 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     relayReserves,
     relayFeeHooksOf,
     ensureBalanceCovers,
-    depositError
+    depositError,
+    assertReviewedEvmWallet
   });
   const { epochSend, requote, quotedTokenIn, handleFastBridge } = epoch;
 
@@ -283,8 +326,11 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     tokenLabel,
     usdcxSource,
     usdcxExecutorRoute,
-    usdcxQuoted,
+    canQuoteUsdcx,
     debouncedUsdcxAmount,
+    confirming,
+    confirmSettled,
+    assertReviewedEvmWallet,
     bridgeAmounts,
     arrivalCircleBurn,
     relayFeeHooksOf,
@@ -321,7 +367,8 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     settleFailedSend,
     setSlowStatus,
     setSlowError,
-    setAwaitingNextConfirmation
+    setAwaitingNextConfirmation,
+    assertReviewedEvmWallet
   });
 
   const setupToken: UITokenWithPendingBalance = useMemo(() => {
@@ -435,20 +482,66 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
   // waits for the funds at the address, and each handler reads the balance again before it signs.
   const setupReady = typedUnits !== null && (relay || (heldUnits !== null && !amountExceedsBalance)) && !capHold;
 
+  const minTokenOut = quoteToken && evmToMidenMinTokenOut(amount, quoteToken.midenDecimals);
+  const currentFastQuote = currentFastQuoteOf({
+    canQuote: canQuoteEpoch,
+    flow: epochFlow,
+    status: epochStatus,
+    quote: epochQuote,
+    token: quoteToken ?? undefined,
+    evmAddress,
+    midenAccountId: midenAccount.publicKey,
+    relay,
+    send: epochSend,
+    amount
+  });
+
   // Fast (Epoch) bridges the picked Epoch token. The quote must be for the amount on screen: it lags the input by the
   // debounce, and an amount that rounds to zero faucet units is never quoted. Its deposit, not the typed amount, is
   // what the balance has to cover.
   const fastReady =
     route === 'epoch' &&
-    fastAvailability.state === 'available' &&
-    fastKey !== null &&
-    epochFlow === 'evm-to-miden' &&
-    epochStatus === 'quoted' &&
-    !!epochQuote &&
-    !!midenUsdc &&
-    fastQuoteMatches(relay, epochSend, amount, epochQuote.params.minTokenOut, midenUsdc.decimals) &&
+    !!currentFastQuote &&
     quotedTokenIn !== null &&
     (relay || (usdcBalance.value !== null && quotedTokenIn <= usdcBalance.value));
+  const fastComparisonBalance = sharedFastToken ? epochBalances[sharedFastToken.key]?.value : undefined;
+  const fastComparisonReady = fastComparisonReadyOf(
+    canPreselectFast,
+    currentFastQuote,
+    quotedTokenIn,
+    fastComparisonBalance
+  );
+  useEffect(() => {
+    if (fastComparisonReady && !confirming.current) setRoute('epoch');
+  }, [confirming, fastComparisonReady, setRoute]);
+  const fallbackRoute = token === 'CIRCLE_USDC' ? 'usdcx' : 'agglayer';
+  const slowAvailable = agglayerChainId !== undefined && slowAvailability.state === 'available';
+  useEffect(() => {
+    const fallbackAvailable = fallbackRoute === 'usdcx' ? usdcxAvailable : slowAvailable;
+    if (
+      onRouteStep &&
+      !routeChosen &&
+      route === 'epoch' &&
+      !confirming.current &&
+      epochStatus !== 'quoting' &&
+      fastAvailability.state === 'unavailable' &&
+      fastAvailability.reason !== 'pending' &&
+      fallbackAvailable
+    ) {
+      setRoute(fallbackRoute);
+    }
+  }, [
+    confirming,
+    epochStatus,
+    fallbackRoute,
+    fastAvailability,
+    onRouteStep,
+    route,
+    routeChosen,
+    setRoute,
+    slowAvailable,
+    usdcxAvailable
+  ]);
   // Picking Slow can move the USDC to the AggLayer chain's, so the amount is held to that balance here as well.
   const slowReady =
     route === 'agglayer' &&
@@ -458,8 +551,8 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     slowStatus !== 'signing';
   // The deposit is 1:1, but an executor-route burn pulls Circle's fee on top of the amount, so once the fee is on
   // screen Confirm holds an amount it takes past the balance. The deposit checks the fee it signs before any prompt,
-  // and again after an approval, before the burn prompt. A relay source asks for the fee on top of the amount at its
-  // address, so its balance holds nothing here.
+  // and again after an approval, before the burn prompt. A relay source's funds arrive after the review, and Circle's
+  // fee comes out of the typed amount, so no connected balance holds Confirm here.
   const circleBalanceHolds = holdsCircleBalance(relay, route, token);
   const usdcxFeeShortfall = circleFeeShortfall(circleBalanceHolds, typedUnits, heldUnits, usdcxQuotedFeeUnits);
   const usdcxFeeHoldNotice = usdcxFeeShortfall ? usdcxFeeAboveBalanceMessage(usdcxFeeShortfall) : undefined;
@@ -543,18 +636,27 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
   const relayJobOpen = useOpenRelayJob(relay ? bridgeTxId : null);
 
   const handleConfirm = useCallback(async (): Promise<ConfirmResult> => {
+    const pendingRelayDepositId = relaySource === undefined ? undefined : pendingDeposit?.id;
     // A tap that lands once a row exists (Review is still on screen while the Navigator leaves it) changes nothing.
-    if (confirming.current || relayJobOpen) return { kind: 'refused' };
+    if (confirming.current || relayJobOpen) {
+      fundFlow?.recordActionWithoutProgress();
+      return { kind: 'refused' };
+    }
     // Fast (Epoch): after a failed attempt the store is 'failed' and
     // executeEVMToMiden requires 'quoted', so re-quote to recover instead of
     // dead-ending until the amount changes. Once re-quoted, the next tap submits.
     if (route === 'epoch' && epochStatus === 'failed') {
       hapticMedium();
-      requote();
+      fundFlow?.recordRetry();
+      void requote();
       return { kind: 'refused' };
     }
-    if (!canConfirmRoute || creatingBridgeRow) return { kind: 'refused' };
+    if (!canConfirmRoute || creatingBridgeRow) {
+      fundFlow?.recordActionWithoutProgress();
+      return { kind: 'refused' };
+    }
     confirming.current = true;
+    releaseDepositRef.current = retainDepositAttempt?.();
     setUsdcxSubmissionPending(route === 'usdcx');
     setTokenDrawerOpen(false);
     setSwitchDrawerOpen(false);
@@ -626,12 +728,15 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
           sourceAmount: depositAmount.trim(),
           sourceSymbol: tokenSymbol,
           outputAmount,
-          outputSymbol: outputSymbolFor(route, tokenSymbol, deliveredSymbol ?? '')
+          outputSymbol: outputSymbolFor(route, tokenSymbol, deliveredSymbol ?? ''),
+          ...(pendingRelayDepositId === undefined ? {} : { pendingRelayDepositId })
         });
+      await assertReviewedEvmWallet(true);
       const txId = await startBridgeReceiveSubmission(
         () => (reportDeposit ? reportDeposit(createTransfer) : createTransfer()),
         drive
       );
+      if (!mountedRef.current) return { kind: 'started', txId };
       setBridgeTxId(txId);
       // A relay source follows the row on its own processing step.
       if (relaySource === undefined) navigateTo(ReceiveStep.ShowBridgePageStatus);
@@ -639,13 +744,15 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     } catch (err) {
       console.error('[EvmBridgeDepositScreen] bridge row creation failed', err);
       const failure: DepositError = { text: errorMessage(err), id: 'raw_bridge_deposit_submit_failed' };
-      setSlowError(failure);
       confirming.current = false;
+      releaseDepositAttempt();
+      if (!mountedRef.current) return { kind: 'failed', error: failure };
+      setSlowError(failure);
       setUsdcxSubmissionPending(false);
       setConfirmSettled(count => count + 1);
       return { kind: 'failed', error: failure };
     } finally {
-      setCreatingBridgeRow(false);
+      if (mountedRef.current) setCreatingBridgeRow(false);
     }
     // The drawer setters keep one identity for the life of the screen, so they never make a new callback.
   }, [
@@ -653,6 +760,7 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     agglayerAmount,
     allocatorUrl,
     usdcxSource,
+    assertReviewedEvmWallet,
     canConfirmRoute,
     creatingBridgeRow,
     deliveredSymbol,
@@ -667,9 +775,13 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     midenUsdc,
     navigateTo,
     outputAmount,
+    pendingDeposit,
     relayJobOpen,
     relaySource,
+    fundFlow,
     reportDeposit,
+    releaseDepositAttempt,
+    retainDepositAttempt,
     requote,
     route,
     setSwitchDrawerOpen,
@@ -711,8 +823,12 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     epochFlow,
     epochQuote,
     epochError,
+    epochWalletReply,
     resetEpoch,
     confirming,
+    mountedRef,
+    releaseDepositAttempt,
+    assertReviewedEvmWallet,
     setConfirmSettled,
     relay,
     relayStep,
@@ -727,6 +843,11 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
     usdcxSubmissionPending,
     awaitingNextConfirmation,
     debouncedAmount,
+    onRouteStep,
+    quoteToken,
+    canQuoteEpoch,
+    minTokenOut,
+    currentFastQuote,
     setupToken,
     typedUnits,
     amountExceedsBalance,

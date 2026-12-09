@@ -8,7 +8,7 @@ import { base, mainnet } from 'viem/chains';
 import { planRelaySignature } from 'lib/miden/relay-key/sign-rules';
 import type { RelaySignRequest, RelaySignResult } from 'lib/shared/types';
 
-import { batchDigest, buildFeeCall, type BatchCall } from './batch';
+import { batchDigest, batchNonceOf, buildFeeCall, type BatchCall } from './batch';
 import {
   RelayApiError,
   RelayProviderRpcError,
@@ -353,6 +353,59 @@ describe('sendCalls', () => {
     expect(submitted(h).calls).toEqual([APPROVE, CALL]);
   });
 
+  it.each<[string, (provider: RelayProvider) => Promise<unknown>, BatchCall[]]>([
+    ['a single send', provider => sendTransaction(provider, { to: TARGET }), [{ to: TARGET, value: 0n, data: '0x' }]],
+    [
+      'a batch',
+      provider =>
+        provider.request({
+          method: 'wallet_sendCalls',
+          params: [{ from: RELAY, calls: [{ to: TARGET, value: '0x0', data: '0xcafe0001' }] }]
+        }),
+      [CALL]
+    ]
+  ])('checks the calls of %s before the fee quote and the submit', async (_name, send, calls) => {
+    const events: string[] = [];
+    const checkCalls = jest.fn((_calls: BatchCall[]) => {
+      events.push('checkCalls');
+    });
+    const h: Harness = harness({
+      checkCalls,
+      feeFor: async () => {
+        events.push('feeFor');
+        return { token: USDC, amount: 700n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
+      },
+      postRelay: async submission => {
+        events.push('submit');
+        return { id: digestOf(submission), state: 'succeeded', txHash: hashOf('a1') };
+      }
+    });
+    h.accounts = [DEDUCT];
+
+    await send(h.provider);
+
+    expect(checkCalls.mock.calls).toEqual([[calls]]);
+    expect(events).toEqual(['checkCalls', 'feeFor', 'submit']);
+  });
+
+  it('passes a checkCalls refusal on without quoting, signing or submitting', async () => {
+    const refusal = new RelayRefusedError('target-not-allowed');
+    const feeFor = jest.fn(async () => ({ token: USDC, amount: 700n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF }));
+    const h = harness({
+      checkCalls: () => {
+        throw refusal;
+      },
+      feeFor
+    });
+    h.accounts = [DEDUCT];
+
+    expect(await failure(h.provider.sendCalls([CALL]))).toBe(refusal);
+    expect(feeFor).not.toHaveBeenCalled();
+    expect(h.accountQueries).toBe(0);
+    expect(h.signRequests).toHaveLength(0);
+    expect(h.submissions).toHaveLength(0);
+  });
+
   it.each<[string, BatchCall[]]>([
     ['no calls', []],
     ['the zero target', [{ ...CALL, to: NATIVE }]],
@@ -543,6 +596,74 @@ describe('EIP-5792', () => {
     });
   });
 
+  // A batch whose end is not known can still execute: the same calls, relayed again, could run two times.
+  describe('a batch, sent again', () => {
+    it('is refused with the first error after a batch whose end is not known, and signs nothing', async () => {
+      const h = harness();
+      h.posts = [new Error('the answer was lost')];
+      h.jobs = [new Error('the read failed')];
+      const batchError = await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      expect(batchError).toBeInstanceOf(RelayUnknownOutcomeError);
+      const signed = h.signRequests.length;
+
+      expect(await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]))).toBe(batchError);
+      // One call of that batch in another batch is refused too.
+      expect(await failure(sendBatch(h.provider, [CALL]))).toBe(batchError);
+      expect(h.submissions).toHaveLength(1);
+      expect(h.signRequests).toHaveLength(signed);
+    });
+
+    it('is refused when it was queued behind a batch whose end is then not known', async () => {
+      let lose: () => void = () => undefined;
+      const lost = new Promise<never>((_resolve, reject) => {
+        lose = () => reject(new Error('the answer was lost'));
+      });
+      const posted: RelaySubmission[] = [];
+      const h = harness({
+        postRelay: async submission => {
+          posted.push(submission);
+          return lost;
+        }
+      });
+      h.jobs = [new Error('the read failed')];
+
+      // The second and the third request arrive while the first batch is in flight: its end is not known yet.
+      const first = failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      const second = failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+      const third = failure(sendBatch(h.provider, [CALL]));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(posted).toHaveLength(1);
+      const signed = h.signRequests.length;
+      lose();
+
+      const batchError = await first;
+      expect(batchError).toBeInstanceOf(RelayUnknownOutcomeError);
+      expect(await second).toBe(batchError);
+      expect(await third).toBe(batchError);
+      expect(posted).toHaveLength(1);
+      expect(h.signRequests).toHaveLength(signed);
+    });
+
+    // A refusal that cannot pass with time: the submitter does not try it again itself, so the second batch is the
+    // user's own new try.
+    it('is relayed again after a batch that the relay refused with no job', async () => {
+      const h = harness();
+      h.posts = [new RelayApiError('target_not_allowed', 403, 'The target is not allowed.'), 'succeeded'];
+      await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
+
+      expect(await sendBatch(h.provider, [APPROVE_CALL, CALL])).toEqual({ id: hashOf('a1') });
+      expect(h.submissions).toHaveLength(2);
+    });
+
+    it('is relayed again after a batch that succeeded', async () => {
+      const h = harness();
+      await sendBatch(h.provider, [APPROVE_CALL, CALL]);
+
+      expect(await sendBatch(h.provider, [APPROVE_CALL, CALL])).toEqual({ id: hashOf('a1') });
+      expect(h.submissions).toHaveLength(2);
+    });
+  });
+
   describe('wallet_getCallsStatus', () => {
     it('gives the one receipt of a batch that this provider sent', async () => {
       const h = harness();
@@ -608,7 +729,7 @@ describe('EIP-5792', () => {
 });
 
 describe('the submit options', () => {
-  it('passes beforeSign, onJob and the reviewed fee to each submit', async () => {
+  it('uses a provider fee for one send at its quoted sequence', async () => {
     const events: string[] = [];
     const refs: RelayJobRef[] = [];
     const h = harness({
@@ -621,35 +742,76 @@ describe('the submit options', () => {
       },
       fee: { token: USDC, amount: 1000n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF }
     });
-    h.accounts = [DEDUCT];
+    h.accounts = [DEDUCT, { ...DEDUCT, sequence: 4n }];
     await sendTransaction(h.provider, { to: TARGET, data: '0xcafe0001' });
-    await h.provider.sendCalls([CALL]);
-    expect(events).toEqual(['beforeSign', 'onJob', 'beforeSign', 'onJob']);
+    const secondSend = await failure(h.provider.sendCalls([CALL]));
+    expect(secondSend).toBeInstanceOf(RelayRefusedError);
+    expect(secondSend).toMatchObject({ reason: 'quote-expired' });
+    expect(events).toEqual(['beforeSign', 'onJob', 'beforeSign']);
     expect(refs.map(ref => ref.id)).toEqual(h.submissions.map(digestOf));
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions).toHaveLength(1);
     expect(submitted(h).calls).toEqual([CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 1000n })]);
   });
 
-  it('asks feeFor for the fee of each send, so each relay pays its own reviewed fee', async () => {
+  it('queues each feeFor with its send, so the next quote sees the prior relay state', async () => {
     const events: string[] = [];
     const asked: BatchCall[][] = [];
     const fees = [700n, 900n];
+    let releaseFirstRelay: (() => void) | undefined;
+    const firstRelayGate = new Promise<void>(resolve => {
+      releaseFirstRelay = resolve;
+    });
+    let firstRelayStarted: (() => void) | undefined;
+    const firstRelayStartedGate = new Promise<void>(resolve => {
+      firstRelayStarted = resolve;
+    });
+    let relayCount = 0;
     const h = harness({
       beforeSign: async () => {
         events.push('beforeSign');
+      },
+      postRelay: async submission => {
+        h.submissions.push(submission);
+        relayCount += 1;
+        events.push(`relay-${relayCount}-started`);
+        if (relayCount === 1) {
+          firstRelayStarted?.();
+          await firstRelayGate;
+        }
+        events.push(`relay-${relayCount}-finished`);
+        return { id: digestOf(submission), state: 'succeeded', txHash: hashOf('a1') };
       },
       feeFor: async calls => {
         asked.push(calls);
         events.push('feeFor');
         const amount = fees[asked.length - 1];
         if (amount === undefined) throw new Error('no fee');
-        return { token: USDC, amount, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
+        // A real feeFor quotes the sequence of the account now: 3 for the first send, 4 once the first relay landed.
+        const sequence = QUOTE_PROOF.sequence + BigInt(asked.length - 1);
+        return { token: USDC, amount, tokenValue: USDC_VALUE, quote: { ...QUOTE_PROOF, sequence } };
       }
     });
-    h.accounts = [DEDUCT];
-    await sendTransaction(h.provider, { to: USDC, data: APPROVE_CALL.data });
-    await h.provider.sendCalls([CALL]);
+    h.accounts = [DEDUCT, { ...DEDUCT, sequence: 4n }];
+    // The first send is an eth_sendTransaction and the second a sendCalls: both go through the one queue.
+    const first = sendTransaction(h.provider, { to: USDC, data: APPROVE_CALL.data });
+    await firstRelayStartedGate;
+    const second = h.provider.sendCalls([CALL]);
+    expect(asked).toEqual([[APPROVE_CALL]]);
+    releaseFirstRelay?.();
+    expect(await Promise.all([first, second])).toEqual([hashOf('a1'), hashOf('a1')]);
     expect(asked).toEqual([[APPROVE_CALL], [CALL]]);
-    expect(events).toEqual(['feeFor', 'beforeSign', 'feeFor', 'beforeSign']);
+    expect(events).toEqual([
+      'feeFor',
+      'beforeSign',
+      'relay-1-started',
+      'relay-1-finished',
+      'feeFor',
+      'beforeSign',
+      'relay-2-started',
+      'relay-2-finished'
+    ]);
+    expect(h.submissions.map(submission => submission.batchNonce)).toEqual([batchNonceOf(3n), batchNonceOf(4n)]);
     expect(h.submissions.map(submission => submission.calls)).toEqual([
       [APPROVE_CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 700n })],
       [CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 900n })]
@@ -684,6 +846,29 @@ describe('the submit options', () => {
     expect(await failure(h.provider.sendCalls([CALL]))).toBe(stop);
     expect(h.accountQueries).toBe(0);
     expect(h.signRequests).toHaveLength(0);
+  });
+
+  it('runs the next queued send after a send whose feeFor throws', async () => {
+    const stop = new Error('the fee is above the review limit');
+    const asked: BatchCall[][] = [];
+    const h = harness({
+      feeFor: async calls => {
+        asked.push(calls);
+        if (asked.length === 1) throw stop;
+        return { token: USDC, amount: 900n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
+      }
+    });
+    h.accounts = [DEDUCT];
+    const first = h.provider.sendCalls([APPROVE_CALL]);
+    const second = h.provider.sendCalls([CALL]);
+    expect(await failure(first)).toBe(stop);
+    expect(await second).toBe(hashOf('a1'));
+    expect(asked).toEqual([[APPROVE_CALL], [CALL]]);
+    expect(h.accountQueries).toBe(1);
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions.map(submission => submission.calls)).toEqual([
+      [CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 900n })]
+    ]);
   });
 
   it('turns a TypeError of feeFor (a call that the quote cannot take) into -32602', async () => {

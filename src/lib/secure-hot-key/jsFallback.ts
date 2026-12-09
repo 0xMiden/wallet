@@ -12,6 +12,8 @@
 import { AuthSecretKey } from '@miden-sdk/miden-sdk/lazy';
 import { Buffer } from 'buffer';
 
+import type { AuthScheme } from 'lib/shared/types';
+
 export type GeneratedHotKey = {
   ciphertext: string;
   // SDK serialize().slice(1) form — matches the storage-key convention used by
@@ -22,9 +24,18 @@ export type GeneratedHotKey = {
   commitmentHex: string;
 };
 
-export async function generateHotKey(): Promise<GeneratedHotKey> {
+export async function generateHotKey(scheme: AuthScheme = 'ecdsa'): Promise<GeneratedHotKey> {
   const rawSeed = crypto.getRandomValues(new Uint8Array(32));
-  const sk = AuthSecretKey.ecdsaWithRNG(rawSeed);
+  const sk = scheme === 'falcon' ? AuthSecretKey.rpoFalconWithRNG(rawSeed) : AuthSecretKey.ecdsaWithRNG(rawSeed);
+  return describeHotKey(sk);
+}
+
+export async function importHotKey(secretKeyHex: string, _scheme: 'falcon'): Promise<GeneratedHotKey> {
+  const sk = AuthSecretKey.deserialize(new Uint8Array(Buffer.from(`02${secretKeyHex}`, 'hex')));
+  return describeHotKey(sk);
+}
+
+function describeHotKey(sk: AuthSecretKey): GeneratedHotKey {
   const ciphertext = Buffer.from(sk.serialize()).toString('hex');
   const publicKey = sk.publicKey();
   const publicKeyHex = Buffer.from(publicKey.serialize().slice(1)).toString('hex');
@@ -46,8 +57,8 @@ export async function deleteHotKey(_ciphertext: string): Promise<void> {
 }
 
 /**
- * Decode the serialized AuthSecretKey ciphertext and return the raw 32-byte
- * secp256k1 secret hex (drops the 1-byte scheme prefix). Matches the native
+ * Decode the serialized AuthSecretKey ciphertext and return the raw secret
+ * hex (drops the 1-byte scheme prefix). Matches the native
  * plugins' return shape so the facade hands callers a platform-agnostic hex
  * string.
  */

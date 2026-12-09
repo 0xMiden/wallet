@@ -84,6 +84,35 @@ const sharedForwardingSpec = (label: 'iOS' | 'Android', setPlatform: () => void)
       expect(out.commitmentHex).toMatch(/^0xcommit:1,2(,171){32}$/);
     });
 
+    it('frames a requested Falcon native key with the Falcon SDK tag', async () => {
+      const publicKeyHex = 'ab'.repeat(897);
+      mockGenerateHotKey.mockResolvedValue({ ciphertext: 'falcon:tag:payload', publicKeyHex });
+
+      const generated = await nativePlugin.generateHotKey('falcon');
+
+      expect(mockGenerateHotKey).toHaveBeenCalledWith({ scheme: 'falcon' });
+      expect(generated.publicKeyHex).toBe(publicKeyHex);
+      expect(publicKeyDeserialize).toHaveBeenCalledWith(new Uint8Array([2, ...new Array(897).fill(0xab)]));
+    });
+
+    it('restores the original Falcon secret using the protected native bridge', async () => {
+      const secretKeyHex = 'cd'.repeat(1281);
+      const restored = { ciphertext: 'falcon:tag:payload', publicKeyHex: 'ab'.repeat(897) };
+      mockGenerateHotKey.mockResolvedValue(restored);
+      const restore: (secret: string, scheme: 'falcon') => Promise<typeof restored> =
+        Reflect.get(secureHotKey, 'importHotKey') ?? ((_secret, scheme) => secureHotKey.generateHotKey(scheme));
+
+      await expect(restore(secretKeyHex, 'falcon')).resolves.toMatchObject(restored);
+      expect(mockGenerateHotKey).toHaveBeenCalledWith({ scheme: 'falcon', secretKeyHex });
+    });
+
+    it('rejects trailing whitespace before sending Falcon key material to native storage', async () => {
+      await expect(secureHotKey.importHotKey(`${'cd'.repeat(1281)}\n`, 'falcon')).rejects.toThrow(
+        'Invalid raw Falcon hot key'
+      );
+      expect(mockGenerateHotKey).not.toHaveBeenCalled();
+    });
+
     it('generateHotKey reports (without failing) when native carries a strongBoxError', async () => {
       const compressedHex = '02' + 'ab'.repeat(32);
       mockGenerateHotKey.mockResolvedValue({
@@ -166,6 +195,14 @@ const sharedForwardingSpec = (label: 'iOS' | 'Android', setPlatform: () => void)
 
       expect(mockRevealHotKey).toHaveBeenCalledWith({ ciphertext: 'tag:payload' });
       expect(secret).toBe('aa'.repeat(32));
+    });
+
+    it('passes a reveal approval through the facade to the plugin', async () => {
+      mockRevealHotKey.mockResolvedValue({ secretKeyHex: 'aa'.repeat(32) });
+
+      await secureHotKey.revealHotKey('tag:payload', 'APPROVAL');
+
+      expect(mockRevealHotKey).toHaveBeenCalledWith({ ciphertext: 'tag:payload', approval: 'APPROVAL' });
     });
   });
 };

@@ -32,8 +32,8 @@ export function limitRead({ request, env }: RequestContext): Promise<void> {
 }
 
 /**
- * Charge GET /v1/account also to `read-address:<address>` on the read binding. Many caller IPs that poll one address
- * then share one budget of chain reads.
+ * Charge GET /v1/account, POST /v1/quote and POST /v1/estimate also to `read-address:<address>` on the read binding.
+ * Many caller IPs that poll one address then share one budget of chain reads.
  */
 export function limitReadAddress({ env }: RequestContext, address: string): Promise<void> {
   return charge(env.READ_RATE_LIMIT, `read-address:${address}`);

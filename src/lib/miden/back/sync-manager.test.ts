@@ -113,6 +113,20 @@ const evictSwLockHold = () => {
 let watchdogEvictSwLockHold: (() => void) | null = null;
 // Overridable so a test can evict the hold from INSIDE the client build, which on the
 // inline path is the long await the read's liveness guard exists for.
+const mockRunsWasmInThisRealm = jest.fn(() => true);
+const mockGetBalanceVaultSnapshot = jest.fn();
+jest.mock('./miden-client-proxy', () => {
+  const actual = jest.requireActual('./miden-client-proxy');
+  return {
+    ...actual,
+    runsWasmInThisRealm: () => mockRunsWasmInThisRealm(),
+    midenClientProxy: {
+      ...actual.midenClientProxy,
+      getBalanceVaultSnapshot: (...args: unknown[]) => mockGetBalanceVaultSnapshot(...args)
+    }
+  };
+});
+
 const mockGetMidenClient = jest.fn(async () => mockClient);
 jest.mock('../sdk/miden-client', () => ({
   getMidenClient: () => mockGetMidenClient(),
@@ -374,6 +388,7 @@ beforeEach(() => {
   mockClient.syncState.mockResolvedValue(undefined);
   mockClient.getConsumableNoteDtos.mockResolvedValue([]);
   mockClient.getAccount.mockResolvedValue(null);
+  mockGetBalanceVaultSnapshot.mockReset().mockResolvedValue(null);
   mockFetchTokenMetadata.mockResolvedValue({
     decimals: 6,
     symbol: 'TOK',
@@ -441,8 +456,12 @@ describe('doSync', () => {
     expect(mockClient.getConsumableNoteDtos).not.toHaveBeenCalled();
   });
 
-  it('reads notes and vault assets, enriches with metadata, and writes to chrome.storage', async () => {
+  it('publishes the selective vault snapshot with enriched notes and balances without loading the full account', async () => {
     mockClient.getConsumableNoteDtos.mockResolvedValueOnce([fakeNote({ id: 'n1', faucetId: 'f1' })]);
+    mockGetBalanceVaultSnapshot.mockResolvedValueOnce({
+      accountNonce: '5',
+      vaultAssets: [{ faucetId: 'f2', amountBaseUnits: '200' }]
+    });
     mockClient.getAccount.mockResolvedValueOnce({
       nonce: () => ({ asInt: () => 5n }),
       vault: () => ({
@@ -461,12 +480,19 @@ describe('doSync', () => {
     // The second argument is the sync's own `stillOurs` check, forwarded into the
     // read so the reach-through past its internal await is guarded too.
     expect(mockClient.getConsumableNoteDtos).toHaveBeenCalledWith('pk-1', expect.any(Function));
-    expect(mockClient.getAccount).toHaveBeenCalledWith('pk-1');
+    expect(mockGetBalanceVaultSnapshot).toHaveBeenCalledWith('pk-1', expect.any(Function));
+    expect(mockClient.getAccount).not.toHaveBeenCalled();
     expect(mockFetchTokenMetadata).toHaveBeenCalledWith('f1');
     expect(mockFetchTokenMetadata).toHaveBeenCalledWith('f2');
     expect(mockStorageSet).toHaveBeenCalledWith(
       expect.objectContaining({
         miden_cached_consumable_notes: expect.any(Array),
+        sidebar_sync_vault: {
+          accountId: 'pk-1',
+          effectiveNetwork: 'testnet',
+          rpcUrl: expect.any(String),
+          vaultKey: '["f2","200"]'
+        },
         miden_sync_data: expect.objectContaining({
           accountPublicKey: 'pk-1',
           balanceSnapshot: expect.objectContaining({
@@ -485,6 +511,8 @@ describe('doSync', () => {
         miden_sync_data: expect.objectContaining({
           vaultAssets: expect.arrayContaining([
             expect.objectContaining({
+              faucetId: 'f2',
+              amountBaseUnits: '200',
               metadata: expect.objectContaining({ name: 'Token', description: 'A test token' })
             })
           ])
@@ -629,7 +657,19 @@ describe('doSync', () => {
     // and its genesis fetch goes to the node that just parked. Left on the default
     // backstop it held this realm's only WASM mutex for 300s on top of [Lock 1]'s
     // 120s — worse than the 30s timeout it replaced (#777).
-    expect(lockOptionsSeen[1]).toEqual({ watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' });
+    expect(lockOptionsSeen[1]).toEqual({
+      watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS,
+      label: 'sw-notes-read',
+      queueKind: 'note-refresh'
+    });
+  });
+
+  it('labels both offscreen sync holds without setting the inline watchdog', async () => {
+    mockRunsWasmInThisRealm.mockReturnValueOnce(false);
+    lockOptionsSeen.length = 0;
+    await doSync();
+
+    expect(lockOptionsSeen).toEqual([{ label: 'sw-sync' }, { label: 'sw-notes-read', queueKind: 'note-refresh' }]);
   });
 
   it('skips the downstream note read for the lap whose INLINE sync hold was evicted (#777)', async () => {
@@ -668,7 +708,7 @@ describe('doSync', () => {
     mockClient.syncState.mockReset();
     mockClient.syncState.mockResolvedValue(undefined);
     mockClient.getConsumableNoteDtos.mockClear();
-    mockClient.getAccount.mockClear();
+    mockGetBalanceVaultSnapshot.mockClear();
     // The read's own hold is the second one, so let the sync's build through and evict
     // during the read's.
     let builds = 0;
@@ -727,13 +767,13 @@ describe('doSync', () => {
   it('stops the note read at the FIRST WASM call after an eviction mid-read (#777)', async () => {
     // The build is not the only parking await in this hold: the consumable-note read is
     // itself a network round trip, and an eviction during it releases the mutex while
-    // this callback carries on to `getAccount`. One guard after the build covered the
+    // this callback carries on to the vault read. One guard after the build covered the
     // first of the read's calls and none of the rest.
     jest.spyOn(console, 'warn').mockImplementation();
     mockClient.syncState.mockReset();
     mockClient.syncState.mockResolvedValue(undefined);
     mockClient.getConsumableNoteDtos.mockClear();
-    mockClient.getAccount.mockClear();
+    mockGetBalanceVaultSnapshot.mockClear();
     mockClient.getConsumableNoteDtos.mockImplementationOnce(async () => {
       evictSwLockHold();
       return [];
@@ -742,14 +782,14 @@ describe('doSync', () => {
     await doSync();
 
     expect(mockClient.getConsumableNoteDtos).toHaveBeenCalledTimes(1);
-    // The account read is more WASM on a hold that is no longer ours, so it must not run.
-    expect(mockClient.getAccount).not.toHaveBeenCalled();
+    // The vault read is more WASM on a hold that is no longer ours, so it must not run.
+    expect(mockGetBalanceVaultSnapshot).not.toHaveBeenCalled();
 
-    // Falsifier: with the hold intact the same read goes on to the account.
+    // Falsifier: with the hold intact the same read goes on to the vault.
     mockClient.getConsumableNoteDtos.mockClear();
-    mockClient.getAccount.mockClear();
+    mockGetBalanceVaultSnapshot.mockClear();
     await doSync();
-    expect(mockClient.getAccount).toHaveBeenCalled();
+    expect(mockGetBalanceVaultSnapshot).toHaveBeenCalled();
     jest.restoreAllMocks();
   });
 
@@ -965,7 +1005,7 @@ describe('doSync', () => {
 
   it('does not throw when broadcast fails in the main happy-path branch', async () => {
     mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
-    mockClient.getAccount.mockResolvedValueOnce(null);
+    mockGetBalanceVaultSnapshot.mockResolvedValueOnce(null);
     mockMergeAndPersistSeenNoteIds.mockResolvedValueOnce([]);
     mockBroadcast.mockImplementationOnce(() => {
       throw new Error('no ports');
@@ -1280,7 +1320,7 @@ describe('doSync — note metadata branches', () => {
 
   it('handles when no account exists in client (assets array stays empty)', async () => {
     mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
-    mockClient.getAccount.mockResolvedValueOnce(null);
+    mockGetBalanceVaultSnapshot.mockResolvedValueOnce(null);
     await doSync();
     expect(mockStorageSet).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -4,7 +4,12 @@ import {
   putToStorage,
   type StorageChangeSubscription
 } from 'lib/miden/front/storage';
-import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { setMidenNameDeployment } from 'lib/miden/name/deployment';
+import {
+  getEffectiveNetworkName,
+  getEffectiveRpcUrl,
+  subscribeEffectiveEndpoints
+} from 'lib/miden-chain/effective-endpoints';
 import { setDocumentGuardians } from 'lib/miden-chain/guardian-registry';
 import type { BoundedJsonFailure } from 'lib/remote-json';
 import { backoffDelay, foregroundThreshold, isCheckDue } from 'lib/versioned-document';
@@ -42,6 +47,8 @@ import {
 export interface BridgeConfigSnapshot {
   network: string;
   status: 'loading' | 'ready';
+  /** True once local storage hydration has finished for the active network. */
+  hydrated?: boolean;
   config: BridgeConfig | null;
   /** Only ever the derivation of `config`. */
   derived: DerivedBridgeConfig | null;
@@ -66,6 +73,8 @@ interface NetworkState {
   refreshing: Promise<void> | null;
   stored: StoredBridgeConfig | null;
   derived: DerivedBridgeConfig | null;
+  // Newest raw document version whose name section this realm applied.
+  publishedNameVersion: number | null;
   lastFetch: BridgeConfigSnapshot['lastFetch'];
   // A refresh has settled, so a missing document is an answer rather than a wait.
   attempted: boolean;
@@ -89,6 +98,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let schedulerInstalled = false;
 let startupGeo: GeoLookup | undefined;
 let startupEligibility: Promise<GeoLookup> | undefined;
+let stopStartupRecovery: (() => void) | undefined;
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -102,6 +112,7 @@ function stateFor(network: string): NetworkState {
     refreshing: null,
     stored: null,
     derived: null,
+    publishedNameVersion: null,
     lastFetch: null,
     attempted: false,
     checkedAt: 0,
@@ -111,6 +122,7 @@ function stateFor(network: string): NetworkState {
     snapshot: {
       network,
       status: 'loading',
+      hydrated: false,
       config: null,
       derived: null,
       lastFetch: null,
@@ -134,10 +146,19 @@ function logUnavailable(state: NetworkState): void {
   }
 }
 
+// The newest raw document's name section, disabled or omitted included. A version below the one already applied
+// leaves that section in place. Any other version is recorded and then applied, so the same version may reapply it.
+function publishName(state: NetworkState, version: number, section: BridgeConfig['midenName']): void {
+  if (state.publishedNameVersion !== null && version < state.publishedNameVersion) return;
+  state.publishedNameVersion = version;
+  setMidenNameDeployment(state.network, section);
+}
+
 function publish(state: NetworkState): void {
   state.snapshot = {
     network: state.network,
     status: state.derived !== null || state.attempted ? 'ready' : 'loading',
+    hydrated: state.hydrated,
     config: state.stored?.config ?? null,
     derived: state.derived,
     lastFetch: state.lastFetch,
@@ -146,6 +167,8 @@ function publish(state: NetworkState): void {
   // The Guardian operators follow the accepted document. With no document there is nothing to follow, so a list this
   // realm already took stays.
   if (state.stored) setDocumentGuardians(state.network, state.stored.config.guardians);
+  // The name section follows the newest raw document. With no document, a name whose high-water is set stays.
+  if (state.stored) publishName(state, state.stored.config.version, state.stored.config.midenName);
   logUnavailable(state);
   listeners.forEach(listener => listener());
   arm();
@@ -179,7 +202,10 @@ async function readPair(network: string): Promise<Pick<NetworkState, 'stored' | 
 }
 
 function forgetAll(): void {
-  states.forEach(state => state.subscriptions.forEach(unsubscribe => unsubscribe()));
+  states.forEach(state => {
+    state.subscriptions.forEach(unsubscribe => unsubscribe());
+    setMidenNameDeployment(state.network, undefined);
+  });
   states.clear();
   clearTimer();
   listeners.forEach(listener => listener());
@@ -206,13 +232,15 @@ function hydrate(state: NetworkState): Promise<void> {
   return state.hydration;
 }
 
-// Another realm's commit. Its document is taken only together with its own derivation, and only when it is newer
+// Another realm's commit. The name section follows the newest raw document before derivation arrives and the bridge
+// snapshot still waits. Its document is taken only together with its own derivation, and only when it is newer
 // than this realm's; a document whose derivation has not landed yet waits for it. Values this realm read for the same
 // version are kept as a re-derivation here keeps them. A removal is ignored: the document is network configuration,
 // not wallet data, and the copy in memory stays valid until a newer version replaces it.
 async function rehydrate(state: NetworkState): Promise<void> {
   await state.hydration;
   const { stored, derived } = await readPair(state.network);
+  if (stored) publishName(state, stored.config.version, stored.config.midenName);
   if (!stored || !derived) return;
   const current = state.stored;
   if (current && stored.config.version < current.config.version) return;
@@ -345,6 +373,9 @@ async function refresh(state: NetworkState): Promise<void> {
   const target = fetched
     ? newer(fetched, state.stored)
     : newer(await readStoredBridgeConfig(state.network), state.stored);
+  if (target && states.get(state.network) === state) {
+    publishName(state, target.config.version, target.config.midenName);
+  }
   const result = target ? await derive(target.config, midenRpcUrl) : null;
   // What another realm read for this version and stored counts as read here, so storing this run never loses it.
   const storedDerived = target && result ? await readDerived(state.network, target.config.version) : null;
@@ -396,7 +427,7 @@ function unavailableReasons(snapshot: BridgeConfigSnapshot): UnavailableReason[]
   const reasons = BRIDGE_FEATURES.flatMap(feature => {
     const availability = featureAvailability(feature, snapshot, overrides);
     if (availability.state !== 'unavailable' || availability.reason === 'pending') return [];
-    // The startup decision is made once per page and lands on its own lookup, so no document poll can change it.
+    // Eligibility has its own startup lookup and recovery, independent of document polling.
     const fromStartupDecision =
       feature === 'earnDeposit' && earnGate?.state === 'unavailable' && earnGate.reason === availability.reason;
     return fromStartupDecision ? [] : [availability.reason];
@@ -505,10 +536,37 @@ export async function ensureBridgeConfig(): Promise<BridgeConfigSnapshot> {
   }
 }
 
-/** One eligibility decision for this page lifetime. Ordinary document refreshes never repeat it. */
+/** Keep a valid decision for the page lifetime. A failed startup may recover once when connectivity returns. */
 export function initFeatureEligibility(): Promise<GeoLookup> {
   if (startupEligibility) return startupEligibility;
+  const startupNetwork = getEffectiveNetworkName();
+  let canRecover = false;
   startupGeo = { state: 'loading' };
+
+  const recover = () => {
+    if (!navigator.onLine) return;
+    const initial = startupEligibility;
+    // A reconnect can arrive before startup finishes recording the failure.
+    void initial?.then(failed => {
+      if (startupEligibility !== initial || !canRecover || failed.state !== 'failed' || !navigator.onLine) return;
+      stopStartupRecovery?.();
+      if (getEffectiveNetworkName() !== startupNetwork) return;
+      startupEligibility = recoverStartupEligibility(startupNetwork, failed);
+    });
+  };
+
+  if (typeof window !== 'undefined') {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') recover();
+    };
+    window.addEventListener('online', recover);
+    document.addEventListener('visibilitychange', onVisible);
+    stopStartupRecovery = () => {
+      window.removeEventListener('online', recover);
+      document.removeEventListener('visibilitychange', onVisible);
+      stopStartupRecovery = undefined;
+    };
+  }
   startupEligibility = (async (): Promise<GeoLookup> => {
     let geo: GeoLookup;
     const diagnostics: StartupEligibilityDiagnostics = {
@@ -518,6 +576,9 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
     };
     const onFailure = (reason: StartupEligibilityReason, requestFailure?: BoundedJsonFailure) => {
       diagnostics.startupEligibilityReason = reason;
+      canRecover =
+        reason === 'request_failed' &&
+        (requestFailure === 'transport_error' || requestFailure === 'timeout' || requestFailure === 'body_read_error');
       const startupEligibilityRequestFailure = retainedStartupRequestFailure(reason, requestFailure);
       if (startupEligibilityRequestFailure)
         diagnostics.startupEligibilityRequestFailure = startupEligibilityRequestFailure;
@@ -531,6 +592,7 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
         diagnostics.startupEligibilityReason = 'unexpected';
         decision = await lookupFeatureEligibility(snapshot.network, snapshot.config.version, { onFailure });
       }
+      if (!snapshot.config && snapshot.lastFetch?.ok === false) canRecover = true;
       if (!decision && snapshot.config) {
         const state = states.get(snapshot.network);
         if (state) {
@@ -540,17 +602,21 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
             diagnostics.startupEligibilityStage = 'eligibility_retry';
             diagnostics.startupEligibilityReason = 'unexpected';
             diagnostics.startupEligibilityRetry = 'retry_failed';
+            canRecover = false;
             decision = await lookupFeatureEligibility(refreshed.network, refreshed.config.version, { onFailure });
           } else if (refreshed.lastFetch?.ok === false) {
-            diagnostics.startupEligibilityStage = 'config_refresh';
-            diagnostics.startupEligibilityReason = 'config_unavailable';
             diagnostics.startupEligibilityRetry = 'refresh_failed';
-            delete diagnostics.startupEligibilityRequestFailure;
+            if (!canRecover) {
+              diagnostics.startupEligibilityStage = 'config_refresh';
+              diagnostics.startupEligibilityReason = 'config_unavailable';
+              delete diagnostics.startupEligibilityRequestFailure;
+            }
           } else {
             diagnostics.startupEligibilityRetry = 'config_not_advanced';
           }
         }
       }
+      if (snapshot.network !== startupNetwork) canRecover = false;
       geo = decision ? { state: 'ready', ...decision } : { state: 'failed', diagnostics: { ...diagnostics } };
     } catch {
       diagnostics.startupEligibilityReason =
@@ -558,12 +624,52 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
       delete diagnostics.startupEligibilityRequestFailure;
       geo = { state: 'failed', diagnostics: { ...diagnostics } };
     }
+    if (geo.state === 'ready' || !canRecover) stopStartupRecovery?.();
     startupGeo = geo;
     states.forEach(state => publish(state));
     return geo;
   })();
   states.forEach(state => publish(state));
   return startupEligibility;
+}
+
+async function recoverStartupEligibility(
+  network: string,
+  failed: Extract<GeoLookup, { state: 'failed' }>
+): Promise<GeoLookup> {
+  let networkChanged = false;
+  const stopWatchingNetwork = subscribeEffectiveEndpoints(() => {
+    if (getEffectiveNetworkName() !== network) networkChanged = true;
+  });
+  const isCurrent = () => !networkChanged && getEffectiveNetworkName() === network && startupGeo === failed;
+
+  try {
+    const state = await hydrateCurrent();
+    if (state.network !== network || !isCurrent()) return failed;
+    const pendingRefresh = state.refreshing;
+    const refreshed =
+      pendingRefresh &&
+      (await pendingRefresh.then(
+        () => state.lastFetch?.ok,
+        () => false
+      ));
+    if (!isCurrent()) return failed;
+    if (!refreshed) await startRefresh(state).catch(() => undefined);
+
+    const config = state.snapshot.config;
+    if (!config || !isCurrent()) return failed;
+    const decision = await lookupFeatureEligibility(network, config.version);
+    if (!decision || !isCurrent()) return failed;
+
+    const geo: GeoLookup = { state: 'ready', ...decision };
+    startupGeo = geo;
+    states.forEach(state => publish(state));
+    return geo;
+  } catch {
+    return failed;
+  } finally {
+    stopWatchingNetwork();
+  }
 }
 
 /** Test-only: fetches and re-derives now, awaited. */
@@ -598,6 +704,7 @@ export function _resetBridgeConfigRuntimeForTest(): void {
   holds = 0;
   if (schedulerInstalled) document.removeEventListener('visibilitychange', onVisibilityChange);
   schedulerInstalled = false;
+  stopStartupRecovery?.();
   startupGeo = undefined;
   startupEligibility = undefined;
 }

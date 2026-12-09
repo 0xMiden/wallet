@@ -280,6 +280,57 @@ describe('createNotificationAlertGate', () => {
       await expect(gate.settlePrompt(0)).resolves.toMatchObject({ answered: false, reason: 'not-asked' });
     });
 
+    it('stops later captures from waiting once native permission has been verified', async () => {
+      jest.useFakeTimers();
+      try {
+        const dismiss = jest.fn(async () => false).mockResolvedValueOnce(true);
+        const confirmGranted = jest.fn(async () => true);
+        const options = { ...quiet, dismiss, confirmGranted, promptWaitMs: 2, promptPollMs: 1, retapAfterMs: 1 };
+        const gate = createNotificationAlertGate('udid', options);
+        gate.observeConsole(asked(16));
+
+        const settlement = gate.settlePrompt(2);
+        await jest.advanceTimersByTimeAsync(5);
+        await expect(settlement).resolves.toEqual({ answered: true });
+        expect(confirmGranted).toHaveBeenCalledTimes(1);
+        dismiss.mockClear();
+
+        const capture = gate.beforeCapture();
+        await jest.advanceTimersByTimeAsync(5);
+        await capture;
+        expect(dismiss).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it.each([
+      { tapped: true, granted: false },
+      { tapped: false, granted: true }
+    ])('keeps the unanswered prompt failed with tap=$tapped and grant=$granted', async ({ tapped, granted }) => {
+      jest.useFakeTimers();
+      try {
+        const dismiss = jest.fn(async () => false).mockResolvedValueOnce(tapped);
+        const confirmGranted = jest.fn(async () => granted);
+        const gate = createNotificationAlertGate('udid', {
+          ...quiet,
+          dismiss,
+          confirmGranted,
+          promptWaitMs: 2,
+          promptPollMs: 1,
+          retapAfterMs: 1
+        });
+        gate.observeConsole(asked(18));
+
+        const settlement = gate.settlePrompt(2);
+        await jest.advanceTimersByTimeAsync(5);
+        await expect(settlement).resolves.toMatchObject({ answered: false, reason: 'not-answered' });
+        expect(confirmGranted).toHaveBeenCalledTimes(tapped ? 1 : 0);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('reports an asked but unanswered prompt apart from one that was never asked', async () => {
       const gate = createNotificationAlertGate('udid', { ...noWait, dismiss: async () => false });
       gate.observeConsole(asked(15));

@@ -1,17 +1,22 @@
 import { formatUnits, parseUnits } from 'viem';
 
+import { ReceiveStep } from 'app/pages/Receive/steps';
 import { AGGLAYER_BRIDGE_NOTE_SOURCE_SYMBOL } from 'lib/agglayer';
-import { evmToMidenMinTokenOut } from 'lib/epoch';
+import { evmToMidenMinTokenOut, MIDEN_DESTINATION_CHAIN_ID, type useEpochStore } from 'lib/epoch';
 import type { IBridgeProvider } from 'lib/miden/db/types';
 import type { MidenUsdc } from 'lib/remote-config/e2e-overrides';
+import type { EpochDepositToken } from 'lib/remote-config/values';
+import type { TelemetryStep } from 'lib/telemetry';
 import { CIRCLE_USDC_DECIMALS, type UsdcxSourceChain, USDCX_SYMBOL } from 'lib/usdcx/constant';
-import { usdcxExecutorFeeShortfall, type UsdcxExecutorFeeShortfall } from 'lib/usdcx/executor';
-import { executorSendSplit } from 'lib/usdcx/executor-send';
+import { type ExecutorBurnPlan, usdcxExecutorFeeShortfall, type UsdcxExecutorFeeShortfall } from 'lib/usdcx/executor';
+import type { DepositFee } from 'screens/deposit-flow/types';
 import { BridgeRoute } from 'screens/send-flow/types';
 
 import type { RelayOpeningForm } from './deposit-handover';
 import { type DepositToken, epochTokenKey, type OfferedErc20 } from './deposit-token';
 import type { EpochSendQuote } from './relay-amounts';
+import { ARRIVAL_PRICING_MAX_AGE_MS } from './relay-arrival-fee';
+import type { RelayRoute } from './relay-deposit-record';
 
 /** Native-ETH source token symbol/decimals (the non-USDC deposit option). */
 // Also the symbol the AggLayer bridge-in matcher requires on a native deposit's tracker.
@@ -26,11 +31,6 @@ export const ALLOWANCE_READ_FAILED = 'Could not check the USDC allowance the bri
 
 // The helpers below keep the conditions of the deposit screen out of its body: each branch there multiplies the code
 // paths that the hooks lint rule counts, and past its limit it reports every hook as conditional.
-
-/** Circle's fee is quoted on the Circle route, and for a relay source on every route of Circle's USDC. */
-export function quotesUsdcxFee(route: BridgeRoute, relay: boolean, token: DepositToken): boolean {
-  return route === 'usdcx' || (relay && token === 'CIRCLE_USDC');
-}
 
 /** The connected wallet's Circle USDC balance holds the Circle route; a relay source's funds arrive after the review. */
 export function holdsCircleBalance(relay: boolean, route: BridgeRoute, token: DepositToken): boolean {
@@ -96,6 +96,142 @@ export function fastQuoteMatches(
   return send !== null && send.send === amount.trim() && minTokenOut === send.receiveUnits.toString();
 }
 
+/** Circle's display quote of the executor route, with the source, sender, recipient and amount it was asked for. */
+export interface UsdcxDisplayQuote {
+  source: UsdcxSourceChain;
+  sender: string;
+  recipient: string;
+  amount: string;
+  fee?: bigint | 'unavailable';
+  expiresAt?: number;
+}
+
+/** The display quote when it was asked for this source, sender, recipient and amount on screen, else undefined. */
+export function currentUsdcxQuoteOf(
+  canQuote: boolean,
+  quote: UsdcxDisplayQuote | undefined,
+  scope: { source: UsdcxSourceChain | undefined; sender: string; recipient: string; amount: string }
+): UsdcxDisplayQuote | undefined {
+  if (!canQuote || quote === undefined) return undefined;
+  const same =
+    quote.source === scope.source &&
+    quote.sender === scope.sender &&
+    quote.recipient === scope.recipient &&
+    quote.amount === scope.amount.trim();
+  return same ? quote : undefined;
+}
+
+/** The label of the relay fee row on the Circle route, where the row shows the limit of the fee. */
+export function circleRelayFeeLabelOf(route: RelayRoute, label: string): string | undefined {
+  return route === 'usdcx' ? label : undefined;
+}
+
+/** The relay's estimate of its fee on the Circle route as a fee row, or undefined on another route or with none. */
+export function circleRelayFeeEstimateOf(
+  route: RelayRoute,
+  estimate: bigint | undefined,
+  decimals: number
+): DepositFee | undefined {
+  return route === 'usdcx' && estimate !== undefined
+    ? { kind: 'amount', value: { amount: estimate, decimals } }
+    : undefined;
+}
+
+/** The routes whose estimate calls are not known yet: those given, and Circle's while its calls are pending. */
+export function pendingEstimateRoutesOf(circlePending: boolean, routes: readonly RelayRoute[]): readonly RelayRoute[] {
+  return circlePending ? [...routes, 'usdcx'] : routes;
+}
+
+/** Circle's executor route gives a display quote for Circle's USDC while Circle's route is available. */
+export function canQuoteUsdcxFor(
+  token: DepositToken,
+  available: boolean,
+  source: UsdcxSourceChain | undefined
+): boolean {
+  return token === 'CIRCLE_USDC' && available && source?.route === 'cctp-executor';
+}
+
+/** The time in ms at which the display quote ends, or undefined for a quote that names no end. */
+export function usdcxDeadlineOf(quote: UsdcxDisplayQuote | undefined): number | undefined {
+  return quote?.expiresAt === undefined ? undefined : quote.expiresAt * 1000;
+}
+
+/** What the screen reads from the display quote at `nowMs`: its fee, and whether it is pending or cannot be shown. */
+export function usdcxQuoteStateOf(
+  canQuote: boolean,
+  quote: UsdcxDisplayQuote | undefined,
+  deadline: number | undefined,
+  nowMs: number
+): { feeUnits: bigint | undefined; pending: boolean; unavailable: boolean } {
+  const expired = deadline !== undefined && deadline <= nowMs;
+  return {
+    feeUnits: !expired && typeof quote?.fee === 'bigint' ? quote.fee : undefined,
+    pending: canQuote && quote?.fee === undefined,
+    unavailable: expired || quote?.fee === 'unavailable'
+  };
+}
+
+export type EpochStoreQuote = NonNullable<ReturnType<typeof useEpochStore.getState>['quote']>;
+
+/**
+ * The Epoch quote in the store when it is the quote of the Fast token, source wallet, Miden account and amount on screen
+ * (`fastQuoteMatches`), else undefined.
+ */
+export function currentFastQuoteOf(args: {
+  canQuote: boolean;
+  flow: ReturnType<typeof useEpochStore.getState>['flow'];
+  status: ReturnType<typeof useEpochStore.getState>['status'];
+  quote: EpochStoreQuote | null;
+  token: EpochDepositToken | undefined;
+  evmAddress: string;
+  midenAccountId: string;
+  relay: boolean;
+  send: EpochSendQuote | null;
+  amount: string;
+}): EpochStoreQuote | undefined {
+  const { quote, token } = args;
+  if (!args.canQuote || args.flow !== 'evm-to-miden' || args.status !== 'quoted') return undefined;
+  if (quote === null || token === undefined || !token.midenFaucetId) return undefined;
+  const params = quote.params;
+  if (!('sourceChainId' in params)) return undefined;
+  if (!evmToMidenMinTokenOut(args.amount, token.midenDecimals)) return undefined;
+  const same =
+    params.sourceChainId === token.chainId &&
+    params.destinationChainId === MIDEN_DESTINATION_CHAIN_ID &&
+    params.evmSourceAddress.toLowerCase() === args.evmAddress.toLowerCase() &&
+    params.evmTokenAddress.toLowerCase() === token.address.toLowerCase() &&
+    params.midenRecipientId === args.midenAccountId &&
+    params.midenFaucetId === token.midenFaucetId &&
+    fastQuoteMatches(args.relay, args.send, args.amount, params.minTokenOut, token.midenDecimals);
+  return same ? quote : undefined;
+}
+
+/**
+ * True when the Fast quote of a Circle or ETH pick on the route step delivers something and its deposit is covered by
+ * the balance of the matched Epoch token, so the route step can preselect Fast.
+ */
+export function fastComparisonReadyOf(
+  canPreselect: boolean,
+  quote: EpochStoreQuote | undefined,
+  quotedTokenIn: bigint | null,
+  balance: bigint | null | undefined
+): boolean {
+  if (!canPreselect || quote === undefined || quotedTokenIn === null || balance == null) return false;
+  if (!/^[1-9]\d*$/.test(String(quote.quoteResult.tokenOut ?? ''))) return false;
+  return quotedTokenIn > 0n && quotedTokenIn <= balance;
+}
+
+export const RECEIVE_STEP_TELEMETRY: Readonly<Partial<Record<ReceiveStep, TelemetryStep>>> = {
+  [ReceiveStep.ShowBridgePageTakeAmount]: 'select_amount',
+  [ReceiveStep.ShowBridgePageRoute]: 'select_route',
+  [ReceiveStep.ShowBridgePageReview]: 'review',
+  [ReceiveStep.ShowBridgePageStatus]: 'status'
+};
+
+export function stepForReceiveRoute(routeName: unknown): TelemetryStep | undefined {
+  return RECEIVE_STEP_TELEMETRY[routeName as ReceiveStep];
+}
+
 /** The decimals of the picked source token, the same as `setupToken` gives them. */
 export function sourceTokenDecimalsOf(
   fastKey: string | null,
@@ -120,21 +256,47 @@ export function midenUsdcDecimalsOf(midenUsdc: MidenUsdc | null): number | undef
 }
 
 /**
- * The Circle amount that the deposit sends: for a relay source on Circle's executor route, once the fee is quoted again
- * at arrival, the burn that leaves Circle's fee inside the amount sent (`executorSendSplit`); else the typed amount (a
- * direct xReserve deposit is 1:1, and an external wallet pays the fee on top).
+ * The burn of a pending relay deposit on Circle's executor route in `sponsor` mode: the plan that Circle quoted for
+ * the amount at the address when the funds arrived (`quoteExecutorBurnForBudget`), with the time of its answer on this
+ * device. The send signs this plan, so the burn and Circle's fee are the ones that the arrival check accepted.
+ */
+export interface ArrivalBurn {
+  /** The id of the pending deposit that the plan is for. */
+  id: string;
+  plan: ExecutorBurnPlan;
+  quotedAt: number;
+}
+
+/**
+ * The Circle amount that the deposit sends: for a relay source on Circle's executor route, once Circle quoted the burn
+ * at arrival, the burn of that plan, which leaves Circle's fee inside the amount sent; else the typed amount (a direct
+ * xReserve deposit is 1:1, and an external wallet pays the fee on top).
  */
 export function usdcxDepositAmountOf(
   amount: string,
   route: BridgeRoute,
   relay: boolean,
   executor: boolean,
-  arrivalFee: { fee: bigint } | null
+  arrivalBurn: ArrivalBurn | null
 ): string {
-  if (route !== 'usdcx' || !relay || !executor || arrivalFee === null) return amount;
-  const units = toBaseUnits(amount, CIRCLE_USDC_DECIMALS);
-  const split = units === null ? null : executorSendSplit(units, arrivalFee.fee);
-  return split === null ? amount : formatUnits(split.burnUnits, CIRCLE_USDC_DECIMALS);
+  if (route !== 'usdcx' || !relay || !executor || arrivalBurn === null) return amount;
+  return formatUnits(arrivalBurn.plan.intent.value, CIRCLE_USDC_DECIMALS);
+}
+
+/**
+ * True when the plan is too old for a start. Circle's quote lives about two minutes and the send refuses one with
+ * less than 30 s left, so a plan of `ARRIVAL_PRICING_MAX_AGE_MS` or more is asked again, as the exact relay fees are.
+ */
+export function arrivalBurnStale(arrivalBurn: ArrivalBurn, nowMs: number): boolean {
+  return nowMs - arrivalBurn.quotedAt >= ARRIVAL_PRICING_MAX_AGE_MS;
+}
+
+/** The prepared burn of the send: the plan of the exact relay fees (`deduct` mode), else the plan of the arrival. */
+export function preparedCircleBurnOf(
+  priced: ExecutorBurnPlan | undefined,
+  arrivalBurn: ArrivalBurn | null
+): ExecutorBurnPlan | undefined {
+  return priced ?? arrivalBurn?.plan;
 }
 
 export function lowerHexAddress(address: `0x${string}`): `0x${string}` {

@@ -3,6 +3,8 @@ import Dexie, {
   DBCoreCursor,
   DBCoreMutateResponse,
   DBCoreTable,
+  type DBCoreTransaction,
+  type IndexableType,
   Middleware,
   Transaction,
   type Table as TransactionTable
@@ -16,13 +18,29 @@ import {
   StorageOwner
 } from 'lib/telemetry/crash-diagnostics';
 
-import { ITransaction, ITransactionStatus, type ITransactionType } from './db/types';
+import {
+  advanceCursorToTarget,
+  compareIdbKeys,
+  historyRowFromCursor,
+  RANGE_ANY,
+  RANGE_BOUND,
+  yieldToEventLoop
+} from './db/index-query';
+import {
+  canSupplyRecipientEvidence,
+  ITransaction,
+  ITransactionStatus,
+  type ITransactionType,
+  storedSendRecipientAddress
+} from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
 
 export enum Table {
   Transactions = 'transactions',
   SpendingLimits = 'spendingLimits',
-  PortfolioObservations = 'portfolioObservations'
+  PortfolioObservations = 'portfolioObservations',
+  PositionEvents = 'positionEvents',
+  RecipientHistory = 'recipientHistory'
 }
 
 /**
@@ -60,6 +78,21 @@ export const TRANSACTIONS_V3_2_STORE = indexes(
   '[recoveredBadgeNetwork+status+type+badgeEvidenceRevision]'
 );
 
+export const TRANSACTIONS_V3_4_STORE = indexes(
+  TRANSACTIONS_V3_2_STORE,
+  'status',
+  '[status+type]',
+  '[status+completedAt]',
+  '*heldNoteIds'
+);
+
+export const PORTFOLIO_OBSERVATIONS_V3_3_STORE =
+  '[accountId+network+rpcUrl+currency+bucket],[accountId+network+rpcUrl+currency+capturedAt]';
+
+/** Appended in completion order (`seq`); one row per transaction and faucet (`key`). */
+export const POSITION_EVENTS_V3_5_STORE = '++seq,&key,txId,[accountId+network+faucetId+seq]';
+export const POSITION_EVENTS_V3_6_STORE = `${POSITION_EVENTS_V3_5_STORE},[accountId+network+eventAt]`;
+
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
 export const SPENDING_LIMITS_V19_STORE = indexes('accountId', 'revision');
 
@@ -85,6 +118,20 @@ const suppliesBadgeEvidence = (row: {
     ? row.recoveredBadgeNetwork === 'mainnet'
     : row.badgeNetwork === 'mainnet' && row.restoredFromBackup !== true);
 
+const recipientEvidenceIndex = 'recipientEvidence';
+const recipientEvidencePendingIndex = 'recipientEvidencePending';
+const recipientProjectionWrites = new WeakSet<DBCoreTransaction>();
+
+const hasRecipientSource = (row: ITransaction): boolean =>
+  typeof row.accountId === 'string' && canSupplyRecipientEvidence(row) && storedSendRecipientAddress(row) !== undefined;
+
+const withPendingRecipientEvidence = (row: ITransaction): ITransaction => {
+  const pending = hasRecipientSource(row);
+  if (!pending && row.recipientEvidence === undefined && row.recipientEvidencePending === undefined) return row;
+  const { recipientEvidence: _evidence, recipientEvidencePending: _pending, ...rest } = row;
+  return pending ? { ...rest, recipientEvidencePending: 1 } : rest;
+};
+
 type BadgeChangeSpec = { [keyPath: string]: unknown };
 
 const revisionFor = (revisions: Map<string, string>, key: unknown): string => {
@@ -102,13 +149,16 @@ const withEvidenceRevision = (row: ITransaction, revisions: Map<string, string>)
   return { ...row, badgeEvidenceRevision: revisionFor(revisions, row.id) };
 };
 
-const withoutSharedRevision = (spec: BadgeChangeSpec): BadgeChangeSpec => {
-  if (!Object.prototype.hasOwnProperty.call(spec, 'badgeEvidenceRevision')) return spec;
-  const rest: BadgeChangeSpec = {};
-  for (const [key, value] of Object.entries(spec)) {
-    if (key !== 'badgeEvidenceRevision') rest[key] = value;
-  }
-  return rest;
+const withoutSharedDerivedChanges = (spec: BadgeChangeSpec): BadgeChangeSpec => {
+  const entries = Object.entries(spec);
+  const clean = entries.filter(
+    ([key]) =>
+      key !== 'badgeEvidenceRevision' &&
+      key !== recipientEvidenceIndex &&
+      !key.startsWith(`${recipientEvidenceIndex}.`) &&
+      key !== recipientEvidencePendingIndex
+  );
+  return clean.length === entries.length ? spec : Object.fromEntries(clean);
 };
 
 const mergedBadgeRow = (stored: unknown, changes: BadgeChangeSpec) => {
@@ -130,10 +180,10 @@ const reviseTransactionPut = (
   req: Extract<Parameters<DBCoreTable['mutate']>[0], { type: 'put' }>
 ): Promise<DBCoreMutateResponse> => {
   const write = (values: readonly ITransaction[], updates: typeof req.updates) => {
-    const changeSpec = req.changeSpec && withoutSharedRevision(req.changeSpec);
+    const changeSpec = req.changeSpec && withoutSharedDerivedChanges(req.changeSpec);
     return coreTable.mutate({
       ...req,
-      values,
+      values: values.map(withPendingRecipientEvidence),
       ...(updates && { updates }),
       ...(changeSpec && { changeSpec })
     });
@@ -152,15 +202,23 @@ const reviseTransactionPut = (
     const revisions = new Map<string, string>();
     const eligibleIds = new Set<string>();
     const judgedIds = new Set<string>();
+    // Dexie omits missing rows from values but keeps their entries in changeSpecs.
+    let valueIndex = 0;
     const changeSpecs = perKey.changeSpecs.map((changes, index) => {
       const key = perKey.keys[index];
       const merged = mergedBadgeRow(stored[index], changes);
       if (merged === undefined) return changes;
+      const updatedRow: ITransaction | undefined = req.values[valueIndex++];
       const id = String(key);
       judgedIds.add(id);
-      if (!suppliesBadgeEvidence(merged)) return changes;
+      const pending: BadgeChangeSpec = {
+        ...withoutSharedDerivedChanges(changes),
+        recipientEvidence: undefined,
+        recipientEvidencePending: updatedRow && hasRecipientSource(updatedRow) ? 1 : undefined
+      };
+      if (!suppliesBadgeEvidence(merged)) return pending;
       eligibleIds.add(id);
-      return { ...changes, badgeEvidenceRevision: revisionFor(revisions, key) };
+      return { ...pending, badgeEvidenceRevision: revisionFor(revisions, key) };
     });
     const values = req.values.map((row: ITransaction) => {
       const id = String(row.id);
@@ -408,8 +466,38 @@ function defineSchema(target: Dexie): void {
   target.version(3.3).stores({
     [Table.Transactions]: TRANSACTIONS_V3_2_STORE,
     [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE,
-    [Table.PortfolioObservations]:
-      '[accountId+network+rpcUrl+currency+bucket],[accountId+network+rpcUrl+currency+capturedAt]'
+    [Table.PortfolioObservations]: PORTFOLIO_OBSERVATIONS_V3_3_STORE
+  });
+
+  // v3.4 - status, [status+type], [status+completedAt], and *heldNoteIds indexes so periodic
+  // pending-note checks, queue/loop reads, and bounded history checks avoid full-store scans.
+  // All existing stores are carried forward; IndexedDB builds the new indexes natively without
+  // rewriting existing rows.
+  target.version(3.4).stores({
+    [Table.Transactions]: TRANSACTIONS_V3_4_STORE,
+    [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE,
+    [Table.PortfolioObservations]: PORTFOLIO_OBSERVATIONS_V3_3_STORE
+  });
+
+  // v3.5 - the cost of each token as it arrives, for position profit and loss (#2029). A new table, so no upgrade.
+  target.version(3.5).stores({
+    [Table.Transactions]: TRANSACTIONS_V3_4_STORE,
+    [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE,
+    [Table.PortfolioObservations]: PORTFOLIO_OBSERVATIONS_V3_3_STORE,
+    [Table.PositionEvents]: POSITION_EVENTS_V3_5_STORE
+  });
+
+  // v3.6 - index the earliest recorded position event by account and network.
+  target.version(3.6).stores({
+    [Table.Transactions]: TRANSACTIONS_V3_4_STORE,
+    [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE,
+    [Table.PortfolioObservations]: PORTFOLIO_OBSERVATIONS_V3_3_STORE,
+    [Table.PositionEvents]: POSITION_EVENTS_V3_6_STORE
+  });
+
+  target.version(3.7).stores({
+    [Table.Transactions]: indexes(TRANSACTIONS_V3_4_STORE, recipientEvidenceIndex, recipientEvidencePendingIndex),
+    [Table.RecipientHistory]: 'id'
   });
 
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
@@ -426,6 +514,7 @@ function defineSchema(target: Dexie): void {
         return {
           ...table,
           mutate: req => {
+            if (req.type === 'put' && recipientProjectionWrites.has(req.trans)) return table.mutate(req);
             if (req.type === 'add') {
               const rows: readonly ITransaction[] = req.values;
               const unplaceable = rows.find(row => !isPlaceableInitiatedAt(row.initiatedAt));
@@ -435,7 +524,7 @@ function defineSchema(target: Dexie): void {
               const revisions = new Map<string, string>();
               return table.mutate({
                 ...req,
-                values: rows.map(row => withEvidenceRevision(row, revisions))
+                values: rows.map(row => withPendingRecipientEvidence(withEvidenceRevision(row, revisions)))
               });
             }
             if (req.type === 'put') return reviseTransactionPut(table, req);
@@ -570,6 +659,128 @@ export const db = buildTridentDb('TridentMain');
 
 export const transactions = db.table<ITransaction, string>(Table.Transactions);
 
+interface RecipientHistoryProgress {
+  id: 'history';
+  lastId?: IndexableType;
+  complete: boolean;
+}
+
+const recipientHistory = db.table<RecipientHistoryProgress, string>(Table.RecipientHistory);
+const recipientTransactions = db.table<ITransaction, IndexableType>(Table.Transactions);
+const recipientHistoryBatchSize = 16;
+const finishedRecipientHistory = { id: 'history', complete: true } satisfies RecipientHistoryProgress;
+let recipientHistoryPreparation: Promise<void> | undefined;
+
+export function prepareRecipientHistory(): Promise<void> {
+  if (recipientHistoryPreparation) return recipientHistoryPreparation;
+  recipientHistoryPreparation = Dexie.ignoreTransaction(async () => {
+    await yieldToEventLoop();
+    const { ensureSdkWasmReady } = await import('lib/miden-chain/constants');
+    const { canonicalWalletAccountId } = await import('./sdk/helpers');
+    const { recipientEvidenceInput, recipientKey } = await import('./transaction/recipient');
+    await ensureSdkWasmReady();
+
+    while (true) {
+      const { progress, keys, rows } = await db.transaction(
+        'r',
+        [recipientTransactions, recipientHistory],
+        async () => {
+          const progress = await recipientHistory.get('history');
+          const pending = progress?.complete
+            ? recipientTransactions.where(recipientEvidencePendingIndex).equals(1)
+            : progress?.lastId === undefined
+              ? recipientTransactions.orderBy('id')
+              : recipientTransactions.where('id').above(progress.lastId);
+          const keys = await pending.limit(recipientHistoryBatchSize).primaryKeys();
+          return { progress, keys, rows: keys.length ? await recipientTransactions.bulkGet(keys) : [] };
+        }
+      );
+      if (progress?.complete && progress.lastId === undefined && !keys.length) return;
+
+      // Decode outside the write transaction so transaction status updates never wait for WASM.
+      const candidates = rows.map(row => {
+        const input = recipientEvidenceInput(row);
+        const evidence: ITransaction['recipientEvidence'] = input
+          ? [canonicalWalletAccountId(input[0]), recipientKey(input[1])]
+          : undefined;
+        return { input, evidence };
+      });
+      await db.transaction('rw', [recipientTransactions, recipientHistory], async tx => {
+        const current = await recipientHistory.get('history');
+        const currentId = current?.lastId;
+        const priorId = progress?.lastId;
+        const sameId =
+          currentId === undefined || priorId === undefined
+            ? currentId === priorId
+            : compareIdbKeys(currentId, priorId) === 0;
+        if (current?.complete !== progress?.complete || !sameId) return;
+
+        const latest = keys.length ? await recipientTransactions.bulkGet(keys) : [];
+        const updates = latest.flatMap((row, i) => {
+          const candidate = candidates[i];
+          if (!row || !candidate) return [];
+          const { input, evidence } = candidate;
+          const source = recipientEvidenceInput(row);
+          if (source?.[0] !== input?.[0] || source?.[1] !== input?.[1]) return [];
+
+          const { recipientEvidence: oldEvidence, recipientEvidencePending: pending, ...rest } = row;
+          const unchanged = evidence
+            ? Array.isArray(oldEvidence) &&
+              oldEvidence.length === 2 &&
+              oldEvidence[0] === evidence[0] &&
+              oldEvidence[1] === evidence[1]
+            : oldEvidence === undefined;
+          if (unchanged && pending === undefined) return [];
+          return [evidence ? { ...rest, recipientEvidence: evidence } : rest];
+        });
+
+        if (updates.length) {
+          recipientProjectionWrites.add(tx.idbtrans);
+          try {
+            await recipientTransactions.bulkPut(updates);
+          } finally {
+            recipientProjectionWrites.delete(tx.idbtrans);
+          }
+        }
+
+        if (!progress?.complete || progress.lastId !== undefined) {
+          await recipientHistory.put(
+            !progress?.complete && keys.length === recipientHistoryBatchSize
+              ? { id: 'history', lastId: keys.at(-1), complete: false }
+              : finishedRecipientHistory
+          );
+        }
+      });
+      await yieldToEventLoop();
+    }
+  }).finally(() => {
+    recipientHistoryPreparation = undefined;
+  });
+  return recipientHistoryPreparation;
+}
+
+export async function hasSentToRecipient(sender: string, recipient: string): Promise<boolean> {
+  while (true) {
+    const known = await db.transaction('r', [transactions, recipientHistory], async () => {
+      // Old wallet builds accepted local-looking fields in backup JSON. Trust the
+      // derived index only after every legacy row has been checked.
+      if (!(await recipientHistory.get('history'))?.complete) return undefined;
+      const match = await transactions.where(recipientEvidenceIndex).equals([sender, recipient]).firstKey();
+      if (match !== undefined) return true;
+      const pending = await transactions.where(recipientEvidencePendingIndex).equals(1).firstKey();
+      return pending === undefined ? false : undefined;
+    });
+    if (known !== undefined) return known;
+    await prepareRecipientHistory();
+  }
+}
+
+/** Position of an index cursor (`(indexKey, primaryKey)`). */
+export interface HistoryIndexPosition {
+  key: number;
+  primaryKey: string;
+}
+
 /** One row of an ordered `completedAt` or `initiatedAt` cursor, plus the step that advances it. */
 export interface HistoryIndexCursor {
   readonly value: ITransaction;
@@ -583,6 +794,10 @@ export interface HistoryIndexBound {
   lowerOpen?: boolean;
   upper?: number;
   upperOpen?: boolean;
+  /** Inclusive resume target within the range (skips ahead in O(log N) via `continuePrimaryKey`). */
+  resumeAt?: HistoryIndexPosition;
+  /** Exclusive resume position (advances strictly past `(key, primaryKey)`). */
+  resumeAfter?: HistoryIndexPosition;
 }
 
 /**
@@ -607,33 +822,28 @@ export async function openTransactionIndexCursor(
     query: { index, range: historyIndexRange(bound) }
   });
   if (cursor === null) return null;
+  if (bound?.resumeAfter !== undefined) {
+    const alive = await advanceCursorToTarget(cursor, bound.resumeAfter, reverse, false);
+    if (!alive) return null;
+  } else if (bound?.resumeAt !== undefined) {
+    const alive = await advanceCursorToTarget(cursor, bound.resumeAt, reverse, true);
+    if (!alive) return null;
+  }
   return wrapHistoryIndexCursor(cursor);
 }
 
 function historyIndexRange(bound: HistoryIndexBound | undefined) {
   // Dexie range kinds are numeric: Any is 3 and Range is 2. The const enum does not exist at runtime.
   if (bound === undefined || (bound.lower === undefined && bound.upper === undefined)) {
-    return { type: 3, lower: undefined, upper: undefined };
+    return { type: RANGE_ANY, lower: undefined, upper: undefined };
   }
   return {
-    type: 2,
+    type: RANGE_BOUND,
     lower: bound.lower,
     upper: bound.upper,
     lowerOpen: bound.lowerOpen === true,
     upperOpen: bound.upperOpen === true
   };
-}
-
-function isHistoryIndexRow(value: unknown): value is ITransaction {
-  if (typeof value !== 'object' || value === null) return false;
-  if (!('id' in value) || !('status' in value) || !('initiatedAt' in value) || !('accountId' in value)) return false;
-  return typeof value.id === 'string';
-}
-
-function historyRowFromCursor(cursor: DBCoreCursor): ITransaction {
-  const value: unknown = cursor.value;
-  if (!isHistoryIndexRow(value)) throw new Error('history index cursor returned a non-transaction');
-  return value;
 }
 
 function wrapHistoryIndexCursor(cursor: DBCoreCursor): HistoryIndexCursor {
@@ -661,6 +871,7 @@ function isPlaceableInitiatedAt(value: unknown): value is number {
 
 export const spendingLimits = db.table<PersistedSpendingLimit, string>(Table.SpendingLimits);
 export const portfolioObservations = db.table(Table.PortfolioObservations);
+export const positionEvents = db.table(Table.PositionEvents);
 
 /**
  * Builds an independent, uniquely-named database running the exact same version chain as the
@@ -925,13 +1136,16 @@ export async function exportDb(): Promise<string> {
   const dump: { [tableName: string]: unknown[] } = {};
   await db.transaction('r', transactions, async () => {
     const rawTransactions = await transactions.toArray();
-    // `dappOrigins` stays out: a backup must not record which dApps the user used (#1416).
+    // dApp origins stay out because a backup must not record which dApps the user used (#1416).
     const serializableTransactions = rawTransactions.map(
       ({
         amount,
         dappOrigins: _dappOrigins,
+        initiatingDappOrigin: _initiatingDappOrigin,
         recoveredBadgeNetwork: _recoveredBadgeNetwork,
         badgeEvidenceRevision: _badgeEvidenceRevision,
+        recipientEvidence: _recipientEvidence,
+        recipientEvidencePending: _recipientEvidencePending,
         ...rest
       }) => ({
         ...mapValues(rest, toSerializable),
@@ -971,17 +1185,30 @@ const importedExtraInputs = (extraInputs: unknown, recovered: boolean): unknown 
   return Object.fromEntries(Object.entries(extraInputs).filter(([key]) => !dropped.has(key)));
 };
 
+export async function replaceTransactionHistory(rows: readonly ITransaction[] = []): Promise<void> {
+  // A failed restore rolls back both the clear and the checkpoint. A finished
+  // marker also invalidates an in-flight scan of the previous history.
+  await db.transaction('rw', [transactions, recipientHistory], async () => {
+    await transactions.clear();
+    await recipientHistory.put(finishedRecipientHistory);
+    if (rows.length) await transactions.bulkAdd(rows);
+  });
+}
+
 export async function importDb(dump: string): Promise<void> {
   const data = JSON.parse(dump);
 
   if (data[Table.Transactions]) {
     const transactionsToImport = data[Table.Transactions].map((tx: object) => {
-      // A dump's `dappOrigins` is dropped too: no restored row is ever waitable by a dApp.
+      // Ignore dApp origins supplied by a backup, which cannot establish local attribution or access.
       const {
         amount,
         dappOrigins: _dappOrigins,
+        initiatingDappOrigin: _initiatingDappOrigin,
         recoveredBadgeNetwork: _recoveredBadgeNetwork,
         badgeEvidenceRevision: _badgeEvidenceRevision,
+        recipientEvidence: _recipientEvidence,
+        recipientEvidencePending: _recipientEvidencePending,
         extraInputs,
         ...rest
       } = mapValues(tx, fromSerializable);
@@ -993,22 +1220,8 @@ export async function importDb(dump: string): Promise<void> {
       return neutralizeUnfinishedTransaction(imported);
     });
 
-    // Replace in ONE transaction rather than `db.delete()` + `bulkAdd`. Deleting
-    // first commits the destruction before a single row is written, so anything
-    // `bulkAdd` rejects on — a dump with duplicate ids, a storage quota, a key
-    // the schema will not accept — leaves the user with no history and nothing
-    // to restore from. Inside a transaction Dexie rolls the `clear` back with
-    // the failed add, so a bad dump costs the user nothing.
-    //
-    // `clear()` only needs to cover `transactions`: `transactionRequests` was dropped in v1.1,
-    // and `spendingLimits` (added in v1.7) is untouched by import - a wallet-file backup restores
-    // transaction history, not local device settings. The rows are written into the current
-    // schema either way.
     const { clearGuardianHistoryCheckpoints } = await import('./guardian/history-storage');
     await clearGuardianHistoryCheckpoints();
-    await db.transaction('rw', transactions, async () => {
-      await transactions.clear();
-      await transactions.bulkAdd(transactionsToImport);
-    });
+    await replaceTransactionHistory(transactionsToImport);
   }
 }

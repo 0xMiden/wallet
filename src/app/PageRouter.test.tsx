@@ -30,6 +30,9 @@ import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
+import { setMidenNameDeployment } from 'lib/miden/name/deployment';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import * as Woozie from 'lib/woozie';
 
 import { ONBOARDING_FINISH_BUDGET_MS, markOnboardingFinishing } from './onboarding-finish';
@@ -40,8 +43,9 @@ import { resolveRootView } from './root-view';
 // Mutable mock state (prefixed `mock*` so the jest hoister lets factories close
 // over them). Each render reads pathname/trigger/env/miden from these objects.
 // ---------------------------------------------------------------------------
-const mockLocation: { pathname: string; trigger: string | null } = {
+const mockLocation: { pathname: string; search: string; trigger: string | null } = {
   pathname: '/',
+  search: '',
   trigger: null
 };
 const mockEnv = { popup: false, fullPage: false, sidePanel: false, confirmWindow: false };
@@ -115,7 +119,8 @@ jest.mock('lib/store', () => ({
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'testnet',
-  getEffectiveRpcUrl: () => 'https://rpc.test'
+  getEffectiveRpcUrl: () => 'https://rpc.test',
+  subscribeEffectiveEndpoints: () => () => {}
 }));
 
 // App-lifecycle telemetry (`open` / `return`) is a leaf concern here and has its
@@ -261,6 +266,23 @@ jest.mock('screens/generating-transaction/GeneratingTransaction', () => ({
     <div data-testid="generating-transaction" data-tx-id={txId} data-keep-open={String(!!keepOpen)} />
   )
 }));
+let mockNextNameMount = 0;
+jest.mock('screens/miden-name/MidenNameClaim', () => {
+  const ReactActual = jest.requireActual<typeof import('react')>('react');
+  const MockMidenNameClaim = () => {
+    const [mount] = ReactActual.useState(() => ++mockNextNameMount);
+    return <div data-testid="miden-name-claim" data-mount={mount} />;
+  };
+  return { __esModule: true, default: MockMidenNameClaim };
+});
+jest.mock('screens/miden-name/MidenNameStatus', () => {
+  const ReactActual = jest.requireActual<typeof import('react')>('react');
+  const MockMidenNameStatus = ({ txId }: { txId: string }) => {
+    const [mount] = ReactActual.useState(() => ++mockNextNameMount);
+    return <div data-testid="miden-name-status" data-mount={mount} data-tx-id={txId} />;
+  };
+  return { __esModule: true, default: MockMidenNameStatus };
+});
 jest.mock('screens/send-flow/ReviewTransaction', () => ({
   ReviewTransaction: () => <div data-testid="review-transaction" />
 }));
@@ -295,10 +317,17 @@ jest.mock('./pages/ForgotPassword/ForgotPasswordInfo', () => ({
   default: () => <div data-testid="forgot-password-info" />
 }));
 jest.mock('./pages/ResetRequired', () => ({ __esModule: true, default: () => <div data-testid="reset-required" /> }));
-jest.mock('./pages/TokenDetail', () => ({
-  __esModule: true,
-  default: ({ tokenId }: { tokenId?: string }) => <div data-testid="token-detail" data-token-id={tokenId} />
-}));
+jest.mock('./pages/TokenDetail', () => {
+  const ReactActual = jest.requireActual('react') as typeof import('react');
+  const MockTokenDetail = ({ tokenId }: { tokenId?: string }) => {
+    const [initialTokenId] = ReactActual.useState(tokenId);
+    return <div data-testid="token-detail" data-token-id={tokenId} data-initial-token-id={initialTokenId} />;
+  };
+  return {
+    __esModule: true,
+    default: MockTokenDetail
+  };
+});
 jest.mock('./templates/history/HistoryDetails', () => ({
   HistoryDetails: ({ transactionId }: { transactionId?: string }) => (
     <div data-testid="history-details" data-transaction-id={transactionId} />
@@ -333,8 +362,9 @@ type Ctx = {
   confirmWindow?: boolean;
 };
 
-function renderAt(pathname: string, ctx: Ctx = {}, trigger: string | null = null) {
+function renderAt(pathname: string, ctx: Ctx = {}, trigger: string | null = null, search = '') {
   mockLocation.pathname = pathname;
+  mockLocation.search = search;
   mockLocation.trigger = trigger;
   mockEnv.popup = ctx.popup ?? false;
   mockEnv.fullPage = ctx.fullPage ?? false;
@@ -382,6 +412,22 @@ describe('Command routing', () => {
     expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
     expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
+  });
+
+  it('opens a pending-deposit link on the Deposit flow, not on the Command bridge', () => {
+    mockExtension.value = true;
+    renderAt('/bridge/deposit', { ...ready, fullPage: true }, null, '?pending=dep-1');
+    expect(screen.getByTestId('bridge-deposit')).toBeInTheDocument();
+    expect(screen.getByTestId('full-screen-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('command-bridge')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('command-shell')).not.toBeInTheDocument();
+  });
+
+  it('keeps the Command bridge for a deposit link whose query names no pending deposit', () => {
+    mockExtension.value = true;
+    renderAt('/bridge/deposit', { ...ready, fullPage: true }, null, '?source=home');
+    expect(screen.getByTestId('command-bridge')).toBeInTheDocument();
+    expect(screen.getByTestId('command-shell')).toBeInTheDocument();
   });
 
   it.each(['/send/review', '/generating-transaction/tx1', '/earn/withdraw-status/tx2', '/history-details/tx3'])(
@@ -907,11 +953,18 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     expect(el).toHaveAttribute('data-transaction-id', 'tx-42');
   });
 
-  it('/token-detail/:tokenId passes the id into TokenDetail', () => {
-    renderAt('/token-detail/tok-9', ready);
-    const el = screen.getByTestId('token-detail');
+  it('/token-detail/:tokenId passes the id into TokenDetail and remounts on token change', () => {
+    const { rerender } = renderAt('/token-detail/tok-9', ready);
+    let el = screen.getByTestId('token-detail');
     expect(screen.getByTestId('full-screen-page')).toContainElement(el);
     expect(el).toHaveAttribute('data-token-id', 'tok-9');
+    expect(el).toHaveAttribute('data-initial-token-id', 'tok-9');
+
+    mockLocation.pathname = '/token-detail/tok-10';
+    rerender(<PageRouter />);
+    el = screen.getByTestId('token-detail');
+    expect(el).toHaveAttribute('data-token-id', 'tok-10');
+    expect(el).toHaveAttribute('data-initial-token-id', 'tok-10');
   });
 
   it('/send/review renders ReviewTransaction inside FullScreenPage', () => {
@@ -996,6 +1049,47 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     const redirect = screen.getByTestId('redirect');
     expect(redirect).toBeInTheDocument();
     expect(redirect).toHaveAttribute('data-to', '/');
+  });
+});
+
+describe('Miden Name routing', () => {
+  afterEach(() => act(() => setMidenNameDeployment('testnet', undefined)));
+
+  it('remounts the claim on deployment rotation and keeps the transaction status mounted', () => {
+    const claim = renderAt('/miden-name', ready);
+    expect(screen.getByTestId('root-suspense-fallback')).toBeInTheDocument();
+    expect(screen.queryByTestId('miden-name-claim')).not.toBeInTheDocument();
+    const snapshot = getBridgeConfigSnapshot();
+
+    act(() => setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT));
+    const claimMount = screen.getByTestId('miden-name-claim').getAttribute('data-mount');
+    expect(getBridgeConfigSnapshot()).toBe(snapshot);
+
+    const rotation = {
+      enabled: true,
+      registryAccountIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      paymentFaucetIdHex: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      registryCreationBlock: 1
+    };
+    act(() => setMidenNameDeployment('testnet', rotation));
+    expect(screen.getByTestId('miden-name-claim').getAttribute('data-mount')).not.toBe(claimMount);
+    expect(getBridgeConfigSnapshot()).toBe(snapshot);
+
+    claim.unmount();
+    renderAt('/miden-name/status/tx-9', ready);
+    const status = screen.getByTestId('miden-name-status');
+    expect(status).toHaveAttribute('data-tx-id', 'tx-9');
+    const statusMount = status.getAttribute('data-mount');
+    const next = { ...rotation, registryAccountIdHex: '0xcccccccccccccccccccccccccccccc' };
+    act(() => setMidenNameDeployment('testnet', next));
+    expect(screen.getByTestId('miden-name-status').getAttribute('data-mount')).toBe(statusMount);
+    expect(screen.getByTestId('miden-name-status')).toHaveAttribute('data-tx-id', 'tx-9');
+    expect(getBridgeConfigSnapshot()).toBe(snapshot);
+
+    act(() => setMidenNameDeployment('testnet', { ...next, enabled: false }));
+    expect(screen.queryByTestId('miden-name-status')).not.toBeInTheDocument();
+    expect(screen.getByTestId('root-suspense-fallback')).toBeInTheDocument();
+    expect(getBridgeConfigSnapshot()).toBe(snapshot);
   });
 });
 
@@ -1105,6 +1199,13 @@ describe('app/PageRouter - encoded route parameters', () => {
     const page = screen.getByTestId('activity-group');
     expect(page).toHaveAttribute('data-kind', 'address');
     expect(page).not.toHaveAttribute('data-id');
+  });
+
+  it('decodes a dApp group origin without dropping its scheme or port', () => {
+    renderAt('/activity/group/dapp/https%3A%2F%2Fexample.test%3A8443', ready);
+    const page = screen.getByTestId('activity-group');
+    expect(page).toHaveAttribute('data-kind', 'dapp');
+    expect(page).toHaveAttribute('data-id', 'https://example.test:8443');
   });
 
   it('redirects a contact whose address will not decode to the address book', () => {

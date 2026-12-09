@@ -15,6 +15,7 @@ import { initiateBridgedReceiveTransaction, updateBridgedReceivePhase } from 'li
 import type { IBridgedReceiveExtraInputs, IBridgedReceivePhase, ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import type { WalletAccount } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import type { CctpBurnQuote } from 'lib/usdcx/cctp';
 import {
   ERC20_APPROVE_ABI,
@@ -145,15 +146,20 @@ jest.mock('lib/usdcx/constant', () => ({
   isUsdcxRouteEnabled: () => true
 }));
 jest.mock('lib/usdcx/deposit-target', () => ({ usdcxRemoteRecipientFor: () => `0x${'ab'.repeat(32)}` }));
-// Circle's quote of a forwarded burn, for the display, the arrival and the burn alike.
+// Circle's quote of a forwarded burn, for the display, the arrival and the burn alike. `mockFees` gives the fees of the
+// next quotes, one each, before `mockFee`.
 let mockFee = 20_000n;
+let mockFees: bigint[] = [];
 let mockQuoteRefused = false;
 jest.mock('lib/usdcx/cctp', () => ({
   ...jest.requireActual<typeof import('lib/usdcx/cctp')>('lib/usdcx/cctp'),
   validateCctpBurnQuote: async () => performance.now() + 120_000,
   fetchCctpBurnQuote: async (): Promise<CctpBurnQuote> => {
     if (mockQuoteRefused) throw new Error('refused');
-    return { signedQuote: '0x0102', feeTotalAmount: mockFee, expiresAt: 4_000_000_000 };
+    // The quote ends in an hour: the screen arms a timer for the end of the display quote, and a timer of more than
+    // 2^31 ms fires at once.
+    const feeTotalAmount = mockFees.shift() ?? mockFee;
+    return { signedQuote: '0x0102', feeTotalAmount, expiresAt: Math.floor(Date.now() / 1000) + 3_600 };
   }
 }));
 jest.mock('lib/miden-chain/native-asset', () => ({
@@ -271,6 +277,12 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 }));
 jest.mock('components/NetworkModeSheet', () => ({ NetworkModeSheet: () => null }));
 jest.mock('lib/walletconnect/fees', () => ({ readNativeFeeFields: async () => ({}) }));
+// A relay deposit has no external wallet: the screen never reads the connection.
+jest.mock('lib/epoch/client', () => ({
+  getEvmConnection: async () => {
+    throw new Error('A relay deposit read the external wallet connection');
+  }
+}));
 jest.mock('lib/walletconnect/native', () => ({
   isNativeReownAvailable: () => true,
   NativeReown: { sendTransaction: jest.fn() },
@@ -306,13 +318,35 @@ jest.mock('lib/evm-relay/source', () => ({
 // relay (`useRelayFeeReserve`) and the relay's quote.
 let mockGasMode: 'sponsor' | 'deduct' = 'sponsor';
 let mockReservePerRelay = 0n;
+let mockCircleEstimate: bigint | undefined;
 jest.mock('./useRelayFeeReserve', () => ({
   useRelayFeeReserve: ({ gasMode }: { gasMode: string }) => {
     if (gasMode !== 'deduct') return { status: 'off', perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n } };
     const units = mockReservePerRelay;
-    return { status: 'ready', perRelay: { agglayer: units, epoch: units, usdcx: units } };
+    return {
+      status: 'ready',
+      perRelay: { agglayer: units, epoch: units, usdcx: units },
+      ...(mockCircleEstimate === undefined ? {} : { circleEstimate: mockCircleEstimate })
+    };
   }
 }));
+// `mockClockAheadMs` moves the clock that judges the age of the exact fees, so a case can make them too old for the
+// start. `mockOldPlans` is the number of sponsored burn plans that read as too old for the start (an age limit of 0).
+let mockClockAheadMs = 0;
+let mockOldPlans = 0;
+jest.mock('./relay-arrival-fee', () => {
+  const actual = jest.requireActual<typeof import('./relay-arrival-fee')>('./relay-arrival-fee');
+  return {
+    ...actual,
+    get ARRIVAL_PRICING_MAX_AGE_MS() {
+      if (mockOldPlans === 0) return actual.ARRIVAL_PRICING_MAX_AGE_MS;
+      mockOldPlans -= 1;
+      return 0;
+    },
+    arrivalPricingStale: (pricing: Parameters<typeof actual.arrivalPricingStale>[0], nowMs: number) =>
+      actual.arrivalPricingStale(pricing, nowMs + mockClockAheadMs)
+  };
+});
 const mockQuoteRelayFee = jest.fn();
 jest.mock('lib/evm-relay/quote', () => ({
   ...jest.requireActual('lib/evm-relay/quote'),
@@ -362,21 +396,30 @@ jest.mock('lib/evm-relay/pending-deposit', () => ({
 }));
 jest.mock('./relay-deposit-record', () => ({
   ...jest.requireActual('./relay-deposit-record'),
-  claimPendingRelayDeposit: jest.fn(async (_account: string, id: string) => {
-    const claimed = mockPending.find(entry => entry.id === id) ?? null;
-    mockPending = mockPending.filter(entry => entry.id !== id);
-    return claimed;
-  })
+  // The start of a pending deposit over the stored list of this suite: the record stays until the start made a row.
+  startPendingRelayDeposit: jest.fn(
+    async (_account: string, id: string, start: (deposit: PendingRelayDeposit) => Promise<boolean>) => {
+      const deposit = mockPending.find(entry => entry.id === id);
+      if (deposit === undefined) return 'gone';
+      if (!(await start(deposit))) return 'not-started';
+      mockPending = mockPending.filter(entry => entry.id !== id);
+      return 'started';
+    }
+  )
 }));
 
 let mockRow: ITransaction | undefined;
-const setRow = (phase: IBridgedReceivePhase, extra: Partial<IBridgedReceiveExtraInputs> = {}) =>
+const setRow = (
+  phase: IBridgedReceivePhase,
+  extra: Partial<IBridgedReceiveExtraInputs> = {},
+  credited?: Pick<ITransaction, 'amount' | 'faucetId'>
+) =>
   act(async () => {
     const args = jest.mocked(initiateBridgedReceiveTransaction).mock.calls.at(-1)?.[0];
     if (!args) throw new Error('no row was created');
     const row = legacyBridgeReceiveFixture(args, 'bridge-tx');
     Object.assign(row.extraInputs, { phase, ...extra });
-    mockRow = row;
+    mockRow = { ...row, ...credited };
     mockBump();
   });
 jest.mock('screens/generating-transaction/useTransactionRow', () => ({
@@ -513,9 +556,13 @@ beforeEach(() => {
   mockCircleSource = XRESERVE_SOURCE;
   mockEpochTokens = [];
   mockFee = FEE;
+  mockFees = [];
   mockQuoteRefused = false;
   mockGasMode = 'sponsor';
+  mockClockAheadMs = 0;
+  mockOldPlans = 0;
   mockReservePerRelay = 0n;
+  mockCircleEstimate = undefined;
   reviewedFees.length = 0;
   mockAllowance = 0n;
   mockChainBalance = FUNDED;
@@ -813,6 +860,26 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
       );
     });
 
+    it('shows the relay estimate and names the reserve the maximum relay fee, on the amount and review steps', async () => {
+      // The relay's estimate is 0.02 USDC; the reserve of the review is the limit of 0.05 USDC.
+      mockCircleEstimate = 20_000n;
+      await renderRelay();
+      await typeAmount('1.5');
+
+      const amountRow = screen.getByTestId('deposit-receipt-relay-fee-estimate');
+      expect(amountRow).toHaveTextContent('depositFlowRelayFeeEstimate');
+      expect(amountRow).toHaveTextContent('0.02 USDC');
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('depositFlowRelayFeeLimit');
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.05 USDC');
+
+      fireEvent.click(screen.getByTestId('deposit-amount-review'));
+      await settle();
+      const reviewRow = screen.getByTestId('deposit-review-relay-fee-estimate');
+      expect(reviewRow).toHaveTextContent('depositFlowRelayFeeEstimate');
+      expect(reviewRow).toHaveTextContent('0.02 USDC');
+      expect(screen.getByTestId('deposit-review-relay-fee')).toHaveTextContent('depositFlowRelayFeeLimit');
+    });
+
     it('burns the typed amount less the checked relay fee and the Circle fee', async () => {
       const relayFee = 30_000n;
       mockQuoteRelayFee.mockResolvedValue(checkedQuote(relayFee));
@@ -827,6 +894,35 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
       expect(decoded.args?.[0]).toBe(AMOUNT - relayFee - FEE);
       expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
       expect(reviewedFees).toEqual([relayFee]);
+    });
+
+    // Exact fees that are 60 s old at the start are priced again, at most two times. The start waits for each answer.
+    it('waits for the last pricing of fees that are too old, and starts with its fee and its burn', async () => {
+      const fees = [30_000n, 31_000n, 32_000n];
+      for (const fee of fees) mockQuoteRelayFee.mockResolvedValueOnce(checkedQuote(fee));
+      mockClockAheadMs = 61_000;
+      await depositArrives(AMOUNT);
+      await settle();
+
+      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(3);
+      expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
+      expect(reviewedFees).toEqual([32_000n]);
+      const burn = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: sentCalls()[1]?.data ?? '0x' });
+      expect(burn.args?.[0]).toBe(AMOUNT - 32_000n - FEE);
+    });
+
+    // The burn is fixed by the fee of the pricing. A lower fee at the send leaves the difference at the address.
+    it('sends with a lower relay fee when the quote of the pricing is past its time at the send', async () => {
+      mockQuoteRelayFee
+        .mockResolvedValueOnce({ ...checkedQuote(30_000n), validUntil: 1 })
+        .mockResolvedValueOnce(checkedQuote(20_000n));
+      await depositArrives(AMOUNT);
+
+      expect(failedWrites()).toEqual([]);
+      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(2);
+      expect(reviewedFees).toEqual([20_000n]);
+      const burn = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: sentCalls()[1]?.data ?? '0x' });
+      expect(burn.args?.[0]).toBe(AMOUNT - 30_000n - FEE);
     });
 
     it('signs and sends nothing when the quoted fee is above the reserve', async () => {
@@ -861,6 +957,54 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
 
     const burn = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: sentCalls()[1]?.data ?? '0x' });
     expect(burn.args?.[0]).toBe(AMOUNT - arrivalFee);
+  });
+
+  // The send signs the burn and the quote of the arrival check: a fee that moves after it changes nothing.
+  it('signs the burn and the Circle fee of the arrival quote when the fee rises before the send', async () => {
+    jest.mocked(initiateBridgedReceiveTransaction).mockImplementation(async () => {
+      mockFee = FEE + 5_000n;
+      return 'bridge-tx';
+    });
+    await depositArrives(AMOUNT);
+
+    const [approve, burn] = sentCalls();
+    expect(decodeFunctionData({ abi: ERC20_APPROVE_ABI, data: approve?.data ?? '0x' }).args).toEqual([
+      getAddress(MESSENGER),
+      AMOUNT
+    ]);
+    const decoded = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: burn?.data ?? '0x' });
+    expect(decoded.args?.[0]).toBe(AMOUNT - FEE);
+    expect(updateBridgedReceivePhase).toHaveBeenCalledWith(
+      'bridge-tx',
+      'submitting',
+      expect.objectContaining({ cctp: { sourceDomain: 0, forwarded: true, forwardFee: FEE.toString() } })
+    );
+    expect(failedWrites()).toEqual([]);
+  });
+
+  // Circle's quote lives about two minutes. A plan that is too old when the start is ready is asked again.
+  it('asks Circle for the burn again when its plan is too old for the start, and signs the new plan', async () => {
+    await renderRelay();
+    await typeAmount('1.5');
+    await toAddress();
+    // Two quotes size one plan. The first plan reads as too old; the second has a lower fee.
+    const lower = FEE - 5_000n;
+    mockFees = [FEE, FEE, lower, lower];
+    mockOldPlans = 1;
+    await setRelayBalance(AMOUNT);
+    await settle();
+    await settle();
+
+    expect(mockFees).toEqual([]);
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
+    expect(mockRelaySendCalls).toHaveBeenCalledTimes(1);
+    const burn = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: sentCalls()[1]?.data ?? '0x' });
+    expect(burn.args?.[0]).toBe(AMOUNT - lower);
+    expect(updateBridgedReceivePhase).toHaveBeenCalledWith(
+      'bridge-tx',
+      'submitting',
+      expect.objectContaining({ cctp: { sourceDomain: 0, forwarded: true, forwardFee: lower.toString() } })
+    );
   });
 
   it('fails the address step, keeps the deposit and signs nothing when the fee is past the tolerance', async () => {
@@ -957,8 +1101,18 @@ describe('EvmBridgeDepositScreen from a relay source: Circle processing', () => 
 
   it('shows the success screen of a received Circle row', async () => {
     await depositArrives(AMOUNT);
-    await setRow('received');
-
-    expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.5 USDCx');
+    const { assetsMetadata } = useWalletStore.getState();
+    const faucetId = 'credited-usdcx';
+    act(() =>
+      useWalletStore.setState({
+        assetsMetadata: { ...assetsMetadata, [faucetId]: { name: 'USDCx', symbol: 'USDCx', decimals: 6 } }
+      })
+    );
+    try {
+      await setRow('received', {}, { faucetId, amount: 1_500_000n });
+      expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.5 USDCx');
+    } finally {
+      act(() => useWalletStore.setState({ assetsMetadata }));
+    }
   });
 });

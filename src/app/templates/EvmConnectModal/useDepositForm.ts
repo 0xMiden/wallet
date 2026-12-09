@@ -64,7 +64,6 @@ interface DepositFormInput {
   activeRoute: Route | undefined;
   confirming: MutableRefObject<boolean>;
   clearTokenState: () => void;
-  resetEpoch: () => void;
   setSlowStatus: Dispatch<SetStateAction<SlowBridgeStatus>>;
   setSlowError: Dispatch<SetStateAction<DepositError | null>>;
 }
@@ -84,7 +83,6 @@ export function useDepositForm({
   activeRoute,
   confirming,
   clearTokenState,
-  resetEpoch,
   setSlowStatus,
   setSlowError
 }: DepositFormInput) {
@@ -94,6 +92,8 @@ export function useDepositForm({
   const [networkDrawerOpen, setNetworkDrawerOpen] = useState(false);
   const [switchDrawerOpen, setSwitchDrawerOpen] = useState(false);
   const [route, setRoute] = useState<BridgeRoute>(() => openingRouteOf(opening.route, token));
+  // A route that the hand-over names is the user's pick, so no preselection replaces it.
+  const [routeChosen, setRouteChosen] = useState(opening.route !== undefined);
   // The one chain picked in the network drawer. Every route starts from it, and the token drawer offers what it bridges.
   const [pickedChainId, setPickedChainId] = useState<number | undefined>(opening.chainId);
   const bridgeConfig = useBridgeConfigSnapshot();
@@ -315,6 +315,7 @@ export function useDepositForm({
     if (first === undefined) return;
     selectToken(first);
     setRoute(routeForToken(first));
+    setRouteChosen(false);
   }, [confirming, onAmountStep, tokenOffered, bridgeConfig.status, usdcxPending, fallbackTokens, selectToken]);
   // A Circle or ETH pick on the Fast route moves back to its own route when no Epoch token names the same contract,
   // including after the picked chain changes.
@@ -383,6 +384,7 @@ export function useDepositForm({
       setTokenDrawerOpen(false);
       selectToken(next);
       setRoute(routeForToken(next));
+      setRouteChosen(false);
     },
     [confirming, selectToken]
   );
@@ -407,20 +409,22 @@ export function useDepositForm({
       if (confirming.current) return;
       hapticLight();
       setNetworkDrawerOpen(false);
+      if (next.chainId !== pickedChainId) setRouteChosen(false);
       setPickedChainId(next.chainId);
     },
-    [confirming]
+    [confirming, pickedChainId]
   );
 
   const handleRouteChange = useCallback(
     (next: BridgeRoute) => {
-      if (next === route || confirming.current) return;
+      if (confirming.current) return;
+      setRouteChosen(true);
+      if (next === route) return;
       setRoute(next);
       setSlowStatus('idle');
       setSlowError(null);
-      resetEpoch();
     },
-    [confirming, resetEpoch, route, setSlowError, setSlowStatus]
+    [confirming, route, setSlowError, setSlowStatus]
   );
 
   return {
@@ -434,6 +438,8 @@ export function useDepositForm({
     setSwitchDrawerOpen,
     route,
     setRoute,
+    routeChosen,
+    setRouteChosen,
     setPickedChainId,
     bridgeConfig,
     sourceNetworks,
@@ -442,6 +448,7 @@ export function useDepositForm({
     usdcxExecutorRoute,
     amount,
     setAmount,
+    usdcxAvailability,
     usdcxAvailable,
     usdcxPending,
     allocatorUrl,
@@ -454,6 +461,7 @@ export function useDepositForm({
     epochTokensKey,
     circleOffered,
     sharedFastToken,
+    ownFastKey,
     fastKey,
     fastToken,
     usdcSymbol,

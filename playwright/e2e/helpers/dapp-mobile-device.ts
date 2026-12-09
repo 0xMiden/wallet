@@ -215,10 +215,7 @@ interface IosKey {
   selected: boolean;
 }
 
-/** The keys of the on-screen software keyboard, or null when no keyboard is on screen for one editing field. */
-function iosKeyboardKeys(tree: string): IosKey[] | null {
-  const { nodes, keyboard } = readIosScreen(tree);
-  if (keyboard === null || iosEditingCount(nodes) !== 1) return null;
+function iosKeyboardKeys(nodes: readonly Record<string, unknown>[], keyboard: NativeRect): IosKey[] {
   return nodes.flatMap(node => {
     const traits = iosTraits(node);
     const frame = iosFrame(node.frame);
@@ -579,8 +576,20 @@ export function iosDevice(
     return wallet.udid;
   };
   // Host ax stops at the application process. axbridge is the guest reader that can see web content.
-  const treeFor = (udid: string): Promise<string> =>
-    run(udid, ['ui', 'describe-all', '--udid', udid, '--api', 'axbridge']);
+  const treeFor = async (udid: string): Promise<string> => {
+    const args = ['ui', 'describe-all', '--udid', udid, '--api', 'axbridge'];
+    try {
+      return await run(udid, args);
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !error.message.includes("The simulator's accessibility service did not answer within the query's")
+      ) {
+        throw error;
+      }
+      return run(udid, args);
+    }
+  };
   return {
     surface: 'ios',
     tapAccessibilityLabel: async (device, label) => {
@@ -607,28 +616,30 @@ export function iosDevice(
         const { x, y } = point(key.frame);
         await run(udid, ['ui', 'tap', '--udid', udid, String(x), String(y)]);
       };
-      const readKeys = async (): Promise<{ keys: IosKey[]; tree: string }> => {
-        const tree = await treeFor(udid);
-        const keys = iosKeyboardKeys(tree);
-        if (keys === null) {
-          throw new HarnessFault(`iOS software keyboard is not on screen ${iosMissedSummary(tree)}`);
-        }
-        return { keys, tree };
-      };
       for (const character of Array.from(value)) {
         let key: IosKey | null = null;
         let modeTapped = false;
         let confirmed = false;
+        let editing = false;
         let tree = '';
         // After a tap the keyboard can lag a read behind (still upper case after a capital, or still switching), so
         // a layout switch is tapped only when two reads in a row miss the key, and a miss is re-read before it fails.
         for (let attempt = 0; attempt < IOS_KEY_READS && key === null; attempt += 1) {
           if (attempt > 0) await new Promise<void>(resolve => setTimeout(resolve, IOS_KEY_SETTLE_MS));
-          const read = await readKeys();
-          tree = read.tree;
-          key = iosKeyFor(read.keys, character);
+          tree = await treeFor(udid);
+          const { nodes, keyboard } = readIosScreen(tree);
+          if (keyboard === null) {
+            throw new HarnessFault(`iOS software keyboard is not on screen ${iosMissedSummary(tree)}`);
+          }
+          editing = iosEditingCount(nodes) === 1;
+          if (!editing) {
+            confirmed = false;
+            continue;
+          }
+          const keys = iosKeyboardKeys(nodes, keyboard);
+          key = iosKeyFor(keys, character);
           if (key !== null || modeTapped) continue;
-          const mode = iosModeKeyFor(read.keys, character);
+          const mode = iosModeKeyFor(keys, character);
           if (mode === null) continue;
           if (!confirmed) {
             confirmed = true;
@@ -638,6 +649,7 @@ export function iosDevice(
           modeTapped = true;
           attempt -= 1;
         }
+        if (!editing) throw new HarnessFault(`iOS keyboard has no unique editing field ${iosMissedSummary(tree)}`);
         if (key === null) throw new HarnessFault(`iOS native key not found: ${character} ${iosMissedSummary(tree)}`);
         await tapKey(key);
       }

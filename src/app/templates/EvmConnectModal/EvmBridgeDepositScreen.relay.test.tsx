@@ -18,6 +18,7 @@ import { initiateBridgedReceiveTransaction, updateBridgedReceivePhase } from 'li
 import type { IBridgedReceiveExtraInputs, IBridgedReceivePhase, ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import type { WalletAccount } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { ERC20_APPROVE_ABI } from 'lib/usdcx/constant';
 import { readEvmErc20Allowance, waitForEvmReceipt } from 'lib/walletconnect/receipt';
 import type { DepositRouteOption } from 'screens/deposit-flow/DepositRouteSheet';
@@ -83,6 +84,7 @@ jest.mock('lib/remote-config/values', () => {
   const usdc = '0x00000000000000000000000000000000000000c0';
   return {
     selectNativeEthFaucet: () => undefined,
+    selectNativeEthToken: () => undefined,
     selectAgglayerRecoveryConfig: () => ({
       chainId,
       contractAddress: '0x00000000000000000000000000000000000000b2',
@@ -306,6 +308,12 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 }));
 jest.mock('components/NetworkModeSheet', () => ({ NetworkModeSheet: () => null }));
 jest.mock('lib/walletconnect/fees', () => ({ readNativeFeeFields: async () => ({}) }));
+// A relay source has no external wallet: the reviewed-wallet check never reads the connection.
+jest.mock('lib/epoch/client', () => ({
+  getEvmConnection: async () => {
+    throw new Error('A relay deposit read the external wallet connection');
+  }
+}));
 jest.mock('lib/walletconnect/native', () => ({
   isNativeReownAvailable: () => true,
   NativeReown: { sendTransaction: jest.fn() },
@@ -342,6 +350,18 @@ jest.mock('lib/evm-relay/source', () => ({
 let mockReservePerRelay = 0n;
 let mockReserveStatus: 'ready' | 'unavailable' = 'ready';
 let mockRealReserve = false;
+// The pricing of a pending deposit is tried again after a short time in this suite. `mockClockAheadMs` moves the
+// clock that judges the age of the exact fees, so a case can make them too old for the start.
+let mockClockAheadMs = 0;
+jest.mock('./relay-arrival-fee', () => {
+  const actual = jest.requireActual<typeof import('./relay-arrival-fee')>('./relay-arrival-fee');
+  return {
+    ...actual,
+    ARRIVAL_PRICING_RETRY_MS: 20,
+    arrivalPricingStale: (pricing: Parameters<typeof actual.arrivalPricingStale>[0], nowMs: number) =>
+      actual.arrivalPricingStale(pricing, nowMs + mockClockAheadMs)
+  };
+});
 jest.mock('./useRelayFeeReserve', () => {
   const actual = jest.requireActual<typeof import('./useRelayFeeReserve')>('./useRelayFeeReserve');
   return {
@@ -406,6 +426,7 @@ jest.mock('lib/evm-relay/client', () => ({
 
 // The pending deposits of the account, in memory; the claim takes one out as the storage one does.
 let mockPending: PendingRelayDeposit[] = [];
+const mockStartTurns = new Map<string, Promise<void>>();
 let mockNextId = 0;
 jest.mock('lib/evm-relay/pending-deposit', () => ({
   parsePendingRelayDeposit: jest.requireActual<typeof import('lib/evm-relay/pending-deposit')>(
@@ -425,22 +446,42 @@ jest.mock('lib/evm-relay/pending-deposit', () => ({
 }));
 jest.mock('./relay-deposit-record', () => ({
   ...jest.requireActual('./relay-deposit-record'),
-  claimPendingRelayDeposit: jest.fn(async (_account: string, id: string) => {
-    const claimed = mockPending.find(entry => entry.id === id) ?? null;
-    mockPending = mockPending.filter(entry => entry.id !== id);
-    return claimed;
-  })
+  // The start of a pending deposit over the stored list of this suite: the starts of one deposit run one after the
+  // other (the turn of the real one), and the record stays until the start made a row.
+  startPendingRelayDeposit: jest.fn(
+    (_account: string, id: string, start: (deposit: PendingRelayDeposit) => Promise<boolean>) => {
+      const turn = (mockStartTurns.get(id) ?? Promise.resolve()).then(async () => {
+        const deposit = mockPending.find(entry => entry.id === id);
+        if (deposit === undefined) return 'gone';
+        if (!(await start(deposit))) return 'not-started';
+        mockPending = mockPending.filter(entry => entry.id !== id);
+        return 'started';
+      });
+      mockStartTurns.set(
+        id,
+        turn.then(
+          () => undefined,
+          () => undefined
+        )
+      );
+      return turn;
+    }
+  )
 }));
 
 // The tracked row, as `useTransactionRow` and the open-job read see it.
 let mockRow: ITransaction | undefined;
-const setRow = (phase: IBridgedReceivePhase, extra: Partial<IBridgedReceiveExtraInputs> = {}) =>
+const setRow = (
+  phase: IBridgedReceivePhase,
+  extra: Partial<IBridgedReceiveExtraInputs> = {},
+  credited?: Pick<ITransaction, 'amount' | 'faucetId'>
+) =>
   act(async () => {
     const args = jest.mocked(initiateBridgedReceiveTransaction).mock.calls.at(-1)?.[0];
     if (!args) throw new Error('no row was created');
     const row = legacyBridgeReceiveFixture(args, 'bridge-tx');
     Object.assign(row.extraInputs, { phase, ...extra });
-    mockRow = row;
+    mockRow = { ...row, ...credited };
     mockBump();
   });
 jest.mock('screens/generating-transaction/useTransactionRow', () => ({
@@ -571,6 +612,7 @@ beforeEach(() => {
   mockRow = undefined;
   mockRelayBalance = null;
   mockRelayMode = 'sponsor';
+  mockClockAheadMs = 0;
   mockReservePerRelay = 0n;
   mockReserveStatus = 'ready';
   mockRealReserve = false;
@@ -591,9 +633,9 @@ beforeEach(() => {
   const get = Repo.transactions.get.bind(Repo.transactions);
   const lookup = jest.spyOn(Repo.transactions, 'get').mockImplementation(key => {
     const args = jest.mocked(initiateBridgedReceiveTransaction).mock.calls.at(-1)?.[0];
-    if (typeof key === 'string' && key === 'bridge-tx' && args)
-      return Dexie.Promise.resolve(legacyBridgeReceiveFixture(args, key));
-    return get(key);
+    if (typeof key !== 'string') return get(key);
+    if (key === 'bridge-tx' && args) return Dexie.Promise.resolve(legacyBridgeReceiveFixture(args, key));
+    return Dexie.Promise.resolve(mockRow?.id === key ? mockRow : undefined);
   });
   restoreLookup = () => lookup.mockRestore();
 });
@@ -802,6 +844,77 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
     await settle();
     expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
     expect(mockRelaySendCalls).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the pending deposit stored until its row exists', async () => {
+    mockPending = [storedEthDeposit()];
+    const storedAtRow: string[][] = [];
+    jest.mocked(initiateBridgedReceiveTransaction).mockImplementationOnce(async () => {
+      storedAtRow.push(mockPending.map(entry => entry.id));
+      return 'bridge-tx';
+    });
+    await renderRelay('stored-1');
+    await setRelayBalance(ETH_DEPOSIT);
+
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ pendingRelayDepositId: 'stored-1' })
+    );
+    // A page that ends while the row is written leaves the record for the next open.
+    expect(storedAtRow).toEqual([['stored-1']]);
+    expect(mockPending).toEqual([]);
+    expect(screen.getByTestId('deposit-processing')).toBeInTheDocument();
+  });
+
+  it('opens the tracked deposit when its pending record is still present', async () => {
+    const pending = storedEthDeposit();
+    mockPending = [pending];
+    mockRow = legacyBridgeReceiveFixture(
+      {
+        accountId: pending.accountPublicKey,
+        amount: ETH_DEPOSIT,
+        faucetId: '',
+        provider: 'agglayer',
+        sourceAddress: pending.address,
+        sourceChainId: pending.chainId,
+        sourceAmount: pending.amount,
+        sourceSymbol: pending.token.symbol
+      },
+      pending.id
+    );
+
+    await renderRelay(pending.id);
+
+    expect(screen.getByTestId('deposit-processing')).toBeInTheDocument();
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+  });
+
+  it('clears a stale pending record when its tracked deposit settles after opening', async () => {
+    const pending = storedEthDeposit();
+    mockPending = [pending];
+    mockRow = legacyBridgeReceiveFixture(
+      {
+        accountId: pending.accountPublicKey,
+        amount: ETH_DEPOSIT,
+        faucetId: '',
+        provider: 'agglayer',
+        sourceAddress: pending.address,
+        sourceChainId: pending.chainId,
+        sourceAmount: pending.amount,
+        sourceSymbol: pending.token.symbol
+      },
+      pending.id
+    );
+    await renderRelay(pending.id);
+    expect(mockPending).toEqual([pending]);
+
+    act(() => {
+      mockRow = mockRow && { ...mockRow, extraInputs: { ...mockRow.extraInputs, phase: 'received' } };
+      mockBump();
+    });
+    await settle();
+
+    expect(mockPending).toEqual([]);
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
   });
 
   it('does not start again on a remount or on a second open page', async () => {
@@ -1165,6 +1278,90 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
     expect(mockPending.map(entry => entry.id)).toEqual(['stored-1']);
   });
 
+  // A record of a review in `sponsor` mode has no reserve. When the relay deducts a fee at the arrival, every fee would
+  // be refused after the row exists: the start refuses before that, and the pending deposit stays.
+  it('starts nothing for a deposit that was reviewed with no relay fee, and says that the terms changed', async () => {
+    const posts: string[] = [];
+    relayAnswers(async () => MINED, posts);
+    mockQuoteRelayFee.mockResolvedValue(checkedQuote(4_000_000_000_000_000n));
+    mockPending = [storedEthDeposit()];
+    await renderRelay('stored-1');
+    await setRelayBalance(ETH_DEPOSIT);
+    await settle();
+
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+    expect(posts).toEqual([]);
+    expect(reviewedFees).toEqual([]);
+    expect(screen.getByTestId('deposit-address-failed')).toHaveTextContent('depositFlowTermsChanged');
+    expect(mockPending.map(entry => entry.id)).toEqual(['stored-1']);
+  });
+
+  const waitForPricingRetries = () =>
+    act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 150));
+    });
+
+  it('tries the pricing again after a read that failed, shows no failure, and then starts', async () => {
+    const posts: string[] = [];
+    relayAnswers(async () => MINED, posts);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fee = 4_000_000_000_000_000n;
+    mockQuoteRelayFee.mockRejectedValueOnce(new Error('the relay did not answer')).mockResolvedValue(checkedQuote(fee));
+    mockPending = [storedDeductEthDeposit()];
+    await renderRelay('stored-1');
+    await setRelayBalance(ETH_DEPOSIT);
+    await settle();
+
+    // The first read failed: no failure shows, nothing started, and the pending deposit is still there.
+    expect(screen.queryByTestId('deposit-address-failed')).not.toBeInTheDocument();
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+    expect(mockPending.map(entry => entry.id)).toEqual(['stored-1']);
+
+    await waitForPricingRetries();
+    expect(mockQuoteRelayFee).toHaveBeenCalledTimes(2);
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
+    expect(reviewedFees).toEqual([fee]);
+    expect(posts).toEqual(['post']);
+  });
+
+  // The signed fee of the pricing lives 120 s. Exact fees that are 60 s old when the start is ready are priced again
+  // before the claim, so the send does not ask for a new quote (and refuse a higher fee) after the record is gone.
+  it('prices a deposit again when its exact fees are too old for the start, at most two times', async () => {
+    const posts: string[] = [];
+    relayAnswers(async () => MINED, posts);
+    const fees = [4_000_000_000_000_000n, 5_000_000_000_000_000n, 6_000_000_000_000_000n];
+    for (const fee of fees) mockQuoteRelayFee.mockResolvedValueOnce(checkedQuote(fee));
+    mockClockAheadMs = 61_000;
+    mockPending = [storedDeductEthDeposit()];
+    await renderRelay('stored-1');
+    await setRelayBalance(ETH_DEPOSIT);
+    await settle();
+    await settle();
+
+    // The first pricing and two more; then the start goes on with the last fee.
+    expect(mockQuoteRelayFee).toHaveBeenCalledTimes(3);
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
+    expect(sentCalls()[0]).toMatchObject({ to: L1_BRIDGE, value: ETH_DEPOSIT - 6_000_000_000_000_000n });
+    expect(reviewedFees).toEqual([6_000_000_000_000_000n]);
+    expect(posts).toEqual(['post']);
+  });
+
+  it('shows the failure after the pricing failed three times, and starts nothing', async () => {
+    relayAnswers(async () => MINED);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockQuoteRelayFee.mockRejectedValue(new Error('the relay did not answer'));
+    mockPending = [storedDeductEthDeposit()];
+    await renderRelay('stored-1');
+    await setRelayBalance(ETH_DEPOSIT);
+    await waitForPricingRetries();
+
+    expect(mockQuoteRelayFee).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('deposit-address-failed')).toHaveTextContent('the relay did not answer');
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+    expect(mockPending.map(entry => entry.id)).toEqual(['stored-1']);
+  });
+
   it('says why when the relay takes no fee in the token', async () => {
     relayAnswers(async () => MINED);
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -1261,6 +1458,38 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       expect(mockPending[0]).toEqual(
         expect.objectContaining({ route: 'epoch', feeReserveBaseUnits: RELAY_RESERVE.toString(), amount: '1.505' })
       );
+    });
+
+    it('prices an Epoch deposit only once the lock settings of the allocator are read', async () => {
+      await reviewEpoch();
+      const depositId = mockPending[0]?.id;
+      cleanup();
+      // The deposit opens again while the lock settings are read.
+      let answer: (lock: Awaited<ReturnType<typeof readCompactLockConfig>>) => void = () => undefined;
+      jest.mocked(readCompactLockConfig).mockReturnValue(
+        new Promise(resolve => {
+          answer = resolve;
+        })
+      );
+      await renderRelay(depositId);
+      await arrive();
+
+      // No pricing with no settings: it would keep the whole reserve of the review as its answer.
+      expect(mockQuoteRelayFee).not.toHaveBeenCalled();
+      expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('deposit-address-failed')).not.toBeInTheDocument();
+
+      await act(async () => {
+        answer({
+          chainId: CHAIN_ID,
+          compact: KNOWN_COMPACT,
+          allocator: '0x0000000000000000000000000000000000000003',
+          resetPeriod: 2,
+          scope: 0
+        });
+      });
+      await settle();
+      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
     });
 
     it('asks ONE quote for the approval and the deposit as one batch, and deposits the typed amount less that fee', async () => {
@@ -1678,10 +1907,19 @@ describe('EvmBridgeDepositScreen from a relay source: processing and success', (
 
   it('shows the success screen and starts again', async () => {
     await startEthDeposit();
-    await setRow('received');
+    const { assetsMetadata } = useWalletStore.getState();
+    const faucetId = 'credited-eth';
+    useWalletStore.setState({
+      assetsMetadata: { ...assetsMetadata, [faucetId]: { name: 'Ether', symbol: 'ETH', decimals: 6 } }
+    });
+    try {
+      await setRow('received', {}, { faucetId, amount: 1_500_000n });
+      expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.5 ETH');
+    } finally {
+      useWalletStore.setState({ assetsMetadata });
+    }
 
     expect(screen.getByTestId('deposit-success')).toHaveTextContent('depositFlowArrivedTitle');
-    expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.5 ETH');
     fireEvent.click(screen.getByTestId('deposit-success-again'));
     await settle();
     expect(screen.getByTestId('deposit-amount-input')).toHaveValue('');
@@ -1702,16 +1940,23 @@ describe('EvmBridgeDepositScreen from a relay source: processing and success', (
     expect(screen.getByTestId('deposit-processing-failed')).toHaveTextContent('The relay reverted');
   });
 
-  it('starts the deposit again from "Try again" on a failed row: the pending deposit returns and a new start runs', async () => {
+  it('starts the deposit again from "Try again" on a failed row: the pending deposit returns under a new id and a new start runs', async () => {
     await startEthDeposit();
     expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
     await setRow('failed', { error: 'The relay did not send the deposit.' });
     fireEvent.click(screen.getByTestId('deposit-processing-relay-again'));
     await settle();
 
-    // The record went back to storage, and the start claimed it again for a new row.
-    expect(savePendingRelayDeposit).toHaveBeenCalledWith(expect.objectContaining({ id: 'stored-1' }));
+    // The record went back to storage under a new id, since the failed row holds the old one, and the start took it
+    // for a new row with that id.
+    expect(savePendingRelayDeposit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: expect.stringMatching(/^pending-/), address: RELAY })
+    );
+    const again = jest.mocked(savePendingRelayDeposit).mock.calls.at(-1)?.[0];
     expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(2);
+    expect(jest.mocked(initiateBridgedReceiveTransaction).mock.calls[1]?.[0]).toMatchObject({
+      pendingRelayDepositId: again?.id
+    });
     expect(mockPending).toEqual([]);
   });
 
@@ -1723,13 +1968,16 @@ describe('EvmBridgeDepositScreen from a relay source: processing and success', (
     expect(screen.queryByTestId('deposit-processing-relay-again')).not.toBeInTheDocument();
   });
 
-  it('keeps a row with an open relay job in progress, whatever the Epoch store says', async () => {
+  // The processing step follows the tracked row alone. A row that is still `submitting` with its relay job shows
+  // "in progress", even while the Epoch store reads `failed`: only the row's own phase shows a failure.
+  it('shows a submitting row with a relay job as in progress while the Epoch store reads failed', async () => {
     await startEthDeposit();
     Object.assign(mockEpochState, { status: 'failed', flow: 'evm-to-miden', error: 'sdk said no' });
     await setRow('submitting', { relayJob: JOB });
 
     expect(stepState(1)).toBe('now');
     expect(screen.queryByTestId('deposit-processing-failed')).not.toBeInTheDocument();
+    expect(screen.queryByText('sdk said no')).not.toBeInTheDocument();
     expect(screen.queryByText(/retry/)).not.toBeInTheDocument();
     expect(mockEpochState.quoteEVMToMiden).not.toHaveBeenCalled();
     expect(mockEpochState.quoteEVMToMidenSend).not.toHaveBeenCalled();

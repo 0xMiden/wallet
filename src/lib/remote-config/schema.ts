@@ -1,4 +1,5 @@
-import { isRecord } from 'lib/update/guards';
+import type { MidenNameDeployment } from 'lib/miden/name/deployment';
+import { isRecord, isStrictVersion } from 'lib/update/guards';
 import { SUPPORTED_CHAINS } from 'lib/walletconnect/config';
 
 import { evmChainSlug } from './chains';
@@ -51,6 +52,7 @@ export interface GuardianConfig {
   location: string;
   /** The Guardian base URL, without a trailing slash; unique in the list. */
   endpoint: string;
+  falconWalletKeyAckCommitment?: string;
   /** Who runs the operator, in one English sentence: the guardian step shows it under the operator's name. */
   about?: string;
   /** What kind of company runs the operator, in a short English line: the Change provider sheet shows it. */
@@ -205,6 +207,7 @@ export interface BridgeProviders {
 export interface BridgeConfig {
   network: string;
   version: number;
+  midenName?: MidenNameDeployment;
   'bridge-providers': BridgeProviders;
   supportedEvmChains: Record<string, SupportedEvmChainConfig>;
   features: {
@@ -277,6 +280,17 @@ export interface BridgeConfig {
    * `DEFAULT_DEPOSIT_MODE_CONFIG` without it.
    */
   deposit?: DepositModeConfig;
+  updates?: UpdatesConfig;
+}
+
+export const MAX_HARD_UPDATE_BREAKPOINTS = 64;
+
+export interface UpdatesConfig {
+  /**
+   * Strict `major.minor.patch` versions that require a forced upgrade.
+   * Any build strictly behind any listed version is blocked until upgraded.
+   */
+  hardBreakpoints: string[];
 }
 
 /**
@@ -402,6 +416,7 @@ const LOCAL_HTTP_HOSTS = ['127.0.0.1', 'localhost'];
 // The `nearIntents` key rules: a Miden asset id, and an origin chain as the 1Click API names its blockchain.
 const NEAR_INTENTS_MIDEN_ASSET_KEY = /^[a-z][a-z0-9-]*$/;
 const NEAR_INTENTS_CHAIN_KEY = /^[a-z][a-z0-9-]{0,31}$/;
+const PLAIN_SEMVER = /^\d+\.\d+\.\d+$/;
 
 // Each check throws on a violation and parseBridgeConfig catches once: one bad known field rejects the document.
 // What this build does not know or cannot complete (a newer chain, route, token or output) is left out instead, so
@@ -891,6 +906,13 @@ function guardianLabel(value: unknown, maxLength = MAX_GUARDIAN_LABEL_LENGTH): s
 
 function readGuardian(value: unknown, url: (value: unknown) => string): GuardianConfig {
   if (!isRecord(value)) return invalid();
+  const { falconWalletKeyAckCommitment } = value;
+  if (
+    falconWalletKeyAckCommitment !== undefined &&
+    (typeof falconWalletKeyAckCommitment !== 'string' || !/^0x[0-9a-f]{64}$/.test(falconWalletKeyAckCommitment))
+  ) {
+    return invalid();
+  }
   // Optional: without them the wallet shows its bundled words for the id, else `operatedBy`.
   const about = value.about === undefined ? undefined : guardianLabel(value.about, MAX_GUARDIAN_ABOUT_LENGTH);
   const kind = value.kind === undefined ? undefined : guardianLabel(value.kind, MAX_GUARDIAN_KIND_LENGTH);
@@ -900,6 +922,7 @@ function readGuardian(value: unknown, url: (value: unknown) => string): Guardian
     operatedBy: guardianLabel(value.operatedBy),
     location: guardianLabel(value.location),
     endpoint: url(value.endpoint),
+    ...(falconWalletKeyAckCommitment === undefined ? {} : { falconWalletKeyAckCommitment }),
     ...(about === undefined ? {} : { about }),
     ...(kind === undefined ? {} : { kind })
   };
@@ -991,6 +1014,19 @@ function readEarn(value: unknown, earnEnabled: boolean, chains: unknown): { vaul
   return { vaults };
 }
 
+function readUpdates(value: unknown): UpdatesConfig | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return invalid();
+  if (value.hardBreakpoints === undefined) return undefined;
+  if (!Array.isArray(value.hardBreakpoints) || value.hardBreakpoints.length > MAX_HARD_UPDATE_BREAKPOINTS) {
+    return invalid();
+  }
+  const hardBreakpoints = value.hardBreakpoints.map(item =>
+    typeof item === 'string' && PLAIN_SEMVER.test(item) && isStrictVersion(item) ? item : invalid()
+  );
+  return { hardBreakpoints: Array.from(new Set(hardBreakpoints)) };
+}
+
 function readConfig(
   body: unknown,
   network: string,
@@ -1044,6 +1080,17 @@ function readConfig(
   const backup = readBackup(body.backup, featureSwitch(features, 'encryptedBackup'));
   const relay = readRelay(body.relay, featureSwitch(features, 'relayDeposit'));
   const deposit = readDeposit(body.deposit);
+  const midenName = read(body, 'midenName', value => {
+    const input = record(value);
+    if (!isSafeIntegerInRange(input.registryCreationBlock, 0, 0xffff_ffff)) return invalid();
+    return {
+      enabled: requiredBoolean(input.enabled),
+      registryAccountIdHex: midenAccountId(input.registryAccountIdHex),
+      paymentFaucetIdHex: midenAccountId(input.paymentFaucetIdHex),
+      registryCreationBlock: input.registryCreationBlock
+    };
+  });
+  const updates = readUpdates(body.updates);
   return {
     network,
     version,
@@ -1080,7 +1127,9 @@ function readConfig(
     ...(backup === undefined ? {} : { backup }),
     ...(relay === undefined ? {} : { relay }),
     ...(deposit === undefined ? {} : { deposit }),
-    ...(geo === undefined ? {} : { geo })
+    ...(midenName === undefined ? {} : { midenName }),
+    ...(geo === undefined ? {} : { geo }),
+    ...(updates === undefined ? {} : { updates })
   };
 }
 

@@ -1,10 +1,11 @@
 import React, { type FC, useEffect, useRef, useState } from 'react';
 
-import { PrivateDataPermission } from '@miden-sdk/miden-wallet-adapter-base';
+import { AllowedPrivateData, PrivateDataPermission } from '@miden-sdk/miden-wallet-adapter-base';
 import * as Dialog from '@radix-ui/react-dialog';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
+import { ConnectRequest } from 'app/confirm/ConnectRequest';
 import { TransactionNoteFlow } from 'app/confirm/TransactionNoteFlow';
 import { ReactComponent as BreadLogo } from 'app/icons/brand/new-bread.svg';
 import { DappNetworkMismatchNotice } from 'components/DappNetworkMismatchNotice';
@@ -12,6 +13,7 @@ import { SpendingLimitChallenge } from 'components/SpendingLimitChallenge';
 import { OriginatorChip } from 'components/tx-stage/OriginatorChip';
 import { storyFromMessages } from 'components/tx-stage/tx-story';
 import { TxStory } from 'components/tx-stage/TxStory';
+import { Button, ButtonVariant } from 'components/ui/Button';
 import { ErrorLine } from 'components/ui/ErrorLine';
 import { useSprings } from 'lib/animation';
 import { confirmSensitiveAction } from 'lib/biometric';
@@ -29,6 +31,7 @@ import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
+import { useWalletStore } from 'lib/store';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { HOST_MODAL_LAYER, useImperativeModalFocus } from 'lib/ui/host-modal';
 import { truncateAddress } from 'utils/string';
@@ -79,8 +82,29 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
     request.allowedPrivateData
   );
   const allowedPrivateDataList = formatAllowedPrivateData(request.allowedPrivateData);
-  const [standingAccessAcknowledged, setStandingAccessAcknowledged] = useState(false);
-  const [showSpendingLimitChallenge, setShowSpendingLimitChallenge] = useState(false);
+  const [acknowledgedRequestId, setAcknowledgedRequestId] = useState<string | null>(null);
+  // Scope consent to the request id shown during render so a replacement never inherits the
+  // previous request's checkbox state even on the frame before passive effects flush.
+  const standingAccessAcknowledged = acknowledgedRequestId === request.id;
+  const setStandingAccessAcknowledged = (checked: boolean) => setAcknowledgedRequestId(checked ? request.id : null);
+  // A connect request is drawn by the extension window's own view (`ConnectRequest`), which shows the
+  // account by name: it is used when the account the request answers with is the one in the store,
+  // and the sheet's older body stays for every other case.
+  const currentAccount = useWalletStore(state => state.currentAccount);
+  const connectAccount =
+    request.type === 'connect' &&
+    accountId !== null &&
+    currentAccount &&
+    sameWalletAccountId(accountId, currentAccount.publicKey)
+      ? currentAccount
+      : null;
+  // What this approval grants, as `resolveApproval` reports it: standing access only once the box is ticked.
+  const grantedPrivateDataPermission =
+    requestsStandingPrivateData && !standingAccessAcknowledged
+      ? PrivateDataPermission.UponRequest
+      : (request.privateDataPermission ?? PrivateDataPermission.UponRequest);
+  const [spendingLimitRequestId, setSpendingLimitRequestId] = useState<string | null>(null);
+  const showSpendingLimitChallenge = spendingLimitRequestId === request.id;
   // Kept with the request whose prompt failed and shown only while that request is on screen, so a
   // rejection that lands after a replacement never reads as the new request's failure.
   const [approvalError, setApprovalError] = useState<{
@@ -117,9 +141,9 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
     resolvedRef.current = false;
     pendingApprovalRef.current = false;
     currentRequestIdRef.current = request.id;
-    setShowSpendingLimitChallenge(false);
+    setSpendingLimitRequestId(null);
     setApprovalError(null);
-    setStandingAccessAcknowledged(false);
+    setAcknowledgedRequestId(null);
     return () => {
       currentRequestIdRef.current = null;
     };
@@ -164,10 +188,7 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
         // Standing access is granted only on an explicit affirmative gesture.
         // Approving without ticking the box downgrades to `UponRequest` (each
         // read prompts) instead of silently honouring what the dApp asked for.
-        privateDataPermission:
-          requestsStandingPrivateData && !standingAccessAcknowledged
-            ? PrivateDataPermission.UponRequest
-            : (request.privateDataPermission ?? PrivateDataPermission.UponRequest),
+        privateDataPermission: grantedPrivateDataPermission,
         // Mobile has no confirm-popup equivalent of ConfirmPage, which reads this
         // for the extension; without it the backend hard-coded delegated proving
         // and silently overrode the user's Delegated-proving setting.
@@ -182,7 +203,7 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
     if (!canApprove || resolvedRef.current || pendingApprovalRef.current) return;
     setApprovalError(null);
     if (request.spendingLimitAssessment !== undefined) {
-      setShowSpendingLimitChallenge(true);
+      setSpendingLimitRequestId(request.id);
       return;
     }
     const requestId = request.id;
@@ -269,114 +290,150 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
               transition={springs.sheetPresent}
             >
               <div className="tx-stage-grabber sm:hidden" aria-hidden="true" />
-              {/* Header. The orange rule sits under the title, same as the extension window. */}
-              <div className="flex shrink-0 flex-col px-6 pt-5">
-                <div className="flex items-center pb-4">
-                  <BreadLogo className="shrink-0" style={{ width: 32, height: 'auto' }} aria-label={t('appName')} />
-                </div>
-                {/* The injected providers send only the page's hostname as appMeta.name, so any other name is forged. */}
-                <OriginatorChip
-                  origin={request.origin}
-                  testId="dapp-confirmation-origin"
-                  titleWrap={name => (
-                    <Dialog.Title asChild>
-                      <h2 className="m-0">{name}</h2>
-                    </Dialog.Title>
-                  )}
-                />
-                <div className="tx-stage-rule mt-4" aria-hidden="true" />
-              </div>
+              {connectAccount ? (
+                // The connect view draws its own top (the tiles and the site in large type). The dialog still
+                // needs a title, and the sheet its one fixed anchor: the origin, under the id the E2E reads.
+                <Dialog.Title asChild>
+                  <h2 className="sr-only" data-testid="dapp-confirmation-origin" title={request.origin}>
+                    {request.origin}
+                  </h2>
+                </Dialog.Title>
+              ) : (
+                <>
+                  {/* Header. The orange rule sits under the title, same as the extension window. */}
+                  <div className="flex shrink-0 flex-col px-6 pt-5">
+                    <div className="flex items-center pb-4">
+                      <BreadLogo className="shrink-0" style={{ width: 32, height: 'auto' }} aria-label={t('appName')} />
+                    </div>
+                    {/* The injected providers send only the page's hostname as appMeta.name, so any other name is forged. */}
+                    <OriginatorChip
+                      origin={request.origin}
+                      testId="dapp-confirmation-origin"
+                      titleWrap={name => (
+                        <Dialog.Title asChild>
+                          <h2 className="m-0">{name}</h2>
+                        </Dialog.Title>
+                      )}
+                    />
+                    <div className="tx-stage-rule mt-4" aria-hidden="true" />
+                  </div>
+                </>
+              )}
 
               {/* Body */}
               <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-5 wrap-anywhere">
-                <p className="mb-4 text-sm text-text-muted">
-                  {t(confirmationPromptKey(request.type), confirmationPromptValues(request))}
-                </p>
-
-                {request.type === 'loginSign' && (
-                  <p className="mb-4 text-body-sm text-ink">{t('loginSignatureNote', { domain: request.domain })}</p>
-                )}
-
-                {isTransaction && transactionMessages.length > 0 && !request.noteFlow && (
-                  <TxStory hops={storyFromMessages(transactionMessages, { incoming: request.type === 'consume' })} />
-                )}
-
-                {isTransaction && transactionMessages.length > 0 && (
-                  <div className="tx-stage-list mb-4 rounded-xl bg-fill p-4">
-                    {transactionMessages.map((msg, i) => (
-                      <div
-                        key={i}
-                        data-testid="dapp-confirmation-message"
-                        className="border-b border-border-light py-1 text-xs text-text-muted last:border-b-0 last:pb-0 first:pt-0"
-                      >
-                        {msg}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {request.type === 'transaction' &&
-                  request.noteFlow !== undefined &&
-                  (request.noteFlow ? (
-                    <TransactionNoteFlow flow={request.noteFlow} account={accountId ?? undefined} />
-                  ) : (
-                    <p className="mb-4 text-sm text-muted">{t('verifiedNoteDetailsUnavailable')}</p>
-                  ))}
-
-                {!isTransaction && (
-                  <div className="mb-4 rounded-xl bg-grey-50 p-4">
-                    <p className="mb-1 text-xs text-grey-500">{t('account')}</p>
-                    <p className="font-inter text-sm text-grey-900">
-                      {shownAccountId ? truncateAddress(shownAccountId) : t('noAccountSelected')}
+                {connectAccount ? (
+                  <ConnectRequest
+                    origin={request.origin}
+                    account={connectAccount}
+                    isPublicAccount={connectAccount.isPublic}
+                    // The facts state what this approval grants, so they follow the box as it is ticked.
+                    privateDataPermission={grantedPrivateDataPermission}
+                    allowedPrivateData={request.allowedPrivateData ?? AllowedPrivateData.None}
+                    claimedNetwork={request.network}
+                    requireConsent={requestsStandingPrivateData}
+                    consentChecked={standingAccessAcknowledged}
+                    onConsentChange={setStandingAccessAcknowledged}
+                    error={
+                      shownError === undefined ? undefined : { message: shownError, errorId: shownErrorId ?? null }
+                    }
+                  />
+                ) : (
+                  <>
+                    <p className="mb-4 text-sm text-text-muted">
+                      {t(confirmationPromptKey(request.type), confirmationPromptValues(request))}
                     </p>
-                  </div>
-                )}
 
-                {request.type === 'connect' && (
-                  <div className="mb-4 rounded-xl bg-grey-50 p-4" data-testid="private-data-scope">
-                    <p className="text-sm font-semibold text-grey-900">
-                      {requestsStandingPrivateData ? t('privateDataAccessAuto') : t('privateDataAccessUponRequest')}
-                    </p>
-                    {requestsStandingPrivateData ? (
-                      <>
-                        <p className="mt-1 text-xs text-grey-500">{t('accessWillBeGranted')}</p>
-                        <p className="text-xs font-semibold text-grey-900">{allowedPrivateDataList}</p>
-                        <p className="mt-2 text-xs text-grey-500">{t('confirmPrivateDataPermissionDescription')}</p>
-                        <label
-                          className="mt-3 flex items-start gap-2 text-xs text-grey-900"
-                          htmlFor="dapp-standing-private-data"
-                        >
-                          <input
-                            id="dapp-standing-private-data"
-                            type="checkbox"
-                            checked={standingAccessAcknowledged}
-                            onChange={event => setStandingAccessAcknowledged(event.target.checked)}
-                          />
-                          <span className="min-w-0">{t('confirmRisk')}</span>
-                        </label>
-                      </>
-                    ) : (
-                      <p className="mt-1 text-xs text-grey-500">{t('confirmationRequired')}</p>
+                    {request.type === 'loginSign' && (
+                      <p className="mb-4 text-body-sm text-ink">
+                        {t('loginSignatureNote', { domain: request.domain })}
+                      </p>
                     )}
-                  </div>
-                )}
 
-                <div className="rounded-xl bg-fill p-4">
-                  <p className="mb-1 text-xs text-text-muted">{t('network')}</p>
-                  {/* Every request runs on the wallet's own network; `request.network` is only the dApp's claim. */}
-                  <p className="text-sm text-ink" data-testid="dapp-confirmation-network">
-                    {t(getEffectiveNetworkName())}
-                  </p>
-                </div>
+                    {isTransaction && transactionMessages.length > 0 && !request.noteFlow && (
+                      <TxStory
+                        hops={storyFromMessages(transactionMessages, { incoming: request.type === 'consume' })}
+                      />
+                    )}
 
-                {request.type === 'connect' && (
-                  <DappNetworkMismatchNotice claimedNetwork={request.network} className="mt-3" />
-                )}
+                    {isTransaction && transactionMessages.length > 0 && (
+                      <div className="tx-stage-list mb-4 rounded-xl bg-fill p-4">
+                        {transactionMessages.map((msg, i) => (
+                          <div
+                            key={i}
+                            data-testid="dapp-confirmation-message"
+                            className="border-b border-border-light py-1 text-xs text-text-muted last:border-b-0 last:pb-0 first:pt-0"
+                          >
+                            {msg}
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
-                {shownError !== undefined && (
-                  <ErrorLine errorId={shownErrorId} data-testid="dapp-approval-error" className="mt-3">
-                    {shownError}
-                  </ErrorLine>
+                    {request.type === 'transaction' &&
+                      request.noteFlow !== undefined &&
+                      (request.noteFlow ? (
+                        <TransactionNoteFlow flow={request.noteFlow} account={accountId ?? undefined} />
+                      ) : (
+                        <p className="mb-4 text-sm text-muted">{t('verifiedNoteDetailsUnavailable')}</p>
+                      ))}
+
+                    {!isTransaction && (
+                      <div className="mb-4 rounded-xl bg-grey-50 p-4">
+                        <p className="mb-1 text-xs text-grey-500">{t('account')}</p>
+                        <p className="font-inter text-sm text-grey-900">
+                          {shownAccountId ? truncateAddress(shownAccountId) : t('noAccountSelected')}
+                        </p>
+                      </div>
+                    )}
+
+                    {request.type === 'connect' && (
+                      <div className="mb-4 rounded-xl bg-grey-50 p-4" data-testid="private-data-scope">
+                        <p className="text-sm font-semibold text-grey-900">
+                          {requestsStandingPrivateData ? t('privateDataAccessAuto') : t('privateDataAccessUponRequest')}
+                        </p>
+                        {requestsStandingPrivateData ? (
+                          <>
+                            <p className="mt-1 text-xs text-grey-500">{t('accessWillBeGranted')}</p>
+                            <p className="text-xs font-semibold text-grey-900">{allowedPrivateDataList}</p>
+                            <p className="mt-2 text-xs text-grey-500">{t('confirmPrivateDataPermissionDescription')}</p>
+                            <label
+                              className="mt-3 flex items-start gap-2 text-xs text-grey-900"
+                              htmlFor="dapp-standing-private-data"
+                            >
+                              <input
+                                id="dapp-standing-private-data"
+                                type="checkbox"
+                                checked={standingAccessAcknowledged}
+                                onChange={event => setStandingAccessAcknowledged(event.target.checked)}
+                              />
+                              <span className="min-w-0">{t('confirmRisk')}</span>
+                            </label>
+                          </>
+                        ) : (
+                          <p className="mt-1 text-xs text-grey-500">{t('confirmationRequired')}</p>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="rounded-xl bg-fill p-4">
+                      <p className="mb-1 text-xs text-text-muted">{t('network')}</p>
+                      {/* Every request runs on the wallet's own network; `request.network` is only the dApp's claim. */}
+                      <p className="text-sm text-ink" data-testid="dapp-confirmation-network">
+                        {t(getEffectiveNetworkName())}
+                      </p>
+                    </div>
+
+                    {request.type === 'connect' && (
+                      <DappNetworkMismatchNotice claimedNetwork={request.network} className="mt-3" />
+                    )}
+
+                    {shownError !== undefined && (
+                      <ErrorLine errorId={shownErrorId} data-testid="dapp-approval-error" className="mt-3">
+                        {shownError}
+                      </ErrorLine>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -387,24 +444,51 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
                   'pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5'
                 ].join(' ')}
               >
-                <button
-                  type="button"
-                  data-testid="dapp-confirmation-deny"
-                  onClick={handleDeny}
-                  className="flex-1 rounded-full border-2 border-orange-500 bg-surface-solid px-6 py-3 text-sm font-semibold text-orange-500 hover:bg-orange-50 dark:hover:bg-orange-500/10"
-                >
-                  {t('deny')}
-                </button>
-                <button
-                  ref={approveButtonRef}
-                  data-testid="dapp-confirmation-approve"
-                  type="button"
-                  onClick={handleApprove}
-                  disabled={!canApprove}
-                  className="tx-stage-cta flex-1 rounded-full bg-primary-500 px-6 py-3 text-sm font-semibold text-pure-white hover:bg-primary-600 disabled:cursor-not-allowed disabled:bg-primary-200"
-                >
-                  {isTransaction ? t('confirm') : previousAttemptError === undefined ? t('approve') : t('retry')}
-                </button>
+                {connectAccount ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant={ButtonVariant.Secondary}
+                      className="min-w-0 flex-1"
+                      onClick={handleDeny}
+                      data-testid="dapp-confirmation-deny"
+                    >
+                      {t('deny')}
+                    </Button>
+                    <Button
+                      ref={approveButtonRef}
+                      type="button"
+                      variant={ButtonVariant.Primary}
+                      className="min-w-0 flex-1"
+                      disabled={!canApprove}
+                      onClick={handleApprove}
+                      data-testid="dapp-confirmation-approve"
+                    >
+                      {previousAttemptError === undefined ? t('connect') : t('retry')}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="dapp-confirmation-deny"
+                      onClick={handleDeny}
+                      className="flex-1 rounded-full border-2 border-primary-500 bg-surface-solid px-6 py-3 text-sm font-semibold text-primary-500 hover:bg-primary-50 dark:hover:bg-primary-500/10"
+                    >
+                      {t('deny')}
+                    </button>
+                    <button
+                      ref={approveButtonRef}
+                      data-testid="dapp-confirmation-approve"
+                      type="button"
+                      onClick={handleApprove}
+                      disabled={!canApprove}
+                      className="tx-stage-cta flex-1 rounded-full bg-primary-500 px-6 py-3 text-sm font-semibold text-pure-white hover:bg-primary-600 disabled:cursor-not-allowed disabled:bg-primary-200"
+                    >
+                      {isTransaction ? t('confirm') : previousAttemptError === undefined ? t('approve') : t('retry')}
+                    </button>
+                  </>
+                )}
               </div>
             </motion.div>
           </motion.div>
@@ -420,7 +504,7 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
         <SpendingLimitChallenge
           assessment={request.spendingLimitAssessment}
           onResult={authorization => {
-            setShowSpendingLimitChallenge(false);
+            setSpendingLimitRequestId(null);
             if (authorization === undefined) {
               handleDeny();
             } else {

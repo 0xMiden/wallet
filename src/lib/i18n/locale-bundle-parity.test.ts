@@ -202,6 +202,12 @@ describe('runtime locale bundles (the files src/i18n.ts actually renders from)',
     expect(loadFlat('tr').openLinkAction).toBe('Aç');
   });
 
+  it('names the Turkish private-key prompt as a reveal', () => {
+    expect(loadFlat('tr').authReasonRevealPrivateKey).toBe('Özel anahtarınızı ifşa edin');
+    expect(msg(loadMessages('tr'), 'authReasonRevealPrivateKey')).toBe('Özel anahtarınızı ifşa edin');
+    expect(enSource['authReasonRevealPrivateKey']).toBe('Reveal your private key');
+  });
+
   it('renders the Japanese "Continue" action as 続ける, not 続きを読む (read more), in the bundle the UI reads', () => {
     expect(loadFlat('ja').continue).toBe('続ける');
   });
@@ -382,4 +388,20 @@ it('preserves absence and technical meaning in transaction note translations', (
     expect(entry?.placeholders).toEqual(en[key]?.placeholders);
   }
   expect(loadFlat('pt').noOutputNotes).not.toBe(loadFlat('pt').transactionOutputNotes);
+});
+
+it('says tokens without price history were left out of the performance figures', () => {
+  const notes = [
+    { locale: 'es', expected: 'Sin historial de precios, excluido: $symbols$' },
+    { locale: 'fr', expected: 'Pas d’historique des cours, omis : $symbols$' },
+    { locale: 'pt', expected: 'Sem histórico de preços, omitido: $symbols$' },
+    { locale: 'ru', expected: 'Нет истории цен, не учтено: $symbols$' },
+    { locale: 'uk', expected: 'Немає історії цін, не враховано: $symbols$' }
+  ];
+  for (const { locale, expected } of notes) {
+    expect(loadFlat(locale).commandAiPerformanceNoteNoHistory).toBe(expected);
+    const entry = loadMessages(locale).commandAiPerformanceNoteNoHistory;
+    expect(entry?.message).toBe(expected);
+    expect(entry?.englishSource).toBe(enSource.commandAiPerformanceNoteNoHistory);
+  }
 });

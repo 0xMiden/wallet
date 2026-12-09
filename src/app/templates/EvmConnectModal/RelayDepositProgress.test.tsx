@@ -1,9 +1,31 @@
-import { act, renderHook } from '@testing-library/react';
+import React from 'react';
+
+import { act, render, renderHook, screen } from '@testing-library/react';
 
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { ITransaction } from 'lib/miden/db/types';
+import type { AssetMetadata } from 'lib/miden/metadata/types';
 
-import { canRelayAgain, hasOpenRelayJob, relayDepositProgressOf, useOpenRelayJob } from './RelayDepositProgress';
+import {
+  canRelayAgain,
+  hasOpenRelayJob,
+  RelayDepositProgress,
+  relayDepositProgressOf,
+  useOpenRelayJob
+} from './RelayDepositProgress';
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key })
+}));
+jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
+const mockAssetsMetadata: Record<string, AssetMetadata> = {
+  'eth-faucet': { symbol: 'ETH', name: 'Ether', decimals: 6 }
+};
+jest.mock('lib/store', () => ({
+  useWalletStore: (select: (state: { assetsMetadata: Record<string, AssetMetadata> }) => unknown) =>
+    select({ assetsMetadata: mockAssetsMetadata })
+}));
+jest.mock('app/hooks/useMidenFaucetId', () => ({ __esModule: true, default: () => null }));
 
 const JOB: RelayJobRef = { chainId: 1, id: `0x${'ab'.repeat(32)}`, deadline: 1 };
 
@@ -89,5 +111,49 @@ describe('useOpenRelayJob', () => {
     expect(result.current).toBe(false);
     unmount();
     expect(mockUnsubscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('RelayDepositProgress', () => {
+  it('shows the credited amount and exact difference on the settled deposit receipt', () => {
+    render(
+      <RelayDepositProgress
+        txId="tx"
+        sent={{ value: { amount: 150n, decimals: 2 }, symbol: 'ETH', rounding: 'exact' }}
+        received={{ value: { amount: '1.49' }, symbol: 'ETH', rounding: 'down' }}
+        networkName="Base"
+        routeName="Agglayer"
+        slow={false}
+        onDone={jest.fn()}
+        onDepositAgain={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('deposit-badge-received')).toHaveTextContent('1.49 ETH');
+
+    act(() => mockNext?.(rowWith({ phase: 'delivering', outputAmount: '1.496' })));
+    expect(screen.getByTestId('deposit-badge-received')).toHaveTextContent('1.496 ETH');
+
+    act(() =>
+      mockNext?.({
+        ...rowWith({ phase: 'received', outputAmount: '1.496' }),
+        amount: 1_497_000n,
+        faucetId: 'eth-faucet'
+      })
+    );
+
+    expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('1.497 ETH');
+    expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('0.003 ETH');
+    expect(screen.getByTestId('deposit-success-fee')).toHaveTextContent('depositFlowFundedMinusReceived');
+
+    act(() =>
+      mockNext?.({
+        ...rowWith({ phase: 'received', outputAmount: '1.496' }),
+        amount: 1_497_000n,
+        faucetId: 'unknown-faucet'
+      })
+    );
+    expect(screen.getByTestId('deposit-success-received')).toHaveTextContent(/^received\s*ETH$/);
+    expect(screen.queryByTestId('deposit-success-fee')).not.toBeInTheDocument();
   });
 });

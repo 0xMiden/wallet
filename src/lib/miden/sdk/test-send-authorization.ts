@@ -28,6 +28,8 @@ export async function awaitTestSendAuthorization(
     if (required !== undefined) throw new Error('Missing required native send authorization');
     return;
   }
+  if (isRecord(required) && required.canary === true && (!guardian || kind !== 'swap'))
+    throw new Error('Wallet canary requires the Guardian swap pipeline');
   if (
     !isRecord(policy) ||
     (required !== undefined &&

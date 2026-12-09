@@ -2,13 +2,7 @@ import type { Address, Hex } from 'viem';
 
 import { isRecord } from 'lib/update/guards';
 
-import {
-  RELAY_ERROR_CODES,
-  RelayApiError,
-  RelayFeeTooLowError,
-  RelayUnavailableError,
-  type RelayErrorCode
-} from './errors';
+import { RELAY_ERROR_CODES, RelayApiError, RelayUnavailableError, type RelayErrorCode } from './errors';
 import type {
   RelayAccount,
   RelayFeeEstimate,
@@ -30,6 +24,11 @@ const UINT256_LIMIT = 1n << 256n;
 /** The longest wait this client takes from the service: one hour. */
 export const MAX_RETRY_AFTER_SECONDS = 3600;
 const MAX_MESSAGE_LENGTH = 500;
+
+/** True when two hex strings (addresses, hashes) are equal in any case. */
+export function sameHex(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
 
 function malformed(what: string): RelayUnavailableError {
   return new RelayUnavailableError('bad_response', `relay: ${what} does not match the contract`);
@@ -251,18 +250,9 @@ function readRetryAfter(value: unknown, header: string | null): number | undefin
   return /^\d+$/.test(trimmed) ? Math.min(Number(trimmed), MAX_RETRY_AFTER_SECONDS) : undefined;
 }
 
-/** The required fee of a `fee_too_low` body: a decimal string in range, else null. */
-function readRequiredFee(value: unknown): bigint | null {
-  if (typeof value !== 'string' || !DECIMAL.test(value)) return null;
-  const amount = BigInt(value);
-  return amount < UINT256_LIMIT ? amount : null;
-}
-
 /**
  * The error of a response that is not 200. A body without a string `error` field throws `RelayUnavailableError`.
- * A malformed `id` on `busy` is left out. A `fee_too_low` body with a valid `required` and `token` gives a
- * `RelayFeeTooLowError`; without them it gives a `RelayApiError` with the same code, as the relay still refused the
- * job.
+ * A malformed `id` on `busy` is left out. Extra fields on an error body are ignored.
  */
 export function parseRelayError(status: number, body: unknown, retryAfterHeader: string | null): RelayApiError {
   const value = record(body, 'the error body');
@@ -270,11 +260,6 @@ export function parseRelayError(status: number, body: unknown, retryAfterHeader:
   const code = readErrorCode(value.error);
   const text = typeof value.message === 'string' ? value.message.slice(0, MAX_MESSAGE_LENGTH) : 'request failed';
   const message = `relay (${status} ${value.error.slice(0, 64)}): ${text}`;
-  if (code === 'fee_too_low') {
-    const required = readRequiredFee(value.required);
-    const token = lowerAddress(value.token);
-    if (required !== null && token !== null) return new RelayFeeTooLowError(status, message, required, token);
-  }
   const id = lowerHash(value.id) ?? undefined;
   return new RelayApiError(code, status, message, readRetryAfter(value.retryAfter, retryAfterHeader), id);
 }

@@ -24,8 +24,7 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { USDCX_DECIMALS } from 'lib/usdcx/constant';
 import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
-import { buildExecutorBurnIntent, quoteExecutorBurn } from 'lib/usdcx/executor';
-import { executorSendSplit } from 'lib/usdcx/executor-send';
+import { quoteExecutorBurnForBudget } from 'lib/usdcx/executor';
 import { type DepositAddressStatus, DepositAddressView } from 'screens/deposit-flow/DepositAddressView';
 import { DepositAmountView } from 'screens/deposit-flow/DepositAmountView';
 import { DepositQrSheet } from 'screens/deposit-flow/DepositQrSheet';
@@ -34,13 +33,21 @@ import { DepositRouteSheet } from 'screens/deposit-flow/DepositRouteSheet';
 import { DepositTokenSheet } from 'screens/deposit-flow/DepositTokenSheet';
 import { OPEN_WALLET_ACTION_ENABLED, OpenWalletSheet } from 'screens/deposit-flow/OpenWalletSheet';
 import { DepositNotice } from 'screens/deposit-flow/parts';
-import type { DepositFee, DepositLayout } from 'screens/deposit-flow/types';
+import type { DepositLayout } from 'screens/deposit-flow/types';
 
 import { errorMessage } from './deposit-errors';
 import { depositSheetOf } from './deposit-handover';
 import { arrivalKeyOf, mergeRouteOptions } from './deposit-routes';
-import { lowerHexAddress, midenUsdcDecimalsOf, quoteFailedFor, sendReady } from './deposit-screen-helpers';
-import type { DepositError, EvmBridgeDepositScreenProps } from './deposit-screen-types';
+import {
+  arrivalBurnStale,
+  circleRelayFeeEstimateOf,
+  circleRelayFeeLabelOf,
+  lowerHexAddress,
+  midenUsdcDecimalsOf,
+  quoteFailedFor,
+  sendReady
+} from './deposit-screen-helpers';
+import type { ConfirmResult, DepositError, EvmBridgeDepositScreenProps } from './deposit-screen-types';
 import {
   amountValueText,
   amountValueUsd,
@@ -51,15 +58,28 @@ import {
   relayRouteView,
   unitsValue
 } from './relay-amounts';
-import { arrivalPricingDue, DepositFundsShortError, priceRelayArrival } from './relay-arrival-fee';
+import {
+  ARRIVAL_PRICING_MAX_ATTEMPTS,
+  ARRIVAL_PRICING_MAX_REPRICES,
+  ARRIVAL_PRICING_RETRY_MS,
+  arrivalPricingDue,
+  arrivalPricingStale,
+  DepositFundsShortError,
+  isFinalPricingError,
+  pricedFeesOf,
+  priceRelayArrival,
+  reserveMissingForDeduct
+} from './relay-arrival-fee';
 import { arrivalTermsHold, reviewedReceiveUnits } from './relay-arrival-terms';
 import {
-  claimPendingRelayDeposit,
   decodeRelayDepositForm,
   encodeRelayDepositForm,
+  type PendingDepositStart,
   pendingRelayDepositOf,
   relayRouteOf,
-  type RelayRoute
+  type RelayRoute,
+  startPendingRelayDeposit,
+  trackedRelayDeposit
 } from './relay-deposit-record';
 import {
   arrivalReceiveFloor,
@@ -160,8 +180,8 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     epochSend,
     requote,
     quotedTokenIn,
-    arrivalFee,
-    setArrivalFee,
+    arrivalBurn,
+    setArrivalBurn,
     usdcxQuoteFailedFor,
     usdcxQuotedFeeUnits,
     setupToken,
@@ -203,6 +223,8 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   const sendAtRequest = useRef<EpochSendQuote | null>(null);
   // The pending deposit whose start asked for that quote.
   const quoteRequestedFor = useRef<string | null>(null);
+  // How many times each pending deposit was priced again because its exact fees were too old for the start.
+  const repricings = useRef(new Map<string, number>());
 
   // The state setters and `confirming` that the shared core gives keep one identity for the life of the screen, so
   // they are in the lists below only for the lint rule: they never run a hook again.
@@ -217,7 +239,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     let cancelled = false;
     setRelayStep('restoring');
     readPendingRelayDeposits(relayAccountKey)
-      .then(deposits => {
+      .then(async deposits => {
         if (cancelled) return;
         const deposit = deposits.find(entry => entry.id === pendingDepositId);
         const form = deposit?.address === relayAddress ? decodeRelayDepositForm(deposit.form) : null;
@@ -225,6 +247,8 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
           setRelayStep('amount');
           return;
         }
+        const tracked = await trackedRelayDeposit(deposit);
+        if (cancelled) return;
         setPickedChainId(form.chainId);
         selectTokenRef.current(form.token);
         setRoute(form.route);
@@ -232,7 +256,12 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
         setRelayStartError(null);
         setStartPhase('idle');
         setPendingDeposit(deposit);
-        setRelayStep('address');
+        if (tracked === undefined) {
+          setRelayStep('address');
+          return;
+        }
+        setBridgeTxId(tracked.id);
+        setRelayStep('processing');
       })
       .catch(err => {
         console.warn('[EvmBridgeDepositScreen] the pending deposit read failed', err);
@@ -246,6 +275,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     relayAccountKey,
     relayAddress,
     setAmount,
+    setBridgeTxId,
     setPendingDeposit,
     setPickedChainId,
     setRelayStep,
@@ -294,11 +324,8 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   // Two rows: the fee of the route, and the relay fee (`deduct` gas mode only; undefined in `sponsor` mode).
   const relayBridgeFee = relayView.bridgeFee;
   const relayGasFee = relayView.relayFee;
-  const circleRelayFeeLabel = relayRoute === 'usdcx' ? t('depositFlowRelayFeeLimit') : undefined;
-  const circleRelayFeeEstimate: DepositFee | undefined =
-    relayRoute === 'usdcx' && feeReserve.circleEstimate !== undefined
-      ? { kind: 'amount', value: { amount: feeReserve.circleEstimate, decimals: feeTokenDecimals } }
-      : undefined;
+  const circleRelayFeeLabel = circleRelayFeeLabelOf(relayRoute, t('depositFlowRelayFeeLimit'));
+  const circleRelayFeeEstimate = circleRelayFeeEstimateOf(relayRoute, feeReserve.circleEstimate, feeTokenDecimals);
   const relayFeeShare = relayView.feeShare;
   const relayUsd = amountValueUsd(unitsValue(typedUnits, sourceDecimals), depositPrice.priceUsd);
   const relayReceivedUsd = amountValueUsd(relayReceived, depositPrice.priceUsd);
@@ -440,7 +467,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
       return;
     }
     setRelayStartError(null);
-    setArrivalFee(null);
+    setArrivalBurn(null);
     setStartPhase('idle');
     setPendingDeposit(deposit);
     setRelayStep('address');
@@ -452,7 +479,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     relayRoute,
     relaySendUnits,
     relaySource,
-    setArrivalFee,
+    setArrivalBurn,
     setPendingDeposit,
     setRelayStep,
     sourceChainId,
@@ -473,12 +500,12 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     }
     setPendingDeposit(null);
     setRelayStartError(null);
-    setArrivalFee(null);
+    setArrivalBurn(null);
     quoteRequestedFor.current = null;
     setStartPhase('idle');
     setSlideResetKey(count => count + 1);
     setRelayStep('review');
-  }, [pendingDeposit, setArrivalFee, setPendingDeposit, setRelayStep, startPhase]);
+  }, [pendingDeposit, setArrivalBurn, setPendingDeposit, setRelayStep, startPhase]);
 
   // "Deposit X instead": Review again with what arrived as the typed amount. The typed amount is what the user sends on
   // every route, so what arrived is the new amount with no route-specific rule; the review quotes it again.
@@ -489,55 +516,67 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     setAmount(next);
   }, [leaveAddressStep, pendingDeposit, relayArrival, setAmount]);
 
-  // The start of the bridge for a pending deposit. The record is claimed first, so only one page or mount runs it; no
-  // row: the record goes back, the failure shows, and the deposit can start again.
+  // The start of the bridge for a pending deposit, as one storage turn of that deposit (`startPendingRelayDeposit`), so
+  // only one page or mount runs it. The record stays stored until the row exists: a page that ends before that leaves
+  // the record. No row: the record is still there, the failure shows, and the deposit can start again.
   const startRelayDeposit = useCallback(
     async (deposit: PendingRelayDeposit) => {
-      let claimed: PendingRelayDeposit | null;
+      let startResult: PendingDepositStart;
+      let result: ConfirmResult | undefined;
+      let trackedId: string | undefined;
       try {
-        claimed = await claimPendingRelayDeposit(deposit.accountPublicKey, deposit.id);
+        startResult = await startPendingRelayDeposit(deposit.accountPublicKey, deposit.id, async pending => {
+          const tracked = await trackedRelayDeposit(pending);
+          if (tracked !== undefined) {
+            trackedId = tracked.id;
+            return false;
+          }
+          result = await handleConfirm();
+          return result.kind === 'started';
+        });
       } catch (err) {
-        console.error('[EvmBridgeDepositScreen] the pending deposit claim failed', err);
+        console.error('[EvmBridgeDepositScreen] the pending deposit start failed', err);
         startedIds.current.delete(deposit.id);
         setStartPhase('idle');
         setRelayStartError({ text: errorMessage(err), id: 'raw_bridge_deposit_submit_failed' });
         return;
       }
       // Another page or mount started this deposit, or the user removed it: nothing starts here.
-      if (claimed === null) {
+      if (startResult === 'gone') {
         onExit();
         return;
       }
-      const result = await handleConfirm();
-      if (result.kind === 'started') {
+      if (startResult === 'started' || trackedId !== undefined) {
+        if (trackedId !== undefined) setBridgeTxId(trackedId);
         setRelayStep('processing');
         return;
       }
-      await savePendingRelayDeposit(claimed).catch(err =>
-        console.error('[EvmBridgeDepositScreen] the pending deposit could not be saved again', err)
-      );
       startedIds.current.delete(deposit.id);
       quoteRequestedFor.current = null;
       setStartPhase('idle');
       setRelayStartError(
-        result.kind === 'failed'
+        result?.kind === 'failed'
           ? result.error
           : { text: t('depositFlowStartFailedBody'), id: 'raw_bridge_deposit_submit_failed' }
       );
     },
-    [handleConfirm, onExit, setRelayStep, t]
+    [handleConfirm, onExit, setBridgeTxId, setRelayStep, t]
   );
 
   // The exact relay fee of a pending deposit whose funds are at the address (`priceRelayArrival`, `deduct` gas mode).
   // The pricing reads and quotes only: nothing is sent and no fee is paid before the deposit starts. A failure shows
   // on the address step, and nothing starts. The answer goes to `arrivalPricing`, and the start continues from `idle`.
+  // A refusal is final (`isFinalPricingError`). A relay failure that can pass with time gets the backoff series of a
+  // relay submit; any other read or transport failure is tried again (`ARRIVAL_PRICING_MAX_ATTEMPTS` tries).
   const priceArrival = useCallback(
     async (deposit: PendingRelayDeposit, source: RelaySource) => {
       // The pricing sends nothing, so a failure that can pass with time gets the backoff series of a relay submit
       // (`lib/evm-relay/retry`). The step shows that the bridge starts during the series, and the failure after it.
       const series = createRelayRetrySeries();
+      let attempt = 0;
       let priced = false;
       while (!priced && screenMounted.current) {
+        attempt += 1;
         try {
           const fees = await priceRelayArrival({
             deposit,
@@ -553,10 +592,13 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
             texts: relayFeeTexts,
             effects: relayArrivalEffects(source, sourceChainId, sourceTokenAddress)
           });
-          setArrivalPricing({ depositId: deposit.id, fees });
+          // Null: the deposit keeps the reserve of the review. It is an answer too, so the pricing is not asked again.
+          setArrivalPricing({ depositId: deposit.id, fees, pricedAt: Date.now() });
           priced = true;
         } catch (err) {
-          const wait = series.next(err);
+          const wait = isFinalPricingError(err)
+            ? null
+            : (series.next(err) ?? (attempt < ARRIVAL_PRICING_MAX_ATTEMPTS ? ARRIVAL_PRICING_RETRY_MS : null));
           if (wait === null) {
             console.error('[EvmBridgeDepositScreen] the relay fees of the deposit cannot be fixed', err);
             // An address that holds too little is not a fee problem: the step says what is true about the funds.
@@ -603,18 +645,41 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     if (relaySource === undefined || relayStep !== 'address' || pendingDeposit === null || !pendingServed) return;
     if (relayStartError !== null || startedIds.current.has(pendingDeposit.id)) return;
     if (relayArrival.state !== 'arrived') return;
-    // The exact relay fee first: the amounts of the deposit come from it. The answer sets the phase to `idle` again.
-    if (arrivalPricingDue(gasMode, pendingDeposit, arrivalPricing)) {
-      if (startPhase !== 'idle' || capHold || (relayRoute === 'usdcx' && usdcxSource === undefined)) return;
-      setStartPhase('pricing');
-      priceArrival(pendingDeposit, relaySource);
-      return;
-    }
     const termsChanged = () => {
       quoteRequestedFor.current = null;
       setStartPhase('idle');
       setRelayStartError({ text: t('depositFlowTermsChanged'), id: 'raw_bridge_deposit_failed' });
     };
+    // The record was reviewed with no relay fee and the relay now deducts one: every fee of the send would be refused
+    // after the row exists. Nothing is claimed; the user reviews the deposit again.
+    if (reserveMissingForDeduct(gasMode, pendingDeposit)) {
+      termsChanged();
+      return;
+    }
+    // The exact relay fee first: the amounts of the deposit come from it. The answer sets the phase to `idle` again.
+    // Exact fees that are too old for the start are priced again (their signed quote would be past its time at the
+    // send), at most `ARRIVAL_PRICING_MAX_REPRICES` times for one deposit.
+    const repriced = repricings.current.get(pendingDeposit.id) ?? 0;
+    const pricingStale =
+      pricedFeesOf(pendingDeposit, arrivalPricing) !== null &&
+      arrivalPricingStale(arrivalPricing, Date.now()) &&
+      repriced < ARRIVAL_PRICING_MAX_REPRICES;
+    if (pricingStale || arrivalPricingDue(gasMode, pendingDeposit, arrivalPricing)) {
+      // The quote of the route was asked for the old fees: it is asked again after the new pricing.
+      if (startPhase === 'quoting') {
+        quoteRequestedFor.current = null;
+        setStartPhase('idle');
+        return;
+      }
+      if (startPhase !== 'idle' || capHold || (relayRoute === 'usdcx' && usdcxSource === undefined)) return;
+      // The pricing of an Epoch deposit reads the lock settings of the allocator: it waits while their first read is
+      // in flight. A read that failed gives none, and the deposit then keeps the reserve of the review.
+      if (relayRoute === 'epoch' && epochLock.pendingRoutes.includes('epoch')) return;
+      if (pricingStale) repricings.current.set(pendingDeposit.id, repriced + 1);
+      setStartPhase('pricing');
+      priceArrival(pendingDeposit, relaySource);
+      return;
+    }
     if (relayRoute === 'epoch') {
       switch (startPhase) {
         case 'idle':
@@ -657,7 +722,8 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
           return;
       }
     } else if (relayRoute === 'usdcx' && usdcxSource !== undefined && usdcxSource.route === 'cctp-executor') {
-      // A deduct deposit has a prepared burn. A sponsored deposit reads Circle's fee when the funds arrive.
+      // A deduct deposit has a prepared burn. A sponsored deposit asks Circle for its burn when the funds arrive: one
+      // signed quote for the amount at the address, which the terms check reads and the send signs.
       switch (startPhase) {
         case 'idle': {
           if (arrivalCircleBurn !== undefined) {
@@ -669,20 +735,20 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
             break;
           }
           if (quoteRequestedFor.current === pendingDeposit.id) return;
+          const bridgedUnits = relayBridgeUnitsOrNull(typedUnits, relayReserves.usdcx);
+          if (bridgedUnits === null) return;
           const id = pendingDeposit.id;
           const source = usdcxSource;
-          const quotedAmount = bridgeAmounts.usdcx.trim();
           quoteRequestedFor.current = id;
-          setArrivalFee(null);
+          setArrivalBurn(null);
           setStartPhase('quoting');
           (async () => {
             if (!isAddress(evmAddress)) throw new Error(`Invalid EVM address: ${evmAddress}`);
             const recipient = usdcxRemoteRecipientFor(midenAccount.publicKey);
-            const intent = buildExecutorBurnIntent(quotedAmount, source, recipient, evmAddress);
-            return (await quoteExecutorBurn(source, intent)).feeTotalAmount;
+            return quoteExecutorBurnForBudget(bridgedUnits, source, recipient, evmAddress);
           })()
-            .then(fee => {
-              if (quoteRequestedFor.current === id) setArrivalFee({ id, fee });
+            .then(plan => {
+              if (quoteRequestedFor.current === id) setArrivalBurn({ id, plan, quotedAt: Date.now() });
             })
             .catch(err => {
               if (quoteRequestedFor.current !== id) return;
@@ -694,17 +760,24 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
           return;
         }
         case 'quoting': {
-          const bridgedUnits = relayBridgeUnitsOrNull(typedUnits, relayReserves.usdcx);
-          if (arrivalFee === null || arrivalFee.id !== pendingDeposit.id || bridgedUnits === null) return;
-          const split = executorSendSplit(bridgedUnits, arrivalFee.fee);
+          if (arrivalBurn === null || arrivalBurn.id !== pendingDeposit.id) return;
+          // A start that waited (a cap hold) asks again for a plan that is too old: the send would refuse its quote.
+          if (arrivalBurnStale(arrivalBurn, Date.now())) {
+            quoteRequestedFor.current = null;
+            setArrivalBurn(null);
+            setStartPhase('idle');
+            return;
+          }
           const reviewed = reviewedReceiveUnits(pendingDeposit, USDCX_DECIMALS);
-          if (split === null || reviewed === null || !arrivalTermsHold(split.burnUnits, reviewed)) {
-            setArrivalFee(null);
+          if (reviewed === null || !arrivalTermsHold(arrivalBurn.plan.intent.value, reviewed)) {
+            setArrivalBurn(null);
             termsChanged();
             return;
           }
           break;
         }
+        // A pricing that is in flight answers first: the start then goes on from `idle` with its fees.
+        case 'pricing':
         case 'starting':
           return;
       }
@@ -717,15 +790,15 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     startRelayDeposit(pendingDeposit);
   }, [
     amount,
+    arrivalBurn,
     arrivalCircleBurn,
-    arrivalFee,
     arrivalPricing,
-    bridgeAmounts.usdcx,
     canConfirmRoute,
     capHold,
     debouncedAmount,
     epochError,
     epochSend,
+    epochLock.pendingRoutes,
     epochStatus,
     evmAddress,
     fastReady,
@@ -745,7 +818,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     relayStartError,
     relayStep,
     requote,
-    setArrivalFee,
+    setArrivalBurn,
     startPhase,
     startRelayDeposit,
     t,
@@ -787,7 +860,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     setBridgeTxId(null);
     setPendingDeposit(null);
     setRelayStartError(null);
-    setArrivalFee(null);
+    setArrivalBurn(null);
     setStartPhase('idle');
     setSlowStatus('idle');
     setSlowError(null);
@@ -800,7 +873,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     confirming,
     resetEpoch,
     setAmount,
-    setArrivalFee,
+    setArrivalBurn,
     setBridgeTxId,
     setConfirmSettled,
     setPendingDeposit,
@@ -809,24 +882,27 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     setSlowStatus
   ]);
 
-  // "Relay again" on a failed deposit: the pending deposit goes back to storage and the screen goes back to the address
-  // step, so the start runs again from its first step (the arrival check, the fees and quotes at arrival, the claim)
-  // and makes a new row with a new backoff series. The failed row stays failed. Nothing starts while the funds are not
-  // at the address.
+  // "Relay again" on a failed deposit: the pending deposit goes back to storage under a new id and the screen goes back
+  // to the address step, so the start runs again from its first step (the arrival check, the fees and quotes at
+  // arrival, the start) and makes a new row with a new backoff series. The row of a pending deposit takes its id, so
+  // the new id gives the new row its own: the failed row stays failed. Nothing starts while the funds are not at the
+  // address.
   const handleRelayAgain = useCallback(async () => {
     if (pendingDeposit === null) return;
+    const again: PendingRelayDeposit = { ...pendingDeposit, id: createPendingRelayDepositId() };
     try {
-      await savePendingRelayDeposit(pendingDeposit);
+      await savePendingRelayDeposit(again);
     } catch (err) {
       console.error('[EvmBridgeDepositScreen] the pending deposit could not be saved again', err);
       return;
     }
     startedIds.current.delete(pendingDeposit.id);
+    setPendingDeposit(again);
     quoteRequestedFor.current = null;
     confirming.current = false;
     setBridgeTxId(null);
     setRelayStartError(null);
-    setArrivalFee(null);
+    setArrivalBurn(null);
     setArrivalPricing(null);
     setStartPhase('idle');
     setSlowStatus('idle');
@@ -838,10 +914,11 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     confirming,
     pendingDeposit,
     resetEpoch,
-    setArrivalFee,
+    setArrivalBurn,
     setArrivalPricing,
     setBridgeTxId,
     setConfirmSettled,
+    setPendingDeposit,
     setRelayStep,
     setSlowError,
     setSlowStatus
@@ -1012,8 +1089,15 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
             }}
             networkName={relayNetwork.name}
             routeName={routeNameOf(pendingRoute)}
-            bridgeFee={pendingDepositFee(pendingDeposit)}
-            feeSymbol={pendingDeposit.token.symbol}
+            onSettled={() => {
+              if (bridgeTxId !== pendingDeposit.id) return;
+              void removePendingRelayDeposit(pendingDeposit.accountPublicKey, pendingDeposit.id).catch(err =>
+                console.warn(
+                  '[EvmBridgeDepositScreen] the settled deposit could not be removed from the pending list',
+                  err
+                )
+              );
+            }}
             slow={pendingRoute === 'agglayer'}
             onDone={onExit}
             onDepositAgain={handleDepositAgain}

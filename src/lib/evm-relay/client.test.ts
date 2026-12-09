@@ -20,7 +20,7 @@ import {
   type RelayQuoteQuery,
   type RelayRequestInit
 } from './client';
-import { RelayApiError, RelayFeeTooLowError, RelayUnavailableError } from './errors';
+import { RelayApiError, RelayUnavailableError } from './errors';
 import {
   CHAIN,
   FEE_RECIPIENT,
@@ -576,6 +576,7 @@ describe('error bodies', () => {
     ['unsupported_chain', 400],
     ['target_not_allowed', 400],
     ['fee_too_low', 400],
+    ['invalid_fee_quote', 400],
     ['fee_token_not_accepted', 400],
     ['fee_not_needed', 400],
     ['price_unavailable', 503],
@@ -631,27 +632,26 @@ describe('error bodies', () => {
     expect(error).toMatchObject({ code: 'busy', id: JOB_ID });
   });
 
-  it('reads fee_too_low with the required fee and its token as a RelayFeeTooLowError', async () => {
-    const body = { error: 'fee_too_low', message: 'low', required: '1500', token: upperHex(USDC) };
+  it('keeps extra fee_too_low fields out of a plain RelayApiError', async () => {
+    const body = {
+      error: 'fee_too_low',
+      message: 'low',
+      required: '1500',
+      token: upperHex(USDC),
+      retryAfter: 30,
+      id: upperHex(JOB_ID)
+    };
     const error = await failure(submitRelay(submission(), { fetch: fetchReturning(stubResponse(400, body)) }));
-    expect(error).toBeInstanceOf(RelayFeeTooLowError);
-    expect(error).toBeInstanceOf(RelayApiError);
-    expect(error).toMatchObject({ name: 'RelayFeeTooLowError', code: 'fee_too_low', status: 400, required: 1500n });
-    expect(error).toMatchObject({ token: USDC, message: 'relay (400 fee_too_low): low' });
-  });
-
-  it.each([
-    ['no required fee', { token: USDC }],
-    ['a required fee as a number', { required: 1500, token: USDC }],
-    ['a required fee of 2^256', { required: (1n << 256n).toString(), token: USDC }],
-    ['no token', { required: '1500' }],
-    ['a token that is not an address', { required: '1500', token: 'usdc' }]
-  ])('keeps fee_too_low with %s a plain refusal', async (_name, extra) => {
-    const body = { error: 'fee_too_low', message: 'low', ...extra };
-    const error = await failure(submitRelay(submission(), { fetch: fetchReturning(stubResponse(400, body)) }));
-    expect(error).toBeInstanceOf(RelayApiError);
-    expect(error).not.toBeInstanceOf(RelayFeeTooLowError);
-    expect(error).toMatchObject({ code: 'fee_too_low', status: 400 });
+    expect(Object.getPrototypeOf(error)).toBe(RelayApiError.prototype);
+    expect(error).toMatchObject({
+      code: 'fee_too_low',
+      status: 400,
+      retryAfter: 30,
+      id: JOB_ID,
+      message: 'relay (400 fee_too_low): low'
+    });
+    expect(error).not.toHaveProperty('required');
+    expect(error).not.toHaveProperty('token');
   });
 
   it('leaves out a busy id that is not a hash', async () => {

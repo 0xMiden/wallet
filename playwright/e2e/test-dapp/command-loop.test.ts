@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { PAGE_RETRY_MS } from '../helpers/dapp-command-server';
+import { commandShell, PAGE_RETRY_MS } from '../helpers/dapp-command-server';
 import { runMeasuredCustomSubmit, type DappOutput, type MeasuredSubmitContext } from './protocol';
 
 // The loop runs on import (command-loop.ts exports nothing), against a fetch that stands in for the command server.
@@ -135,6 +135,8 @@ beforeEach(() => {
   installFetch();
   installPage(async () => ({ ok: true }));
   Reflect.deleteProperty(window, 'bread');
+  Reflect.deleteProperty(window, 'midenWallet');
+  Reflect.deleteProperty(window, '__dappProviderStartup');
 });
 
 // A test's loop keeps its timers on that test's clock; the next useFakeTimers() installs a fresh one, so they never fire.
@@ -142,6 +144,40 @@ afterEach(() => {
   for (const remove of added) remove();
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+const startupShell = (): string =>
+  commandShell('<meta charset="utf-8" /><script type="module" src="/test-dapp.js"></script>');
+
+function startInlineProbe(): void {
+  const shell = new DOMParser().parseFromString(startupShell(), 'text/html');
+  const script = shell.querySelector('script:not([src])')?.textContent;
+  expect(script).toBeDefined();
+  window.eval(script ?? '');
+}
+
+test('reports the first parser observation when the provider appears before a delayed command module', async () => {
+  startInlineProbe();
+  window.dispatchEvent(new Event('load'));
+  Object.defineProperty(window, 'midenWallet', { value: {}, configurable: true });
+  startLoop();
+
+  expect(eventsOf('provider')).toEqual([
+    expect.objectContaining({
+      data: expect.objectContaining({ atBoot: false, atModuleStart: true, beforeLoad: false })
+    })
+  ]);
+});
+
+test('reports a provider present before the first parser observation as early', async () => {
+  Object.defineProperty(window, 'midenWallet', { value: {}, configurable: true });
+  startInlineProbe();
+  window.dispatchEvent(new Event('load'));
+  startLoop();
+
+  expect(eventsOf('provider')).toEqual([
+    expect.objectContaining({ data: expect.objectContaining({ atBoot: true, beforeLoad: true, providerAtLoad: true }) })
+  ]);
 });
 
 test('stops its loop when a newer poll for its key is answered 409', async () => {

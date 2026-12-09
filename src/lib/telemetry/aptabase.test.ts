@@ -4,6 +4,7 @@ import {
   APTABASE_SDK_VERSION,
   APTABASE_SYSTEM_PROP_KEYS,
   buildEnvelope,
+  isNameableEvent,
   resolveAptabaseEndpoint
 } from './aptabase';
 import { TelemetryErrorKind, TelemetryFlow, TelemetryResult, TelemetryWirePayload } from './types';
@@ -422,5 +423,65 @@ describe('resolving the endpoint from the app key', () => {
         expect(() => resolveAptabaseEndpoint(appKey, host)).not.toThrow();
       }
     }
+  });
+});
+
+describe('task step progression envelope', () => {
+  const sendStepPayload: TelemetryWirePayload = {
+    phase: 'step',
+    flow: 'send',
+    flowId: 'flow-step-1',
+    runId: 'run-step-1',
+    step: 'select_amount',
+    stepAction: 'back',
+    order: 2,
+    durationMs: 920,
+    complete: true,
+    appVersion: '1.18.3',
+    platform: 'extension',
+    network: 'mainnet'
+  };
+
+  it('names send_step and fund_step and maps only allowlisted step props', () => {
+    const sendEnvelope = buildEnvelope(sendStepPayload, NOW);
+    expect(sendEnvelope.eventName).toBe('send_step');
+    expect(sendEnvelope.sessionId).toBe('run-step-1');
+    expect(sendEnvelope.props).toEqual({
+      flowId: 'flow-step-1',
+      step: 'select_amount',
+      stepAction: 'back',
+      order: 2,
+      durationMs: 920,
+      complete: true,
+      network: 'mainnet'
+    });
+    for (const key of Object.keys(sendEnvelope.props)) expect(APTABASE_PROP_KEYS).toContain(key);
+
+    const fundEnvelope = buildEnvelope(
+      { ...sendStepPayload, flow: 'fund', step: 'status', stepAction: 'continue' },
+      NOW
+    );
+    expect(fundEnvelope.eventName).toBe('fund_step');
+    expect(fundEnvelope.props.step).toBe('status');
+    expect(fundEnvelope.props.stepAction).toBe('continue');
+  });
+
+  it('accepts valid step payloads and rejects mismatched or incomplete ones at isNameableEvent', () => {
+    expect(isNameableEvent(sendStepPayload)).toBe(true);
+    expect(isNameableEvent({ ...sendStepPayload, complete: false })).toBe(true);
+    expect(isNameableEvent({ ...sendStepPayload, flow: 'fund', step: 'status' })).toBe(true);
+    expect(isNameableEvent({ ...sendStepPayload, flow: 'send', step: 'status' })).toBe(false);
+    expect(
+      isNameableEvent({ ...sendStepPayload, flow: 'fund', step: 'select_recipient' } as TelemetryWirePayload)
+    ).toBe(false);
+    expect(isNameableEvent({ ...sendStepPayload, stepAction: undefined })).toBe(false);
+    expect(isNameableEvent({ ...sendStepPayload, complete: undefined } as unknown as TelemetryWirePayload)).toBe(false);
+    expect(isNameableEvent({ ...sendStepPayload, complete: 'true' } as unknown as TelemetryWirePayload)).toBe(false);
+    expect(isNameableEvent({ ...sendStepPayload, flowId: '' })).toBe(false);
+    expect(isNameableEvent({ ...sendStepPayload, flowId: 'flow 1' })).toBe(false);
+    expect(isNameableEvent({ ...sendStepPayload, flowId: 'f'.repeat(33) })).toBe(false);
+    expect(isNameableEvent({ ...sendStepPayload, runId: '' })).toBe(false);
+    expect(isNameableEvent({ ...sendStepPayload, runId: 'bad:run' })).toBe(false);
+    expect(isNameableEvent({ ...sendStepPayload, runId: 'r'.repeat(33) })).toBe(false);
   });
 });

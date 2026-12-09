@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { IconName } from 'app/icons/v2';
 import { ContactAvatar } from 'components/contacts/ContactAvatar';
+import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Loader } from 'components/Loader';
 import { EmptyState } from 'components/ui/EmptyState';
 import { ListGroup } from 'components/ui/ListGroup';
@@ -14,6 +15,7 @@ import { SearchInput } from 'components/ui/SearchInput';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { useWalletStore } from 'lib/store';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
+import { cn } from 'lib/ui/util';
 import { contactNetwork, contactNetworkName } from 'screens/contacts/contact-network';
 import { truncateAddress } from 'utils/string';
 
@@ -25,6 +27,8 @@ export interface AccountsListDrawerProps {
   recipientAccountId?: string;
   accounts: Contact[];
   onSelectContact: (contact: Contact) => void;
+  /** In Command the drawer opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
 }
 
 function matches(contact: Contact, query: string): boolean {
@@ -43,9 +47,12 @@ export const AccountsListDrawer: React.FC<AccountsListDrawerProps> = ({
   onOpenChange,
   recipientAccountId,
   accounts,
-  onSelectContact
+  onSelectContact,
+  anchorRef
 }) => {
   const { t } = useTranslation();
+  // A Command dropdown fits its content; only the sheet keeps a fixed height.
+  const dropdown = useFlowPresentation() === 'command';
   const [searchQuery, setSearchQuery] = useState('');
   const refreshBackup = useWalletStore(state => state.refreshBackup);
   const [refreshing, setRefreshing] = useState(open);
@@ -109,12 +116,15 @@ export const AccountsListDrawer: React.FC<AccountsListDrawerProps> = ({
 
   // SendManager's back handler closes this sheet, so the sheet does not register its own.
   return (
-    <Drawer open={open} onOpenChange={onOpenChange} screenKey="accounts" closeOnBack={false}>
+    <Drawer open={open} onOpenChange={onOpenChange} screenKey="accounts" closeOnBack={false} anchorRef={anchorRef}>
       <DrawerContent>
         <DrawerHeader>
           <DrawerTitle>{t('addressBook')}</DrawerTitle>
         </DrawerHeader>
-        <div className="flex h-120 min-h-0 flex-col px-4 pb-4" data-testid="send-contacts-list">
+        <div
+          className={cn('flex min-h-0 flex-col px-4 pb-4', dropdown ? 'max-h-120' : 'h-120')}
+          data-testid="send-contacts-list"
+        >
           {refreshing && (
             <Notice variant="inline" role="status" data-testid="send-contacts-loading">
               <span className="flex items-center gap-2">
@@ -126,8 +136,10 @@ export const AccountsListDrawer: React.FC<AccountsListDrawerProps> = ({
           {accounts.length === 0 && refreshing ? null : accounts.length === 0 ? (
             <EmptyState
               data-testid="send-contacts-empty"
-              className="flex-1"
+              // The address book's empty state: dashed outline at its own height, in the heading face.
+              className="face-heading"
               icon={IconName.Users}
+              surface="dashed"
               title={t('noOtherAccounts')}
               description={t('noOtherAccountsDescription')}
             />

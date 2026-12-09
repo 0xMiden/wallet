@@ -8,20 +8,25 @@ import { formatMoneyAmount } from 'app/templates/history/transactionUtils';
 import { Navigator, Route } from 'components/Navigator';
 import { NetworkModeBanner, NetworkNamedByShell } from 'components/NetworkModeBanner';
 import { PageHeader } from 'components/PageHeader';
-import { evmToMidenMinTokenOut } from 'lib/epoch';
+import { useEpochStore } from 'lib/epoch';
+import { amountExceedsTokenDecimals } from 'lib/i18n/numbers';
+import { agglayerDeliveredAmount } from 'lib/miden/activity/bridge-in';
 import { priceSymbolFor } from 'lib/miden/swap/tokens';
+import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { quotedPrice } from 'lib/prices/binance';
 import { evmQuote } from 'lib/prices/evm';
 import { evmUsdcLabel } from 'lib/remote-config/token-labels';
-import { selectNativeEthFaucet } from 'lib/remote-config/values';
-import { CIRCLE_USDC_SYMBOL } from 'lib/usdcx/constant';
+import { selectAgglayerRegistryToken, selectNativeEthFaucet, selectNativeEthToken } from 'lib/remote-config/values';
+import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
+import { CIRCLE_USDC_SYMBOL, USDCX_DECIMALS, USDCX_SYMBOL } from 'lib/usdcx/constant';
 import { chromeExtensionWalletConnectId } from 'lib/walletconnect/identity';
 import { Route as RouteStep } from 'screens/send-flow/Route';
 
 import { EMPTY_BALANCE } from './deposit-balance-stamps';
-import type { DepositError, EvmBridgeDepositScreenProps } from './deposit-screen-types';
+import { isValidAmount, stepForReceiveRoute, toBaseUnits } from './deposit-screen-helpers';
+import type { EvmBridgeDepositScreenProps } from './deposit-screen-types';
 import { EvmBridgeDepositForm } from './EvmBridgeDepositForm';
 import { EvmBridgeDepositReview } from './EvmBridgeDepositReview';
 import { EvmBridgeDepositStatus } from './EvmBridgeDepositStatus';
@@ -44,7 +49,8 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
     onOtherChain,
     onClose,
     onExit = onClose,
-    onFormChange
+    onFormChange,
+    fundFlow
   } = props;
   const core = useDepositCore(props);
   const {
@@ -57,7 +63,25 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
     epochFlow,
     epochQuote,
     epochError,
+    epochWalletReply,
     confirming,
+    releaseDepositAttempt,
+    requote,
+    debouncedAmount,
+    quoteToken,
+    canQuoteEpoch,
+    minTokenOut,
+    currentFastQuote,
+    setRouteChosen,
+    ownFastKey,
+    erc20,
+    usdcSymbol,
+    slowSourceDecimals,
+    usdcxAvailable,
+    usdcxAvailability,
+    usdcxQuotedFeeUnits,
+    usdcxQuotePending,
+    usdcxQuoteUnavailable,
     relayStep,
     slowStatus,
     slowError,
@@ -92,7 +116,6 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
     arrivingName,
     usdcDecimals,
     evmUsdc,
-    midenUsdc,
     ownRowCarries,
     configuredFastAvailability,
     slowAvailability,
@@ -157,39 +180,108 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
     : formatMoneyAmount(amount, 'typed');
   // The Fast fee in US dollars: what goes in less what comes out. USDC in and USDCx out are both at par; any other
   // token is valued at the feed's price on each side, and the fee is not shown while either side has none.
+  const quoteTokenAddress = quoteToken?.address;
+  const quoteTokenChain = quoteToken?.chainId;
+  const quoteFaucet = quoteToken?.midenFaucetId;
+  const quoteFaucetDecimals = quoteToken?.midenDecimals;
+  const quoteSymbol = quoteToken?.midenSymbol;
+  const quoteDecimals = quoteToken?.decimals;
   const fastInputPrice =
-    fastKey === 'USDC' ? 1 : evmQuote(usdPrices, evmUsdc?.chainId, evmUsdc?.address, bridgeConfig)?.price;
-  const fastOutputPrice =
-    fastKey === 'USDC' || !midenUsdc
-      ? 1
-      : quotedPrice(usdPrices, priceSymbolFor(midenUsdc.faucetId, midenUsdc.symbol))?.price;
+    quoteToken?.key === 'USDC' ? 1 : evmQuote(usdPrices, quoteTokenChain, quoteTokenAddress, bridgeConfig)?.price;
+  const fastOutputPrice = (() => {
+    if (quoteToken?.key === 'USDC' || !quoteFaucet || quoteSymbol === undefined) return 1;
+    return quotedPrice(usdPrices, priceSymbolFor(quoteFaucet, quoteSymbol))?.price;
+  })();
   const fastFeeUsd = useMemo(() => {
-    const rawIn = epochQuote?.quoteResult.tokenIn;
-    const rawOut = epochQuote?.quoteResult.tokenOut;
-    if (!rawIn || !rawOut || !midenUsdc || fastInputPrice === undefined || fastOutputPrice === undefined) {
+    const rawIn = currentFastQuote?.quoteResult.tokenIn;
+    const rawOut = currentFastQuote?.quoteResult.tokenOut;
+    if (
+      !rawIn ||
+      !rawOut ||
+      !quoteFaucet ||
+      quoteFaucetDecimals === undefined ||
+      quoteDecimals === undefined ||
+      fastInputPrice === undefined ||
+      fastOutputPrice === undefined
+    ) {
       return undefined;
     }
     try {
-      const input = parseFloat(formatUnits(BigInt(String(rawIn)), usdcDecimals)) * fastInputPrice;
-      const output = parseFloat(formatUnits(BigInt(String(rawOut)), midenUsdc.decimals)) * fastOutputPrice;
+      const input = parseFloat(formatUnits(BigInt(String(rawIn)), quoteDecimals)) * fastInputPrice;
+      const output = parseFloat(formatUnits(BigInt(String(rawOut)), quoteFaucetDecimals)) * fastOutputPrice;
       if (!Number.isFinite(input) || !Number.isFinite(output)) return undefined;
       return Math.max(0, input - output);
     } catch {
       return undefined;
     }
+  }, [currentFastQuote, quoteFaucet, quoteFaucetDecimals, quoteDecimals, fastInputPrice, fastOutputPrice]);
+  const fastPayout = useMemo(() => {
+    const raw = String(currentFastQuote?.quoteResult.tokenOut ?? '');
+    if (!quoteFaucet || quoteFaucetDecimals === undefined || quoteSymbol === undefined || !/^[1-9]\d*$/.test(raw))
+      return undefined;
+    return {
+      assetId: quoteFaucet,
+      amount: formatUnits(BigInt(raw), quoteFaucetDecimals),
+      symbol: quoteSymbol
+    };
+  }, [currentFastQuote, quoteFaucet, quoteFaucetDecimals, quoteSymbol]);
+  const slowPayout = useMemo(() => {
+    if (slowAvailability.state !== 'available' || !isValidAmount(amount)) return undefined;
+    const delivery =
+      token === 'ETH'
+        ? selectNativeEthToken(bridgeConfig, agglayerChainId)
+        : (erc20?.delivery ??
+          (ownFastKey === 'USDC' && evmUsdc && evmUsdc.chainId === agglayerChainId
+            ? selectAgglayerRegistryToken(bridgeConfig, evmUsdc.address.toLowerCase(), agglayerChainId)
+            : undefined));
+    if (!delivery) return undefined;
+    const decimals = slowSourceDecimals - delivery.scale;
+    if (decimals < 0) return undefined;
+    const units = toBaseUnits(amount, slowSourceDecimals);
+    if (!units) return undefined;
+    const delivered = agglayerDeliveredAmount(units, delivery.scale);
+    return {
+      assetId: delivery.midenFaucetId,
+      amount: formatUnits(delivered, decimals),
+      symbol: token === 'ETH' ? 'ETH' : (erc20?.symbol ?? usdcSymbol)
+    };
   }, [
-    epochQuote?.quoteResult.tokenIn,
-    epochQuote?.quoteResult.tokenOut,
-    midenUsdc,
-    usdcDecimals,
-    fastInputPrice,
-    fastOutputPrice
+    agglayerChainId,
+    amount,
+    bridgeConfig,
+    erc20,
+    evmUsdc,
+    ownFastKey,
+    slowAvailability.state,
+    slowSourceDecimals,
+    token,
+    usdcSymbol
   ]);
-  const displayedError: DepositError | null =
+  const usdcxAssetId = getNativeAssetIdSync();
+  const usdcxPayout = useMemo(() => {
+    if (
+      token !== 'CIRCLE_USDC' ||
+      !usdcxAvailable ||
+      !usdcxSource ||
+      !usdcxAssetId ||
+      (usdcxSource.route === 'cctp-executor' && usdcxQuotedFeeUnits === undefined) ||
+      amountExceedsTokenDecimals(amount, USDCX_DECIMALS)
+    )
+      return undefined;
+    const units = toBaseUnits(amount, USDCX_DECIMALS);
+    if (!units || units <= 0n) return undefined;
+    return { assetId: usdcxAssetId, amount: formatUnits(units, USDCX_DECIMALS), symbol: USDCX_SYMBOL };
+  }, [amount, token, usdcxAssetId, usdcxAvailable, usdcxQuotedFeeUnits, usdcxSource]);
+  const displayedError: { text: string; id: UserErrorId | null } | null =
     route === 'epoch' && epochFlow === 'evm-to-miden'
-      ? epochError == null
-        ? null
-        : { text: epochError, id: 'raw_bridge_deposit_failed' }
+      ? epochWalletReply !== undefined
+        ? {
+            text: t(epochWalletReply === 'locked' ? 'epochDepositLocked' : 'bridgeWalletReplyUnconfirmed'),
+            id: epochWalletReply === 'locked' ? null : 'bridgeWalletReplyUnconfirmed'
+          }
+        : epochError == null
+          ? null
+          : { text: epochError, id: 'raw_bridge_deposit_failed' }
       : slowError;
   const error = displayedError?.text;
   const errorId = displayedError?.id;
@@ -207,14 +299,15 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
   const routeNotice = (() => {
     if (balanceHoldNotice) return balanceHoldNotice;
     const balance = usdcBalance.value;
-    const quoteForAmount =
-      route === 'epoch' &&
-      epochFlow === 'evm-to-miden' &&
-      epochStatus === 'quoted' &&
-      !!epochQuote &&
-      !!midenUsdc &&
-      epochQuote.params.minTokenOut === evmToMidenMinTokenOut(amount, midenUsdc.decimals);
-    if (!quoteForAmount || quotedTokenIn === null || balance === null || quotedTokenIn <= balance) return undefined;
+    if (
+      route !== 'epoch' ||
+      !currentFastQuote ||
+      quotedTokenIn === null ||
+      balance === null ||
+      quotedTokenIn <= balance
+    ) {
+      return undefined;
+    }
     // The deposit as the Review shows it, rounded up, and the balance rounded down, so the two never read as equal.
     return t('fastQuoteAboveBalanceNotice', {
       deposit: reviewAmount,
@@ -232,32 +325,64 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
   // error) so the Review isn't a dead-end — handleConfirm re-quotes to recover.
   const fastRetryable =
     route === 'epoch' && fastKey !== null && epochFlow === 'evm-to-miden' && epochStatus === 'failed' && !relayJobOpen;
+  const routeRetryable = (() => {
+    return fastRetryable && canQuoteEpoch && !!minTokenOut && debouncedAmount === amount.trim() && !capHold;
+  })();
   const reviewCanConfirm = (canConfirmRoute || (fastRetryable && !capHold)) && !submitting && !submitted;
   // Relabel Confirm → Retry after a failed Fast attempt (the tap re-quotes).
   const reviewConfirmLabel = fastRetryable ? t('retry') : undefined;
 
   const handleContinue = useCallback(() => {
-    if (!setupReady) return;
+    if (!setupReady) {
+      fundFlow?.recordActionWithoutProgress();
+      return;
+    }
     hapticMedium();
+    fundFlow?.transitionStep('continue', 'select_route');
     navigateTo(ReceiveStep.ShowBridgePageRoute);
-  }, [navigateTo, setupReady]);
+  }, [fundFlow, navigateTo, setupReady]);
 
   const handleHeaderBack = useCallback(() => {
-    if (usdcxSubmissionPending) return;
+    if (usdcxSubmissionPending || creatingBridgeRow || confirming.current) {
+      fundFlow?.recordActionWithoutProgress();
+      return;
+    }
     if (cardStack.length > 1) {
+      fundFlow?.transitionStep('back', stepForReceiveRoute(cardStack[cardStack.length - 2]?.name));
       goBack();
       return;
     }
+    fundFlow?.transitionStep('close');
     onClose();
-  }, [cardStack.length, goBack, onClose, usdcxSubmissionPending]);
+  }, [cardStack, confirming, creatingBridgeRow, fundFlow, goBack, onClose, usdcxSubmissionPending]);
 
   // From the Route step: proceed to Review (once the route is confirmable) rather
   // than submitting directly. The Review step's Confirm runs handleConfirm.
   const handleContinueToReview = useCallback(() => {
-    if (!canConfirmRoute) return;
+    if (routeRetryable) {
+      if (!confirming.current && useEpochStore.getState().status === 'failed') {
+        fundFlow?.recordRetry();
+        void requote();
+      } else {
+        fundFlow?.recordActionWithoutProgress();
+      }
+      return;
+    }
+    if (!canConfirmRoute) {
+      fundFlow?.recordActionWithoutProgress();
+      return;
+    }
+    setRouteChosen(true);
     hapticMedium();
+    fundFlow?.transitionStep('continue', 'review');
     navigateTo(ReceiveStep.ShowBridgePageReview);
-  }, [canConfirmRoute, navigateTo]);
+  }, [canConfirmRoute, confirming, fundFlow, navigateTo, requote, routeRetryable, setRouteChosen]);
+
+  const handleStatusDone = useCallback(() => {
+    fundFlow?.transitionStep('close');
+    releaseDepositAttempt();
+    onClose();
+  }, [fundFlow, onClose, releaseDepositAttempt]);
 
   const renderDepositStep = useCallback(
     (activeRoute: Route) => {
@@ -267,7 +392,7 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
             <EvmBridgeDepositStatus
               txId={bridgeTxId}
               newSubmissionTxId={bridgeTxId}
-              onDone={onClose}
+              onDone={handleStatusDone}
               submissionPending={usdcxSubmissionPending}
               awaitingNextConfirmation={awaitingNextConfirmation}
             />
@@ -282,7 +407,10 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
               outputFaucetId={outputFaucetId}
               deliveredSymbol={route === 'epoch' ? epochArrivingName : undefined}
               route={route}
-              outputAmount={formatMoneyAmount(outputAmount, 'typed')}
+              outputAmount={formatMoneyAmount(
+                route === 'agglayer' ? (slowPayout?.amount ?? outputAmount) : outputAmount,
+                'typed'
+              )}
               fee={usdcxQuotedFee}
               networkName={networkName}
               networkId={bridgeNetwork?.id}
@@ -323,7 +451,8 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
           if (token === 'CIRCLE_USDC') {
             return (
               <EvmBridgeUsdcxRoute
-                confirmDisabled={!canConfirmRoute}
+                confirmDisabled={!canConfirmRoute && !routeRetryable}
+                confirmLabel={routeRetryable ? t('retry') : undefined}
                 onConfirm={handleContinueToReview}
                 onSelectCircle={() => handleRouteChange('usdcx')}
                 fast={
@@ -333,13 +462,18 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
                         onSelect: () => handleRouteChange('epoch'),
                         availability: configuredFastAvailability,
                         feeUsd: fastFeeUsd,
-                        loading: route === 'epoch' && epochStatus === 'quoting',
+                        payout: fastPayout,
+                        loading: epochFlow === 'evm-to-miden' && epochStatus === 'quoting',
                         notice: route === 'epoch' ? routeNotice : undefined
                       }
                     : undefined
                 }
                 sourceChainId={sourceChainId}
                 fee={usdcxQuotedFee === undefined ? undefined : t('usdcxForwardFee', { fee: usdcxQuotedFee })}
+                payout={usdcxPayout}
+                availability={usdcxAvailability}
+                feePending={usdcxQuotePending}
+                feeUnavailable={usdcxQuoteUnavailable}
                 notice={
                   balanceHoldNotice ??
                   usdcxFeeHoldNotice ??
@@ -359,9 +493,11 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
               route={route}
               onRouteChange={handleRouteChange}
               fastFeeUsd={fastFeeUsd}
-              fastQuoteLoading={route === 'epoch' && epochStatus === 'quoting'}
+              payouts={{ epoch: fastPayout, agglayer: slowPayout }}
+              fastQuoteLoading={canQuoteEpoch && epochFlow === 'evm-to-miden' && epochStatus === 'quoting'}
               notice={routeNotice}
-              confirmDisabled={!canConfirmRoute}
+              confirmDisabled={!canConfirmRoute && !routeRetryable}
+              confirmLabel={routeRetryable ? t('retry') : undefined}
               onConfirm={handleContinueToReview}
               fastFeature="fastBridgeIn"
               fastAvailability={fastAvailability}
@@ -436,11 +572,15 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
       errorId,
       evmAddress,
       midenAccount.name,
+      canQuoteEpoch,
+      epochFlow,
       epochStatus,
       fastAvailability,
       sharedFastToken,
       configuredFastAvailability,
       fastFeeUsd,
+      fastPayout,
+      slowPayout,
       handleAmountChange,
       handleConfirm,
       handleContinue,
@@ -454,9 +594,14 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
       t,
       handleRouteChange,
       route,
+      routeRetryable,
       routeNotice,
       usdcxFeeHoldNotice,
       usdcxQuotedFee,
+      usdcxPayout,
+      usdcxAvailability,
+      usdcxQuotePending,
+      usdcxQuoteUnavailable,
       canConfirmRoute,
       outputAmount,
       networkName,
@@ -464,9 +609,9 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
       submitting,
       usdcxSubmissionPending,
       handleHeaderBack,
+      handleStatusDone,
       reviewCanConfirm,
       reviewConfirmLabel,
-      onClose,
       setupToken,
       balanceUnreadable,
       selectedBalance.error,
@@ -495,18 +640,39 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
   // `onExit` is in the list because the single screen before the split listed the relay back handler, which changes
   // with it: the handler registers again at the same times as before.
   useMobileBackHandler(() => {
-    if (usdcxSubmissionPending) return true;
+    if (usdcxSubmissionPending) {
+      fundFlow?.recordActionWithoutProgress();
+      return true;
+    }
     if (activeRoute?.name === ReceiveStep.ShowBridgePageStatus) {
+      fundFlow?.transitionStep('close');
+      releaseDepositAttempt();
       onClose();
       return true;
     }
+    if (creatingBridgeRow || confirming.current) {
+      fundFlow?.recordActionWithoutProgress();
+      return true;
+    }
     if (cardStack.length > 1) {
+      fundFlow?.transitionStep('back', stepForReceiveRoute(cardStack[cardStack.length - 2]?.name));
       goBack();
       return true;
     }
+    fundFlow?.transitionStep('close');
     onClose();
     return true;
-  }, [activeRoute?.name, cardStack.length, goBack, onClose, onExit, usdcxSubmissionPending]);
+  }, [
+    activeRoute?.name,
+    cardStack,
+    creatingBridgeRow,
+    fundFlow,
+    goBack,
+    onClose,
+    onExit,
+    releaseDepositAttempt,
+    usdcxSubmissionPending
+  ]);
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-app-bg text-ink">
@@ -520,7 +686,10 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
       <NetworkModeBanner />
       {activeRoute?.name !== ReceiveStep.ShowBridgePageStatus && (
         <div className="shrink-0 px-4">
-          <PageHeader title={t('bridgeInTitle')} onBack={usdcxSubmissionPending ? undefined : handleHeaderBack} />
+          <PageHeader
+            title={t('bridgeInTitle')}
+            onBack={usdcxSubmissionPending || creatingBridgeRow ? undefined : handleHeaderBack}
+          />
         </div>
       )}
       <NetworkNamedByShell>

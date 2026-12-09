@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { readMainnetJson } from './mainnet-read-json.mjs';
 
-// Last verified nightly before native swaps existed. Never bootstrap past an unknown funded run.
-const BASELINE_RUN = 42966766471;
-const BASELINE_SHA = '96a3228a181d050395241d00071c5863a1815ab5';
+// Verified scheduled nightly whose provider checkpoints are all final and whose legacy steps all succeeded; it
+// postdates every read-only legacy pin whose retained report expires. Never bootstrap past an unknown funded run.
+const BASELINE_RUN = 47274871363;
+const BASELINE_SHA = 'd2b313292358c68d1192e255473cdbd4357eaea5';
 const LEGACY_SPENDING_STEPS = [
   'Run native mainnet round trip',
   'Run USDCx bridge loops',
@@ -165,8 +167,9 @@ export function knownUnspentNearPreAuthorization(checkpointDigest, run, jobs, au
   return nearForwardStopped(jobs, auditedPreAck);
 }
 
-// Each nightly below stopped in preflight before any quote or send, so no independent audit run exists; the checkpoint
-// digest (empty authority, zero fees, createdAt equal to updatedAt) and the failed pre-release gate stand in for it.
+// Each nightly below stopped in preflight before any send (the 11-28 one's fresh quote failed validation before it was
+// saved), so no independent audit run exists; the checkpoint digest (no saved quote or authority, zero fees, createdAt
+// equal to updatedAt) and the failed pre-release gate stand in for it.
 // `after` is the end of the checkpoint's ten-minute live window.
 const NEAR_PREFLIGHT_STOPS = [
   {
@@ -182,6 +185,13 @@ const NEAR_PREFLIGHT_STOPS = [
     headSha: '10c538abe3a97b93ee8342c5e0f248e8508db5c1',
     event: 'workflow_dispatch',
     after: '2026-11-26T13:46:28.657Z'
+  },
+  {
+    id: 46112750047,
+    digest: '6834e187a9d7d8054ab7145dd393b5f8aa4d0bdd1c2fd2dc45b1ff931820ba72',
+    headSha: 'd1a41615254bd7a891d34fc5cb2c43cf699831e9',
+    event: 'schedule',
+    after: '2026-11-28T05:56:35.334Z'
   }
 ];
 
@@ -236,6 +246,148 @@ function nearForwardStopped(jobs, auditedPreAck) {
   });
 }
 
+// Every key a NEAR checkpoint can hold before its send authority is saved; any other key means the leg went further.
+export const NEAR_PRESEND_KEYS = [
+  'version',
+  'network',
+  'account',
+  'accountHex',
+  'sourceRunId',
+  'authorizationRunId',
+  'phase',
+  'createdAt',
+  'pricedAt',
+  'updatedAt',
+  'native',
+  'evm',
+  'nativeAssetId',
+  'evmAssetId',
+  'serviceUrl',
+  'appFees',
+  'baseFee',
+  'principal',
+  'forwardMinimum',
+  'reverseMinimum',
+  'lossBudgetUsdMicros',
+  'feeBudget',
+  'evmFeeBudget',
+  'paidMidenFees',
+  'paidEvmFees'
+];
+const NEAR_PRESEND_EVM_KEYS = [
+  'chainId',
+  'account',
+  'token',
+  'tokenBalance',
+  'nativeBalance',
+  'tokenUsdMicros',
+  'nativeUsdMicros',
+  'nonce'
+];
+// Fresh-loop steps from the forward gate on. Recovery and fresh uploads share the two names counted twice, and every
+// recovery upload also leaves an artifact of this run, which the listing check refuses.
+const NEAR_GATE_ONWARD_STEPS = [
+  ['Upload NEAR native forward authority', ['failure', 'cancelled', 'skipped'], 1],
+  ['Wait for mainnet NEAR forward', ['skipped'], 1],
+  ['Run mainnet near reverse', ['skipped'], 1],
+  ['Upload NEAR reverse authority', ['skipped'], 1],
+  ['Upload mainnet near signed EVM 1', ['skipped'], 2],
+  ['Upload mainnet near native return claim', ['skipped'], 2],
+  ['Wait for mainnet NEAR return', ['skipped'], 1]
+];
+const MINUTE = 60_000;
+
+const exactKeys = (value, required, optional = []) =>
+  value !== null &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  required.every(key => Object.hasOwn(value, key)) &&
+  Object.keys(value).every(key => required.includes(key) || optional.includes(key));
+
+// A send needs the wallet's held request released, which happens only after the gate step uploaded
+// mainnet-1click-forward-authorized-<run> and after the test saved sendAuthority, and never after
+// min(quote deadline, pricedAt + 600 s) on the stopped runner's clock. `now` is GitHub's own Date header, read before
+// the artifact list, so a stopped runner that kept going past that window could not upload anything the list misses.
+// The recovery runtime still checks the live nonce, balances and provider status before closing anything.
+export async function provenUnspentNearPreSend(checkpoint, run, current, jobs, now, listArtifacts) {
+  let state;
+  try {
+    state = JSON.parse(checkpoint);
+  } catch {
+    return false;
+  }
+  const quote = state?.forwardQuote;
+  const created = Date.parse(run?.created_at);
+  const windowStart = Math.max(
+    Date.parse(state?.createdAt),
+    Date.parse(state?.pricedAt),
+    quote === undefined ? -Infinity : Date.parse(quote?.deadline)
+  );
+  if (
+    !exactKeys(state, NEAR_PRESEND_KEYS, ['forwardQuote']) ||
+    !exactKeys(state.evm, NEAR_PRESEND_EVM_KEYS) ||
+    (quote !== undefined && (quote === null || typeof quote !== 'object')) ||
+    state.phase !== 'forward-authorized' ||
+    !Number.isSafeInteger(state.evm.nonce) ||
+    state.evm.nonce < 0 ||
+    state.paidMidenFees !== '0' ||
+    state.paidEvmFees !== '0' ||
+    !Array.isArray(state.appFees) ||
+    state.appFees.length ||
+    !Number.isSafeInteger(run?.id) ||
+    state.sourceRunId !== String(run.id) ||
+    state.authorizationRunId !== state.sourceRunId ||
+    !Number.isSafeInteger(current?.repository?.id) ||
+    run.repository?.id !== current.repository.id ||
+    !Number.isSafeInteger(current.workflow_id) ||
+    run.workflow_id !== current.workflow_id ||
+    run.head_branch !== 'main' ||
+    !['schedule', 'workflow_dispatch'].includes(run.event) ||
+    run.run_attempt !== 1 ||
+    run.status !== 'completed' ||
+    !['failure', 'cancelled', 'timed_out'].includes(run.conclusion) ||
+    !Number.isSafeInteger(now) ||
+    !Number.isFinite(created) ||
+    // Artifacts are kept 90 days; past that a missing gate artifact proves nothing.
+    now - created > 85 * 24 * 60 * MINUTE ||
+    !Number.isFinite(windowStart) ||
+    // The 600 s authority, then ten minutes for the stopped runner's clock.
+    now <= windowStart + 600_000 + 10 * MINUTE ||
+    !Array.isArray(jobs?.jobs)
+  )
+    return false;
+  const matching = jobs.jobs.filter(job => job.name === 'Chrome mainnet round trip');
+  if (matching.length !== 1 || matching[0].status !== 'completed' || !Array.isArray(matching[0].steps)) return false;
+  let unfinished = false;
+  for (const [name, allowed, count] of NEAR_GATE_ONWARD_STEPS) {
+    const steps = matching[0].steps.filter(step => step.name === name);
+    if (steps.length > count) return false;
+    if (steps.length < count) unfinished = true;
+    for (const step of steps) {
+      if (step.status !== 'completed') unfinished = true;
+      else if (!allowed.includes(step.conclusion)) return false;
+    }
+  }
+  // A lost runner can leave steps unreported while it keeps running, so they are trusted only well after the job ended.
+  if (unfinished) {
+    const ended = Date.parse(matching[0].completed_at);
+    if (!Number.isFinite(ended) || now <= ended + 60 * MINUTE) return false;
+  }
+  const listing = await listArtifacts();
+  if (
+    !Array.isArray(listing?.artifacts) ||
+    listing.artifacts.length > 100 ||
+    listing.total_count !== listing.artifacts.length
+  )
+    return false;
+  const allowed = [`mainnet-1click-preflight-${run.id}`, `mainnet-1click-final-${run.id}`];
+  return listing.artifacts.every(
+    artifact =>
+      typeof artifact?.name === 'string' &&
+      (!artifact.name.startsWith('mainnet-1click-') || allowed.includes(artifact.name))
+  );
+}
+
 function validateProvider(provider) {
   if (!['swap', 'epoch', 'near'].includes(provider)) throw new Error('Invalid mainnet loop provider');
 }
@@ -278,12 +430,13 @@ export function swapStepAttempted(jobs, leg, provider = 'swap') {
   ]);
 }
 
-// Each entry pins one immutable run whose failed legacy step provably spent nothing, with the retained report that shows it.
+// Each entry pins a failed legacy step with a verified terminal outcome and its retained report.
 // shortcut: requires retained artifact metadata; archive the verified receipt before its retention expires.
-const READ_ONLY_LEGACY_FAILURES = [
+const RECONCILED_LEGACY_FAILURES = [
   {
     // Stops at the reviewed source's first indexer read, before its AggLayer deposit call.
     runId: 43562192705,
+    event: 'schedule',
     source: '46d7fcf8ac612ca48997753574b53b308e365070',
     step: 'Run the mainnet AggLayer loop',
     artifact: 'mainnet-agglayer-43562192705',
@@ -293,21 +446,33 @@ const READ_ONLY_LEGACY_FAILURES = [
   {
     // Failed while setting up the second wallet fixture, before the test body: no wallet recorded a settled prove.
     runId: 45762536645,
+    event: 'schedule',
     source: '1838f5af5b61314c7d54389f27eb11755a49f594',
     step: 'Run native mainnet round trip',
     artifact: 'wallet-e2e-v1-45762536645-1-mainnet',
     artifactId: 15090921188,
     digest: 'sha256:35eedd0ea6211a2032d96d4c567bd9bab4d3ed2733a91563562fbeaf1ee608aa'
+  },
+  {
+    // The finalized deposit reverted without moving principal or starting a withdrawal. The gas fee was spent.
+    runId: 46847058321,
+    event: 'workflow_dispatch',
+    source: '33437f36ff2f0ea9009d61cb8279920e7c211788',
+    step: 'Run the mainnet AggLayer loop',
+    artifact: 'mainnet-agglayer-46847058321',
+    artifactId: 15591820224,
+    digest: 'sha256:c4d5cea75fb3555f48cf90c2e6947ed903cb1648988a8362c2c7873fac966d80'
   }
 ];
 
-async function reconciledReadOnlyLegacyFailure(run, step, getArtifacts) {
-  const pin = READ_ONLY_LEGACY_FAILURES.find(entry => entry.runId === run.id);
+async function reconciledLegacyFailure(run, step, getArtifacts) {
+  const pin = RECONCILED_LEGACY_FAILURES.find(entry => entry.runId === run.id);
   if (
     !pin ||
     run.head_sha !== pin.source ||
     run.head_branch !== 'main' ||
-    run.event !== 'schedule' ||
+    run.event !== pin.event ||
+    run.run_attempt !== 1 ||
     step.name !== pin.step ||
     step.status !== 'completed' ||
     step.conclusion !== 'failure'
@@ -330,6 +495,46 @@ async function reconciledReadOnlyLegacyFailure(run, step, getArtifacts) {
   );
 }
 
+function verifiedAgglayerFailure(run, step, listing) {
+  if (
+    step.name !== 'Run the mainnet AggLayer loop' ||
+    step.status !== 'completed' ||
+    step.conclusion !== 'failure' ||
+    !Number.isSafeInteger(step.number) ||
+    step.number < 1 ||
+    run.repository?.id !== 853430876 ||
+    run.head_repository?.id !== 853430876 ||
+    run.workflow_id !== 391951744 ||
+    run.path !== '.github/workflows/e2e-mainnet-nightly.yml' ||
+    run.head_branch !== 'main' ||
+    !/^[a-f0-9]{40}$/.test(run.head_sha) ||
+    !['schedule', 'workflow_dispatch'].includes(run.event) ||
+    run.run_attempt !== 1 ||
+    run.status !== 'completed' ||
+    run.conclusion !== 'failure' ||
+    listing.jobs.length !== listing.total_count
+  ) return false;
+
+  const jobs = listing.jobs.filter(job => job.name === 'Chrome mainnet AggLayer loop');
+  const [job] = jobs;
+  if (
+    jobs.length !== 1 ||
+    job.run_id !== run.id ||
+    job.run_attempt !== 1 ||
+    job.head_sha !== run.head_sha ||
+    job.status !== 'completed' ||
+    job.conclusion !== 'failure' ||
+    !Array.isArray(job.steps) ||
+    !job.steps.includes(step) ||
+    job.steps.filter(candidate => candidate.name === step.name).length !== 1
+  ) return false;
+
+  const matches = job.steps.filter(candidate => candidate.name === 'Verify original AggLayer failure is settled');
+  const [proof] = matches;
+  return matches.length === 1 && proof.status === 'completed' && proof.conclusion === 'success' &&
+    Number.isSafeInteger(proof.number) && proof.number > step.number;
+}
+
 export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline = BASELINE_RUN, provider = 'swap') {
   validateProvider(provider);
   const orderedRuns = [...runs].sort((a, b) => b.id - a.id);
@@ -346,7 +551,8 @@ export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline
           step.conclusion !== 'skipped' &&
           !(step.status === 'completed' && step.conclusion === 'success')
         ) {
-          if (await reconciledReadOnlyLegacyFailure(run, step, getArtifacts)) continue;
+          if (verifiedAgglayerFailure(run, step, jobs) || await reconciledLegacyFailure(run, step, getArtifacts))
+            continue;
           throw new Error(`Unresolved legacy activity in run ${run.id}; reconcile original outcomes before spending`);
         }
       }
@@ -478,16 +684,18 @@ export async function chooseSwapCheckpoint(runs, getArtifacts, getJobs, baseline
   throw new Error('Swap checkpoint history did not reach the verified baseline; refusing to bootstrap');
 }
 
-async function github(path) {
+export async function github(path, { fetchImpl = fetch, delays = [2_000, 5_000, 15_000], withDate = false } = {}) {
   const repo = process.env.GITHUB_REPOSITORY;
   const token = process.env.GH_TOKEN;
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) throw new Error('Missing GitHub workflow identity/token');
-  const response = await fetch(`https://api.github.com/repos/${repo}/${path}`, {
+  return readMainnetJson(`https://api.github.com/repos/${repo}/${path}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-    signal: AbortSignal.timeout(30_000)
+    label: 'Checkpoint GitHub API',
+    timeoutMs: 30_000,
+    fetchImpl,
+    delays,
+    withDate
   });
-  if (!response.ok) throw new Error(`Checkpoint GitHub API failed: HTTP ${response.status}`);
-  return response.json();
 }
 
 function output(name, value) {
@@ -508,10 +716,10 @@ async function main() {
       ['reverse', state.authorizationRunId ?? state.sourceRunId]
     ]) {
       if (typeof id !== 'string' || !/^\d+$/.test(id)) throw new Error('Invalid checkpoint source workflow identity');
-      const run = await github(`actions/runs/${id}`);
+      const { body: run, date: serverNow } = await github(`actions/runs/${id}`, { withDate: true });
       const current = await github(`actions/runs/${process.env.GITHUB_RUN_ID}`);
       if (run.workflow_id !== current.workflow_id) throw new Error('Checkpoint source belongs to a different workflow');
-      const jobs = await github(`actions/runs/${id}/jobs?per_page=100`);
+      const jobs = await github(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
       output(`${leg}_attempted`, swapStepAttempted(jobs, leg, provider));
       if (provider === 'swap' && leg === 'forward') {
         const verified = id === '45118679621' && knownUnspentScheduledSwap(
@@ -529,7 +737,7 @@ async function main() {
           45072272341: '45075171185',
           45092013711: '45095113595'
         }[id];
-        if (id === '45334301017' || id === '45828549283')
+        if (id === '45334301017' || id === '45828549283' || id === '46112750047')
           verified = knownUnspentNearPreflight(createHash('sha256').update(checkpoint).digest('hex'), run, jobs);
         else if (auditRunId) {
           const audit = await github(`actions/runs/${auditRunId}`);
@@ -541,7 +749,10 @@ async function main() {
             audit,
             auditJobs
           );
-        }
+        } else
+          verified = await provenUnspentNearPreSend(checkpoint, run, current, jobs, serverNow, () =>
+            github(`actions/runs/${id}/artifacts?per_page=100`)
+          );
         output('forward_pre_authority_unspent', verified);
       }
       if (provider === 'epoch' && leg === 'forward')
@@ -572,7 +783,7 @@ async function main() {
   const selected = await chooseSwapCheckpoint(
     runs,
     id => github(`actions/runs/${id}/artifacts?per_page=100`),
-    id => github(`actions/runs/${id}/jobs?per_page=100`),
+    id => github(`actions/runs/${id}/attempts/1/jobs?per_page=100`),
     BASELINE_RUN,
     provider
   );

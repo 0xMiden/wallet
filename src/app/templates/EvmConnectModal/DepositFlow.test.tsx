@@ -453,6 +453,8 @@ describe('DepositFlow: the relay service', () => {
     const choices = mockChoices.splice(0, mockChoices.length);
     try {
       render(<DepositFlow {...props({ pendingDepositId: undefined, nearConfig: null })} />);
+      // The empty list of the service is what picks the source networks, and no network gives no token.
+      expect(mockSourceNetworkChains[mockSourceNetworkChains.length - 1]).toEqual([]);
       expect(screen.getByTestId('unavailable')).toHaveAttribute('data-cause', 'off');
     } finally {
       mockChoices.push(...choices);

@@ -4,16 +4,14 @@ import { evmToMidenMinTokenOut, MIDEN_DESTINATION_CHAIN_ID, useEpochStore } from
 import type { EVMToMidenIntentParams } from 'lib/epoch/types';
 import type { RelaySendFee } from 'lib/evm-relay/provider';
 import { updateBridgedReceivePhase } from 'lib/miden/activity';
-import type { MidenUsdc } from 'lib/remote-config/e2e-overrides';
-import type { EvmUsdc } from 'lib/remote-config/values';
+import type { EpochDepositToken, EvmUsdc } from 'lib/remote-config/values';
 import type { WalletAccount } from 'lib/shared/types';
 import { type BridgeReceiveFailureStep, walletRaised } from 'lib/telemetry/bridge-receive-failure';
 import { prepareNativeSessionChain } from 'lib/walletconnect/native';
-import { BridgeRoute } from 'screens/send-flow/types';
 
 import { failureSource } from './deposit-errors';
 import { readEpochUsdcBalance, readEthBalance } from './deposit-rpc';
-import { toBaseUnits } from './deposit-screen-helpers';
+import { NATIVE_TOKEN_ADDRESS, toBaseUnits } from './deposit-screen-helpers';
 import type { DepositSource } from './deposit-screen-types';
 import type { EpochSendQuote } from './relay-amounts';
 import { relayBridgeUnitsOrNull } from './relay-fee-reserve';
@@ -29,11 +27,15 @@ interface EpochDepositInput {
   relay: boolean;
   evmAddress: string;
   midenAccount: WalletAccount;
-  route: BridgeRoute;
-  fastKey: string | null;
   fastNative: boolean;
   evmUsdc: EvmUsdc | null;
-  midenUsdc: MidenUsdc | null;
+  /**
+   * The Epoch token that is quoted: the Fast token, or on the route step the Epoch token of a Circle or ETH pick, so the
+   * route step can compare Fast with the token's own route.
+   */
+  quoteToken: EpochDepositToken | null | undefined;
+  /** True while `quoteToken` is set and the Fast route is available: only then is a quote asked. */
+  canQuoteEpoch: boolean;
   allocatorUrl: string | undefined;
   debouncedAmount: string;
   confirming: MutableRefObject<boolean>;
@@ -51,6 +53,8 @@ interface EpochDepositInput {
   relayFeeHooksOf: RelayFees['relayFeeHooksOf'];
   ensureBalanceCovers: DepositErrors['ensureBalanceCovers'];
   depositError: DepositErrors['depositError'];
+  /** Throws when the connected external wallet is not the one the deposit was reviewed with. */
+  assertReviewedEvmWallet: (allowDisconnected?: boolean) => Promise<void>;
 }
 
 /**
@@ -62,11 +66,10 @@ export function useEpochDeposit({
   relay,
   evmAddress,
   midenAccount,
-  route,
-  fastKey,
   fastNative,
   evmUsdc,
-  midenUsdc,
+  quoteToken,
+  canQuoteEpoch,
   allocatorUrl,
   debouncedAmount,
   confirming,
@@ -83,7 +86,8 @@ export function useEpochDeposit({
   relayReserves,
   relayFeeHooksOf,
   ensureBalanceCovers,
-  depositError
+  depositError,
+  assertReviewedEvmWallet
 }: EpochDepositInput) {
   // A fresh EVM→Miden reverse-quote for the current amount. The typed amount is
   // the Miden-side output (`minTokenOut`, faucet base units); the allocator
@@ -95,21 +99,33 @@ export function useEpochDeposit({
   // one typed amount; it is null while the quote runs, so nothing reads an older quote as the answer.
   const [epochSend, setEpochSend] = useState<EpochSendQuote | null>(null);
   const epochSendRun = useRef(0);
+  const quoteTokenAddress = quoteToken?.address;
+  const quoteTokenChain = quoteToken?.chainId;
+  const quoteFaucet = quoteToken?.midenFaucetId;
+  const quoteFaucetDecimals = quoteToken?.midenDecimals;
+  const quoteSourceDecimals = quoteToken?.decimals;
   const requote = useCallback(() => {
-    if (!evmUsdc || !midenUsdc) return undefined;
+    if (
+      !quoteFaucet ||
+      !quoteTokenAddress ||
+      quoteTokenChain === undefined ||
+      quoteFaucetDecimals === undefined ||
+      quoteSourceDecimals === undefined
+    )
+      return undefined;
     const base: Omit<EVMToMidenIntentParams, 'minTokenOut' | 'tokenInAmount'> = {
-      sourceChainId: evmUsdc.chainId,
+      sourceChainId: quoteTokenChain,
       destinationChainId: MIDEN_DESTINATION_CHAIN_ID,
       evmSourceAddress: evmAddress,
-      evmTokenAddress: evmUsdc.address,
-      isNative: fastNative,
+      evmTokenAddress: quoteTokenAddress,
+      isNative: quoteTokenAddress.toLowerCase() === NATIVE_TOKEN_ADDRESS,
       midenRecipientId: midenAccount.publicKey,
-      midenFaucetId: midenUsdc.faucetId
+      midenFaucetId: quoteFaucet
     };
     if (relay) {
       // In `deduct` mode the deposit is the typed amount less the relay fee reserve of the Epoch route. The answer
       // stays keyed by the typed text.
-      const sendUnits = relayBridgeUnitsOrNull(toBaseUnits(debouncedAmount, evmUsdc.decimals), relayReserves.epoch);
+      const sendUnits = relayBridgeUnitsOrNull(toBaseUnits(debouncedAmount, quoteSourceDecimals), relayReserves.epoch);
       if (sendUnits === null || sendUnits <= 0n) return undefined;
       epochSendRun.current += 1;
       const run = epochSendRun.current;
@@ -128,7 +144,7 @@ export function useEpochDeposit({
         })
         .catch(err => console.error('[EvmBridgeDepositScreen] quote failed', err));
     }
-    const minTokenOut = evmToMidenMinTokenOut(debouncedAmount, midenUsdc.decimals);
+    const minTokenOut = evmToMidenMinTokenOut(debouncedAmount, quoteFaucetDecimals);
     if (!minTokenOut) return undefined;
     return quoteEVMToMiden({ ...base, minTokenOut }, evmAddress).catch(err =>
       console.error('[EvmBridgeDepositScreen] quote failed', err)
@@ -136,19 +152,21 @@ export function useEpochDeposit({
   }, [
     debouncedAmount,
     evmAddress,
-    evmUsdc,
-    fastNative,
     midenAccount.publicKey,
-    midenUsdc,
     quoteEVMToMiden,
     quoteEVMToMidenSend,
+    quoteFaucet,
+    quoteFaucetDecimals,
+    quoteSourceDecimals,
+    quoteTokenAddress,
+    quoteTokenChain,
     relay,
     relayReserves.epoch
   ]);
 
   // The store quotes through the configured allocator, which it reads itself: a move of it quotes anew.
   useEffect(() => {
-    if (route !== 'epoch' || fastKey === null) return;
+    if (!canQuoteEpoch) return;
     // A quote resets the store's deposit state, stopping its status poll, so nothing quotes over a deposit that has
     // started. Read, not subscribed: a status change alone must never quote, or a landed quote starts another and a
     // deposit that fails is re-quoted over its error.
@@ -159,7 +177,7 @@ export function useEpochDeposit({
     const quoting = requote();
     if (quoting === undefined) resetEpoch();
     // `confirming` keeps one identity for the life of the screen, so it never runs this effect again.
-  }, [allocatorUrl, confirmSettled, confirming, debouncedAmount, requote, resetEpoch, route, fastKey]);
+  }, [allocatorUrl, canQuoteEpoch, confirmSettled, confirming, requote, resetEpoch]);
 
   useEffect(() => {
     if (compactWatchClosed || epochStatus !== 'pending' || epochFlow !== 'evm-to-miden') return;
@@ -191,6 +209,7 @@ export function useEpochDeposit({
       // at most the reserve of one relay of the review.
       let relayFeeFor: RelaySendFee | undefined;
       try {
+        await assertReviewedEvmWallet();
         if (!evmUsdc || quotedTokenIn === null) throw walletRaised(new Error('The Fast route has no quoted deposit.'));
         if (depositSource.client === 'relay') {
           relayFeeFor = relayFeeHooksOf(depositSource.relay, 'epoch', evmUsdc.chainId).feeFor;
@@ -203,6 +222,7 @@ export function useEpochDeposit({
             : readEpochUsdcBalance(evmAddress, evmUsdc.address, evmUsdc.chainId)
         );
         step = 'precheck_session_chain';
+        await assertReviewedEvmWallet();
         if (depositSource.client === 'native_reown') await prepareNativeSessionChain(evmUsdc.chainId);
       } catch (err) {
         console.error('[EvmBridgeDepositScreen] Fast bridge failed', err);
@@ -219,6 +239,7 @@ export function useEpochDeposit({
         : executeEVMToMiden(trackingTxId, { relayFeeFor }));
     },
     [
+      assertReviewedEvmWallet,
       depositError,
       depositSource,
       ensureBalanceCovers,

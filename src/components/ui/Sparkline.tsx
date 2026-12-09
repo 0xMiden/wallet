@@ -11,7 +11,7 @@ export interface SparklineProps {
   height?: number;
   /** Stroke width in px. */
   strokeWidth?: number;
-  /** Draw a smooth curve through the points (Catmull-Rom) instead of straight segments. */
+  /** Draw a smooth curve through the points without overshooting their values. */
   smooth?: boolean;
   /**
    * The smallest value range the box stands for. A series that moves less is drawn at true scale,
@@ -52,18 +52,21 @@ export const Sparkline: FC<SparklineProps> = ({
       return xy.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${f(x)},${f(y)}`).join(' ');
     }
 
-    // Catmull-Rom through every point, as cubic Béziers: each segment's handles are a sixth of the
-    // way along the line joining its neighbours, so the curve passes through the data unflattened.
+    // Bound each tangent by its shallower neighbour so the handles stay between the segment's endpoints.
+    const tangent = (before: number, after: number) =>
+      Math.sign(before) === Math.sign(after) ? Math.sign(before) * Math.min(Math.abs(before), Math.abs(after)) : 0;
     let d = `M${f(xy[0]![0])},${f(xy[0]![1])}`;
     for (let i = 0; i < xy.length - 1; i++) {
       const p0 = xy[i - 1] ?? xy[i]!;
       const p1 = xy[i]!;
       const p2 = xy[i + 1]!;
       const p3 = xy[i + 2] ?? p2;
-      const c1x = p1[0] + (p2[0] - p0[0]) / 6;
-      const c1y = p1[1] + (p2[1] - p0[1]) / 6;
-      const c2x = p2[0] - (p3[0] - p1[0]) / 6;
-      const c2y = p2[1] - (p3[1] - p1[1]) / 6;
+      const dx = (p2[0] - p1[0]) / 3;
+      const dy = p2[1] - p1[1];
+      const c1x = p1[0] + dx;
+      const c1y = p1[1] + tangent(p1[1] - p0[1], dy) / 3;
+      const c2x = p2[0] - dx;
+      const c2y = p2[1] - tangent(dy, p3[1] - p2[1]) / 3;
       d += ` C${f(c1x)},${f(c1y)} ${f(c2x)},${f(c2y)} ${f(p2[0])},${f(p2[1])}`;
     }
     return d;
@@ -84,6 +87,7 @@ export const Sparkline: FC<SparklineProps> = ({
         fill="none"
         stroke={color}
         strokeWidth={strokeWidth}
+        vectorEffect="non-scaling-stroke"
         strokeLinejoin="round"
         strokeLinecap="round"
       />
