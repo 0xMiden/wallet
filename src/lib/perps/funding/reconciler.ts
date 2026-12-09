@@ -109,15 +109,14 @@ export async function reconcilePerpsTransfers(deps: {
           const nextExternalId = poll.externalId || undefined;
           const nextTxHash = poll.txHash || undefined;
           const nextErrorMessage = poll.errorMessage || undefined;
-          const clearErrorMessageOnSuccess =
-            (nextStatus === 'completed' || nextStatus === 'refunded') &&
-            nextErrorMessage === undefined &&
-            row.errorMessage !== undefined;
+          const clearErrorMessageOnTerminal =
+            (nextStatus === 'completed' || nextStatus === 'refunded' || nextStatus === 'failed') &&
+            nextErrorMessage === undefined;
           if (
             nextStatus !== row.status ||
             (nextTxHash !== undefined && nextTxHash !== row.txHash) ||
             (nextErrorMessage !== undefined && nextErrorMessage !== row.errorMessage) ||
-            clearErrorMessageOnSuccess ||
+            (clearErrorMessageOnTerminal && row.errorMessage !== undefined) ||
             (nextExternalId !== undefined && nextExternalId !== row.externalId)
           ) {
             throwIfAborted(signal);
@@ -126,7 +125,7 @@ export async function reconcilePerpsTransfers(deps: {
               ...(nextExternalId ? { externalId: nextExternalId } : {}),
               ...(nextTxHash ? { txHash: nextTxHash } : {}),
               ...(nextErrorMessage ? { errorMessage: nextErrorMessage } : {}),
-              ...(clearErrorMessageOnSuccess ? { errorMessage: undefined } : {}),
+              ...(clearErrorMessageOnTerminal ? { errorMessage: undefined } : {}),
               updatedAt: getNow()
             });
             rowUpdated = true;

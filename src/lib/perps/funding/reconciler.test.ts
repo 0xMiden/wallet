@@ -1165,7 +1165,11 @@ describe('perps funding reconciler', () => {
       signer: {
         perpsSignBurnerEvmOp: jest.fn(async (_a, _i, req: { op: string }) =>
           req.op === 'batch'
-            ? { op: 'batch' as const, signature: `0x${'77'.repeat(65)}` as `0x${string}` }
+            ? {
+                op: 'batch' as const,
+                digest: `0x${'66'.repeat(32)}` as `0x${string}`,
+                signature: `0x${'77'.repeat(65)}` as `0x${string}`
+              }
             : {
                 op: 'authorization' as const,
                 authorization: {
@@ -1235,7 +1239,67 @@ describe('perps funding reconciler', () => {
     });
     expect(res).toEqual({ checked: 1, updated: 1 });
     expect(mockDexieTransfers[0]!.status).toBe('refunded');
+    expect(mockDexieTransfers[0]!.errorMessage).toBeUndefined();
     expect(usdClassTransfer).not.toHaveBeenCalled();
+
+    // Immediate reverted Close-Only relay at 0n Arbitrum balance also clears pre-persisted Close-Only refund note on terminal 'failed'.
+    const failRowId = 'cctp-close-only-reverted';
+    mockDexieTransfers.push({
+      id: failRowId,
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '50',
+      createdAt: 2,
+      updatedAt: 2
+    });
+    const revertedCctpAdapter = buildUsdcxCctpArbitrumAdapter({
+      signer: {
+        perpsSignBurnerEvmOp: jest.fn(async () => ({
+          op: 'batch' as const,
+          digest: `0x${'77'.repeat(32)}` as `0x${string}`,
+          signature: `0x${'88'.repeat(65)}` as `0x${string}`
+        }))
+      } as never,
+      exchangeClient: { withdraw3, usdClassTransfer } as unknown as PerpsExchangeClient,
+      fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as `0x${string}`, feeTotalAmount: 20_000n })),
+      fetchRelayAccount: jest.fn(async () => ({
+        address: BURNER,
+        mode: 'sponsor',
+        executor: '0x4444444444444444444444444444444444444444',
+        feeRecipient: null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}6666666666666666666666666666666666666666` as `0x${string}`,
+        sequence: 0n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [{ token: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' as Address, balance: 50_000_000n }]
+      })) as never,
+      submitRelayFn: jest.fn(async () => ({
+        id: `0x${'77'.repeat(32)}` as `0x${string}`,
+        state: 'reverted' as const,
+        txHash: `0x${'ee'.repeat(32)}` as `0x${string}`
+      })),
+      transferStore,
+      getUsdcxFaucetId: () => 'mm1usdcxfaucet'
+    });
+    const failRes = await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: true,
+      snapshot: closeOnlySnapshot,
+      adapters: [revertedCctpAdapter],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+      store: buildDexieReconcileStore()
+    });
+    expect(failRes).toEqual({ checked: 1, updated: 1 });
+    expect(mockDexieTransfers[1]!.status).toBe('failed');
+    expect(mockDexieTransfers[1]!.errorMessage).toBeUndefined();
 
     // Terminal refunded status unblocks subsequent Close-Only withdrawal on the same burner.
     expect(await transferStore.listNonTerminalByBurner?.(MIDEN_ACC, BURNER)).toEqual([]);
