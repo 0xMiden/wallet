@@ -27,6 +27,17 @@ for (const theme of ['light', 'dark'] as const) {
     const instrumentedSidebarSource = sidebarSource
       .replace('<html', '<html data-sidebar-startup-probe')
       .replace('</body>', '<script defer src="toolbar-probe.js"></script></body>');
+    const cacheBootstrap = join(extension, 'sidebar-cache-start.js');
+    writeFileSync(
+      cacheBootstrap,
+      `document.addEventListener('load', ({ target }) => {
+        if (target instanceof HTMLLinkElement && target.rel === 'stylesheet' &&
+            new URL(target.href).pathname.endsWith('/static/styles/main.css')) {
+          performance.mark('sidebar-startup:stylesheet-loaded');
+        }
+      }, true);
+` + readFileSync(cacheBootstrap, 'utf8')
+    );
     writeFileSync(sidebarHtml, instrumentedSidebarSource);
     cpSync(resolve('playwright/toolbar/toolbar-probe.js'), join(extension, 'toolbar-probe.js'));
     const profile = join(root, 'profile');
@@ -566,6 +577,7 @@ for (const theme of ['light', 'dark'] as const) {
           await persistDiagnostic('warm-native-timing', { clickedAt, ...nativeTiming });
           expect.soft(nativeTiming?.paints.some(paint => paint.name === 'first-contentful-paint')).toBe(true);
           expect.soft(nativeTiming?.marks.some(mark => mark.name === 'sidebar-startup:cached-home-inserted')).toBe(true);
+          expect.soft(nativeTiming?.marks.some(mark => mark.name === 'sidebar-startup:stylesheet-loaded')).toBe(true);
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
