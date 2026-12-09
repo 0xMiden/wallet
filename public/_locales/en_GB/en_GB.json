@@ -1610,6 +1610,7 @@
   "usdcxExecuteNeeded": "Circle attested the transfer. Execute it on $network$ to deposit the USDC into xReserve for Miden. This needs a small amount of gas on $network$.",
   "usdcxExecuteOnNetwork": "Execute on $network$",
   "usdcxExecuting": "Executing…",
+  "usdcxRelayExecuteNeedsSponsorship": "Finishing this Circle deposit requires sponsored gas. Sponsorship is currently unavailable.",
   "usdcxExecuteSubmitted": "The transfer was executed on $network$. Waiting for Circle to attest the deposit before USDCx is minted on Miden.",
   "usdcxForwardingPending": "The burn is confirmed. Circle attests the transfer and executes it on $network$, which deposits the USDC into xReserve for Miden.",
   "usdcxForwardFee": "$fee$ USDC Circle fee",

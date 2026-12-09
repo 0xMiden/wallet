@@ -5,6 +5,7 @@ import 'lib/bridge/testing/fixtures';
 
 import type { BatchCall } from 'lib/evm-relay/batch';
 import { RelayUnknownOutcomeError } from 'lib/evm-relay/errors';
+import type { RelaySendHooks } from 'lib/evm-relay/provider';
 import type { RelaySource } from 'lib/evm-relay/source';
 import { updateBridgedReceivePhase } from 'lib/miden/activity';
 import { BridgedReceiveTransaction } from 'lib/miden/db/types';
@@ -55,11 +56,14 @@ jest.mock('lib/walletconnect/receipt', () => ({
 const mockFindRelaySource = jest.fn((_address: string): RelaySource | null => null);
 const mockRelayServesChain = jest.fn((_chainId: number) => true);
 const mockRelaySendCalls = jest.fn(async (_calls: BatchCall[]) => hash);
-const mockBuildRelayProvider = jest.fn((_source: RelaySource, _chainId: number) => ({ sendCalls: mockRelaySendCalls }));
+const mockBuildRelayProvider = jest.fn((_source: RelaySource, _chainId: number, _hooks: RelaySendHooks) => ({
+  sendCalls: mockRelaySendCalls
+}));
 jest.mock('lib/evm-relay/source', () => ({
   findRelaySource: (address: string) => mockFindRelaySource(address),
   relayServesChain: (chainId: number) => mockRelayServesChain(chainId),
-  buildRelayProvider: (source: RelaySource, chainId: number) => mockBuildRelayProvider(source, chainId)
+  buildRelayProvider: (source: RelaySource, chainId: number, hooks: RelaySendHooks) =>
+    mockBuildRelayProvider(source, chainId, hooks)
 }));
 
 const leg = { sourceDomain: 6, message: '0x1234', attestation: '0xabcd' };
@@ -153,7 +157,10 @@ describe('from the relay address', () => {
 
     expect(mockFindRelaySource).toHaveBeenCalledWith('0x1111111111111111111111111111111111111111');
     expect(mockRelayServesChain).toHaveBeenCalledWith(target.chain.id);
-    expect(mockBuildRelayProvider).toHaveBeenCalledWith(RELAY, target.chain.id);
+    expect(mockBuildRelayProvider).toHaveBeenCalledWith(RELAY, target.chain.id, {
+      beforeSign: undefined,
+      onJob: expect.any(Function)
+    });
     const calls = mockRelaySendCalls.mock.calls[0]?.[0] ?? [];
     expect(calls).toHaveLength(1);
     const call = calls[0];

@@ -268,7 +268,7 @@ describe('from a relay address', () => {
     const root = renderHook(useCctpExecute);
     try {
       const outcome: unknown = await root.result.current(id, 11155111, leg).catch(error => error);
-      expect(outcome).toBeInstanceOf(Error);
+      expect(outcome).toMatchObject({ translationKey: 'usdcxRelayExecuteNeedsSponsorship' });
       expect(await relayAttempt(id)).toBeUndefined();
 
       relaySend.mockImplementationOnce(async (_calls: BatchCall[], hooks: RelaySendHooks) => {
@@ -279,6 +279,27 @@ describe('from a relay address', () => {
       expect(relaySend).toHaveBeenCalledTimes(2);
       expect(await relayAttempt(id)).toMatchObject({ phase: 'known', hash: FORWARD_HASH });
       expect(write).not.toHaveBeenCalled();
+    } finally {
+      root.unmount();
+    }
+  });
+
+  it('persists the destination relay job before an owned execute returns', async () => {
+    const { id, leg } = await funded();
+    const source = getUsdcxExecutorSource(11155111);
+    const job = { chainId: source.target.chain.id, id: `0x${'ab'.repeat(32)}` as const, deadline: 1 };
+    let savedDuringSubmission: unknown;
+    relaySend.mockImplementationOnce(async (_calls: BatchCall[], hooks: RelaySendHooks) => {
+      await hooks.beforeSign?.();
+      await hooks.onJob?.(job);
+      savedDuringSubmission = (await Repo.transactions.get(id))?.extraInputs.cctp?.executeRelayJob;
+      return FORWARD_HASH;
+    });
+
+    const root = renderHook(useCctpExecute);
+    try {
+      await expect(root.result.current(id, 11155111, leg)).resolves.toBe(FORWARD_HASH);
+      expect(savedDuringSubmission).toEqual(job);
     } finally {
       root.unmount();
     }

@@ -7387,6 +7387,10 @@
     "message": "正在执行……",
     "englishSource": "Executing…"
   },
+  "usdcxRelayExecuteNeedsSponsorship": {
+    "message": "完成这笔 Circle 存款需要有人代付燃料费。目前无法代付。",
+    "englishSource": "Finishing this Circle deposit requires sponsored gas. Sponsorship is currently unavailable."
+  },
   "usdcxExecuteSubmitted": {
     "message": "该转账已在$network$上执行。正在等待Circle确认存款，之后USDCx将在Miden上铸造。",
     "englishSource": "The transfer was executed on $network$. Waiting for Circle to attest the deposit before USDCx is minted on Miden.",

@@ -6,10 +6,13 @@ import { useSwitchChain, useWriteContract } from 'wagmi';
 import { captureBridgeWalletScope } from 'lib/bridge/operation';
 import {
   captureCctpExecution,
+  recordCctpExecuteRelayJob,
   recordCctpExecutionHash,
   reserveCctpExecution
 } from 'lib/bridge/providers/xreserve/manual-execute';
+import { RelayRefusedError } from 'lib/evm-relay/errors';
 import { buildRelayProvider, findRelaySource, type RelaySource, relayServesChain } from 'lib/evm-relay/source';
+import type { RelayJobRef } from 'lib/evm-relay/types';
 import { updateBridgedReceivePhase } from 'lib/miden/activity';
 import { IBridgedReceiveExtraInputs, IUsdcxCctpLeg } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
@@ -49,6 +52,7 @@ export function useCctpExecute(): CctpExecute {
       const invocationScope = captureBridgeWalletScope();
       const originalLeg = structuredClone(leg);
       const row = await Repo.transactions.get(txId);
+      if (!row) throw new UsdcxBurnError('bridgeReviewChanged');
       const owned = captureCctpExecution(row, sourceChainId, originalLeg, invocationScope);
       const inputs: IBridgedReceiveExtraInputs | undefined = row?.extraInputs;
       const saved = inputs?.usdcxSource;
@@ -61,6 +65,7 @@ export function useCctpExecute(): CctpExecute {
       }
       let hash: Hash;
       let attemptId: string | undefined;
+      let relayJob: RelayJobRef | undefined;
       // A deposit from the relay address executes through the relay, when the relay serves the target chain: the
       // execute is open to every caller, and the relay pays its gas. Else the connected wallet executes, as before.
       const relay = relayExecutorOf(inputs?.sourceAddress, target.chain.id);
@@ -74,7 +79,18 @@ export function useCctpExecute(): CctpExecute {
                 attemptId ??= await reserveCctpExecution(owned);
               }
             : undefined;
-          hash = await buildRelayProvider(relay, target.chain.id, { beforeSign: reserveOnce }).sendCalls([
+          hash = await buildRelayProvider(relay, target.chain.id, {
+            beforeSign: reserveOnce,
+            onJob: async job => {
+              await recordCctpExecuteRelayJob(row, invocationScope, job, {
+                chainId: target.chain.id,
+                previousJob: relayJob,
+                owned,
+                attemptId
+              });
+              relayJob = job;
+            }
+          }).sendCalls([
             {
               to: target.executor,
               value: 0n,
@@ -109,12 +125,18 @@ export function useCctpExecute(): CctpExecute {
         }
         if (owned) {
           if (!attemptId) throw new Error('Circle execute attempt unavailable');
-          await recordCctpExecutionHash(owned, attemptId, hash);
+          await recordCctpExecutionHash(owned, attemptId, hash, relayJob);
         } else
           await updateBridgedReceivePhase(txId, 'delivering', {
-            cctp: { sourceDomain: originalLeg.sourceDomain, executeTxHash: hash }
+            cctp: {
+              sourceDomain: originalLeg.sourceDomain,
+              executeTxHash: hash,
+              ...(relayJob && { executeRelayJob: undefined })
+            }
           });
       } catch (cause) {
+        if (cause instanceof RelayRefusedError && cause.reason === 'no-reviewed-fee')
+          throw new UsdcxBurnError('usdcxRelayExecuteNeedsSponsorship');
         if (!owned) throw cause;
         const id = nativeSigningErrorId(cause);
         throw new UsdcxBurnError(

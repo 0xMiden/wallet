@@ -1607,6 +1607,7 @@
   "usdcxExecuteNeeded": "Circle potwierdziło transfer. Wykonaj go w sieci $network$, aby zdeponować USDC w xReserve dla Miden. Wymaga to niewielkiej ilości gazu w sieci $network$.",
   "usdcxExecuteOnNetwork": "Wykonaj na $network$",
   "usdcxExecuting": "Wykonywanie…",
+  "usdcxRelayExecuteNeedsSponsorship": "Dokończenie tej wpłaty Circle wymaga pokrycia opłaty za gaz przez sponsora. Sponsorowanie jest obecnie niedostępne.",
   "usdcxExecuteSubmitted": "Przelew został zrealizowany w sieci $network$. Czekamy na potwierdzenie wpłaty przez Circle przed wyemitowaniem USDCx w sieci Miden.",
   "usdcxForwardingPending": "Spalenie zostało potwierdzone. Circle poświadcza transfer i realizuje go w sieci $network$, która wpłaca USDC do xReserve na rzecz Miden.",
   "usdcxForwardFee": "$fee$ Opłata Circle za USDC",

@@ -1605,6 +1605,7 @@
   "usdcxExecuteNeeded": "Circle a certifié le transfert. Exécutez-le sur $network$ pour déposer les USDC dans xReserve pour Miden. Cela nécessite une petite quantité de gas sur $network$.",
   "usdcxExecuteOnNetwork": "Exécuter sur $network$",
   "usdcxExecuting": "Exécution…",
+  "usdcxRelayExecuteNeedsSponsorship": "Pour terminer ce dépôt Circle, les frais de gas doivent être pris en charge. Cette prise en charge est actuellement indisponible.",
   "usdcxExecuteSubmitted": "Le transfert a été effectué sur $network$. En attente de la validation du dépôt par Circle avant que l’USDCx ne soit émis sur Miden.",
   "usdcxForwardingPending": "La destruction est confirmée. Circle certifie le transfert et l’exécute sur $network$, qui dépose les USDC dans xReserve pour le compte de Miden.",
   "usdcxForwardFee": "$fee$ Frais Circle pour l’USDC",
