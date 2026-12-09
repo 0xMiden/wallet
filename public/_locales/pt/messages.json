@@ -14396,5 +14396,1242 @@
   "predictionsYourPositions": {
     "message": "Suas posições",
     "englishSource": "Your positions"
+  },
+  "rewardsActiveDaysFraction": {
+    "message": "$count$/7 dias ativos",
+    "englishSource": "$count$/7 days active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsActiveFeeTierSummary": {
+    "message": "Tabela de taxas $tier$ ativa",
+    "englishSource": "$tier$ fee schedule active",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsAllTiersHeading": {
+    "message": "Todos os níveis",
+    "englishSource": "All tiers"
+  },
+  "rewardsArcadeQuestHint": {
+    "message": "Conclua no Arcade para ganhar pontos",
+    "englishSource": "Complete in Arcade to earn points"
+  },
+  "rewardsArcadeQuestReady": {
+    "message": "Pronto para resgatar",
+    "englishSource": "Ready to claim"
+  },
+  "rewardsCarryoverBody": {
+    "message": "Quando uma nova temporada começa, os participantes mantêm uma janela de carência de um nível nos primeiros 14 dias enquanto acumulam novo progresso sazonal.",
+    "englishSource": "When a new season begins, participants keep a one-step tier grace window for the first 14 days while building new seasonal progress."
+  },
+  "rewardsCarryoverGraceActive": {
+    "message": "Carência ativa: $tier$",
+    "englishSource": "Carryover active: $tier$",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsCarryoverTitle": {
+    "message": "Carência de transição entre temporadas",
+    "englishSource": "Season carryover grace"
+  },
+  "rewardsClaim": {
+    "message": "Resgatar",
+    "englishSource": "Claim"
+  },
+  "rewardsClaimableNotice": {
+    "message": "Missão de recompensas pronta para resgatar",
+    "englishSource": "Rewards quest ready to claim"
+  },
+  "rewardsCommandAria": {
+    "message": "Recompensas sazonais e pontos",
+    "englishSource": "Seasonal rewards and points"
+  },
+  "rewardsCountdownDaysHours": {
+    "message": "$days$d $hours$h",
+    "englishSource": "$days$d $hours$h",
+    "placeholders": {
+      "days": {
+        "content": "$1"
+      },
+      "hours": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsCountdownHoursMins": {
+    "message": "$hours$h $minutes$m",
+    "englishSource": "$hours$h $minutes$m",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "minutes": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsCurrentTierLabel": {
+    "message": "Nível atual",
+    "englishSource": "Current tier"
+  },
+  "rewardsEmptyQuestsDesc": {
+    "message": "Atividades e missões elegíveis na mainnet da Miden aparecem aqui.",
+    "englishSource": "Eligible activity and quests on Miden mainnet appear here."
+  },
+  "rewardsEmptyQuestsTitle": {
+    "message": "Nenhuma missão disponível ainda",
+    "englishSource": "No quests available yet"
+  },
+  "rewardsEmptyReceiptsDesc": {
+    "message": "Seus swaps, envios, depósitos no Earn, bridges e operações verificadas aparecerão aqui.",
+    "englishSource": "Your verified swaps, sends, Earn deposits, bridges, and trades will appear here."
+  },
+  "rewardsEmptyReceiptsTitle": {
+    "message": "Nenhum ponto ganho ainda",
+    "englishSource": "No points earned yet"
+  },
+  "rewardsEstFeesSavedLabel": {
+    "message": "Economia estimada em taxas",
+    "englishSource": "Estimated fee savings"
+  },
+  "rewardsFeaturedQuestsHeading": {
+    "message": "Missões ativas",
+    "englishSource": "Active quests"
+  },
+  "rewardsHomeStripClaimable": {
+    "message": "$count$ missão para resgatar",
+    "englishSource": "$count$ quest ready to claim",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsHomeStripClaimableOne": {
+    "message": "1 missão para resgatar",
+    "englishSource": "1 quest ready to claim"
+  },
+  "rewardsHomeStripClaimablePlural": {
+    "message": "$count$ missões para resgatar",
+    "englishSource": "$count$ quests ready to claim",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsHomeStripDefault": {
+    "message": "Acompanhe pontos, missões e níveis",
+    "englishSource": "Track points, quests, and tiers"
+  },
+  "rewardsHomeStripStreak": {
+    "message": "Sequência de $weeks$ sem. ativa",
+    "englishSource": "$weeks$ week streak active",
+    "placeholders": {
+      "weeks": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsMainnetNotice": {
+    "message": "As recompensas sazonais acompanham a atividade na mainnet da Miden.",
+    "englishSource": "Seasonal rewards track Miden mainnet activity."
+  },
+  "rewardsMaxTierReached": {
+    "message": "Nível máximo atingido",
+    "englishSource": "Top tier reached"
+  },
+  "rewardsMultiplierLabel": {
+    "message": "Multiplicador de pontos",
+    "englishSource": "Points multiplier"
+  },
+  "rewardsNextTierHint": {
+    "message": "Faltam $points$ pts para $tier$",
+    "englishSource": "$points$ pts to $tier$",
+    "placeholders": {
+      "points": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsNotifRecapBody": {
+    "message": "Uma nova temporada do Bread está chegando. Abra Recompensas para conferir seu progresso.",
+    "englishSource": "A new Bread season is approaching. Open Rewards to check your progress."
+  },
+  "rewardsNotifRecapTitle": {
+    "message": "Temporada na semana final",
+    "englishSource": "Season entering final week"
+  },
+  "rewardsNotifStreakAtRiskBody": {
+    "message": "Conclua uma ação elegível na carteira esta semana para manter sua sequência semanal ativa.",
+    "englishSource": "Complete a qualifying wallet action this week to keep your weekly streak alive."
+  },
+  "rewardsNotifStreakAtRiskTitle": {
+    "message": "Sequência semanal em risco",
+    "englishSource": "Weekly streak at risk"
+  },
+  "rewardsNotifTierUpBody": {
+    "message": "Você desbloqueou um nível sazonal maior no Bread, com multiplicadores de pontos maiores e escudos de sequência.",
+    "englishSource": "You unlocked a higher Bread seasonal tier with boosted point multipliers and streak shields."
+  },
+  "rewardsNotifTierUpTitle": {
+    "message": "Nível sazonal elevado",
+    "englishSource": "Seasonal tier upgraded"
+  },
+  "rewardsNotifToggleSubtitle": {
+    "message": "Lembretes locais de sequência, nível e semana final neste dispositivo",
+    "englishSource": "Local streak, tier, and final-week reminders on this device"
+  },
+  "rewardsNotifToggleTitle": {
+    "message": "Notificações sazonais",
+    "englishSource": "Seasonal notifications"
+  },
+  "rewardsNotificationChannelDescription": {
+    "message": "Alertas locais para upgrades de nível sazonal e sequências semanais no Bread",
+    "englishSource": "Local alerts for Bread seasonal tier upgrades and weekly streaks"
+  },
+  "rewardsNotificationChannelName": {
+    "message": "Recompensas Sazonais",
+    "englishSource": "Seasonal Rewards"
+  },
+  "rewardsOpenAction": {
+    "message": "Iniciar",
+    "englishSource": "Start"
+  },
+  "rewardsPendingBadge": {
+    "message": "Pendente",
+    "englishSource": "Pending"
+  },
+  "rewardsPendingBridgeIn": {
+    "message": "Liquidando depósito via bridge",
+    "englishSource": "Bridge deposit settling"
+  },
+  "rewardsPendingEarn": {
+    "message": "Liquidando transação Earn",
+    "englishSource": "Earn transaction settling"
+  },
+  "rewardsPendingHeading": {
+    "message": "Verificação pendente",
+    "englishSource": "Pending verification"
+  },
+  "rewardsPendingName": {
+    "message": "Liquidando registro de nome",
+    "englishSource": "Name registration settling"
+  },
+  "rewardsPendingSend": {
+    "message": "Liquidando transferência",
+    "englishSource": "Transfer settling"
+  },
+  "rewardsPendingSwap": {
+    "message": "Liquidando ordem de swap",
+    "englishSource": "Swap order settling"
+  },
+  "rewardsPendingVerifying": {
+    "message": "Verificando comprovante on-chain",
+    "englishSource": "Verifying on-chain receipt"
+  },
+  "rewardsPercent": {
+    "message": "$pct$%",
+    "englishSource": "$pct$%",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestCategoryEcosystem": {
+    "message": "Ecossistema",
+    "englishSource": "Ecosystem"
+  },
+  "rewardsQuestCategoryPioneer": {
+    "message": "Pioneiro",
+    "englishSource": "Pioneer"
+  },
+  "rewardsQuestCategorySeasonal": {
+    "message": "Marcos da temporada",
+    "englishSource": "Season milestones"
+  },
+  "rewardsQuestCategoryWeekly": {
+    "message": "Missões semanais",
+    "englishSource": "Weekly quests"
+  },
+  "rewardsQuestClaimAnnouncement": {
+    "message": "Missão resgatada. Mais $pts$ pontos.",
+    "englishSource": "Quest claimed. Plus $pts$ points.",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestClaimFailed": {
+    "message": "Não foi possível resgatar a missão ainda. Atualize e tente novamente.",
+    "englishSource": "Could not claim quest yet. Refresh and try again."
+  },
+  "rewardsQuestClaimSuccess": {
+    "message": "Recompensa da missão resgatada e adicionada aos pontos sazonais.",
+    "englishSource": "Quest reward claimed and added to seasonal points."
+  },
+  "rewardsQuestClaimed": {
+    "message": "Resgatado",
+    "englishSource": "Claimed"
+  },
+  "rewardsQuestCtaArcade": {
+    "message": "Abrir Arcade",
+    "englishSource": "Open Arcade"
+  },
+  "rewardsQuestCtaBridge": {
+    "message": "Depositar / Bridge",
+    "englishSource": "Deposit / Bridge"
+  },
+  "rewardsQuestCtaEarn": {
+    "message": "Abrir Earn",
+    "englishSource": "Open Earn"
+  },
+  "rewardsQuestCtaExplore": {
+    "message": "Ver Recompensas",
+    "englishSource": "View Rewards"
+  },
+  "rewardsQuestCtaName": {
+    "message": "Resgatar nome",
+    "englishSource": "Claim Name"
+  },
+  "rewardsQuestCtaPerps": {
+    "message": "Operar Perps",
+    "englishSource": "Trade Perps"
+  },
+  "rewardsQuestCtaPredictions": {
+    "message": "Operar Previsões",
+    "englishSource": "Trade Predictions"
+  },
+  "rewardsQuestCtaSend": {
+    "message": "Enviar",
+    "englishSource": "Send"
+  },
+  "rewardsQuestCtaSwap": {
+    "message": "Trocar",
+    "englishSource": "Swap"
+  },
+  "rewardsQuestEcosystemArcadeDesc": {
+    "message": "Jogue uma partida ou colecione um card no Bread Arcade.",
+    "englishSource": "Play a game or collect a card in Bread Arcade."
+  },
+  "rewardsQuestEcosystemArcadeTitle": {
+    "message": "Explorar Bread Arcade",
+    "englishSource": "Explore Bread Arcade"
+  },
+  "rewardsQuestEcosystemNameDesc": {
+    "message": "Registre um nome .miden na mainnet.",
+    "englishSource": "Register a .miden name on mainnet."
+  },
+  "rewardsQuestEcosystemNameTitle": {
+    "message": "Resgate seu nome Miden",
+    "englishSource": "Claim your Miden name"
+  },
+  "rewardsQuestPioneerBridgeDesc": {
+    "message": "Transfira pelo menos US$ 10 para a Miden via bridge.",
+    "englishSource": "Bridge at least $10 onto Miden."
+  },
+  "rewardsQuestPioneerBridgeTitle": {
+    "message": "Primeira bridge de entrada",
+    "englishSource": "First bridge in"
+  },
+  "rewardsQuestPioneerEarnDesc": {
+    "message": "Conclua seu primeiro depósito em um cofre Earn.",
+    "englishSource": "Complete your first Earn vault deposit."
+  },
+  "rewardsQuestPioneerEarnTitle": {
+    "message": "Primeiro depósito no Earn",
+    "englishSource": "First Earn deposit"
+  },
+  "rewardsQuestPioneerPerpsDesc": {
+    "message": "Opere pelo menos US$ 10 em Futuros Perpétuos.",
+    "englishSource": "Trade at least $10 in Perpetual Futures."
+  },
+  "rewardsQuestPioneerPerpsTitle": {
+    "message": "Primeira operação Perps",
+    "englishSource": "First Perps trade"
+  },
+  "rewardsQuestPioneerPredDesc": {
+    "message": "Opere pelo menos US$ 5 em Mercados de Previsão.",
+    "englishSource": "Trade at least $5 in Prediction Markets."
+  },
+  "rewardsQuestPioneerPredTitle": {
+    "message": "Primeira previsão",
+    "englishSource": "First prediction trade"
+  },
+  "rewardsQuestPioneerSendDesc": {
+    "message": "Envie uma transferência externa na Miden.",
+    "englishSource": "Send an external transfer on Miden."
+  },
+  "rewardsQuestPioneerSendTitle": {
+    "message": "Primeiro envio externo",
+    "englishSource": "First external send"
+  },
+  "rewardsQuestPioneerSendTwoDesc": {
+    "message": "Conclua 2 envios externos nesta temporada.",
+    "englishSource": "Complete 2 external sends this season."
+  },
+  "rewardsQuestPioneerSendTwoTitle": {
+    "message": "Dois envios",
+    "englishSource": "Two sends"
+  },
+  "rewardsQuestPioneerSwapDesc": {
+    "message": "Faça swap de pelo menos US$ 5 na Miden.",
+    "englishSource": "Swap at least $5 on Miden."
+  },
+  "rewardsQuestPioneerSwapTitle": {
+    "message": "Primeiro swap na Miden",
+    "englishSource": "First Miden swap"
+  },
+  "rewardsQuestPioneerTwoDaysDesc": {
+    "message": "Mantenha-se ativo em 2 dias distintos nesta temporada.",
+    "englishSource": "Stay active across 2 distinct days this season."
+  },
+  "rewardsQuestPioneerTwoDaysTitle": {
+    "message": "Dois dias ativos",
+    "englishSource": "Two active days"
+  },
+  "rewardsQuestPioneerTwoMovesDesc": {
+    "message": "Conclua 2 ações elegíveis na mainnet nesta temporada.",
+    "englishSource": "Complete 2 qualifying mainnet actions this season."
+  },
+  "rewardsQuestPioneerTwoMovesTitle": {
+    "message": "Dois passos iniciais",
+    "englishSource": "Two starter moves"
+  },
+  "rewardsQuestProgressFraction": {
+    "message": "$current$ / $target$",
+    "englishSource": "$current$ / $target$",
+    "placeholders": {
+      "current": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsQuestProgressLabel": {
+    "message": "Progresso",
+    "englishSource": "Progress"
+  },
+  "rewardsQuestRewardPts": {
+    "message": "+$pts$ pts",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalActionsDesc": {
+    "message": "Conclua 10 ações elegíveis na mainnet nesta temporada.",
+    "englishSource": "Complete 10 qualifying mainnet actions this season."
+  },
+  "rewardsQuestSeasonalActionsTitle": {
+    "message": "10 ações sazonais",
+    "englishSource": "10 seasonal actions"
+  },
+  "rewardsQuestSeasonalDaysDesc": {
+    "message": "Fique ativo em 14 dias distintos nesta temporada.",
+    "englishSource": "Be active across 14 distinct days this season."
+  },
+  "rewardsQuestSeasonalDaysTitle": {
+    "message": "14 dias ativos",
+    "englishSource": "14 active days"
+  },
+  "rewardsQuestSeasonalPillarsDesc": {
+    "message": "Use $count$ pilares distintos da carteira Bread nesta temporada.",
+    "englishSource": "Use $count$ distinct Bread wallet pillars this season.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalPillarsTitle": {
+    "message": "Explorar $count$ pilares da carteira",
+    "englishSource": "Explore $count$ wallet pillars",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalStreakDesc": {
+    "message": "Alcance uma sequência ativa de 4 semanas durante a temporada.",
+    "englishSource": "Reach a 4-week active streak during the season."
+  },
+  "rewardsQuestSeasonalStreakTitle": {
+    "message": "Sequência de 4 semanas",
+    "englishSource": "4-week streak"
+  },
+  "rewardsQuestWkActive2dDesc": {
+    "message": "Conclua ações elegíveis em 2 dias nesta semana.",
+    "englishSource": "Complete qualifying actions on 2 days this week."
+  },
+  "rewardsQuestWkActive2dTitle": {
+    "message": "2 dias ativos esta semana",
+    "englishSource": "2 active days this week"
+  },
+  "rewardsQuestWkActive3dDesc": {
+    "message": "Conclua ações elegíveis em 3 dias nesta semana.",
+    "englishSource": "Complete qualifying actions on 3 days this week."
+  },
+  "rewardsQuestWkActive3dTitle": {
+    "message": "3 dias ativos esta semana",
+    "englishSource": "3 active days this week"
+  },
+  "rewardsQuestWkBridge25Desc": {
+    "message": "Transfira US$ 25 líquidos para a Miden via bridge nesta semana.",
+    "englishSource": "Bridge $25 net into Miden this week."
+  },
+  "rewardsQuestWkBridge25Title": {
+    "message": "Bridge de US$ 25 na semana",
+    "englishSource": "Bridge $25 this week"
+  },
+  "rewardsQuestWkBridge50Desc": {
+    "message": "Transfira US$ 50 líquidos para a Miden via bridge nesta semana.",
+    "englishSource": "Bridge $50 net into Miden this week."
+  },
+  "rewardsQuestWkBridge50Title": {
+    "message": "Bridge de US$ 50 na semana",
+    "englishSource": "Bridge $50 this week"
+  },
+  "rewardsQuestWkEarn25Desc": {
+    "message": "Deposite US$ 25 em cofres Earn nesta semana.",
+    "englishSource": "Deposit $25 into Earn vaults this week."
+  },
+  "rewardsQuestWkEarn25Title": {
+    "message": "Depositar US$ 25 no Earn",
+    "englishSource": "Deposit $25 to Earn"
+  },
+  "rewardsQuestWkEarn50Desc": {
+    "message": "Deposite US$ 50 em cofres Earn nesta semana.",
+    "englishSource": "Deposit $50 into Earn vaults this week."
+  },
+  "rewardsQuestWkEarn50Title": {
+    "message": "Depositar US$ 50 no Earn",
+    "englishSource": "Deposit $50 to Earn"
+  },
+  "rewardsQuestWkMultiPillarDesc": {
+    "message": "Use $count$ pilares diferentes da carteira nesta semana.",
+    "englishSource": "Use $count$ different wallet pillars this week.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestWkMultiPillarTitle": {
+    "message": "$count$ pilares esta semana",
+    "englishSource": "$count$ pillars this week",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestWkPerps50Desc": {
+    "message": "Movimente US$ 50 em volume de Perps nesta semana.",
+    "englishSource": "Trade $50 in Perps volume this week."
+  },
+  "rewardsQuestWkPerps50Title": {
+    "message": "Operar US$ 50 em Perps",
+    "englishSource": "Trade $50 Perps"
+  },
+  "rewardsQuestWkPred25Desc": {
+    "message": "Opere US$ 25 em Mercados de Previsão nesta semana.",
+    "englishSource": "Trade $25 in Prediction Markets this week."
+  },
+  "rewardsQuestWkPred25Title": {
+    "message": "Operar US$ 25 Previsões",
+    "englishSource": "Trade $25 Predictions"
+  },
+  "rewardsQuestWkSend1Desc": {
+    "message": "Envie 1 transferência externa na Miden nesta semana.",
+    "englishSource": "Send 1 external Miden transfer this week."
+  },
+  "rewardsQuestWkSend1Title": {
+    "message": "Enviar uma transferência",
+    "englishSource": "Send a transfer"
+  },
+  "rewardsQuestWkSend2Desc": {
+    "message": "Envie 2 transferências externas na Miden nesta semana.",
+    "englishSource": "Send 2 external Miden transfers this week."
+  },
+  "rewardsQuestWkSend2Title": {
+    "message": "Enviar 2 transferências",
+    "englishSource": "Send 2 transfers"
+  },
+  "rewardsQuestWkSwap25Desc": {
+    "message": "Faça swap de US$ 25 na Miden nesta semana.",
+    "englishSource": "Swap $25 on Miden this week."
+  },
+  "rewardsQuestWkSwap25Title": {
+    "message": "Swap de US$ 25 na semana",
+    "englishSource": "Swap $25 this week"
+  },
+  "rewardsQuestWkSweepDesc": {
+    "message": "Conclua todas as 3 missões semanais para ganhar um bônus.",
+    "englishSource": "Finish all 3 weekly quests for a bonus."
+  },
+  "rewardsQuestWkSweepTitle": {
+    "message": "Gabarito semanal",
+    "englishSource": "Weekly sweep"
+  },
+  "rewardsReasonBelowFloor": {
+    "message": "Abaixo do piso mínimo em USD",
+    "englishSource": "Below minimum USD floor"
+  },
+  "rewardsReasonBridgeOutZero": {
+    "message": "Bridge de saída concede 0 pontos",
+    "englishSource": "Bridge-out carries 0 points"
+  },
+  "rewardsReasonCredited": {
+    "message": "Verificado e creditado",
+    "englishSource": "Verified & credited"
+  },
+  "rewardsReasonDailyCap": {
+    "message": "Limitado pelo teto diário",
+    "englishSource": "Capped by daily limit"
+  },
+  "rewardsReasonDuplicateOutcome": {
+    "message": "Resultado duplicado limitado",
+    "englishSource": "Duplicate outcome capped"
+  },
+  "rewardsReasonNetFlowZero": {
+    "message": "Entrada líquida necessária",
+    "englishSource": "Net inflow required"
+  },
+  "rewardsReasonRoiBelow": {
+    "message": "Abaixo do limite de bônus de ROI",
+    "englishSource": "Below ROI bonus threshold"
+  },
+  "rewardsReasonUnpriced": {
+    "message": "Ativo sem cotação ignorado",
+    "englishSource": "Unpriced asset skipped"
+  },
+  "rewardsReasonWashPenalty": {
+    "message": "Reduzido pela verificação anti-wash",
+    "englishSource": "Reduced by anti-wash check"
+  },
+  "rewardsReasonWeeklyCap": {
+    "message": "Limitado pelo teto semanal",
+    "englishSource": "Capped by weekly limit"
+  },
+  "rewardsRecapDismissBtn": {
+    "message": "Continuar",
+    "englishSource": "Continue"
+  },
+  "rewardsRecapLongestStreak": {
+    "message": "Maior sequência",
+    "englishSource": "Longest streak"
+  },
+  "rewardsRecapPeakTier": {
+    "message": "Nível máximo alcançado",
+    "englishSource": "Peak tier reached"
+  },
+  "rewardsRecapSubtitle": {
+    "message": "Seu resumo verificado da temporada concluída.",
+    "englishSource": "Your verified summary from the completed season."
+  },
+  "rewardsRecapTitle": {
+    "message": "Resumo da Temporada $number$",
+    "englishSource": "Season $number$ Recap",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRecapTotalPoints": {
+    "message": "Pontos da temporada ganhos",
+    "englishSource": "Season points earned"
+  },
+  "rewardsReceiptBaseLabel": {
+    "message": "Pontos base",
+    "englishSource": "Base points"
+  },
+  "rewardsReceiptCreditedLabel": {
+    "message": "Pontos creditados",
+    "englishSource": "Credited points"
+  },
+  "rewardsReceiptDateLabel": {
+    "message": "Data de liquidação (UTC)",
+    "englishSource": "Settled date (UTC)"
+  },
+  "rewardsReceiptFactorLabel": {
+    "message": "Fator de ajuste",
+    "englishSource": "Adjustment factor"
+  },
+  "rewardsReceiptPlusPts": {
+    "message": "+$pts$ pts",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptPtsCount": {
+    "message": "$pts$ pts",
+    "englishSource": "$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptStatusLabel": {
+    "message": "Verificação",
+    "englishSource": "Verification"
+  },
+  "rewardsReceiptTitle": {
+    "message": "Comprovante de pontos",
+    "englishSource": "Points receipt"
+  },
+  "rewardsReceiptToday": {
+    "message": "Hoje ($day$)",
+    "englishSource": "Today ($day$)",
+    "placeholders": {
+      "day": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptTxIdLabel": {
+    "message": "ID da transação",
+    "englishSource": "Transaction ID"
+  },
+  "rewardsReceiptVerifiedDesc": {
+    "message": "Calculado localmente a partir dos comprovantes de liquidação no dispositivo.",
+    "englishSource": "Computed locally from on-device settlement receipts."
+  },
+  "rewardsReceiptWeekLabel": {
+    "message": "Janela semanal",
+    "englishSource": "Week window"
+  },
+  "rewardsReceiptZeroPts": {
+    "message": "0 pts",
+    "englishSource": "0 pts"
+  },
+  "rewardsRulesDisclaimerBody": {
+    "message": "Os pontos sazonais, sequências, missões e níveis medem a participação local da carteira durante uma temporada. Eles não possuem valor monetário e não representam compromisso ou promessa de recompensas ou tokens futuros.",
+    "englishSource": "Seasonal points, streaks, quests, and tiers measure on-device wallet participation during a season. They carry no monetary value and represent no commitment or promise of future rewards or tokens."
+  },
+  "rewardsRulesDisclaimerTitle": {
+    "message": "Aviso do programa",
+    "englishSource": "Program notice"
+  },
+  "rewardsRulesFeePerpsLine": {
+    "message": "Teto de Perps de $bps$ bps (descontos por nível se aplicam na Entrada de Ordem).",
+    "englishSource": "Perps venue cap $bps$ bps (tiered discounts apply inside Order Entry).",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRulesFeePredictionsLine": {
+    "message": "Teto dos Mercados de Previsão de $bps$ bps (descontos por nível se aplicam na Entrada de Ordem).",
+    "englishSource": "Prediction Markets venue cap $bps$ bps (tiered discounts apply inside Order Entry).",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRulesFeeTitle": {
+    "message": "Níveis de taxa de negociação",
+    "englishSource": "Trading fee tiers"
+  },
+  "rewardsRulesSafeguardsBody": {
+    "message": "Limites diários e semanais por categoria, verificações de intervalo entre operações de ida e volta e a contabilização de entradas líquidas garantem que os pontos reflitam o uso real, e não autotransferências ou ciclos rápidos de wash trading.",
+    "englishSource": "Daily and weekly category limits, round-trip cooldown checks, and net inflow accounting ensure points reflect real usage rather than self-transfers or rapid wash cycles."
+  },
+  "rewardsRulesSafeguardsTitle": {
+    "message": "Salvaguardas de jogo limpo",
+    "englishSource": "Fair-play safeguards"
+  },
+  "rewardsRulesStreaksBody": {
+    "message": "Manter a atividade em semanas ISO consecutivas aumenta seu multiplicador de sequência até 1,15x. Desbloquear de Bronze a Obsidiana concede escudos de sequência que protegem automaticamente uma semana perdida.",
+    "englishSource": "Staying active in consecutive ISO weeks builds up to a 1.15x streak multiplier. Unlocking Bronze through Obsidian grants Streak Shields that protect one missed week automatically."
+  },
+  "rewardsRulesStreaksTitle": {
+    "message": "Sequências semanais e escudos",
+    "englishSource": "Weekly streaks & shields"
+  },
+  "rewardsRulesSubtitle": {
+    "message": "Como funcionam os pontos sazonais, sequências e níveis no Bread Wallet.",
+    "englishSource": "How seasonal points, streaks, and tiers work in Bread Wallet."
+  },
+  "rewardsRulesTitle": {
+    "message": "Regras de recompensas",
+    "englishSource": "Rewards rules"
+  },
+  "rewardsRulesVerifiedBody": {
+    "message": "Os pontos são calculados localmente a partir de transações liquidadas na mainnet da Miden, posições no Earn, swaps, bridges e ordens executadas e assinadas — nunca a partir de rascunhos pendentes.",
+    "englishSource": "Points are derived locally from settled Miden mainnet transactions, Earn positions, swaps, bridges, and signed venue fills — never from pending drafts."
+  },
+  "rewardsRulesVerifiedTitle": {
+    "message": "Comprovantes verificados",
+    "englishSource": "Verified receipts"
+  },
+  "rewardsSeasonNumber": {
+    "message": "Temporada $number$",
+    "englishSource": "Season $number$",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsSeasonPointsLabel": {
+    "message": "Pontos da temporada",
+    "englishSource": "Season points"
+  },
+  "rewardsShareActionFailed": {
+    "message": "Não foi possível compartilhar ou copiar agora.",
+    "englishSource": "Could not share or copy right now."
+  },
+  "rewardsShareCardAria": {
+    "message": "Cartão de resumo de recompensas sazonais do Bread",
+    "englishSource": "Bread seasonal rewards summary card"
+  },
+  "rewardsShareCopyBtn": {
+    "message": "Copiar resumo",
+    "englishSource": "Copy summary"
+  },
+  "rewardsShareCopySummaryDone": {
+    "message": "Resumo copiado para a área de transferência",
+    "englishSource": "Summary copied to clipboard"
+  },
+  "rewardsShareDownloadBtn": {
+    "message": "Salvar PNG",
+    "englishSource": "Save PNG"
+  },
+  "rewardsShareDownloaded": {
+    "message": "PNG do cartão salvo",
+    "englishSource": "Share card PNG saved"
+  },
+  "rewardsShareFooter": {
+    "message": "Bread Wallet · Atividade verificada no dispositivo",
+    "englishSource": "Bread Wallet · On-device verified activity"
+  },
+  "rewardsSharePrivacyWarning": {
+    "message": "O modo de privacidade está ativo — os totais de pontos são ocultados no cartão exportado.",
+    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
+  },
+  "rewardsShareSeasonSubtitle": {
+    "message": "Temporada $number$ · $days$d restantes",
+    "englishSource": "Season $number$ · $days$d remaining",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      },
+      "days": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsShareSubtitle": {
+    "message": "Compartilha seu nível e sequência sazonal sem exibir saldos ou endereços da carteira.",
+    "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
+  },
+  "rewardsShareSummaryMasked": {
+    "message": "Bread Wallet Temporada $season$ · Nível $tier$ ($mask$ pts)",
+    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
+    "placeholders": {
+      "season": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      },
+      "mask": {
+        "content": "$3"
+      }
+    }
+  },
+  "rewardsShareSummaryText": {
+    "message": "Bread Wallet Temporada $season$ · Nível $tier$ · $points$ pts · seq. $weeks$ sem.",
+    "englishSource": "Bread Wallet Season $season$ · $tier$ tier · $points$ pts · $weeks$w streak",
+    "placeholders": {
+      "season": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      },
+      "points": {
+        "content": "$3"
+      },
+      "weeks": {
+        "content": "$4"
+      }
+    }
+  },
+  "rewardsShareTitle": {
+    "message": "Compartilhar cartão da temporada",
+    "englishSource": "Share season card"
+  },
+  "rewardsShieldProtectionActive": {
+    "message": "$count$ escudo de sequência ativo",
+    "englishSource": "$count$ streak shield active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsShieldProtectionActiveOne": {
+    "message": "1 escudo de sequência ativo",
+    "englishSource": "1 streak shield active"
+  },
+  "rewardsShieldProtectionActivePlural": {
+    "message": "$count$ escudos de sequência ativos",
+    "englishSource": "$count$ streak shields active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsShieldsLabel": {
+    "message": "Escudos de sequência",
+    "englishSource": "Streak shields"
+  },
+  "rewardsShowAll": {
+    "message": "Mostrar tudo",
+    "englishSource": "Show all"
+  },
+  "rewardsShowLess": {
+    "message": "Mostrar menos",
+    "englishSource": "Show less"
+  },
+  "rewardsStreakAtRiskPill": {
+    "message": "Sequência em risco",
+    "englishSource": "Streak at risk"
+  },
+  "rewardsStreakEarnShieldHint": {
+    "message": "Alcance Bronze para ganhar seu primeiro escudo de sequência",
+    "englishSource": "Reach Bronze to earn your first streak shield"
+  },
+  "rewardsStreakLabel": {
+    "message": "Sequência semanal",
+    "englishSource": "Weekly streak"
+  },
+  "rewardsStreakWeeksSummary": {
+    "message": "Sequência de $current$ sem. (melhor $longest$ sem.)",
+    "englishSource": "$current$w streak (best $longest$w)",
+    "placeholders": {
+      "current": {
+        "content": "$1"
+      },
+      "longest": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTabBadges": {
+    "message": "Emblemas",
+    "englishSource": "Badges"
+  },
+  "rewardsTabOverview": {
+    "message": "Resumo",
+    "englishSource": "Overview"
+  },
+  "rewardsTabQuests": {
+    "message": "Missões",
+    "englishSource": "Quests"
+  },
+  "rewardsTabTiers": {
+    "message": "Níveis",
+    "englishSource": "Tiers"
+  },
+  "rewardsTabsAria": {
+    "message": "Seções de recompensas sazonais",
+    "englishSource": "Seasonal rewards sections"
+  },
+  "rewardsTierBronze": {
+    "message": "Bronze",
+    "englishSource": "Bronze"
+  },
+  "rewardsTierCurrentTag": {
+    "message": "Atual",
+    "englishSource": "Current"
+  },
+  "rewardsTierGold": {
+    "message": "Ouro",
+    "englishSource": "Gold"
+  },
+  "rewardsTierObsidian": {
+    "message": "Obsidiana",
+    "englishSource": "Obsidian"
+  },
+  "rewardsTierPerkMultiplier": {
+    "message": "Bônus de pontos $bonus$",
+    "englishSource": "$bonus$ points boost",
+    "placeholders": {
+      "bonus": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerkShield": {
+    "message": "+$count$ escudo de sequência",
+    "englishSource": "+$count$ Streak Shield",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerpsBase": {
+    "message": "Perps base $bps$ bps",
+    "englishSource": "Perps $bps$ bps base",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerpsDiscount": {
+    "message": "Perps -$pct$% ($bps$ bps)",
+    "englishSource": "Perps -$pct$% ($bps$ bps)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "bps": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierPredictionsBase": {
+    "message": "Previsões base $bps$ bps",
+    "englishSource": "Predictions $bps$ bps base",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPredictionsDiscount": {
+    "message": "Previsões -$pct$% ($bps$ bps)",
+    "englishSource": "Predictions -$pct$% ($bps$ bps)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "bps": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierProgressAria": {
+    "message": "Progresso para o próximo nível de recompensas",
+    "englishSource": "Progress to next rewards tier"
+  },
+  "rewardsTierSilver": {
+    "message": "Prata",
+    "englishSource": "Silver"
+  },
+  "rewardsTierStarter": {
+    "message": "Iniciante",
+    "englishSource": "Starter"
+  },
+  "rewardsTierThresholdPts": {
+    "message": "$pts$+ pts",
+    "englishSource": "$pts$+ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierTotalPts": {
+    "message": "$pts$ pontos sazonais verificados",
+    "englishSource": "$pts$ verified seasonal points",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierTotalPtsMasked": {
+    "message": "$mask$ pontos sazonais verificados",
+    "englishSource": "$mask$ verified seasonal points",
+    "placeholders": {
+      "mask": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpAnnouncement": {
+    "message": "Missão resgatada. Mais $pts$ pontos. Nível $tier$ desbloqueado.",
+    "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierUpAnnouncementMasked": {
+    "message": "Missão resgatada. Nível $tier$ desbloqueado.",
+    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpDismissAria": {
+    "message": "Fechar aviso de novo nível",
+    "englishSource": "Dismiss tier upgrade"
+  },
+  "rewardsTierUpFeeDiscount": {
+    "message": "$pct$% de desconto em taxas de negociação",
+    "englishSource": "$pct$% trading fee discount",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpMultiplier": {
+    "message": "Multiplicador de pontos $addon$",
+    "englishSource": "$addon$ points multiplier",
+    "placeholders": {
+      "addon": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpShareCta": {
+    "message": "Compartilhar",
+    "englishSource": "Share"
+  },
+  "rewardsTierUpShieldOne": {
+    "message": "+1 escudo de sequência",
+    "englishSource": "+1 Streak Shield"
+  },
+  "rewardsTierUpShieldPlural": {
+    "message": "+$count$ escudos de sequência",
+    "englishSource": "+$count$ Streak Shields",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpTitle": {
+    "message": "Nível $tier$ desbloqueado",
+    "englishSource": "$tier$ Tier Unlocked",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTitle": {
+    "message": "Recompensas",
+    "englishSource": "Rewards"
+  },
+  "rewardsVerifiedActivityHeading": {
+    "message": "Atividade verificada",
+    "englishSource": "Verified activity"
+  },
+  "rewardsVerticalArcadeGc": {
+    "message": "Bread Arcade GC",
+    "englishSource": "Bread Arcade GC"
+  },
+  "rewardsVerticalBridgeIn": {
+    "message": "Depósito via bridge",
+    "englishSource": "Bridge deposit"
+  },
+  "rewardsVerticalBridgeOut": {
+    "message": "Saque via bridge",
+    "englishSource": "Bridge withdrawal"
+  },
+  "rewardsVerticalEarnDeposit": {
+    "message": "Depósito no Earn",
+    "englishSource": "Earn deposit"
+  },
+  "rewardsVerticalEarnHold": {
+    "message": "Bônus de retenção no Earn",
+    "englishSource": "Earn hold bonus"
+  },
+  "rewardsVerticalLegacyBadge": {
+    "message": "Bônus de emblema",
+    "englishSource": "Badge bonus"
+  },
+  "rewardsVerticalMidenName": {
+    "message": "Nome Miden",
+    "englishSource": "Miden Name"
+  },
+  "rewardsVerticalPerps": {
+    "message": "Operação Perps",
+    "englishSource": "Perps trade"
+  },
+  "rewardsVerticalPredWin": {
+    "message": "Bônus de previsão vencedora",
+    "englishSource": "Prediction win bonus"
+  },
+  "rewardsVerticalPredictions": {
+    "message": "Operação Previsões",
+    "englishSource": "Prediction trade"
+  },
+  "rewardsVerticalSend": {
+    "message": "Envio externo",
+    "englishSource": "External send"
+  },
+  "rewardsVerticalSwap": {
+    "message": "Swap Miden",
+    "englishSource": "Miden swap"
+  },
+  "rewardsViewAllQuests": {
+    "message": "Ver tudo",
+    "englishSource": "View all"
+  },
+  "rewardsWeekResetIn": {
+    "message": "Reinicia em $time$",
+    "englishSource": "Resets $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsWeeklyStreakHeading": {
+    "message": "Sequência semanal",
+    "englishSource": "Weekly streak"
+  },
+  "rewardsWeeksShort": {
+    "message": "$count$ sem.",
+    "englishSource": "$count$w",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   }
 }

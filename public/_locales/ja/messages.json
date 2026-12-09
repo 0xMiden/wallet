@@ -14388,5 +14388,1242 @@
   "predictionsYourPositions": {
     "message": "保有ポジション",
     "englishSource": "Your positions"
+  },
+  "rewardsActiveDaysFraction": {
+    "message": "$count$/7 日アクティブ",
+    "englishSource": "$count$/7 days active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsActiveFeeTierSummary": {
+    "message": "$tier$ の手数料体系が適用中",
+    "englishSource": "$tier$ fee schedule active",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsAllTiersHeading": {
+    "message": "すべてのティア",
+    "englishSource": "All tiers"
+  },
+  "rewardsArcadeQuestHint": {
+    "message": "Arcade で完了してポイントを獲得",
+    "englishSource": "Complete in Arcade to earn points"
+  },
+  "rewardsArcadeQuestReady": {
+    "message": "受取可能",
+    "englishSource": "Ready to claim"
+  },
+  "rewardsCarryoverBody": {
+    "message": "新シーズン開始後の最初の 14 日間は、新しいシーズンの進捗を積み上げる間、1 段階分のティア引き継ぎ猶予が維持されます。",
+    "englishSource": "When a new season begins, participants keep a one-step tier grace window for the first 14 days while building new seasonal progress."
+  },
+  "rewardsCarryoverGraceActive": {
+    "message": "引き継ぎ適用中: $tier$",
+    "englishSource": "Carryover active: $tier$",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsCarryoverTitle": {
+    "message": "シーズン引き継ぎ猶予期間",
+    "englishSource": "Season carryover grace"
+  },
+  "rewardsClaim": {
+    "message": "受け取る",
+    "englishSource": "Claim"
+  },
+  "rewardsClaimableNotice": {
+    "message": "リワードクエストを受け取れます",
+    "englishSource": "Rewards quest ready to claim"
+  },
+  "rewardsCommandAria": {
+    "message": "シーズンリワードとポイント",
+    "englishSource": "Seasonal rewards and points"
+  },
+  "rewardsCountdownDaysHours": {
+    "message": "$days$日 $hours$時間",
+    "englishSource": "$days$d $hours$h",
+    "placeholders": {
+      "days": {
+        "content": "$1"
+      },
+      "hours": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsCountdownHoursMins": {
+    "message": "$hours$時間 $minutes$分",
+    "englishSource": "$hours$h $minutes$m",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "minutes": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsCurrentTierLabel": {
+    "message": "現在のティア",
+    "englishSource": "Current tier"
+  },
+  "rewardsEmptyQuestsDesc": {
+    "message": "Miden メインネット上の対象アクティビティとクエストがここに表示されます。",
+    "englishSource": "Eligible activity and quests on Miden mainnet appear here."
+  },
+  "rewardsEmptyQuestsTitle": {
+    "message": "利用可能なクエストはまだありません",
+    "englishSource": "No quests available yet"
+  },
+  "rewardsEmptyReceiptsDesc": {
+    "message": "検証済みのスワップ、送金、Earn 入金、ブリッジ、取引がここに表示されます。",
+    "englishSource": "Your verified swaps, sends, Earn deposits, bridges, and trades will appear here."
+  },
+  "rewardsEmptyReceiptsTitle": {
+    "message": "まだ獲得ポイントはありません",
+    "englishSource": "No points earned yet"
+  },
+  "rewardsEstFeesSavedLabel": {
+    "message": "推定手数料節約額",
+    "englishSource": "Estimated fee savings"
+  },
+  "rewardsFeaturedQuestsHeading": {
+    "message": "進行中のクエスト",
+    "englishSource": "Active quests"
+  },
+  "rewardsHomeStripClaimable": {
+    "message": "受け取り可能なクエストが $count$ 件あります",
+    "englishSource": "$count$ quest ready to claim",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsHomeStripClaimableOne": {
+    "message": "受け取り可能なクエストが 1 件あります",
+    "englishSource": "1 quest ready to claim"
+  },
+  "rewardsHomeStripClaimablePlural": {
+    "message": "受け取り可能なクエストが $count$ 件あります",
+    "englishSource": "$count$ quests ready to claim",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsHomeStripDefault": {
+    "message": "ポイント、クエスト、ティアを確認",
+    "englishSource": "Track points, quests, and tiers"
+  },
+  "rewardsHomeStripStreak": {
+    "message": "$weeks$ 週間連続記録を継続中",
+    "englishSource": "$weeks$ week streak active",
+    "placeholders": {
+      "weeks": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsMainnetNotice": {
+    "message": "シーズンリワードは Miden メインネットのアクティビティを対象としています。",
+    "englishSource": "Seasonal rewards track Miden mainnet activity."
+  },
+  "rewardsMaxTierReached": {
+    "message": "最高ティア到達",
+    "englishSource": "Top tier reached"
+  },
+  "rewardsMultiplierLabel": {
+    "message": "ポイント倍率",
+    "englishSource": "Points multiplier"
+  },
+  "rewardsNextTierHint": {
+    "message": "$tier$ まであと $points$ pt",
+    "englishSource": "$points$ pts to $tier$",
+    "placeholders": {
+      "points": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsNotifRecapBody": {
+    "message": "新しい Bread シーズンが近づいています。リワードを開いて進捗を確認しましょう。",
+    "englishSource": "A new Bread season is approaching. Open Rewards to check your progress."
+  },
+  "rewardsNotifRecapTitle": {
+    "message": "シーズンは最終週に入りました",
+    "englishSource": "Season entering final week"
+  },
+  "rewardsNotifStreakAtRiskBody": {
+    "message": "今週中に対象となるウォレット操作を完了して、週間連続記録を維持しましょう。",
+    "englishSource": "Complete a qualifying wallet action this week to keep your weekly streak alive."
+  },
+  "rewardsNotifStreakAtRiskTitle": {
+    "message": "週間連続記録が途切れそうです",
+    "englishSource": "Weekly streak at risk"
+  },
+  "rewardsNotifTierUpBody": {
+    "message": "より高い Bread シーズンティアをアンロックし、ポイント倍率アップと連続記録シールドを獲得しました。",
+    "englishSource": "You unlocked a higher Bread seasonal tier with boosted point multipliers and streak shields."
+  },
+  "rewardsNotifTierUpTitle": {
+    "message": "シーズンティアが昇格しました",
+    "englishSource": "Seasonal tier upgraded"
+  },
+  "rewardsNotifToggleSubtitle": {
+    "message": "この端末での連続記録、ティア、最終週のリマインダー",
+    "englishSource": "Local streak, tier, and final-week reminders on this device"
+  },
+  "rewardsNotifToggleTitle": {
+    "message": "シーズン通知",
+    "englishSource": "Seasonal notifications"
+  },
+  "rewardsNotificationChannelDescription": {
+    "message": "Bread のシーズンティア昇格や週間連続記録に関するローカル通知",
+    "englishSource": "Local alerts for Bread seasonal tier upgrades and weekly streaks"
+  },
+  "rewardsNotificationChannelName": {
+    "message": "シーズンリワード",
+    "englishSource": "Seasonal Rewards"
+  },
+  "rewardsOpenAction": {
+    "message": "開始",
+    "englishSource": "Start"
+  },
+  "rewardsPendingBadge": {
+    "message": "保留中",
+    "englishSource": "Pending"
+  },
+  "rewardsPendingBridgeIn": {
+    "message": "ブリッジ入金決済中",
+    "englishSource": "Bridge deposit settling"
+  },
+  "rewardsPendingEarn": {
+    "message": "Earn 取引決済中",
+    "englishSource": "Earn transaction settling"
+  },
+  "rewardsPendingHeading": {
+    "message": "検証待ち",
+    "englishSource": "Pending verification"
+  },
+  "rewardsPendingName": {
+    "message": "ネーム登録決済中",
+    "englishSource": "Name registration settling"
+  },
+  "rewardsPendingSend": {
+    "message": "送金決済中",
+    "englishSource": "Transfer settling"
+  },
+  "rewardsPendingSwap": {
+    "message": "スワップ注文決済中",
+    "englishSource": "Swap order settling"
+  },
+  "rewardsPendingVerifying": {
+    "message": "オンチェーンレシートを検証中",
+    "englishSource": "Verifying on-chain receipt"
+  },
+  "rewardsPercent": {
+    "message": "$pct$%",
+    "englishSource": "$pct$%",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestCategoryEcosystem": {
+    "message": "エコシステム",
+    "englishSource": "Ecosystem"
+  },
+  "rewardsQuestCategoryPioneer": {
+    "message": "パイオニア",
+    "englishSource": "Pioneer"
+  },
+  "rewardsQuestCategorySeasonal": {
+    "message": "シーズンマイルストーン",
+    "englishSource": "Season milestones"
+  },
+  "rewardsQuestCategoryWeekly": {
+    "message": "週間クエスト",
+    "englishSource": "Weekly quests"
+  },
+  "rewardsQuestClaimAnnouncement": {
+    "message": "クエストを受け取りました。$pts$ ポイント獲得。",
+    "englishSource": "Quest claimed. Plus $pts$ points.",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestClaimFailed": {
+    "message": "まだクエストを受け取れませんでした。更新してもう一度お試しください。",
+    "englishSource": "Could not claim quest yet. Refresh and try again."
+  },
+  "rewardsQuestClaimSuccess": {
+    "message": "クエスト報酬を受け取り、シーズンポイントに追加しました。",
+    "englishSource": "Quest reward claimed and added to seasonal points."
+  },
+  "rewardsQuestClaimed": {
+    "message": "受取済み",
+    "englishSource": "Claimed"
+  },
+  "rewardsQuestCtaArcade": {
+    "message": "Arcade を開く",
+    "englishSource": "Open Arcade"
+  },
+  "rewardsQuestCtaBridge": {
+    "message": "入金 / ブリッジ",
+    "englishSource": "Deposit / Bridge"
+  },
+  "rewardsQuestCtaEarn": {
+    "message": "Earn を開く",
+    "englishSource": "Open Earn"
+  },
+  "rewardsQuestCtaExplore": {
+    "message": "リワードを見る",
+    "englishSource": "View Rewards"
+  },
+  "rewardsQuestCtaName": {
+    "message": "ネーム取得",
+    "englishSource": "Claim Name"
+  },
+  "rewardsQuestCtaPerps": {
+    "message": "Perps を取引",
+    "englishSource": "Trade Perps"
+  },
+  "rewardsQuestCtaPredictions": {
+    "message": "予測市場を取引",
+    "englishSource": "Trade Predictions"
+  },
+  "rewardsQuestCtaSend": {
+    "message": "送金",
+    "englishSource": "Send"
+  },
+  "rewardsQuestCtaSwap": {
+    "message": "スワップ",
+    "englishSource": "Swap"
+  },
+  "rewardsQuestEcosystemArcadeDesc": {
+    "message": "Bread Arcade でゲームをプレイするか、カードを集めます。",
+    "englishSource": "Play a game or collect a card in Bread Arcade."
+  },
+  "rewardsQuestEcosystemArcadeTitle": {
+    "message": "Bread Arcade を探索",
+    "englishSource": "Explore Bread Arcade"
+  },
+  "rewardsQuestEcosystemNameDesc": {
+    "message": "メインネットで .miden ネームを登録します。",
+    "englishSource": "Register a .miden name on mainnet."
+  },
+  "rewardsQuestEcosystemNameTitle": {
+    "message": "Miden ネームを取得",
+    "englishSource": "Claim your Miden name"
+  },
+  "rewardsQuestPioneerBridgeDesc": {
+    "message": "Miden に $10 以上をブリッジします。",
+    "englishSource": "Bridge at least $10 onto Miden."
+  },
+  "rewardsQuestPioneerBridgeTitle": {
+    "message": "初めてのブリッジ入金",
+    "englishSource": "First bridge in"
+  },
+  "rewardsQuestPioneerEarnDesc": {
+    "message": "Earn Vault への初回入金を完了します。",
+    "englishSource": "Complete your first Earn vault deposit."
+  },
+  "rewardsQuestPioneerEarnTitle": {
+    "message": "初めての Earn 入金",
+    "englishSource": "First Earn deposit"
+  },
+  "rewardsQuestPioneerPerpsDesc": {
+    "message": "無期限先物で $10 以上を取引します。",
+    "englishSource": "Trade at least $10 in Perpetual Futures."
+  },
+  "rewardsQuestPioneerPerpsTitle": {
+    "message": "初めての Perps 取引",
+    "englishSource": "First Perps trade"
+  },
+  "rewardsQuestPioneerPredDesc": {
+    "message": "予測市場で $5 以上を取引します。",
+    "englishSource": "Trade at least $5 in Prediction Markets."
+  },
+  "rewardsQuestPioneerPredTitle": {
+    "message": "初めての予測市場取引",
+    "englishSource": "First prediction trade"
+  },
+  "rewardsQuestPioneerSendDesc": {
+    "message": "Miden で外部送金を送信します。",
+    "englishSource": "Send an external transfer on Miden."
+  },
+  "rewardsQuestPioneerSendTitle": {
+    "message": "初めての外部送金",
+    "englishSource": "First external send"
+  },
+  "rewardsQuestPioneerSendTwoDesc": {
+    "message": "今シーズン、外部送金を 2 回完了します。",
+    "englishSource": "Complete 2 external sends this season."
+  },
+  "rewardsQuestPioneerSendTwoTitle": {
+    "message": "送金 2 回",
+    "englishSource": "Two sends"
+  },
+  "rewardsQuestPioneerSwapDesc": {
+    "message": "Miden で $5 以上をスワップします。",
+    "englishSource": "Swap at least $5 on Miden."
+  },
+  "rewardsQuestPioneerSwapTitle": {
+    "message": "初めての Miden スワップ",
+    "englishSource": "First Miden swap"
+  },
+  "rewardsQuestPioneerTwoDaysDesc": {
+    "message": "今シーズン、異なる 2 日間でアクティブに利用します。",
+    "englishSource": "Stay active across 2 distinct days this season."
+  },
+  "rewardsQuestPioneerTwoDaysTitle": {
+    "message": "2 日間のアクティブ利用",
+    "englishSource": "Two active days"
+  },
+  "rewardsQuestPioneerTwoMovesDesc": {
+    "message": "今シーズン、対象となるメインネット操作を 2 回完了します。",
+    "englishSource": "Complete 2 qualifying mainnet actions this season."
+  },
+  "rewardsQuestPioneerTwoMovesTitle": {
+    "message": "最初の 2 ステップ",
+    "englishSource": "Two starter moves"
+  },
+  "rewardsQuestProgressFraction": {
+    "message": "$current$ / $target$",
+    "englishSource": "$current$ / $target$",
+    "placeholders": {
+      "current": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsQuestProgressLabel": {
+    "message": "進捗",
+    "englishSource": "Progress"
+  },
+  "rewardsQuestRewardPts": {
+    "message": "+$pts$ pt",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalActionsDesc": {
+    "message": "今シーズン、対象となるメインネット操作を 10 回完了します。",
+    "englishSource": "Complete 10 qualifying mainnet actions this season."
+  },
+  "rewardsQuestSeasonalActionsTitle": {
+    "message": "シーズン操作 10 回",
+    "englishSource": "10 seasonal actions"
+  },
+  "rewardsQuestSeasonalDaysDesc": {
+    "message": "今シーズン、異なる 14 日間でアクティブに利用します。",
+    "englishSource": "Be active across 14 distinct days this season."
+  },
+  "rewardsQuestSeasonalDaysTitle": {
+    "message": "14 日間のアクティブ利用",
+    "englishSource": "14 active days"
+  },
+  "rewardsQuestSeasonalPillarsDesc": {
+    "message": "今シーズン、$count$ 種類の異なる Bread Wallet 主要機能を利用します。",
+    "englishSource": "Use $count$ distinct Bread wallet pillars this season.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalPillarsTitle": {
+    "message": "$count$ 種類のウォレット機能を体験",
+    "englishSource": "Explore $count$ wallet pillars",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalStreakDesc": {
+    "message": "シーズン中に 4 週間の連続アクティブ記録を達成します。",
+    "englishSource": "Reach a 4-week active streak during the season."
+  },
+  "rewardsQuestSeasonalStreakTitle": {
+    "message": "4 週間連続記録",
+    "englishSource": "4-week streak"
+  },
+  "rewardsQuestWkActive2dDesc": {
+    "message": "今週、異なる 2 日間で対象となる操作を完了します。",
+    "englishSource": "Complete qualifying actions on 2 days this week."
+  },
+  "rewardsQuestWkActive2dTitle": {
+    "message": "今週 2 日間のアクティブ利用",
+    "englishSource": "2 active days this week"
+  },
+  "rewardsQuestWkActive3dDesc": {
+    "message": "今週、異なる 3 日間で対象となる操作を完了します。",
+    "englishSource": "Complete qualifying actions on 3 days this week."
+  },
+  "rewardsQuestWkActive3dTitle": {
+    "message": "今週 3 日間のアクティブ利用",
+    "englishSource": "3 active days this week"
+  },
+  "rewardsQuestWkBridge25Desc": {
+    "message": "今週、Miden に純額 $25 をブリッジ入金します。",
+    "englishSource": "Bridge $25 net into Miden this week."
+  },
+  "rewardsQuestWkBridge25Title": {
+    "message": "今週 $25 ブリッジ",
+    "englishSource": "Bridge $25 this week"
+  },
+  "rewardsQuestWkBridge50Desc": {
+    "message": "今週、Miden に純額 $50 をブリッジ入金します。",
+    "englishSource": "Bridge $50 net into Miden this week."
+  },
+  "rewardsQuestWkBridge50Title": {
+    "message": "今週 $50 ブリッジ",
+    "englishSource": "Bridge $50 this week"
+  },
+  "rewardsQuestWkEarn25Desc": {
+    "message": "今週、Earn Vault に $25 入金します。",
+    "englishSource": "Deposit $25 into Earn vaults this week."
+  },
+  "rewardsQuestWkEarn25Title": {
+    "message": "Earn に $25 入金",
+    "englishSource": "Deposit $25 to Earn"
+  },
+  "rewardsQuestWkEarn50Desc": {
+    "message": "今週、Earn Vault に $50 入金します。",
+    "englishSource": "Deposit $50 into Earn vaults this week."
+  },
+  "rewardsQuestWkEarn50Title": {
+    "message": "Earn に $50 入金",
+    "englishSource": "Deposit $50 to Earn"
+  },
+  "rewardsQuestWkMultiPillarDesc": {
+    "message": "今週、$count$ 種類の異なるウォレット主要機能を利用します。",
+    "englishSource": "Use $count$ different wallet pillars this week.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestWkMultiPillarTitle": {
+    "message": "今週 $count$ 種類の機能を利用",
+    "englishSource": "$count$ pillars this week",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestWkPerps50Desc": {
+    "message": "今週、Perps で取引高 $50 を達成します。",
+    "englishSource": "Trade $50 in Perps volume this week."
+  },
+  "rewardsQuestWkPerps50Title": {
+    "message": "Perps で $50 取引",
+    "englishSource": "Trade $50 Perps"
+  },
+  "rewardsQuestWkPred25Desc": {
+    "message": "今週、予測市場で $25 を取引します。",
+    "englishSource": "Trade $25 in Prediction Markets this week."
+  },
+  "rewardsQuestWkPred25Title": {
+    "message": "予測市場で $25 取引",
+    "englishSource": "Trade $25 Predictions"
+  },
+  "rewardsQuestWkSend1Desc": {
+    "message": "今週、Miden で外部送金を 1 回送信します。",
+    "englishSource": "Send 1 external Miden transfer this week."
+  },
+  "rewardsQuestWkSend1Title": {
+    "message": "送金を実行",
+    "englishSource": "Send a transfer"
+  },
+  "rewardsQuestWkSend2Desc": {
+    "message": "今週、Miden で外部送金を 2 回送信します。",
+    "englishSource": "Send 2 external Miden transfers this week."
+  },
+  "rewardsQuestWkSend2Title": {
+    "message": "2 回送金",
+    "englishSource": "Send 2 transfers"
+  },
+  "rewardsQuestWkSwap25Desc": {
+    "message": "今週、Miden で $25 をスワップします。",
+    "englishSource": "Swap $25 on Miden this week."
+  },
+  "rewardsQuestWkSwap25Title": {
+    "message": "今週 $25 スワップ",
+    "englishSource": "Swap $25 this week"
+  },
+  "rewardsQuestWkSweepDesc": {
+    "message": "今週のクエスト 3 つすべてを完了してボーナスを獲得します。",
+    "englishSource": "Finish all 3 weekly quests for a bonus."
+  },
+  "rewardsQuestWkSweepTitle": {
+    "message": "週間コンプリート",
+    "englishSource": "Weekly sweep"
+  },
+  "rewardsReasonBelowFloor": {
+    "message": "最小 USD 基準額未満",
+    "englishSource": "Below minimum USD floor"
+  },
+  "rewardsReasonBridgeOutZero": {
+    "message": "ブリッジ出金は 0 ポイント対象",
+    "englishSource": "Bridge-out carries 0 points"
+  },
+  "rewardsReasonCredited": {
+    "message": "検証済み・付与完了",
+    "englishSource": "Verified & credited"
+  },
+  "rewardsReasonDailyCap": {
+    "message": "1 日の上限により制限",
+    "englishSource": "Capped by daily limit"
+  },
+  "rewardsReasonDuplicateOutcome": {
+    "message": "重複結果の上限に到達",
+    "englishSource": "Duplicate outcome capped"
+  },
+  "rewardsReasonNetFlowZero": {
+    "message": "純流入が必要",
+    "englishSource": "Net inflow required"
+  },
+  "rewardsReasonRoiBelow": {
+    "message": "ROI ボーナス基準未満",
+    "englishSource": "Below ROI bonus threshold"
+  },
+  "rewardsReasonUnpriced": {
+    "message": "価格未設定の資産のためスキップ",
+    "englishSource": "Unpriced asset skipped"
+  },
+  "rewardsReasonWashPenalty": {
+    "message": "ウォッシュ取引対策により減額",
+    "englishSource": "Reduced by anti-wash check"
+  },
+  "rewardsReasonWeeklyCap": {
+    "message": "週間上限により制限",
+    "englishSource": "Capped by weekly limit"
+  },
+  "rewardsRecapDismissBtn": {
+    "message": "続ける",
+    "englishSource": "Continue"
+  },
+  "rewardsRecapLongestStreak": {
+    "message": "最長連続記録",
+    "englishSource": "Longest streak"
+  },
+  "rewardsRecapPeakTier": {
+    "message": "到達した最高ティア",
+    "englishSource": "Peak tier reached"
+  },
+  "rewardsRecapSubtitle": {
+    "message": "終了したシーズンの検証済みサマリーです。",
+    "englishSource": "Your verified summary from the completed season."
+  },
+  "rewardsRecapTitle": {
+    "message": "シーズン $number$ まとめ",
+    "englishSource": "Season $number$ Recap",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRecapTotalPoints": {
+    "message": "獲得シーズンポイント",
+    "englishSource": "Season points earned"
+  },
+  "rewardsReceiptBaseLabel": {
+    "message": "基本ポイント",
+    "englishSource": "Base points"
+  },
+  "rewardsReceiptCreditedLabel": {
+    "message": "付与ポイント",
+    "englishSource": "Credited points"
+  },
+  "rewardsReceiptDateLabel": {
+    "message": "決済日 (UTC)",
+    "englishSource": "Settled date (UTC)"
+  },
+  "rewardsReceiptFactorLabel": {
+    "message": "調整係数",
+    "englishSource": "Adjustment factor"
+  },
+  "rewardsReceiptPlusPts": {
+    "message": "+$pts$ pt",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptPtsCount": {
+    "message": "$pts$ pt",
+    "englishSource": "$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptStatusLabel": {
+    "message": "検証ステータス",
+    "englishSource": "Verification"
+  },
+  "rewardsReceiptTitle": {
+    "message": "ポイント明細",
+    "englishSource": "Points receipt"
+  },
+  "rewardsReceiptToday": {
+    "message": "今日 ($day$)",
+    "englishSource": "Today ($day$)",
+    "placeholders": {
+      "day": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptTxIdLabel": {
+    "message": "トランザクション ID",
+    "englishSource": "Transaction ID"
+  },
+  "rewardsReceiptVerifiedDesc": {
+    "message": "端末内の決済レシートからローカルで計算されます。",
+    "englishSource": "Computed locally from on-device settlement receipts."
+  },
+  "rewardsReceiptWeekLabel": {
+    "message": "対象週",
+    "englishSource": "Week window"
+  },
+  "rewardsReceiptZeroPts": {
+    "message": "0 pt",
+    "englishSource": "0 pts"
+  },
+  "rewardsRulesDisclaimerBody": {
+    "message": "シーズンポイント、連続記録、クエスト、ティアは、シーズン中の端末内ウォレット利用状況を測定するものです。金銭的価値はなく、将来の報酬やトークン付与を約束・保証するものではありません。",
+    "englishSource": "Seasonal points, streaks, quests, and tiers measure on-device wallet participation during a season. They carry no monetary value and represent no commitment or promise of future rewards or tokens."
+  },
+  "rewardsRulesDisclaimerTitle": {
+    "message": "プログラムに関するご注意",
+    "englishSource": "Program notice"
+  },
+  "rewardsRulesFeePerpsLine": {
+    "message": "Perps の手数料上限 $bps$ bps（注文入力画面でティア割引が適用されます）。",
+    "englishSource": "Perps venue cap $bps$ bps (tiered discounts apply inside Order Entry).",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRulesFeePredictionsLine": {
+    "message": "予測市場の手数料上限 $bps$ bps（注文入力画面でティア割引が適用されます）。",
+    "englishSource": "Prediction Markets venue cap $bps$ bps (tiered discounts apply inside Order Entry).",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRulesFeeTitle": {
+    "message": "取引手数料ティア",
+    "englishSource": "Trading fee tiers"
+  },
+  "rewardsRulesSafeguardsBody": {
+    "message": "日次・週次のカテゴリ上限、往復取引のクールダウン検証、純流入計算により、自己送金や短時間のウォッシュ取引ではなく実際の利用状況に基づいてポイントが付与されます。",
+    "englishSource": "Daily and weekly category limits, round-trip cooldown checks, and net inflow accounting ensure points reflect real usage rather than self-transfers or rapid wash cycles."
+  },
+  "rewardsRulesSafeguardsTitle": {
+    "message": "公平性保護ルール",
+    "englishSource": "Fair-play safeguards"
+  },
+  "rewardsRulesStreaksBody": {
+    "message": "連続した ISO 週にアクティブであることで、最大 1.15x の連続ボーナス倍率が加算されます。ブロンズからオブシディアンまでのティアを解放すると、未達成の週を 1 回自動で保護する連続記録シールドが付与されます。",
+    "englishSource": "Staying active in consecutive ISO weeks builds up to a 1.15x streak multiplier. Unlocking Bronze through Obsidian grants Streak Shields that protect one missed week automatically."
+  },
+  "rewardsRulesStreaksTitle": {
+    "message": "週間連続記録とシールド",
+    "englishSource": "Weekly streaks & shields"
+  },
+  "rewardsRulesSubtitle": {
+    "message": "Bread Wallet におけるシーズンポイント、連続記録、ティアの仕組み。",
+    "englishSource": "How seasonal points, streaks, and tiers work in Bread Wallet."
+  },
+  "rewardsRulesTitle": {
+    "message": "リワードのルール",
+    "englishSource": "Rewards rules"
+  },
+  "rewardsRulesVerifiedBody": {
+    "message": "ポイントは、決済済みの Miden メインネット取引、Earn ポジション、スワップ、ブリッジ、および署名済みの取引約定から端末内で算出され、保留中の下書きは対象外です。",
+    "englishSource": "Points are derived locally from settled Miden mainnet transactions, Earn positions, swaps, bridges, and signed venue fills — never from pending drafts."
+  },
+  "rewardsRulesVerifiedTitle": {
+    "message": "検証済みレシート",
+    "englishSource": "Verified receipts"
+  },
+  "rewardsSeasonNumber": {
+    "message": "シーズン $number$",
+    "englishSource": "Season $number$",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsSeasonPointsLabel": {
+    "message": "シーズンポイント",
+    "englishSource": "Season points"
+  },
+  "rewardsShareActionFailed": {
+    "message": "現在共有またはコピーできませんでした。",
+    "englishSource": "Could not share or copy right now."
+  },
+  "rewardsShareCardAria": {
+    "message": "Bread シーズンリワードサマリーカード",
+    "englishSource": "Bread seasonal rewards summary card"
+  },
+  "rewardsShareCopyBtn": {
+    "message": "サマリーをコピー",
+    "englishSource": "Copy summary"
+  },
+  "rewardsShareCopySummaryDone": {
+    "message": "サマリーをクリップボードにコピーしました",
+    "englishSource": "Summary copied to clipboard"
+  },
+  "rewardsShareDownloadBtn": {
+    "message": "PNG を保存",
+    "englishSource": "Save PNG"
+  },
+  "rewardsShareDownloaded": {
+    "message": "共有カード PNG を保存しました",
+    "englishSource": "Share card PNG saved"
+  },
+  "rewardsShareFooter": {
+    "message": "Bread Wallet · 端末内検証済みアクティビティ",
+    "englishSource": "Bread Wallet · On-device verified activity"
+  },
+  "rewardsSharePrivacyWarning": {
+    "message": "プライバシーモードが有効です — エクスポートされるカード上の合計ポイントは非表示になります。",
+    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
+  },
+  "rewardsShareSeasonSubtitle": {
+    "message": "シーズン $number$ · 残り $days$ 日",
+    "englishSource": "Season $number$ · $days$d remaining",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      },
+      "days": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsShareSubtitle": {
+    "message": "ウォレット残高やアドレスを含めず、ティアとシーズン連続記録を共有します。",
+    "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
+  },
+  "rewardsShareSummaryMasked": {
+    "message": "Bread Wallet シーズン $season$ · $tier$ティア ($mask$ pt)",
+    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
+    "placeholders": {
+      "season": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      },
+      "mask": {
+        "content": "$3"
+      }
+    }
+  },
+  "rewardsShareSummaryText": {
+    "message": "Bread Wallet シーズン $season$ · $tier$ティア · $points$ pt · $weeks$週連続",
+    "englishSource": "Bread Wallet Season $season$ · $tier$ tier · $points$ pts · $weeks$w streak",
+    "placeholders": {
+      "season": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      },
+      "points": {
+        "content": "$3"
+      },
+      "weeks": {
+        "content": "$4"
+      }
+    }
+  },
+  "rewardsShareTitle": {
+    "message": "シーズンカードを共有",
+    "englishSource": "Share season card"
+  },
+  "rewardsShieldProtectionActive": {
+    "message": "連続記録シールド $count$ 個有効",
+    "englishSource": "$count$ streak shield active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsShieldProtectionActiveOne": {
+    "message": "連続記録シールド 1 個有効",
+    "englishSource": "1 streak shield active"
+  },
+  "rewardsShieldProtectionActivePlural": {
+    "message": "連続記録シールド $count$ 個有効",
+    "englishSource": "$count$ streak shields active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsShieldsLabel": {
+    "message": "連続記録シールド",
+    "englishSource": "Streak shields"
+  },
+  "rewardsShowAll": {
+    "message": "すべて表示",
+    "englishSource": "Show all"
+  },
+  "rewardsShowLess": {
+    "message": "折りたたむ",
+    "englishSource": "Show less"
+  },
+  "rewardsStreakAtRiskPill": {
+    "message": "連続記録に注意",
+    "englishSource": "Streak at risk"
+  },
+  "rewardsStreakEarnShieldHint": {
+    "message": "ブロンズに到達して最初の連続記録シールドを獲得",
+    "englishSource": "Reach Bronze to earn your first streak shield"
+  },
+  "rewardsStreakLabel": {
+    "message": "週間連続記録",
+    "englishSource": "Weekly streak"
+  },
+  "rewardsStreakWeeksSummary": {
+    "message": "$current$ 週連続（最高 $longest$ 週）",
+    "englishSource": "$current$w streak (best $longest$w)",
+    "placeholders": {
+      "current": {
+        "content": "$1"
+      },
+      "longest": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTabBadges": {
+    "message": "バッジ",
+    "englishSource": "Badges"
+  },
+  "rewardsTabOverview": {
+    "message": "概要",
+    "englishSource": "Overview"
+  },
+  "rewardsTabQuests": {
+    "message": "クエスト",
+    "englishSource": "Quests"
+  },
+  "rewardsTabTiers": {
+    "message": "ティア",
+    "englishSource": "Tiers"
+  },
+  "rewardsTabsAria": {
+    "message": "シーズンリワードのセクション",
+    "englishSource": "Seasonal rewards sections"
+  },
+  "rewardsTierBronze": {
+    "message": "ブロンズ",
+    "englishSource": "Bronze"
+  },
+  "rewardsTierCurrentTag": {
+    "message": "現在",
+    "englishSource": "Current"
+  },
+  "rewardsTierGold": {
+    "message": "ゴールド",
+    "englishSource": "Gold"
+  },
+  "rewardsTierObsidian": {
+    "message": "オブシディアン",
+    "englishSource": "Obsidian"
+  },
+  "rewardsTierPerkMultiplier": {
+    "message": "ポイント倍率 $bonus$",
+    "englishSource": "$bonus$ points boost",
+    "placeholders": {
+      "bonus": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerkShield": {
+    "message": "連続記録シールド +$count$",
+    "englishSource": "+$count$ Streak Shield",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerpsBase": {
+    "message": "Perps 基本 $bps$ bps",
+    "englishSource": "Perps $bps$ bps base",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerpsDiscount": {
+    "message": "Perps -$pct$% ($bps$ bps)",
+    "englishSource": "Perps -$pct$% ($bps$ bps)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "bps": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierPredictionsBase": {
+    "message": "予測市場 基本 $bps$ bps",
+    "englishSource": "Predictions $bps$ bps base",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPredictionsDiscount": {
+    "message": "予測市場 -$pct$% ($bps$ bps)",
+    "englishSource": "Predictions -$pct$% ($bps$ bps)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "bps": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierProgressAria": {
+    "message": "次のリワードティアまでの進捗",
+    "englishSource": "Progress to next rewards tier"
+  },
+  "rewardsTierSilver": {
+    "message": "シルバー",
+    "englishSource": "Silver"
+  },
+  "rewardsTierStarter": {
+    "message": "スターター",
+    "englishSource": "Starter"
+  },
+  "rewardsTierThresholdPts": {
+    "message": "$pts$+ pt",
+    "englishSource": "$pts$+ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierTotalPts": {
+    "message": "$pts$ 検証済みシーズンポイント",
+    "englishSource": "$pts$ verified seasonal points",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierTotalPtsMasked": {
+    "message": "$mask$ 検証済みシーズンポイント",
+    "englishSource": "$mask$ verified seasonal points",
+    "placeholders": {
+      "mask": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpAnnouncement": {
+    "message": "クエストを受け取りました。$pts$ ポイント獲得。$tier$ティアを解放しました。",
+    "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierUpAnnouncementMasked": {
+    "message": "クエストを受け取りました。$tier$ティアを解放しました。",
+    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpDismissAria": {
+    "message": "ティア昇格通知を閉じる",
+    "englishSource": "Dismiss tier upgrade"
+  },
+  "rewardsTierUpFeeDiscount": {
+    "message": "取引手数料 $pct$% 割引",
+    "englishSource": "$pct$% trading fee discount",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpMultiplier": {
+    "message": "ポイント倍率 $addon$",
+    "englishSource": "$addon$ points multiplier",
+    "placeholders": {
+      "addon": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpShareCta": {
+    "message": "共有",
+    "englishSource": "Share"
+  },
+  "rewardsTierUpShieldOne": {
+    "message": "連続記録シールド +1",
+    "englishSource": "+1 Streak Shield"
+  },
+  "rewardsTierUpShieldPlural": {
+    "message": "連続記録シールド +$count$",
+    "englishSource": "+$count$ Streak Shields",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpTitle": {
+    "message": "$tier$ティア解放",
+    "englishSource": "$tier$ Tier Unlocked",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTitle": {
+    "message": "リワード",
+    "englishSource": "Rewards"
+  },
+  "rewardsVerifiedActivityHeading": {
+    "message": "検証済みアクティビティ",
+    "englishSource": "Verified activity"
+  },
+  "rewardsVerticalArcadeGc": {
+    "message": "Bread Arcade GC",
+    "englishSource": "Bread Arcade GC"
+  },
+  "rewardsVerticalBridgeIn": {
+    "message": "ブリッジ入金",
+    "englishSource": "Bridge deposit"
+  },
+  "rewardsVerticalBridgeOut": {
+    "message": "ブリッジ出金",
+    "englishSource": "Bridge withdrawal"
+  },
+  "rewardsVerticalEarnDeposit": {
+    "message": "Earn 入金",
+    "englishSource": "Earn deposit"
+  },
+  "rewardsVerticalEarnHold": {
+    "message": "Earn 保有ボーナス",
+    "englishSource": "Earn hold bonus"
+  },
+  "rewardsVerticalLegacyBadge": {
+    "message": "バッジボーナス",
+    "englishSource": "Badge bonus"
+  },
+  "rewardsVerticalMidenName": {
+    "message": "Miden Name",
+    "englishSource": "Miden Name"
+  },
+  "rewardsVerticalPerps": {
+    "message": "Perps 取引",
+    "englishSource": "Perps trade"
+  },
+  "rewardsVerticalPredWin": {
+    "message": "予測的中ボーナス",
+    "englishSource": "Prediction win bonus"
+  },
+  "rewardsVerticalPredictions": {
+    "message": "予測市場取引",
+    "englishSource": "Prediction trade"
+  },
+  "rewardsVerticalSend": {
+    "message": "外部送金",
+    "englishSource": "External send"
+  },
+  "rewardsVerticalSwap": {
+    "message": "Miden スワップ",
+    "englishSource": "Miden swap"
+  },
+  "rewardsViewAllQuests": {
+    "message": "すべて見る",
+    "englishSource": "View all"
+  },
+  "rewardsWeekResetIn": {
+    "message": "$time$後にリセット",
+    "englishSource": "Resets $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsWeeklyStreakHeading": {
+    "message": "週間連続記録",
+    "englishSource": "Weekly streak"
+  },
+  "rewardsWeeksShort": {
+    "message": "$count$週",
+    "englishSource": "$count$w",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   }
 }
