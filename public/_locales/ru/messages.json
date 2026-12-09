@@ -12439,8 +12439,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "Цена устарела (>5с). Открытие новых позиций приостановлено.",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "Цена устарела. Открытие новых позиций приостановлено.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "Лонг",
@@ -12967,8 +12967,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "Котировки устарели (>5с). Новые позиции на паузе; закрытие доступно.",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "Котировки устарели. Новые позиции на паузе; закрытие доступно.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "Ордер отправлен",

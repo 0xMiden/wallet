@@ -12435,8 +12435,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "Canlı fiyat akışı güncel değil (>5s). Yeni açılışlar duraklatıldı.",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "Canlı fiyat akışı güncel değil. Yeni açılışlar duraklatıldı.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "Long",
@@ -12963,8 +12963,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "Fiyat güncel değil (>5s). Yeni açılışlar duraklatıldı; Sadece Azalt aktif.",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "Fiyat güncel değil. Yeni açılışlar duraklatıldı; Sadece Azalt aktif.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "Emir gönderildi",

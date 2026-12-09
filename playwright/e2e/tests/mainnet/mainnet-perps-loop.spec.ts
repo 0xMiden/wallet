@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/two-wallets';
 import {
@@ -108,6 +108,17 @@ async function goActivity(page: Page): Promise<void> {
     return;
   }
   await navButton(page, 'Activity').click();
+}
+
+async function sweepSpotToPerp(page: Page, perpsRoot: Locator): Promise<void> {
+  await page.getByTestId('perps-action-withdraw').click();
+  await page.getByTestId('perps-withdraw').waitFor({ state: 'visible', timeout: 10_000 });
+  const sweepBtn = page.getByTestId('perps-transfer-spot-to-perp');
+  await sweepBtn.waitFor({ state: 'visible', timeout: 15_000 });
+  await sweepBtn.click();
+  await sweepBtn.waitFor({ state: 'detached', timeout: 25_000 });
+  await clickHeaderBack(page);
+  await perpsRoot.waitFor({ state: 'visible', timeout: 10_000 });
 }
 
 async function readUiEquity(page: Page): Promise<number> {
@@ -347,14 +358,6 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       );
     }
 
-    const observeDeposit = observeNightly(info, {
-      key: 'perps-deposit',
-      kind: 'bridge',
-      surface: 'wallet_ui_and_helper',
-      provider: 'NEAR',
-      sourceNetwork: 'Miden',
-      destinationNetwork: 'HyperCore'
-    });
     const observeTrade = observeNightly(info, {
       key: 'perps-trade',
       kind: 'other',
@@ -373,6 +376,14 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     });
 
     if (preHl.totalCombined < 4.5) {
+      const observeDeposit = observeNightly(info, {
+        key: 'perps-deposit',
+        kind: 'bridge',
+        surface: 'wallet_ui_and_helper',
+        provider: 'NEAR',
+        sourceNetwork: 'Miden',
+        destinationNetwork: 'HyperCore'
+      });
       if (initialMidenUsdcx < PERPS_MIN_DEPOSIT_RESERVE_BASE_UNITS) {
         throw new Error(
           `Plain Miden USDCx balance ${initialMidenUsdcx} is below required reserve ${PERPS_MIN_DEPOSIT_RESERVE_BASE_UNITS}`
@@ -428,14 +439,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
             if (hlState.spotAvailable >= 4.5 && hlState.perpEquity < 4.5) {
               if (spotLandedAt === null) spotLandedAt = Date.now();
               if (Date.now() - spotLandedAt > 45_000) {
-                await page.getByTestId('perps-action-withdraw').click();
-                await page.getByTestId('perps-withdraw').waitFor({ state: 'visible', timeout: 10_000 });
-                const sweepBtn = page.getByTestId('perps-transfer-spot-to-perp');
-                await sweepBtn.waitFor({ state: 'visible', timeout: 15_000 });
-                await sweepBtn.click();
-                await sweepBtn.waitFor({ state: 'detached', timeout: 25_000 });
-                await clickHeaderBack(page);
-                await perpsRoot.waitFor({ state: 'visible', timeout: 10_000 });
+                await sweepSpotToPerp(page, perpsRoot);
                 return;
               }
             }
@@ -446,6 +450,9 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       );
       observeDeposit({ outcome: 'bridge_completion_asserted' });
     } else {
+      if (preHl.perpEquity < 4.5 && preHl.spotAvailable >= 4.5) {
+        await sweepSpotToPerp(page, perpsRoot);
+      }
       summary.reconcilerSweptAutomatically = true;
     }
 
@@ -637,6 +644,8 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     await expect(page.getByTestId('perps-history')).toBeVisible({ timeout: 10_000 });
     await page.getByRole('radio', { name: /transfers/i }).click();
     await expect(page.getByTestId('perps-history').getByText(/completed/i).first()).toBeVisible({ timeout: 15_000 });
+    await clickHeaderBack(page);
+    await expect(perpsRoot).toBeVisible({ timeout: 10_000 });
 
     // Verify Miden USDCx note arrival, auto-claim, Home balance UI, and Activity List Receive row
     await observedStage(
@@ -691,6 +700,8 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           timeout: 20_000
         });
         const expectedFloorDisplay = (Number(postWithdrawMidenUsdcx / 10_000n) / 100).toFixed(2);
+        const [wholePart = '0', fracPart = '00'] = expectedFloorDisplay.split('.');
+        const groupedWhole = wholePart.replace(/\B(?=(\d{3})+(?!\d))/g, '[,\\s]?');
         const assetContainer = page
           .getByTestId('command-dashboard')
           .locator('[aria-label="Assets"]')
@@ -702,7 +713,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
             timeout: 20_000,
             message: `Home asset list did not show credited USDCx >= ${expectedFloorDisplay}`
           })
-          .toMatch(new RegExp(`${expectedFloorDisplay.replace('.', '[.,]')}\\s*USDCX?`, 'i'));
+          .toMatch(new RegExp(`${groupedWhole}[.,]${fracPart}\\s*USDCX?`, 'i'));
         summary.homeUiVerified = true;
 
         await goActivity(page);

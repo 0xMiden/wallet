@@ -12433,8 +12433,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "실시간 시세가 지연되었습니다(>5초). 신규 진입이 일시 중지됩니다.",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "실시간 시세가 지연되었습니다. 신규 진입이 일시 중지됩니다.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "롱",
@@ -12961,8 +12961,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "시세 지연(>5초). 신규 진입이 중지되었으며 감소 전용만 가능합니다.",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "시세 지연. 신규 진입이 중지되었으며 감소 전용만 가능합니다.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "주문 제출 완료",

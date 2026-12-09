@@ -7,8 +7,8 @@ export const PERPS_GAP_LIMIT = 5;
 export const PERPS_MAX_CONSECUTIVE_UNFUNDED_BURNERS = 5;
 export const PERPS_RECOVERY_BATCH_SIZE = 10;
 
-export const PERPS_STALE_PRICE_MS = 5_000;
-export const PERPS_WS_HEARTBEAT_MS = 25_000;
+export const PERPS_STALE_PRICE_MS = 30_000;
+export const PERPS_WS_HEARTBEAT_MS = 15_000;
 
 export const PERPS_SLIPPAGE_DEFAULT_BPS = 50;
 export const PERPS_SLIPPAGE_MIN_BPS = 10;

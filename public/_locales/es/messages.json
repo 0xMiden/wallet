@@ -12441,8 +12441,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "El precio en vivo está desactualizado (>5s). Nuevas aperturas pausadas.",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "El precio en vivo está desactualizado. Nuevas aperturas pausadas.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "Long",
@@ -12969,8 +12969,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "Precio desactualizado (>5s). Nuevas aperturas pausadas; Solo reducir sigue activo.",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "Precio desactualizado. Nuevas aperturas pausadas; Solo reducir sigue activo.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "Orden enviada",

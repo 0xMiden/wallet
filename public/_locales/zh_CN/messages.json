@@ -12433,8 +12433,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "实时价格已过期 (>5秒)，已暂停开新仓。",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "实时价格已过期，已暂停开新仓。",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "做多",
@@ -12961,8 +12961,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "实时价格已过期 (>5秒)，已暂停开仓，只减仓平仓仍可用。",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "实时价格已过期，已暂停开仓，只减仓平仓仍可用。",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "委托已提交",

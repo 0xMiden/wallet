@@ -12433,8 +12433,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "ライブ価格が遅延しています（>5秒）。新規建玉は一時停止中です。",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "ライブ価格が遅延しています。新規建玉は一時停止中です。",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "Long",
@@ -12961,8 +12961,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "価格が遅延しています（>5秒）。新規建玉は停止中ですが決済限定は利用できます。",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "価格が遅延しています。新規建玉は停止中ですが決済限定は利用できます。",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "注文を送信しました",

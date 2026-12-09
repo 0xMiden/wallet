@@ -158,37 +158,33 @@ export function qualifyMainnetLoopConfig(document: unknown, catalog: unknown, to
   }
   if (!Object.keys(chains).length)
     throw new Error('No published stablecoin route with supported all-in fee accounting');
-  const previous = record(document.nearIntents) ? document.nearIntents : {};
-  const publishedServiceUrl = previous.serviceUrl ?? MAINNET_NIGHTLY_ONE_CLICK_URL;
-  if (typeof publishedServiceUrl !== 'string') throw new Error('Invalid real 1Click service');
-  const url = new URL(publishedServiceUrl);
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
-    throw new Error('Invalid real 1Click service');
+  const validateOriginUrl = (value: unknown, protocol: 'https:' | 'wss:', message: string): string => {
+    if (typeof value !== 'string') throw new Error(message);
+    const parsed = new URL(value);
+    if (parsed.protocol !== protocol || parsed.username || parsed.password || parsed.search || parsed.hash) {
+      throw new Error(message);
+    }
+    return value.replace(/\/+$/, '');
+  };
 
-  const validateHttps = (value: unknown, label: string): string => {
-    if (typeof value !== 'string') throw new Error(`Invalid ${label}`);
-    const parsed = new URL(value);
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
-      throw new Error(`Invalid ${label}`);
-    }
-    return value.replace(/\/+$/, '');
-  };
-  const validateWss = (value: unknown, label: string): string => {
-    if (typeof value !== 'string') throw new Error(`Invalid ${label}`);
-    const parsed = new URL(value);
-    if (parsed.protocol !== 'wss:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
-      throw new Error(`Invalid ${label}`);
-    }
-    return value.replace(/\/+$/, '');
-  };
+  const previous = record(document.nearIntents) ? document.nearIntents : {};
+  validateOriginUrl(previous.serviceUrl ?? MAINNET_NIGHTLY_ONE_CLICK_URL, 'https:', 'Invalid real 1Click service');
 
   let perpsConfig: Record<string, unknown> | undefined;
   if (document.perps !== undefined && !record(document.perps)) {
     throw new Error('Invalid published perps configuration');
   }
   const previousPerps = record(document.perps) ? document.perps : {};
-  const perpsApiUrl = validateHttps(previousPerps.apiUrl ?? HYPERLIQUID_MAINNET_API_URL, 'perps API URL');
-  const perpsWsUrl = validateWss(previousPerps.wsBaseUrl ?? HYPERLIQUID_MAINNET_WS_URL, 'perps WS URL');
+  const perpsApiUrl = validateOriginUrl(
+    previousPerps.apiUrl ?? HYPERLIQUID_MAINNET_API_URL,
+    'https:',
+    'Invalid perps API URL'
+  );
+  const perpsWsUrl = validateOriginUrl(
+    previousPerps.wsBaseUrl ?? HYPERLIQUID_MAINNET_WS_URL,
+    'wss:',
+    'Invalid perps WS URL'
+  );
   if (previousPerps.funding !== undefined && !record(previousPerps.funding)) {
     throw new Error('Invalid published perps funding configuration');
   }
@@ -196,7 +192,11 @@ export function qualifyMainnetLoopConfig(document: unknown, catalog: unknown, to
   if (previousPerpsFunding.nearIntents !== undefined) {
     if (!record(previousPerpsFunding.nearIntents)) throw new Error('Invalid published perps NEAR Intents configuration');
     if (previousPerpsFunding.nearIntents.serviceUrl !== undefined) {
-      validateHttps(previousPerpsFunding.nearIntents.serviceUrl, 'perps NEAR Intents service URL');
+      validateOriginUrl(
+        previousPerpsFunding.nearIntents.serviceUrl,
+        'https:',
+        'Invalid perps NEAR Intents service URL'
+      );
     }
   }
 

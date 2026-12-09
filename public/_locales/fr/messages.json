@@ -12438,8 +12438,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "Flux de prix obsolète (>5s). Les nouvelles ouvertures sont en pause.",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "Flux de prix obsolète. Les nouvelles ouvertures sont en pause.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "Long",
@@ -12966,8 +12966,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "Prix obsolète (>5s). Nouveaux ordres bloqués ; Reduce-Only reste actif.",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "Prix obsolète. Nouveaux ordres bloqués; Reduce-Only reste actif.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "Ordre envoyé",

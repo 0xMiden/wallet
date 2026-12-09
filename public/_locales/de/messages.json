@@ -12443,8 +12443,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "Live-Preisfeed veraltet (>5s). Neue Positionen sind pausiert.",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "Live-Preisfeed veraltet. Neue Positionen sind pausiert.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "Long",
@@ -12971,8 +12971,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "Preisfeed veraltet (>5s). Neue Positionen pausiert; Reduce-Only bleibt aktiv.",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "Preisfeed veraltet. Neue Positionen pausiert; Reduce-Only bleibt aktiv.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "Order gesendet",

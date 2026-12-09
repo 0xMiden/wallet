@@ -12438,8 +12438,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "Dane cenowe są nieaktualne (>5s). Otwieranie nowych pozycji wstrzymane.",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "Dane cenowe są nieaktualne. Otwieranie nowych pozycji wstrzymane.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "Long",
@@ -12966,8 +12966,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "Ceny są nieaktualne (>5s). Nowe otwarcia wstrzymane; Redukcja działa.",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "Ceny są nieaktualne. Nowe otwarcia wstrzymane; Redukcja działa.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "Zlecenie wysłane",

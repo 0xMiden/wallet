@@ -74,6 +74,8 @@ export function buildPerpsWsManager(opts: {
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let staleTimer: ReturnType<typeof setInterval> | null = null;
   let lastMidUpdateAt: number | null = null;
+  let lastAliveAt: number | null = null;
+  let hasPriceOnCurrentSocket = false;
   let subscribedAt: number | null = null;
   let stale = false;
   let status: 'disconnected' | 'connecting' | 'connected' = 'disconnected';
@@ -100,12 +102,11 @@ export function buildPerpsWsManager(opts: {
 
   const computeStale = (now = Date.now()) => {
     if (paused || !hasPriceSubscription()) return false;
-    const baseline =
-      lastMidUpdateAt === null
-        ? subscribedAt
-        : subscribedAt === null
-          ? lastMidUpdateAt
-          : Math.max(lastMidUpdateAt, subscribedAt);
+    const freshnessAt = lastAliveAt ?? lastMidUpdateAt;
+    let baseline = freshnessAt ?? subscribedAt;
+    if (freshnessAt !== null && subscribedAt !== null) {
+      baseline = Math.max(freshnessAt, subscribedAt);
+    }
     return baseline !== null && now - baseline > staleThresholdMs;
   };
 
@@ -132,11 +133,22 @@ export function buildPerpsWsManager(opts: {
     stopStaleTimer();
   };
 
+  const checkStale = () => {
+    const isStale = computeStale();
+    setStale(isStale);
+    if (isStale && !paused && socket && socket.readyState === 1 && entries.size > 0) {
+      // Zombie socket stays open without price traffic: close it and schedule a fresh connection.
+      closeSocketOnly();
+      if (hasPriceSubscription()) {
+        ensureStaleTimer();
+      }
+      scheduleReconnect();
+    }
+  };
+
   const ensureStaleTimer = () => {
     if (staleTimer === null) {
-      staleTimer = setInterval(() => {
-        setStale(computeStale());
-      }, 1_000);
+      staleTimer = setInterval(checkStale, 1_000);
       (staleTimer as { unref?: () => void }).unref?.();
     }
   };
@@ -154,12 +166,7 @@ export function buildPerpsWsManager(opts: {
       }, heartbeatMs);
       (heartbeatTimer as { unref?: () => void }).unref?.();
     }
-    if (staleTimer === null) {
-      staleTimer = setInterval(() => {
-        setStale(computeStale());
-      }, 1_000);
-      (staleTimer as { unref?: () => void }).unref?.();
-    }
+    ensureStaleTimer();
   };
 
   const scheduleReconnect = () => {
@@ -180,6 +187,7 @@ export function buildPerpsWsManager(opts: {
       const ws = new WsCtor(opts.wsUrl);
       socket = ws;
       ws.onopen = () => {
+        hasPriceOnCurrentSocket = false;
         runningNow = false;
         reconnectAttempts = 0;
         setStatus('connected');
@@ -191,9 +199,19 @@ export function buildPerpsWsManager(opts: {
       ws.onmessage = ev => {
         try {
           const parsed = JSON.parse(ev.data) as { channel?: string; data?: unknown };
-          if (!parsed || !parsed.channel || parsed.channel === 'pong') return;
+          if (!parsed || !parsed.channel) return;
+          if (parsed.channel === 'pong') {
+            if (hasPriceOnCurrentSocket) {
+              lastAliveAt = Date.now();
+              setStale(false);
+            }
+            return;
+          }
           if (parsed.channel === 'allMids' || parsed.channel === 'l2Book' || parsed.channel === 'candle') {
-            lastMidUpdateAt = Date.now();
+            const now = Date.now();
+            hasPriceOnCurrentSocket = true;
+            lastMidUpdateAt = now;
+            lastAliveAt = now;
             setStale(false);
           }
           for (const entry of entries.values()) {
@@ -217,6 +235,7 @@ export function buildPerpsWsManager(opts: {
         // Closed handler performs reconnect
       };
       ws.onclose = () => {
+        hasPriceOnCurrentSocket = false;
         runningNow = false;
         if (socket === ws) socket = null;
         clearConnectionTimers();
@@ -234,6 +253,7 @@ export function buildPerpsWsManager(opts: {
   };
 
   const closeSocketOnly = () => {
+    hasPriceOnCurrentSocket = false;
     clearTimers();
     const s = socket;
     socket = null;
@@ -282,8 +302,10 @@ export function buildPerpsWsManager(opts: {
           }
         }
         if (!hasPriceSubscription()) {
+          hasPriceOnCurrentSocket = false;
           subscribedAt = null;
           lastMidUpdateAt = null;
+          lastAliveAt = null;
           setStale(false);
           stopStaleTimer();
         }
@@ -312,8 +334,10 @@ export function buildPerpsWsManager(opts: {
     reset() {
       paused = false;
       entries.clear();
+      hasPriceOnCurrentSocket = false;
       subscribedAt = null;
       lastMidUpdateAt = null;
+      lastAliveAt = null;
       setStale(false);
       closeSocketOnly();
     },
