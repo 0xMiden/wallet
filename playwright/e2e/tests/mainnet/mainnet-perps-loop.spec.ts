@@ -51,17 +51,63 @@ test.skip(process.env.E2E_NETWORK !== 'mainnet', 'mainnet perps loop');
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+async function waitForWalletShell(page: Page): Promise<void> {
+  const anyNav = page
+    .getByRole('navigation', { name: /wallet actions/i })
+    .or(page.locator('[data-tabbar-footer="true"]'))
+    .first();
+  await expect(anyNav).toBeVisible({ timeout: 30_000 });
+}
+
 function navButton(page: Page, name: string | RegExp) {
   return page.locator('[data-tabbar-footer="true"]').getByRole('button', { name });
 }
 
+async function openPerpsTab(page: Page): Promise<void> {
+  await waitForWalletShell(page);
+  const perpsBtn = page
+    .getByRole('navigation', { name: /wallet actions/i })
+    .getByRole('button', { name: 'Perps', exact: true })
+    .or(navButton(page, 'Perps'))
+    .first();
+  await expect(perpsBtn).toBeVisible({ timeout: 30_000 });
+  await perpsBtn.click();
+}
+
 async function clickHeaderBack(page: Page): Promise<void> {
+  const workbench = page.getByTestId('command-workbench');
+  if (await workbench.isVisible().catch(() => false)) {
+    await workbench.getByRole('button', { name: 'Back', exact: true }).click();
+    return;
+  }
   const byAria = page.getByRole('button', { name: /back/i }).first();
   if (await byAria.isVisible().catch(() => false)) {
     await byAria.click();
     return;
   }
   await page.locator('button').first().click();
+}
+
+async function goHome(page: Page): Promise<void> {
+  const workbench = page.getByTestId('command-workbench');
+  if (await workbench.isVisible().catch(() => false)) {
+    await workbench.getByRole('button', { name: 'Minimize', exact: true }).click();
+  } else if (!(await page.getByTestId('command-shell').isVisible().catch(() => false))) {
+    await navButton(page, 'Home').click();
+  }
+  const homeTarget = page
+    .getByTestId('command-dashboard')
+    .or(page.locator('[data-tab-pane="home"]').getByTestId('asset-list'))
+    .first();
+  await expect(homeTarget).toBeVisible({ timeout: 15_000 });
+}
+
+async function goActivity(page: Page): Promise<void> {
+  if (await page.getByTestId('command-dashboard').isVisible().catch(() => false)) {
+    await page.getByRole('region', { name: 'Recent actions' }).getByRole('button', { name: 'Activity', exact: true }).click();
+    return;
+  }
+  await navButton(page, 'Activity').click();
 }
 
 async function readUiEquity(page: Page): Promise<number> {
@@ -279,9 +325,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
     await forgetFixtureConfig(page, 'mainnet');
     await page.reload({ waitUntil: 'domcontentloaded' });
-    const perpsTab = navButton(page, 'Perps');
-    await expect(perpsTab).toBeVisible({ timeout: 30_000 });
-    await perpsTab.click();
+    await openPerpsTab(page);
 
     const onboarding = page.getByTestId('perps-onboarding');
     const perpsRoot = page.getByTestId('perps-root');
@@ -435,7 +479,9 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       await expect(page.getByTestId('perps-pro-split').or(page.getByTestId('perps-pro-tabs')).first()).toBeVisible({
         timeout: 15_000
       });
-      await expect(page.locator('canvas').first()).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('perps-candlestick-chart').locator('canvas').first()).toBeVisible({
+        timeout: 15_000
+      });
       if (await page.getByTestId('perps-pro-tabs').isVisible().catch(() => false)) {
         await page.getByRole('radio', { name: /book/i }).click();
       }
@@ -511,7 +557,12 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
     // Drain any pre-existing pending native notes before withdrawal so the post-withdraw delta is isolated.
     await walletA.triggerSync(true);
-    await walletA.claimAllNotes(180_000);
+    if ((await pendingNoteTotal(page, 'USDCX')) > 0n) {
+      await walletA.claimAllNotes(180_000);
+      await goHome(page);
+      await openPerpsTab(page);
+    }
+    await expect(perpsRoot).toBeVisible({ timeout: 20_000 });
     const preWithdrawMidenUsdcx = await settledRoundTripBalance(
       () => walletA.refreshBalancesLanded(60_000),
       () => vaultBalanceByFaucetId(page, nativeFaucetId)
@@ -592,14 +643,22 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       observeWithdraw,
       { key: 'usable_receipt', origin: 'wallet_assertion', errorCode: 'receipt_unconfirmed' },
       async () => {
-        await navButton(page, 'Home').click();
-        const homePane = page.locator('[data-tab-pane="home"]');
-        await expect(homePane.getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
+        await goHome(page);
 
         await expect
           .poll(
             async () => {
               await walletA.triggerSync(true);
+              await page
+                .evaluate(async () => {
+                  const intercom = (
+                    window as unknown as {
+                      __TEST_INTERCOM__?: { request(payload: { type: string }): Promise<unknown> };
+                    }
+                  ).__TEST_INTERCOM__;
+                  await intercom?.request({ type: 'PROCESS_TRANSACTIONS_REQUEST' });
+                })
+                .catch(() => undefined);
               const vault = await landedVaultSample(
                 () => walletA.refreshBalances(),
                 () => vaultBalanceByFaucetId(page, nativeFaucetId)
@@ -628,17 +687,25 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
         expect(gainedBaseUnits).toBeGreaterThanOrEqual(minExpectedReturnBaseUnits);
         expect(pendingAfter).toBe(0n);
 
-        await expect(homePane.getByTestId('asset-row-skeleton')).toHaveCount(0, { timeout: 20_000 });
+        await expect(page.locator('[data-tab-pane="home"] [data-testid="asset-row-skeleton"]')).toHaveCount(0, {
+          timeout: 20_000
+        });
         const expectedFloorDisplay = (Number(postWithdrawMidenUsdcx / 10_000n) / 100).toFixed(2);
+        const assetContainer = page
+          .getByTestId('command-dashboard')
+          .locator('[aria-label="Assets"]')
+          .or(page.locator('[data-tab-pane="home"]').getByTestId('asset-list'))
+          .first();
+        await expect(assetContainer).toBeVisible({ timeout: 20_000 });
         await expect
-          .poll(async () => (await homePane.getByTestId('asset-list').textContent()) ?? '', {
+          .poll(async () => (await assetContainer.textContent()) ?? '', {
             timeout: 20_000,
             message: `Home asset list did not show credited USDCx >= ${expectedFloorDisplay}`
           })
           .toMatch(new RegExp(`${expectedFloorDisplay.replace('.', '[.,]')}\\s*USDCX?`, 'i'));
         summary.homeUiVerified = true;
 
-        await navButton(page, 'Activity').click();
+        await goActivity(page);
         const activityPane = page.locator('[data-tab-pane="activity"]');
         await expect(activityPane).toBeVisible({ timeout: 15_000 });
         if (await activityPane.getByTestId('activity-groups').isVisible().catch(() => false)) {
