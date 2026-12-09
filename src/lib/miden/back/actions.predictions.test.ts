@@ -4,7 +4,7 @@ import { PublicError } from 'lib/miden/back/defaults';
 import { accountsUpdated } from 'lib/miden/back/store';
 import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
-import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { ensurePredictionsBackendEligibility, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
 import type { RelaySignRequest } from 'lib/shared/types';
 import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
@@ -614,6 +614,41 @@ describe('Actions Predictions policy & lock integration', () => {
       0,
       batchReq,
       expect.objectContaining({ withdrawTarget: undefined })
+    );
+  });
+
+  it('re-reads refreshed remote config snapshot after ensurePredictionsBackendEligibility resolves', async () => {
+    mockSnapshot = makeSnapshot({ featuresPredictions: true, includePredictions: true });
+    mockEligibilityResult = { allowed: true };
+    mockVault.signPredictionsL1Action.mockResolvedValue({
+      signature: { r: '0x1', s: '0x2', v: 27 },
+      nonce: 1,
+      rawHex: '0x01',
+      agentAddress: TEST_AGENT_ADDR
+    });
+
+    jest.mocked(ensurePredictionsBackendEligibility).mockImplementationOnce(async () => {
+      mockSnapshot = makeSnapshot({ featuresPredictions: false, includePredictions: true });
+      return { allowed: true };
+    });
+
+    await Actions.predictionsSignL1Action(TEST_ACC_PUB, 0, { type: 'order' });
+    expect(mockVault.signPredictionsL1Action).toHaveBeenLastCalledWith(
+      TEST_ACC_PUB,
+      0,
+      'mainnet',
+      { type: 'order' },
+      expect.objectContaining({ closeOnly: true })
+    );
+
+    mockSnapshot = makeSnapshot({ featuresPredictions: true, includePredictions: true });
+    jest.mocked(ensurePredictionsBackendEligibility).mockImplementationOnce(async () => {
+      mockSnapshot = makeSnapshot({ includePredictions: false });
+      return { allowed: true };
+    });
+
+    await expect(Actions.predictionsSignL1Action(TEST_ACC_PUB, 0, { type: 'order' })).rejects.toThrow(
+      new PublicError('PREDICTIONS_NOT_CONFIGURED')
     );
   });
 });

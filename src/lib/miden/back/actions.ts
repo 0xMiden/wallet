@@ -1223,12 +1223,16 @@ const HYPERCORE_DOMAINS: Record<HyperCoreDomainKey, HyperCoreDomainSpec> = {
 async function resolveHyperCoreBackendPolicy(domain: HyperCoreDomainKey) {
   const spec = HYPERCORE_DOMAINS[domain];
   await initBridgeConfig();
+  const initialSnapshot = getBridgeConfigSnapshot();
+  if (!spec.selectConfig(initialSnapshot)) {
+    throw new PublicError(spec.notConfiguredError);
+  }
+  const eligibility = await spec.ensureEligibility();
   const snapshot = getBridgeConfigSnapshot();
   const domainConfig = spec.selectConfig(snapshot);
   if (!domainConfig) {
     throw new PublicError(spec.notConfiguredError);
   }
-  const eligibility = await spec.ensureEligibility();
   const platform = detectPerpsPlatform();
   const tradeAllowed =
     snapshot.config?.features[spec.featureKey] === true &&
