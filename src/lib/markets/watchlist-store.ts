@@ -404,6 +404,11 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
 
     resetOnLock() {
       lastWatchlistScope = undefined;
+      if (unsubScopedWatchlistStorage) {
+        unsubScopedWatchlistStorage();
+        unsubScopedWatchlistStorage = null;
+      }
+      subscribedStorageKey = null;
       set({
         hydrated: false,
         storageKey: MARKETS_WATCHLIST_STORAGE_KEY,

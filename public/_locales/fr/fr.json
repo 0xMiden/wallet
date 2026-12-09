@@ -3117,5 +3117,7 @@
   "predictionsNoCents": "$label$ $cents$¢",
   "predictionsYesCents": "$label$ $cents$¢",
   "tokenDetailMarketPrice": "Prix du marché",
-  "perps24hVolume": "Vol. 24h"
+  "perps24hVolume": "Vol. 24h",
+  "perpsOpenOrdersCountOne": "1 ordre ouvert",
+  "marketsSearchAllVenues": "Rechercher sur tous les marchés ($)"
 }

@@ -661,8 +661,8 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
           }
         >
           {t('predictionsInsufficientSpotBody', {
-            needed: formatUsdDisplay(reservationUsd, { rounding: 'up' }),
-            available: formatUsdDisplay(spotUsdcBalance, { rounding: 'down' })
+            needed: formatPrivateAmount(formatUsdDisplay(reservationUsd, { rounding: 'up' }), hideBalances),
+            available: formatPrivateAmount(formatUsdDisplay(spotUsdcBalance, { rounding: 'down' }), hideBalances)
           })}
         </Notice>
       )}

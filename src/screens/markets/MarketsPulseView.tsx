@@ -257,7 +257,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
     <div data-testid="markets-pulse-view" className={cn(outerPadding, 'grid grid-cols-1 gap-4 lg:grid-cols-12')}>
       <div className="space-y-4 lg:col-span-8">
         <section aria-label={t('marketsWatchlistTitle')} className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex min-h-11 items-center justify-between gap-2">
             <SectionHeader size="md" className="pb-0">
               {t('marketsWatchlistTitle')}
             </SectionHeader>
@@ -286,7 +286,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
               <Button
                 variant={ButtonVariant.Secondary}
                 data-testid="markets-build-starter-watchlist"
-                className="w-full shrink-0 sm:w-auto sm:px-4"
+                className="w-full shrink-0 border border-hairline bg-page text-ink hover:bg-fill-pressed sm:w-auto sm:px-4"
                 onClick={() => void seedStarterWatchlist(starterItems)}
               >
                 {t('marketsBuildStarterWatchlist')}
@@ -360,73 +360,98 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
               {t('marketsNoMoversYet')}
             </Card>
           ) : (
-            <div className="divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">
-              {movers.map(mover => {
-                const rawPts = mover.sparklineSymbol
+            (() => {
+              const hasAnyMoverSparkline = movers.some(mover => {
+                const pts = mover.sparklineSymbol
                   ? sparklines?.get(mover.sparklineSymbol)?.points.map(p => p.value)
                   : undefined;
-                const spark = resolveSparklineSeries(rawPts, mover.change24hPct);
-                const dotClass = venueDotClass(mover.kind);
-                const venueLabel = mover.kind === 'perps' ? t('marketsVenuePerp') : t('marketsVenueSpot');
-                const leverageSuffix = mover.maxLeverage
-                  ? ` · ${t('marketsMaxLeverageBadge', { leverage: mover.maxLeverage })}`
-                  : '';
-                const subtitleText = `${venueLabel}${leverageSuffix}`;
-                const priceText = formatPriceOrDash(mover.priceUsd);
-                const deltaText = formatSignedDeltaPct(mover.change24hPct, 2);
-                const titleText = mover.kind === 'perps' ? t('marketsPerpTicker', { coin: mover.symbol }) : mover.title;
+                return resolveSparklineSeries(pts, mover.change24hPct).hasRealPoints;
+              });
+              return (
+                <div className="divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">
+                  {movers.map(mover => {
+                    const rawPts = mover.sparklineSymbol
+                      ? sparklines?.get(mover.sparklineSymbol)?.points.map(p => p.value)
+                      : undefined;
+                    const spark = resolveSparklineSeries(rawPts, mover.change24hPct);
+                    const dotClass = venueDotClass(mover.kind);
+                    const venueLabel = mover.kind === 'perps' ? t('marketsVenuePerp') : t('marketsVenueSpot');
+                    const leverageSuffix = mover.maxLeverage
+                      ? ` · ${t('marketsMaxLeverageBadge', { leverage: mover.maxLeverage })}`
+                      : '';
+                    const subtitleText = `${venueLabel}${leverageSuffix}`;
+                    const priceText = formatPriceOrDash(mover.priceUsd);
+                    const deltaText = formatSignedDeltaPct(mover.change24hPct, 2);
+                    const titleText = mover.kind === 'perps' ? mover.symbol : mover.title;
+                    const starLabel =
+                      mover.kind === 'perps' ? t('marketsPerpTicker', { coin: mover.symbol }) : mover.title;
+                    const moverSnapshot: WatchlistSnapshot = {
+                      title: starLabel,
+                      subtitle: subtitleText,
+                      priceText,
+                      changePct: mover.change24hPct
+                    };
 
-                return (
-                  <div
-                    key={mover.key}
-                    className="flex items-center gap-1.5 px-3 py-1 transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/60"
-                  >
-                    <button
-                      type="button"
-                      data-testid={`pulse-mover-${mover.key}`}
-                      onClick={() => navigate(mover.route)}
-                      className="flex min-h-11 min-w-0 flex-1 items-center gap-2 min-[390px]:gap-3 rounded-xl py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
-                    >
-                      {mover.kind === 'spot' ? (
-                        <TokenLogo faucetId={mover.tokenId} size="md" />
-                      ) : (
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-perps-tint text-tag font-semibold text-accent-perps-ink">
-                          {mover.symbol.slice(0, 4)}
-                        </span>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-row-title font-semibold text-ink">{titleText}</div>
-                        <div className="flex items-center gap-1.5 whitespace-nowrap text-caption text-muted">
-                          <span className={cn('size-1.5 shrink-0 rounded-full', dotClass)} />
-                          <span className="whitespace-nowrap">{subtitleText}</span>
-                        </div>
+                    return (
+                      <div
+                        key={mover.key}
+                        className="flex items-center gap-1.5 px-3 py-1 transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/60"
+                      >
+                        <button
+                          type="button"
+                          data-testid={`pulse-mover-${mover.key}`}
+                          onClick={() => navigate(mover.route)}
+                          className="flex min-h-11 min-w-0 flex-1 items-center gap-2 min-[390px]:gap-3 rounded-xl py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+                        >
+                          {mover.kind === 'spot' ? (
+                            <TokenLogo faucetId={mover.tokenId} size="md" />
+                          ) : (
+                            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-perps-tint text-tag font-semibold text-accent-perps-ink">
+                              {mover.symbol.slice(0, 4)}
+                            </span>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-row-title font-semibold text-ink">{titleText}</div>
+                            <div className="flex items-center gap-1.5 whitespace-nowrap text-caption text-muted">
+                              <span className={cn('size-1.5 shrink-0 rounded-full', dotClass)} />
+                              <span className="whitespace-nowrap">{subtitleText}</span>
+                            </div>
+                          </div>
+                          {hasAnyMoverSparkline && (
+                            <div className="hidden min-[360px]:block shrink-0" aria-hidden="true">
+                              {spark.hasRealPoints ? (
+                                <Sparkline
+                                  points={spark.points}
+                                  minRange={spark.minRange}
+                                  width={44}
+                                  height={22}
+                                  strokeWidth={1.6}
+                                  areaOpacity={spark.direction === 'neutral' ? 0 : 0.1}
+                                  smooth
+                                  color={spark.color}
+                                />
+                              ) : (
+                                <span className="inline-block h-[22px] w-11" />
+                              )}
+                            </div>
+                          )}
+                          <div className="min-w-[74px] shrink-0 text-right tabular-nums">
+                            <div className="text-value font-semibold text-ink">{priceText}</div>
+                            <div className={cn('text-caption font-semibold', spark.deltaTone)}>{deltaText}</div>
+                          </div>
+                        </button>
+                        <WatchlistStarButton
+                          kind={mover.kind}
+                          id={mover.id}
+                          label={starLabel}
+                          snapshot={moverSnapshot}
+                        />
                       </div>
-                      <div className="hidden min-[360px]:block shrink-0" aria-hidden="true">
-                        {spark.hasRealPoints ? (
-                          <Sparkline
-                            points={spark.points}
-                            minRange={spark.minRange}
-                            width={48}
-                            height={22}
-                            strokeWidth={1.6}
-                            areaOpacity={spark.direction === 'neutral' ? 0 : 0.1}
-                            smooth
-                            color={spark.color}
-                          />
-                        ) : (
-                          <span className="inline-block h-[22px] w-12" />
-                        )}
-                      </div>
-                      <div className="min-w-[82px] shrink-0 text-right tabular-nums">
-                        <div className="text-value font-semibold text-ink">{priceText}</div>
-                        <div className={cn('text-caption font-semibold', spark.deltaTone)}>{deltaText}</div>
-                      </div>
-                    </button>
-                    <WatchlistStarButton kind={mover.kind} id={mover.id} label={titleText} />
-                  </div>
-                );
-              })}
-            </div>
+                    );
+                  })}
+                </div>
+              );
+            })()
           )}
         </section>
       </div>

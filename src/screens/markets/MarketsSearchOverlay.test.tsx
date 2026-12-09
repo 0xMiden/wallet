@@ -92,7 +92,7 @@ describe('MarketsSearchOverlay', () => {
     });
   });
 
-  it('shows trending & recent chips when query is empty and supports clearing recents', () => {
+  it('derives trending chips from live catalog (omitting absent tokens) and supports clearing recents', () => {
     const onPickRecent = jest.fn();
     render(
       <MarketsSearchOverlay
@@ -105,7 +105,7 @@ describe('MarketsSearchOverlay', () => {
     );
 
     expect(screen.getByTestId('markets-trending-chip-BTC')).toBeInTheDocument();
-    expect(screen.getByTestId('markets-trending-chip-MIDEN')).toBeInTheDocument();
+    expect(screen.queryByTestId('markets-trending-chip-MIDEN')).not.toBeInTheDocument();
     expect(screen.getByTestId('markets-recent-chip-SOL')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('markets-trending-chip-BTC'));
@@ -144,19 +144,23 @@ describe('MarketsSearchOverlay', () => {
     expect(navigate).toHaveBeenCalledWith('/perps/market/BTC');
   });
 
-  it('renders empty-match state with Clear Search CTA', () => {
+  it('renders empty-match state with Clear Search and 1-tap Search all venues CTA when scoped', () => {
     const onClearSearch = jest.fn();
+    const onShowAllVenues = jest.fn();
     render(
       <MarketsSearchOverlay
-        query="nonexistent"
-        activeLens="pulse"
-        results={[]}
+        query="btc"
+        activeLens="spot"
+        results={[RESULTS[1]!]}
         onPickRecent={jest.fn()}
         onClearSearch={onClearSearch}
+        onShowAllVenues={onShowAllVenues}
       />
     );
 
     expect(screen.getByTestId('markets-search-empty')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('markets-search-all-venues'));
+    expect(onShowAllVenues).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'marketsClearSearch' }));
     expect(onClearSearch).toHaveBeenCalled();
   });

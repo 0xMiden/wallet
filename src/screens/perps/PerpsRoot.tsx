@@ -18,7 +18,12 @@ import {
 } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
-import { computePerpsOpenInterestUsd, formatPerpsFundingRate, resolvePerpsChange24hPct } from 'lib/markets/selectors';
+import {
+  buildCanonicalWatchlistSnapshot,
+  computePerpsOpenInterestUsd,
+  formatPerpsFundingRate,
+  resolvePerpsChange24hPct
+} from 'lib/markets/selectors';
 import { deltaTextToneClass, EMPTY_METRIC_DASH, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { classifyPositionHealth, computeDistanceToLiqPct } from 'lib/perps/margin';
@@ -143,6 +148,9 @@ const PerpsMarketRow = memo<{
         : 'text-muted';
   const tradeLabel = t('marketsQuickTrade');
   const levBadgeLabel = `${market.maxLeverage}x`;
+  const tickerLabel = t('marketsPerpTicker', { coin: market.coin });
+  const subtitleSnap = `${t('marketsMaxLeverageBadge', { leverage: market.maxLeverage })} ${t('marketsVenuePerp')}`;
+  const snap = buildCanonicalWatchlistSnapshot({ kind: 'perps', market, title: tickerLabel, subtitle: subtitleSnap });
 
   return (
     <div className="group flex items-center gap-1.5 px-3 py-1 transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/60 md:gap-3">
@@ -202,7 +210,7 @@ const PerpsMarketRow = memo<{
             </span>
           </button>
         )}
-        <WatchlistStarButton kind="perps" id={market.coin} label={`${market.coin}-PERP`} />
+        <WatchlistStarButton kind="perps" id={market.coin} label={`${market.coin}-PERP`} snapshot={snap} />
       </div>
     </div>
   );
@@ -555,7 +563,9 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
                   className="-my-1.5 inline-flex min-h-11 items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
                 >
                   <Pill size="md" tone="neutral" icon={<Icon name={IconName.List} size="xs" fill="currentColor" />}>
-                    {t('perpsOpenOrdersCount', { count: openOrders.length })}
+                    {openOrders.length === 1
+                      ? t('perpsOpenOrdersCountOne')
+                      : t('perpsOpenOrdersCount', { count: openOrders.length })}
                   </Pill>
                 </button>
               </div>
@@ -597,7 +607,10 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
                     role="tab"
                     aria-selected={active}
                     data-testid={`perps-filter-${chip.id}`}
-                    onClick={() => setFilter(chip.id)}
+                    onClick={() => {
+                      setFilter(chip.id);
+                      setSortColumn('default');
+                    }}
                     className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
                   >
                     <span

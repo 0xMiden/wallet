@@ -98,10 +98,12 @@ export const MarketLensPanes: FC<{
 
     for (const el of elements) {
       const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
+      const scrollContainer =
+        el.scrollHeight > el.clientHeight + 1 ? el : (el.closest<HTMLElement>('.overflow-y-auto') ?? el);
       if (paneId === activeLens && !searchActive) {
         showPane(el);
         if (paneId) {
-          el.scrollTop = scrollTopsRef.current[paneId] ?? 0;
+          scrollContainer.scrollTop = scrollTopsRef.current[paneId] ?? 0;
         }
         if (!reduceMotion && previousLens !== activeLens) {
           playKeyframes(
@@ -116,7 +118,7 @@ export const MarketLensPanes: FC<{
         }
       } else {
         if (paneId && el.style.display !== 'none') {
-          scrollTopsRef.current[paneId] = el.scrollTop;
+          scrollTopsRef.current[paneId] = scrollContainer.scrollTop;
         }
         hidePane(el);
       }

@@ -14689,5 +14689,18 @@
   "perps24hVolume": {
     "message": "24s Hacim",
     "englishSource": "24h vol"
+  },
+  "perpsOpenOrdersCountOne": {
+    "message": "1 açık emir",
+    "englishSource": "1 Open Order"
+  },
+  "marketsSearchAllVenues": {
+    "message": "Tüm piyasalarda ara ($)",
+    "englishSource": "Search all venues ($)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   }
 }

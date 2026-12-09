@@ -14695,5 +14695,18 @@
   "perps24hVolume": {
     "message": "Vol. 24h",
     "englishSource": "24h vol"
+  },
+  "perpsOpenOrdersCountOne": {
+    "message": "1 orden abierta",
+    "englishSource": "1 Open Order"
+  },
+  "marketsSearchAllVenues": {
+    "message": "Buscar en todos los mercados ($)",
+    "englishSource": "Search all venues ($)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   }
 }

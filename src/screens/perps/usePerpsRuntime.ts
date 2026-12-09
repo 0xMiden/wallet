@@ -305,7 +305,7 @@ function usePerpsRuntimeInternal({
 
   // Reconcile pending funding transfers and CLOID order journals on mount, burner changes, and interval.
   useEffect(() => {
-    if (!configResolved || !infoClient || !exchangeClient || !accountPublicKey) return undefined;
+    if (publicOnly || !configResolved || !infoClient || !exchangeClient || !accountPublicKey) return undefined;
     let cancelled = false;
     const network = perpsConfig?.isTestnet ? 'testnet' : 'mainnet';
 
@@ -345,6 +345,7 @@ function usePerpsRuntimeInternal({
     fundingAdapters,
     infoClient,
     perpsConfig?.isTestnet,
+    publicOnly,
     skipTransferReconcile
   ]);
 

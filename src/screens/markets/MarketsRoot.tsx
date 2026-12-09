@@ -346,6 +346,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
             setSearchQuery('');
             setSearchOpen(false);
           }}
+          onShowAllVenues={multiLens ? () => selectLens('pulse') : undefined}
         />
       )}
       <MarketLensPanes

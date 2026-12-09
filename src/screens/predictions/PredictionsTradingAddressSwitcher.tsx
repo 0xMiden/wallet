@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { AlertSheet, Button, ButtonVariant, ErrorLine, Notice, Pill, UsdAmount } from 'components/ui';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { MAX_PREDICTIONS_BURNER_INDEX } from 'lib/miden/predictions-key/derive';
 import { PREDICTIONS_MAX_CONSECUTIVE_UNFUNDED_BURNERS } from 'lib/predictions/config';
 import { classifyPredictionsError } from 'lib/predictions/errors';
@@ -62,6 +63,7 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
   closeOnly = false
 }) => {
   const { t } = useTranslation();
+  const hideBalances = useHideBalances();
   const burners = usePredictionsStore(state => state.burners);
   const activeBurnerIndex = usePredictionsStore(state => state.activeBurnerIndex);
   const burnerSnapshots = usePredictionsStore(state => state.burnerSnapshots);
@@ -223,11 +225,17 @@ export const PredictionsTradingAddressSwitcher: FC<PredictionsTradingAddressSwit
                     </button>
 
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <UsdAmount
-                        amount={equity}
-                        rounding="down"
-                        className="text-body-sm font-semibold text-ink tabular-nums"
-                      />
+                      {hideBalances ? (
+                        <span className="text-body-sm font-semibold text-ink tabular-nums">
+                          {formatPrivateAmount('', true)}
+                        </span>
+                      ) : (
+                        <UsdAmount
+                          amount={equity}
+                          rounding="down"
+                          className="text-body-sm font-semibold text-ink tabular-nums"
+                        />
+                      )}
                       <Pill size="xs" tone={snap?.activated ? 'positive' : 'page'}>
                         {snap?.activated ? t('predictionsActivatedBadge') : t('predictionsUnactivatedBadge')}
                       </Pill>

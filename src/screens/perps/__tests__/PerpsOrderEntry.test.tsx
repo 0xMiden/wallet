@@ -149,6 +149,14 @@ describe('PerpsOrderEntry', () => {
     expect(screen.queryByTestId('perps-order-swipe')).not.toBeInTheDocument();
   });
 
+  it('renders loading skeleton without onboarding flash while prefsHydrated is false', () => {
+    usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('perps-order-swipe')).not.toBeInTheDocument();
+  });
+
   it('caps leverage slider, computes One-Way net preview, validates SL vs Liq, and places order via SwipeToConfirm', async () => {
     usePerpsStore.setState({
       proMode: true,

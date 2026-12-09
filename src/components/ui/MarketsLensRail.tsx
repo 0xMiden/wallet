@@ -255,8 +255,9 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
       setEdges(prev => (prev.left || prev.right ? { left: false, right: false } : prev));
       return;
     }
-    const left = el.scrollLeft > 2;
-    const right = el.scrollLeft < maxScroll - 2;
+    const offset = Math.abs(el.scrollLeft);
+    const left = offset > 2;
+    const right = offset < maxScroll - 2;
     setEdges(prev => (prev.left === left && prev.right === right ? prev : { left, right }));
   }, []);
 
@@ -278,6 +279,7 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
       const slides = animateSlide && shownAt.current !== null && shownAt.current !== value && !reduceMotion;
       const first = slides ? el.getBoundingClientRect() : null;
       if (first) {
+        setPressed(false);
         cancelSpring(slot);
         slot.style.removeProperty('transform');
       }

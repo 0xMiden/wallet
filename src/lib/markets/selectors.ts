@@ -1,5 +1,6 @@
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import type { PerpsMarket } from 'lib/perps/types';
+import { formatOutcomePrice } from 'lib/predictions/precision';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 
 import { formatCentsOrDash, formatPriceOrDash } from './sparkline';
@@ -355,7 +356,7 @@ export function selectRelatedMarkets(
     for (const market of predictions) {
       if (market.settled) continue;
       if (!matchesKeyword(`${market.title} ${market.shortLabel}`)) continue;
-      const yesCents = Math.round(Number(market.yesPx) * 100);
+      const yesPxNum = Number(market.yesPx);
       related.push({
         kind: 'predictions',
         key: `predictions:${market.outcomeId}`,
@@ -363,7 +364,7 @@ export function selectRelatedMarkets(
         title: market.shortLabel || market.title,
         subtitle: 'Predict',
         subtitleKind: 'predictions',
-        metricLabel: Number.isFinite(yesCents) ? `${yesCents}¢` : undefined,
+        metricLabel: Number.isFinite(yesPxNum) ? formatOutcomePrice(yesPxNum, { mode: 'cents' }) : undefined,
         deltaPct: Number.isFinite(market.change24hPct) ? market.change24hPct : undefined,
         route: `/predictions/event/${market.outcomeId}`
       });

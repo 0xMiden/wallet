@@ -462,6 +462,62 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
         ? 'h-[640px] max-h-[640px] w-[600px] max-w-[600px]'
         : 'h-[600px] max-h-[600px] w-[360px] max-w-[360px]';
 
+  const showSend = !marketDiscovery;
+  const showSwap =
+    swappable &&
+    (marketDiscovery || (fromMarkets && !retired) || (!zeroBalance && !retired && balance !== null && balance > 0));
+  const hasThreeActions = showSend && showSwap;
+
+  const sendActionBtn = showSend ? (
+    <Button
+      key="send"
+      variant={ButtonVariant.Primary}
+      accent="send"
+      disabled={balance === null || sendReason !== null}
+      aria-describedby={sendReason ? sendReasonId : undefined}
+      onClick={() => navigate({ pathname: '/send', search: `?tokenId=${tokenId}` })}
+      data-testid="token-detail-send"
+      className={hasThreeActions ? 'min-w-0 max-w-none' : 'min-w-0 flex-1 max-w-none'}
+    >
+      <SendIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
+      <span className="truncate">{t('send')}</span>
+    </Button>
+  ) : null;
+
+  const swapActionBtn = showSwap ? (
+    <Button
+      key="swap"
+      variant={ButtonVariant.Primary}
+      accent="swap"
+      onClick={() => navigate(`/swap?to=${encodeURIComponent(tokenId)}`)}
+      data-testid="token-detail-swap"
+      className={
+        hasThreeActions
+          ? fromMarkets
+            ? 'col-span-2 min-w-0 max-w-none md:col-span-1'
+            : 'col-span-2 min-w-0 max-w-none md:col-span-1'
+          : 'min-w-0 flex-1 max-w-none'
+      }
+    >
+      <Icon name={IconName.Convert} size="sm" className="shrink-0" />
+      <span className="truncate">{t('swap')}</span>
+    </Button>
+  ) : null;
+
+  const receiveActionBtn = (
+    <Button
+      key="receive"
+      variant={ButtonVariant.Primary}
+      accent="receive"
+      onClick={() => navigate('/receive')}
+      data-testid="token-detail-receive"
+      className={hasThreeActions ? 'min-w-0 max-w-none' : 'min-w-0 flex-1 max-w-none'}
+    >
+      <ReceiveIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
+      <span className="truncate">{t('receive')}</span>
+    </Button>
+  );
+
   return (
     <div className={classNames(containerClass, 'mx-auto overflow-hidden flex flex-col bg-page')}>
       {command ? (
@@ -604,47 +660,29 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             </Notice>
           )}
 
-          <div className="flex gap-2.5">
-            {!marketDiscovery && (
-              <Button
-                variant={ButtonVariant.Primary}
-                accent="send"
-                disabled={balance === null || sendReason !== null}
-                aria-describedby={sendReason ? sendReasonId : undefined}
-                onClick={() => navigate({ pathname: '/send', search: `?tokenId=${tokenId}` })}
-                data-testid="token-detail-send"
-                className="min-w-0 flex-1 max-w-none"
-              >
-                <SendIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
-                <span className="truncate">{t('send')}</span>
-              </Button>
-            )}
-            {swappable &&
-              (marketDiscovery ||
-                (fromMarkets && !retired) ||
-                (!zeroBalance && !retired && balance !== null && balance > 0)) && (
-                <Button
-                  variant={ButtonVariant.Primary}
-                  accent="swap"
-                  onClick={() => navigate(`/swap?to=${encodeURIComponent(tokenId)}`)}
-                  data-testid="token-detail-swap"
-                  className="min-w-0 flex-1 max-w-none"
-                >
-                  <Icon name={IconName.Convert} size="sm" className="shrink-0" />
-                  <span className="truncate">{t('swap')}</span>
-                </Button>
+          {hasThreeActions ? (
+            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3">
+              {fromMarkets ? (
+                <>
+                  {swapActionBtn}
+                  {sendActionBtn}
+                  {receiveActionBtn}
+                </>
+              ) : (
+                <>
+                  {sendActionBtn}
+                  {receiveActionBtn}
+                  {swapActionBtn}
+                </>
               )}
-            <Button
-              variant={ButtonVariant.Primary}
-              accent="receive"
-              onClick={() => navigate('/receive')}
-              data-testid="token-detail-receive"
-              className="min-w-0 flex-1 max-w-none"
-            >
-              <ReceiveIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
-              <span className="truncate">{t('receive')}</span>
-            </Button>
-          </div>
+            </div>
+          ) : (
+            <div className="flex gap-2.5">
+              {sendActionBtn}
+              {swapActionBtn}
+              {receiveActionBtn}
+            </div>
+          )}
 
           {sendReason && !marketDiscovery && (
             <Notice

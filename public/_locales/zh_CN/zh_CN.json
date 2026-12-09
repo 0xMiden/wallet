@@ -3122,5 +3122,7 @@
   "predictionsNoCents": "$label$ $cents$¢",
   "predictionsYesCents": "$label$ $cents$¢",
   "tokenDetailMarketPrice": "市场价格",
-  "perps24hVolume": "24h 成交量"
+  "perps24hVolume": "24h 成交量",
+  "perpsOpenOrdersCountOne": "1 个挂单",
+  "marketsSearchAllVenues": "搜索全部市场 ($)"
 }

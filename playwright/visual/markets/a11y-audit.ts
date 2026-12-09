@@ -16,6 +16,13 @@ export interface TouchTargetViolation {
   height: number;
 }
 
+export interface ButtonTruncationViolation {
+  text: string;
+  testId: string;
+  scrollWidth: number;
+  clientWidth: number;
+}
+
 export interface LensRailAudit {
   present: boolean;
   railHeight: number;
@@ -36,6 +43,7 @@ export interface ScreenAuditReport {
   horizontalOverflowPx: number;
   aboveFoldActionableCount: number;
   touchTargetViolations: TouchTargetViolation[];
+  buttonTruncationViolations: ButtonTruncationViolation[];
   compositedContrastFailures: ContrastFailure[];
   cardShadowViolations: number;
   tabularNumsMissingCount: number;
@@ -255,7 +263,7 @@ export async function collectScreenAudit(
       const fgRgba = parseRgba(style.color);
       const fg = blendOver(fgRgba, bg);
       const ratio = contrastRatio(fg, bg);
-      if (ratio < required - 0.15) {
+      if (ratio < required) {
         compositedContrastFailures.push({
           text: txt.slice(0, 40),
           contrast: Math.round(ratio * 100) / 100,
@@ -378,7 +386,27 @@ export async function collectScreenAudit(
       pillBounds
     };
 
-    // 10. Split CLS
+    // 10b. Primary button truncation guard (no ellipsis on CTA labels)
+    const buttonTruncationViolations: ButtonTruncationViolation[] = [];
+    for (const btn of Array.from(document.querySelectorAll('button[data-slot="button"]'))) {
+      if (!isVisible(btn)) continue;
+      const testId = btn.getAttribute('data-testid') ?? '';
+      const candidates = [btn, ...Array.from(btn.querySelectorAll('span'))];
+      for (const node of candidates) {
+        if (!isCssVisible(node)) continue;
+        if (node.clientWidth > 0 && node.scrollWidth > node.clientWidth + 1) {
+          buttonTruncationViolations.push({
+            text: (node.textContent ?? '').trim().slice(0, 40),
+            testId,
+            scrollWidth: node.scrollWidth,
+            clientWidth: node.clientWidth
+          });
+          break;
+        }
+      }
+    }
+
+    // 11. Split CLS
     const entries = (
       (window as unknown as { __clsEntries?: Array<{ t: number; value: number }> }).__clsEntries ?? []
     ).slice();
@@ -390,6 +418,7 @@ export async function collectScreenAudit(
       horizontalOverflowPx,
       aboveFoldActionableCount,
       touchTargetViolations,
+      buttonTruncationViolations,
       compositedContrastFailures: compositedContrastFailures.slice(0, 12),
       cardShadowViolations,
       tabularNumsMissingCount,

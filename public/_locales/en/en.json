@@ -3122,5 +3122,7 @@
   "perpsMarketsLoadErrorTitle": "Unable to load markets",
   "predictionsNoCents": "$label$ $cents$¢",
   "predictionsYesCents": "$label$ $cents$¢",
-  "perps24hVolume": "24h vol"
+  "perps24hVolume": "24h vol",
+  "perpsOpenOrdersCountOne": "1 Open Order",
+  "marketsSearchAllVenues": "Search all venues ($)"
 }

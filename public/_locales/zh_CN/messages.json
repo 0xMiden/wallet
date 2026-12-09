@@ -14687,5 +14687,18 @@
   "perps24hVolume": {
     "message": "24h 成交量",
     "englishSource": "24h vol"
+  },
+  "perpsOpenOrdersCountOne": {
+    "message": "1 个挂单",
+    "englishSource": "1 Open Order"
+  },
+  "marketsSearchAllVenues": {
+    "message": "搜索全部市场 ($)",
+    "englishSource": "Search all venues ($)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   }
 }

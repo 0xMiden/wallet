@@ -524,6 +524,43 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  markets-visual:
+    name: markets-visual
+    needs: translations
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Out Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+
+      - name: Drop apt repositories this repo never installs from
+        uses: ./.github/actions/apt-drop-unused-repos
+
+      - name: Install Playwright Browsers
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+
+      - name: Check Markets visual & mechanical audit
+        timeout-minutes: 5
+        run: yarn test:markets-visual
+
+      - name: Upload Markets visual screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: markets-visual
+          path: test-results/markets-visual/
+          retention-days: 7
+          if-no-files-found: error
+
   # Runs on pull requests, dispatches, and nightly-e2e calls; native-toolbar.yml separates
   # PR head checkouts from non-PR checkouts so CodeQL sees no untrusted ref on dispatch/schedule.
   native-toolbar:

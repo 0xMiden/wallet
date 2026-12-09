@@ -133,7 +133,6 @@ export const PredictionsDeposit: FC = () => {
   const termsVersion = predictionsConfig?.termsVersion || 'v1';
   const prefsHydrating = !closeOnly && (prefsScopeKey === null || prefsHydratedScopeKey !== prefsScopeKey);
   const needsOnboarding = !closeOnly && acceptedTermsVersion !== termsVersion;
-  const [onboardingOpen, setOnboardingOpen] = useState(!prefsHydrating && needsOnboarding);
 
   useEffect(() => {
     setSelectedBurnerIdx(activeBurnerIndex);
@@ -144,11 +143,6 @@ export const PredictionsDeposit: FC = () => {
     setErrorId(null);
     setErrorMsg(null);
   }, [accountPublicKey, selectedBurnerIdx, selectedRail]);
-
-  useEffect(() => {
-    if (prefsHydrating) return;
-    setOnboardingOpen(needsOnboarding);
-  }, [needsOnboarding, prefsHydrating]);
 
   useEffect(() => {
     setActiveTransfers([]);
@@ -252,9 +246,6 @@ export const PredictionsDeposit: FC = () => {
 
   const handleSubmit = async () => {
     if (needsOnboarding) {
-      if (!prefsHydrating) {
-        setOnboardingOpen(true);
-      }
       return;
     }
     if (
@@ -481,7 +472,7 @@ export const PredictionsDeposit: FC = () => {
             >
               <div className="min-w-0">
                 <div className="text-row-title font-semibold text-ink tabular-nums">
-                  {`${formatUsdDisplay(row.amountUsd)} · ${railLabelFor(row.rail)}`}
+                  {`${formatPrivateAmount(formatUsdDisplay(row.amountUsd), hideBalances)} · ${railLabelFor(row.rail)}`}
                 </div>
                 {row.substage === 'awaiting-hypercore-sweep' && (
                   <div className="text-caption text-pending-ink">{t('predictionsAwaitingSweep')}</div>
@@ -494,10 +485,6 @@ export const PredictionsDeposit: FC = () => {
       )}
 
       <ErrorLine errorId={errorId ?? 'predictionsFundingSubmitFailed'}>{errorMsg}</ErrorLine>
-
-      {termsVersion && (
-        <PredictionsOnboarding open={onboardingOpen} onOpenChange={setOnboardingOpen} termsVersion={termsVersion} />
-      )}
     </SubPageLayout>
   );
 };

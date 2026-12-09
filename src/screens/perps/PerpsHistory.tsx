@@ -164,7 +164,7 @@ export const PerpsHistory: FC = () => {
                   <span
                     className={cn(
                       'text-value tabular-nums',
-                      positive ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
+                      hideBalances ? 'text-muted' : positive ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
                     )}
                   >
                     {formatPrivateAmount(formatSignedUsd(entry.delta.usdc), hideBalances)}

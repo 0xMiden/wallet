@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
-import { useFlowPresentation } from 'components/flow/FlowPresentation';
+import { useCommandWorkbenchHeaderSlots, useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
   Button,
   ButtonVariant,
@@ -247,6 +247,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       data-testid="predictions-detail-watchlist-btn"
     />
   );
+  const headerSlots = useCommandWorkbenchHeaderSlots(null, command ? headerWatchAction : null);
 
   if (!outcome) {
     return (
@@ -315,6 +316,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       headerActions={!command ? headerWatchAction : undefined}
       footer={footer}
     >
+      {command && headerSlots.node}
       {closeOnly && (
         <Notice tone="warning" title={t('predictionsCloseOnlyBannerTitle')}>
           {t('predictionsCloseOnlyBannerBody')}
@@ -342,7 +344,6 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
               </>
             )}
           </div>
-          {command && headerWatchAction}
         </div>
 
         <h1 className="text-title-section font-bold text-ink">{outcome.title}</h1>

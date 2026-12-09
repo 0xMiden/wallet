@@ -9,6 +9,7 @@ import { Button, ButtonVariant, Card, Pill, Sparkline } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount } from 'lib/markets/hooks';
 import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
+import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import {
   EMPTY_METRIC_DASH,
   formatPriceOrDash,
@@ -122,6 +123,15 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
   const unverifiedLabel = t('unverifiedToken');
   const spotVenueLabel = t('marketsVenueSpot');
   const quickSwapLabel = t('marketsQuickSwap');
+  const hasAnySparkline = filtered.some(row => {
+    const pts = row.priceSymbol ? sparklines?.get(row.priceSymbol)?.points.map(p => p.value) : undefined;
+    return resolveSparklineSeries(pts, row.change24hPct).hasRealPoints;
+  });
+
+  const selectFilter = (nextFilter: SpotFilter) => {
+    setFilter(nextFilter);
+    setSortColumn('default');
+  };
 
   return (
     <div data-testid="markets-spot-view" className={cn('space-y-3', containerPadding)}>
@@ -140,7 +150,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
               role="tab"
               aria-selected={active}
               data-testid={`markets-spot-filter-${chip.id}`}
-              onClick={() => setFilter(chip.id)}
+              onClick={() => selectFilter(chip.id)}
               className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
             >
               <span
@@ -161,7 +171,11 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
           <p className="text-body-sm text-muted">{emptyText}</p>
           {filter !== 'all' && (
             <div className="flex justify-center">
-              <Button variant={ButtonVariant.Secondary} className="w-auto px-4" onClick={() => setFilter('all')}>
+              <Button
+                variant={ButtonVariant.Secondary}
+                className="w-auto border border-hairline bg-page px-4 text-ink hover:bg-fill-pressed"
+                onClick={() => selectFilter('all')}
+              >
                 {t('marketsShowAllTokens')}
               </Button>
             </div>
@@ -285,7 +299,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                             {navBadgeLabel}
                           </Pill>
                         )}
-                        {row.verified ? (
+                        {row.verified && (
                           <Icon
                             name={IconName.ShieldCheck}
                             size="xs"
@@ -293,36 +307,46 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                             aria-hidden="true"
                             className="shrink-0 text-accent-primary"
                           />
-                        ) : (
-                          <Pill size="tag" tone="muted">
+                        )}
+                      </div>
+                      <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted md:hidden">
+                        <span className="truncate tabular-nums">{mobileSubtitle}</span>
+                        {!row.verified && (
+                          <Pill size="tag" tone="page" className="shrink-0 border-hairline text-muted">
                             {unverifiedLabel}
                           </Pill>
                         )}
                       </div>
-                      <div className="truncate text-caption text-muted tabular-nums md:hidden">{mobileSubtitle}</div>
-                      <div className="hidden truncate text-caption text-muted md:block">
-                        {duplicateSymbol ? spotVenueLabel : row.symbol}
+                      <div className="hidden min-w-0 items-center gap-1.5 text-caption text-muted md:flex">
+                        <span className="truncate">{duplicateSymbol ? spotVenueLabel : row.symbol}</span>
+                        {!row.verified && (
+                          <Pill size="tag" tone="page" className="shrink-0 border-hairline text-muted">
+                            {unverifiedLabel}
+                          </Pill>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  {/* Mobile Sparkline + Stacked Price/Delta */}
-                  <div className="hidden min-[360px]:block shrink-0 md:hidden" aria-hidden="true">
-                    {spark.hasRealPoints ? (
-                      <Sparkline
-                        points={spark.points}
-                        minRange={spark.minRange}
-                        width={44}
-                        height={24}
-                        strokeWidth={1.6}
-                        areaOpacity={spark.direction === 'neutral' ? 0 : 0.1}
-                        smooth
-                        color={spark.color}
-                      />
-                    ) : (
-                      <span className="inline-block h-6 w-11" />
-                    )}
-                  </div>
+                  {/* Mobile Sparkline (collapsed when no visible row has points) + Stacked Price/Delta */}
+                  {hasAnySparkline && (
+                    <div className="hidden min-[360px]:block shrink-0 md:hidden" aria-hidden="true">
+                      {spark.hasRealPoints ? (
+                        <Sparkline
+                          points={spark.points}
+                          minRange={spark.minRange}
+                          width={44}
+                          height={24}
+                          strokeWidth={1.6}
+                          areaOpacity={spark.direction === 'neutral' ? 0 : 0.1}
+                          smooth
+                          color={spark.color}
+                        />
+                      ) : (
+                        <span className="inline-block h-6 w-11" />
+                      )}
+                    </div>
+                  )}
                   <div className="min-w-[74px] shrink-0 text-right tabular-nums md:hidden">
                     <div className="text-value font-semibold text-ink">{priceText}</div>
                     <div className={cn('text-caption font-semibold', spark.deltaTone)}>{deltaText}</div>
@@ -378,6 +402,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                     kind="spot"
                     id={row.tokenId}
                     label={row.title}
+                    snapshot={buildCanonicalWatchlistSnapshot({ kind: 'spot', row, venueLabel: spotVenueLabel })}
                     data-testid={`markets-spot-star-${row.symbol}`}
                   />
                 </div>

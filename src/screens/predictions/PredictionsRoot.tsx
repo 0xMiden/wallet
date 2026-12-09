@@ -20,6 +20,7 @@ import {
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
+import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { classifyPredictionsError } from 'lib/predictions/errors';
 import { computeImpliedScalarValue } from 'lib/predictions/math';
@@ -341,6 +342,11 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
             kind="predictions"
             id={String(outcome.outcomeId)}
             label={outcome.shortLabel || outcome.title}
+            snapshot={buildCanonicalWatchlistSnapshot({
+              kind: 'predictions',
+              market: outcome,
+              venueLabel: t('marketsVenuePredict')
+            })}
             data-testid={`predictions-watchlist-toggle-${outcome.outcomeId}`}
             className="-mr-1.5 -my-1.5"
           />
@@ -359,7 +365,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
             </div>
           </div>
         ) : (
-          <div className="flex items-center gap-2">
+          <div className="my-auto flex items-center gap-2">
             <div className="h-2 flex-1 overflow-hidden rounded-full bg-fill-pressed">
               <div
                 className="h-full rounded-full bg-predictions-yes-bg transition-[width]"
@@ -454,6 +460,11 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
             id={String(primary.outcomeId)}
             ids={group.outcomes.map(o => String(o.outcomeId))}
             label={group.title}
+            snapshot={buildCanonicalWatchlistSnapshot({
+              kind: 'predictions',
+              market: primary,
+              venueLabel: t('marketsVenuePredict')
+            })}
             data-testid={`predictions-watchlist-toggle-${primary.outcomeId}`}
             className="-mr-1.5 -my-1.5"
           />
@@ -792,36 +803,42 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
             />
           )}
 
-          <div
-            role="tablist"
-            aria-label={t('predictionsCategoriesAria')}
-            className="-mx-1 -my-1.5 flex items-center gap-0.5 overflow-x-auto px-1 no-scrollbar"
-          >
-            {categoryItems.map(chip => {
-              const active = category === chip.id;
-              return (
-                <button
-                  key={chip.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={chip['data-testid']}
-                  onClick={() => setCategory(chip.id)}
-                  className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
-                >
-                  <span
-                    className={cn(
-                      'inline-flex h-7 items-center rounded-full px-3 text-pill font-semibold motion-safe:transition-colors',
-                      active
-                        ? 'bg-accent-predictions-tint text-accent-predictions-ink'
-                        : 'bg-transparent text-muted hover:bg-fill hover:text-ink'
-                    )}
+          <div className="relative">
+            <div
+              role="tablist"
+              aria-label={t('predictionsCategoriesAria')}
+              className="-mx-1 -my-1.5 flex items-center gap-0.5 overflow-x-auto px-1 pr-6 no-scrollbar md:pr-1"
+            >
+              {categoryItems.map(chip => {
+                const active = category === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={chip['data-testid']}
+                    onClick={() => setCategory(chip.id)}
+                    className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
                   >
-                    {chip.label}
-                  </span>
-                </button>
-              );
-            })}
+                    <span
+                      className={cn(
+                        'inline-flex h-7 items-center rounded-full px-3 text-pill font-semibold motion-safe:transition-colors',
+                        active
+                          ? 'bg-accent-predictions-tint text-accent-predictions-ink'
+                          : 'bg-transparent text-muted hover:bg-fill hover:text-ink'
+                      )}
+                    >
+                      {chip.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 -right-1 w-8 bg-linear-to-l from-app-bg to-transparent md:hidden"
+            />
           </div>
 
           <div className="-my-1 flex items-center justify-between gap-2">

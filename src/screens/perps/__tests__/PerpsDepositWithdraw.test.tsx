@@ -180,6 +180,15 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();
   });
 
+  it('waits on skeleton without onboarding flash or quoting while prefsHydrated is false', () => {
+    usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
+    render(<PerpsDeposit />);
+
+    expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('perps-deposit-submit')).not.toBeInTheDocument();
+    expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();
+  });
+
   it('PerpsDeposit shows burner activation badges, -$1.00 warning on unactivated burner, and submits deposit', async () => {
     render(<PerpsDeposit />);
 

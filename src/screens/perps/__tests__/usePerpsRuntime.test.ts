@@ -1000,4 +1000,28 @@ describe('usePerpsRuntime', () => {
     });
     unmount();
   });
+
+  it('suppresses burner listing and reconcile timers in publicOnly mode and falls back when provider is inactive', async () => {
+    const observed: Array<ReturnType<typeof usePerpsRuntime>> = [];
+    const Probe: React.FC = () => {
+      observed.push(usePerpsRuntime({ publicOnly: true }));
+      return React.createElement('div', { 'data-testid': 'probe-public-only' }, 'ok');
+    };
+
+    const { unmount } = render(
+      React.createElement(
+        PerpsRuntimeProvider,
+        { active: false, skipTransferReconcile: true },
+        React.createElement(Probe)
+      )
+    );
+
+    await waitFor(() => {
+      expect(observed.at(-1)?.infoClient).not.toBeNull();
+    });
+    expect(observed.at(-1)?.accountPublicKey).toBe('mid1acct');
+    expect(mockPerpsListBurners).not.toHaveBeenCalled();
+    expect(mockReconcilePerpsTransfers).not.toHaveBeenCalled();
+    unmount();
+  });
 });

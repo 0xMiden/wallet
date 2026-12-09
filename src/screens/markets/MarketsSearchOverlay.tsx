@@ -2,10 +2,11 @@ import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 're
 
 import { useTranslation } from 'react-i18next';
 
+import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, SectionHeader } from 'components/ui';
-import { resolvePerpsChange24hPct } from 'lib/markets/selectors';
+import { buildCanonicalWatchlistSnapshot, resolvePerpsChange24hPct } from 'lib/markets/selectors';
 import { deltaTextToneClass, formatCentsOrDash, formatPriceOrDash, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import type { MarketSearchResult, MarketLensId } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
@@ -20,16 +21,48 @@ export interface MarketsSearchOverlayProps {
   results: readonly MarketSearchResult[];
   onPickRecent: (query: string) => void;
   onClearSearch: () => void;
+  onShowAllVenues?: () => void;
 }
 
-const DEFAULT_TRENDING_TERMS: readonly string[] = ['BTC', 'ETH', 'MIDEN', 'SOL'];
+function deriveTrendingTerms(results: readonly MarketSearchResult[]): string[] {
+  const seen = new Set<string>();
+  const picks: string[] = [];
+  const add = (raw?: string) => {
+    const clean = raw?.trim().toUpperCase();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    picks.push(clean);
+  };
+
+  for (const r of results) {
+    if (r.kind === 'spot' && r.spot.verified && typeof r.spot.priceUsd === 'number' && r.spot.priceUsd > 0) {
+      add(r.spot.symbol);
+      if (picks.length >= 4) return picks;
+    }
+  }
+  const perpsSorted = results
+    .filter((r): r is Extract<MarketSearchResult, { kind: 'perps' }> => r.kind === 'perps')
+    .sort((a, b) => Number(b.perp.dayNtlVlm) - Number(a.perp.dayNtlVlm));
+  for (const r of perpsSorted) {
+    add(r.perp.coin);
+    if (picks.length >= 4) return picks;
+  }
+  for (const r of results) {
+    if (r.kind === 'spot' && r.spot.verified) {
+      add(r.spot.symbol);
+      if (picks.length >= 4) return picks;
+    }
+  }
+  return picks;
+}
 
 export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
   query,
   activeLens,
   results,
   onPickRecent,
-  onClearSearch
+  onClearSearch,
+  onShowAllVenues
 }) => {
   const { t } = useTranslation();
   const isCommand = useFlowPresentation() === 'command';
@@ -110,7 +143,12 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
 
   const activeKey = flatItems[selectedIndex]?.key;
   const outerPadding = isCommand ? 'px-0 pt-0 pb-6' : 'px-4 pt-2 pb-28';
+  const trendingTerms = useMemo(() => deriveTrendingTerms(results), [results]);
   const showEmptyTips = !query.trim();
+  const canSearchAllVenues = activeLens !== 'pulse' && results.length > 0 && Boolean(onShowAllVenues);
+  const searchAllLabel = canSearchAllVenues ? t('marketsSearchAllVenues', { count: results.length }) : '';
+  const spotVenueLabel = t('marketsVenueSpot');
+  const predVenueLabel = t('marketsVenuePredict');
 
   return (
     <div data-testid="markets-search-overlay" className={cn('flex-1 min-h-0 space-y-4 overflow-y-auto', outerPadding)}>
@@ -144,11 +182,11 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
         </section>
       )}
 
-      {showEmptyTips && (
+      {showEmptyTips && trendingTerms.length > 0 && (
         <section aria-label={t('marketsTrendingHeading')} className="space-y-2">
           <SectionHeader size="md">{t('marketsTrendingHeading')}</SectionHeader>
           <div className="flex flex-wrap gap-1.5">
-            {DEFAULT_TRENDING_TERMS.map(term => (
+            {trendingTerms.map(term => (
               <button
                 key={term}
                 type="button"
@@ -169,8 +207,22 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
         <Card surface="fill" className="space-y-3 p-6 text-center" data-testid="markets-search-empty">
           <p className="text-row-title font-semibold text-ink">{t('marketsSearchNoResultsTitle')}</p>
           <p className="text-body-sm text-muted">{t('marketsSearchNoResultsSubtitle')}</p>
-          <div className="flex justify-center">
-            <Button variant={ButtonVariant.Secondary} className="w-auto px-4" onClick={onClearSearch}>
+          <div className="flex flex-wrap justify-center gap-2">
+            {canSearchAllVenues && onShowAllVenues && (
+              <Button
+                variant={ButtonVariant.Primary}
+                data-testid="markets-search-all-venues"
+                className="w-auto px-4"
+                onClick={onShowAllVenues}
+              >
+                {searchAllLabel}
+              </Button>
+            )}
+            <Button
+              variant={ButtonVariant.Secondary}
+              className="w-auto border border-hairline bg-page px-4 text-ink hover:bg-fill-pressed"
+              onClick={onClearSearch}
+            >
               {t('marketsClearSearch')}
             </Button>
           </div>
@@ -222,7 +274,16 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
                           )}
                         </div>
                       </button>
-                      <WatchlistStarButton kind="spot" id={spot.tokenId} label={spot.title} />
+                      <WatchlistStarButton
+                        kind="spot"
+                        id={spot.tokenId}
+                        label={spot.title}
+                        snapshot={buildCanonicalWatchlistSnapshot({
+                          kind: 'spot',
+                          row: spot,
+                          venueLabel: spotVenueLabel
+                        })}
+                      />
                     </div>
                   );
                 })}
@@ -276,7 +337,17 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
                           )}
                         </div>
                       </button>
-                      <WatchlistStarButton kind="perps" id={perp.coin} label={ticker} />
+                      <WatchlistStarButton
+                        kind="perps"
+                        id={perp.coin}
+                        label={ticker}
+                        snapshot={buildCanonicalWatchlistSnapshot({
+                          kind: 'perps',
+                          market: perp,
+                          title: ticker,
+                          subtitle: leverageLabel
+                        })}
+                      />
                     </div>
                   );
                 })}
@@ -311,8 +382,8 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
                         onClick={() => openRoute(`/predictions/event/${prediction.outcomeId}`)}
                         className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
                       >
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-predictions-tint">
-                          <span className="size-2.5 rounded-full bg-accent-predictions" />
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-predictions-tint text-accent-predictions-ink">
+                          <Icon name={IconName.Predictions} size="xs" fill="currentColor" />
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-row-title font-semibold text-ink">{prediction.title}</div>
@@ -329,6 +400,11 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
                         kind="predictions"
                         id={String(prediction.outcomeId)}
                         label={prediction.shortLabel || prediction.title}
+                        snapshot={buildCanonicalWatchlistSnapshot({
+                          kind: 'predictions',
+                          market: prediction,
+                          venueLabel: predVenueLabel
+                        })}
                       />
                     </div>
                   );

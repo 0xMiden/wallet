@@ -164,5 +164,10 @@ describe('MarketsSpotView', () => {
     fireEvent.click(screen.getByTestId('markets-spot-sort-price'));
     const byPriceDesc = screen.getAllByTestId(/^markets-spot-row-/);
     expect(byPriceDesc[0]).toHaveAttribute('data-testid', 'markets-spot-row-ETH');
+
+    // Switching to Gainers filter resets stale price sort to gainers delta desc (MIDEN +8.4% before ETH +2.1%)
+    fireEvent.click(screen.getByTestId('markets-spot-filter-gainers'));
+    const gainersOrder = screen.getAllByTestId(/^markets-spot-row-/);
+    expect(gainersOrder[0]).toHaveAttribute('data-testid', 'markets-spot-row-MIDEN');
   });
 });

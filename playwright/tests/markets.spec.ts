@@ -201,6 +201,15 @@ test('unified Markets hub: desktop Command + Cmd+K + search + watchlist persiste
   await command.reload({ waitUntil: 'domcontentloaded' });
   await expect(command.getByTestId('home-watchlist-strip')).toContainText('BTC-PERP', { timeout: 20_000 });
 
+  // Fail-closed ToS gate on direct /perps/deposit deep-link before onboarding acceptance
+  const depositGate = await openExtensionPage(extensionContext, extensionId, 'fullpage.html', '/perps/deposit', {
+    width: 1440,
+    height: 900
+  });
+  await expect(depositGate.getByTestId('perps-onboarding')).toBeVisible({ timeout: 15_000 });
+  await expect(depositGate.getByTestId('perps-deposit-submit')).toHaveCount(0);
+  await depositGate.close();
+
   // Privacy toggle redacts portfolio ("Hidden") + Markets Perps equity ("••••••") and safely renders Spot
   await command.getByRole('button', { name: 'Hide balances' }).click();
   await expect(command.getByTestId('command-portfolio-surface')).toContainText('Hidden');

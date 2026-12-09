@@ -19,7 +19,8 @@ jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => 'mobile',
   useRegisterCommandFlowBack: jest.fn(),
   useRegisterCommandFlowTitle: jest.fn(),
-  useCommandWorkbenchSlots: (footer: React.ReactNode) => footer
+  useCommandWorkbenchSlots: (footer: React.ReactNode) => footer,
+  useCommandWorkbenchHeaderSlots: () => ({ node: null, claimed: false })
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 jest.mock(

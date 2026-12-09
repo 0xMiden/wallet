@@ -426,11 +426,13 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
       {!proMode ? (
         wideSplit ? (
           <div className="grid grid-cols-[minmax(0,62fr)_minmax(0,38fr)] items-start gap-4">
-            <div className="min-w-0">{chartControl}</div>
+            <div className="flex min-w-0 flex-col gap-3">
+              {chartControl}
+              <RelatedMarketsSection kind="perps" id={coin} symbol={coin} className="pt-1" />
+            </div>
             <div className="flex min-w-0 flex-col gap-3">
               {positionBanner}
               {summaryCard}
-              <RelatedMarketsSection kind="perps" id={coin} symbol={coin} className="pt-1" />
             </div>
           </div>
         ) : (

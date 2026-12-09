@@ -3116,5 +3116,7 @@
   "predictionsNoCents": "$label$ $cents$¢",
   "predictionsYesCents": "$label$ $cents$¢",
   "tokenDetailMarketPrice": "Рыночная цена",
-  "perps24hVolume": "Объём 24ч"
+  "perps24hVolume": "Объём 24ч",
+  "perpsOpenOrdersCountOne": "1 открытый ордер",
+  "marketsSearchAllVenues": "Искать на всех рынках ($)"
 }
