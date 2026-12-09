@@ -643,9 +643,21 @@ async function recoverStartupEligibility(
   const isCurrent = () => !networkChanged && getEffectiveNetworkName() === network && startupGeo === failed;
 
   try {
-    const snapshot = await ensureBridgeConfig();
-    if (snapshot.network !== network || !snapshot.config || !isCurrent()) return failed;
-    const decision = await lookupFeatureEligibility(network, snapshot.config.version);
+    const state = await hydrateCurrent();
+    if (state.network !== network || !isCurrent()) return failed;
+    const pendingRefresh = state.refreshing;
+    const refreshed =
+      pendingRefresh &&
+      (await pendingRefresh.then(
+        () => state.lastFetch?.ok,
+        () => false
+      ));
+    if (!isCurrent()) return failed;
+    if (!refreshed) await startRefresh(state).catch(() => undefined);
+
+    const config = state.snapshot.config;
+    if (!config || !isCurrent()) return failed;
+    const decision = await lookupFeatureEligibility(network, config.version);
     if (!decision || !isCurrent()) return failed;
 
     const geo: GeoLookup = { state: 'ready', ...decision };
