@@ -11,6 +11,7 @@ import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import { type PerpsFundingQuote, selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
+import { runTrackedPerpsTransfer } from 'lib/perps/use-perps-exposure-bootstrap';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 import { navigate } from 'lib/woozie';
@@ -117,15 +118,17 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
     setErrorId(null);
     setErrorMsg(null);
     try {
-      await adapter.executeDeposit({
-        snapshot,
-        accountPublicKey,
-        burnerIndex,
-        burnerAddress,
-        burnerActivated,
-        amountUsd: amountUsd.trim(),
-        slippageBps
-      });
+      await runTrackedPerpsTransfer(accountPublicKey, () =>
+        adapter.executeDeposit({
+          snapshot,
+          accountPublicKey,
+          burnerIndex,
+          burnerAddress,
+          burnerActivated,
+          amountUsd: amountUsd.trim(),
+          slippageBps
+        })
+      );
       onFunded?.();
       onOpenChange(false);
     } catch {

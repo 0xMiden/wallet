@@ -7,6 +7,7 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import {
   fetchBurnerAccountSnapshot,
   resetFetchUserRoleRateLimiterForTests,
+  runTrackedPerpsTransfer,
   usePerpsExposureBootstrap
 } from './use-perps-exposure-bootstrap';
 
@@ -598,6 +599,38 @@ describe('usePerpsExposureBootstrap', () => {
     expect(mockPerpsListBurners).toHaveBeenCalledWith('miden-acc-1');
     expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
     expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+  });
+
+  it('runTrackedPerpsTransfer syncs hasActiveTransfers on active submission and ambiguous pending errors', async () => {
+    usePerpsStore.setState({ hydratedAccountPublicKey: 'miden-acc-1', hasActiveTransfers: false, burnerSnapshots: {} });
+    mockDexieTransfers = [];
+
+    await runTrackedPerpsTransfer('miden-acc-1', async () => ({ transfer: { status: 'submitted' as const } }));
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+
+    // Terminal result clears active transfers immediately.
+    await runTrackedPerpsTransfer('miden-acc-1', async () => ({ transfer: { status: 'completed' as const } }));
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+
+    // Ambiguous failure preserving a pending row in Dexie keeps hasActiveTransfers & hasAnyExposure true.
+    mockDexieTransfers = [{ id: 'ambig-1', accountId: 'miden-acc-1', status: 'pending', restoredFromBackup: false }];
+    await expect(
+      runTrackedPerpsTransfer('miden-acc-1', async () => {
+        throw new Error('network error');
+      })
+    ).rejects.toThrow('network error');
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+
+    // Definite failure without any non-terminal rows keeps hasActiveTransfers false.
+    mockDexieTransfers = [{ id: 'fail-1', accountId: 'miden-acc-1', status: 'failed', restoredFromBackup: false }];
+    await expect(
+      runTrackedPerpsTransfer('miden-acc-1', async () => {
+        throw new Error('rejected');
+      })
+    ).rejects.toThrow('rejected');
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
   });
 
   it('skips retry backoff immediately and sets burnerLoadError no-evm-key on permanent missing EVM key errors', async () => {

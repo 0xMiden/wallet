@@ -289,4 +289,88 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
       expect(mockRefreshSnapshot).toHaveBeenCalledWith(1);
     });
   });
+
+  it('marks hasActiveTransfers before refreshSnapshot so full Close-Only withdrawals and deposits preserve hasAnyExposure across $0 snapshots', async () => {
+    mockCloseOnly = true;
+    mockHasHardwareProtector = true;
+    usePerpsStore.setState({ hydratedAccountPublicKey: 'mid1acct', hasActiveTransfers: false });
+
+    const observedDuringWithdrawRefresh: Array<{ active: boolean; exposure: boolean }> = [];
+
+    const { unmount } = render(<PerpsWithdraw />);
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0));
+    mockRefreshSnapshot.mockClear();
+    mockRefreshSnapshot.mockImplementation(async (idx: number) => {
+      usePerpsStore.getState().applyBurnerSnapshot({
+        burnerIndex: idx,
+        address: '0x1111111111111111111111111111111111111111',
+        userRole: 'user',
+        activated: true,
+        accountValueUsd: '0',
+        withdrawableUsd: '0',
+        spotUsdcUsd: '0',
+        clearinghouse: null,
+        openOrders: [],
+        updatedAt: 99
+      });
+      const state = usePerpsStore.getState();
+      observedDuringWithdrawRefresh.push({ active: state.hasActiveTransfers, exposure: state.hasAnyExposure });
+    });
+
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+    await waitFor(() => expect(mockAdapter.quoteWithdraw).toHaveBeenCalled());
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+    });
+
+    await waitFor(() => {
+      expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+    });
+    expect(observedDuringWithdrawRefresh).toEqual([{ active: true, exposure: true }]);
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+    unmount();
+
+    // Deposit from $0 balance also marks hasActiveTransfers before refreshing snapshot.
+    mockCloseOnly = false;
+    usePerpsStore.setState({ hydratedAccountPublicKey: 'mid1acct', hasActiveTransfers: false });
+    const observedDuringDepositRefresh: Array<{ active: boolean; exposure: boolean }> = [];
+    mockRefreshSnapshot.mockReset();
+    mockRefreshSnapshot.mockResolvedValue(undefined);
+
+    render(<PerpsDeposit />);
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0));
+    mockRefreshSnapshot.mockClear();
+    mockRefreshSnapshot.mockImplementation(async (idx: number) => {
+      usePerpsStore.getState().applyBurnerSnapshot({
+        burnerIndex: idx,
+        address: '0x2222222222222222222222222222222222222222',
+        userRole: 'missing',
+        activated: false,
+        accountValueUsd: '0',
+        withdrawableUsd: '0',
+        spotUsdcUsd: '0',
+        clearinghouse: null,
+        openOrders: [],
+        updatedAt: 100
+      });
+      const state = usePerpsStore.getState();
+      observedDuringDepositRefresh.push({ active: state.hasActiveTransfers, exposure: state.hasAnyExposure });
+    });
+
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '50' } });
+    await waitFor(() => expect(mockAdapter.quoteDeposit).toHaveBeenCalled());
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-deposit-submit'));
+    });
+
+    await waitFor(() => {
+      expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+    });
+    expect(observedDuringDepositRefresh).toEqual([{ active: true, exposure: true }]);
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+  });
 });

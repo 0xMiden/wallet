@@ -59,6 +59,29 @@ export async function syncActivePerpsTransfers(accountPublicKey: string): Promis
   return active;
 }
 
+/**
+ * Runs a funding execution and keeps `hasActiveTransfers` synchronized across both
+ * active submissions (before subsequent snapshot refreshes) and ambiguous failures
+ * that may have already persisted a pending transfer record in Dexie.
+ */
+export async function runTrackedPerpsTransfer<T extends { transfer?: { status: PerpsTransferStatus } }>(
+  accountPublicKey: string,
+  execute: () => Promise<T>
+): Promise<T> {
+  try {
+    const result = await execute();
+    if (result.transfer && ACTIVE_PERPS_TRANSFER_STATUSES.has(result.transfer.status)) {
+      applyActivePerpsTransfers(accountPublicKey, true);
+    } else {
+      await syncActivePerpsTransfers(accountPublicKey).catch(() => undefined);
+    }
+    return result;
+  } catch (error) {
+    await syncActivePerpsTransfers(accountPublicKey).catch(() => undefined);
+    throw error;
+  }
+}
+
 const userRoleCallTimestamps: number[] = [];
 
 /** Clears the module-level fetchUserRole rate-limiter window for unit tests. */

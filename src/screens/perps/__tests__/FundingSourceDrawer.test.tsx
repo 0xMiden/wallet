@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
 import type { PerpsFundingAdapter } from 'lib/perps/funding/adapter';
+import { usePerpsStore } from 'lib/perps/store';
 
 import { FundingSourceDrawer } from '../FundingSourceDrawer';
 
@@ -86,7 +87,11 @@ describe('FundingSourceDrawer', () => {
   });
 
   it('quotes primary adapter, shows $1.00 activation fee warning for unactivated burner, and submits deposit', async () => {
-    const onFunded = jest.fn();
+    usePerpsStore.setState({ hydratedAccountPublicKey: 'mid1acct', hasActiveTransfers: false, burnerSnapshots: {} });
+    let activeWhenOnFundedCalled = false;
+    const onFunded = jest.fn(() => {
+      activeWhenOnFundedCalled = usePerpsStore.getState().hasActiveTransfers && usePerpsStore.getState().hasAnyExposure;
+    });
     render(<FundingSourceDrawer {...baseRuntimeProps} onFunded={onFunded} />);
 
     await waitFor(() => {
@@ -111,6 +116,7 @@ describe('FundingSourceDrawer', () => {
       expect(mockAdapter.executeDeposit).toHaveBeenCalled();
       expect(onFunded).toHaveBeenCalled();
     });
+    expect(activeWhenOnFundedCalled).toBe(true);
   });
 
   it('displays quote failures via ErrorLine', async () => {

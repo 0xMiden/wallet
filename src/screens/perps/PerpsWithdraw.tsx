@@ -11,6 +11,7 @@ import { PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import { type PerpsFundingQuote, selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import { usePerpsStore } from 'lib/perps/store';
+import { runTrackedPerpsTransfer } from 'lib/perps/use-perps-exposure-bootstrap';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 import { goBack } from 'lib/woozie';
 
@@ -97,15 +98,17 @@ export const PerpsWithdraw: FC = () => {
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      await adapter.executeWithdraw({
-        snapshot,
-        accountPublicKey,
-        burnerIndex: activeBurner.index,
-        burnerAddress: activeBurner.address,
-        amountUsd: amountUsd.trim(),
-        slippageBps,
-        credential
-      });
+      await runTrackedPerpsTransfer(accountPublicKey, () =>
+        adapter.executeWithdraw({
+          snapshot,
+          accountPublicKey,
+          burnerIndex: activeBurner.index,
+          burnerAddress: activeBurner.address,
+          amountUsd: amountUsd.trim(),
+          slippageBps,
+          credential
+        })
+      );
       setPassword('');
       setAuthOpen(false);
       await refreshSnapshot(activeBurner.index);

@@ -10,6 +10,7 @@ import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
 import { type PerpsFundingQuote, selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import { usePerpsStore } from 'lib/perps/store';
+import { runTrackedPerpsTransfer } from 'lib/perps/use-perps-exposure-bootstrap';
 import { cn } from 'lib/ui/util';
 import { goBack } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
@@ -95,15 +96,17 @@ export const PerpsDeposit: FC = () => {
     setErrorId(null);
     setErrorMsg(null);
     try {
-      await adapter.executeDeposit({
-        snapshot,
-        accountPublicKey,
-        burnerIndex: selectedBurner.index,
-        burnerAddress: selectedBurner.address,
-        burnerActivated: activated,
-        amountUsd: amountUsd.trim(),
-        slippageBps
-      });
+      await runTrackedPerpsTransfer(accountPublicKey, () =>
+        adapter.executeDeposit({
+          snapshot,
+          accountPublicKey,
+          burnerIndex: selectedBurner.index,
+          burnerAddress: selectedBurner.address,
+          burnerActivated: activated,
+          amountUsd: amountUsd.trim(),
+          slippageBps
+        })
+      );
       await refreshSnapshot(selectedBurner.index);
       goBack();
     } catch {
