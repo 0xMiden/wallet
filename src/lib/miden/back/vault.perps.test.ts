@@ -792,4 +792,93 @@ describe('Vault Perps key management and structured signing', () => {
     });
     expect(signedOrder.agentAddress).toBe(ensured.agentAddress);
   });
+
+  it('rejects cross-network hyperliquidChain and malformed signatureChainId in signPerpsUserAction and binds defaults', async () => {
+    const vault = await createSeededVault();
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'testnet',
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: FORWARDER,
+          amount: '25',
+          time: Date.now()
+        },
+        { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
+      )
+    ).rejects.toThrow(PublicError);
+    expect(mockVerifyProtector).not.toHaveBeenCalled();
+
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'testnet',
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Testnet',
+          signatureChainId: '0xa4b1',
+          destination: FORWARDER,
+          amount: '25',
+          time: Date.now()
+        },
+        { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
+      )
+    ).rejects.toThrow(PublicError);
+    expect(mockVerifyProtector).not.toHaveBeenCalled();
+
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'testnet',
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Testnet',
+          signatureChainId: '0x66eee_evil' as Hex,
+          destination: FORWARDER,
+          amount: '25',
+          time: Date.now()
+        },
+        { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
+      )
+    ).rejects.toThrow(PublicError);
+    expect(mockVerifyProtector).not.toHaveBeenCalled();
+
+    const defaulted = await vault.signPerpsUserAction(
+      TEST_ACC_PUB,
+      0,
+      'testnet',
+      {
+        type: 'usdClassTransfer',
+        amount: '10',
+        toPerp: true,
+        nonce: 1
+      },
+      { closeOnly: false, maxBuilderFeeBps: 0 }
+    );
+    expect(defaulted.action.hyperliquidChain).toBe('Testnet');
+    expect(defaulted.action.signatureChainId).toBe('0x66eee');
+
+    const mainnetA4b1 = await vault.signPerpsUserAction(
+      TEST_ACC_PUB,
+      0,
+      'mainnet',
+      {
+        type: 'usdClassTransfer',
+        hyperliquidChain: 'Mainnet',
+        signatureChainId: '0xa4b1',
+        amount: '10',
+        toPerp: true,
+        nonce: 2
+      },
+      { closeOnly: false, maxBuilderFeeBps: 0 }
+    );
+    expect(mainnetA4b1.action.hyperliquidChain).toBe('Mainnet');
+    expect(mainnetA4b1.action.signatureChainId).toBe('0xa4b1');
+  });
 });

@@ -10,6 +10,7 @@ import {
 import { hashAuthorization } from 'viem/utils';
 
 import { batchDigest, isRelayNonce, readFeeCall, type BatchCall } from 'lib/evm-relay/batch';
+import { resolveHyperliquidUserChain, type HyperliquidNetwork } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
 import { isRecord } from 'lib/update/guards';
 import {
@@ -203,7 +204,7 @@ export function validatePerpsL1Action(
  */
 export function validatePerpsUserAction(
   action: unknown,
-  opts: { closeOnly: boolean; allowedBuilder?: Address; maxBuilderFeeBps: number }
+  opts: { network: HyperliquidNetwork; closeOnly: boolean; allowedBuilder?: Address; maxBuilderFeeBps: number }
 ): SignValidationResult {
   if (!isRecord(action) || typeof action.type !== 'string') {
     return { ok: false, reason: 'Invalid user action payload' };
@@ -213,6 +214,11 @@ export function validatePerpsUserAction(
   }
   if (!ALLOWED_USER_ACTIONS.has(action.type)) {
     return { ok: false, reason: `Unsupported user action type: ${action.type}` };
+  }
+  try {
+    resolveHyperliquidUserChain(opts.network, action);
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : 'Invalid Hyperliquid chain metadata' };
   }
 
   switch (action.type) {

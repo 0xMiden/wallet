@@ -189,11 +189,52 @@ export function hashPerpsL1Action(
   };
 }
 
-export function hyperliquidUserDomain(signatureChainId: Hex = '0x66eee') {
-  const chainId = Number.parseInt(signatureChainId, 16);
-  if (chainId !== 42161 && chainId !== 421614) {
-    throw new Error(`Unsupported Hyperliquid signatureChainId: ${signatureChainId}`);
+const CANONICAL_SIGNATURE_CHAIN_IDS = {
+  '0x66eee': 421614,
+  '0xa4b1': 42161
+} as const;
+
+export type CanonicalSignatureChainId = keyof typeof CANONICAL_SIGNATURE_CHAIN_IDS;
+
+export function hyperliquidChainForNetwork(network: HyperliquidNetwork): 'Mainnet' | 'Testnet' {
+  return network === 'mainnet' ? 'Mainnet' : 'Testnet';
+}
+
+function resolveCanonicalSignatureChain(
+  signatureChainId: unknown,
+  network?: HyperliquidNetwork
+): { signatureChainId: CanonicalSignatureChainId; chainId: 421614 | 42161 } {
+  if (signatureChainId === '0x66eee') {
+    return { signatureChainId: '0x66eee', chainId: CANONICAL_SIGNATURE_CHAIN_IDS['0x66eee'] };
   }
+  if (signatureChainId === '0xa4b1') {
+    if (network === 'testnet') {
+      throw new Error(`Unsupported Hyperliquid signatureChainId for testnet: ${signatureChainId}`);
+    }
+    return { signatureChainId: '0xa4b1', chainId: CANONICAL_SIGNATURE_CHAIN_IDS['0xa4b1'] };
+  }
+  throw new Error(`Unsupported Hyperliquid signatureChainId: ${String(signatureChainId)}`);
+}
+
+export function resolveHyperliquidUserChain(
+  network: HyperliquidNetwork,
+  action: { hyperliquidChain?: unknown; signatureChainId?: unknown }
+): { hyperliquidChain: 'Mainnet' | 'Testnet'; signatureChainId: CanonicalSignatureChainId } {
+  const hyperliquidChain = hyperliquidChainForNetwork(network);
+  if (action.hyperliquidChain !== undefined && action.hyperliquidChain !== hyperliquidChain) {
+    throw new Error(
+      `Invalid hyperliquidChain for ${network}: expected ${hyperliquidChain}, got ${String(action.hyperliquidChain)}`
+    );
+  }
+  const { signatureChainId } = resolveCanonicalSignatureChain(
+    action.signatureChainId === undefined ? '0x66eee' : action.signatureChainId,
+    network
+  );
+  return { hyperliquidChain, signatureChainId };
+}
+
+export function hyperliquidUserDomain(signatureChainId: Hex = '0x66eee', network?: HyperliquidNetwork) {
+  const { chainId } = resolveCanonicalSignatureChain(signatureChainId, network);
   return {
     name: 'HyperliquidSignTransaction',
     version: '1',
@@ -298,9 +339,8 @@ export function hashPerpsUserAction(
   network: HyperliquidNetwork,
   action: HyperliquidUserActionPayload
 ): UserTypedDataMap[HyperliquidUserActionPayload['type']] {
-  const hyperliquidChain: 'Mainnet' | 'Testnet' =
-    action.hyperliquidChain ?? (network === 'mainnet' ? 'Mainnet' : 'Testnet');
-  const domain = hyperliquidUserDomain(action.signatureChainId ?? '0x66eee');
+  const { hyperliquidChain, signatureChainId } = resolveHyperliquidUserChain(network, action);
+  const domain = hyperliquidUserDomain(signatureChainId, network);
 
   switch (action.type) {
     case 'approveAgent': {

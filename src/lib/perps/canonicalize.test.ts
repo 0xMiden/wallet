@@ -91,12 +91,14 @@ describe('perps canonicalize', () => {
 
     expect(
       validatePerpsUserAction(buildUsdClassTransferAction('mainnet', '25', true, 1), {
+        network: 'mainnet',
         closeOnly: false,
         maxBuilderFeeBps: 0
       })
     ).toEqual({ ok: true });
     expect(
       validatePerpsUserAction(buildWithdraw3Action('mainnet', DEST, '10', 2), {
+        network: 'mainnet',
         closeOnly: true,
         maxBuilderFeeBps: 0
       })
@@ -105,6 +107,7 @@ describe('perps canonicalize', () => {
       validatePerpsUserAction(
         buildSpotSendAction('mainnet', DEST, 'USDC:0x6d1e7cde53ba9467b783cb7c530ce054', '10', 3),
         {
+          network: 'mainnet',
           closeOnly: true,
           maxBuilderFeeBps: 0
         }
@@ -112,10 +115,58 @@ describe('perps canonicalize', () => {
     ).toEqual({ ok: true });
     expect(
       validatePerpsUserAction(buildApproveBuilderFeeAction('mainnet', BUILDER, 5, 4), {
+        network: 'mainnet',
         closeOnly: false,
         allowedBuilder: BUILDER,
         maxBuilderFeeBps: 5
       })
     ).toEqual({ ok: true });
+
+    const testnetTransfer = buildUsdClassTransferAction('testnet', '25', true, 1);
+    const testnetWithdraw = buildWithdraw3Action('testnet', DEST, '10', 2);
+    const testnetSpotSend = buildSpotSendAction('testnet', DEST, 'USDC:0x6d1e7cde53ba9467b783cb7c530ce054', '10', 3);
+    const testnetApprove = buildApproveBuilderFeeAction('testnet', BUILDER, 5, 4);
+
+    expect(
+      validatePerpsUserAction(testnetTransfer, { network: 'testnet', closeOnly: false, maxBuilderFeeBps: 0 })
+    ).toEqual({
+      ok: true
+    });
+    expect(
+      validatePerpsUserAction(testnetWithdraw, { network: 'testnet', closeOnly: true, maxBuilderFeeBps: 0 })
+    ).toEqual({
+      ok: true
+    });
+    expect(
+      validatePerpsUserAction(testnetSpotSend, { network: 'testnet', closeOnly: true, maxBuilderFeeBps: 0 })
+    ).toEqual({
+      ok: true
+    });
+    expect(
+      validatePerpsUserAction(testnetApprove, {
+        network: 'testnet',
+        closeOnly: false,
+        allowedBuilder: BUILDER,
+        maxBuilderFeeBps: 5
+      })
+    ).toEqual({ ok: true });
+
+    expect(
+      validatePerpsUserAction(testnetTransfer, { network: 'mainnet', closeOnly: false, maxBuilderFeeBps: 0 }).ok
+    ).toBe(false);
+    expect(
+      validatePerpsUserAction(testnetWithdraw, { network: 'mainnet', closeOnly: true, maxBuilderFeeBps: 0 }).ok
+    ).toBe(false);
+    expect(
+      validatePerpsUserAction(testnetSpotSend, { network: 'mainnet', closeOnly: true, maxBuilderFeeBps: 0 }).ok
+    ).toBe(false);
+    expect(
+      validatePerpsUserAction(testnetApprove, {
+        network: 'mainnet',
+        closeOnly: false,
+        allowedBuilder: BUILDER,
+        maxBuilderFeeBps: 5
+      }).ok
+    ).toBe(false);
   });
 });

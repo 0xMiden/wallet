@@ -218,7 +218,7 @@ describe('validatePerpsUserAction', () => {
     expect(
       validatePerpsUserAction(
         { type: 'approveAgent', agentAddress: BURNER, agentName: 'x', nonce: 1 },
-        { closeOnly: false, maxBuilderFeeBps: 0 }
+        { network: 'mainnet', closeOnly: false, maxBuilderFeeBps: 0 }
       ).ok
     ).toBe(false);
   });
@@ -227,44 +227,44 @@ describe('validatePerpsUserAction', () => {
     expect(
       validatePerpsUserAction(
         { type: 'usdClassTransfer', amount: '50', toPerp: true, nonce: 1 },
-        { closeOnly: true, maxBuilderFeeBps: 0 }
+        { network: 'mainnet', closeOnly: true, maxBuilderFeeBps: 0 }
       ).ok
     ).toBe(true);
     expect(
       validatePerpsUserAction(
         { type: 'usdClassTransfer', amount: '50', toPerp: false, nonce: 1 },
-        { closeOnly: true, maxBuilderFeeBps: 0 }
+        { network: 'mainnet', closeOnly: true, maxBuilderFeeBps: 0 }
       ).ok
     ).toBe(true);
     expect(
       validatePerpsUserAction(
         { type: 'withdraw3', destination: BURNER, amount: '25', time: NOW },
-        { closeOnly: true, maxBuilderFeeBps: 0 }
+        { network: 'mainnet', closeOnly: true, maxBuilderFeeBps: 0 }
       ).ok
     ).toBe(true);
     expect(
       validatePerpsUserAction(
         { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0.02%', nonce: 1 },
-        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 1 }
+        { network: 'mainnet', closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(false);
     expect(
       validatePerpsUserAction(
         { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0.01%', nonce: 1 },
-        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 1 }
+        { network: 'mainnet', closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(true);
     expect(
       validatePerpsUserAction(
         { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0.07%', nonce: 1 },
-        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 7 }
+        { network: 'mainnet', closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 7 }
       ).ok
     ).toBe(true);
     for (const rate of ['0.0149%', '0.014%', '0.0101%']) {
       expect(
         validatePerpsUserAction(
           { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: rate, nonce: 1 },
-          { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 1 }
+          { network: 'mainnet', closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 1 }
         ).ok
       ).toBe(false);
     }
@@ -272,7 +272,7 @@ describe('validatePerpsUserAction', () => {
       expect(
         validatePerpsUserAction(
           { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: rate, nonce: 1 },
-          { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 5 }
+          { network: 'mainnet', closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 5 }
         ).ok
       ).toBe(false);
     }
@@ -280,28 +280,136 @@ describe('validatePerpsUserAction', () => {
       expect(
         validatePerpsUserAction(
           { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: rate, nonce: 1 },
-          { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 0 }
+          { network: 'mainnet', closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 0 }
         ).ok
       ).toBe(false);
     }
     expect(
       validatePerpsUserAction(
         { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0%', nonce: 1 },
-        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 0 }
+        { network: 'mainnet', closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 0 }
       ).ok
     ).toBe(true);
     expect(
       validatePerpsUserAction(
         { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0%', nonce: 1 },
-        { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: -1 }
+        { network: 'mainnet', closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: -1 }
       ).ok
     ).toBe(false);
     expect(
       validatePerpsUserAction(
         { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0%', nonce: 1 },
-        { closeOnly: true, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 10 }
+        { network: 'mainnet', closeOnly: true, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 10 }
       ).ok
     ).toBe(false);
+  });
+
+  it('rejects cross-network hyperliquidChain and malformed or mismatched signatureChainId', () => {
+    expect(
+      validatePerpsUserAction(
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: BURNER,
+          amount: '25',
+          time: NOW
+        },
+        { network: 'testnet', closeOnly: true, maxBuilderFeeBps: 0 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePerpsUserAction(
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Testnet',
+          signatureChainId: '0x66eee',
+          destination: BURNER,
+          amount: '25',
+          time: NOW
+        },
+        { network: 'mainnet', closeOnly: true, maxBuilderFeeBps: 0 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePerpsUserAction(
+        {
+          type: 'withdraw3',
+          hyperliquidChain: null,
+          signatureChainId: '0x66eee',
+          destination: BURNER,
+          amount: '25',
+          time: NOW
+        },
+        { network: 'testnet', closeOnly: true, maxBuilderFeeBps: 0 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePerpsUserAction(
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Testnet',
+          signatureChainId: '0x66eee',
+          destination: BURNER,
+          amount: '25',
+          time: NOW
+        },
+        { network: 'testnet', closeOnly: true, maxBuilderFeeBps: 0 }
+      ).ok
+    ).toBe(true);
+    expect(
+      validatePerpsUserAction(
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Testnet',
+          signatureChainId: '0xa4b1',
+          destination: BURNER,
+          amount: '25',
+          time: NOW
+        },
+        { network: 'testnet', closeOnly: true, maxBuilderFeeBps: 0 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePerpsUserAction(
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0xa4b1',
+          destination: BURNER,
+          amount: '25',
+          time: NOW
+        },
+        { network: 'mainnet', closeOnly: true, maxBuilderFeeBps: 0 }
+      ).ok
+    ).toBe(true);
+    expect(
+      validatePerpsUserAction(
+        {
+          type: 'withdraw3',
+          destination: BURNER,
+          amount: '25',
+          time: NOW
+        },
+        { network: 'testnet', closeOnly: true, maxBuilderFeeBps: 0 }
+      ).ok
+    ).toBe(true);
+    for (const badChainId of ['66eee', '0x066eee', '0x66EEE', '0x66eee_evil', null, 421614]) {
+      expect(
+        validatePerpsUserAction(
+          {
+            type: 'spotSend',
+            hyperliquidChain: 'Testnet',
+            signatureChainId: badChainId,
+            destination: BURNER,
+            token: 'USDC',
+            amount: '10',
+            time: NOW
+          },
+          { network: 'testnet', closeOnly: true, maxBuilderFeeBps: 0 }
+        ).ok
+      ).toBe(false);
+    }
   });
 });
 

@@ -53,6 +53,7 @@ import * as Passworder from 'lib/miden/passworder';
 import { derivePerpsBurnerKey, MAX_PERPS_BURNER_INDEX, type PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import {
   hashPerpsL1Action,
+  resolveHyperliquidUserChain,
   signPerpsUserActionTypedData,
   signatureToHyperliquidWire,
   type HyperliquidNetwork,
@@ -3587,6 +3588,7 @@ export class Vault {
   }> {
     return withError('Failed to sign Perps user action', async () => {
       const check = validatePerpsUserAction(action, {
+        network,
         closeOnly: opts.closeOnly,
         allowedBuilder: opts.allowedBuilder,
         maxBuilderFeeBps: opts.maxBuilderFeeBps
@@ -3602,10 +3604,11 @@ export class Vault {
       const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
       const burner = derivePerpsBurnerKey(evmRootKey, burnerIndex);
       const allocated = await this.allocatePerpsNonce(accountPublicKey, burnerIndex, network);
+      const { hyperliquidChain, signatureChainId } = resolveHyperliquidUserChain(network, action);
       const payload: HyperliquidUserActionPayload =
         action.type === 'withdraw3' || action.type === 'spotSend'
-          ? { ...action, time: allocated }
-          : { ...action, nonce: allocated };
+          ? { ...action, hyperliquidChain, signatureChainId, time: allocated }
+          : { ...action, hyperliquidChain, signatureChainId, nonce: allocated };
       const rawHex = await signPerpsUserActionTypedData(privateKeyToAccount(burner.privateKey), network, payload);
       return {
         action: payload,
