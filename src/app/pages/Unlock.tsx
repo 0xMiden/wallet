@@ -13,14 +13,12 @@ import { Input } from 'components/Input';
 import { PasscodeScreen } from 'components/PasscodeScreen';
 import { ErrorLine } from 'components/ui/ErrorLine';
 import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
-import { useAlertsStore } from 'lib/alerts/store';
 import type { BiometricAvailability } from 'lib/biometric';
 import { readLocalStorage, useLocalStorage, useMidenContext, writeLocalStorage } from 'lib/miden/front';
 import { MidenSharedStorageKey } from 'lib/miden/types';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
 import { getPlatformCredential } from 'lib/platform-auth/webauthn';
-import { useWalletStore } from 'lib/store';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 
@@ -37,9 +35,19 @@ const BrandIcon = () => {
 async function consumeAndBuildPostUnlockRoute(): Promise<string> {
   const pendingLink = await consumePendingAlertDeepLink().catch(() => null);
   if (!pendingLink?.route || pendingLink.route === '/') return '/';
-  const currentPub = useWalletStore.getState().currentAccount?.publicKey;
-  if (pendingLink.accountPublicKey && currentPub && pendingLink.accountPublicKey !== currentPub) {
-    useAlertsStore.getState().setPendingMismatchAccount(pendingLink.accountPublicKey);
+  if (pendingLink.accountPublicKey) {
+    try {
+      const [{ useWalletStore }, { useAlertsStore }] = await Promise.all([
+        import('lib/store'),
+        import('lib/alerts/store')
+      ]);
+      const currentPub = useWalletStore.getState().currentAccount?.publicKey;
+      if (currentPub && pendingLink.accountPublicKey !== currentPub) {
+        useAlertsStore.getState().setPendingMismatchAccount(pendingLink.accountPublicKey);
+      }
+    } catch {
+      // Ignore in standalone visual fixtures without full wallet stores
+    }
   }
   return pendingLink.route;
 }

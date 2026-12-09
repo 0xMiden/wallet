@@ -69,6 +69,7 @@ async function openExtensionPage(
 
 async function waitForAlertsSyncTick(page: Page): Promise<void> {
   await expect(page.getByTestId('alerts-remote-optin-toggle')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('alerts-category-toggle-perps')).toBeVisible({ timeout: 20_000 });
 }
 
 test.beforeAll(async () => {
@@ -161,7 +162,13 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   expect(await fakeAlerts.getProfileCount()).toBe(0);
 
   // 2. Create Perps BTC price alert on mobile sidepanel & verify Recharts ReferenceLine on chart
-  const sidepanel = await openExtensionPage(extensionContext, extensionId, '/perps/market/BTC', 'sidepanel');
+  const sidepanel = await openExtensionPage(extensionContext, extensionId, '/', 'sidepanel');
+  await expect(
+    sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Perps' })
+  ).toBeVisible({ timeout: 20_000 });
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/perps/market/BTC`, {
+    waitUntil: 'domcontentloaded'
+  });
   await expect(sidepanel.getByTestId('perps-simple-chart')).toBeVisible({ timeout: 20_000 });
   await expect(sidepanel.getByTestId('perps-market-alert-bell')).toBeVisible({ timeout: 15_000 });
 

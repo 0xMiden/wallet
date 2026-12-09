@@ -34,6 +34,9 @@ export const USER_ERROR_IDS = Object.freeze<
   readonly [
     'activityHiddenNotesError',
     'agglayerTokenUnsupported',
+    'alertsPermissionDenied',
+    'alertsValidationInvalidPct',
+    'alertsValidationInvalidTarget',
     'amountExceedsTokenDecimals',
     'amountMustBeLessThanBalance',
     'arcadeGcPurchaseAboveInventory',
@@ -299,6 +302,9 @@ export const USER_ERROR_IDS = Object.freeze<
 >([
   'activityHiddenNotesError',
   'agglayerTokenUnsupported',
+  'alertsPermissionDenied',
+  'alertsValidationInvalidPct',
+  'alertsValidationInvalidTarget',
   'amountExceedsTokenDecimals',
   'amountMustBeLessThanBalance',
   'arcadeGcPurchaseAboveInventory',
