@@ -2680,7 +2680,6 @@
   "perpsCreateAddress": "Criar novo endereço",
   "perpsCreateAddressCapReached": "Você já tem 5 endereços seguidos sem saldo. Deposite em um antes.",
   "perpsCreateWarningTitle": "Taxa de ativação HyperCore de 1,00 $",
-  "perpsCreateWarningBody": "Um novo endereço mantém suas posições desvinculadas on-chain, mas a HyperCore cobra 1,00 $ USDC no primeiro depósito. Endereços ativos têm 0 $ de taxa inicial.",
   "perpsCreateWarningConfirm": "Criar (1,00 $ no 1º depósito)",
   "perpsCancel": "Cancelar",
   "perpsStatusLiquidated": "Liquidada",

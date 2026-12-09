@@ -12307,7 +12307,7 @@
     "message": "Dźwignia do $maxLeverage$x na 100+ rynkach napędzanych przez Hyperliquid L1.",
     "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
     "placeholders": {
-      "maxLeverage": {
+      "maxleverage": {
         "content": "$1"
       }
     }
@@ -12555,10 +12555,6 @@
   "perpsCreateWarningTitle": {
     "message": "Opłata aktywacyjna HyperCore 1,00 $",
     "englishSource": "HyperCore $1.00 Activation Fee"
-  },
-  "perpsCreateWarningBody": {
-    "message": "Nowy adres izoluje Twoje pozycje on-chain, ale HyperCore pobiera jednorazowo 1,00 $ USDC przy pierwszej wpłacie. Aktywne adresy mają 0 $ opłaty.",
-    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
   },
   "perpsCreateWarningConfirm": {
     "message": "Utwórz (1,00 $ przy 1. wpłacie)",
@@ -13156,10 +13152,10 @@
     "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
     "placeholders": {
       "size": {
-        "content": "$1"
+        "content": "$3"
       },
       "coin": {
-        "content": "$2"
+        "content": "$4"
       }
     }
   },

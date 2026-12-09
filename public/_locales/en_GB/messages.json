@@ -12302,7 +12302,7 @@
     "message": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
     "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
     "placeholders": {
-      "maxLeverage": {
+      "maxleverage": {
         "content": "$1"
       }
     }
@@ -13151,10 +13151,10 @@
     "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
     "placeholders": {
       "size": {
-        "content": "$1"
+        "content": "$3"
       },
       "coin": {
-        "content": "$2"
+        "content": "$4"
       }
     }
   },

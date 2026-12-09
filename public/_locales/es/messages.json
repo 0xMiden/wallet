@@ -12310,7 +12310,7 @@
     "message": "Hasta $maxLeverage$x de apalancamiento en más de 100 mercados con Hyperliquid L1.",
     "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
     "placeholders": {
-      "maxLeverage": {
+      "maxleverage": {
         "content": "$1"
       }
     }
@@ -12558,10 +12558,6 @@
   "perpsCreateWarningTitle": {
     "message": "Tarifa de activación HyperCore de 1,00 $",
     "englishSource": "HyperCore $1.00 Activation Fee"
-  },
-  "perpsCreateWarningBody": {
-    "message": "Una nueva dirección aísla tus posiciones en cadena, pero HyperCore cobra 1,00 $ USDC en su primer depósito. Las ya activadas tienen 0 $ de tarifa inicial.",
-    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
   },
   "perpsCreateWarningConfirm": {
     "message": "Crear (1,00 $ en 1er depósito)",
@@ -13159,10 +13155,10 @@
     "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
     "placeholders": {
       "size": {
-        "content": "$1"
+        "content": "$3"
       },
       "coin": {
-        "content": "$2"
+        "content": "$4"
       }
     }
   },

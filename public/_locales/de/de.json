@@ -2678,7 +2678,6 @@
   "perpsCreateAddress": "Neue Adresse erstellen",
   "perpsCreateAddressCapReached": "Bereits 5 ungedeckte Adressen in Folge. Zahlen Sie erst ein.",
   "perpsCreateWarningTitle": "HyperCore 1,00 $ Aktivierungsgebühr",
-  "perpsCreateWarningBody": "Eine neue Handelsadresse trennt Positionen On-Chain, doch HyperCore berechnet einmalig 1,00 $ USDC bei der ersten Einzahlung. Aktivierte Adressen haben 0 $ Initialgebühr.",
   "perpsCreateWarningConfirm": "Erstellen (1,00 $ Ersteinzahlung)",
   "perpsCancel": "Abbrechen",
   "perpsStatusLiquidated": "Liquidiert",

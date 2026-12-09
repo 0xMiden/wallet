@@ -2683,7 +2683,6 @@
   "perpsCreateAddress": "Utwórz nowy adres",
   "perpsCreateAddressCapReached": "Masz już 5 kolejnych pustych adresów. Zasil jeden przed utworzeniem kolejnego.",
   "perpsCreateWarningTitle": "Opłata aktywacyjna HyperCore 1,00 $",
-  "perpsCreateWarningBody": "Nowy adres izoluje Twoje pozycje on-chain, ale HyperCore pobiera jednorazowo 1,00 $ USDC przy pierwszej wpłacie. Aktywne adresy mają 0 $ opłaty.",
   "perpsCreateWarningConfirm": "Utwórz (1,00 $ przy 1. wpłacie)",
   "perpsCancel": "Anuluj",
   "perpsStatusLiquidated": "Zlikwidowane",

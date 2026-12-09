@@ -12302,7 +12302,7 @@
     "message": "Hyperliquid L1 기반 100개 이상 마켓에서 최대 $maxLeverage$배 레버리지.",
     "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
     "placeholders": {
-      "maxLeverage": {
+      "maxleverage": {
         "content": "$1"
       }
     }
@@ -12550,10 +12550,6 @@
   "perpsCreateWarningTitle": {
     "message": "HyperCore $1.00 활성화 수수료",
     "englishSource": "HyperCore $1.00 Activation Fee"
-  },
-  "perpsCreateWarningBody": {
-    "message": "새 주소는 온체인 연결성을 분리하지만 HyperCore는 첫 입금 시 1회 $1.00 USDC를 부과합니다. 활성화된 주소는 초기 수수료가 $0입니다.",
-    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
   },
   "perpsCreateWarningConfirm": {
     "message": "생성 (첫 입금 시 $1.00)",
@@ -13151,10 +13147,10 @@
     "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
     "placeholders": {
       "size": {
-        "content": "$1"
+        "content": "$3"
       },
       "coin": {
-        "content": "$2"
+        "content": "$4"
       }
     }
   },

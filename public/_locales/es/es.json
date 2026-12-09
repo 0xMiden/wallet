@@ -2680,7 +2680,6 @@
   "perpsCreateAddress": "Crear nueva dirección",
   "perpsCreateAddressCapReached": "Ya tienes 5 direcciones seguidas sin fondos. Fondea una antes.",
   "perpsCreateWarningTitle": "Tarifa de activación HyperCore de 1,00 $",
-  "perpsCreateWarningBody": "Una nueva dirección aísla tus posiciones en cadena, pero HyperCore cobra 1,00 $ USDC en su primer depósito. Las ya activadas tienen 0 $ de tarifa inicial.",
   "perpsCreateWarningConfirm": "Crear (1,00 $ en 1er depósito)",
   "perpsCancel": "Cancelar",
   "perpsStatusLiquidated": "Liquidada",
