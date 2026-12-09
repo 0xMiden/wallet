@@ -1196,6 +1196,12 @@ export async function replaceTransactionHistory(rows: readonly ITransaction[] = 
 }
 
 export async function importDb(dump: string): Promise<void> {
+  const { withWalletRecoveryLifetime } = await import('./guardian/history-storage');
+  await withWalletRecoveryLifetime(() => importDbInRecoveryLifetimeTurn(dump));
+}
+
+/** Replaces wallet history while the caller holds the wallet recovery lifetime turn. */
+export async function importDbInRecoveryLifetimeTurn(dump: string): Promise<void> {
   const data = JSON.parse(dump);
 
   if (data[Table.Transactions]) {
@@ -1220,8 +1226,8 @@ export async function importDb(dump: string): Promise<void> {
       return neutralizeUnfinishedTransaction(imported);
     });
 
-    const { clearGuardianHistoryCheckpoints } = await import('./guardian/history-storage');
-    await clearGuardianHistoryCheckpoints();
+    const { clearGuardianHistoryCheckpointsInTurn } = await import('./guardian/history-storage');
+    await clearGuardianHistoryCheckpointsInTurn();
     await replaceTransactionHistory(transactionsToImport);
   }
 }

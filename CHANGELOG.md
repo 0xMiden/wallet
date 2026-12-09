@@ -24,6 +24,7 @@
 - [FEAT][all] Add the relay source library of the deposit-address bridge, with no change on screen yet: an account's relay address can be the source wallet of an Epoch bridge-in (quote, deposit, intent status and locked-deposit recovery) with no external wallet; a pending-deposit record, an arrival watch and a read of the chains the relay serves (`GET /v1/chains`); and the bridge reconciler reads a relay job again after a lost answer, with no second signature.
 - [FIX][mobile] Keep the dApp browser launcher stable when the page re-renders.
 - [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).
+- [FIX][all] Read the seed-recovery note backfill without the WASM client lock and import only unspent notes the account can consume, so the extension no longer restarts its offscreen client and repeats the same scan chunk forever (#2266).
 
 ## 1.19.1 (2026-12-06)
 

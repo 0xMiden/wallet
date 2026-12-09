@@ -3,6 +3,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import type { DecryptedWalletFile } from 'lib/miden/backup-file';
+import { withWalletRecoveryLifetime } from 'lib/miden/guardian/history-storage';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { ENCRYPTED_WALLET_FILE_PASSWORD_CHECK } from 'screens/shared';
 
@@ -20,7 +21,7 @@ import { ImportWalletFileScreen } from './ImportWalletFile';
  *     are steered by hand. `handleSubmit(cb)` always invokes `cb`, which is the
  *     only way to reach `handleImportSubmit`'s guards and try/catch on demand.
  *   - `lib/miden/passworder`'s crypto primitives and `lib/miden/repo`'s
- *     `importDb` are jest.fn()s so we
+ *     `importDbInRecoveryLifetimeTurn` are jest.fn()s so we
  *     can trace exactly what the component threads through the decrypt pipeline
  *     and drive the wrong-password / thrown-error arms.
  *   - `TextField` / `components/Button` / the v2 icon barrel are thin harnesses
@@ -99,11 +100,10 @@ jest.mock('lib/miden/passworder', () => ({
   decryptJson: (...args: unknown[]) => mockDecryptJson(...args)
 }));
 
-// `db.tables` keeps the global jest.setup.js afterEach cleanup happy; `importDb`
-// is mockable so we can assert the wallet-db payload is threaded through.
+// `db.tables` keeps the global Jest cleanup happy. The import mock records the wallet-db payload.
 jest.mock('lib/miden/repo', () => ({
   db: { tables: [] },
-  importDb: (...args: unknown[]) => mockImportDb(...args)
+  importDbInRecoveryLifetimeTurn: (...args: unknown[]) => mockImportDb(...args)
 }));
 
 // The restore replaces the store the active client has open, so it goes through
@@ -926,6 +926,63 @@ describe('decryption flow', () => {
     expect(mockWithWasmClientLock).toHaveBeenCalledWith(expect.any(Function), {
       label: 'onboarding-restore-import-store'
     });
+  });
+
+  it('keeps the same recovery turn through both restore writes', async () => {
+    const order: string[] = [];
+    let nextTurn: Promise<void> | undefined;
+    mockImportStore.mockImplementationOnce(async () => {
+      nextTurn = withWalletRecoveryLifetime(async () => {
+        order.push('next turn');
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      order.push('client store replaced');
+    });
+    mockImportDb.mockImplementationOnce(async () => {
+      order.push('history replaced');
+    });
+    const onSubmit = jest.fn();
+    const { container } = renderScreen({ onSubmit });
+    loadFile(container);
+
+    await submit(container);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    await nextTurn;
+
+    expect(order).toEqual(['client store replaced', 'history replaced', 'next turn']);
+  });
+
+  it('releases the recovery turn when the restore lock hold is evicted mid-import', async () => {
+    let rejectAborted!: (reason: Error) => void;
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAborted = reject;
+    });
+    const hold = { id: 'hold', aborted };
+    mockWithWasmClientLock.mockImplementationOnce(async (run: (h: unknown) => Promise<unknown>) =>
+      Promise.race([run(hold), aborted])
+    );
+    mockImportStore.mockImplementationOnce(() => new Promise(() => {}));
+
+    const onSubmit = jest.fn();
+    const { container } = renderScreen({ onSubmit });
+    loadFile(container);
+
+    await submit(container);
+    await waitFor(() => expect(mockImportStore).toHaveBeenCalledTimes(1));
+
+    rejectAborted(new Error('evicted restore hold'));
+    await waitFor(() =>
+      expect(within(screen.getByTestId('form-field')).getByTestId('ff-error')).toHaveTextContent(
+        'encryptedWalletFileRestoreFailed'
+      )
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    let nextTurnRan = false;
+    await withWalletRecoveryLifetime(async () => {
+      nextTurnRan = true;
+    });
+    expect(nextTurnRan).toBe(true);
   });
 
   it('defaults filePassword to an empty string when the watched value is undefined', async () => {
