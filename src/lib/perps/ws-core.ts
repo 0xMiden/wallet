@@ -81,6 +81,7 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let staleTimer: ReturnType<typeof setInterval> | null = null;
   let lastMidUpdateAt: number | null = null;
+  let lastAliveAt: number | null = null;
   let subscribedAt: number | null = null;
   let hasPriceFrameOnConnection = false;
   let stale = false;
@@ -110,12 +111,11 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
 
   const computeStale = (nowMs = getNow()) => {
     if (paused || !hasPriceSubscription()) return false;
-    const baseline =
-      lastMidUpdateAt === null
-        ? subscribedAt
-        : subscribedAt === null
-          ? lastMidUpdateAt
-          : Math.max(lastMidUpdateAt, subscribedAt);
+    const freshnessAt = lastAliveAt ?? lastMidUpdateAt;
+    let baseline = freshnessAt ?? subscribedAt;
+    if (freshnessAt !== null && subscribedAt !== null) {
+      baseline = Math.max(freshnessAt, subscribedAt);
+    }
     return baseline !== null && nowMs - baseline > opts.staleThresholdMs;
   };
 
@@ -142,11 +142,22 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
     stopStaleTimer();
   };
 
+  const checkStale = () => {
+    const isStale = computeStale();
+    setStale(isStale);
+    if (isStale && !paused && socket && socket.readyState === 1 && entries.size > 0) {
+      // Zombie socket stays open without price/pong traffic: close it and schedule a fresh connection.
+      closeSocketOnly();
+      if (hasPriceSubscription()) {
+        ensureStaleTimer();
+      }
+      scheduleReconnect();
+    }
+  };
+
   const ensureStaleTimer = () => {
     if (staleTimer === null) {
-      staleTimer = setInterval(() => {
-        setStale(computeStale());
-      }, 1_000);
+      staleTimer = setInterval(checkStale, 1_000);
       (staleTimer as { unref?: () => void }).unref?.();
     }
   };
@@ -214,14 +225,16 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
           if (!parsed?.channel) return;
           if (parsed.channel === 'pong') {
             if (pongMode === 'after-price-frame' && hasPriceFrameOnConnection) {
-              lastMidUpdateAt = getNow();
+              lastAliveAt = getNow();
               setStale(false);
             }
             return;
           }
           if (opts.isPriceChannel(parsed.channel)) {
+            const now = getNow();
             hasPriceFrameOnConnection = true;
-            lastMidUpdateAt = getNow();
+            lastMidUpdateAt = now;
+            lastAliveAt = now;
             setStale(false);
           }
           for (const entry of entries.values()) {
@@ -312,6 +325,7 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
         if (!hasPriceSubscription()) {
           subscribedAt = null;
           lastMidUpdateAt = null;
+          lastAliveAt = null;
           hasPriceFrameOnConnection = false;
           setStale(false);
           stopStaleTimer();
@@ -343,6 +357,7 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
       entries.clear();
       subscribedAt = null;
       lastMidUpdateAt = null;
+      lastAliveAt = null;
       hasPriceFrameOnConnection = false;
       setStale(false);
       closeSocketOnly();

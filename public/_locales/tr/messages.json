@@ -12304,7 +12304,7 @@
     "message": "Hyperliquid L1 destekli 100+ piyasada $maxLeverage$x kaldıraç.",
     "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
     "placeholders": {
-      "maxLeverage": {
+      "maxleverage": {
         "content": "$1"
       }
     }
@@ -12435,8 +12435,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "Canlı fiyat akışı güncel değil (>5s). Yeni açılışlar duraklatıldı.",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "Canlı fiyat akışı güncel değil. Yeni açılışlar duraklatıldı.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "Long",
@@ -12555,7 +12555,7 @@
   },
   "perpsCreateWarningBody": {
     "message": "Yeni adres pozisyonları zincir üstünde ayırır ancak HyperCore ilk yatırmada 1,00 $ USDC ücret alır. Aktif adreslerde ilk ücret 0 $ dır.",
-    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
   },
   "perpsCreateWarningConfirm": {
     "message": "Oluştur (İlk yatırma 1,00 $)",
@@ -12967,8 +12967,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "Fiyat güncel değil (>5s). Yeni açılışlar duraklatıldı; Sadece Azalt aktif.",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "Fiyat güncel değil. Yeni açılışlar duraklatıldı; Sadece Azalt aktif.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "Emir gönderildi",
@@ -13153,10 +13153,10 @@
     "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
     "placeholders": {
       "size": {
-        "content": "$1"
+        "content": "$3"
       },
       "coin": {
-        "content": "$2"
+        "content": "$4"
       }
     }
   },

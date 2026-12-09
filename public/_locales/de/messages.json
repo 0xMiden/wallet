@@ -12312,7 +12312,7 @@
     "message": "Bis zu $maxLeverage$x Hebel auf über 100 Märkten via Hyperliquid L1.",
     "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
     "placeholders": {
-      "maxLeverage": {
+      "maxleverage": {
         "content": "$1"
       }
     }
@@ -12443,8 +12443,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "Live-Preisfeed veraltet (>5s). Neue Positionen sind pausiert.",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "Live-Preisfeed veraltet. Neue Positionen sind pausiert.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "Long",
@@ -12563,7 +12563,7 @@
   },
   "perpsCreateWarningBody": {
     "message": "Eine neue Handelsadresse trennt Positionen On-Chain, doch HyperCore berechnet einmalig 1,00 $ USDC bei der ersten Einzahlung. Aktivierte Adressen haben 0 $ Initialgebühr.",
-    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
   },
   "perpsCreateWarningConfirm": {
     "message": "Erstellen (1,00 $ Ersteinzahlung)",
@@ -12975,8 +12975,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "Preisfeed veraltet (>5s). Neue Positionen pausiert; Reduce-Only bleibt aktiv.",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "Preisfeed veraltet. Neue Positionen pausiert; Reduce-Only bleibt aktiv.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "Order gesendet",
@@ -13161,10 +13161,10 @@
     "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
     "placeholders": {
       "size": {
-        "content": "$1"
+        "content": "$3"
       },
       "coin": {
-        "content": "$2"
+        "content": "$4"
       }
     }
   },

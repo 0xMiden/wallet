@@ -12302,7 +12302,7 @@
     "message": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
     "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
     "placeholders": {
-      "maxLeverage": {
+      "maxleverage": {
         "content": "$1"
       }
     }
@@ -12433,8 +12433,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "Live price feed is stale (>5s). New position opens are paused.",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "Live price feed is delayed. New position opens are paused.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "Long",
@@ -12552,8 +12552,8 @@
     "englishSource": "HyperCore $1.00 Activation Fee"
   },
   "perpsCreateWarningBody": {
-    "message": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee.",
-    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
+    "message": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee.",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
   },
   "perpsCreateWarningConfirm": {
     "message": "Create ($1.00 first deposit)",
@@ -12965,8 +12965,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active.",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "Order submitted",
@@ -13151,10 +13151,10 @@
     "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
     "placeholders": {
       "size": {
-        "content": "$1"
+        "content": "$3"
       },
       "coin": {
-        "content": "$2"
+        "content": "$4"
       }
     }
   },

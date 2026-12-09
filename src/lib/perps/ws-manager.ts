@@ -52,7 +52,7 @@ export function buildPerpsWsManager(opts: {
     staleThresholdMs: opts.staleThresholdMs ?? PERPS_STALE_PRICE_MS,
     heartbeatMs: opts.heartbeatMs ?? PERPS_WS_HEARTBEAT_MS,
     reconnectBaseMs: opts.reconnectBaseMs,
-    refreshStaleOnPong: 'never',
+    refreshStaleOnPong: 'after-price-frame',
     getSubscriptionKey: canonicalSubscriptionKey,
     isPriceChannel: channel => channel === 'allMids' || channel === 'l2Book' || channel === 'candle',
     onStatusChange: opts.onStatusChange,

@@ -12302,7 +12302,7 @@
     "message": "Hyperliquid L1 対応の 100 以上の市場で最大 $maxLeverage$ 倍レバレッジ。",
     "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
     "placeholders": {
-      "maxLeverage": {
+      "maxleverage": {
         "content": "$1"
       }
     }
@@ -12433,8 +12433,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "ライブ価格が遅延しています（>5秒）。新規建玉は一時停止中です。",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "ライブ価格が遅延しています。新規建玉は一時停止中です。",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "Long",
@@ -12553,7 +12553,7 @@
   },
   "perpsCreateWarningBody": {
     "message": "新しい取引アドレスはオンチェーンの関連性を分離しますが、初回入金時に HyperCore が $1.00 USDC を徴収します。有効化済みアドレスは初期手数料 $0 です。",
-    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
   },
   "perpsCreateWarningConfirm": {
     "message": "作成（初回入金時 $1.00）",
@@ -12965,8 +12965,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "価格が遅延しています（>5秒）。新規建玉は停止中ですが決済限定は利用できます。",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "価格が遅延しています。新規建玉は停止中ですが決済限定は利用できます。",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "注文を送信しました",
@@ -13151,10 +13151,10 @@
     "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
     "placeholders": {
       "size": {
-        "content": "$1"
+        "content": "$3"
       },
       "coin": {
-        "content": "$2"
+        "content": "$4"
       }
     }
   },

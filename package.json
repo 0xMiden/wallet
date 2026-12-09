@@ -71,7 +71,7 @@
     "test:oneclick-service": "node --test services/one-click/worker.test.mjs",
     "test:smoke": "jest src/lib/miden/smoke.integration.test.ts",
     "test:store-listing": "jest scripts/store-listing --runInBand",
-    "ts": "tsc --pretty",
+    "ts": "node --max-old-space-size=8192 ./node_modules/typescript/bin/tsc --pretty",
     "lint": "eslint src --max-warnings 0",
     "check:prover-pin": "node scripts/check-native-prover-pin.mjs",
     "check:published-snapshots": "node scripts/check-published-snapshots.mjs",

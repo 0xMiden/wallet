@@ -12302,7 +12302,7 @@
     "message": "依托 Hyperliquid L1，畅享 100+ 市场最高 $maxLeverage$ 倍杠杆。",
     "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
     "placeholders": {
-      "maxLeverage": {
+      "maxleverage": {
         "content": "$1"
       }
     }
@@ -12433,8 +12433,8 @@
     "englishSource": "No markets match your search."
   },
   "perpsStaleFeedBanner": {
-    "message": "实时价格已过期 (>5秒)，已暂停开新仓。",
-    "englishSource": "Live price feed is stale (>5s). New position opens are paused."
+    "message": "实时价格已过期，已暂停开新仓。",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
   },
   "perpsLong": {
     "message": "做多",
@@ -12553,7 +12553,7 @@
   },
   "perpsCreateWarningBody": {
     "message": "新地址可保持链上仓位去关联，但首次充值时 HyperCore 会扣除 $1.00 USDC。已激活地址无初始化费用。",
-    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time $1.00 USDC fee on its first deposit. Already-activated addresses have $0 init fee."
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
   },
   "perpsCreateWarningConfirm": {
     "message": "创建（首充扣 $1.00）",
@@ -12965,8 +12965,8 @@
     "englishSource": "Submitting order…"
   },
   "perpsStaleOpenBlocked": {
-    "message": "实时价格已过期 (>5秒)，已暂停开仓，只减仓平仓仍可用。",
-    "englishSource": "Price feed is stale (>5s). New opens are paused; Reduce-Only closes remain active."
+    "message": "实时价格已过期，已暂停开仓，只减仓平仓仍可用。",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
   },
   "perpsOrderPlaced": {
     "message": "委托已提交",
@@ -13151,10 +13151,10 @@
     "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
     "placeholders": {
       "size": {
-        "content": "$1"
+        "content": "$3"
       },
       "coin": {
-        "content": "$2"
+        "content": "$4"
       }
     }
   },
