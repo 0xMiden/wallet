@@ -1826,7 +1826,15 @@ describe('startup eligibility', () => {
         await recovery.opened;
         return { network, version, allowed: { wallet: true, earn: true, swap: false } };
       });
-    expect(await initFeatureEligibility()).toMatchObject({ state: 'failed' });
+    expect(await initFeatureEligibility()).toMatchObject({
+      state: 'failed',
+      diagnostics: {
+        startupEligibilityStage: 'eligibility_lookup',
+        startupEligibilityReason: 'request_failed',
+        startupEligibilityRequestFailure: 'transport_error',
+        startupEligibilityRetry: 'refresh_failed'
+      }
+    });
     expect(mockLookup).toHaveBeenCalledTimes(1);
 
     setVisibility('hidden');
@@ -1850,6 +1858,39 @@ describe('startup eligibility', () => {
     window.dispatchEvent(new Event('online'));
     await flush();
     expect(mockLookup).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the recovery attempt when a brief reconnect ends before startup completes', async () => {
+    const online = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      seed(13);
+      failFetch('offline');
+      const startup = gate();
+      mockLookup.mockImplementationOnce(async (_network, _version, options) => {
+        await startup.opened;
+        options?.onFailure?.('request_failed', 'transport_error');
+        return null;
+      });
+      const initial = initFeatureEligibility();
+      await flush();
+
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+      online.mockReturnValue(false);
+      startup.release();
+      await initial;
+      await flush();
+      expect(mockLookup).toHaveBeenCalledTimes(1);
+      expect(getBridgeConfigSnapshot().geo).toMatchObject({ state: 'failed' });
+
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+      await flush();
+      expect(mockLookup).toHaveBeenCalledTimes(2);
+      expect(getBridgeConfigSnapshot().geo).toMatchObject({ state: 'ready' });
+    } finally {
+      online.mockRestore();
+    }
   });
 
   it('settles a rejected startup lookup as unavailable once', async () => {
