@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { usePageActive } from 'app/layouts/page-active';
 import { isMobile } from 'lib/platform';
 
-import { type BackHandlerOptions, registerMobileBackHandler } from './back-handler';
+import { type BackHandler, type BackHandlerOptions, registerMobileBackHandler } from './back-handler';
 
 /**
  * React hook to register a mobile back button handler.
@@ -30,7 +30,7 @@ import { type BackHandlerOptions, registerMobileBackHandler } from './back-handl
  * ```
  */
 export function useMobileBackHandler(
-  handler: () => boolean | void,
+  handler: BackHandler,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   deps: any[],
   options?: BackHandlerOptions

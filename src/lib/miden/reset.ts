@@ -132,7 +132,7 @@ export async function clearStorage(clearDb: boolean = true, keep: readonly strin
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
   if (clearDb) {
-    await Repo.transactions.clear();
+    await Repo.replaceTransactionHistory();
     // The spend history and the caps computed from it go together. Recovery from the same mnemonic
     // reproduces the same account ids, so a surviving configuration would key-match the recovered
     // account and keep enforcing a cap over a total that was just zeroed - and the disclosure copy
@@ -186,7 +186,7 @@ export async function resetStorageDestructive({
     await Repo.db.open();
   } catch (err) {
     await Repo.db.open().catch(() => {});
-    await Repo.transactions.clear().catch(() => {});
+    await Repo.replaceTransactionHistory().catch(() => {});
     await Repo.spendingLimits.clear().catch(() => {});
     await Repo.perpsTransfers.clear().catch(() => {});
     await Repo.portfolioObservations.clear().catch(() => {});

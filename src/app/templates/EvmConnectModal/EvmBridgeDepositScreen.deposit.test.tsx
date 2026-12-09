@@ -297,6 +297,10 @@ jest.mock('lib/remote-config/values', () => ({
           chainId: config.supportedEvmChains.source.chainId
         }
       : null,
+  // The faucets that the token labels read: the Epoch USDC output (the one testnet names), and no swap token.
+  selectMidenUsdcFaucetId: ({ config }: MockSnapshot) =>
+    config ? config['bridge-providers'].epoch.outputs['usdc-testnet-output'].faucetId : null,
+  selectSwapTokenFaucetId: () => null,
   selectMidenUsdc: ({ config }: MockSnapshot) =>
     config
       ? {
@@ -438,6 +442,17 @@ jest.mock('lib/walletconnect/native', () => ({
   unwrapNativeResult: (value: unknown) => value
 }));
 
+// This suite deposits from an external wallet: no account has a relay address, and no case builds a relay provider
+// (`EvmBridgeDepositScreen.relay.test.tsx` covers the relay source).
+jest.mock('lib/evm-relay/source', () => ({
+  relayServesChain: () => false,
+  buildRelayProvider: () => {
+    throw new Error('this suite has no relay source');
+  },
+  findRelaySource: () => null,
+  relaySourceOf: () => null
+}));
+
 jest.mock('lib/walletconnect/receipt', () => ({
   EvmTransactionRevertedError: jest.requireActual('lib/walletconnect/receipt').EvmTransactionRevertedError,
   waitForEvmReceipt: jest.fn().mockResolvedValue(undefined),
@@ -497,7 +512,7 @@ jest.mock('./EvmBridgeDepositForm', () => {
       onAmountChange: (value: string) => void;
       onContinue: () => void;
       onSelectToken: () => void;
-      onSwitch: () => void;
+      onSwitch?: () => void;
     }) => {
       mockLastOpenTokenDrawer = onSelectToken;
       mockLastAmountChange = onAmountChange;

@@ -41,7 +41,7 @@ belong to the two flow phases, `operation` to `settled`:
 | `appVersion` | e.g. `1.15.21` |
 | `platform` | `extension`, `ios`, `android` |
 | `screen` | `visit` events only: one of 11 route-derived names (`overview`, `send`, `receive`, `funding`, `swap`, `earn`, `explore`, `activity`, `me`, `tx_status`, `other`). Never a path, id or address |
-| `navSource` | `visit` only: `initial`, `push`, `back`, `replace`, `resume`, `bottom_nav`, `home_actions` |
+| `navSource` | `visit` only: `initial`, `push`, `back`, `replace`, `resume`, `bottom_nav`, `home_actions`, `edge_swipe` |
 | `surface` | `visit` and `discovery`: `popup`, `side_panel`, `full_page`, `app` |
 | `order` | `visit` and `step` only: in-memory counter ordering one run's visits or one attempt's step events |
 | `complete` | `visit` and `step` only: false when interrupted by an abrupt close or non-persisted `pagehide` teardown (`true` for normal step exits, retries, and `repeat` events). `durationMs` is then the visible milliseconds |

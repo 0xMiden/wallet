@@ -21,6 +21,9 @@ import { buildSdkSignCallback, tagLockedSignReason, type SignCallbackReason } fr
 // eslint-disable-next-line import/order -- must load AFTER wasm-client-poison (TDZ safety, see above)
 import { MidenClientInterface, MidenClientCreateOptions } from './miden-client-interface';
 
+type WasmLockQueueKind = 'note-refresh' | 'guardian-post-submit';
+type WasmLockQueuePreference = WasmLockQueueKind | (() => WasmLockQueueKind | undefined);
+
 /**
  * Simple async mutex to prevent concurrent WASM client operations.
  * The WASM client cannot handle concurrent calls - they cause
@@ -31,25 +34,38 @@ import { MidenClientInterface, MidenClientCreateOptions } from './miden-client-i
  */
 class AsyncMutex {
   private locked = false;
-  private queue: Array<() => void> = [];
+  private queue: Array<{ resolve: () => void; kind?: WasmLockQueuePreference }> = [];
   private idleQueue: Array<() => Promise<void>> = [];
   private drainingIdle = false;
 
-  async acquire(): Promise<void> {
+  async acquire(kind?: WasmLockQueuePreference): Promise<void> {
     if (!this.locked) {
       this.locked = true;
       return;
     }
 
     return new Promise<void>(resolve => {
-      this.queue.push(resolve);
+      this.queue.push({ resolve, kind });
     });
   }
 
   release(): void {
-    const next = this.queue.shift();
+    let nextIndex = 0;
+    if (this.queue[0]?.kind === 'note-refresh') {
+      const submittedIndex = this.queue.findIndex(
+        ({ kind }) => (typeof kind === 'function' ? kind() : kind) === 'guardian-post-submit'
+      );
+      if (submittedIndex > 0) {
+        nextIndex = this.queue.findIndex(({ kind }) => kind !== 'note-refresh');
+        if (nextIndex === submittedIndex) {
+          // Each waiting refresh yields at most once, even during a stream of sends.
+          for (const refresh of this.queue.slice(0, nextIndex)) refresh.kind = undefined;
+        }
+      }
+    }
+    const [next] = this.queue.splice(nextIndex, 1);
     if (next) {
-      next();
+      next.resolve();
     } else {
       this.locked = false;
       // Run idle tasks immediately - deduplication is handled by callers
@@ -1208,6 +1224,7 @@ export async function withHoldSigner<T>(
  */
 export interface WasmClientLockOptions {
   watchdogMs?: number;
+  queueKind?: WasmLockQueuePreference;
   /** Names this hold in the eviction record - see `LockHolder.label`. */
   label?: string;
   /** Runs synchronously when the hold is evicted, before its lock operation rejects. */
@@ -1270,7 +1287,7 @@ export async function withWasmClientLock<T>(
   operation: (hold: WasmLockHold) => Promise<T>,
   options?: WasmClientLockOptions
 ): Promise<T> {
-  await wasmClientMutex.acquire();
+  await wasmClientMutex.acquire(options?.queueKind);
   const holder = beginHold(options?.watchdogMs, options?.label);
   try {
     const running = operation(holder);

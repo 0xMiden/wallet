@@ -1,11 +1,11 @@
-import React, { FC, PropsWithChildren, useEffect, useState } from 'react';
+import React, { FC, PropsWithChildren, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { getEffectiveNetworkName, loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
 import type { GeoLookup, StartupEligibilityDiagnostics } from 'lib/remote-config/geo';
-import { initFeatureEligibility } from 'lib/remote-config/runtime';
+import { getBridgeConfigSnapshot, initFeatureEligibility, subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { preloadTokenList } from 'lib/token-list/runtime';
@@ -25,13 +25,17 @@ const INITIALIZATION_FAILED: GeoLookup = {
   }
 };
 
+const getPublishedGeo = () => getBridgeConfigSnapshot().geo;
+
 export const WalletAccessGate: FC<PropsWithChildren<{ preloadDisplayMetadata?: boolean }>> = ({
   children,
   preloadDisplayMetadata = false
 }) => {
   const { t } = useTranslation();
   const [endpointsReady, setEndpointsReady] = useState(false);
-  const [geo, setGeo] = useState<GeoLookup>({ state: 'loading' });
+  const [initialGeo, setInitialGeo] = useState<GeoLookup>({ state: 'loading' });
+  const publishedGeo = useSyncExternalStore(subscribeBridgeConfig, getPublishedGeo);
+  const geo = publishedGeo?.state === 'ready' ? publishedGeo : initialGeo;
   useUserVisibleError(
     geo.state === 'failed' ? 'walletAccessUnavailableBody' : null,
     'startup',
@@ -66,7 +70,7 @@ export const WalletAccessGate: FC<PropsWithChildren<{ preloadDisplayMetadata?: b
       })
       .then(result => {
         markSidebarStartup('eligibility-end');
-        if (mounted) setGeo(result);
+        if (mounted) setInitialGeo(result);
       });
     return () => {
       mounted = false;

@@ -5,16 +5,26 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { GeoLookup } from 'lib/remote-config/geo';
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { WalletAccessGate } from './WalletAccessGate';
 
 const mockLoadEndpoints = jest.fn<Promise<void>, []>();
 const mockInitEligibility = jest.fn<Promise<GeoLookup>, []>();
+const mockGetBridgeConfigSnapshot = jest.fn<BridgeConfigSnapshot, []>();
+const mockBridgeConfigListeners = new Set<() => void>();
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({ loadEndpointOverrides: () => mockLoadEndpoints() }));
-jest.mock('lib/remote-config/runtime', () => ({ initFeatureEligibility: () => mockInitEligibility() }));
+jest.mock('lib/remote-config/runtime', () => ({
+  initFeatureEligibility: () => mockInitEligibility(),
+  getBridgeConfigSnapshot: () => mockGetBridgeConfigSnapshot(),
+  subscribeBridgeConfig: (listener: () => void) => {
+    mockBridgeConfigListeners.add(listener);
+    return () => mockBridgeConfigListeners.delete(listener);
+  }
+}));
 jest.mock('lib/telemetry/user-visible-error', () => ({
   ...jest.requireActual('lib/telemetry/user-visible-error'),
   reportUserVisibleError: jest.fn()
@@ -66,6 +76,14 @@ function RecoveryForm({ completion, onMount }: { completion: Promise<void>; onMo
 beforeEach(() => {
   mockLoadEndpoints.mockReset().mockResolvedValue(undefined);
   mockInitEligibility.mockReset().mockResolvedValue(allowed);
+  mockGetBridgeConfigSnapshot.mockReset().mockReturnValue({
+    network: 'testnet',
+    status: 'loading',
+    hydrated: false,
+    config: null,
+    derived: null,
+    lastFetch: null
+  });
 });
 
 const restricted: GeoLookup = {
@@ -159,6 +177,21 @@ describe('WalletAccessGate startup only', () => {
     expect(screen.getByTestId('wallet-access-gate')).toHaveAttribute('data-access-state', 'restricted');
     expect(screen.queryByText('Private wallet')).toBeNull();
     expect(mockInitEligibility).toHaveBeenCalledTimes(1);
+  });
+
+  it('locks the mounted wallet when startup recovery publishes a wallet denial', async () => {
+    mockInitEligibility.mockResolvedValue(lookupFailed);
+    render(<WalletAccessGate>Private wallet</WalletAccessGate>);
+    await act(async () => {});
+    expect(screen.getByText('Private wallet')).toBeVisible();
+
+    act(() => {
+      mockGetBridgeConfigSnapshot.mockReturnValue({ ...mockGetBridgeConfigSnapshot(), geo: restricted });
+      mockBridgeConfigListeners.forEach(listener => listener());
+    });
+
+    expect(screen.queryByText('Private wallet')).toBeNull();
+    expect(screen.getByTestId('wallet-access-gate')).toHaveAttribute('data-access-state', 'restricted');
   });
 
   it('keeps the same wallet tree when a wallet:true decision arrives after mount', async () => {
