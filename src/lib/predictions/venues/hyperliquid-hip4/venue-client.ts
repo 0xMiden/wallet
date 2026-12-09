@@ -20,6 +20,19 @@ export interface BuildHip4VenueOptions {
   onWsStaleChange?: (stale: boolean) => void;
 }
 
+function buildPassiveDisconnectedWsConnection(): PredictionWsConnection {
+  const noopUnsub = () => {};
+  return {
+    subscribeOutcomeBook: () => noopUnsub,
+    subscribeOutcomeCandles: () => noopUnsub,
+    subscribeUserEvents: () => noopUnsub,
+    subscribeOrderUpdates: () => noopUnsub,
+    getStatus: () => 'disconnected',
+    isFeedStale: () => false,
+    reset: () => {}
+  };
+}
+
 /**
  * Builds the Hyperliquid HIP-4 implementation of `PredictionVenueClient`.
  */
@@ -40,6 +53,7 @@ export function buildHyperliquidHip4VenueClient(opts: BuildHip4VenueOptions): Pr
   });
   let wsConn: PredictionWsConnection | null = null;
   let unsubWsReset: (() => void) | null = null;
+  let disposed = false;
 
   return {
     venueId: 'hyperliquid-hip4',
@@ -55,8 +69,9 @@ export function buildHyperliquidHip4VenueClient(opts: BuildHip4VenueOptions): Pr
     fetchUserNonFundingLedgerUpdates: (user, startTime, endTime, signal) =>
       info.fetchUserNonFundingLedgerUpdates(user, startTime, endTime, signal),
     fetchUserRole: (user, signal) => info.fetchUserRole(user, signal),
-    fetchSettledOutcome: (outcomeId, signal) => info.fetchSettledOutcome(outcomeId, signal),
-    fetchSettledOutcomesForHoldings: (outcomeIds, signal) => info.fetchSettledOutcomesForHoldings(outcomeIds, signal),
+    fetchSettledOutcome: (outcomeId, signal, scalarBounds) => info.fetchSettledOutcome(outcomeId, signal, scalarBounds),
+    fetchSettledOutcomesForHoldings: (outcomeIds, signal, scalarBoundsByOutcome) =>
+      info.fetchSettledOutcomesForHoldings(outcomeIds, signal, scalarBoundsByOutcome),
     ensureAgentApproved: (accountPublicKey, burnerIndex, o) =>
       exchange.ensureAgentApproved(accountPublicKey, burnerIndex, o),
     placeOrder: input => exchange.placeOrder(input),
@@ -82,6 +97,9 @@ export function buildHyperliquidHip4VenueClient(opts: BuildHip4VenueOptions): Pr
     reconcilePendingOrders: user =>
       exchange.reconcilePendingOrders?.(user) ?? Promise.resolve({ matched: [], remaining: 0 }),
     getWsConnection() {
+      if (disposed) {
+        return buildPassiveDisconnectedWsConnection();
+      }
       if (!wsConn) {
         const created = buildHip4WsConnection({
           wsUrl,
@@ -95,6 +113,7 @@ export function buildHyperliquidHip4VenueClient(opts: BuildHip4VenueOptions): Pr
       return wsConn;
     },
     dispose() {
+      disposed = true;
       exchange.clearCache();
       unsubWsReset?.();
       unsubWsReset = null;

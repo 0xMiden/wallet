@@ -1,6 +1,6 @@
 import BigNumber from 'bignumber.js';
 
-import { complementPrice, isValidOutcomePriceString, quantizeOutcomePrice } from './precision';
+import { complementPrice, quantizeOutcomePrice } from './precision';
 import type { L2BookLevel } from './types';
 
 export const BUILDER_FEE_DENOMINATOR = 10_000;
@@ -148,12 +148,15 @@ export function estimateBookDepthFill(levels: L2BookLevel[], shares: number, fal
   let remaining = shares;
   let totalNotional = new BigNumber(0);
   let filled = 0;
+  let firstValidPx: number | null = null;
   let worstPx: string | null = null;
 
   for (const level of levels) {
     const lvSz = Number(level.sz);
     const lvPx = level.px;
-    if (!Number.isFinite(lvSz) || lvSz <= 0 || !isValidOutcomePriceString(lvPx)) continue;
+    const lvPxNum = Number(lvPx);
+    if (!Number.isFinite(lvSz) || lvSz <= 0 || !Number.isFinite(lvPxNum) || lvPxNum <= 0 || lvPxNum >= 1) continue;
+    if (firstValidPx === null) firstValidPx = lvPxNum;
     const take = Math.min(remaining, lvSz);
     totalNotional = totalNotional.plus(new BigNumber(take).times(lvPx));
     filled += take;
@@ -172,7 +175,8 @@ export function estimateBookDepthFill(levels: L2BookLevel[], shares: number, fal
     };
   }
   const avg = quantizeOutcomePrice(totalNotional.div(filled), 'nearest');
-  const midRef = fallbackMid && Number(fallbackMid) > 0 ? Number(fallbackMid) : Number(levels[0]?.px ?? avg);
+  const fallbackNum = fallbackMid !== undefined ? Number(fallbackMid) : Number.NaN;
+  const midRef = Number.isFinite(fallbackNum) && fallbackNum > 0 ? fallbackNum : (firstValidPx ?? Number(avg));
   const slippagePct = midRef > 0 ? Math.abs(((Number(avg) - midRef) / midRef) * 100) : 0;
 
   return {

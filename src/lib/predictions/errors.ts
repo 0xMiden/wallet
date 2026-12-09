@@ -45,6 +45,10 @@ export function classifyPredictionsError(
           : String(raw ?? 'Unknown Predictions error');
   const lc = text.toLowerCase();
 
+  if (raw instanceof SyntaxError || (raw instanceof Error && raw.name === 'SyntaxError')) {
+    return new PredictionsError('NETWORK', fallbackId, text, true, text);
+  }
+
   if (lc.includes('predictions_close_only') || lc.includes('close-only') || lc.includes('selling existing')) {
     return new PredictionsError('CLOSE_ONLY', 'predictionsPositionActionFailed', text, false, text);
   }
@@ -93,7 +97,32 @@ export function classifyPredictionsError(
     lc.includes('timed out') ||
     lc.includes('network') ||
     lc.includes('failed to fetch') ||
-    lc.includes('http 5')
+    lc.includes('load failed') ||
+    lc.includes('fetch failed') ||
+    lc.includes('http 408') ||
+    lc.includes('http 5') ||
+    lc.includes('econnreset') ||
+    lc.includes('econnrefused') ||
+    lc.includes('etimedout') ||
+    lc.includes('enotfound') ||
+    lc.includes('ehostunreach') ||
+    lc.includes('enetunreach') ||
+    lc.includes('epipe') ||
+    lc.includes('esockettimedout') ||
+    lc.includes('eai_again') ||
+    lc.includes('socket hang up') ||
+    lc.includes('connection reset') ||
+    lc.includes('connection refused') ||
+    lc.includes('connection closed') ||
+    lc.includes('unexpected end of json') ||
+    lc.includes('unexpected token') ||
+    lc.includes('is not valid json') ||
+    lc.includes('json parse error') ||
+    lc.includes('json.parse:') ||
+    lc.includes('unterminated string in json') ||
+    lc.includes('in json at position') ||
+    lc.includes('expected property name') ||
+    lc.includes('invalid hyperliquid exchange response')
   ) {
     return new PredictionsError('NETWORK', fallbackId, text, true, text);
   }

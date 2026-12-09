@@ -4,6 +4,7 @@ import {
   parsePipeVariables,
   readCachedOutcomeTitles,
   resolveHip4OutcomeCopy,
+  resolveHip4QuestionTitle,
   sanitizePredictionDisplayText,
   writeCachedOutcomeTitles
 } from './templates';
@@ -232,5 +233,36 @@ describe('HIP-4 template resolution and zero-leak sanitizer', () => {
       sideSpecs: [{ name: 'Yes' }, { name: 'No' }]
     });
     expect(participant.shortLabel).toBe('Barcelona');
+  });
+
+  it('resolves question titles without outcome cachedTitles or Market #<id> fallbacks', () => {
+    expect(
+      resolveHip4QuestionTitle(
+        {
+          name: 'template:sportsContestResult',
+          description: 'participantA:Barcelona|participantB:Real Madrid|competition:La Liga'
+        },
+        [{ id: 'sportsContestResult', name: '{participantA} vs {participantB} ({competition})' }]
+      )
+    ).toBe('Barcelona vs Real Madrid (La Liga)');
+
+    expect(
+      resolveHip4QuestionTitle({
+        name: 'category:macro|Federal Reserve Decision',
+        description: ''
+      })
+    ).toBe('Federal Reserve Decision');
+
+    expect(
+      resolveHip4QuestionTitle(
+        {
+          name: 'template:missingTemplate',
+          description: 'category:sports'
+        },
+        []
+      )
+    ).toBeUndefined();
+
+    expect(resolveHip4QuestionTitle({ name: '', description: '' }, [])).toBeUndefined();
   });
 });

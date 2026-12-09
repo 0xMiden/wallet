@@ -163,37 +163,76 @@ export function classifyPredictionCategory(text: string, vars?: Map<string, stri
   return 'other';
 }
 
-export function resolveHip4OutcomeCopy(
-  raw: RawHip4OutcomeMetaEntry,
-  templates: RawHip4OutcomeTemplate[] = [],
-  cachedTitles?: Record<string, CachedOutcomeTitleEntry>
-): ResolvedOutcomeCopy {
-  const vars = parsePipeVariables(raw.description);
-  const nameTemplateMatch = raw.name.match(/^template:([^\s|]+)/i);
+interface ResolvedTemplateTitleParts {
+  vars: Map<string, string>;
+  templateName?: string;
+  matchedTemplate?: RawHip4OutcomeTemplate;
+  title?: string;
+}
+
+function resolveTemplateTitleParts(
+  rawName: string | undefined,
+  rawDescription: string | undefined,
+  templates: RawHip4OutcomeTemplate[]
+): ResolvedTemplateTitleParts {
+  const safeName = rawName ?? '';
+  const vars = parsePipeVariables(rawDescription);
+  const nameTemplateMatch = safeName.match(/^template:([^\s|]+)/i);
   const templateName = vars.get('template') ?? nameTemplateMatch?.[1];
   const templateLc = templateName?.toLowerCase();
   const matchedTemplate = templateLc
     ? templates.find(t => t.id?.toLowerCase() === templateLc || t.name?.toLowerCase() === templateLc)
     : undefined;
 
-  const fallbackTitle = `Market #${raw.outcome}`;
   const rawCandidate =
     (matchedTemplate?.title && interpolateTemplateVars(matchedTemplate.title, vars)) ||
     (matchedTemplate?.question && interpolateTemplateVars(matchedTemplate.question, vars)) ||
     (matchedTemplate?.id && matchedTemplate?.name && interpolateTemplateVars(matchedTemplate.name, vars)) ||
     vars.get('question') ||
     vars.get('title') ||
-    interpolateTemplateVars(raw.name, vars);
+    interpolateTemplateVars(safeName, vars);
 
-  const cached = cachedTitles?.[String(raw.outcome)];
   const rawLooksOpaque =
     !rawCandidate ||
     /^template:/i.test(rawCandidate) ||
     /^#\d+$/.test(rawCandidate.trim()) ||
     Boolean(templateName && rawCandidate.trim().toLowerCase() === templateName.toLowerCase());
-  const title = rawLooksOpaque
-    ? (cached?.title ?? fallbackTitle)
-    : sanitizePredictionDisplayText(rawCandidate, cached?.title ?? fallbackTitle);
+  const sanitized = rawLooksOpaque ? '' : sanitizePredictionDisplayText(rawCandidate, '');
+
+  return {
+    vars,
+    templateName,
+    matchedTemplate,
+    title: sanitized.length > 0 ? sanitized : undefined
+  };
+}
+
+/**
+ * Resolves a HIP-4 question group title without consulting outcome-keyed `cachedTitles`
+ * or synthesizing `Market #<id>` fallbacks when question metadata is opaque or missing.
+ */
+export function resolveHip4QuestionTitle(
+  raw: { name?: string; description?: string },
+  templates: RawHip4OutcomeTemplate[] = []
+): string | undefined {
+  return resolveTemplateTitleParts(raw.name, raw.description, templates).title;
+}
+
+export function resolveHip4OutcomeCopy(
+  raw: RawHip4OutcomeMetaEntry,
+  templates: RawHip4OutcomeTemplate[] = [],
+  cachedTitles?: Record<string, CachedOutcomeTitleEntry>
+): ResolvedOutcomeCopy {
+  const {
+    vars,
+    templateName,
+    matchedTemplate,
+    title: resolvedTitle
+  } = resolveTemplateTitleParts(raw.name, raw.description, templates);
+
+  const fallbackTitle = `Market #${raw.outcome}`;
+  const cached = cachedTitles?.[String(raw.outcome)];
+  const title = resolvedTitle ?? cached?.title ?? fallbackTitle;
 
   const shortCandidate =
     vars.get('shortName') ??

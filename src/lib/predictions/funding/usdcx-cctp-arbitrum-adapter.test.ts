@@ -3,6 +3,7 @@ import type { Address, Hex } from 'viem';
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
 import { CCTP_CLOSE_ONLY_REFUND_NOTE } from 'lib/perps/funding/cctp-arbitrum-core';
 import * as LockModule from 'lib/perps/lock';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
 import type { PredictionsSignerPort } from 'lib/predictions/signing';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
@@ -509,5 +510,185 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
     expect(ok.transfer.status).toBe('submitted');
     expect(usdClassTransfer).not.toHaveBeenCalled();
     expect(ok.transfer.expectedNetUsd).toBe('9');
+  });
+
+  it('rolls back 429 Spot-first deficit across restarts and clears on definite/submitted outcomes', async () => {
+    let now = 2_000_000;
+    let storedRows: IPredictionsTransfer[] = [];
+    const transferStore = {
+      add: jest.fn(async (row: IPredictionsTransfer) => {
+        storedRows.push(row);
+      }),
+      update: jest.fn(async (id: string, patch: Partial<IPredictionsTransfer>) => {
+        storedRows = storedRows.map(r => (r.id === id ? { ...r, ...patch } : r));
+      }),
+      listNonTerminalByBurner: jest.fn(async () => [])
+    };
+
+    const fetchClearinghouseState = jest.fn(async () => ({
+      marginSummary: { accountValue: '1', totalNtlPos: '0', totalRawUsd: '1', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '1', totalNtlPos: '0', totalRawUsd: '1', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: '1',
+      assetPositions: [],
+      time: 1
+    }));
+    const fetchSpotClearinghouseState = jest.fn(async () => ({
+      balances: [{ coin: 'USDC', token: 0, total: '10', hold: '0' }]
+    }));
+    const fetchUserNonFundingLedgerUpdates = jest.fn(async () => []);
+    const usdClassTransfer = jest.fn(async () => {});
+    const withdraw3 = jest.fn(async () => {});
+    const readRelayAccountFn = jest.fn(async () => ({
+      mode: 'deduct' as const,
+      balances: [{ token: USDC, balance: 0n }],
+      needsAuthorization: false,
+      sequence: 0n
+    }));
+
+    const adapter1 = buildUsdcxCctpPredictionsArbitrumAdapter({
+      venueClient: {
+        fetchSpotClearinghouseState,
+        fetchClearinghouseState,
+        fetchUserNonFundingLedgerUpdates: fetchUserNonFundingLedgerUpdates as never,
+        usdClassTransfer,
+        withdraw3
+      },
+      signer: {} as PredictionsSignerPort,
+      transferStore,
+      readRelayAccountFn: readRelayAccountFn as never,
+      getNow: () => now
+    });
+
+    // Ambiguous 429 Spot-first withdraw3 + 120s negative ledger reconciliation on a FRESH adapter instance rolls back persisted perpDeficit.
+    now = 3_000_000;
+    usdClassTransfer.mockClear();
+    fetchClearinghouseState.mockResolvedValue({
+      marginSummary: { accountValue: '25', totalNtlPos: '0', totalRawUsd: '25', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '25', totalNtlPos: '0', totalRawUsd: '25', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: '25',
+      assetPositions: [],
+      time: 1
+    });
+    withdraw3.mockRejectedValueOnce(new Error('HTTP 429 rate limited'));
+    await expect(
+      adapter1.executeWithdraw({
+        snapshot: SNAPSHOT,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '30',
+        slippageBps: 50,
+        credential: {} as never
+      })
+    ).rejects.toThrow(/429/);
+
+    expect(storedRows).toHaveLength(1);
+    const pendingWithdrawRow = storedRows[0]!;
+    expect(usdClassTransfer).toHaveBeenCalledTimes(1); // 5 moved Spot->Perp, no immediate rollback on 429
+
+    // Fresh adapter instance after 120s with withdrawable clamped to 3 (< 5 deficit) and no withdrawal on ledger:
+    now = 3_125_000;
+    usdClassTransfer.mockClear();
+    fetchClearinghouseState.mockResolvedValue({
+      marginSummary: { accountValue: '3', totalNtlPos: '0', totalRawUsd: '3', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '3', totalNtlPos: '0', totalRawUsd: '3', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: '3',
+      assetPositions: [],
+      time: 1
+    });
+    fetchUserNonFundingLedgerUpdates.mockResolvedValue([]);
+
+    const adapter2 = buildUsdcxCctpPredictionsArbitrumAdapter({
+      venueClient: {
+        fetchSpotClearinghouseState,
+        fetchClearinghouseState,
+        fetchUserNonFundingLedgerUpdates: fetchUserNonFundingLedgerUpdates as never,
+        usdClassTransfer,
+        withdraw3
+      },
+      signer: {} as PredictionsSignerPort,
+      transferStore,
+      readRelayAccountFn: readRelayAccountFn as never,
+      getNow: () => now
+    });
+
+    const negPoll = await adapter2.pollTransferStatus(pendingWithdrawRow, SNAPSHOT, { closeOnly: false });
+    expect(negPoll).toMatchObject({ status: 'failed' });
+    expect(usdClassTransfer).toHaveBeenCalledWith(
+      'mainnet',
+      'acc1',
+      0,
+      BURNER.toLowerCase(),
+      '3',
+      false,
+      expect.any(AbortSignal)
+    );
+
+    // Must not double-sweep on repeated poll once deficit rollback completes, nor sweep when closeOnly: true.
+    usdClassTransfer.mockClear();
+    expect(await adapter2.pollTransferStatus(pendingWithdrawRow, SNAPSHOT, { closeOnly: false })).toMatchObject({
+      status: 'failed'
+    });
+    expect(usdClassTransfer).not.toHaveBeenCalled();
+
+    // Close-Only guard on a second ambiguous 429 withdrawal must skip Perp->Spot rollback.
+    storedRows = [];
+    withdraw3.mockRejectedValueOnce(new Error('HTTP 429 rate limited'));
+    fetchClearinghouseState.mockResolvedValue({
+      marginSummary: { accountValue: '25', totalNtlPos: '0', totalRawUsd: '25', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '25', totalNtlPos: '0', totalRawUsd: '25', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: '25',
+      assetPositions: [],
+      time: 1
+    });
+    await expect(
+      adapter2.executeWithdraw({
+        snapshot: SNAPSHOT,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '30',
+        slippageBps: 50,
+        credential: {} as never
+      })
+    ).rejects.toThrow(/429/);
+    const closeOnlyRow = storedRows[0]!;
+    now += 125_000;
+    usdClassTransfer.mockClear();
+    expect(await adapter2.pollTransferStatus(closeOnlyRow, SNAPSHOT, { closeOnly: true })).toMatchObject({
+      status: 'failed'
+    });
+    expect(usdClassTransfer).not.toHaveBeenCalled();
+
+    // Definite withdraw3 error and normal submitted Spot-first withdrawal both clear persisted movedPerpDeficit.
+    withdraw3.mockRejectedValueOnce(new Error('Invalid signature'));
+    await expect(
+      adapter2.executeWithdraw({
+        snapshot: SNAPSHOT,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '30',
+        slippageBps: 50,
+        credential: {} as never
+      })
+    ).rejects.toThrow('Invalid signature');
+    const submittedSpotFirst = await adapter2.executeWithdraw({
+      snapshot: SNAPSHOT,
+      accountPublicKey: 'acc1',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '30',
+      slippageBps: 50,
+      credential: {} as never
+    });
+    const persistedDeficits = (await getStorageProvider().get(['predictions_cctp_moved_perp_deficit_v1']))
+      ?.predictions_cctp_moved_perp_deficit_v1 as Record<string, string> | undefined;
+    expect(persistedDeficits?.[submittedSpotFirst.transfer.id]).toBeUndefined();
+    expect(persistedDeficits?.[closeOnlyRow.id]).toBe('5');
   });
 });

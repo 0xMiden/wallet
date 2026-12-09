@@ -12,6 +12,7 @@ import type {
   PredictionBurnerAccountSnapshot,
   PredictionHoldingPosition,
   PredictionOutcomeMarket,
+  PredictionScalarBounds,
   PredictionSettledOutcome
 } from 'lib/predictions/types';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
@@ -34,7 +35,14 @@ export function isMissingEvmKeyError(err: unknown): boolean {
 /**
  * Syncs `hasActiveTransfers` from Dexie `predictionsTransfers` for `accountPublicKey`.
  */
-export async function syncActivePredictionsTransfers(accountPublicKey: string): Promise<boolean | undefined> {
+export async function syncActivePredictionsTransfers(
+  accountPublicKey: string,
+  expectedEpoch?: number
+): Promise<boolean | undefined> {
+  const epochAtStart = expectedEpoch ?? usePredictionsStore.getState().sessionEpoch;
+  if (usePredictionsStore.getState().sessionEpoch !== epochAtStart) {
+    return undefined;
+  }
   try {
     const activeRows = await Repo.predictionsTransfers
       .filter(
@@ -46,6 +54,9 @@ export async function syncActivePredictionsTransfers(accountPublicKey: string): 
       .toArray();
     const active = activeRows.length > 0;
     const latest = usePredictionsStore.getState();
+    if (latest.sessionEpoch !== epochAtStart) {
+      return undefined;
+    }
     if (!latest.hydratedAccountPublicKey || latest.hydratedAccountPublicKey === accountPublicKey) {
       latest.setHasActiveTransfers(active);
     }
@@ -76,13 +87,22 @@ export async function fetchPredictionBurnerAccountSnapshot(
   >,
   burner: Pick<PredictionsBurnerMetadata, 'index' | 'address'>,
   markets: PredictionOutcomeMarket[],
-  prevSnapshot?: PredictionBurnerAccountSnapshot
+  prevSnapshot?: PredictionBurnerAccountSnapshot,
+  signal?: AbortSignal
 ): Promise<FetchPredictionBurnerSnapshotResult> {
+  if (signal?.aborted) {
+    return { snapshot: prevSnapshot ?? null, settledOutcomes: {}, ok: false };
+  }
+
   const [chRes, spotRes, ordersRes] = await Promise.allSettled([
-    venueClient.fetchClearinghouseState(burner.address),
-    venueClient.fetchSpotClearinghouseState(burner.address),
-    venueClient.fetchFrontendOpenOrders(burner.address)
+    venueClient.fetchClearinghouseState(burner.address, signal),
+    venueClient.fetchSpotClearinghouseState(burner.address, signal),
+    venueClient.fetchFrontendOpenOrders(burner.address, signal)
   ]);
+
+  if (signal?.aborted) {
+    return { snapshot: prevSnapshot ?? null, settledOutcomes: {}, ok: false };
+  }
 
   const chOk = chRes.status === 'fulfilled';
   const spotOk = spotRes.status === 'fulfilled';
@@ -141,13 +161,30 @@ export async function fetchPredictionBurnerAccountSnapshot(
     });
   }
 
+  const scalarBoundsByOutcome: Record<number, PredictionScalarBounds> = {};
+  for (const oid of heldOutcomeIds) {
+    const bounds = marketByOutcome.get(oid)?.scalarBounds;
+    if (bounds?.isScalar) {
+      scalarBoundsByOutcome[oid] = bounds;
+    }
+  }
+  const hasScalarBounds = Object.keys(scalarBoundsByOutcome).length > 0;
+
   // Query `settledOutcome` STRICTLY for outcome IDs with non-zero shares!
   const settledOutcomes =
     heldOutcomeIds.length > 0
-      ? await venueClient
-          .fetchSettledOutcomesForHoldings(heldOutcomeIds)
-          .catch(() => ({}) as Record<number, PredictionSettledOutcome>)
+      ? await (
+          hasScalarBounds
+            ? venueClient.fetchSettledOutcomesForHoldings(heldOutcomeIds, signal, scalarBoundsByOutcome)
+            : signal !== undefined
+              ? venueClient.fetchSettledOutcomesForHoldings(heldOutcomeIds, signal)
+              : venueClient.fetchSettledOutcomesForHoldings(heldOutcomeIds)
+        ).catch(() => ({}) as Record<number, PredictionSettledOutcome>)
       : {};
+
+  if (signal?.aborted) {
+    return { snapshot: prevSnapshot ?? null, settledOutcomes: {}, ok: false };
+  }
 
   let sharesValueUsd = 0;
   const holdings: PredictionHoldingPosition[] = rawHoldings.map(h => {
@@ -180,14 +217,20 @@ export async function fetchPredictionBurnerAccountSnapshot(
   let userRole: PerpsUserRole;
   if (hasWeight4FundsOrOrders || prevSnapshot?.activated) {
     userRole = prevSnapshot?.userRole && prevSnapshot.userRole !== 'missing' ? prevSnapshot.userRole : 'user';
+  } else if (signal?.aborted) {
+    return { snapshot: prevSnapshot ?? null, settledOutcomes: {}, ok: false };
   } else if (tryAcquireUserRoleSlot()) {
     try {
-      userRole = await venueClient.fetchUserRole(burner.address);
+      userRole = await venueClient.fetchUserRole(burner.address, signal);
     } catch {
       userRole = prevSnapshot?.userRole ?? 'missing';
     }
   } else {
     userRole = prevSnapshot?.userRole ?? 'missing';
+  }
+
+  if (signal?.aborted) {
+    return { snapshot: prevSnapshot ?? null, settledOutcomes: {}, ok: false };
   }
 
   const snapshot: PredictionBurnerAccountSnapshot = {
@@ -222,6 +265,9 @@ export function usePredictionsExposureBootstrap(
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let activeClient: PredictionVenueClient | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const store = usePredictionsStore.getState();
 
@@ -263,30 +309,34 @@ export function usePredictionsExposureBootstrap(
 
     store.setExposureChecking(true);
 
-    const scheduleRetry = (attempt: number) => {
-      if (cancelled || attempt >= MAX_BOOTSTRAP_RETRIES) return;
-      const delayMs = INITIAL_BOOTSTRAP_RETRY_DELAY_MS * 2 ** attempt;
-      retryTimer = setTimeout(() => {
-        if (!cancelled) void runAttempt(attempt + 1);
-      }, delayMs);
-    };
-
     const runAttempt = async (attempt: number) => {
-      if (cancelled) return;
+      const attemptEpoch = usePredictionsStore.getState().sessionEpoch;
+      const isAttemptStale = () =>
+        cancelled || signal.aborted || usePredictionsStore.getState().sessionEpoch !== attemptEpoch;
+
+      const scheduleRetry = () => {
+        if (isAttemptStale() || attempt >= MAX_BOOTSTRAP_RETRIES) return;
+        const delayMs = INITIAL_BOOTSTRAP_RETRY_DELAY_MS * 2 ** attempt;
+        retryTimer = setTimeout(() => {
+          if (!isAttemptStale()) void runAttempt(attempt + 1);
+        }, delayMs);
+      };
+
+      if (isAttemptStale()) return;
       let shouldRetry = false;
       try {
         await usePredictionsStore.getState().hydratePrefs({
           accountPublicKey,
           networkScope: snapshot.network ?? apiUrl
         });
-        if (cancelled) return;
+        if (isAttemptStale()) return;
 
-        const activeTransfers = await syncActivePredictionsTransfers(accountPublicKey);
-        if (cancelled) return;
+        const activeTransfers = await syncActivePredictionsTransfers(accountPublicKey, attemptEpoch);
+        if (isAttemptStale()) return;
 
         const { acceptedTermsVersion, hasRestoredBurners, exposureHydrated, hydratedAccountPublicKey, hydratedApiUrl } =
           usePredictionsStore.getState();
-        if (cancelled) return;
+        if (isAttemptStale()) return;
         if (!acceptedTermsVersion && !hasRestoredBurners && !activeTransfers) {
           usePredictionsStore.getState().setHydratedAccountPublicKey(accountPublicKey, apiUrl);
           return;
@@ -300,7 +350,7 @@ export function usePredictionsExposureBootstrap(
         try {
           list = await signer.predictionsListBurners(accountPublicKey);
         } catch (err) {
-          if (cancelled) return;
+          if (isAttemptStale()) return;
           if (isMissingEvmKeyError(err)) {
             const latest = usePredictionsStore.getState();
             latest.setBurnerLoadError('no-evm-key');
@@ -310,15 +360,18 @@ export function usePredictionsExposureBootstrap(
           }
           throw err;
         }
-        if (cancelled) return;
+        if (isAttemptStale()) return;
         const predStore = usePredictionsStore.getState();
         predStore.setHydratedAccountPublicKey(accountPublicKey, apiUrl);
+        if (usePredictionsStore.getState().sessionEpoch !== attemptEpoch) return;
         predStore.hydrateBurners(list);
 
         const client = createPredictionVenueClient(venueId, { apiUrl, wsUrl, signer });
+        activeClient = client;
         try {
           const results = await Promise.allSettled(
             list.map(async burner => {
+              if (isAttemptStale()) return false;
               const existingSnap = usePredictionsStore.getState().burnerSnapshots[burner.index];
               const prevSnapshot =
                 existingSnap && existingSnap.address.toLowerCase() === burner.address.toLowerCase()
@@ -329,11 +382,12 @@ export function usePredictionsExposureBootstrap(
                 client,
                 burner,
                 usePredictionsStore.getState().markets,
-                prevSnapshot
+                prevSnapshot,
+                signal
               );
               const latest = usePredictionsStore.getState();
               if (
-                cancelled ||
+                isAttemptStale() ||
                 latest.hydratedAccountPublicKey !== accountPublicKey ||
                 latest.hydratedApiUrl !== apiUrl
               ) {
@@ -349,26 +403,60 @@ export function usePredictionsExposureBootstrap(
             })
           );
 
-          if (cancelled) return;
+          if (isAttemptStale()) return;
           const postState = usePredictionsStore.getState();
           const hasHoldingsNeedingMarks = Object.values(postState.burnerSnapshots).some(s => s.holdings.length > 0);
           if (postState.markets.length === 0 && hasHoldingsNeedingMarks) {
             try {
-              const marketSnapshot = await client.fetchMarkets();
+              const marketSnapshot = await client.fetchMarkets(signal);
               const latestPost = usePredictionsStore.getState();
               if (
-                !cancelled &&
+                !isAttemptStale() &&
                 latestPost.hydratedAccountPublicKey === accountPublicKey &&
                 latestPost.hydratedApiUrl === apiUrl
               ) {
                 latestPost.applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups);
+
+                // Re-resolve holdings whose settlement requires market-derived scalar bounds (or settled flag).
+                const marketById = new Map(marketSnapshot.outcomes.map(m => [m.outcomeId, m]));
+                const unresolvedIds = new Set<number>();
+                const scalarBoundsByOutcome: Record<number, PredictionScalarBounds> = {};
+                const postMarketsState = usePredictionsStore.getState();
+                for (const snap of Object.values(postMarketsState.burnerSnapshots)) {
+                  for (const h of snap.holdings) {
+                    if (postMarketsState.settledOutcomes[h.outcomeId]) continue;
+                    const market = marketById.get(h.outcomeId);
+                    if (market && (market.scalarBounds?.isScalar || market.settled)) {
+                      unresolvedIds.add(h.outcomeId);
+                      if (market.scalarBounds?.isScalar) {
+                        scalarBoundsByOutcome[h.outcomeId] = market.scalarBounds;
+                      }
+                    }
+                  }
+                }
+                if (unresolvedIds.size > 0) {
+                  const reResolved = await client.fetchSettledOutcomesForHoldings(
+                    [...unresolvedIds],
+                    signal,
+                    Object.keys(scalarBoundsByOutcome).length > 0 ? scalarBoundsByOutcome : undefined
+                  );
+                  const latestAfterSettle = usePredictionsStore.getState();
+                  if (
+                    !isAttemptStale() &&
+                    latestAfterSettle.hydratedAccountPublicKey === accountPublicKey &&
+                    latestAfterSettle.hydratedApiUrl === apiUrl &&
+                    Object.keys(reResolved).length > 0
+                  ) {
+                    latestAfterSettle.applySettledOutcomes(reResolved);
+                  }
+                }
               }
             } catch {
               // Non-fatal: Holdings still show conservative mark fallback until Predictions opens
             }
           }
 
-          if (cancelled) return;
+          if (isAttemptStale()) return;
           const latestState = usePredictionsStore.getState();
           if (latestState.hydratedAccountPublicKey !== accountPublicKey || latestState.hydratedApiUrl !== apiUrl) {
             return;
@@ -381,14 +469,17 @@ export function usePredictionsExposureBootstrap(
             shouldRetry = true;
           }
         } finally {
+          if (activeClient === client) {
+            activeClient = null;
+          }
           client.dispose?.();
         }
       } catch {
-        shouldRetry = !cancelled;
+        shouldRetry = !isAttemptStale();
       } finally {
-        if (!cancelled) {
+        if (!isAttemptStale()) {
           if (shouldRetry && attempt < MAX_BOOTSTRAP_RETRIES) {
-            scheduleRetry(attempt);
+            scheduleRetry();
           } else {
             usePredictionsStore.getState().setExposureChecking(false);
           }
@@ -400,6 +491,9 @@ export function usePredictionsExposureBootstrap(
 
     return () => {
       cancelled = true;
+      controller.abort();
+      activeClient?.dispose?.();
+      activeClient = null;
       if (retryTimer !== undefined) {
         clearTimeout(retryTimer);
         retryTimer = undefined;

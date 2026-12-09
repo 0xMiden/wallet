@@ -33,4 +33,13 @@ describe('classifyPredictionsError', () => {
     // Exchange rejection containing bare "canceled" must NOT masquerade as USER_REJECTED
     expect(classifyPredictionsError('Order was never placed, already canceled, or filled').code).toBe('UNKNOWN');
   });
+
+  it('classifies WKWebView, HTTP 408, socket, and malformed JSON failures as NETWORK', () => {
+    expect(classifyPredictionsError(new TypeError('Load failed')).code).toBe('NETWORK');
+    expect(classifyPredictionsError(new Error('HTTP 408 Request Timeout')).code).toBe('NETWORK');
+    expect(classifyPredictionsError(new Error('read ECONNRESET')).code).toBe('NETWORK');
+    expect(classifyPredictionsError(new SyntaxError('Unexpected end of JSON input')).code).toBe('NETWORK');
+    expect(classifyPredictionsError(new SyntaxError('malformed payload')).code).toBe('NETWORK');
+    expect(classifyPredictionsError(new Error('Invalid Hyperliquid exchange response')).code).toBe('NETWORK');
+  });
 });

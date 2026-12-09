@@ -47,8 +47,8 @@ export function reconcilePredictionsTransfers(deps: {
         poll.status !== row.status ||
         nextSubstage !== row.substage ||
         nextSweepSince !== row.sweepPendingSince ||
-        poll.txHash !== row.txHash ||
-        poll.errorMessage !== row.errorMessage ||
+        (poll.txHash !== undefined && poll.txHash !== row.txHash) ||
+        (poll.errorMessage !== undefined && poll.errorMessage !== row.errorMessage) ||
         (poll.externalId !== undefined && poll.externalId !== row.externalId);
 
       if (!changed) return false;

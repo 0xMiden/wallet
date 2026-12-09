@@ -255,8 +255,20 @@ describe('MockHip4Exchange', () => {
     expect(await exchange.handleInfo({ type: 'outcomeTemplates' })).toBeInstanceOf(Array);
     expect(await exchange.handleInfo({ type: 'l2Book', coin: '#1011' })).toHaveProperty('levels');
     expect(await exchange.handleInfo({ type: 'l2Book', coin: '#99990' })).toHaveProperty('levels');
-    expect(await exchange.handleInfo({ type: 'candleSnapshot', coin: '#1010', interval: '1h' })).toBeInstanceOf(Array);
-    expect(await exchange.handleInfo({ type: 'candleSnapshot', coin: '#99990', interval: '1h' })).toBeInstanceOf(Array);
+    const candlesKnown = (await exchange.handleInfo({
+      type: 'candleSnapshot',
+      req: { coin: '#1010', interval: '1h', startTime: 1_000, endTime: 100_000_000 }
+    })) as Array<{ s: string; i: string; t: number; o: string; c: string; h: string; l: string }>;
+    expect(candlesKnown.length).toBe(16);
+    expect(candlesKnown[0]).toMatchObject({ s: '#1010', i: '1h' });
+    expect(Number(candlesKnown[0]!.h)).toBeGreaterThanOrEqual(Number(candlesKnown[0]!.l));
+    const candlesUnknown = (await exchange.handleInfo({
+      type: 'candleSnapshot',
+      req: { coin: '#99990', interval: '4h', startTime: 1_000, endTime: 100_000_000 }
+    })) as Array<{ s: string; i: string; c: string }>;
+    expect(candlesUnknown.length).toBe(16);
+    expect(candlesUnknown[0]).toMatchObject({ s: '#99990', i: '4h' });
+    expect(Number(candlesUnknown[candlesUnknown.length - 1]!.c)).toBeCloseTo(0.5, 2);
     expect(await exchange.handleInfo({ type: 'clearinghouseState', user: masterAccount.address })).toHaveProperty(
       'withdrawable',
       '0'

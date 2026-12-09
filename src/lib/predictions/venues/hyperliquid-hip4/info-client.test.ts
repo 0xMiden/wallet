@@ -115,6 +115,22 @@ describe('HIP-4 info client', () => {
     const noCandles = await info.fetchOutcomeCandles(5, 1, '1m', 0, 200);
     expect(noCandles[0]).toMatchObject({ o: '0.4', c: '0.3', h: '0.45', l: '0.2' });
     expect(invertCandlesForSide1(noCandles)[0]).toMatchObject({ o: '0.6', c: '0.7', h: '0.8', l: '0.55' });
+    expect(
+      invertCandlesForSide1([{ t: 10, T: 20, s: '#50', i: '1m', o: '0', c: '1', h: '1', l: '0', v: '1', n: 1 }])[0]
+    ).toMatchObject({
+      o: '0.9999',
+      c: '0.0001',
+      h: '0.9999',
+      l: '0.0001'
+    });
+    expect(
+      invertCandlesForSide1([{ t: 10, T: 20, s: '#50', i: '1m', o: 'NaN', c: '1', h: '1', l: '1', v: '1', n: 1 }])[0]
+    ).toMatchObject({
+      o: '0.5',
+      c: '0.0001',
+      h: '0.0001',
+      l: '0.0001'
+    });
 
     // Query scoped holdings (including deduplicated IDs) -> repeated calls hit immutable cache!
     const s1 = await info.fetchSettledOutcomesForHoldings([5, 5, 11]);
@@ -298,5 +314,128 @@ describe('HIP-4 info client', () => {
     expect(groups).toHaveLength(1);
     expect(groups[0]!.title).toBe('Barcelona vs Real Madrid (La Liga)');
     expect(groups[0]!.outcomes).toHaveLength(2);
+  });
+
+  it('does not collide questionId with outcome cachedTitles or emit Market #<id> when templates miss', async () => {
+    const storage = createMemoryStorage();
+    await storage.set({
+      'predictions_title_cache_v1:https://api.example': {
+        '50': {
+          title: 'UNRELATED OUTCOME 50 TITLE',
+          shortLabel: 'O50',
+          category: 'other',
+          sideLabels: ['Yes', 'No'],
+          updatedAt: 100
+        }
+      }
+    });
+    const fetchImpl = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { type: string };
+      if (body.type === 'outcomeMeta') {
+        return jsonRes({
+          outcomes: [
+            {
+              outcome: 1480,
+              name: 'Barcelona wins La Liga',
+              description: 'category:sports',
+              quoteToken: 'USDC'
+            }
+          ],
+          questions: [
+            {
+              question: 50,
+              name: 'template:missingTemplate',
+              description: 'category:sports',
+              namedOutcomes: [1480]
+            }
+          ]
+        });
+      }
+      if (body.type === 'outcomeTemplates') {
+        return jsonRes([]);
+      }
+      if (body.type === 'spotMetaAndAssetCtxs') {
+        return jsonRes([
+          { tokens: [{ name: 'USDC', index: 0 }], universe: [] },
+          [{ coin: '#14800', midPx: '0.5', markPx: '0.5', prevDayPx: '0.5', dayNtlVlm: '100' }]
+        ]);
+      }
+      return jsonRes([]);
+    }) as unknown as typeof fetch;
+
+    const info = buildHip4InfoClient({ apiUrl: 'https://api.example', fetchImpl, storage });
+    const { outcomes, groups } = await info.fetchMarkets();
+    expect(outcomes).toHaveLength(1);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.title).toBe('Barcelona wins La Liga');
+    expect(groups[0]!.title).not.toBe('UNRELATED OUTCOME 50 TITLE');
+    expect(groups[0]!.title).not.toBe('Market #50');
+  });
+
+  it('coalesces concurrent fetchSettledOutcome calls cleanly and hydrates scalar bounds on cold holdings lookup', async () => {
+    const settled5Deferred: { release?: () => void } = {};
+    const settled5Gate = new Promise<void>(resolve => {
+      settled5Deferred.release = resolve;
+    });
+    const calls: string[] = [];
+
+    const fetchImpl = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { type: string; outcome?: number };
+      calls.push(`${body.type}:${body.outcome ?? ''}`);
+      if (body.type === 'settledOutcome') {
+        if (body.outcome === 5) {
+          await settled5Gate;
+          return jsonRes({ settledPx: ['1', '0'], settledAt: 12345 });
+        }
+        if (body.outcome === 9) {
+          return jsonRes({ finalValue: 4000, settledAt: 54321 });
+        }
+        return jsonRes(null);
+      }
+      if (body.type === 'outcomeMeta') {
+        return jsonRes({
+          outcomes: [
+            {
+              outcome: 9,
+              name: 'ETH Q4 Range',
+              description: 'class:scalarPrice|low:2000|high:6000|unit:USD',
+              quoteToken: 'USDC',
+              sideSpecs: [{ name: 'Long' }, { name: 'Short' }]
+            }
+          ],
+          questions: []
+        });
+      }
+      if (body.type === 'outcomeTemplates') {
+        return jsonRes([]);
+      }
+      return jsonRes([]);
+    }) as unknown as typeof fetch;
+
+    const info = buildHip4InfoClient({ apiUrl: 'https://api.example', fetchImpl, storage: createMemoryStorage() });
+
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const p1 = info.fetchSettledOutcome(5, ac1.signal);
+    const p2 = info.fetchSettledOutcome(5, ac2.signal);
+    await Promise.resolve();
+    ac1.abort();
+    settled5Deferred.release?.();
+
+    const [r1, r2] = await Promise.allSettled([p1, p2]);
+    expect(r1.status).toBe('rejected');
+    expect(r2).toMatchObject({
+      status: 'fulfilled',
+      value: { outcomeId: 5, winningSide: 0, settleFractionSide0: 1 }
+    });
+    expect(calls.filter(c => c === 'settledOutcome:5')).toHaveLength(1);
+
+    // Cold fetchSettledOutcomesForHoldings on scalar outcome 9 must lazily resolve scalar bounds via outcomeMeta.
+    const coldScalar = await info.fetchSettledOutcomesForHoldings([9]);
+    expect(coldScalar[9]).toMatchObject({
+      outcomeId: 9,
+      settleFractionSide0: 0.5,
+      settledPxBySide: ['0.5', '0.5']
+    });
   });
 });

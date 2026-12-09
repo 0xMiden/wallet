@@ -1,5 +1,6 @@
 import type { Address } from 'viem';
 
+import { PerpsError } from 'lib/perps/errors';
 import { postPerpsJson } from 'lib/perps/transport';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import { computeScalarSettleFraction, invertYesBookToNoLevels } from 'lib/predictions/math';
@@ -25,8 +26,11 @@ import type { PredictionMarketSnapshot } from 'lib/predictions/venue';
 
 import { encodeOutcome, outcomeAssetId, outcomeBalanceCoin, outcomeCoin, parseOutcomeCoin } from './encoding';
 import {
+  extractScalarBounds,
+  parsePipeVariables,
   readCachedOutcomeTitles,
   resolveHip4OutcomeCopy,
+  resolveHip4QuestionTitle,
   writeCachedOutcomeTitles,
   type CachedOutcomeTitleEntry,
   type RawHip4OutcomeMetaEntry,
@@ -126,7 +130,8 @@ export interface Hip4InfoClient {
   ) => Promise<PredictionSettledOutcome | null>;
   fetchSettledOutcomesForHoldings: (
     outcomeIds: number[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    scalarBoundsByOutcome?: Record<number, PredictionScalarBounds>
   ) => Promise<Record<number, PredictionSettledOutcome>>;
 }
 
@@ -196,14 +201,22 @@ function safeProbabilityString(raw: string | null | undefined, fallback = '0.5')
   return isValidOutcomePriceString(raw) ? raw : quantizeOutcomePrice(n, 'nearest');
 }
 
+function invertClampedPrice(px: string): string {
+  const direct = complementPrice(px);
+  if (direct !== null) return direct;
+  const n = Number(px);
+  if (!Number.isFinite(n)) return '0.5';
+  return n >= 0.5 ? '0.0001' : '0.9999';
+}
+
 export function invertCandlesForSide1(bars: CandleBar[]): CandleBar[] {
   return bars.map(bar => {
-    const invLow = complementPrice(bar.h) ?? '0.0001';
-    const invHigh = complementPrice(bar.l) ?? '0.9999';
+    const invLow = invertClampedPrice(bar.h);
+    const invHigh = invertClampedPrice(bar.l);
     return {
       ...bar,
-      o: complementPrice(bar.o) ?? bar.o,
-      c: complementPrice(bar.c) ?? bar.c,
+      o: invertClampedPrice(bar.o),
+      c: invertClampedPrice(bar.c),
       h: Number(invHigh) >= Number(invLow) ? invHigh : invLow,
       l: Number(invLow) <= Number(invHigh) ? invLow : invHigh
     };
@@ -325,17 +338,11 @@ export function normalizeHip4Markets(
       existing.settled = existing.settled && outcome.settled;
     } else {
       const qMeta = outcome.questionId !== undefined ? questionMetaById.get(outcome.questionId) : undefined;
-      const groupTitle = qMeta?.name
-        ? resolveHip4OutcomeCopy(
-            { outcome: qMeta.question, name: qMeta.name, description: qMeta.description },
-            templates,
-            cachedTitles
-          ).title
-        : outcome.title;
+      const groupTitle = (qMeta ? resolveHip4QuestionTitle(qMeta, templates) : undefined) ?? outcome.title;
       groupsByKey.set(key, {
         groupKey: key,
         questionId: outcome.questionId,
-        title: groupTitle || outcome.title,
+        title: groupTitle,
         category: outcome.category,
         outcomes: [outcome],
         totalDayNtlVlm: addVlm,
@@ -392,6 +399,90 @@ function parseSettledOutcomeResponse(
   };
 }
 
+interface InflightCoalescedCall<T> {
+  promise: Promise<T>;
+  controller: AbortController;
+  waiters: number;
+}
+
+function createAbortError(): PerpsError {
+  return new PerpsError('NETWORK', 'perpsErrorNetwork', 'Request aborted', true);
+}
+
+function awaitWithCallerSignal<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+  onCallerAbort: () => void
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    onCallerAbort();
+    return Promise.reject(createAbortError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const handleAbort = () => {
+      if (settled) return;
+      settled = true;
+      onCallerAbort();
+      reject(createAbortError());
+    };
+    signal.addEventListener('abort', handleAbort, { once: true });
+    promise.then(
+      value => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', handleAbort);
+        resolve(value);
+      },
+      err => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', handleAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
+function runCoalescedWithSignal<K, T>(
+  inflight: Map<K, InflightCoalescedCall<T>>,
+  key: K,
+  signal: AbortSignal | undefined,
+  start: (internalSignal: AbortSignal) => Promise<T>
+): Promise<T> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  let entry = inflight.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const promise = start(controller.signal).finally(() => {
+      if (inflight.get(key) === entry) {
+        inflight.delete(key);
+      }
+    });
+    entry = { promise, controller, waiters: 0 };
+    inflight.set(key, entry);
+  }
+  entry.waiters += 1;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    entry!.waiters = Math.max(0, entry!.waiters - 1);
+  };
+  return awaitWithCallerSignal(entry.promise, signal, () => {
+    release();
+    if (entry!.waiters === 0) {
+      if (inflight.get(key) === entry) {
+        inflight.delete(key);
+      }
+      entry!.controller.abort();
+    }
+  }).finally(release);
+}
+
 export function buildHip4InfoClient(opts: {
   apiUrl: string;
   fetchImpl?: typeof fetch;
@@ -406,6 +497,25 @@ export function buildHip4InfoClient(opts: {
   // Permanent immutable cache for already-settled outcome resolutions + known scalar bounds.
   const settledCache = new Map<number, PredictionSettledOutcome>();
   const scalarBoundsByOutcome = new Map<number, PredictionScalarBounds>();
+  const inflightSettled = new Map<number, InflightCoalescedCall<RawSettledOutcomeResponse | null>>();
+  const inflightScalarMeta = new Map<'meta', InflightCoalescedCall<void>>();
+
+  const ensureScalarBoundsHydrated = (signal?: AbortSignal): Promise<void> =>
+    runCoalescedWithSignal(inflightScalarMeta, 'meta', signal, async internalSignal => {
+      try {
+        const meta = await postInfo<RawOutcomeMetaResponse>({ type: 'outcomeMeta' }, internalSignal);
+        const rawOutcomes = Array.isArray(meta?.outcomes) ? meta.outcomes : [];
+        for (const raw of rawOutcomes) {
+          if (typeof raw?.outcome !== 'number' || !Number.isSafeInteger(raw.outcome) || raw.outcome < 0) continue;
+          const bounds = extractScalarBounds(parsePipeVariables(raw.description));
+          if (bounds) {
+            scalarBoundsByOutcome.set(raw.outcome, bounds);
+          }
+        }
+      } catch (err) {
+        if (internalSignal.aborted) throw err;
+      }
+    });
 
   return {
     fetchOutcomeMeta(signal) {
@@ -522,32 +632,57 @@ export function buildHip4InfoClient(opts: {
     },
 
     async fetchSettledOutcome(outcomeId, signal, scalarBounds) {
+      if (signal?.aborted) {
+        throw createAbortError();
+      }
       const cached = settledCache.get(outcomeId);
       if (cached) return cached;
-      const res = await postInfo<RawSettledOutcomeResponse | null>(
-        { type: 'settledOutcome', outcome: outcomeId },
-        signal
+
+      const res = await runCoalescedWithSignal(inflightSettled, outcomeId, signal, internalSignal =>
+        postInfo<RawSettledOutcomeResponse | null>({ type: 'settledOutcome', outcome: outcomeId }, internalSignal)
       );
-      const parsed = parseSettledOutcomeResponse(outcomeId, res, scalarBounds ?? scalarBoundsByOutcome.get(outcomeId));
+      if (!res || typeof res !== 'object') return null;
+
+      let effectiveBounds = scalarBounds ?? scalarBoundsByOutcome.get(outcomeId);
+      const needsScalarBounds =
+        !Array.isArray(res.settledPx) &&
+        res.winningSide !== 0 &&
+        res.winningSide !== 1 &&
+        res.finalValue !== undefined &&
+        !effectiveBounds?.isScalar;
+      if (needsScalarBounds) {
+        await ensureScalarBoundsHydrated(signal);
+        const postHydrateCached = settledCache.get(outcomeId);
+        if (postHydrateCached) return postHydrateCached;
+        effectiveBounds = scalarBounds ?? scalarBoundsByOutcome.get(outcomeId);
+      }
+
+      const parsed = parseSettledOutcomeResponse(outcomeId, res, effectiveBounds);
       if (parsed) {
         settledCache.set(outcomeId, parsed);
       }
       return parsed;
     },
 
-    async fetchSettledOutcomesForHoldings(outcomeIds, signal) {
+    async fetchSettledOutcomesForHoldings(outcomeIds, signal, scalarBoundsMap) {
+      if (signal?.aborted) {
+        throw createAbortError();
+      }
       const uniqueIds = [...new Set(outcomeIds.filter(id => Number.isSafeInteger(id) && id >= 0))];
       const out: Record<number, PredictionSettledOutcome> = {};
       if (uniqueIds.length === 0) return out;
 
       await Promise.allSettled(
         uniqueIds.map(async id => {
-          const settled = await this.fetchSettledOutcome(id, signal);
+          const settled = await this.fetchSettledOutcome(id, signal, scalarBoundsMap?.[id]);
           if (settled) {
             out[id] = settled;
           }
         })
       );
+      if (signal?.aborted) {
+        throw createAbortError();
+      }
       return out;
     }
   };

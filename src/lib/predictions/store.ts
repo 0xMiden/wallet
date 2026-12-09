@@ -178,6 +178,7 @@ export type PredictionsBurnerLoadError = 'no-evm-key' | 'load-failed';
 
 export interface PredictionsStoreState {
   loaded: boolean;
+  sessionEpoch: number;
   burnerLoadError: PredictionsBurnerLoadError | null;
   exposureHydrated: boolean;
   hydratedAccountPublicKey: string | null;
@@ -236,6 +237,7 @@ export interface PredictionsStoreState {
 export const usePredictionsStore = create<PredictionsStoreState>()(
   subscribeWithSelector((set, get) => ({
     loaded: false,
+    sessionEpoch: 0,
     burnerLoadError: null,
     exposureHydrated: false,
     hydratedAccountPublicKey: null,
@@ -317,15 +319,22 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     },
 
     setHydratedAccountPublicKey(hydratedAccountPublicKey, hydratedApiUrl) {
-      set(state => ({
-        hydratedAccountPublicKey,
-        hydratedApiUrl:
+      set(state => {
+        const nextApiUrl =
           hydratedAccountPublicKey === null
             ? null
             : hydratedApiUrl !== undefined
               ? hydratedApiUrl
-              : state.hydratedApiUrl
-      }));
+              : state.hydratedApiUrl;
+        const accountSwitched =
+          state.hydratedAccountPublicKey !== null && state.hydratedAccountPublicKey !== hydratedAccountPublicKey;
+        const apiUrlSwitched = state.hydratedApiUrl !== null && state.hydratedApiUrl !== nextApiUrl;
+        return {
+          hydratedAccountPublicKey,
+          hydratedApiUrl: nextApiUrl,
+          sessionEpoch: accountSwitched || apiUrlSwitched ? state.sessionEpoch + 1 : state.sessionEpoch
+        };
+      });
     },
 
     setExposureHydrated(exposureHydrated) {
@@ -363,7 +372,13 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
 
     applyBurnerSnapshot(snapshot) {
       set(state => {
-        const nextSnapshots = { ...state.burnerSnapshots, [snapshot.burnerIndex]: snapshot };
+        const { nextSnapshots: remarkedIncoming } = remarkBurnerSnapshots(
+          { [snapshot.burnerIndex]: snapshot },
+          state.markets,
+          state.settledOutcomes
+        );
+        const remarkedSnapshot = remarkedIncoming[snapshot.burnerIndex] ?? snapshot;
+        const nextSnapshots = { ...state.burnerSnapshots, [snapshot.burnerIndex]: remarkedSnapshot };
         const rollup = rollupExposure(nextSnapshots);
         return {
           loaded: true,
@@ -501,8 +516,9 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
           // Ignore teardown errors
         }
       }
-      set({
+      set(state => ({
         loaded: false,
+        sessionEpoch: state.sessionEpoch + 1,
         burnerLoadError: null,
         exposureHydrated: false,
         hydratedAccountPublicKey: null,
@@ -531,7 +547,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         lastMidUpdateAt: null,
         feedStale: false,
         exposureChecking: true
-      });
+      }));
     }
   }))
 );

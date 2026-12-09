@@ -128,6 +128,33 @@ describe('Predictions precision, math, and error classification', () => {
       filledShares: 3,
       avgFillPrice: '0.6'
     });
+    expect(
+      estimateBookDepthFill(
+        [
+          { px: '0.50', sz: '10', n: 1 },
+          { px: '0.60', sz: '10', n: 1 }
+        ],
+        15
+      )
+    ).toMatchObject({
+      insufficientDepth: false,
+      filledShares: 15,
+      worstFillPrice: '0.60'
+    });
+    expect(
+      estimateBookDepthFill(
+        [
+          { px: '0.5', sz: '0', n: 1 },
+          { px: '0.7', sz: '10', n: 1 }
+        ],
+        5
+      )
+    ).toMatchObject({
+      insufficientDepth: false,
+      filledShares: 5,
+      avgFillPrice: '0.7',
+      slippagePct: 0
+    });
 
     const inv = invertYesBookToNoLevels(
       [

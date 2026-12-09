@@ -250,4 +250,102 @@ describe('Predictions Zustand store', () => {
     expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
     expect(usePredictionsStore.getState().watchlist).toEqual([]);
   });
+
+  it('re-marks applyBurnerSnapshot holdings against already-loaded markets/settledOutcomes and bumps sessionEpoch', () => {
+    const epoch0 = usePredictionsStore.getState().sessionEpoch;
+    expect(typeof epoch0).toBe('number');
+
+    usePredictionsStore.getState().setHydratedAccountPublicKey('acct-1', 'https://api.example');
+    const epoch1 = usePredictionsStore.getState().sessionEpoch;
+    usePredictionsStore.getState().setHydratedAccountPublicKey('acct-2', 'https://api.example');
+    const epoch2 = usePredictionsStore.getState().sessionEpoch;
+    expect(epoch2).toBeGreaterThan(epoch1);
+
+    usePredictionsStore.getState().resetOnLock();
+    const epoch3 = usePredictionsStore.getState().sessionEpoch;
+    expect(epoch3).toBeGreaterThan(epoch2);
+
+    usePredictionsStore.getState().hydrateBurners([
+      {
+        index: 0,
+        address: '0x1111111111111111111111111111111111111111',
+        alias: 'Predictions 1',
+        createdAt: 1
+      }
+    ]);
+    usePredictionsStore.getState().applyMarkets([
+      {
+        venue: 'hyperliquid-hip4',
+        outcomeId: 5,
+        title: 'Loaded Market 5',
+        shortLabel: 'M5',
+        description: '',
+        category: 'crypto',
+        sideSpecs: [
+          {
+            side: 0,
+            label: 'Yes',
+            shortLabel: 'Yes',
+            encoding: 50,
+            coin: '#50',
+            balanceCoin: '+50',
+            assetId: 100_000_050
+          },
+          {
+            side: 1,
+            label: 'No',
+            shortLabel: 'No',
+            encoding: 51,
+            coin: '#51',
+            balanceCoin: '+51',
+            assetId: 100_000_051
+          }
+        ],
+        yesPx: '0.72',
+        noPx: '0.28',
+        prevYesPx: '0.5',
+        change24hPct: 44,
+        dayNtlVlm: '100',
+        midPx: '0.72',
+        markPx: '0.72',
+        settled: false
+      }
+    ]);
+
+    usePredictionsStore.getState().applyBurnerSnapshot({
+      burnerIndex: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      userRole: 'user',
+      activated: true,
+      spotUsdcUsd: '0',
+      perpWithdrawableUsd: '0',
+      perpAccountValueUsd: '0',
+      outcomeSharesValueUsd: '5.0000',
+      clearinghouse: null,
+      spotBalances: [{ coin: '+50', token: 50, total: '10', hold: '0' }],
+      holdings: [
+        {
+          outcomeId: 5,
+          side: 0,
+          encoding: 50,
+          balanceCoin: '+50',
+          coin: '#50',
+          assetId: 100_000_050,
+          shares: '10',
+          holdShares: '0',
+          availableShares: '10',
+          markPx: '0.5',
+          marketValueUsd: '5.0000'
+        }
+      ],
+      openOrders: [],
+      updatedAt: 200
+    });
+
+    const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
+    expect(snap.holdings[0]!.markPx).toBe('0.72');
+    expect(snap.holdings[0]!.marketValueUsd).toBe('7.2000');
+    expect(snap.outcomeSharesValueUsd).toBe('7.2000');
+    expect(usePredictionsStore.getState().totalExposureUsd).toBe(7.2);
+  });
 });

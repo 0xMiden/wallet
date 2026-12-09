@@ -1,5 +1,5 @@
 import { PREDICTIONS_STALE_PRICE_MS, PREDICTIONS_WS_HEARTBEAT_MS } from 'lib/predictions/config';
-import type { PredictionMergedOrderBook } from 'lib/predictions/types';
+import type { CandleBar, PredictionMergedOrderBook } from 'lib/predictions/types';
 
 import { buildHip4WsConnection, type PredictionsWebSocketLike } from './ws-manager';
 
@@ -128,7 +128,8 @@ describe('HIP-4 WebSocket manager', () => {
       }
     });
 
-    const candles: unknown[] = [];
+    const candles: CandleBar[] = [];
+    const side0Candles: CandleBar[] = [];
     const userEvents: unknown[] = [];
     const orderUpdates: unknown[] = [];
     const u1 = conn.subscribeOutcomeCandles(5, 1, '1h', c => candles.push(c));
@@ -143,6 +144,7 @@ describe('HIP-4 WebSocket manager', () => {
     expect(conn.getStatus()).toBe('connected');
 
     // Subscribe secondary channels while open
+    const u0 = conn.subscribeOutcomeCandles(5, 0, '1h', c => side0Candles.push(c));
     const u2 = conn.subscribeUserEvents('0xABC', ev => userEvents.push(ev));
     const u3 = conn.subscribeOrderUpdates('0xABC', up => orderUpdates.push(up));
     expect(sock1.sent.length).toBeGreaterThanOrEqual(3);
@@ -151,17 +153,51 @@ describe('HIP-4 WebSocket manager', () => {
     sock1.onmessage?.({ data: '{broken' });
     sock1.emitMessage({ channel: 'candle', data: { coin: '#999', i: '1h', o: '0.4', c: '0.5', h: '0.6', l: '0.3' } });
     sock1.emitMessage({ channel: 'candle', data: { coin: '#50', i: '4h', o: '0.4', c: '0.5', h: '0.6', l: '0.3' } });
-    sock1.emitMessage({ channel: 'candle', data: { coin: '#50', i: '1h', o: '0.4', c: '0.5', h: '0.6', l: '0.3' } });
+    sock1.emitMessage({
+      channel: 'candle',
+      data: { coin: '#50', i: '1h', t: 100, T: 160, s: '#50', o: '0.4', c: '0.5', h: '0.6', l: '0.3', v: '10', n: 2 }
+    });
+    sock1.emitMessage({
+      channel: 'candle',
+      data: { coin: '#50', i: '1h', t: 160, T: 220, s: '#50', o: '0', c: '1', h: '1', l: '0', v: '1', n: 1 }
+    });
     sock1.emitMessage({ channel: 'userEvents', data: { fills: [] } });
     sock1.emitMessage({ channel: 'orderUpdates', data: [] });
 
-    expect(candles).toHaveLength(1);
+    expect(candles).toHaveLength(2);
+    expect(candles[0]).toMatchObject({
+      t: 100,
+      T: 160,
+      s: '#50',
+      i: '1h',
+      o: '0.6',
+      c: '0.5',
+      h: '0.7',
+      l: '0.4',
+      v: '10',
+      n: 2
+    });
+    expect(candles[1]).toMatchObject({ o: '0.9999', c: '0.0001', h: '0.9999', l: '0.0001' });
+    expect(side0Candles).toHaveLength(2);
+    expect(side0Candles[0]).toMatchObject({
+      t: 100,
+      T: 160,
+      s: '#50',
+      i: '1h',
+      o: '0.4',
+      c: '0.5',
+      h: '0.6',
+      l: '0.3',
+      v: '10',
+      n: 2
+    });
     expect(userEvents).toHaveLength(1);
     expect(orderUpdates).toHaveLength(1);
 
     // Unexpected close triggers reconnect backoff; reset clears everything cleanly
     sock1.close();
     expect(conn.getStatus()).toBe('disconnected');
+    u0();
     u1();
     u2();
     u3();

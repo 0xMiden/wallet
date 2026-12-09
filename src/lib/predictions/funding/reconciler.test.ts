@@ -106,4 +106,50 @@ describe('Predictions funding transfer reconciler', () => {
       sweepPendingSince: undefined
     });
   });
+
+  it('treats omitted txHash/errorMessage as no-ops during reconciliation', async () => {
+    const sampleRows: IPredictionsTransfer[] = [
+      {
+        id: 'live-1',
+        accountId: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'withdraw',
+        rail: 'usdcx-cctp',
+        status: 'submitted',
+        txHash: '0xexisting',
+        errorMessage: 'keep-existing-note',
+        amountUsd: '20',
+        createdAt: 3,
+        updatedAt: 3
+      }
+    ];
+
+    const rowMap = new Map(sampleRows.map(r => [r.id, r]));
+    const updateSpy = jest.fn(async () => {});
+    const pollSpy = jest.fn(async () => ({ status: 'submitted' as const }));
+    const customStore: PredictionsReconcileStore = {
+      listNonTerminal: async () => [...rowMap.values()],
+      getById: async id => rowMap.get(id),
+      getTransactionStatus: async () => ITransactionStatus.Completed,
+      update: updateSpy
+    };
+    const cctpAdapter = {
+      rail: 'usdcx-cctp',
+      pollTransferStatus: pollSpy
+    } as unknown as PredictionsFundingAdapter;
+
+    const result = await reconcilePredictionsTransfers({
+      accountId: 'acc1',
+      closeOnly: false,
+      adapters: [cctpAdapter],
+      snapshot: SNAPSHOT,
+      store: customStore,
+      getNow: () => 100
+    });
+
+    expect(result.updated).toBe(0);
+    expect(pollSpy).toHaveBeenCalledTimes(1);
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
 });

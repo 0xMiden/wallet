@@ -8,6 +8,7 @@ import {
   type CctpSharedNetworkDeps
 } from 'lib/perps/funding/cctp-arbitrum-core';
 import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
+import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import {
   PREDICTIONS_DUST_EXPOSURE_USD,
   PREDICTIONS_HYPERCORE_ACTIVATION_FEE_USD,
@@ -35,6 +36,8 @@ export const PREDICTIONS_CCTP_MIN_DEPOSIT_USD = 2;
 export const PREDICTIONS_CCTP_MIN_WITHDRAW_USD = 2.5;
 
 const HOP3_SWEEP_TIMEOUT_MS = 30 * 60_000;
+const MOVED_PERP_DEFICIT_STORAGE_KEY = 'predictions_cctp_moved_perp_deficit_v1';
+const MOVED_PERP_DEFICIT_MUTEX_KEY = 'predictions-cctp-moved-deficit';
 
 export interface UsdcxCctpPredictionsArbitrumAdapterDeps extends CctpSharedNetworkDeps {
   venueClient: Pick<
@@ -47,6 +50,8 @@ export interface UsdcxCctpPredictionsArbitrumAdapterDeps extends CctpSharedNetwo
   >;
   signer: PredictionsSignerPort;
   transferStore?: PredictionsTransferStore;
+  storage?: StorageProvider;
+  readRelayAccountFn?: CctpSharedNetworkDeps['fetchRelayAccount'];
 }
 
 function assertValidPredictionsCctpConfig(snapshot: BridgeConfigSnapshot) {
@@ -63,7 +68,63 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
   deps: UsdcxCctpPredictionsArbitrumAdapterDeps
 ): PredictionsFundingAdapter {
   const transferStore = deps.transferStore ?? buildDexiePredictionsTransferStore();
+  const storage = deps.storage ?? getStorageProvider();
   const getNow = deps.getNow ?? (() => Date.now());
+  const movedPerpDeficitMemory = new Map<string, string>();
+
+  async function readMovedPerpDeficitMap(): Promise<Record<string, string>> {
+    try {
+      const res = await storage.get([MOVED_PERP_DEFICIT_STORAGE_KEY]);
+      const raw = res?.[MOVED_PERP_DEFICIT_STORAGE_KEY];
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return {};
+      }
+      const out: Record<string, string> = {};
+      for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof value === 'string') {
+          out[key] = value;
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  async function saveMovedPerpDeficit(transferId: string, amountUsd: string): Promise<void> {
+    movedPerpDeficitMemory.set(transferId, amountUsd);
+    await withPerpsMutex(MOVED_PERP_DEFICIT_MUTEX_KEY, async () => {
+      try {
+        const current = await readMovedPerpDeficitMap();
+        current[transferId] = amountUsd;
+        await storage.set({ [MOVED_PERP_DEFICIT_STORAGE_KEY]: current });
+      } catch {
+        // Best-effort persistence; in-memory mirror remains populated.
+      }
+    });
+  }
+
+  async function readMovedPerpDeficit(transferId: string): Promise<string | undefined> {
+    const stored = await readMovedPerpDeficitMap();
+    if (Object.prototype.hasOwnProperty.call(stored, transferId)) {
+      return stored[transferId];
+    }
+    return movedPerpDeficitMemory.get(transferId);
+  }
+
+  async function clearMovedPerpDeficit(transferId: string): Promise<void> {
+    movedPerpDeficitMemory.delete(transferId);
+    await withPerpsMutex(MOVED_PERP_DEFICIT_MUTEX_KEY, async () => {
+      try {
+        const current = await readMovedPerpDeficitMap();
+        if (!Object.prototype.hasOwnProperty.call(current, transferId)) return;
+        delete current[transferId];
+        await storage.set({ [MOVED_PERP_DEFICIT_STORAGE_KEY]: current });
+      } catch {
+        // Best-effort cleanup.
+      }
+    });
+  }
 
   async function runHop3HyperCoreSweep(
     row: IPredictionsTransfer,
@@ -146,8 +207,9 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
     );
   }
 
-  return buildCctpArbitrumAdapterCore<IPredictionsTransfer, PredictionsFundingPollResult>({
+  const core = buildCctpArbitrumAdapterCore<IPredictionsTransfer, PredictionsFundingPollResult>({
     ...deps,
+    fetchRelayAccount: deps.fetchRelayAccount ?? deps.readRelayAccountFn,
     label: 'Predictions',
     minDepositUsd: PREDICTIONS_CCTP_MIN_DEPOSIT_USD,
     minWithdrawUsd: PREDICTIONS_CCTP_MIN_WITHDRAW_USD,
@@ -229,16 +291,18 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
                 try {
                   if (perpDeficit.gt(0)) {
                     throwIfAborted(signal);
+                    const movedUsd = formatPredictionsDecimal(perpDeficit);
                     await deps.venueClient.usdClassTransfer(
                       network,
                       input.accountPublicKey,
                       input.burnerIndex,
                       input.burnerAddress,
-                      formatPredictionsDecimal(perpDeficit),
+                      movedUsd,
                       true,
                       signal
                     );
                     movedDeficit = true;
+                    await saveMovedPerpDeficit(transferId, movedUsd);
                   }
 
                   throwIfAborted(signal);
@@ -270,6 +334,7 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
                       } catch {
                         // Preserve original withdraw failure if Close-Only / network blocks rollback.
                       }
+                      await clearMovedPerpDeficit(transferId);
                     }
                     await markPredictionsTransferFailedBestEffort(transferStore, transferId, err, getNow());
                   }
@@ -281,6 +346,9 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
                   status: 'submitted',
                   updatedAt
                 });
+                if (movedDeficit) {
+                  await clearMovedPerpDeficit(transferId);
+                }
                 return {
                   transfer: {
                     ...pendingRow,
@@ -312,5 +380,76 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
       }
       return null;
     }
-  }) as PredictionsFundingAdapter;
+  });
+
+  async function rollbackPendingMovedDeficit(
+    row: IPredictionsTransfer,
+    snapshot: BridgeConfigSnapshot,
+    opts?: PredictionsFundingPollOptions
+  ): Promise<void> {
+    const movedStr = await readMovedPerpDeficit(row.id);
+    if (!movedStr) return;
+    const movedBn = new BigNumber(movedStr);
+    if (!movedBn.isFinite() || movedBn.lte(0)) {
+      await clearMovedPerpDeficit(row.id);
+      return;
+    }
+    if (opts?.closeOnly === true) {
+      return;
+    }
+
+    const { isTestnet } = assertValidPredictionsCctpConfig(snapshot);
+    const network = isTestnet ? 'testnet' : 'mainnet';
+    const burnerAddr = row.burnerAddress.toLowerCase() as Address;
+    const outerSignal = opts?.signal;
+    throwIfAborted(outerSignal);
+
+    await withPerpsMutex(
+      `predictions-relay:${burnerAddr}`,
+      relayLockSignal =>
+        withLinkedSignal(outerSignal, relayLockSignal, relaySignal =>
+          withPerpsMutex(
+            `predictions-spot:${burnerAddr}`,
+            spotLockSignal =>
+              withLinkedSignal(relaySignal, spotLockSignal, async signal => {
+                throwIfAborted(signal);
+                const latestMovedStr = await readMovedPerpDeficit(row.id);
+                if (!latestMovedStr) return;
+                const ch = await deps.venueClient.fetchClearinghouseState(burnerAddr, signal);
+                const perpWithdrawable = BigNumber.max(0, new BigNumber(ch.withdrawable ?? '0'));
+                const rollbackAmount = BigNumber.min(new BigNumber(latestMovedStr), perpWithdrawable);
+                if (rollbackAmount.gt(0)) {
+                  await deps.venueClient.usdClassTransfer(
+                    network,
+                    row.accountId,
+                    row.burnerIndex,
+                    burnerAddr,
+                    formatPredictionsDecimal(rollbackAmount),
+                    false,
+                    signal
+                  );
+                }
+                await clearMovedPerpDeficit(row.id);
+              }),
+            90_000
+          )
+        ),
+      90_000
+    );
+  }
+
+  return {
+    ...core,
+    async pollTransferStatus(row, snapshot, opts) {
+      const result = await core.pollTransferStatus(row, snapshot, opts);
+      if (row.direction === 'withdraw' && row.status === 'pending') {
+        if (result.status === 'failed') {
+          await rollbackPendingMovedDeficit(row, snapshot, opts);
+        } else if (result.status !== 'pending') {
+          await clearMovedPerpDeficit(row.id);
+        }
+      }
+      return result;
+    }
+  } as PredictionsFundingAdapter;
 }

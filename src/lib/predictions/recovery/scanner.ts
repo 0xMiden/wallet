@@ -55,43 +55,54 @@ async function inspectBurnerIndex(
     PredictionVenueClient,
     'fetchClearinghouseState' | 'fetchSpotClearinghouseState' | 'fetchFrontendOpenOrders' | 'fetchUserRole'
   >,
-  throttleUserRole: () => Promise<void>
-): Promise<DiscoveredPredictionBurnerDetail> {
-  const address = await deriveAddress(index);
-  const [ch, spot, openOrders] = await Promise.all([
-    venueClient.fetchClearinghouseState(address),
-    venueClient.fetchSpotClearinghouseState(address),
-    venueClient.fetchFrontendOpenOrders(address)
-  ]);
+  throttleUserRole: () => Promise<void>,
+  signal?: AbortSignal
+): Promise<DiscoveredPredictionBurnerDetail | null> {
+  try {
+    const address = await deriveAddress(index);
+    const [ch, spot, openOrders] = await Promise.all([
+      venueClient.fetchClearinghouseState(address, signal),
+      venueClient.fetchSpotClearinghouseState(address, signal),
+      venueClient.fetchFrontendOpenOrders(address, signal)
+    ]);
+    if (signal?.aborted) return null;
 
-  const { spotUsdcUsd, shareCount } = summarizeSpotBalances(spot);
-  const chActive = hasClearinghouseActivity(ch);
-  const hasFundsOrOrders =
-    chActive || Number(spotUsdcUsd) > PREDICTIONS_DUST_EXPOSURE_USD || shareCount > 0 || openOrders.length > 0;
+    const { spotUsdcUsd, shareCount } = summarizeSpotBalances(spot);
+    const chActive = hasClearinghouseActivity(ch);
+    const hasFundsOrOrders =
+      chActive || Number(spotUsdcUsd) > PREDICTIONS_DUST_EXPOSURE_USD || shareCount > 0 || openOrders.length > 0;
 
-  if (hasFundsOrOrders) {
+    if (hasFundsOrOrders) {
+      return {
+        index,
+        address,
+        activatedOnHyperCore: true,
+        spotUsdcUsd,
+        perpWithdrawableUsd: ch.withdrawable,
+        outcomeSharesCount: shareCount,
+        hasOpenOrdersOrPositions: ch.assetPositions.length > 0 || openOrders.length > 0 || shareCount > 0
+      };
+    }
+
+    await throttleUserRole();
+    if (signal?.aborted) return null;
+
+    const role = await venueClient.fetchUserRole(address, signal);
+    if (signal?.aborted) return null;
+
     return {
       index,
       address,
-      activatedOnHyperCore: true,
-      spotUsdcUsd,
-      perpWithdrawableUsd: ch.withdrawable,
-      outcomeSharesCount: shareCount,
-      hasOpenOrdersOrPositions: ch.assetPositions.length > 0 || openOrders.length > 0 || shareCount > 0
+      activatedOnHyperCore: role !== 'missing',
+      spotUsdcUsd: '0',
+      perpWithdrawableUsd: '0',
+      outcomeSharesCount: 0,
+      hasOpenOrdersOrPositions: false
     };
+  } catch (err) {
+    if (signal?.aborted) return null;
+    throw err;
   }
-
-  await throttleUserRole();
-  const role = await venueClient.fetchUserRole(address);
-  return {
-    index,
-    address,
-    activatedOnHyperCore: role !== 'missing',
-    spotUsdcUsd: '0',
-    perpWithdrawableUsd: '0',
-    outcomeSharesCount: 0,
-    hasOpenOrdersOrPositions: false
-  };
 }
 
 function toPersistInputs(items: DiscoveredPredictionBurnerDetail[]): PredictionsDiscoveredBurnerInput[] {
@@ -129,8 +140,9 @@ export async function scanPredictionsBurners(opts: {
 
   for (let idx = startIndex; idx <= maxIndex; idx += 1) {
     if (opts.signal?.aborted) break;
+    const detail = await inspectBurnerIndex(idx, opts.deriveAddress, opts.venueClient, throttle, opts.signal);
+    if (opts.signal?.aborted || !detail) break;
     highestScannedIndex = idx;
-    const detail = await inspectBurnerIndex(idx, opts.deriveAddress, opts.venueClient, throttle);
     if (detail.activatedOnHyperCore) {
       discovered.push(detail);
       opts.onDiscovered?.(detail);
@@ -144,7 +156,7 @@ export async function scanPredictionsBurners(opts: {
     }
   }
 
-  if (opts.signer && discovered.length > 0) {
+  if (!opts.signal?.aborted && opts.signer && discovered.length > 0) {
     await opts.signer.predictionsRestoreBurners(opts.accountPublicKey, toPersistInputs(discovered));
   }
 
@@ -175,15 +187,16 @@ export async function scanNextPredictionsBurnerBatch(opts: {
 
   for (let idx = opts.startIndex; idx <= endIndex; idx += 1) {
     if (opts.signal?.aborted) break;
+    const detail = await inspectBurnerIndex(idx, opts.deriveAddress, opts.venueClient, throttle, opts.signal);
+    if (opts.signal?.aborted || !detail) break;
     highestScannedIndex = idx;
-    const detail = await inspectBurnerIndex(idx, opts.deriveAddress, opts.venueClient, throttle);
     if (detail.activatedOnHyperCore) {
       discovered.push(detail);
       opts.onDiscovered?.(detail);
     }
   }
 
-  if (opts.signer && discovered.length > 0) {
+  if (!opts.signal?.aborted && opts.signer && discovered.length > 0) {
     await opts.signer.predictionsRestoreBurners(opts.accountPublicKey, toPersistInputs(discovered));
   }
 

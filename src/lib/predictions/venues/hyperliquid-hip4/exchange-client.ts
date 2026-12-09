@@ -14,17 +14,18 @@ import {
   type HyperliquidWireOrder
 } from 'lib/perps/canonicalize';
 import type { ExchangeOrderResult, ExchangeOrderStatusItem, PendingCloidEntry } from 'lib/perps/exchange-client';
-import { isAmbiguousHyperliquidError } from 'lib/perps/funding/adapter';
 import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import { postPerpsJson } from 'lib/perps/transport';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import { PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY, PREDICTIONS_PENDING_CLOID_TTL_MS } from 'lib/predictions/config';
 import { classifyPredictionsError, PredictionsError } from 'lib/predictions/errors';
+import { isAmbiguousHyperliquidError } from 'lib/predictions/funding/adapter';
 import { quantizeOutcomePrice, quantizeOutcomeShares } from 'lib/predictions/precision';
 import type { PredictionsSignerPort } from 'lib/predictions/signing';
 import type { CancelPredictionOrderInput, PlacePredictionOrderInput } from 'lib/predictions/venue';
 import { classifyError } from 'lib/telemetry';
 import { reportOperation } from 'lib/telemetry/report-operation';
+import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 
 import { encodeOutcome, outcomeAssetId, outcomeCoin } from './encoding';
 import type { Hip4InfoClient } from './info-client';
@@ -58,6 +59,23 @@ function extractExchangeErrorDetail(response: unknown, fallback: string): string
 function isAgentMissingError(message: string): boolean {
   const lc = message.toLowerCase();
   return lc.includes('user or api wallet does not exist') || lc.includes('agent_not_initialized');
+}
+
+function normalizeLockedExchangeError(
+  err: unknown,
+  dispatched: boolean,
+  fallbackErrKey: UserErrorId
+): PredictionsError {
+  const classified = classifyPredictionsError(err, fallbackErrKey);
+  if (
+    !dispatched &&
+    classified.code !== 'RATE_LIMITED' &&
+    (classified.code === 'NETWORK' || isAmbiguousHyperliquidError(err))
+  ) {
+    const detail = err instanceof Error ? err.message : String(err ?? 'Pre-dispatch failure');
+    return new PredictionsError('UNKNOWN', fallbackErrKey, detail, false, detail);
+  }
+  return classified;
 }
 
 /**
@@ -279,24 +297,18 @@ export function buildHip4ExchangeClient(opts: {
     burnerAddress: Address,
     action: Record<string, unknown>,
     fallbackErrKey: 'predictionsOrderSubmitFailed' | 'predictionsCancelOrderFailed',
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onDispatchState?: (dispatched: boolean) => void
   ): Promise<ExchangeOrderStatusItem[]> {
     const preDispatchAbort = (msg: string) => new PredictionsError('UNKNOWN', fallbackErrKey, msg, false, msg);
     let dispatched = false;
-    const normalizeError = (err: unknown): PredictionsError => {
-      const classified = classifyPredictionsError(err, fallbackErrKey);
-      if (!dispatched && (classified.code === 'NETWORK' || isAmbiguousHyperliquidError(err))) {
-        const detail = err instanceof Error ? err.message : String(err ?? 'Pre-dispatch failure');
-        return new PredictionsError('UNKNOWN', fallbackErrKey, detail, false, detail);
-      }
-      return classified;
-    };
 
     try {
       return await withPerpsMutex(`predictions-tx:${burnerAddress.toLowerCase()}`, async lockSignal => {
         return withLinkedSignal(signal, lockSignal, async effSignal => {
           const executeOnce = async (forceRotateAgent: boolean): Promise<ExchangeOrderStatusItem[]> => {
             dispatched = false;
+            onDispatchState?.(false);
             throwIfAborted(effSignal, preDispatchAbort);
             await ensureAgentApprovedInternal(accountPublicKey, burnerIndex, forceRotateAgent, effSignal);
             const signed = await opts.signer.predictionsSignL1Action(accountPublicKey, burnerIndex, action);
@@ -310,6 +322,7 @@ export function buildHip4ExchangeClient(opts: {
               effSignal,
               () => {
                 dispatched = true;
+                onDispatchState?.(true);
               }
             );
             if (env.status !== 'ok') {
@@ -327,7 +340,7 @@ export function buildHip4ExchangeClient(opts: {
           try {
             return await executeOnce(false);
           } catch (err) {
-            const normalized = normalizeError(err);
+            const normalized = normalizeLockedExchangeError(err, dispatched, fallbackErrKey);
             if (
               !effSignal.aborted &&
               (normalized.code === 'AGENT_UNAPPROVED' || isAgentMissingError(normalized.message))
@@ -340,7 +353,7 @@ export function buildHip4ExchangeClient(opts: {
         });
       });
     } catch (err) {
-      throw normalizeError(err);
+      throw normalizeLockedExchangeError(err, dispatched, fallbackErrKey);
     }
   }
 
@@ -391,12 +404,7 @@ export function buildHip4ExchangeClient(opts: {
         lockTimeoutMs
       );
     } catch (err) {
-      const classified = classifyPredictionsError(err, fallbackErrKey);
-      if (!dispatched && (classified.code === 'NETWORK' || isAmbiguousHyperliquidError(err))) {
-        const detail = err instanceof Error ? err.message : String(err ?? 'Pre-dispatch failure');
-        throw new PredictionsError('UNKNOWN', fallbackErrKey, detail, false, detail);
-      }
-      throw classified;
+      throw normalizeLockedExchangeError(err, dispatched, fallbackErrKey);
     }
   }
 
@@ -436,16 +444,22 @@ export function buildHip4ExchangeClient(opts: {
       };
       await recordPendingCloids([journal]);
 
+      let orderDispatched = false;
       try {
         const statuses = await runLockedL1(
           input.accountPublicKey,
           input.burnerIndex,
           input.burnerAddress,
           action as unknown as Record<string, unknown>,
-          'predictionsOrderSubmitFailed'
+          'predictionsOrderSubmitFailed',
+          undefined,
+          dispatched => {
+            orderDispatched = dispatched;
+          }
         );
         const firstErr = statuses.find(s => Boolean(s.error))?.error;
         if (firstErr) {
+          orderDispatched = false;
           await clearPendingCloids([cloid]);
           throw classifyPredictionsError(firstErr, 'predictionsOrderSubmitFailed');
         }
@@ -458,7 +472,8 @@ export function buildHip4ExchangeClient(opts: {
         return { ok: true, reconciled: false, statuses };
       } catch (err) {
         const classified = classifyPredictionsError(err, 'predictionsOrderSubmitFailed');
-        let keepCloidInJournal = classified.code === 'NETWORK' || classified.code === 'RATE_LIMITED';
+        const keepCloidInJournal =
+          orderDispatched && (isAmbiguousHyperliquidError(classified) || isAmbiguousHyperliquidError(err));
         if (keepCloidInJournal) {
           try {
             const [openOrders, recentFills] = await Promise.all([

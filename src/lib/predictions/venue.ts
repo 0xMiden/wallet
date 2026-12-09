@@ -15,6 +15,7 @@ import type {
   PredictionOrderTif,
   PredictionOutcomeMarket,
   PredictionQuestionGroup,
+  PredictionScalarBounds,
   PredictionSettledOutcome,
   PredictionSideIndex,
   PredictionVenueId,
@@ -95,10 +96,15 @@ export interface PredictionVenueClient {
     signal?: AbortSignal
   ) => Promise<PerpsNonFundingLedgerUpdate[]>;
   fetchUserRole: (user: Address, signal?: AbortSignal) => Promise<PerpsUserRole>;
-  fetchSettledOutcome: (outcomeId: number, signal?: AbortSignal) => Promise<PredictionSettledOutcome | null>;
+  fetchSettledOutcome: (
+    outcomeId: number,
+    signal?: AbortSignal,
+    scalarBounds?: PredictionScalarBounds
+  ) => Promise<PredictionSettledOutcome | null>;
   fetchSettledOutcomesForHoldings: (
     outcomeIds: number[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    scalarBoundsByOutcome?: Record<number, PredictionScalarBounds>
   ) => Promise<Record<number, PredictionSettledOutcome>>;
   ensureAgentApproved: (
     accountPublicKey: string,
