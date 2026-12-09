@@ -36,7 +36,7 @@ belong to the two flow phases, `operation` to `settled`:
 | `result` | `completed`, `cancelled`, `errored` (`ended` and `settled` only; an operation is never `cancelled`) |
 | `errorKind` | `network`, `rpc`, `proving`, `validation`, `storage`, `auth`, `timeout`, `unknown` (only when it failed). Derived by inspecting an error message and returning one of these eight — the message itself never leaves the device |
 | `durationMs` | Rounded integer milliseconds |
-| `step` | Where it got to, from a closed list of 25 names. For `ended` or `step`, closed flow screens (`select_recipient`, `select_amount`, `select_route`, `review`, `connect_wallet`, `status`, `submitting`, etc.) - never anything the user typed on it. For an operation, the pipeline stage it died in (`proving`, `sending`, `submitting`) or which prover ran (`prove_fallback`) |
+| `step` | Where it got to, from a closed list of 24 names. For `ended` or `step`, closed flow screens (`select_recipient`, `select_amount`, `select_route`, `review`, `status`, `submitting`, etc.) - never anything the user typed on it. For an operation, the pipeline stage it died in (`proving`, `sending`, `submitting`) or which prover ran (`prove_fallback`) |
 | `stepAction` | `step` only: `continue`, `back`, `close`, `submit`, `retry`, `repeat`, or `leave` |
 | `appVersion` | e.g. `1.15.21` |
 | `platform` | `extension`, `ios`, `android` |

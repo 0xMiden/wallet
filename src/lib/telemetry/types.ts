@@ -87,7 +87,6 @@ export type TelemetryStep =
   | 'select_route'
   // send / swap / earn / bridge shared terminal step
   | 'review'
-  | 'connect_wallet'
   | 'status'
   | 'submitting'
   // swap
@@ -332,7 +331,7 @@ export type TelemetryProgressionFlow = (typeof TELEMETRY_PROGRESSION_FLOWS)[numb
 
 export const TELEMETRY_PROGRESSION_STEPS: Readonly<Record<TelemetryProgressionFlow, readonly TelemetryStep[]>> = {
   send: ['select_recipient', 'select_amount', 'select_route', 'review', 'submitting'],
-  fund: ['connect_wallet', 'select_amount', 'select_route', 'review', 'submitting', 'status']
+  fund: ['select_amount', 'select_route', 'review', 'submitting', 'status']
 };
 
 export function isProgressionStep(flow: TelemetryFlow | undefined, step: TelemetryStep | undefined): boolean {

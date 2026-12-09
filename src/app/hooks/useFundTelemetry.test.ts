@@ -184,12 +184,11 @@ describe('useFundFlow step progression', () => {
     emittedSteps.length = 0;
   });
 
-  it('tracks funding steps from wallet connect through submission and status close without leaking inputs', async () => {
+  it('tracks funding steps from amount selection through submission and status close without leaking inputs', async () => {
     const { result, unmount } = renderHook(() => useFundFlow());
 
     act(() => {
-      result.current.enterStep('connect_wallet');
-      result.current.transitionStep('continue', 'select_amount');
+      result.current.enterStep('select_amount');
       result.current.transitionStep('continue', 'select_route');
       result.current.transitionStep('back', 'select_amount');
       result.current.transitionStep('continue', 'select_route');
@@ -214,7 +213,7 @@ describe('useFundFlow step progression', () => {
         flow: 'fund',
         flowId: 'flow-fund-1',
         runId: RUN_ID,
-        step: 'connect_wallet',
+        step: 'select_amount',
         stepAction: 'continue',
         order: 1,
         complete: true
@@ -224,8 +223,8 @@ describe('useFundFlow step progression', () => {
         flow: 'fund',
         flowId: 'flow-fund-1',
         runId: RUN_ID,
-        step: 'select_amount',
-        stepAction: 'continue',
+        step: 'select_route',
+        stepAction: 'back',
         order: 2,
         complete: true
       },
@@ -234,8 +233,8 @@ describe('useFundFlow step progression', () => {
         flow: 'fund',
         flowId: 'flow-fund-1',
         runId: RUN_ID,
-        step: 'select_route',
-        stepAction: 'back',
+        step: 'select_amount',
+        stepAction: 'continue',
         order: 3,
         complete: true
       },
@@ -244,7 +243,7 @@ describe('useFundFlow step progression', () => {
         flow: 'fund',
         flowId: 'flow-fund-1',
         runId: RUN_ID,
-        step: 'select_amount',
+        step: 'select_route',
         stepAction: 'continue',
         order: 4,
         complete: true
@@ -254,8 +253,8 @@ describe('useFundFlow step progression', () => {
         flow: 'fund',
         flowId: 'flow-fund-1',
         runId: RUN_ID,
-        step: 'select_route',
-        stepAction: 'continue',
+        step: 'review',
+        stepAction: 'repeat',
         order: 5,
         complete: true
       },
@@ -265,18 +264,8 @@ describe('useFundFlow step progression', () => {
         flowId: 'flow-fund-1',
         runId: RUN_ID,
         step: 'review',
-        stepAction: 'repeat',
-        order: 6,
-        complete: true
-      },
-      {
-        phase: 'step',
-        flow: 'fund',
-        flowId: 'flow-fund-1',
-        runId: RUN_ID,
-        step: 'review',
         stepAction: 'submit',
-        order: 7,
+        order: 6,
         complete: true
       },
       {
@@ -286,7 +275,7 @@ describe('useFundFlow step progression', () => {
         runId: RUN_ID,
         step: 'submitting',
         stepAction: 'continue',
-        order: 8,
+        order: 7,
         complete: true
       },
       {
@@ -296,7 +285,7 @@ describe('useFundFlow step progression', () => {
         runId: RUN_ID,
         step: 'status',
         stepAction: 'close',
-        order: 9,
+        order: 8,
         complete: true
       }
     ]);

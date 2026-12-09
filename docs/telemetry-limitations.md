@@ -588,7 +588,7 @@ The bottom navigation, Home actions and Receive funding tile report exposure whe
 
 ## Send and Funding step progression
 
-Added for #1969 (Slice 3). `send_step` and `fund_step` trace closed steps inside Send (`select_recipient`, `select_amount`, `select_route`, `review`, `submitting`) and Funding (`connect_wallet`, `select_amount`, `select_route`, `review`, `submitting`, `status`):
+Added for #1969 (Slice 3). `send_step` and `fund_step` trace closed steps inside Send (`select_recipient`, `select_amount`, `select_route`, `review`, `submitting`) and Funding (`select_amount`, `select_route`, `review`, `submitting`, `status`):
 
 - **Dwell pauses while hidden.** `durationMs` counts active foreground time only (`document.visibilityState !== 'hidden'`), not background idle intervals.
 - **Abrupt closes are incomplete or missing.** A non-persisted `pagehide` teardown emits the active step with `stepAction: 'leave'` and `complete: false`, while a persisted BFCache suspend pauses dwell without ending the step, and a hard process kill before listeners flush loses the in-flight step.

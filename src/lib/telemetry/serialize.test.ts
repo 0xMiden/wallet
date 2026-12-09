@@ -264,7 +264,7 @@ describe('serializeEvent', () => {
     });
 
     it.each([
-      ['send step borrowed from fund', { flow: 'send', step: 'connect_wallet' }],
+      ['send step borrowed from fund', { flow: 'send', step: 'status' }],
       ['fund step borrowed from send', { flow: 'fund', step: 'select_recipient' }],
       ['unknown step action', { stepAction: 'hack' }],
       ['empty flowId', { flowId: '' }],

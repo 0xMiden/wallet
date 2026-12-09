@@ -642,7 +642,6 @@ const EVERY_STEP: Record<TelemetryStep, TelemetryStep> = {
   select_amount: 'select_amount',
   select_route: 'select_route',
   review: 'review',
-  connect_wallet: 'connect_wallet',
   status: 'status',
   submitting: 'submitting',
   swap_amounts: 'swap_amounts',
@@ -780,8 +779,7 @@ async function driveEveryInstrumentedFlow(): Promise<void> {
   // `fund`: step progression, completed, errored on a poisoned rejection, retried, then abandoned.
   const fund = renderHook(() => useFundFlow());
   act(() => {
-    fund.result.current.enterStep('connect_wallet');
-    fund.result.current.transitionStep('continue', 'select_amount');
+    fund.result.current.enterStep('select_amount');
     fund.result.current.transitionStep('continue', 'select_route');
     fund.result.current.transitionStep('continue', 'review');
     fund.result.current.recordActionWithoutProgress();
@@ -1286,7 +1284,7 @@ describe('product-event egress', () => {
         flow: 'send',
         flowId: 'bad-send-step',
         runId: 'run-step-guard',
-        step: 'connect_wallet',
+        step: 'status',
         stepAction: 'continue',
         order: 1,
         visibleMs: 100,

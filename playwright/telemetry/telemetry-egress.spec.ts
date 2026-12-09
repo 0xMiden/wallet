@@ -635,7 +635,7 @@ function assertEnvelopeShape(request: SinkRequest): void {
 function assertTaskStepProps(eventName: string, props: Record<string, unknown>): void {
   const stepsByEvent = {
     send_step: ['select_recipient', 'select_amount', 'select_route', 'review', 'submitting'],
-    fund_step: ['connect_wallet', 'select_amount', 'select_route', 'review', 'submitting', 'status']
+    fund_step: ['select_amount', 'select_route', 'review', 'submitting', 'status']
   };
   expect(Object.keys(stepsByEvent)).toContain(eventName);
   expect(Object.keys(props).sort()).toEqual([

@@ -147,7 +147,6 @@ const EVERY_STEP: Record<TelemetryStep, TelemetryStep> = {
   select_amount: 'select_amount',
   select_route: 'select_route',
   review: 'review',
-  connect_wallet: 'connect_wallet',
   status: 'status',
   submitting: 'submitting',
   swap_amounts: 'swap_amounts',
