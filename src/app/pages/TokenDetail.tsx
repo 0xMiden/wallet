@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Area, AreaChart, Tooltip, YAxis } from 'recharts';
 
 import { useAppEnv } from 'app/env';
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useHiddenTokens } from 'app/hooks/useHiddenTokens';
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { Icon, IconName } from 'app/icons/v2';
@@ -27,6 +28,7 @@ import { AnimatedNumber } from 'components/ui/AnimatedNumber';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { CopyButton } from 'components/ui/CopyButton';
 import { DetailCard, DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
+import { EmptyState } from 'components/ui/EmptyState';
 import { ErrorLine } from 'components/ui/ErrorLine';
 import { Hero } from 'components/ui/Hero';
 import { Notice } from 'components/ui/Notice';
@@ -37,6 +39,7 @@ import { Skeleton } from 'components/ui/Skeleton';
 import { TextAction } from 'components/ui/TextAction';
 import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
 import { UnverifiedTokenSheet } from 'components/UnverifiedTokenSheet';
+import { isSwapEnabled } from 'lib/feature-flags';
 import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { findMetadataByFaucetId, resolveSpotTokenMetadata } from 'lib/markets/metadata-fallback';
@@ -69,7 +72,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { useWalletStore } from 'lib/store';
 import { useTokenVerification } from 'lib/token-list/useTokenVerification';
 import { ChartContainer } from 'lib/ui/charts';
-import { goBack, navigate, useLocation } from 'lib/woozie';
+import { navigate, useLocation } from 'lib/woozie';
 import { EXPLORER_TITLE } from 'screens/generating-transaction/constants';
 import { RelatedMarketsSection } from 'screens/markets/RelatedMarketsSection';
 import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
@@ -304,8 +307,8 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
           swapTokens,
           network: effectiveNetwork
         })
-      : (token?.metadata ?? findMetadataByFaucetId(allTokensMetadata, tokenId, canonicalTokenId));
-  const swappable = getSwapPartners(tokenId).length > 0;
+      : findMetadataByFaucetId(allTokensMetadata, tokenId, canonicalTokenId);
+  const swappable = isSwapEnabled() && getSwapPartners(tokenId).length > 0;
   const spotRows = useMemo(
     () =>
       buildSpotCatalog({
@@ -431,7 +434,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
     hasPendingNotes: Boolean(toClaim || claiming)
   });
 
-  const handleBack = () => goBack();
+  const handleBack = useBackWithFallback(fromMarkets ? '/markets' : '/');
 
   const zeroBalance = scaleIsKnown && balance === 0;
   const hasPendingClaims = Boolean(toClaim || claiming);
@@ -463,9 +466,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
         : 'h-[600px] max-h-[600px] w-[360px] max-w-[360px]';
 
   const showSend = !marketDiscovery;
-  const showSwap =
-    swappable &&
-    (marketDiscovery || (fromMarkets && !retired) || (!zeroBalance && !retired && balance !== null && balance > 0));
+  const showSwap = fromMarkets && swappable && !retired;
   const hasThreeActions = showSend && showSwap;
 
   const sendActionBtn = showSend ? (
@@ -491,13 +492,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
       accent="swap"
       onClick={() => navigate(`/swap?to=${encodeURIComponent(tokenId)}`)}
       data-testid="token-detail-swap"
-      className={
-        hasThreeActions
-          ? fromMarkets
-            ? 'col-span-2 min-w-0 max-w-none md:col-span-1'
-            : 'col-span-2 min-w-0 max-w-none md:col-span-1'
-          : 'min-w-0 flex-1 max-w-none'
-      }
+      className={hasThreeActions ? 'col-span-2 min-w-0 max-w-none md:col-span-1' : 'min-w-0 flex-1 max-w-none'}
     >
       <Icon name={IconName.Convert} size="sm" className="shrink-0" />
       <span className="truncate">{t('swap')}</span>
@@ -646,7 +641,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             </div>
           )}
 
-          {quoteContext && !fromMarkets && (
+          {quoteContext && (!fromMarkets || quoteContext.tone === 'warning') && (
             <Notice
               variant="inline"
               tone={quoteContext.tone}
@@ -662,19 +657,9 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
           {hasThreeActions ? (
             <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3">
-              {fromMarkets ? (
-                <>
-                  {swapActionBtn}
-                  {sendActionBtn}
-                  {receiveActionBtn}
-                </>
-              ) : (
-                <>
-                  {sendActionBtn}
-                  {receiveActionBtn}
-                  {swapActionBtn}
-                </>
-              )}
+              {swapActionBtn}
+              {sendActionBtn}
+              {receiveActionBtn}
             </div>
           ) : (
             <div className="flex gap-2.5">
@@ -785,26 +770,32 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                   tone="muted"
                   className="px-0 pb-3"
                   action={
-                    <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
-                      {t('seeAll')}
-                    </TextAction>
+                    !hideBalances && (
+                      <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
+                        {t('seeAll')}
+                      </TextAction>
+                    )
                   }
                 >
                   {t('recentActivity')}
                 </SectionHeader>
-                <History
-                  address={account.publicKey}
-                  tokenId={tokenId}
-                  fullHistory={true}
-                  numItems={RECENT_ACTIVITY_COUNT}
-                  // The section's heading names the list; each day is a quiet caption under it.
-                  dateStyle="caption"
-                  scrollParentRef={scrollParentRef}
-                  pendingItems={representedItems}
-                  drawnPendingItems={drawnTokenPendingItems}
-                  renderPendingItem={renderPendingItem}
-                  externalLoading={isLoadingNotes}
-                />
+                {hideBalances ? (
+                  <EmptyState icon={IconName.ArrowUpDown} size="compact" title={t('commandMaskedBalance')} />
+                ) : (
+                  <History
+                    address={account.publicKey}
+                    tokenId={tokenId}
+                    fullHistory={true}
+                    numItems={RECENT_ACTIVITY_COUNT}
+                    // The section's heading names the list; each day is a quiet caption under it.
+                    dateStyle="caption"
+                    scrollParentRef={scrollParentRef}
+                    pendingItems={representedItems}
+                    drawnPendingItems={drawnTokenPendingItems}
+                    renderPendingItem={renderPendingItem}
+                    externalLoading={isLoadingNotes}
+                  />
+                )}
               </section>
             );
 

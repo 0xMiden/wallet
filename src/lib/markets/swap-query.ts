@@ -28,22 +28,16 @@ export function resolveSwapQueryPair(
 
   if (fromToken && toToken) {
     if (normalizedFaucetId(fromToken.faucetId) === normalizedFaucetId(toToken.faucetId)) return null;
-    if (pairExists(fromToken.faucetId, toToken.faucetId)) {
-      return { offer: fromToken, request: toToken };
-    }
+    return pairExists(fromToken.faucetId, toToken.faucetId) ? { offer: fromToken, request: toToken } : null;
   }
 
   if (toToken) {
-    const partners = getPartners(toToken.faucetId);
-    const offer =
-      partners[0] ?? tokens.find(t => normalizedFaucetId(t.faucetId) !== normalizedFaucetId(toToken.faucetId));
+    const offer = getPartners(toToken.faucetId)[0];
     return offer ? { offer, request: toToken } : null;
   }
 
   if (fromToken) {
-    const partners = getPartners(fromToken.faucetId);
-    const request =
-      partners[0] ?? tokens.find(t => normalizedFaucetId(t.faucetId) !== normalizedFaucetId(fromToken.faucetId));
+    const request = getPartners(fromToken.faucetId)[0];
     return request ? { offer: fromToken, request } : null;
   }
 

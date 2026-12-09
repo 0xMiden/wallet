@@ -14698,8 +14698,8 @@
     "englishSource": "1 Open Order"
   },
   "marketsSearchAllVenues": {
-    "message": "Rechercher sur tous les marchés ($)",
-    "englishSource": "Search all venues ($)",
+    "message": "Rechercher sur tous les marchés ($COUNT$)",
+    "englishSource": "Search all venues ($count$)",
     "placeholders": {
       "count": {
         "content": "$1"

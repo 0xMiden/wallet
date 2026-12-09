@@ -1024,4 +1024,15 @@ describe('usePerpsRuntime', () => {
     expect(mockReconcilePerpsTransfers).not.toHaveBeenCalled();
     unmount();
   });
+
+  it('fetches public Perps markets in publicOnly mode even before currentAccount resolves', async () => {
+    setMockAccountPublicKey(null);
+    const { unmount } = renderHook(() => usePerpsRuntime({ publicOnly: true }));
+
+    await waitFor(() => {
+      expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalled();
+    });
+    expect(mockPerpsListBurners).not.toHaveBeenCalled();
+    unmount();
+  });
 });

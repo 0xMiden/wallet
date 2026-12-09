@@ -208,4 +208,20 @@ describe('PerpsRoot', () => {
     expect(screen.getByTestId('perps-open-orders-trigger')).toBeEnabled();
     expect(screen.getByTestId('perps-market-row-ETH')).toBeDisabled();
   });
+
+  it('resets search, filter, and scroll position on markets-tab-reset event', () => {
+    const scrollToSpy = jest.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });
+    render(<PerpsRoot />);
+
+    fireEvent.change(screen.getByTestId('perps-market-search'), { target: { value: 'btc' } });
+    fireEvent.click(screen.getByTestId('perps-filter-watchlist'));
+    act(() => {
+      window.dispatchEvent(new CustomEvent('markets-tab-reset'));
+    });
+
+    expect(screen.getByTestId('perps-market-search')).toHaveValue('');
+    expect(screen.getByTestId('perps-market-row-ETH')).toBeInTheDocument();
+    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+  });
 });

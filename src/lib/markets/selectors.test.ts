@@ -5,6 +5,7 @@ import {
   buildStarterWatchlistItems,
   computePerpsOpenInterestUsd,
   formatPerpsFundingRate,
+  resolveWatchlistEntries,
   selectPulseMovers,
   selectRelatedMarkets,
   selectUnifiedSearchResults
@@ -195,10 +196,79 @@ describe('markets selectors', () => {
     const starters = buildStarterWatchlistItems({
       spot: SPOT,
       perps: PERPS,
-      predictions: PREDICTIONS,
+      predictions: [...PREDICTIONS, { ...PREDICTIONS[0]!, outcomeId: 99, dayNtlVlm: 'not-a-number', yesPx: '' }],
       perpsAvailable: false,
-      predictionsAvailable: false
+      predictionsAvailable: true
     });
-    expect(starters.every(s => s.kind === 'spot')).toBe(true);
+    expect(starters.map(s => s.kind)).toEqual(['spot', 'spot', 'predictions']);
+
+    // Empty yesPx in Predictions is ignored by selectRelatedMarkets rather than formatting as 0c
+    const relatedNoZeroPx = selectRelatedMarkets(
+      { kind: 'spot', id: 'eth', symbol: 'ETH', priceSymbol: 'ETH' },
+      {
+        spot: SPOT,
+        perps: PERPS,
+        predictions: [{ ...PREDICTIONS[0]!, yesPx: '' }],
+        perpsAvailable: true,
+        predictionsAvailable: true
+      }
+    );
+    expect(relatedNoZeroPx.find(r => r.kind === 'predictions')?.metricLabel).toBeUndefined();
+
+    const { entries: pulseEntries, liveSnapshots } = resolveWatchlistEntries({
+      items: [
+        { key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 1 },
+        { key: 'perps:ETH', kind: 'perps', id: 'ETH', addedAt: 2 },
+        {
+          key: 'predictions:77',
+          kind: 'predictions',
+          id: '77',
+          addedAt: 3,
+          snapshot: { title: 'Cached Pred', subtitle: 'Predict', priceText: '60¢' }
+        },
+        {
+          key: 'spot:faucet-offline',
+          kind: 'spot',
+          id: 'faucet-offline',
+          addedAt: 4,
+          snapshot: { title: 'Offline Spot', priceText: '$1.00', changePct: 0.5 }
+        }
+      ],
+      spotRows: SPOT,
+      perpsMarkets: PERPS,
+      predictionMarkets: PREDICTIONS,
+      perpsAvailable: true,
+      predictionsAvailable: false,
+      venueLabels: { spot: 'Spot', perps: 'Perp', predictions: 'Predict' },
+      formatPerpTitle: coin => `${coin}-PERP`,
+      formatPerpLeverage: lev => `${lev}x`,
+      spotTitleMode: 'title'
+    });
+    expect(pulseEntries.map(e => e.key)).toEqual(['spot:faucet-eth', 'perps:ETH', 'spot:faucet-offline']);
+    expect(pulseEntries[1]?.subtitle).toBe('50x');
+    expect(liveSnapshots['perps:ETH']?.subtitle).toBe('50x Perp');
+
+    const { entries: homeEntries } = resolveWatchlistEntries({
+      items: [
+        { key: 'spot:faucet-miden', kind: 'spot', id: 'faucet-miden', addedAt: 1 },
+        { key: 'perps:ETH', kind: 'perps', id: 'ETH', addedAt: 2 },
+        { key: 'predictions:77', kind: 'predictions', id: '77', addedAt: 3 }
+      ],
+      spotRows: SPOT,
+      perpsMarkets: PERPS,
+      predictionMarkets: PREDICTIONS,
+      perpsAvailable: true,
+      predictionsAvailable: true,
+      venueLabels: { spot: 'Spot', perps: 'Perp', predictions: 'Predict' },
+      formatPerpTitle: coin => `${coin}-PERP`,
+      formatPerpLeverage: lev => `${lev}x`,
+      spotTitleMode: 'symbol',
+      formatSpotHeldSubtitle: r => `$${r.balanceUsd}`,
+      includePerpsVenueInSubtitle: true,
+      limit: 2
+    });
+    expect(homeEntries).toHaveLength(2);
+    expect(homeEntries[0]).toMatchObject({ title: 'MIDEN', subtitle: '$125' });
+    expect(homeEntries[1]?.subtitle).toBe('50x Perp');
   });
 });

@@ -28,5 +28,22 @@ describe('resolveSwapQueryPair', () => {
     expect(resolveSwapQueryPair('', TOKENS, getPartners, pairExists)).toBeNull();
     expect(resolveSwapQueryPair('?to=faucet-eth&from=faucet-eth', TOKENS, getPartners, pairExists)).toBeNull();
     expect(resolveSwapQueryPair('?to=unknown', TOKENS, getPartners, pairExists)).toBeNull();
+    expect(resolveSwapQueryPair('?from=faucet-eth&to=faucet-usdc', TOKENS, getPartners, pairExists)).toBeNull();
+    expect(
+      resolveSwapQueryPair(
+        '?to=faucet-eth',
+        TOKENS,
+        () => [],
+        () => false
+      )
+    ).toBeNull();
+    expect(
+      resolveSwapQueryPair(
+        '?from=faucet-eth',
+        TOKENS,
+        () => [],
+        () => false
+      )
+    ).toBeNull();
   });
 });

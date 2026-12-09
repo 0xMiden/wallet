@@ -125,5 +125,36 @@ describe('spot catalog', () => {
     const bsk = rows.find(r => r.symbol === 'BSK');
     expect(bsk).toMatchObject({ isBasket: true, scaleKnown: true, balanceUsd: 15 });
     expect(bsk?.change24hPct).toBeCloseTo(5, 5);
+
+    const noCompBasket = buildSpotCatalog({
+      balances: [
+        {
+          tokenId: 'faucet-empty-bsk',
+          tokenSlug: 'ebsk',
+          metadata: { symbol: 'EBSK', name: 'Empty Basket', decimals: 0, scaleIsUnknown: true },
+          balance: 2,
+          fiatPrice: 1,
+          change24h: 0
+        }
+      ],
+      swapTokens: [],
+      tokenPrices: {
+        EBSK: {
+          price: 1,
+          change24h: 0.2,
+          percentageChange24h: 20,
+          observedAt: 1_000_000,
+          kind: 'basket',
+          composition: []
+        }
+      },
+      bridgeConfig: BRIDGE_CONFIG,
+      network: 'mainnet',
+      now: 1_000_000
+    });
+    const ebsk = noCompBasket.find(r => r.symbol === 'EBSK');
+    expect(ebsk?.isBasket).toBe(true);
+    expect(ebsk?.change24hPct).toBeUndefined();
+    expect(ebsk?.scaleKnown).toBe(false);
   });
 });

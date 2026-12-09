@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import * as Dialog from '@radix-ui/react-dialog';
 import { useTranslation } from 'react-i18next';
@@ -17,7 +17,6 @@ import { COMMAND_ACTION_ICONS, COMMAND_DESTINATIONS } from './CommandDock';
 type PaletteEntry = {
   id: string;
   label: string;
-  subtitle?: string;
   priceText?: string;
   deltaText?: string;
   deltaTone?: string;
@@ -53,7 +52,6 @@ function CommandPaletteContent({
 
   const labelForAction = (action: CommandAction | 'explore') => {
     if (action === 'bridge') return t('commandBridge');
-    if (action === 'predictions') return t('commandPredictions');
     return t(action);
   };
 
@@ -131,12 +129,6 @@ function CommandPaletteContent({
   useLayoutEffect(() => {
     if (open && activeId !== undefined) activeOption.current?.scrollIntoView?.({ block: 'nearest' });
   }, [open, activeId]);
-  useEffect(() => {
-    if (!open) {
-      setQuery('');
-      setSelected(-1);
-    }
-  }, [open]);
 
   const choose = (entry: PaletteEntry) => {
     hapticSelection();
@@ -220,9 +212,9 @@ function CommandPaletteContent({
                 <Icon name={entry.icon} size="sm" aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-              {(entry.priceText || entry.subtitle) && (
+              {entry.priceText && (
                 <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-muted tabular-nums">
-                  <span>{entry.priceText ?? entry.subtitle}</span>
+                  <span>{entry.priceText}</span>
                   {entry.deltaText && <span className={entry.deltaTone}>{entry.deltaText}</span>}
                 </span>
               )}

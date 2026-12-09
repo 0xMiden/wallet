@@ -70,7 +70,7 @@ async function openPerpsTab(page: Page): Promise<void> {
   await marketsBtn.click();
   const perpsLens = page.getByTestId('markets-lens-perps');
   await expect(perpsLens).toBeVisible({ timeout: 30_000 });
-  if ((await perpsLens.getAttribute('aria-selected')) !== 'true') {
+  if ((await perpsLens.getAttribute('aria-checked')) !== 'true') {
     await perpsLens.click();
   }
 }
@@ -376,9 +376,13 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openPerpsTab(page);
 
+    const enableTrigger = page.getByTestId('perps-enable-trigger');
     const onboarding = page.getByTestId('perps-onboarding');
     const perpsRoot = page.getByTestId('perps-root');
-    await expect(onboarding.or(perpsRoot).first()).toBeVisible({ timeout: 20_000 });
+    await expect(enableTrigger.or(onboarding).or(perpsRoot).first()).toBeVisible({ timeout: 20_000 });
+    if (await enableTrigger.isVisible().catch(() => false)) {
+      await enableTrigger.click();
+    }
     if (await onboarding.isVisible().catch(() => false)) {
       await page.getByTestId('perps-onboarding-consent').click();
       await page.getByTestId('perps-onboarding-continue').click();
@@ -506,8 +510,16 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       observeTrade,
       { key: 'execution', origin: 'wallet_ui', errorCode: 'execution_failed' },
       async () => {
-        await page.getByTestId('perps-market-search').fill('ETH');
-        const ethRow = page.getByTestId('perps-market-row-ETH');
+        const searchInput = page.getByTestId('markets-search-input');
+        if (!(await searchInput.isVisible().catch(() => false))) {
+          const searchToggle = page.getByTestId('markets-search-toggle');
+          if (await searchToggle.isVisible().catch(() => false)) {
+            await searchToggle.click();
+          }
+        }
+        await expect(searchInput).toBeVisible({ timeout: 10_000 });
+        await searchInput.fill('ETH');
+        const ethRow = page.getByTestId('search-result-perps-ETH').or(page.getByTestId('perps-market-row-ETH')).first();
         await expect(ethRow).toBeVisible({ timeout: 15_000 });
         await ethRow.click();
         await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });

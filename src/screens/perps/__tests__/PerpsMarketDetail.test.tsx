@@ -153,6 +153,7 @@ describe('PerpsMarketDetail', () => {
     mockFetchL2Book.mockResolvedValue(L2_BOOK);
     usePerpsStore.setState({
       proMode: false,
+      prefsHydrated: true,
       acceptedTermsVersion: 'v1',
       markets: [BTC_MARKET],
       mids: { BTC: '95123' },
@@ -232,5 +233,19 @@ describe('PerpsMarketDetail', () => {
     expect(await screen.findByTestId('perps-close-only-banner')).toBeInTheDocument();
     expect(screen.getByTestId('perps-open-long-cta')).toBeDisabled();
     expect(screen.getByTestId('perps-open-short-cta')).toBeDisabled();
+  });
+
+  it('navigates directly instead of opening onboarding while prefsHydrated is false, and gates after hydration', () => {
+    usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
+    render(<PerpsMarketDetail coin="BTC" />);
+    fireEvent.click(screen.getByTestId('perps-open-long-cta'));
+    expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
+    expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=long');
+
+    act(() => {
+      usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+    });
+    fireEvent.click(screen.getByTestId('perps-open-short-cta'));
+    expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
   });
 });

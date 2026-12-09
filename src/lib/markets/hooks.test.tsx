@@ -76,14 +76,20 @@ jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
   }))
 }));
 
+const mockBridgeSnapshot = {
+  network: 'testnet' as const,
+  status: 'ready' as const,
+  config: null,
+  derived: null,
+  lastFetch: null
+};
+
+jest.mock('lib/remote-config/runtime', () => ({
+  getBridgeConfigSnapshot: jest.fn(() => mockBridgeSnapshot)
+}));
+
 jest.mock('lib/remote-config/use-feature-availability', () => ({
-  useBridgeConfigSnapshot: jest.fn(() => ({
-    network: 'testnet',
-    status: 'ready',
-    config: null,
-    derived: null,
-    lastFetch: null
-  }))
+  useBridgeConfigSnapshot: jest.fn(() => ({ ...mockBridgeSnapshot }))
 }));
 
 jest.mock('lib/remote-config/values', () => ({
@@ -171,5 +177,80 @@ describe('markets privacy & public quote hooks', () => {
     await waitFor(() => expect(usePredictionsStore.getState().markets).toHaveLength(1));
     expect(usePerpsRuntime).not.toHaveBeenCalled();
     expect(usePredictionsRuntime).not.toHaveBeenCalled();
+  });
+
+  it('commits in-flight public quotes across config object churn when URL/key remain unchanged and drops stale URL switches', async () => {
+    const { selectPerpsConfig, selectPredictionsConfig } = jest.requireMock('lib/remote-config/values') as {
+      selectPerpsConfig: jest.Mock;
+      selectPredictionsConfig: jest.Mock;
+    };
+    const { useBridgeConfigSnapshot } = jest.requireMock('lib/remote-config/use-feature-availability') as {
+      useBridgeConfigSnapshot: jest.Mock;
+    };
+
+    let resolvePerps!: (val: { markets: unknown[] }) => void;
+    let resolvePred!: (val: { outcomes: unknown[]; groups: unknown[] }) => void;
+    mockFetchPerpsMarkets.mockImplementationOnce(() => new Promise(res => (resolvePerps = res)));
+    mockFetchPredMarkets.mockImplementationOnce(() => new Promise(res => (resolvePred = res)));
+
+    const { rerender } = renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true }));
+
+    // Trigger effect re-run with a new bridgeConfig reference but identical perps/predictions endpoints.
+    useBridgeConfigSnapshot.mockReturnValueOnce({ ...mockBridgeSnapshot });
+    rerender();
+
+    resolvePerps({
+      markets: [
+        {
+          assetIndex: 0,
+          coin: 'ETH',
+          szDecimals: 3,
+          maxLeverage: 40,
+          onlyIsolated: false,
+          markPx: '3200',
+          oraclePx: '3200',
+          midPx: '3200',
+          prevDayPx: '3100',
+          change24hPct: 3.2,
+          dayNtlVlm: '100',
+          openInterest: '1',
+          fundingRate: '0.0001',
+          nextFundingTime: 0
+        }
+      ]
+    });
+    await waitFor(() => expect(usePerpsStore.getState().markets).toHaveLength(1));
+
+    // Switch active predictions endpoint before the slow request resolves -> stale payload must be ignored.
+    selectPredictionsConfig.mockReturnValueOnce({
+      venue: 'hyperliquid-hip4',
+      apiUrl: 'https://pred-switched.example',
+      wsBaseUrl: 'wss://pred-switched.example/ws'
+    });
+    resolvePred({
+      outcomes: [
+        {
+          venue: 'hyperliquid-hip4',
+          outcomeId: 999,
+          title: 'Stale Outcome',
+          shortLabel: 'Stale',
+          description: '',
+          category: 'crypto',
+          sideSpecs: [],
+          yesPx: '0.5',
+          noPx: '0.5',
+          prevYesPx: '0.5',
+          change24hPct: 0,
+          dayNtlVlm: '1',
+          midPx: '0.5',
+          markPx: '0.5',
+          settled: false
+        }
+      ],
+      groups: []
+    });
+    await Promise.resolve();
+    expect(usePredictionsStore.getState().markets).toEqual([]);
+    expect(selectPerpsConfig).toHaveBeenCalled();
   });
 });

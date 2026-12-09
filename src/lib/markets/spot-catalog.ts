@@ -11,7 +11,7 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { peekTokenDecimals, peekTokenLogos, peekTokenSymbols, peekVerifiedFaucetIds } from 'lib/token-list/runtime';
 
-import { resolveSpotTokenMetadata } from './metadata-fallback';
+import { findMapValueByFaucetId, resolveSpotTokenMetadata } from './metadata-fallback';
 import type { SpotFilter, SpotMarketRow } from './types';
 
 export interface BuildSpotCatalogInput {
@@ -47,16 +47,6 @@ export function buildSpotCatalog({
       canonicalVerified.add(normalizedFaucetId(id));
     }
   }
-
-  const findLogo = (rawId: string, canonicalId: string): string | undefined => {
-    if (!logos) return undefined;
-    if (logos.has(rawId)) return logos.get(rawId);
-    if (logos.has(canonicalId)) return logos.get(canonicalId);
-    for (const [k, v] of logos.entries()) {
-      if (normalizedFaucetId(k) === canonicalId) return v;
-    }
-    return undefined;
-  };
 
   const candidates = new Map<string, { tokenId: string; balanceRow?: TokenBalanceData; swapToken?: SwapToken }>();
 
@@ -94,12 +84,13 @@ export function buildSpotCatalog({
       swapTokens,
       network
     });
-    const listDecimal = listDecimals?.get(entry.tokenId) ?? listDecimals?.get(canonicalTokenId);
-    const symbol = meta?.symbol ?? entry.swapToken?.symbol ?? listSymbols?.get(entry.tokenId);
-    if (!symbol) continue;
+    const listDecimal = findMapValueByFaucetId(listDecimals, entry.tokenId, canonicalTokenId);
+    if (!meta?.symbol) continue;
+    const symbol = meta.symbol;
 
-    const scaleKnown = meta ? hasKnownScale(meta) : Boolean(entry.swapToken || listDecimal !== undefined);
-    const decimals = meta?.decimals ?? entry.swapToken?.decimals ?? listDecimal ?? 6;
+    const listDecimalKnown = typeof listDecimal === 'number' && Number.isFinite(listDecimal);
+    const scaleKnown = hasKnownScale(meta) || listDecimalKnown;
+    const decimals = !hasKnownScale(meta) && listDecimalKnown ? listDecimal : meta.decimals;
     const priceSymbol = entry.swapToken?.priceSymbol ?? priceSymbolFor(entry.tokenId, symbol);
     const quote = priceSymbol ? quotedPrice(displayPrices, priceSymbol) : undefined;
     const isBasket = quote?.kind === 'basket';
@@ -109,7 +100,7 @@ export function buildSpotCatalog({
         ? validQuote.price
         : undefined;
     const basketDelta = isBasket && quote?.composition ? basketChange24h(quote.composition, displayPrices) : undefined;
-    const rawChange = basketDelta !== undefined ? basketDelta : validQuote?.percentageChange24h;
+    const rawChange = isBasket ? basketDelta : validQuote?.percentageChange24h;
     const change24hPct = typeof rawChange === 'number' && Number.isFinite(rawChange) ? rawChange : undefined;
 
     const balance = entry.balanceRow ? entry.balanceRow.balance : balances ? 0 : null;
@@ -125,6 +116,7 @@ export function buildSpotCatalog({
       canonicalVerified.size > 0
         ? canonicalVerified.has(canonicalTokenId) || Boolean(entry.swapToken)
         : Boolean(entry.swapToken);
+    const logoUrl = findMapValueByFaucetId(logos, entry.tokenId, canonicalTokenId);
 
     rows.push({
       kind: 'spot',
@@ -142,7 +134,7 @@ export function buildSpotCatalog({
       isBasket,
       verified,
       swappable,
-      ...(findLogo(entry.tokenId, canonicalTokenId) ? { logoUrl: findLogo(entry.tokenId, canonicalTokenId) } : {})
+      ...(logoUrl ? { logoUrl } : {})
     });
   }
 

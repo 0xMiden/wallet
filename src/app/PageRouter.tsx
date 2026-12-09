@@ -446,7 +446,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
     '/token-detail/:tokenId',
     onlyReady(({ tokenId }, ctx) =>
       ctx.command ? (
-        <TokenDetail tokenId={tokenId!} />
+        <TokenDetail key={`token-detail-${tokenId}`} tokenId={tokenId!} />
       ) : (
         <FullScreenPage key={`token-detail-${tokenId}`}>
           <TokenDetail tokenId={tokenId!} />

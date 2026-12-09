@@ -1,15 +1,17 @@
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import type { PerpsMarket } from 'lib/perps/types';
 import { formatOutcomePrice } from 'lib/predictions/precision';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 
-import { formatCentsOrDash, formatPriceOrDash } from './sparkline';
+import { EMPTY_METRIC_DASH, formatCentsOrDash, formatPriceOrDash } from './sparkline';
 import {
   type MarketKind,
   type MarketSearchResult,
   type PulseMoverItem,
   type RelatedMarketItem,
   type SpotMarketRow,
+  type WatchlistItem,
   type WatchlistSnapshot
 } from './types';
 
@@ -280,7 +282,7 @@ export function selectRelatedMarkets(
   const baseKeywords = new Set<string>([
     ...keywordsForSymbol(current.symbol ?? ''),
     ...keywordsForSymbol(current.priceSymbol ?? ''),
-    ...keywordsForSymbol(current.id)
+    ...(current.kind === 'perps' ? keywordsForSymbol(current.id) : [])
   ]);
 
   // Also scan title words against known asset aliases when starting from a Prediction question
@@ -356,7 +358,7 @@ export function selectRelatedMarkets(
     for (const market of predictions) {
       if (market.settled) continue;
       if (!matchesKeyword(`${market.title} ${market.shortLabel}`)) continue;
-      const yesPxNum = Number(market.yesPx);
+      const yesPxNum = market.yesPx === '' ? Number.NaN : Number(market.yesPx);
       related.push({
         kind: 'predictions',
         key: `predictions:${market.outcomeId}`,
@@ -410,7 +412,7 @@ export function buildStarterWatchlistItems({
   if (predictionsAvailable) {
     const topPred = [...predictions]
       .filter(p => !p.settled)
-      .sort((a, b) => Number(b.dayNtlVlm) - Number(a.dayNtlVlm))[0];
+      .sort((a, b) => (Number(b.dayNtlVlm) || 0) - (Number(a.dayNtlVlm) || 0))[0];
     if (topPred) {
       picks.push({ kind: 'predictions', id: String(topPred.outcomeId) });
     }
@@ -451,4 +453,169 @@ export function buildCanonicalWatchlistSnapshot(input: CanonicalWatchlistSnapsho
     priceText: formatCentsOrDash(input.market.yesPx),
     changePct: finiteOrUndefined(input.market.change24hPct)
   };
+}
+
+export interface ResolvedWatchlistEntry {
+  kind: MarketKind;
+  key: string;
+  id: string;
+  title: string;
+  subtitle: string;
+  priceLabel: string;
+  deltaPct?: number;
+  route: string;
+  tokenId?: string;
+}
+
+export interface ResolveWatchlistEntriesOptions {
+  items: readonly WatchlistItem[];
+  spotRows: readonly SpotMarketRow[];
+  perpsMarkets: readonly PerpsMarket[];
+  predictionMarkets: readonly PredictionOutcomeMarket[];
+  perpsAvailable: boolean;
+  predictionsAvailable: boolean;
+  venueLabels: { spot: string; perps: string; predictions: string };
+  formatPerpTitle: (coin: string) => string;
+  formatPerpLeverage: (leverage: number) => string;
+  spotTitleMode?: 'title' | 'symbol';
+  formatSpotHeldSubtitle?: (row: SpotMarketRow) => string | undefined;
+  includePerpsVenueInSubtitle?: boolean;
+  limit?: number;
+}
+
+export function resolveWatchlistEntries({
+  items,
+  spotRows,
+  perpsMarkets,
+  predictionMarkets,
+  perpsAvailable,
+  predictionsAvailable,
+  venueLabels,
+  formatPerpTitle,
+  formatPerpLeverage,
+  spotTitleMode = 'title',
+  formatSpotHeldSubtitle,
+  includePerpsVenueInSubtitle = false,
+  limit
+}: ResolveWatchlistEntriesOptions): {
+  entries: ResolvedWatchlistEntry[];
+  liveSnapshots: Record<string, WatchlistSnapshot>;
+} {
+  const spotMap = new Map(spotRows.map(r => [r.canonicalTokenId, r] as const));
+  const spotRawMap = new Map(spotRows.map(r => [r.tokenId, r] as const));
+  const perpsMap = new Map(perpsMarkets.map(m => [m.coin, m] as const));
+  const predMap = new Map(predictionMarkets.map(m => [String(m.outcomeId), m] as const));
+
+  const entries: ResolvedWatchlistEntry[] = [];
+  const liveSnapshots: Record<string, WatchlistSnapshot> = {};
+
+  for (const item of items) {
+    if (limit !== undefined && entries.length >= limit) break;
+    if (item.kind === 'spot') {
+      const s = spotRawMap.get(item.id) ?? spotMap.get(item.id) ?? spotMap.get(normalizedFaucetId(item.id));
+      if (s) {
+        const canonicalSnap = buildCanonicalWatchlistSnapshot({
+          kind: 'spot',
+          row: s,
+          venueLabel: venueLabels.spot
+        });
+        liveSnapshots[item.key] = canonicalSnap;
+        const heldSubtitle = formatSpotHeldSubtitle?.(s);
+        const pulseSubtitle =
+          s.title.trim().toUpperCase() === s.symbol.trim().toUpperCase() ? venueLabels.spot : s.symbol;
+        entries.push({
+          kind: 'spot',
+          key: item.key,
+          id: item.id,
+          title: spotTitleMode === 'symbol' ? s.symbol : s.title,
+          subtitle:
+            spotTitleMode === 'symbol' ? (heldSubtitle ?? canonicalSnap.subtitle ?? venueLabels.spot) : pulseSubtitle,
+          priceLabel: canonicalSnap.priceText ?? EMPTY_METRIC_DASH,
+          deltaPct: finiteOrUndefined(s.change24hPct),
+          route: `/token-detail/${encodeURIComponent(s.tokenId)}?from=markets`,
+          tokenId: s.tokenId
+        });
+      } else if (item.snapshot) {
+        entries.push({
+          kind: 'spot',
+          key: item.key,
+          id: item.id,
+          title: item.snapshot.title,
+          subtitle: item.snapshot.subtitle ?? venueLabels.spot,
+          priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
+          deltaPct: item.snapshot.changePct,
+          route: `/token-detail/${encodeURIComponent(item.id)}?from=markets`,
+          tokenId: item.id
+        });
+      }
+    } else if (item.kind === 'perps' && perpsAvailable) {
+      const p = perpsMap.get(item.id);
+      if (p) {
+        const title = formatPerpTitle(p.coin);
+        const leverageText = formatPerpLeverage(p.maxLeverage);
+        const canonicalSubtitle = `${leverageText} ${venueLabels.perps}`;
+        const canonicalSnap = buildCanonicalWatchlistSnapshot({
+          kind: 'perps',
+          market: p,
+          title,
+          subtitle: canonicalSubtitle
+        });
+        liveSnapshots[item.key] = canonicalSnap;
+        entries.push({
+          kind: 'perps',
+          key: item.key,
+          id: item.id,
+          title,
+          subtitle: includePerpsVenueInSubtitle ? canonicalSubtitle : leverageText,
+          priceLabel: canonicalSnap.priceText ?? EMPTY_METRIC_DASH,
+          deltaPct: canonicalSnap.changePct,
+          route: `/perps/market/${encodeURIComponent(p.coin)}`
+        });
+      } else if (item.snapshot) {
+        entries.push({
+          kind: 'perps',
+          key: item.key,
+          id: item.id,
+          title: item.snapshot.title,
+          subtitle: item.snapshot.subtitle ?? venueLabels.perps,
+          priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
+          deltaPct: item.snapshot.changePct,
+          route: `/perps/market/${encodeURIComponent(item.id)}`
+        });
+      }
+    } else if (item.kind === 'predictions' && predictionsAvailable) {
+      const pr = predMap.get(item.id);
+      if (pr) {
+        const canonicalSnap = buildCanonicalWatchlistSnapshot({
+          kind: 'predictions',
+          market: pr,
+          venueLabel: venueLabels.predictions
+        });
+        liveSnapshots[item.key] = canonicalSnap;
+        entries.push({
+          kind: 'predictions',
+          key: item.key,
+          id: item.id,
+          title: canonicalSnap.title,
+          subtitle: canonicalSnap.subtitle ?? venueLabels.predictions,
+          priceLabel: canonicalSnap.priceText ?? EMPTY_METRIC_DASH,
+          deltaPct: canonicalSnap.changePct,
+          route: `/predictions/event/${pr.outcomeId}`
+        });
+      } else if (item.snapshot) {
+        entries.push({
+          kind: 'predictions',
+          key: item.key,
+          id: item.id,
+          title: item.snapshot.title,
+          subtitle: item.snapshot.subtitle ?? venueLabels.predictions,
+          priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
+          deltaPct: item.snapshot.changePct,
+          route: `/predictions/event/${encodeURIComponent(item.id)}`
+        });
+      }
+    }
+  }
+
+  return { entries, liveSnapshots };
 }

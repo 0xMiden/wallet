@@ -16,6 +16,7 @@ import { useMarketsCatalog, useMarketsPublicFeeds } from 'lib/markets/hooks';
 import { selectUnifiedSearchResults } from 'lib/markets/selectors';
 import type { MarketLensId } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { selectDisplayQuotes } from 'lib/prices/display-cache';
 import { cn } from 'lib/ui/util';
 import { PerpsRoot } from 'screens/perps/PerpsRoot';
@@ -59,7 +60,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    void hydrate({ accountPublicKey: account.publicKey });
+    void hydrate({ accountPublicKey: account.publicKey, networkScope: getEffectiveNetworkName() });
   }, [account.publicKey, hydrate]);
 
   const availableIds = useMemo<MarketLensId[]>(() => {

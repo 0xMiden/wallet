@@ -1,4 +1,4 @@
-import { resolveSpotTokenMetadata } from './metadata-fallback';
+import { findMapValueByFaucetId, resolveSpotTokenMetadata } from './metadata-fallback';
 
 jest.mock('lib/token-list/runtime', () => ({
   peekTokenSymbols: jest.fn((network: string) => (network === 'mainnet' ? new Map([['faucet-sol', 'SOL']]) : null)),
@@ -47,5 +47,27 @@ describe('resolveSpotTokenMetadata', () => {
         network: 'mainnet'
       })
     ).toBeUndefined();
+
+    // Preserves held balanceMeta even when scaleIsUnknown so TokenDetail matches balance base units,
+    // while unknown-scale allTokensMetadata (with no balanceMeta) yields to token-list
+    expect(
+      resolveSpotTokenMetadata('faucet-sol', {
+        balanceMeta: { symbol: 'ETH', name: 'Unknown Held', decimals: 6, scaleIsUnknown: true },
+        allTokensMetadata: {},
+        swapTokens: [],
+        network: 'mainnet'
+      })
+    ).toEqual({ symbol: 'ETH', name: 'Unknown Held', decimals: 6, scaleIsUnknown: true });
+
+    expect(
+      resolveSpotTokenMetadata('faucet-sol', {
+        allTokensMetadata: { 'faucet-sol': { symbol: 'SOL', name: 'Stored SOL', decimals: 0, scaleIsUnknown: true } },
+        swapTokens: [],
+        network: 'mainnet'
+      })
+    ).toEqual({ symbol: 'SOL', name: 'SOL', decimals: 9 });
+
+    const map = new Map([['faucet-canonical', 8]]);
+    expect(findMapValueByFaucetId(map, 'faucet-raw', 'faucet-canonical')).toBe(8);
   });
 });

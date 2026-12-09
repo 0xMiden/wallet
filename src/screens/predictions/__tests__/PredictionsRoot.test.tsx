@@ -241,7 +241,7 @@ describe('PredictionsRoot', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
   });
 
-  it('resets filters and scrolls to top on predictions-tab-reset and renders SubPageLayout in command mode', () => {
+  it('resets filters and scrolls to top on markets-tab-reset and renders SubPageLayout in command mode', () => {
     const scrollToSpy = jest.fn();
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });
     const { unmount } = render(<PredictionsRoot />);
@@ -249,7 +249,7 @@ describe('PredictionsRoot', () => {
     fireEvent.change(screen.getByTestId('predictions-search-input'), { target: { value: 'btc' } });
     fireEvent.click(screen.getByTestId('predictions-cat-macro'));
     act(() => {
-      window.dispatchEvent(new CustomEvent('predictions-tab-reset'));
+      window.dispatchEvent(new CustomEvent('markets-tab-reset'));
     });
 
     expect(screen.getByTestId('predictions-search-input')).toHaveValue('');

@@ -77,6 +77,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   const hideBalances = useHideBalances();
 
   const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
+  const prefsHydrated = usePerpsStore(state => state.prefsHydrated);
   const proMode = usePerpsStore(state => state.proMode);
   const setProMode = usePerpsStore(state => state.setProMode);
   const markets = usePerpsStore(state => state.markets);
@@ -181,8 +182,8 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   const priceDisplay = formatUsdDisplay(livePrice);
   const fundingDisplay = formatPerpsFundingRate(market?.fundingRate ?? '0');
 
-  const requiredTerms = perpsConfig?.termsVersion ?? 'v1';
-  const needsOnboarding = !closeOnly && acceptedTermsVersion !== requiredTerms;
+  const requiredTerms = perpsConfig?.termsVersion || 'v1';
+  const needsOnboarding = prefsHydrated && !closeOnly && acceptedTermsVersion !== requiredTerms;
 
   const openGatedTrade = (route: string) => {
     if (needsOnboarding) {

@@ -73,7 +73,7 @@ async function openPredictionsTab(page: Page): Promise<void> {
   await marketsBtn.click();
   const predictionsLens = page.getByTestId('markets-lens-predictions');
   await expect(predictionsLens).toBeVisible({ timeout: 30_000 });
-  if ((await predictionsLens.getAttribute('aria-selected')) !== 'true') {
+  if ((await predictionsLens.getAttribute('aria-checked')) !== 'true') {
     await predictionsLens.click();
   }
 }

@@ -143,6 +143,9 @@ describe('HomeWatchlistStrip', () => {
 
     const { container } = render(<HomeWatchlistStrip />);
     expect(container.firstChild).toBeNull();
-    expect(hydrateSpy).toHaveBeenCalledWith({ accountPublicKey: 'acct-strip-empty' });
+    expect(hydrateSpy).toHaveBeenCalledWith({
+      accountPublicKey: 'acct-strip-empty',
+      networkScope: expect.any(String)
+    });
   });
 });

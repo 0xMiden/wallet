@@ -22,6 +22,7 @@ import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { classifyPredictionsError } from 'lib/predictions/errors';
 import { computeImpliedScalarValue } from 'lib/predictions/math';
 import { computePredictionBurnerEquityUsd, usePredictionsStore } from 'lib/predictions/store';
@@ -112,7 +113,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
 
   useEffect(() => {
-    void hydrateWatchlist({ accountPublicKey });
+    void hydrateWatchlist({ accountPublicKey, networkScope: getEffectiveNetworkName() });
   }, [accountPublicKey, hydrateWatchlist]);
 
   const [search, setSearch] = useState('');
@@ -157,8 +158,8 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
       setSortBy('volume');
       scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     };
-    window.addEventListener('predictions-tab-reset', onReset);
-    return () => window.removeEventListener('predictions-tab-reset', onReset);
+    window.addEventListener('markets-tab-reset', onReset);
+    return () => window.removeEventListener('markets-tab-reset', onReset);
   }, []);
 
   const prefsHydrated = prefsScopeKey !== null && prefsHydratedScopeKey === prefsScopeKey;

@@ -7,21 +7,9 @@ import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, CardButton, Pill, SectionHeader, Sparkline } from 'components/ui';
 import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
-import {
-  buildCanonicalWatchlistSnapshot,
-  buildStarterWatchlistItems,
-  resolvePerpsChange24hPct,
-  selectPulseMovers
-} from 'lib/markets/selectors';
-import {
-  EMPTY_METRIC_DASH,
-  formatCentsOrDash,
-  formatPriceOrDash,
-  formatSignedDeltaPct,
-  resolveSparklineSeries,
-  venueDotClass
-} from 'lib/markets/sparkline';
-import type { MarketKind, MarketLensId, SpotMarketRow, WatchlistSnapshot } from 'lib/markets/types';
+import { buildStarterWatchlistItems, resolveWatchlistEntries, selectPulseMovers } from 'lib/markets/selectors';
+import { formatPriceOrDash, formatSignedDeltaPct, resolveSparklineSeries, venueDotClass } from 'lib/markets/sparkline';
+import type { MarketLensId, SpotMarketRow, WatchlistSnapshot } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import type { PerpsMarket } from 'lib/perps/types';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
@@ -40,18 +28,6 @@ export interface MarketsPulseViewProps {
   perpsAvailable: boolean;
   predictionsAvailable: boolean;
   onSelectLens: (lens: MarketLensId) => void;
-}
-
-interface ResolvedWatchlistEntry {
-  kind: MarketKind;
-  key: string;
-  id: string;
-  title: string;
-  subtitle: string;
-  priceLabel: string;
-  deltaPct?: number;
-  route: string;
-  tokenId?: string;
 }
 
 const DEFAULT_WATCHLIST_PREVIEW_COUNT = 4;
@@ -73,124 +49,26 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
   const updateSnapshots = useMarketsWatchlistStore(s => s.updateSnapshots);
   const predictionsCloseOnly = usePredictionsAvailability({ load: false }).closeOnly;
 
-  const { resolvedWatchlist, liveSnapshots } = useMemo(() => {
-    const spotMap = new Map(spotRows.map(r => [r.canonicalTokenId, r] as const));
-    const spotRawMap = new Map(spotRows.map(r => [r.tokenId, r] as const));
-    const perpsMap = new Map(perpsMarkets.map(m => [m.coin, m] as const));
-    const predMap = new Map(predictionMarkets.map(m => [String(m.outcomeId), m] as const));
-
-    const out: ResolvedWatchlistEntry[] = [];
-    const snapUpdates: Record<string, WatchlistSnapshot> = {};
-    for (const item of watchlistItems) {
-      if (item.kind === 'spot') {
-        const s = spotRawMap.get(item.id) ?? spotMap.get(item.id);
-        if (s) {
-          const subtitle =
-            s.title.trim().toUpperCase() === s.symbol.trim().toUpperCase() ? t('marketsVenueSpot') : s.symbol;
-          const priceLabel = formatPriceOrDash(s.priceUsd);
-          snapUpdates[item.key] = buildCanonicalWatchlistSnapshot({
-            kind: 'spot',
-            row: s,
-            venueLabel: t('marketsVenueSpot')
-          });
-          out.push({
-            kind: 'spot',
-            key: item.key,
-            id: item.id,
-            title: s.title,
-            subtitle,
-            priceLabel,
-            deltaPct: s.change24hPct,
-            route: `/token-detail/${encodeURIComponent(s.tokenId)}?from=markets`,
-            tokenId: s.tokenId
-          });
-        } else if (item.snapshot) {
-          out.push({
-            kind: 'spot',
-            key: item.key,
-            id: item.id,
-            title: item.snapshot.title,
-            subtitle: item.snapshot.subtitle ?? t('marketsVenueSpot'),
-            priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
-            deltaPct: item.snapshot.changePct,
-            route: `/token-detail/${encodeURIComponent(item.id)}?from=markets`,
-            tokenId: item.id
-          });
-        }
-      } else if (item.kind === 'perps' && perpsAvailable) {
-        const p = perpsMap.get(item.id);
-        if (p) {
-          const title = t('marketsPerpTicker', { coin: p.coin });
-          const subtitle = t('marketsMaxLeverageBadge', { leverage: p.maxLeverage });
-          const canonicalSubtitle = `${subtitle} ${t('marketsVenuePerp')}`;
-          const priceLabel = formatPriceOrDash(p.markPx);
-          const deltaPct = resolvePerpsChange24hPct(p);
-          snapUpdates[item.key] = buildCanonicalWatchlistSnapshot({
-            kind: 'perps',
-            market: p,
-            title,
-            subtitle: canonicalSubtitle
-          });
-          out.push({
-            kind: 'perps',
-            key: item.key,
-            id: item.id,
-            title,
-            subtitle,
-            priceLabel,
-            deltaPct,
-            route: `/perps/market/${encodeURIComponent(p.coin)}`
-          });
-        } else if (item.snapshot) {
-          out.push({
-            kind: 'perps',
-            key: item.key,
-            id: item.id,
-            title: item.snapshot.title,
-            subtitle: item.snapshot.subtitle ?? t('marketsVenuePerp'),
-            priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
-            deltaPct: item.snapshot.changePct,
-            route: `/perps/market/${encodeURIComponent(item.id)}`
-          });
-        }
-      } else if (item.kind === 'predictions' && predictionsAvailable) {
-        const pr = predMap.get(item.id);
-        if (pr) {
-          const title = pr.shortLabel || pr.title;
-          const subtitle = t('marketsVenuePredict');
-          const priceLabel = formatCentsOrDash(pr.yesPx);
-          const deltaPct = Number.isFinite(pr.change24hPct) ? pr.change24hPct : undefined;
-          snapUpdates[item.key] = buildCanonicalWatchlistSnapshot({
-            kind: 'predictions',
-            market: pr,
-            venueLabel: subtitle
-          });
-          out.push({
-            kind: 'predictions',
-            key: item.key,
-            id: item.id,
-            title,
-            subtitle,
-            priceLabel,
-            deltaPct,
-            route: `/predictions/event/${pr.outcomeId}`
-          });
-        } else if (item.snapshot) {
-          out.push({
-            kind: 'predictions',
-            key: item.key,
-            id: item.id,
-            title: item.snapshot.title,
-            subtitle: item.snapshot.subtitle ?? t('marketsVenuePredict'),
-            priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
-            deltaPct: item.snapshot.changePct,
-            route: `/predictions/event/${encodeURIComponent(item.id)}`
-          });
-        }
-      }
-    }
-    return { resolvedWatchlist: out, liveSnapshots: snapUpdates };
-  }, [perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, spotRows, t, watchlistItems]);
+  const { entries: resolvedWatchlist, liveSnapshots } = useMemo(
+    () =>
+      resolveWatchlistEntries({
+        items: watchlistItems,
+        spotRows,
+        perpsMarkets,
+        predictionMarkets,
+        perpsAvailable,
+        predictionsAvailable,
+        venueLabels: {
+          spot: t('marketsVenueSpot'),
+          perps: t('marketsVenuePerp'),
+          predictions: t('marketsVenuePredict')
+        },
+        formatPerpTitle: coin => t('marketsPerpTicker', { coin }),
+        formatPerpLeverage: leverage => t('marketsMaxLeverageBadge', { leverage }),
+        spotTitleMode: 'title'
+      }),
+    [perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, spotRows, t, watchlistItems]
+  );
 
   useEffect(() => {
     if (Object.keys(liveSnapshots).length > 0) {

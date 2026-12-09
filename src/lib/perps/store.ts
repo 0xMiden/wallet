@@ -120,11 +120,21 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
       if (onChanged && typeof onChanged.addListener === 'function' && !extensionStorageListenerAttached) {
         onChanged.addListener((changes, areaName) => {
           if (areaName === 'local' && PERPS_PREFS_STORAGE_KEY in changes) {
-            if (changes[PERPS_PREFS_STORAGE_KEY]?.newValue === undefined) {
+            const change = changes[PERPS_PREFS_STORAGE_KEY];
+            if (change?.newValue === undefined) {
               usePerpsStore.getState().resetPrefs();
+              prefsHydrated = true;
               usePerpsStore.setState({ prefsHydrated: true });
             } else {
-              void usePerpsStore.getState().hydratePrefs();
+              const normalized = normalizeStoredPrefs(change.newValue);
+              const patch: Partial<PerpsPrefsSnapshot> = {};
+              for (const key of PERPS_PREF_KEYS) {
+                if (!dirtyPrefKeys.has(key)) {
+                  assignPrefField(patch, normalized, key);
+                }
+              }
+              prefsHydrated = true;
+              usePerpsStore.setState({ ...patch, prefsHydrated: true });
             }
           }
         });
@@ -570,5 +580,9 @@ if (typeof useWalletStore?.subscribe === 'function') {
   );
 }
 
-onStorageCleared(() => usePerpsStore.getState().resetPrefs());
+onStorageCleared(() => {
+  usePerpsStore.getState().resetPrefs();
+  prefsHydrated = true;
+  usePerpsStore.setState({ prefsHydrated: true });
+});
 void ensureExtensionStorageListener();

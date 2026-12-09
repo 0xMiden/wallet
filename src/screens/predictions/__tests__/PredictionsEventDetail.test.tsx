@@ -95,6 +95,8 @@ describe('PredictionsEventDetail', () => {
     mockCloseOnly = false;
     act(() => {
       usePredictionsStore.setState({
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: 'mid1acct:testnet',
         acceptedTermsVersion: '1',
         markets: [
           {
@@ -317,5 +319,19 @@ describe('PredictionsEventDetail', () => {
     expect(mockSubscribeOutcomeCandles).toHaveBeenCalledTimes(2);
     expect(mockSubscribeOutcomeBook).toHaveBeenCalledTimes(2);
     unmount();
+  });
+
+  it('defers onboarding drawer until prefsHydratedScopeKey matches prefsScopeKey', () => {
+    act(() => {
+      usePredictionsStore.setState({
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: null,
+        acceptedTermsVersion: undefined
+      });
+    });
+    render(<PredictionsEventDetail eventId={103} />);
+    fireEvent.click(screen.getByTestId('predictions-detail-buy-yes'));
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(navigate).toHaveBeenCalledWith('/predictions/trade/103?side=0&action=buy');
   });
 });

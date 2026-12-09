@@ -1,4 +1,4 @@
-import React, { FC, ChangeEvent, KeyboardEvent, MutableRefObject, RefObject, useRef } from 'react';
+import React, { FC, ChangeEvent, KeyboardEvent, MutableRefObject, RefObject, useCallback, useRef } from 'react';
 
 import classNames from 'clsx';
 
@@ -43,12 +43,15 @@ export const SearchInput: FC<SearchInputProps> = ({
 }) => {
   const internalRef = useRef<HTMLInputElement | null>(null);
 
-  const setMergedInputRef = (node: HTMLInputElement | null) => {
-    internalRef.current = node;
-    if (externalInputRef && 'current' in externalInputRef) {
-      (externalInputRef as MutableRefObject<HTMLInputElement | null>).current = node;
-    }
-  };
+  const setMergedInputRef = useCallback(
+    (node: HTMLInputElement | null) => {
+      internalRef.current = node;
+      if (externalInputRef && 'current' in externalInputRef) {
+        (externalInputRef as MutableRefObject<HTMLInputElement | null>).current = node;
+      }
+    },
+    [externalInputRef]
+  );
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && onSubmit) {

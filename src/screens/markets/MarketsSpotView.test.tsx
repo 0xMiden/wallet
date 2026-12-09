@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
 import type { SpotMarketRow } from 'lib/markets/types';
@@ -73,7 +73,7 @@ describe('MarketsSpotView', () => {
     expect(screen.getAllByText(/••••••/).length).toBeGreaterThanOrEqual(1);
   });
 
-  it('supports desktop sorting, Unverified/NAV badges, unknown-scale dash, honest sparklines, and quick Swap pill', () => {
+  it('supports desktop sorting, Unverified/NAV badges, unknown-scale dash, honest sparklines, watchlist filter, and quick Swap pill', async () => {
     (useCachedSpotSparklines as jest.Mock).mockReturnValue(
       new Map([
         [
@@ -169,5 +169,14 @@ describe('MarketsSpotView', () => {
     fireEvent.click(screen.getByTestId('markets-spot-filter-gainers'));
     const gainersOrder = screen.getAllByTestId(/^markets-spot-row-/);
     expect(gainersOrder[0]).toHaveAttribute('data-testid', 'markets-spot-row-MIDEN');
+
+    // Watchlist filter displays only starred spot tokens matching canonical faucet IDs
+    const { useMarketsWatchlistStore } = await import('lib/markets/watchlist-store');
+    await act(async () => {
+      await useMarketsWatchlistStore.getState().toggleWatchlist('spot', 'faucet-eth');
+    });
+    fireEvent.click(screen.getByTestId('markets-spot-filter-watchlist'));
+    const watched = screen.getAllByTestId(/^markets-spot-row-/);
+    expect(watched.map(el => el.getAttribute('data-testid'))).toEqual(['markets-spot-row-ETH']);
   });
 });

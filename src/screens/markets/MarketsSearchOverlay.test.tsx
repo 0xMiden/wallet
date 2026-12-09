@@ -142,6 +142,23 @@ describe('MarketsSearchOverlay', () => {
     fireEvent.keyDown(window, { key: 'ArrowDown' });
     fireEvent.keyDown(window, { key: 'Enter' });
     expect(navigate).toHaveBeenCalledWith('/perps/market/BTC');
+
+    // Interactive buttons outside overlay and open modal dialogs must never be hijacked
+    jest.mocked(navigate).mockClear();
+    const externalButton = document.createElement('button');
+    document.body.appendChild(externalButton);
+    externalButton.focus();
+    fireEvent.keyDown(externalButton, { key: 'Enter' });
+    expect(navigate).not.toHaveBeenCalled();
+    externalButton.remove();
+
+    const modalDialog = document.createElement('div');
+    modalDialog.setAttribute('role', 'dialog');
+    modalDialog.setAttribute('aria-modal', 'true');
+    document.body.appendChild(modalDialog);
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(navigate).not.toHaveBeenCalled();
+    modalDialog.remove();
   });
 
   it('renders empty-match state with Clear Search and 1-tap Search all venues CTA when scoped', () => {

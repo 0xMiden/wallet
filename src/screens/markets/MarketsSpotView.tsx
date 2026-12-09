@@ -19,6 +19,7 @@ import {
 import { filterSpotCatalog } from 'lib/markets/spot-catalog';
 import type { SpotFilter, SpotMarketRow } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import type { TokenPrices } from 'lib/prices/binance';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
@@ -64,13 +65,20 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
   const watchlistedIds = useMemo(() => {
     const set = new Set<string>();
     for (const item of watchlistItems) {
-      if (item.kind === 'spot') set.add(item.id);
+      if (item.kind === 'spot') {
+        set.add(item.id);
+        set.add(normalizedFaucetId(item.id));
+      }
     }
     return set;
   }, [watchlistItems]);
 
   const filtered = useMemo(() => {
-    const base = filterSpotCatalog(rows, filter, id => watchlistedIds.has(id));
+    const base = filterSpotCatalog(
+      rows,
+      filter,
+      id => watchlistedIds.has(id) || watchlistedIds.has(normalizedFaucetId(id))
+    );
     if (sortColumn === 'default') return base;
     const sorted = [...base].sort((a, b) => {
       if (sortColumn === 'asset') {

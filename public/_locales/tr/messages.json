@@ -14695,8 +14695,8 @@
     "englishSource": "1 Open Order"
   },
   "marketsSearchAllVenues": {
-    "message": "Tüm piyasalarda ara ($)",
-    "englishSource": "Search all venues ($)",
+    "message": "Tüm piyasalarda ara ($COUNT$)",
+    "englishSource": "Search all venues ($count$)",
     "placeholders": {
       "count": {
         "content": "$1"

@@ -85,6 +85,8 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   const burnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
   const feedStale = usePredictionsStore(s => s.feedStale);
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
+  const prefsScopeKey = usePredictionsStore(s => s.prefsScopeKey);
+  const prefsHydratedScopeKey = usePredictionsStore(s => s.prefsHydratedScopeKey);
   const hideBalances = useHideBalances();
 
   const [selectedOutcomeId, setSelectedOutcomeId] = useState(eventId);
@@ -194,15 +196,16 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
     return snap.holdings.filter(h => h.outcomeId === currentOutcomeId && Number(h.shares) > 0);
   }, [activeBurnerIndex, burnerSnapshots, currentOutcomeId]);
 
-  const termsVersion = predictionsConfig?.termsVersion ?? null;
-  const needsOnboarding = !closeOnly && Boolean(termsVersion) && acceptedTermsVersion !== termsVersion;
+  const prefsHydrated = prefsScopeKey !== null && prefsHydratedScopeKey === prefsScopeKey;
+  const termsVersion = predictionsConfig?.termsVersion || 'v1';
+  const needsOnboarding = prefsHydrated && !closeOnly && acceptedTermsVersion !== termsVersion;
 
   const goTrade = (side: PredictionSideIndex, pricePx?: string) => {
     if (closeOnly || !outcome || outcome.settled) return;
     const query = new URLSearchParams({ side: String(side), action: 'buy' });
     if (pricePx) query.set('px', pricePx);
     const route = `/predictions/trade/${outcome.outcomeId}?${query.toString()}`;
-    if (needsOnboarding && termsVersion) {
+    if (needsOnboarding) {
       pendingTradeRouteRef.current = route;
       setOnboardingOpen(true);
       return;

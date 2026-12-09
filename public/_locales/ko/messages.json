@@ -14693,8 +14693,8 @@
     "englishSource": "1 Open Order"
   },
   "marketsSearchAllVenues": {
-    "message": "모든 마켓 검색 ($)",
-    "englishSource": "Search all venues ($)",
+    "message": "모든 마켓 검색 ($COUNT$)",
+    "englishSource": "Search all venues ($count$)",
     "placeholders": {
       "count": {
         "content": "$1"

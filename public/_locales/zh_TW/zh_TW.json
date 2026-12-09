@@ -3124,5 +3124,5 @@
   "tokenDetailMarketPrice": "市場價格",
   "perps24hVolume": "24h 成交量",
   "perpsOpenOrdersCountOne": "1 筆掛單",
-  "marketsSearchAllVenues": "搜尋全部市場 ($)"
+  "marketsSearchAllVenues": "搜尋全部市場 ($COUNT$)"
 }

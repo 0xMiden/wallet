@@ -217,22 +217,22 @@ function usePerpsRuntimeInternal({
   }, [accountPublicKey, active, shouldListBurners]);
 
   const refreshMarkets = useCallback(async () => {
-    if (!infoClient || !accountPublicKey) return;
+    if (!infoClient || (!accountPublicKey && !publicOnly)) return;
     const capturedAccount = accountPublicKey;
     setMarketsError(false);
     try {
       const { markets } = await infoClient.fetchMetaAndAssetCtxs();
-      if (accountPublicKeyRef.current !== capturedAccount) return;
+      if (capturedAccount && accountPublicKeyRef.current !== capturedAccount) return;
       usePerpsStore.getState().applyMarkets(markets);
       setMarketsError(false);
     } catch {
-      if (accountPublicKeyRef.current !== capturedAccount) return;
+      if (capturedAccount && accountPublicKeyRef.current !== capturedAccount) return;
       setMarketsError(usePerpsStore.getState().markets.length === 0);
     }
-  }, [accountPublicKey, infoClient]);
+  }, [accountPublicKey, infoClient, publicOnly]);
 
   useEffect(() => {
-    if (!infoClient || !accountPublicKey) {
+    if (!infoClient || (!accountPublicKey && !publicOnly)) {
       setMarketsError(false);
       return undefined;
     }
@@ -279,7 +279,7 @@ function usePerpsRuntimeInternal({
       unregisterReset();
       ws.reset();
     };
-  }, [accountPublicKey, infoClient, wsUrl]);
+  }, [accountPublicKey, infoClient, publicOnly, wsUrl]);
 
   // Hydrate snapshots for all listed burners once Vault returns the burner list or a new burner is added.
   useEffect(() => {

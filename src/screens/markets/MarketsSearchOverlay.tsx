@@ -71,6 +71,7 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
   const clearRecentSearches = useMarketsWatchlistStore(s => s.clearRecentSearches);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const itemRefs = useRef(new Map<string, HTMLButtonElement>());
+  const overlayRef = useRef<HTMLDivElement>(null);
 
   const visibleResults = useMemo(() => {
     if (activeLens === 'pulse') return results;
@@ -115,6 +116,14 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
   useEffect(() => {
     if (flatItems.length === 0) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      const targetNode = e.target as Node | null;
+      const targetEl = targetNode instanceof HTMLElement ? targetNode : null;
+      const isSearchInput = targetEl?.dataset?.testid === 'markets-search-input';
+      const insideOverlay = targetNode instanceof Node && Boolean(overlayRef.current?.contains(targetNode));
+      const isGlobalTarget =
+        e.target === window || targetNode === null || targetNode === document || targetNode === document.body;
+      if (!isSearchInput && !insideOverlay && !isGlobalTarget) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         setSelectedIndex(prev => (prev + 1) % flatItems.length);
@@ -122,10 +131,10 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
         e.preventDefault();
         setSelectedIndex(prev => (prev <= 0 ? flatItems.length - 1 : prev - 1));
       } else if (e.key === 'Enter') {
+        if (targetEl?.closest('button, a, [role="button"]')) return;
         const chosen = flatItems[Math.max(0, selectedIndex)];
         if (!chosen) return;
-        const target = e.target as HTMLElement | null;
-        if (target?.tagName === 'INPUT' || selectedIndex >= 0) {
+        if (targetEl?.tagName === 'INPUT' || selectedIndex >= 0) {
           e.preventDefault();
           openRoute(chosen.route);
         }
@@ -151,7 +160,11 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
   const predVenueLabel = t('marketsVenuePredict');
 
   return (
-    <div data-testid="markets-search-overlay" className={cn('flex-1 min-h-0 space-y-4 overflow-y-auto', outerPadding)}>
+    <div
+      ref={overlayRef}
+      data-testid="markets-search-overlay"
+      className={cn('flex-1 min-h-0 space-y-4 overflow-y-auto', outerPadding)}
+    >
       {showEmptyTips && recentSearches.length > 0 && (
         <section className="space-y-2">
           <div className="flex items-center justify-between">

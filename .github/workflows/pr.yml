@@ -541,6 +541,11 @@ jobs:
         with:
           node-version: 22
 
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+
       - name: Run Install
         uses: ./.github/actions/yarn-install
 
@@ -577,7 +582,7 @@ jobs:
   # which a pull request skips.
   ci:
     name: Test
-    needs: [unit, mock-e2e, native-toolbar]
+    needs: [unit, mock-e2e, markets-visual, native-toolbar]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-slim
     steps:
@@ -585,12 +590,18 @@ jobs:
           if [ "${{ needs.unit.result }}" != "success" ]; then
             echo "unit ${{ needs.unit.result }}"; exit 1; fi
           mock_expected=success
-          if [ "${{ github.event_name }}" = pull_request ]; then mock_expected=skipped; fi
+          markets_visual_expected=skipped
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            mock_expected=skipped
+            markets_visual_expected=success
+          fi
           if [ "${{ needs.mock-e2e.result }}" != "$mock_expected" ]; then
             echo "mock-e2e ${{ needs.mock-e2e.result }}, expected $mock_expected"; exit 1; fi
+          if [ "${{ needs.markets-visual.result }}" != "$markets_visual_expected" ]; then
+            echo "markets-visual ${{ needs.markets_visual.result }}, expected $markets_visual_expected"; exit 1; fi
           if [ "${{ needs.native-toolbar.result }}" != "success" ]; then
             echo "native-toolbar ${{ needs.native-toolbar.result }}, expected success"; exit 1; fi
-          echo "unit, mock-e2e and native-toolbar ok"
+          echo "unit, mock-e2e, markets-visual and native-toolbar ok"
 
   # Run the unit suite under coverage in independent processes and merge their maps.
   # The required-check name stays on the merge gate, which a pull request skips.

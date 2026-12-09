@@ -28,7 +28,7 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
 
   useMarketsWatchlistStore.setState({
     hydrated: true,
-    storageKey: buildWatchlistStorageKey(ACCOUNT_PUB),
+    storageKey: buildWatchlistStorageKey(ACCOUNT_PUB, 'testnet'),
     items: [
       { key: `spot:${SPOT_FAUCET_MIDEN}`, kind: 'spot', id: SPOT_FAUCET_MIDEN, addedAt: NOW_MS - DAY_MS },
       { key: 'perps:BTC', kind: 'perps', id: 'BTC', addedAt: NOW_MS - DAY_MS + 1 },

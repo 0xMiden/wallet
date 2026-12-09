@@ -29,6 +29,7 @@ import { _resetDisplayFeedForTest } from 'lib/prices/display-feed';
 import { krakenSource } from 'lib/prices/kraken-source';
 import { hasUnquotedDefaultPrice } from 'lib/prices/unquoted-default';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { HistoryAction } from 'lib/woozie';
 
 import TokenDetail from './TokenDetail';
 import enMessages from '../../../public/_locales/en/en.json';
@@ -232,10 +233,28 @@ jest.mock('lib/ui/charts', () => ({
 const mockGoBack = jest.fn();
 const mockNavigate = jest.fn();
 let mockLocation = { pathname: '/token-detail', search: '' };
+let mockHistoryPosition = 1;
 jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
   goBack: (...args: unknown[]) => mockGoBack(...args),
   navigate: (...args: unknown[]) => mockNavigate(...args),
-  useLocation: () => mockLocation
+  useLocation: () => mockLocation,
+  createLocationState: () => ({
+    href: `${mockLocation.pathname}${mockLocation.search}`,
+    historyPosition: mockHistoryPosition
+  })
+}));
+
+let mockHideBalances = false;
+jest.mock('lib/markets/hooks', () => ({
+  ...jest.requireActual<typeof import('lib/markets/hooks')>('lib/markets/hooks'),
+  useHideBalances: () => mockHideBalances
+}));
+
+let mockSwapEnabled = true;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isSwapEnabled: () => mockSwapEnabled
 }));
 
 const mockHapticSelection = jest.fn();
@@ -551,6 +570,9 @@ const pendingItem = (
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockHistoryPosition = 1;
+  mockHideBalances = false;
+  mockSwapEnabled = true;
   mockActivityItems = [];
   mockActivityLoading = false;
   mockTokenPrices = {};
@@ -2716,5 +2738,31 @@ describe('TokenDetail market discovery (?from=markets)', () => {
     expect(swapBtn).toBeEnabled();
     fireEvent.click(swapBtn);
     expect(mockNavigate).toHaveBeenCalledWith(`/swap?to=${encodeURIComponent(TOKEN_ID)}`);
+  });
+
+  it('masks recent activity when hideBalances is active, gates Swap with isSwapEnabled, preserves warning notices, and falls back to /markets', () => {
+    mockHistoryPosition = 0;
+    mockHideBalances = true;
+    mockSwapEnabled = false;
+    const unlistedTokenId = 'mtst1unlisted-from-markets';
+    mockLocation = { pathname: `/token-detail/${unlistedTokenId}`, search: '?from=markets' };
+    renderPage(
+      {
+        balances: [{ tokenId: unlistedTokenId, balance: 2, metadata: { symbol: 'ETH', decimals: 8 } }],
+        tokenPrices: {},
+        tokenPricesStatus: 'error'
+      },
+      unlistedTokenId
+    );
+
+    expect(screen.getByTestId('token-detail-activity')).toHaveTextContent('commandMaskedBalance');
+    expect(screen.queryByTestId('token-detail-see-all')).toBeNull();
+    expect(screen.queryByTestId('history')).toBeNull();
+    expect(screen.queryByTestId('token-detail-swap')).toBeNull();
+    expect(screen.getByTestId('token-detail-quote-context')).toHaveTextContent('tokenDetailQuoteUnavailableTitle');
+
+    fireEvent.click(screen.getByTestId('nav-back'));
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledWith('/markets', HistoryAction.Replace);
   });
 });

@@ -1,4 +1,5 @@
 import type { AssetMetadata } from 'lib/miden/metadata';
+import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import type { SwapToken } from 'lib/miden/swap/tokens';
 import { peekTokenDecimals, peekTokenSymbols } from 'lib/token-list/runtime';
@@ -24,7 +25,7 @@ export function findMetadataByFaucetId(
   return undefined;
 }
 
-function findMapValueByFaucetId<V>(
+export function findMapValueByFaucetId<V>(
   map: Map<string, V> | null | undefined,
   rawId: string,
   canonicalId: string
@@ -52,7 +53,7 @@ export function resolveSpotTokenMetadata(
   if (balanceMeta) return balanceMeta;
 
   const fromStored = findMetadataByFaucetId(allTokensMetadata, tokenId, canonicalId);
-  if (fromStored) return fromStored;
+  if (fromStored && hasKnownScale(fromStored)) return fromStored;
 
   const swapMatch = swapTokens?.find(token => normalizedFaucetId(token.faucetId) === canonicalId);
   if (swapMatch) {
@@ -66,12 +67,14 @@ export function resolveSpotTokenMetadata(
   const listSymbol = findMapValueByFaucetId(peekTokenSymbols(network), tokenId, canonicalId);
   if (listSymbol) {
     const listDecimals = findMapValueByFaucetId(peekTokenDecimals(network), tokenId, canonicalId);
+    const decimalsKnown = typeof listDecimals === 'number' && Number.isFinite(listDecimals);
     return {
       symbol: listSymbol,
       name: listSymbol,
-      decimals: typeof listDecimals === 'number' && Number.isFinite(listDecimals) ? listDecimals : 6
+      decimals: decimalsKnown ? listDecimals : 6,
+      ...(decimalsKnown ? {} : { scaleIsUnknown: true })
     };
   }
 
-  return undefined;
+  return fromStored;
 }

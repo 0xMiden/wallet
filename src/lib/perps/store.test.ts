@@ -433,14 +433,32 @@ describe('usePerpsStore', () => {
       expect(mockStorage.onChanged.addListener).toHaveBeenCalled();
       expect(listener).not.toBeNull();
 
-      // Non-local area or non-removal changes must NOT wipe prefs.
+      // Non-local area does not mutate prefs.
       listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: undefined } }, 'sync');
-      listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: {}, newValue: { proMode: true } } }, 'local');
       expect(isolatedStore.getState().acceptedTermsVersion).toBe('v4');
 
-      // Local removal (newValue === undefined) resets all 5 persisted prefs immediately.
+      // Non-dirty fields update directly from newValue while dirty local fields stay protected.
+      isolatedStore.getState().setSlippageBps(222);
+      listener!(
+        {
+          [PERPS_PREFS_STORAGE_KEY]: {
+            oldValue: {},
+            newValue: { proMode: true, slippageBps: 55, acceptedTermsVersion: 'v9' }
+          }
+        },
+        'local'
+      );
+      expect(isolatedStore.getState()).toMatchObject({
+        prefsHydrated: true,
+        proMode: true,
+        slippageBps: 222,
+        acceptedTermsVersion: 'v9'
+      });
+
+      // Local removal (newValue === undefined) resets all 5 persisted prefs and preserves prefsHydrated: true.
       listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: { proMode: true }, newValue: undefined } }, 'local');
       expect(isolatedStore.getState()).toMatchObject({
+        prefsHydrated: true,
         proMode: false,
         slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
         builderFeeConsentedBps: 0,

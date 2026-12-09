@@ -1,5 +1,6 @@
 import { rereadStorageCache } from 'lib/miden/front/storage';
 import { clearStorage } from 'lib/miden/reset';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { PREDICTIONS_PREFS_STORAGE_KEY } from 'lib/predictions/config';
 
@@ -115,9 +116,13 @@ describe('markets watchlist store', () => {
     expect(useMarketsWatchlistStore.getState().recentSearches).toEqual([]);
   });
 
-  it('scopes storage key per account, migrates legacy list, persists snapshots, and resets hydrated on reread', async () => {
+  it('scopes storage key per account and network, migrates legacy list, persists snapshots, and protects against concurrent hydrate races', async () => {
+    const defaultNetwork = getEffectiveNetworkName();
     expect(buildWatchlistStorageKey()).toBe(MARKETS_WATCHLIST_STORAGE_KEY);
-    expect(buildWatchlistStorageKey('acct-alpha')).toBe(`${MARKETS_WATCHLIST_STORAGE_KEY}:acct-alpha`);
+    expect(buildWatchlistStorageKey('acct-alpha')).toBe(`${MARKETS_WATCHLIST_STORAGE_KEY}:acct-alpha:default`);
+    expect(buildWatchlistStorageKey('acct-alpha', 'mainnet')).toBe(
+      `${MARKETS_WATCHLIST_STORAGE_KEY}:acct-alpha:mainnet`
+    );
 
     // Seed legacy unscoped watchlist + migrate on scoped hydrate
     await getStorageProvider().set({
@@ -130,17 +135,32 @@ describe('markets watchlist store', () => {
     });
 
     await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-alpha' });
-    expect(useMarketsWatchlistStore.getState().storageKey).toBe('markets_watchlist_v1:acct-alpha');
+    const scopedKey = `markets_watchlist_v1:acct-alpha:${defaultNetwork}`;
+    expect(useMarketsWatchlistStore.getState().storageKey).toBe(scopedKey);
     expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toContain('perps:BTC');
 
     // Legacy unscoped key was cleared after migration so Account B never inherits Account A's watchlist
-    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-beta' });
-    expect(useMarketsWatchlistStore.getState().storageKey).toBe('markets_watchlist_v1:acct-beta');
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-beta', networkScope: 'testnet' });
+    expect(useMarketsWatchlistStore.getState().storageKey).toBe('markets_watchlist_v1:acct-beta:testnet');
     expect(useMarketsWatchlistStore.getState().items).toEqual([]);
+
+    // Copy-on-migrate from legacy account-only key (markets_watchlist_v1:<acct>) preserves source for sibling networks
+    await getStorageProvider().set({
+      'markets_watchlist_v1:acct-gamma': {
+        version: 1,
+        items: [{ key: 'perps:ETH', kind: 'perps', id: 'ETH', addedAt: 150 }],
+        recentSearches: ['ETH'],
+        migratedPredictions: true
+      }
+    });
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-gamma', networkScope: 'testnet' });
+    expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['perps:ETH']);
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-gamma', networkScope: 'mainnet' });
+    expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['perps:ETH']);
 
     await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-alpha' });
 
-    // Persists & updates snapshot metadata
+    // Persists & updates snapshot metadata, sanitizing non-finite changePct values
     await useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'SOL', {
       title: 'SOL-PERP',
       subtitle: '20x Perp',
@@ -155,15 +175,17 @@ describe('markets watchlist store', () => {
     });
 
     await useMarketsWatchlistStore.getState().updateSnapshots({
-      'perps:SOL': { title: 'SOL-PERP', subtitle: '20x Perp', priceText: '$220.00', changePct: 1.5 }
+      'perps:SOL': { title: 'SOL-PERP', subtitle: '20x Perp', priceText: '$220.00', changePct: Number.NaN }
     });
-    expect(useMarketsWatchlistStore.getState().items.find(i => i.key === 'perps:SOL')?.snapshot?.priceText).toBe(
-      '$220.00'
-    );
+    expect(useMarketsWatchlistStore.getState().items.find(i => i.key === 'perps:SOL')?.snapshot).toEqual({
+      title: 'SOL-PERP',
+      subtitle: '20x Perp',
+      priceText: '$220.00'
+    });
 
     // Trigger reread handler registered via lib/miden/front/storage
     await getStorageProvider().set({
-      'markets_watchlist_v1:acct-alpha': {
+      [scopedKey]: {
         version: 1,
         items: [{ key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 200 }],
         recentSearches: ['ETH'],
@@ -174,5 +196,29 @@ describe('markets watchlist store', () => {
     await rereadStorageCache();
     await useMarketsWatchlistStore.getState().hydrate();
     expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['spot:faucet-eth']);
+
+    // Stale in-flight hydrate cannot overwrite concurrent lock/reset or mutations
+    let releaseRead!: (v: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseRead = resolve;
+        })
+    );
+    const raceHydrate = useMarketsWatchlistStore
+      .getState()
+      .hydrate({ accountPublicKey: 'acct-race', networkScope: 'testnet' });
+    await Promise.resolve();
+    useMarketsWatchlistStore.getState().resetPrefs();
+    releaseRead({
+      'markets_watchlist_v1:acct-race:testnet': {
+        version: 1,
+        items: [{ key: 'perps:DOGE', kind: 'perps', id: 'DOGE', addedAt: 300 }],
+        recentSearches: ['DOGE'],
+        migratedPredictions: true
+      }
+    });
+    await raceHydrate;
+    expect(useMarketsWatchlistStore.getState().items).toEqual([]);
   });
 });

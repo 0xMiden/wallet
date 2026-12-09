@@ -1,3 +1,5 @@
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+
 import {
   buildPredictionsPrefsStorageKey,
   computePredictionBurnerEquityUsd,
@@ -347,5 +349,123 @@ describe('Predictions Zustand store', () => {
     expect(snap.holdings[0]!.marketValueUsd).toBe('7.2000');
     expect(snap.outcomeSharesValueUsd).toBe('7.2000');
     expect(usePredictionsStore.getState().totalExposureUsd).toBe(7.2);
+  });
+
+  it('guards hydratePrefs against resetOnLock races, preserves concurrent mutations, and handles extension storage changes', async () => {
+    const scopeKey = buildPredictionsPrefsStorageKey('AcctRace', 'testnet');
+    let releaseRead!: (val: Record<string, unknown>) => void;
+    let throwOnRead = false;
+    const provider = getStorageProvider();
+    const getSpy = jest.spyOn(provider, 'get').mockImplementation(() => {
+      if (throwOnRead) return Promise.reject(new Error('storage offline'));
+      return new Promise<Record<string, unknown>>(resolve => {
+        releaseRead = resolve;
+      });
+    });
+
+    try {
+      // 1. resetOnLock during in-flight hydratePrefs discards the stale read
+      const racePromise = usePredictionsStore
+        .getState()
+        .hydratePrefs({ accountPublicKey: 'AcctRace', networkScope: 'testnet' });
+      await Promise.resolve();
+      usePredictionsStore.getState().resetOnLock();
+      releaseRead({ [scopeKey]: { acceptedTermsVersion: 'leaked', proMode: true } });
+      await racePromise;
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
+
+      // 2. Concurrent mutation during in-flight hydratePrefs marks scope hydrated without clobbering mutated state
+      const mutPromise = usePredictionsStore
+        .getState()
+        .hydratePrefs({ accountPublicKey: 'AcctRace', networkScope: 'testnet' });
+      await Promise.resolve();
+      usePredictionsStore.getState().acceptTerms('v-local');
+      releaseRead({ [scopeKey]: { acceptedTermsVersion: 'v-disk', proMode: true } });
+      await mutPromise;
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('v-local');
+      expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(scopeKey);
+
+      // 3. Storage read error still settles prefsHydratedScopeKey for the current scope
+      usePredictionsStore.getState().resetOnLock();
+      throwOnRead = true;
+      await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctRace', networkScope: 'testnet' });
+      expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(scopeKey);
+      throwOnRead = false;
+    } finally {
+      getSpy.mockRestore();
+    }
+
+    // 4. Extension browser.storage.onChanged normalizes incoming prefs and clears on removal
+    let listener:
+      | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+      | null = null;
+    const extStorage = {
+      local: {
+        get: jest.fn(async () => ({})),
+        set: jest.fn(async () => undefined),
+        remove: jest.fn(async () => undefined)
+      },
+      onChanged: {
+        addListener: jest.fn(
+          (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+            listener = fn;
+          }
+        ),
+        removeListener: jest.fn()
+      }
+    };
+
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => extStorage.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: extStorage,
+          runtime: { id: 'ext-pred', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+      const { usePredictionsStore: isolated, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+      const k = buildKey('AcctExt', 'mainnet');
+      await isolated.getState().hydratePrefs({ accountPublicKey: 'AcctExt', networkScope: 'mainnet' });
+      expect(listener).not.toBeNull();
+      listener!(
+        {
+          [k]: {
+            newValue: {
+              proMode: true,
+              slippageBps: 150,
+              builderFeeConsentedBps: 5,
+              builderFeeConsentedByAddress: { '0xabc': 5, bad: 'nope' },
+              acceptedTermsVersion: 'v2',
+              hasRestoredBurners: true,
+              watchlist: [7, -1, 1.5]
+            }
+          }
+        },
+        'local'
+      );
+      expect(isolated.getState()).toMatchObject({
+        prefsHydratedScopeKey: k,
+        proMode: true,
+        slippageBps: 150,
+        builderFeeConsentedByAddress: { '0xabc': 5 },
+        acceptedTermsVersion: 'v2',
+        hasRestoredBurners: true,
+        watchlist: [7]
+      });
+      listener!({ [k]: { newValue: undefined } }, 'local');
+      expect(isolated.getState()).toMatchObject({
+        prefsHydratedScopeKey: k,
+        proMode: false,
+        acceptedTermsVersion: undefined,
+        watchlist: []
+      });
+    });
   });
 });

@@ -273,8 +273,8 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
       setFilter('all');
       scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     };
-    window.addEventListener('perps-tab-reset', onReset);
-    return () => window.removeEventListener('perps-tab-reset', onReset);
+    window.addEventListener('markets-tab-reset', onReset);
+    return () => window.removeEventListener('markets-tab-reset', onReset);
   }, []);
 
   const requiredTerms = perpsConfig?.termsVersion || 'v1';

@@ -3122,5 +3122,5 @@
   "tokenDetailMarketPrice": "Piyasa fiyatı",
   "perps24hVolume": "24s Hacim",
   "perpsOpenOrdersCountOne": "1 açık emir",
-  "marketsSearchAllVenues": "Tüm piyasalarda ara ($)"
+  "marketsSearchAllVenues": "Tüm piyasalarda ara ($COUNT$)"
 }

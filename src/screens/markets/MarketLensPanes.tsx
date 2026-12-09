@@ -105,31 +105,38 @@ export const MarketLensPanes: FC<{
     const previousLens = prevLensRef.current;
     prevLensRef.current = activeLens;
 
+    const getScrollContainer = (el: HTMLElement): HTMLElement =>
+      el.scrollHeight > el.clientHeight + 1 ? el : (el.parentElement?.closest<HTMLElement>('.overflow-y-auto') ?? el);
+
+    // Pass 1: save scroll positions and hide inactive panes before restoring the active pane's scrollTop
+    // (when Desktop Command shares an ancestor .overflow-y-auto scroller, writing active before reading inactive clobbers it).
     for (const el of elements) {
       const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
-      const scrollContainer =
-        el.scrollHeight > el.clientHeight + 1 ? el : (el.parentElement?.closest<HTMLElement>('.overflow-y-auto') ?? el);
-      if (paneId === activeLens && !searchActive) {
-        showPane(el);
-        if (paneId) {
-          scrollContainer.scrollTop = scrollTopsRef.current[paneId] ?? 0;
-        }
-        if (!reduceMotion && previousLens !== activeLens) {
-          playKeyframes(
-            el,
-            [
-              { opacity: 0.72, transform: 'translate3d(0, 4px, 0)' },
-              { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-            ],
-            Math.round(durations.fast * 1000),
-            { opacity: 1, transform: 'none' }
-          );
-        }
-      } else {
-        if (paneId && el.style.display !== 'none') {
-          scrollTopsRef.current[paneId] = scrollContainer.scrollTop;
-        }
-        hidePane(el);
+      if (paneId === activeLens && !searchActive) continue;
+      if (paneId && el.style.display !== 'none') {
+        scrollTopsRef.current[paneId] = getScrollContainer(el).scrollTop;
+      }
+      hidePane(el);
+    }
+
+    // Pass 2: show the active pane and restore its scroll position.
+    for (const el of elements) {
+      const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
+      if (paneId !== activeLens || searchActive) continue;
+      showPane(el);
+      if (paneId) {
+        getScrollContainer(el).scrollTop = scrollTopsRef.current[paneId] ?? 0;
+      }
+      if (!reduceMotion && previousLens !== activeLens) {
+        playKeyframes(
+          el,
+          [
+            { opacity: 0.72, transform: 'translate3d(0, 4px, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+          ],
+          Math.round(durations.fast * 1000),
+          { opacity: 1, transform: 'none' }
+        );
       }
     }
   }, [activeLens, panes, reduceMotion, searchActive]);

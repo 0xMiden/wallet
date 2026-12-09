@@ -291,4 +291,14 @@ describe('SearchInput — Escape', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onEscape).not.toHaveBeenCalled();
   });
+
+  it('forwards external inputRef stably across rerenders', () => {
+    const ref: React.MutableRefObject<HTMLInputElement | null> = { current: null };
+    const { rerender } = render(<SearchInput value="" onChange={jest.fn()} inputRef={ref} />);
+    const firstNode = ref.current;
+    expect(firstNode).toBe(screen.getByRole('textbox'));
+
+    rerender(<SearchInput value="eth" onChange={jest.fn()} inputRef={ref} />);
+    expect(ref.current).toBe(firstNode);
+  });
 });

@@ -14,6 +14,7 @@ import { usePredictionsStore } from 'lib/predictions/store';
 import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { createPredictionVenueClient } from 'lib/predictions/venues/hyperliquid-hip4/venue-client';
 import { useCachedDisplayQuotes } from 'lib/prices/display-cache';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectPerpsConfig, selectPredictionsConfig } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
@@ -85,13 +86,13 @@ export function useEnsurePublicMarketQuotes({
     if (!needsPerps || !canOpenPerps || hasPerpsMarkets) return undefined;
     const apiUrl = selectPerpsConfig(bridgeConfig)?.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL;
     if (inFlightPublicPerpsKeys.has(apiUrl)) return undefined;
-    let cancelled = false;
     inFlightPublicPerpsKeys.add(apiUrl);
     const infoClient = buildPerpsInfoClient({ apiUrl });
     void infoClient
       .fetchMetaAndAssetCtxs()
       .then(({ markets }) => {
-        if (!cancelled && markets.length > 0) {
+        const currentUrl = selectPerpsConfig(getBridgeConfigSnapshot())?.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL;
+        if (currentUrl === apiUrl && markets.length > 0) {
           usePerpsStore.getState().applyMarkets(markets);
         }
       })
@@ -99,9 +100,7 @@ export function useEnsurePublicMarketQuotes({
       .finally(() => {
         inFlightPublicPerpsKeys.delete(apiUrl);
       });
-    return () => {
-      cancelled = true;
-    };
+    return undefined;
   }, [bridgeConfig, canOpenPerps, hasPerpsMarkets, needsPerps]);
 
   useEffect(() => {
@@ -113,7 +112,6 @@ export function useEnsurePublicMarketQuotes({
     const wsUrl = cfg.wsBaseUrl ?? PREDICTIONS_DEFAULT_MAINNET_WS_URL;
     const key = `${venueId}|${apiUrl}`;
     if (inFlightPublicPredictionsKeys.has(key)) return undefined;
-    let cancelled = false;
     inFlightPublicPredictionsKeys.add(key);
     const venueClient = createPredictionVenueClient(venueId, {
       apiUrl,
@@ -123,7 +121,11 @@ export function useEnsurePublicMarketQuotes({
     void venueClient
       .fetchMarkets()
       .then(snap => {
-        if (!cancelled && snap.outcomes.length > 0) {
+        const currentCfg = selectPredictionsConfig(getBridgeConfigSnapshot());
+        const currentKey = currentCfg
+          ? `${currentCfg.venue ?? 'hyperliquid-hip4'}|${currentCfg.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL}`
+          : '';
+        if (currentKey === key && snap.outcomes.length > 0) {
           usePredictionsStore.getState().applyMarkets(snap.outcomes, snap.groups);
         }
       })
@@ -132,9 +134,7 @@ export function useEnsurePublicMarketQuotes({
         venueClient.dispose?.();
         inFlightPublicPredictionsKeys.delete(key);
       });
-    return () => {
-      cancelled = true;
-    };
+    return undefined;
   }, [bridgeConfig, canOpenPredictions, hasPredictionsMarkets, needsPredictions]);
 }
 

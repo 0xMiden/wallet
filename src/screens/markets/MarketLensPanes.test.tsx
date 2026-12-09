@@ -118,6 +118,21 @@ describe('MarketLensPanes', () => {
       </div>
     );
     expect(parentScroller.scrollTop).toBe(180);
+
+    // Scroll spot pane to 420 on the shared parentScroller, then switch BACK to earlier-DOM pulse pane:
+    // two-pass logic saves spot=420 BEFORE restoring pulse=240 into shared parentScroller.
+    parentScroller.scrollTop = 420;
+    rerender(
+      <div data-testid="parent-scroller" className="overflow-y-auto">
+        <MarketLensPanes panes={panes} activeLens="pulse" searchActive={false} />
+      </div>
+    );
+    rerender(
+      <div data-testid="parent-scroller" className="overflow-y-auto">
+        <MarketLensPanes panes={panes} activeLens="spot" searchActive={false} />
+      </div>
+    );
+    expect(parentScroller.scrollTop).toBe(420);
   });
 
   it('prunes visited lens panes when removed from panes descriptor list and mounts fresh if re-added', () => {

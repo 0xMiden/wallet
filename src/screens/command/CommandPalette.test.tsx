@@ -1,0 +1,108 @@
+import React from 'react';
+
+import * as Dialog from '@radix-ui/react-dialog';
+import { fireEvent, render, screen } from '@testing-library/react';
+
+import { useMarketsCatalog, useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
+import { navigate } from 'lib/woozie';
+
+import { CommandPalette } from './CommandPalette';
+
+jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
+jest.mock('lib/mobile/haptics', () => ({ hapticSelection: jest.fn() }));
+jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
+jest.mock('lib/markets/hooks', () => ({
+  useMarketsCatalog: jest.fn(),
+  useEnsurePublicMarketQuotes: jest.fn()
+}));
+
+describe('CommandPalette', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (useMarketsCatalog as jest.Mock).mockReturnValue({
+      spotRows: [
+        {
+          kind: 'spot',
+          tokenId: 'faucet-eth',
+          canonicalTokenId: 'faucet-eth',
+          symbol: 'ETH',
+          title: 'Ethereum',
+          decimals: 8,
+          priceSymbol: 'ETH',
+          priceUsd: 3500,
+          change24hPct: 2.5,
+          balance: 0,
+          balanceUsd: 0,
+          verified: true,
+          swappable: true
+        }
+      ],
+      perpsMarkets: [
+        {
+          assetIndex: 0,
+          coin: 'ETH',
+          szDecimals: 3,
+          maxLeverage: 40,
+          onlyIsolated: false,
+          markPx: '3500',
+          oraclePx: '3500',
+          midPx: '3500',
+          prevDayPx: '3400',
+          change24hPct: 2.94,
+          dayNtlVlm: '1000',
+          openInterest: '10',
+          fundingRate: '0',
+          nextFundingTime: 0
+        }
+      ],
+      predictionMarkets: [
+        {
+          venue: 'hyperliquid-hip4',
+          outcomeId: 101,
+          title: 'Will ETH hit $5k?',
+          shortLabel: 'ETH > $5k',
+          description: '',
+          category: 'crypto',
+          sideSpecs: [],
+          yesPx: '0.62',
+          noPx: '0.38',
+          prevYesPx: '0.60',
+          change24hPct: 2.0,
+          dayNtlVlm: '500',
+          midPx: '0.62',
+          markPx: '0.62',
+          settled: false
+        }
+      ],
+      perpsAvailable: true,
+      predictionsAvailable: true
+    });
+  });
+
+  it('mounts nothing when closed and surfaces market hits with price and delta when querying', () => {
+    const onOpenChange = jest.fn();
+    const { container, rerender } = render(
+      <Dialog.Root open={false}>
+        <CommandPalette open={false} onOpenChange={onOpenChange} container={null} />
+      </Dialog.Root>
+    );
+    expect(container.firstChild).toBeNull();
+
+    rerender(
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={onOpenChange} container={null} />
+      </Dialog.Root>
+    );
+    expect(useEnsurePublicMarketQuotes).toHaveBeenCalledWith({ needsPerps: true, needsPredictions: true });
+
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+
+    expect(screen.getByRole('option', { name: /Ethereum/ })).toHaveTextContent('$3,500.00');
+    expect(screen.getByRole('option', { name: /ETH > \$5k/ })).toHaveTextContent('62¢');
+
+    fireEvent.click(screen.getByRole('option', { name: /marketsPerpTicker/ }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
+  });
+});
