@@ -88,7 +88,7 @@ function resolveQuoteDeadlineMs(candidates: readonly (number | string | undefine
 function resolveRowQuoteDeadlineMs(row: IPerpsTransfer, statusRes?: OneClickStatusResponse): number {
   return resolveQuoteDeadlineMs(
     [row.quoteDeadline, statusRes?.quoteResponse?.quoteRequest?.deadline, statusRes?.quoteResponse?.quote?.deadline],
-    row.createdAt + QUOTE_DEADLINE_WINDOW_MS
+    Number.NaN
   );
 }
 
