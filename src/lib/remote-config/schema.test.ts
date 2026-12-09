@@ -961,7 +961,9 @@ describe('values this build does not know', () => {
   it('keeps an Epoch route of any token and its Miden symbol, and leaves out one that lists none', () => {
     const baseSepolia = chains['base-sepolia'];
     const listed = { WETH: { contractAddress: '0x4200000000000000000000000000000000000006', midenSymbol: 'ETH' } };
-    const withEpoch = (tokens: Record<string, { contractAddress: string; midenSymbol?: string }>) => {
+    const withEpoch = (
+      tokens: Record<string, { contractAddress: string; midenSymbol?: string; outputs?: ConfigValue }>
+    ) => {
       const epoch = { depositEnabled: true, withdrawalEnabled: true, tokens };
       return parseBridgeConfig(
         withChains({ ...chains, 'base-sepolia': { ...baseSepolia, bridges: { ...baseSepolia.bridges, epoch } } }),
@@ -973,6 +975,11 @@ describe('values this build does not know', () => {
     });
     expect(withEpoch({})).toStrictEqual(published);
     expect(withEpoch({ WETH: { ...listed.WETH, midenSymbol: 'eth' } })).toBeNull();
+    expect(withEpoch({ weth: listed.WETH })).toBeNull();
+    expect(withEpoch({ ...listed, ETH: listed.WETH })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: 'usdc-testnet-output' } })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: [10] } })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: ['usdc-testnet-output', 'usdc-testnet-output'] } })).toBeNull();
   });
 
   it('leaves out a USDCx route that lists no token it knows', () => {
@@ -1722,6 +1729,79 @@ describe('perps config section', () => {
       }
     }
   };
+
+  it.each([
+    ['omitted funding', {}],
+    ['empty funding', { funding: {} }]
+  ])('applies Perps defaults with %s', (_label, overrides) => {
+    const { apiUrl, wsBaseUrl, termsVersion } = validPerps;
+    const parsed = parseBridgeConfig(
+      doc({
+        features: { earn: true, perps: true },
+        perps: { apiUrl, wsBaseUrl, termsVersion, ...overrides }
+      }),
+      'testnet'
+    );
+
+    expect(parsed?.perps).toEqual({
+      apiUrl,
+      wsBaseUrl,
+      termsVersion,
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      maxLeverage: 40
+    });
+  });
+
+  it('keeps older NEAR-only Perps configuration without a Spot USDC token ID', () => {
+    const { serviceUrl, chains, midenAssets } = validPerps.funding.nearIntents;
+    const parsed = parseBridgeConfig(
+      doc({
+        network: 'mainnet',
+        features: { earn: true, perps: true },
+        perps: { ...validPerps, funding: { nearIntents: { serviceUrl, chains, midenAssets } } }
+      }),
+      'mainnet'
+    );
+
+    expect(parsed?.perps?.funding).toEqual({
+      nearIntents: {
+        serviceUrl,
+        chains: [expect.objectContaining({ id: 'hypercore' })],
+        midenAssets: [{ id: 'usdcx', ...midenAssets.usdcx }]
+      }
+    });
+  });
+
+  it('reads the configured Perps builder fee and address', () => {
+    const builderAddress = '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const parsed = parseBridgeConfig(
+      doc({
+        features: { earn: true, perps: true },
+        perps: { ...validPerps, maxBuilderFeeBps: 100, builderAddress }
+      }),
+      'testnet'
+    );
+
+    expect(parsed?.perps).toMatchObject({ maxBuilderFeeBps: 100, builderAddress: builderAddress.toLowerCase() });
+  });
+
+  it.each([
+    ['leverage below the minimum', { maxLeverage: 0 }],
+    ['leverage above the maximum', { maxLeverage: 101 }],
+    ['a builder fee above the maximum', { maxBuilderFeeBps: 101, builderAddress: validCctp.bridge2 }],
+    ['a nonpositive CCTP chain ID', { funding: { cctp: { ...validCctp, chainId: 0 } } }],
+    ['a WebSocket endpoint given as a number', { wsBaseUrl: 123 }],
+    ['a malformed WebSocket endpoint', { wsBaseUrl: 'not a URL' }]
+  ])('rejects %s in the Perps section', (_label, overrides) => {
+    expect(
+      parseBridgeConfig(
+        doc({ features: { earn: true, perps: true }, perps: { ...validPerps, ...overrides } }),
+        'testnet'
+      )
+    ).toBeNull();
+  });
 
   it('parses a complete Perps section on mainnet including isolated funding.nearIntents and retains it when features.perps is false (Close-Only)', () => {
     const active = parseBridgeConfig(

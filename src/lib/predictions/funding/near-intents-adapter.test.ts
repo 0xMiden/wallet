@@ -5,7 +5,7 @@ import type { PredictionVenueClient } from 'lib/predictions/venue';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PredictionsNearIntentsFundingConfig } from 'lib/remote-config/schema';
 
-import type { PredictionsTransferStore } from './adapter';
+import { sumAvailableFundingUsd, type PredictionsTransferStore } from './adapter';
 import { buildNearIntentsPredictionsFundingAdapter } from './near-intents-adapter';
 
 const BURNER: Address = '0x1111111111111111111111111111111111111111';
@@ -51,6 +51,26 @@ function makeStore() {
   };
   return { rows, store };
 }
+
+it('counts only available USDC and withdrawable margin when reading funding balances', async () => {
+  const venueClient = {
+    fetchSpotClearinghouseState: jest
+      .fn()
+      .mockResolvedValueOnce({ balances: [{ coin: '+50', total: '8', hold: '0' }] })
+      .mockResolvedValueOnce({ balances: [{ coin: 'usdc', total: '7.25' }] }),
+    fetchClearinghouseState: jest.fn().mockResolvedValueOnce({ withdrawable: '2.5' }).mockResolvedValueOnce({})
+  };
+
+  const marginOnly = await sumAvailableFundingUsd(venueClient, BURNER);
+  expect(marginOnly.spotAvailable.toFixed()).toBe('0');
+  expect(marginOnly.perpWithdrawable.toFixed()).toBe('2.5');
+  expect(marginOnly.totalAvailable.toFixed()).toBe('2.5');
+
+  const spotOnly = await sumAvailableFundingUsd(venueClient, BURNER);
+  expect(spotOnly.spotAvailable.toFixed()).toBe('7.25');
+  expect(spotOnly.perpWithdrawable.toFixed()).toBe('0');
+  expect(spotOnly.totalAvailable.toFixed()).toBe('7.25');
+});
 
 describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
   it('forwards AbortSignal through fetchStatus, auto-sweeps landed Perp margin to Spot, and retries safely on transient failure', async () => {

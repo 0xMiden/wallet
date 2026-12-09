@@ -488,10 +488,8 @@ describe('HIP-4 info client', () => {
     const info = buildHip4InfoClient({ apiUrl: 'https://api.example', fetchImpl, storage: createMemoryStorage() });
     const controller = new AbortController();
     const first = info.fetchSettledOutcome(5, controller.signal);
-    const cancelled = expect(first).rejects.toThrow(/request aborted/i);
-
     controller.abort();
-    await cancelled;
+    await expect(first).rejects.toThrow(/request aborted/i);
     expect(requestSignal?.aborted).toBe(true);
 
     const settled = await info.fetchSettledOutcome(5);
