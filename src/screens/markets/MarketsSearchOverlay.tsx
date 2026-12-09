@@ -290,6 +290,9 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
               <div className="divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">
                 {predGroup.map(({ key, prediction }) => {
                   const centsText = formatCentsOrDash(prediction.yesPx);
+                  const hasDelta = Number.isFinite(prediction.change24hPct);
+                  const predDeltaText = hasDelta ? formatSignedDeltaPct(prediction.change24hPct, 2) : null;
+                  const predDeltaClass = deltaTextToneClass(prediction.change24hPct);
                   const isHighlighted = activeKey === key;
 
                   return (
@@ -308,15 +311,18 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
                         onClick={() => openRoute(`/predictions/event/${prediction.outcomeId}`)}
                         className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
                       >
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-fill-pressed">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-predictions-tint">
                           <span className="size-2.5 rounded-full bg-accent-predictions" />
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-row-title font-semibold text-ink">{prediction.title}</div>
                           <div className="text-caption text-muted">{prediction.shortLabel}</div>
                         </div>
-                        <div className="shrink-0 text-right text-value font-semibold text-positive-ink tabular-nums">
-                          {centsText}
+                        <div className="shrink-0 text-right tabular-nums">
+                          <div className="text-value font-semibold text-ink">{centsText}</div>
+                          {predDeltaText && (
+                            <div className={cn('text-caption font-semibold', predDeltaClass)}>{predDeltaText}</div>
+                          )}
                         </div>
                       </button>
                       <WatchlistStarButton

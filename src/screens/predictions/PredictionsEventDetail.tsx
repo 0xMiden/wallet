@@ -446,7 +446,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
                   onClick={() => setActiveSide(0)}
                   className="-my-1.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
                 >
-                  <Pill size="sm" tone={activeSide === 0 ? 'selected' : 'page'} accent="predictions">
+                  <Pill size="md" tone={activeSide === 0 ? 'selected' : 'page'} accent="predictions">
                     {outcome.sideSpecs[0]?.shortLabel || t('predictionsYes')}
                   </Pill>
                 </button>
@@ -456,7 +456,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
                   onClick={() => setActiveSide(1)}
                   className="-my-1.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
                 >
-                  <Pill size="sm" tone={activeSide === 1 ? 'selected' : 'page'} accent="predictions">
+                  <Pill size="md" tone={activeSide === 1 ? 'selected' : 'page'} accent="predictions">
                     {outcome.sideSpecs[1]?.shortLabel || t('predictionsNo')}
                   </Pill>
                 </button>

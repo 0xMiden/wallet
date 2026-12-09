@@ -2,7 +2,7 @@ import React, { FC } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
-import type { MarketKind } from 'lib/markets/types';
+import type { MarketKind, WatchlistSnapshot } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
@@ -13,6 +13,7 @@ export interface WatchlistStarButtonProps {
   id: string;
   ids?: readonly string[];
   label: string;
+  snapshot?: WatchlistSnapshot;
   className?: string;
   'data-testid'?: string;
 }
@@ -28,6 +29,7 @@ export const WatchlistStarButton: FC<WatchlistStarButtonProps> = ({
   id,
   ids,
   label,
+  snapshot,
   className,
   'data-testid': dataTestId
 }) => {
@@ -51,12 +53,12 @@ export const WatchlistStarButton: FC<WatchlistStarButtonProps> = ({
         if (starred && groupIds.length > 1) {
           void removeMany(kind, groupIds);
         } else {
-          void toggleWatchlist(kind, id);
+          void toggleWatchlist(kind, id, snapshot);
         }
       }}
       className={cn(
         'flex size-11 shrink-0 items-center justify-center rounded-full',
-        'motion-safe:transition-colors hover:bg-fill-pressed/70 active:scale-95',
+        'motion-safe:transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/70 motion-safe:active:scale-95',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40',
         className
       )}

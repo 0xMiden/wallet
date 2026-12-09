@@ -13568,8 +13568,8 @@
     "englishSource": "Sports"
   },
   "predictionsCategoryWatchlist": {
-    "message": "Guardado",
-    "englishSource": "Saved"
+    "message": "Seguimiento",
+    "englishSource": "Watchlist"
   },
   "predictionsChartEmpty": {
     "message": "Sin historial de precios",
@@ -14398,111 +14398,111 @@
     "englishSource": "Your positions"
   },
   "markets": {
-    "message": "Markets",
+    "message": "Mercados",
     "englishSource": "Markets"
   },
   "marketsBuildStarterWatchlist": {
-    "message": "Build starter watchlist",
+    "message": "Crear lista inicial",
     "englishSource": "Build starter watchlist"
   },
   "marketsClearSearch": {
-    "message": "Clear search",
+    "message": "Borrar búsqueda",
     "englishSource": "Clear search"
   },
   "marketsFeaturedPredictionTitle": {
-    "message": "Featured prediction",
+    "message": "Predicción destacada",
     "englishSource": "Featured prediction"
   },
   "marketsFilterAll": {
-    "message": "All",
+    "message": "Todos",
     "englishSource": "All"
   },
   "marketsJumpPerpsSubtitle": {
-    "message": "Trade perpetuals",
+    "message": "Operar perpetuos",
     "englishSource": "Trade perpetuals"
   },
   "marketsJumpPredictionsSubtitle": {
-    "message": "Event contracts",
+    "message": "Contratos de eventos",
     "englishSource": "Event contracts"
   },
   "marketsJumpSpotSubtitle": {
-    "message": "Miden tokens",
+    "message": "Tokens de Miden",
     "englishSource": "Miden tokens"
   },
   "marketsLensPulse": {
-    "message": "Pulse",
+    "message": "Pulso",
     "englishSource": "Pulse"
   },
   "marketsLensSwitcherAria": {
-    "message": "Markets views",
+    "message": "Vistas de mercados",
     "englishSource": "Markets views"
   },
   "marketsNoMoversYet": {
-    "message": "Live movers will appear once quotes arrive.",
+    "message": "Los movimientos aparecerán al recibir cotizaciones.",
     "englishSource": "Live movers will appear once quotes arrive."
   },
   "marketsRecentSearches": {
-    "message": "Recent searches",
+    "message": "Búsquedas recientes",
     "englishSource": "Recent searches"
   },
   "marketsRelatedTitle": {
-    "message": "Related markets",
+    "message": "Mercados relacionados",
     "englishSource": "Related markets"
   },
   "marketsSearchNoResultsSubtitle": {
-    "message": "Try searching a ticker, token, or event.",
+    "message": "Prueba con un ticker, token o evento.",
     "englishSource": "Try searching a ticker, token, or event."
   },
   "marketsSearchNoResultsTitle": {
-    "message": "No markets found",
+    "message": "Sin mercados",
     "englishSource": "No markets found"
   },
   "marketsSearchPlaceholder": {
-    "message": "Search markets",
+    "message": "Buscar mercados",
     "englishSource": "Search markets"
   },
   "marketsSeeAll": {
-    "message": "See all",
+    "message": "Ver todo",
     "englishSource": "See all"
   },
   "marketsShowAllTokens": {
-    "message": "Show all tokens",
+    "message": "Ver todos los tokens",
     "englishSource": "Show all tokens"
   },
   "marketsSpotEmptyFilter": {
-    "message": "No tokens match this filter right now.",
+    "message": "Ningún token coincide con este filtro.",
     "englishSource": "No tokens match this filter right now."
   },
   "marketsSpotEmptyHeld": {
-    "message": "Tokens you hold will appear here.",
+    "message": "Tus tokens en cartera aparecerán aquí.",
     "englishSource": "Tokens you hold will appear here."
   },
   "marketsSpotEmptyWatchlist": {
-    "message": "Star any token to track it here.",
+    "message": "Marca un token con estrella para seguirlo aquí.",
     "englishSource": "Star any token to track it here."
   },
   "marketsSpotFilterGainers": {
-    "message": "Gainers",
+    "message": "Alzas",
     "englishSource": "Gainers"
   },
   "marketsSpotFilterHeld": {
-    "message": "Held",
+    "message": "En cartera",
     "englishSource": "Held"
   },
   "marketsSpotFilterLosers": {
-    "message": "Losers",
+    "message": "Bajas",
     "englishSource": "Losers"
   },
   "marketsSpotFiltersAria": {
-    "message": "Spot token filters",
+    "message": "Filtros de tokens Spot",
     "englishSource": "Spot token filters"
   },
   "marketsTopMoversTitle": {
-    "message": "Top movers",
+    "message": "Mayores cambios",
     "englishSource": "Top movers"
   },
   "marketsUnwatchAria": {
-    "message": "Remove $name$ from watchlist",
+    "message": "Quitar $name$ de la lista",
     "englishSource": "Remove $name$ from watchlist",
     "placeholders": {
       "name": {
@@ -14515,7 +14515,7 @@
     "englishSource": "Perp"
   },
   "marketsVenuePredict": {
-    "message": "Predict",
+    "message": "Predic.",
     "englishSource": "Predict"
   },
   "marketsVenueSpot": {
@@ -14523,11 +14523,11 @@
     "englishSource": "Spot"
   },
   "marketsVenuesTitle": {
-    "message": "Explore venues",
+    "message": "Explorar secciones",
     "englishSource": "Explore venues"
   },
   "marketsWatchAria": {
-    "message": "Add $name$ to watchlist",
+    "message": "Añadir $name$ a la lista",
     "englishSource": "Add $name$ to watchlist",
     "placeholders": {
       "name": {
@@ -14536,19 +14536,19 @@
     }
   },
   "marketsWatchlistEmptySubtitle": {
-    "message": "Track Spot tokens, Perpetuals, and Predictions in one place.",
+    "message": "Sigue tokens Spot, Perpetuos y Predicciones en un solo lugar.",
     "englishSource": "Track Spot tokens, Perpetuals, and Predictions in one place."
   },
   "marketsWatchlistEmptyTitle": {
-    "message": "Your watchlist is empty",
+    "message": "Tu lista está vacía",
     "englishSource": "Your watchlist is empty"
   },
   "marketsWatchlistTitle": {
-    "message": "Watchlist",
+    "message": "Seguimiento",
     "englishSource": "Watchlist"
   },
   "marketsColBalance": {
-    "message": "Balance",
+    "message": "Saldo",
     "englishSource": "Balance"
   },
   "marketsColChange24h": {
@@ -14556,11 +14556,11 @@
     "englishSource": "24h"
   },
   "marketsColFunding": {
-    "message": "Funding",
+    "message": "Financ.",
     "englishSource": "Funding"
   },
   "marketsColMarket": {
-    "message": "Market",
+    "message": "Mercado",
     "englishSource": "Market"
   },
   "marketsColOi": {
@@ -14568,15 +14568,15 @@
     "englishSource": "OI"
   },
   "marketsColPrice": {
-    "message": "Price",
+    "message": "Precio",
     "englishSource": "Price"
   },
   "marketsColTrend": {
-    "message": "24h trend",
+    "message": "Tend. 24h",
     "englishSource": "24h trend"
   },
   "marketsLiveStatus": {
-    "message": "Live",
+    "message": "En vivo",
     "englishSource": "Live"
   },
   "marketsMaxLeverageBadge": {
@@ -14598,19 +14598,19 @@
     }
   },
   "marketsQuickSwap": {
-    "message": "Swap",
+    "message": "Cambiar",
     "englishSource": "Swap"
   },
   "marketsQuickTrade": {
-    "message": "Trade",
+    "message": "Operar",
     "englishSource": "Trade"
   },
   "marketsRelatedSpotSwap": {
-    "message": "Spot • Swap",
+    "message": "Spot • Cambio",
     "englishSource": "Spot • Swap"
   },
   "marketsRelatedUpToLev": {
-    "message": "Up to $leverage$x",
+    "message": "Hasta $leverage$x",
     "englishSource": "Up to $leverage$x",
     "placeholders": {
       "leverage": {
@@ -14619,7 +14619,7 @@
     }
   },
   "marketsShowAll": {
-    "message": "Show all ($count$)",
+    "message": "Ver todo ($count$)",
     "englishSource": "Show all ($count$)",
     "placeholders": {
       "count": {
@@ -14628,15 +14628,15 @@
     }
   },
   "marketsShowLess": {
-    "message": "Show less",
+    "message": "Ver menos",
     "englishSource": "Show less"
   },
   "marketsSpotNavBadge": {
-    "message": "NAV",
+    "message": "VLC",
     "englishSource": "NAV"
   },
   "marketsTelemetryCount": {
-    "message": "$count$ live",
+    "message": "$count$ activos",
     "englishSource": "$count$ live",
     "placeholders": {
       "count": {
@@ -14645,19 +14645,19 @@
     }
   },
   "marketsTrendingHeading": {
-    "message": "Trending",
+    "message": "Tendencias",
     "englishSource": "Trending"
   },
   "perpsEnableCta": {
-    "message": "Enable Perpetuals",
+    "message": "Activar Perpetuos",
     "englishSource": "Enable Perpetuals"
   },
   "perpsMarketsLoadErrorBody": {
-    "message": "Could not reach Perpetuals quotes right now.",
+    "message": "No se pudo obtener cotizaciones de Perpetuos.",
     "englishSource": "Could not reach Perpetuals quotes right now."
   },
   "perpsMarketsLoadErrorTitle": {
-    "message": "Unable to load markets",
+    "message": "Error al cargar mercados",
     "englishSource": "Unable to load markets"
   },
   "perpsOiShort": {
@@ -14689,7 +14689,11 @@
     }
   },
   "tokenDetailMarketPrice": {
-    "message": "Market price",
+    "message": "Precio de mercado",
     "englishSource": "Market price"
+  },
+  "perps24hVolume": {
+    "message": "Vol. 24h",
+    "englishSource": "24h vol"
   }
 }

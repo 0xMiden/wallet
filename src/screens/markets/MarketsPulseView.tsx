@@ -1,4 +1,4 @@
-import React, { FC, useMemo, useState } from 'react';
+import React, { FC, useEffect, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -7,18 +7,25 @@ import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, CardButton, Pill, SectionHeader, Sparkline } from 'components/ui';
 import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
-import { buildStarterWatchlistItems, resolvePerpsChange24hPct, selectPulseMovers } from 'lib/markets/selectors';
 import {
+  buildCanonicalWatchlistSnapshot,
+  buildStarterWatchlistItems,
+  resolvePerpsChange24hPct,
+  selectPulseMovers
+} from 'lib/markets/selectors';
+import {
+  EMPTY_METRIC_DASH,
   formatCentsOrDash,
   formatPriceOrDash,
   formatSignedDeltaPct,
   resolveSparklineSeries,
   venueDotClass
 } from 'lib/markets/sparkline';
-import type { MarketKind, MarketLensId, SpotMarketRow } from 'lib/markets/types';
+import type { MarketKind, MarketLensId, SpotMarketRow, WatchlistSnapshot } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import type { PerpsMarket } from 'lib/perps/types';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
+import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import type { TokenPrices } from 'lib/prices/binance';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
@@ -63,59 +70,133 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
   const [showAllWatchlist, setShowAllWatchlist] = useState(false);
   const watchlistItems = useMarketsWatchlistStore(s => s.items);
   const seedStarterWatchlist = useMarketsWatchlistStore(s => s.seedStarterWatchlist);
+  const updateSnapshots = useMarketsWatchlistStore(s => s.updateSnapshots);
+  const predictionsCloseOnly = usePredictionsAvailability({ load: false }).closeOnly;
 
-  const resolvedWatchlist = useMemo(() => {
+  const { resolvedWatchlist, liveSnapshots } = useMemo(() => {
     const spotMap = new Map(spotRows.map(r => [r.canonicalTokenId, r] as const));
     const spotRawMap = new Map(spotRows.map(r => [r.tokenId, r] as const));
     const perpsMap = new Map(perpsMarkets.map(m => [m.coin, m] as const));
     const predMap = new Map(predictionMarkets.map(m => [String(m.outcomeId), m] as const));
 
     const out: ResolvedWatchlistEntry[] = [];
+    const snapUpdates: Record<string, WatchlistSnapshot> = {};
     for (const item of watchlistItems) {
       if (item.kind === 'spot') {
         const s = spotRawMap.get(item.id) ?? spotMap.get(item.id);
-        if (!s) continue;
-        out.push({
-          kind: 'spot',
-          key: item.key,
-          id: item.id,
-          title: s.title,
-          subtitle: s.title.trim().toUpperCase() === s.symbol.trim().toUpperCase() ? t('marketsVenueSpot') : s.symbol,
-          priceLabel: formatPriceOrDash(s.priceUsd),
-          deltaPct: s.change24hPct,
-          route: `/token-detail/${encodeURIComponent(s.tokenId)}?from=markets`,
-          tokenId: s.tokenId
-        });
+        if (s) {
+          const subtitle =
+            s.title.trim().toUpperCase() === s.symbol.trim().toUpperCase() ? t('marketsVenueSpot') : s.symbol;
+          const priceLabel = formatPriceOrDash(s.priceUsd);
+          snapUpdates[item.key] = buildCanonicalWatchlistSnapshot({
+            kind: 'spot',
+            row: s,
+            venueLabel: t('marketsVenueSpot')
+          });
+          out.push({
+            kind: 'spot',
+            key: item.key,
+            id: item.id,
+            title: s.title,
+            subtitle,
+            priceLabel,
+            deltaPct: s.change24hPct,
+            route: `/token-detail/${encodeURIComponent(s.tokenId)}?from=markets`,
+            tokenId: s.tokenId
+          });
+        } else if (item.snapshot) {
+          out.push({
+            kind: 'spot',
+            key: item.key,
+            id: item.id,
+            title: item.snapshot.title,
+            subtitle: item.snapshot.subtitle ?? t('marketsVenueSpot'),
+            priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
+            deltaPct: item.snapshot.changePct,
+            route: `/token-detail/${encodeURIComponent(item.id)}?from=markets`,
+            tokenId: item.id
+          });
+        }
       } else if (item.kind === 'perps' && perpsAvailable) {
         const p = perpsMap.get(item.id);
-        if (!p) continue;
-        out.push({
-          kind: 'perps',
-          key: item.key,
-          id: item.id,
-          title: t('marketsPerpTicker', { coin: p.coin }),
-          subtitle: t('marketsMaxLeverageBadge', { leverage: p.maxLeverage }),
-          priceLabel: formatPriceOrDash(p.markPx),
-          deltaPct: resolvePerpsChange24hPct(p),
-          route: `/perps/market/${encodeURIComponent(p.coin)}`
-        });
+        if (p) {
+          const title = t('marketsPerpTicker', { coin: p.coin });
+          const subtitle = t('marketsMaxLeverageBadge', { leverage: p.maxLeverage });
+          const canonicalSubtitle = `${subtitle} ${t('marketsVenuePerp')}`;
+          const priceLabel = formatPriceOrDash(p.markPx);
+          const deltaPct = resolvePerpsChange24hPct(p);
+          snapUpdates[item.key] = buildCanonicalWatchlistSnapshot({
+            kind: 'perps',
+            market: p,
+            title,
+            subtitle: canonicalSubtitle
+          });
+          out.push({
+            kind: 'perps',
+            key: item.key,
+            id: item.id,
+            title,
+            subtitle,
+            priceLabel,
+            deltaPct,
+            route: `/perps/market/${encodeURIComponent(p.coin)}`
+          });
+        } else if (item.snapshot) {
+          out.push({
+            kind: 'perps',
+            key: item.key,
+            id: item.id,
+            title: item.snapshot.title,
+            subtitle: item.snapshot.subtitle ?? t('marketsVenuePerp'),
+            priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
+            deltaPct: item.snapshot.changePct,
+            route: `/perps/market/${encodeURIComponent(item.id)}`
+          });
+        }
       } else if (item.kind === 'predictions' && predictionsAvailable) {
         const pr = predMap.get(item.id);
-        if (!pr) continue;
-        out.push({
-          kind: 'predictions',
-          key: item.key,
-          id: item.id,
-          title: pr.shortLabel || pr.title,
-          subtitle: t('marketsVenuePredict'),
-          priceLabel: formatCentsOrDash(pr.yesPx),
-          deltaPct: Number.isFinite(pr.change24hPct) ? pr.change24hPct : undefined,
-          route: `/predictions/event/${pr.outcomeId}`
-        });
+        if (pr) {
+          const title = pr.shortLabel || pr.title;
+          const subtitle = t('marketsVenuePredict');
+          const priceLabel = formatCentsOrDash(pr.yesPx);
+          const deltaPct = Number.isFinite(pr.change24hPct) ? pr.change24hPct : undefined;
+          snapUpdates[item.key] = buildCanonicalWatchlistSnapshot({
+            kind: 'predictions',
+            market: pr,
+            venueLabel: subtitle
+          });
+          out.push({
+            kind: 'predictions',
+            key: item.key,
+            id: item.id,
+            title,
+            subtitle,
+            priceLabel,
+            deltaPct,
+            route: `/predictions/event/${pr.outcomeId}`
+          });
+        } else if (item.snapshot) {
+          out.push({
+            kind: 'predictions',
+            key: item.key,
+            id: item.id,
+            title: item.snapshot.title,
+            subtitle: item.snapshot.subtitle ?? t('marketsVenuePredict'),
+            priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
+            deltaPct: item.snapshot.changePct,
+            route: `/predictions/event/${encodeURIComponent(item.id)}`
+          });
+        }
       }
     }
-    return out;
+    return { resolvedWatchlist: out, liveSnapshots: snapUpdates };
   }, [perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, spotRows, t, watchlistItems]);
+
+  useEffect(() => {
+    if (Object.keys(liveSnapshots).length > 0) {
+      void updateSnapshots(liveSnapshots);
+    }
+  }, [liveSnapshots, updateSnapshots]);
 
   const allMovers = useMemo(
     () => selectPulseMovers(spotRows, perpsMarkets, { perpsAvailable, limit: 12 }),
@@ -177,7 +258,9 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
       <div className="space-y-4 lg:col-span-8">
         <section aria-label={t('marketsWatchlistTitle')} className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <SectionHeader size="md">{t('marketsWatchlistTitle')}</SectionHeader>
+            <SectionHeader size="md" className="pb-0">
+              {t('marketsWatchlistTitle')}
+            </SectionHeader>
             {canToggleWatchlist ? (
               <button
                 type="button"
@@ -218,7 +301,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                 return (
                   <div
                     key={entry.key}
-                    className="flex items-center gap-1.5 px-2.5 min-[360px]:px-3 py-1 transition-colors hover:bg-fill-pressed/60"
+                    className="flex items-center gap-1.5 px-2.5 min-[360px]:px-3 py-1 transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/60"
                   >
                     <button
                       type="button"
@@ -228,9 +311,13 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                     >
                       {entry.kind === 'spot' ? (
                         <TokenLogo faucetId={entry.tokenId} size="md" />
+                      ) : entry.kind === 'perps' ? (
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-perps-tint text-tag font-semibold text-accent-perps-ink">
+                          {entry.id.slice(0, 4)}
+                        </span>
                       ) : (
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-fill-pressed text-tag font-semibold text-ink">
-                          {entry.kind === 'perps' ? entry.id.slice(0, 4) : t('marketsVenuePredict').slice(0, 1)}
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-predictions-tint text-accent-predictions-ink">
+                          <Icon name={IconName.Predictions} size="xs" />
                         </span>
                       )}
                       <div className="min-w-0 flex-1">
@@ -240,7 +327,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                           <span className="truncate">{entry.subtitle}</span>
                         </div>
                       </div>
-                      <div className="shrink-0 text-right tabular-nums">
+                      <div className="min-w-[82px] shrink-0 text-right tabular-nums">
                         <div className="text-value font-semibold text-ink">{entry.priceLabel}</div>
                         <div className={cn('text-caption font-semibold', spark.deltaTone)}>{deltaText}</div>
                       </div>
@@ -255,7 +342,9 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
 
         <section aria-label={t('marketsTopMoversTitle')} className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <SectionHeader size="md">{t('marketsTopMoversTitle')}</SectionHeader>
+            <SectionHeader size="md" className="pb-0">
+              {t('marketsTopMoversTitle')}
+            </SectionHeader>
             <button
               type="button"
               data-testid="pulse-see-all-spot"
@@ -290,7 +379,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                 return (
                   <div
                     key={mover.key}
-                    className="flex items-center gap-1.5 px-3 py-1 transition-colors hover:bg-fill-pressed/60"
+                    className="flex items-center gap-1.5 px-3 py-1 transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/60"
                   >
                     <button
                       type="button"
@@ -328,7 +417,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                           <span className="inline-block h-[22px] w-12" />
                         )}
                       </div>
-                      <div className="shrink-0 text-right tabular-nums">
+                      <div className="min-w-[82px] shrink-0 text-right tabular-nums">
                         <div className="text-value font-semibold text-ink">{priceText}</div>
                         <div className={cn('text-caption font-semibold', spark.deltaTone)}>{deltaText}</div>
                       </div>
@@ -346,7 +435,9 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
         {featuredPrediction && (
           <section aria-label={t('marketsFeaturedPredictionTitle')} className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <SectionHeader size="md">{t('marketsFeaturedPredictionTitle')}</SectionHeader>
+              <SectionHeader size="md" className="pb-0">
+                {t('marketsFeaturedPredictionTitle')}
+              </SectionHeader>
               <button
                 type="button"
                 onClick={() => onSelectLens('predictions')}
@@ -383,16 +474,34 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                 <button
                   type="button"
                   data-testid="pulse-featured-quick-yes"
-                  onClick={() => navigate(`/predictions/trade/${featuredPrediction.outcomeId}?side=0&action=buy`)}
-                  className="flex min-h-11 items-center justify-center rounded-xl bg-predictions-yes-bg px-3 text-body-sm font-semibold text-predictions-yes-on tabular-nums transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+                  onClick={() =>
+                    predictionsCloseOnly
+                      ? navigate(`/predictions/event/${featuredPrediction.outcomeId}`)
+                      : navigate(`/predictions/trade/${featuredPrediction.outcomeId}?side=0&action=buy`)
+                  }
+                  className={cn(
+                    'flex min-h-11 items-center justify-center rounded-xl px-3 text-body-sm font-semibold tabular-nums transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
+                    predictionsCloseOnly
+                      ? 'border border-hairline bg-page text-ink'
+                      : 'bg-predictions-yes-bg text-predictions-yes-on'
+                  )}
                 >
                   {featuredYesText}
                 </button>
                 <button
                   type="button"
                   data-testid="pulse-featured-quick-no"
-                  onClick={() => navigate(`/predictions/trade/${featuredPrediction.outcomeId}?side=1&action=buy`)}
-                  className="flex min-h-11 items-center justify-center rounded-xl bg-predictions-no-bg px-3 text-body-sm font-semibold text-predictions-no-on tabular-nums transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+                  onClick={() =>
+                    predictionsCloseOnly
+                      ? navigate(`/predictions/event/${featuredPrediction.outcomeId}`)
+                      : navigate(`/predictions/trade/${featuredPrediction.outcomeId}?side=1&action=buy`)
+                  }
+                  className={cn(
+                    'flex min-h-11 items-center justify-center rounded-xl px-3 text-body-sm font-semibold tabular-nums transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
+                    predictionsCloseOnly
+                      ? 'border border-hairline bg-page text-ink'
+                      : 'bg-predictions-no-bg text-predictions-no-on'
+                  )}
                 >
                   {featuredNoText}
                 </button>

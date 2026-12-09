@@ -158,7 +158,39 @@ describe('markets selectors', () => {
     });
 
     const movers = selectPulseMovers(SPOT, PERPS, { perpsAvailable: true, limit: 4 });
-    expect(movers[0]?.symbol).toBe('MIDEN');
+    expect(movers.map(m => m.symbol)).toEqual(['MIDEN', 'ETH', 'BTC']);
+
+    const tieMovers = selectPulseMovers(
+      SPOT,
+      [
+        {
+          ...PERPS[0]!,
+          coin: 'ETH',
+          markPx: '3500',
+          change24hPct: 4.2
+        }
+      ],
+      { perpsAvailable: true, limit: 4 }
+    );
+    expect(tieMovers.filter(m => m.symbol === 'ETH').map(m => m.kind)).toEqual(['spot']);
+
+    const venueSearchPerps = selectUnifiedSearchResults('perps', {
+      spot: SPOT,
+      perps: PERPS,
+      predictions: PREDICTIONS,
+      perpsAvailable: true,
+      predictionsAvailable: true
+    });
+    expect(venueSearchPerps.counts.perps).toBe(PERPS.length);
+
+    const venueSearchPred = selectUnifiedSearchResults('predict', {
+      spot: SPOT,
+      perps: PERPS,
+      predictions: PREDICTIONS,
+      perpsAvailable: true,
+      predictionsAvailable: true
+    });
+    expect(venueSearchPred.counts.predictions).toBe(PREDICTIONS.length);
 
     const starters = buildStarterWatchlistItems({
       spot: SPOT,

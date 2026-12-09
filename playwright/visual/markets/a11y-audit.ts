@@ -21,6 +21,7 @@ export interface LensRailAudit {
   railHeight: number;
   headerRuleY: number | null;
   railScrollOverflowPx: number;
+  activeBubbleCenterOffsetPx: number | null;
   tabCount: number;
   activeTabAriaSelected: number;
   singleRaisedPillCount: number;
@@ -85,6 +86,9 @@ export async function collectScreenAudit(
     const isVisible = (el: Element): boolean => {
       const style = getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+      if (style.clip === 'rect(0px, 0px, 0px, 0px)' || style.clipPath === 'inset(50%)' || el.closest('.sr-only')) {
+        return false;
+      }
       if (el.closest('[inert], [aria-hidden="true"]')) return false;
       const rect = el.getBoundingClientRect();
       return rect.width > 0.5 && rect.height > 0.5;
@@ -157,7 +161,7 @@ export async function collectScreenAudit(
     };
 
     const isClippedByAncestor = (x: number, y: number, target: Element): boolean => {
-      let cur: Element | null = target.parentElement;
+      let cur: Element | null = target;
       while (cur && cur !== document.documentElement) {
         const st = getComputedStyle(cur);
         if (/hidden|auto|scroll|clip/.test(st.overflowX) || /hidden|auto|scroll|clip/.test(st.overflowY)) {
@@ -202,24 +206,12 @@ export async function collectScreenAudit(
     // 1. Horizontal overflow
     const horizontalOverflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
 
-    // 2. Touch target audit (exclude intentionally 32px filter-bar Pill chips inside scrollable chip rows)
+    // 2. Strict 44px touch target audit (zero exemptions)
     const touchTargetViolations: TouchTargetViolation[] = [];
     for (const el of Array.from(document.querySelectorAll('button, [role="tab"], [role="radio"], a[href]'))) {
       if (!isVisible(el)) continue;
       const rect = el.getBoundingClientRect();
       if (rect.top > window.innerHeight || rect.bottom < 0) continue;
-      const isCompactChip =
-        rect.height >= 30 &&
-        rect.height < 43.5 &&
-        Boolean(
-          el.closest(
-            '[data-testid*="filter"], [data-slot="pill"], [aria-label*="filter" i], [aria-label*="Filter" i]'
-          ) ||
-          (el.getAttribute('data-testid')?.includes('cat-') && !el.closest('[role="tablist"], [role="radiogroup"]')) ||
-          el.getAttribute('data-testid')?.includes('spot-filter-') ||
-          el.getAttribute('data-testid')?.includes('markets-search-filter-')
-        );
-      if (isCompactChip) continue;
       if (rect.width < 43.5 || rect.height < 43.5) {
         touchTargetViolations.push({
           tag: el.tagName.toLowerCase(),
@@ -338,6 +330,8 @@ export async function collectScreenAudit(
 
     // 9. Lens rail audit
     const rail = document.querySelector('[data-testid="markets-lens-rail"]') as HTMLElement | null;
+    const railScroller = ((rail?.querySelector('[role="radiogroup"]') as HTMLElement | null) ??
+      rail) as HTMLElement | null;
     const rule = document.querySelector('[data-testid="header-rule"]') as HTMLElement | null;
     const lensTabs = rail ? Array.from(rail.querySelectorAll('[role="radio"], [role="tab"]')) : [];
     const pillEls = rail
@@ -346,6 +340,19 @@ export async function collectScreenAudit(
           return host && !host.hidden && el.getBoundingClientRect().width > 10;
         })
       : [];
+    const activeTabs = lensTabs.filter(
+      t => t.getAttribute('aria-checked') === 'true' || t.getAttribute('aria-selected') === 'true'
+    );
+    const activeTabRect = activeTabs[0]?.getBoundingClientRect();
+    const activeBubbleRect = pillEls[0]?.getBoundingClientRect();
+    const activeBubbleCenterOffsetPx =
+      activeTabRect && activeBubbleRect
+        ? Math.round(
+            Math.abs(
+              (activeBubbleRect.left + activeBubbleRect.right) / 2 - (activeTabRect.left + activeTabRect.right) / 2
+            ) * 100
+          ) / 100
+        : null;
     const pillBounds = lensTabs.map(tab => {
       const r = tab.getBoundingClientRect();
       return {
@@ -361,11 +368,12 @@ export async function collectScreenAudit(
       present: Boolean(rail),
       railHeight: rail ? Math.round(rail.getBoundingClientRect().height * 10) / 10 : 0,
       headerRuleY: rule ? Math.round(rule.getBoundingClientRect().y * 10) / 10 : null,
-      railScrollOverflowPx: rail ? Math.max(0, Math.round(rail.scrollWidth - rail.clientWidth)) : 0,
+      railScrollOverflowPx: railScroller
+        ? Math.max(0, Math.round(railScroller.scrollWidth - railScroller.clientWidth))
+        : 0,
+      activeBubbleCenterOffsetPx,
       tabCount: lensTabs.length,
-      activeTabAriaSelected: lensTabs.filter(
-        t => t.getAttribute('aria-checked') === 'true' || t.getAttribute('aria-selected') === 'true'
-      ).length,
+      activeTabAriaSelected: activeTabs.length,
       singleRaisedPillCount: pillEls.length,
       pillBounds
     };

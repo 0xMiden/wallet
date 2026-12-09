@@ -133,6 +133,13 @@ describe('markets watchlist store', () => {
     expect(useMarketsWatchlistStore.getState().storageKey).toBe('markets_watchlist_v1:acct-alpha');
     expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toContain('perps:BTC');
 
+    // Legacy unscoped key was cleared after migration so Account B never inherits Account A's watchlist
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-beta' });
+    expect(useMarketsWatchlistStore.getState().storageKey).toBe('markets_watchlist_v1:acct-beta');
+    expect(useMarketsWatchlistStore.getState().items).toEqual([]);
+
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-alpha' });
+
     // Persists & updates snapshot metadata
     await useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'SOL', {
       title: 'SOL-PERP',

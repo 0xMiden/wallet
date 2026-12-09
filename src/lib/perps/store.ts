@@ -122,6 +122,7 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
           if (areaName === 'local' && PERPS_PREFS_STORAGE_KEY in changes) {
             if (changes[PERPS_PREFS_STORAGE_KEY]?.newValue === undefined) {
               usePerpsStore.getState().resetPrefs();
+              usePerpsStore.setState({ prefsHydrated: true });
             } else {
               void usePerpsStore.getState().hydratePrefs();
             }

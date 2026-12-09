@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { useCommandWorkbenchHeaderSlots, useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
   Button,
   ButtonVariant,
@@ -29,7 +30,7 @@ import { goBack, navigate } from 'lib/woozie';
 import { RelatedMarketsSection } from 'screens/markets/RelatedMarketsSection';
 import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
 
-import { formatCandleTooltipTime, formatCompactUsd, formatSignedPct } from './formatters';
+import { formatCandleTooltipTime, formatCompactUsd, formatSignedPct, formatSignedUsd } from './formatters';
 import { PerpsOnboarding } from './PerpsOnboarding';
 import { usePerpsRuntime } from './usePerpsRuntime';
 
@@ -72,6 +73,7 @@ export interface PerpsMarketDetailProps {
 export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   const { t } = useTranslation();
   const { closeOnly, perpsConfig, infoClient } = usePerpsRuntime();
+  const command = useFlowPresentation() === 'command';
   const hideBalances = useHideBalances();
 
   const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
@@ -162,6 +164,17 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
     if (!market) return formatCompactUsd('0');
     return formatCompactUsd(computePerpsOpenInterestUsd(market.openInterest, livePrice));
   }, [livePrice, market]);
+  const dayVolumeUsd = useMemo(() => formatCompactUsd(market?.dayNtlVlm ?? '0'), [market]);
+
+  const watchAction = (
+    <WatchlistStarButton
+      kind="perps"
+      id={coin}
+      label={t('marketsPerpTicker', { coin })}
+      data-testid="perps-detail-watchlist-btn"
+    />
+  );
+  const headerSlots = useCommandWorkbenchHeaderSlots(null, command ? watchAction : null);
 
   const change24hPct = market ? resolvePerpsChange24hPct(market) : undefined;
   const change24hText = change24hPct === undefined ? '—' : formatSignedPct(change24hPct);
@@ -307,21 +320,39 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
     />
   );
 
-  const positionBanner = position ? (
-    <CardButton
-      surface="fill"
-      padding="none"
-      data-testid="perps-market-open-position-card"
-      onClick={() => navigate(`/perps/position/${encodeURIComponent(coin)}`)}
-      className="flex min-h-11 w-full items-center justify-between gap-2 px-3.5 py-2.5 text-caption tabular-nums"
-    >
-      <span className="text-muted">{t('perpsOpenPositions')}</span>
-      <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
-        <span>{formatPrivateAmount(formatUsdDisplay(position.positionValue), hideBalances)}</span>
-        <Icon name={IconName.ChevronRight} size="xs" className="text-muted" />
-      </span>
-    </CardButton>
-  ) : null;
+  const positionBanner = position
+    ? (() => {
+        const szi = Number(position.szi);
+        const isLong = szi > 0;
+        const pnl = Number(position.unrealizedPnl);
+        const pnlPositive = pnl >= 0;
+        const sideLevLabel = `${isLong ? t('perpsLong') : t('perpsShort')} ${position.leverage.value}x`;
+        const valText = formatPrivateAmount(formatUsdDisplay(position.positionValue), hideBalances);
+        const pnlText = formatPrivateAmount(formatSignedUsd(pnl), hideBalances);
+        const pnlClass = hideBalances ? 'text-muted' : pnlPositive ? 'text-positive-ink' : 'text-negative-ink';
+        return (
+          <CardButton
+            surface="fill"
+            padding="none"
+            data-testid="perps-market-open-position-card"
+            onClick={() => navigate(`/perps/position/${encodeURIComponent(coin)}`)}
+            className="flex min-h-11 w-full items-center justify-between gap-2 px-3.5 py-2.5 text-caption tabular-nums"
+          >
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="text-muted">{t('perpsOpenPositions')}</span>
+              <Pill size="xs" tone={isLong ? 'positive' : 'negative'}>
+                {sideLevLabel}
+              </Pill>
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-2 font-semibold">
+              <span className="text-ink">{valText}</span>
+              <span className={pnlClass}>{pnlText}</span>
+              <Icon name={IconName.ChevronRight} size="xs" className="text-muted" />
+            </span>
+          </CardButton>
+        );
+      })()
+    : null;
 
   const summaryCard = (
     <Card surface="fill" padding="tile" className="flex flex-col gap-3">
@@ -344,8 +375,8 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
         <MetricCard
           className="px-1.5 py-2"
           valueClassName="text-body-sm font-semibold"
-          label={t('perpsMarkPrice')}
-          value={formatUsdDisplay(market?.markPx ?? livePrice)}
+          label={t('perps24hVolume')}
+          value={dayVolumeUsd}
         />
         <MetricCard
           className="px-1.5 py-2"
@@ -375,12 +406,12 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
       data-testid="perps-market"
       data-coin={coin}
       title={<span className="whitespace-nowrap">{t('perpsMarketTitle', { coin })}</span>}
+      commandTitle={t('perpsMarketTitle', { coin })}
       onBack={goBack}
       footer={footer}
-      headerActions={
-        <WatchlistStarButton kind="perps" id={coin} label={`${coin}-PERP`} data-testid="perps-detail-watchlist-btn" />
-      }
+      headerActions={!command ? watchAction : undefined}
     >
+      {command && headerSlots.node}
       {closeOnly && (
         <Notice
           tone="warning"

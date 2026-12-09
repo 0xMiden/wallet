@@ -8,6 +8,7 @@ import {
   putToStorage,
   registerStorageReread
 } from 'lib/miden/front/storage';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { PREDICTIONS_PREFS_STORAGE_KEY } from 'lib/predictions/config';
 import { buildPredictionsPrefsStorageKey, type PredictionsPersistedPrefs } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
@@ -264,18 +265,28 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       const nextItems = get().items.map(item => {
         const nextSnap = snapshots[item.key];
         if (!nextSnap) return item;
+        const normalizedChangePct =
+          typeof nextSnap.changePct === 'number' && Number.isFinite(nextSnap.changePct)
+            ? nextSnap.changePct
+            : undefined;
         const prevSnap = item.snapshot;
         if (
           prevSnap &&
           prevSnap.title === nextSnap.title &&
           prevSnap.subtitle === nextSnap.subtitle &&
           prevSnap.priceText === nextSnap.priceText &&
-          prevSnap.changePct === nextSnap.changePct
+          Object.is(prevSnap.changePct, normalizedChangePct)
         ) {
           return item;
         }
         dirty = true;
-        return { ...item, snapshot: nextSnap };
+        return {
+          ...item,
+          snapshot: {
+            ...nextSnap,
+            ...(normalizedChangePct !== undefined ? { changePct: normalizedChangePct } : {})
+          }
+        };
       });
       if (!dirty) return;
       set({ items: nextItems });
@@ -326,12 +337,14 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       let parsed = parsePersistedWatchlist(storedRaw);
       let shouldPersistMigrated = !parsed?.migratedPredictions;
 
+      let migratedLegacyWatchlist = false;
       if (!parsed && nextStorageKey !== MARKETS_WATCHLIST_STORAGE_KEY) {
         const legacyRaw = await fetchFromStorage<unknown>(MARKETS_WATCHLIST_STORAGE_KEY).catch(() => null);
         const legacyParsed = parsePersistedWatchlist(legacyRaw);
         if (legacyParsed) {
           parsed = legacyParsed;
           shouldPersistMigrated = true;
+          migratedLegacyWatchlist = true;
         }
       }
 
@@ -381,6 +394,11 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
           recentSearches,
           migratedPredictions: true
         }).catch(() => undefined);
+      }
+      if (migratedLegacyWatchlist) {
+        await getStorageProvider()
+          .remove([MARKETS_WATCHLIST_STORAGE_KEY])
+          .catch(() => undefined);
       }
     },
 

@@ -2,12 +2,14 @@ import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import type { PerpsMarket } from 'lib/perps/types';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 
+import { formatCentsOrDash, formatPriceOrDash } from './sparkline';
 import {
   type MarketKind,
   type MarketSearchResult,
   type PulseMoverItem,
   type RelatedMarketItem,
-  type SpotMarketRow
+  type SpotMarketRow,
+  type WatchlistSnapshot
 } from './types';
 
 export function resolvePerpsChange24hPct(
@@ -138,18 +140,19 @@ export function selectPulseMovers(
     }
   }
 
-  // Sort by absolute 24h velocity, tie-breaking deterministically by key
+  // Sort by absolute 24h velocity, preferring spot on exact ties then deterministic key
   candidates.sort((a, b) => {
     const absDiff = Math.abs(b.change24hPct) - Math.abs(a.change24hPct);
     if (Math.abs(absDiff) > 1e-6) return absDiff;
+    if (a.kind !== b.kind) return a.kind === 'spot' ? -1 : 1;
     return a.key.localeCompare(b.key);
   });
 
-  // Deduplicate exact same (kind + normalized symbol) to avoid redundant bridged duplicates
+  // Deduplicate by normalized base coin so SUI + SUI-PERP don't duplicate in Top Movers
   const seen = new Set<string>();
   const deduped: PulseMoverItem[] = [];
   for (const item of candidates) {
-    const dedupeKey = `${item.kind}:${item.symbol.toUpperCase()}`;
+    const dedupeKey = normalizeBaseCoin(item.symbol).toUpperCase();
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
     deduped.push(item);
@@ -216,7 +219,9 @@ export function selectUnifiedSearchResults(
 
   if (perpsAvailable) {
     for (const market of perps) {
-      const score = query ? matchTextScore(query, normalizeBaseCoin(market.coin), `${market.coin} perpetual`) : 40;
+      const score = query
+        ? matchTextScore(query, normalizeBaseCoin(market.coin), `${market.coin} perps perp perpetual`)
+        : 40;
       if (score <= 0) continue;
       perpsCount++;
       results.push({ kind: 'perps', key: `perps:${market.coin}`, score, perp: market });
@@ -227,7 +232,11 @@ export function selectUnifiedSearchResults(
     for (const market of predictions) {
       const score = query
         ? Math.max(
-            matchTextScore(query, market.title, `${market.shortLabel} ${market.category}`),
+            matchTextScore(
+              query,
+              market.title,
+              `${market.shortLabel} ${market.category} predict predictions prediction`
+            ),
             String(market.outcomeId) === query ? 90 : 0
           )
         : 30;
@@ -407,4 +416,38 @@ export function buildStarterWatchlistItems({
   }
 
   return picks.slice(0, 6);
+}
+
+export type CanonicalWatchlistSnapshotInput =
+  | { kind: 'spot'; row: SpotMarketRow; venueLabel: string }
+  | { kind: 'perps'; market: PerpsMarket; title: string; subtitle: string }
+  | { kind: 'predictions'; market: PredictionOutcomeMarket; venueLabel: string };
+
+function finiteOrUndefined(val: number | undefined): number | undefined {
+  return typeof val === 'number' && Number.isFinite(val) ? val : undefined;
+}
+
+export function buildCanonicalWatchlistSnapshot(input: CanonicalWatchlistSnapshotInput): WatchlistSnapshot {
+  if (input.kind === 'spot') {
+    return {
+      title: input.row.symbol,
+      subtitle: input.venueLabel,
+      priceText: formatPriceOrDash(input.row.priceUsd),
+      changePct: finiteOrUndefined(input.row.change24hPct)
+    };
+  }
+  if (input.kind === 'perps') {
+    return {
+      title: input.title,
+      subtitle: input.subtitle,
+      priceText: formatPriceOrDash(input.market.markPx),
+      changePct: finiteOrUndefined(resolvePerpsChange24hPct(input.market))
+    };
+  }
+  return {
+    title: input.market.shortLabel || input.market.title,
+    subtitle: input.venueLabel,
+    priceText: formatCentsOrDash(input.market.yesPx),
+    changePct: finiteOrUndefined(input.market.change24hPct)
+  };
 }

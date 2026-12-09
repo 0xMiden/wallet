@@ -355,6 +355,7 @@ jest.mock('lib/markets/hooks', () => ({
   }),
   useHideBalances: () => false,
   useMarketsPublicFeeds: () => {},
+  useEnsurePublicMarketQuotes: () => {},
   formatPrivateAmount: (value: string) => value
 }));
 jest.mock('screens/markets/MarketsRoot', () => ({
@@ -1731,10 +1732,10 @@ describe('app/PageRouter — unified /markets routes', () => {
     expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/markets');
   });
 
-  it('activates PerpsRuntimeProvider on /markets and /markets/perps when enabled', () => {
+  it('keeps PerpsRuntimeProvider public on /markets Pulse and activates full runtime on /markets/perps', () => {
     mockPerpsRuntimeProvider.mockClear();
     const { unmount } = renderAt('/markets', ready);
-    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
     unmount();
 
     mockPerpsRuntimeProvider.mockClear();

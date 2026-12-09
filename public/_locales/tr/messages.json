@@ -13562,8 +13562,8 @@
     "englishSource": "Sports"
   },
   "predictionsCategoryWatchlist": {
-    "message": "Kayıtlı",
-    "englishSource": "Saved"
+    "message": "İzleme",
+    "englishSource": "Watchlist"
   },
   "predictionsChartEmpty": {
     "message": "Henüz fiyat geçmişi yok",
@@ -14392,111 +14392,111 @@
     "englishSource": "Your positions"
   },
   "markets": {
-    "message": "Markets",
+    "message": "Piyasalar",
     "englishSource": "Markets"
   },
   "marketsBuildStarterWatchlist": {
-    "message": "Build starter watchlist",
+    "message": "Başlangıç listesi kur",
     "englishSource": "Build starter watchlist"
   },
   "marketsClearSearch": {
-    "message": "Clear search",
+    "message": "Aramayı temizle",
     "englishSource": "Clear search"
   },
   "marketsFeaturedPredictionTitle": {
-    "message": "Featured prediction",
+    "message": "Öne çıkan tahmin",
     "englishSource": "Featured prediction"
   },
   "marketsFilterAll": {
-    "message": "All",
+    "message": "Tümü",
     "englishSource": "All"
   },
   "marketsJumpPerpsSubtitle": {
-    "message": "Trade perpetuals",
+    "message": "Sürekli vadeli işlem",
     "englishSource": "Trade perpetuals"
   },
   "marketsJumpPredictionsSubtitle": {
-    "message": "Event contracts",
+    "message": "Olay sözleşmeleri",
     "englishSource": "Event contracts"
   },
   "marketsJumpSpotSubtitle": {
-    "message": "Miden tokens",
+    "message": "Miden tokenları",
     "englishSource": "Miden tokens"
   },
   "marketsLensPulse": {
-    "message": "Pulse",
+    "message": "Nabız",
     "englishSource": "Pulse"
   },
   "marketsLensSwitcherAria": {
-    "message": "Markets views",
+    "message": "Piyasa görünümleri",
     "englishSource": "Markets views"
   },
   "marketsNoMoversYet": {
-    "message": "Live movers will appear once quotes arrive.",
+    "message": "Fiyatlar geldiğinde öne çıkanlar listelenir.",
     "englishSource": "Live movers will appear once quotes arrive."
   },
   "marketsRecentSearches": {
-    "message": "Recent searches",
+    "message": "Son aramalar",
     "englishSource": "Recent searches"
   },
   "marketsRelatedTitle": {
-    "message": "Related markets",
+    "message": "İlgili piyasalar",
     "englishSource": "Related markets"
   },
   "marketsSearchNoResultsSubtitle": {
-    "message": "Try searching a ticker, token, or event.",
+    "message": "Sembol, token veya olay aramayı deneyin.",
     "englishSource": "Try searching a ticker, token, or event."
   },
   "marketsSearchNoResultsTitle": {
-    "message": "No markets found",
+    "message": "Piyasa bulunamadı",
     "englishSource": "No markets found"
   },
   "marketsSearchPlaceholder": {
-    "message": "Search markets",
+    "message": "Piyasalarda ara",
     "englishSource": "Search markets"
   },
   "marketsSeeAll": {
-    "message": "See all",
+    "message": "Tümünü gör",
     "englishSource": "See all"
   },
   "marketsShowAllTokens": {
-    "message": "Show all tokens",
+    "message": "Tüm tokenları göster",
     "englishSource": "Show all tokens"
   },
   "marketsSpotEmptyFilter": {
-    "message": "No tokens match this filter right now.",
+    "message": "Bu filtreyle eşleşen token yok.",
     "englishSource": "No tokens match this filter right now."
   },
   "marketsSpotEmptyHeld": {
-    "message": "Tokens you hold will appear here.",
+    "message": "Elinizdeki tokenlar burada görünür.",
     "englishSource": "Tokens you hold will appear here."
   },
   "marketsSpotEmptyWatchlist": {
-    "message": "Star any token to track it here.",
+    "message": "Takip etmek için bir tokene yıldız verin.",
     "englishSource": "Star any token to track it here."
   },
   "marketsSpotFilterGainers": {
-    "message": "Gainers",
+    "message": "Yükselenler",
     "englishSource": "Gainers"
   },
   "marketsSpotFilterHeld": {
-    "message": "Held",
+    "message": "Eldekiler",
     "englishSource": "Held"
   },
   "marketsSpotFilterLosers": {
-    "message": "Losers",
+    "message": "Düşenler",
     "englishSource": "Losers"
   },
   "marketsSpotFiltersAria": {
-    "message": "Spot token filters",
+    "message": "Spot token filtreleri",
     "englishSource": "Spot token filters"
   },
   "marketsTopMoversTitle": {
-    "message": "Top movers",
+    "message": "En çok hareket edenler",
     "englishSource": "Top movers"
   },
   "marketsUnwatchAria": {
-    "message": "Remove $name$ from watchlist",
+    "message": "$name$ izleme listesinden çıkar",
     "englishSource": "Remove $name$ from watchlist",
     "placeholders": {
       "name": {
@@ -14509,7 +14509,7 @@
     "englishSource": "Perp"
   },
   "marketsVenuePredict": {
-    "message": "Predict",
+    "message": "Tahmin",
     "englishSource": "Predict"
   },
   "marketsVenueSpot": {
@@ -14517,11 +14517,11 @@
     "englishSource": "Spot"
   },
   "marketsVenuesTitle": {
-    "message": "Explore venues",
+    "message": "Piyasaları keşfet",
     "englishSource": "Explore venues"
   },
   "marketsWatchAria": {
-    "message": "Add $name$ to watchlist",
+    "message": "$name$ izleme listesine ekle",
     "englishSource": "Add $name$ to watchlist",
     "placeholders": {
       "name": {
@@ -14530,31 +14530,31 @@
     }
   },
   "marketsWatchlistEmptySubtitle": {
-    "message": "Track Spot tokens, Perpetuals, and Predictions in one place.",
+    "message": "Spot, Perpetuals ve Tahminleri tek yerden izleyin.",
     "englishSource": "Track Spot tokens, Perpetuals, and Predictions in one place."
   },
   "marketsWatchlistEmptyTitle": {
-    "message": "Your watchlist is empty",
+    "message": "İzleme listeniz boş",
     "englishSource": "Your watchlist is empty"
   },
   "marketsWatchlistTitle": {
-    "message": "Watchlist",
+    "message": "İzleme",
     "englishSource": "Watchlist"
   },
   "marketsColBalance": {
-    "message": "Balance",
+    "message": "Bakiye",
     "englishSource": "Balance"
   },
   "marketsColChange24h": {
-    "message": "24h",
+    "message": "24s",
     "englishSource": "24h"
   },
   "marketsColFunding": {
-    "message": "Funding",
+    "message": "Fonlama",
     "englishSource": "Funding"
   },
   "marketsColMarket": {
-    "message": "Market",
+    "message": "Piyasa",
     "englishSource": "Market"
   },
   "marketsColOi": {
@@ -14562,15 +14562,15 @@
     "englishSource": "OI"
   },
   "marketsColPrice": {
-    "message": "Price",
+    "message": "Fiyat",
     "englishSource": "Price"
   },
   "marketsColTrend": {
-    "message": "24h trend",
+    "message": "24s trend",
     "englishSource": "24h trend"
   },
   "marketsLiveStatus": {
-    "message": "Live",
+    "message": "Canlı",
     "englishSource": "Live"
   },
   "marketsMaxLeverageBadge": {
@@ -14592,19 +14592,19 @@
     }
   },
   "marketsQuickSwap": {
-    "message": "Swap",
+    "message": "Takas",
     "englishSource": "Swap"
   },
   "marketsQuickTrade": {
-    "message": "Trade",
+    "message": "İşlem",
     "englishSource": "Trade"
   },
   "marketsRelatedSpotSwap": {
-    "message": "Spot • Swap",
+    "message": "Spot • Takas",
     "englishSource": "Spot • Swap"
   },
   "marketsRelatedUpToLev": {
-    "message": "Up to $leverage$x",
+    "message": "$leverage$x’e kadar",
     "englishSource": "Up to $leverage$x",
     "placeholders": {
       "leverage": {
@@ -14613,7 +14613,7 @@
     }
   },
   "marketsShowAll": {
-    "message": "Show all ($count$)",
+    "message": "Tümü ($count$)",
     "englishSource": "Show all ($count$)",
     "placeholders": {
       "count": {
@@ -14622,7 +14622,7 @@
     }
   },
   "marketsShowLess": {
-    "message": "Show less",
+    "message": "Daha az",
     "englishSource": "Show less"
   },
   "marketsSpotNavBadge": {
@@ -14630,7 +14630,7 @@
     "englishSource": "NAV"
   },
   "marketsTelemetryCount": {
-    "message": "$count$ live",
+    "message": "$count$ canlı",
     "englishSource": "$count$ live",
     "placeholders": {
       "count": {
@@ -14639,19 +14639,19 @@
     }
   },
   "marketsTrendingHeading": {
-    "message": "Trending",
+    "message": "Trend",
     "englishSource": "Trending"
   },
   "perpsEnableCta": {
-    "message": "Enable Perpetuals",
+    "message": "Perps’i Etkinleştir",
     "englishSource": "Enable Perpetuals"
   },
   "perpsMarketsLoadErrorBody": {
-    "message": "Could not reach Perpetuals quotes right now.",
+    "message": "Şu anda Perpetuals fiyatlarına ulaşılamıyor.",
     "englishSource": "Could not reach Perpetuals quotes right now."
   },
   "perpsMarketsLoadErrorTitle": {
-    "message": "Unable to load markets",
+    "message": "Piyasalar yüklenemedi",
     "englishSource": "Unable to load markets"
   },
   "perpsOiShort": {
@@ -14683,7 +14683,11 @@
     }
   },
   "tokenDetailMarketPrice": {
-    "message": "Market price",
+    "message": "Piyasa fiyatı",
     "englishSource": "Market price"
+  },
+  "perps24hVolume": {
+    "message": "24s Hacim",
+    "englishSource": "24h vol"
   }
 }

@@ -3,6 +3,7 @@ import React, { FC, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
   Button,
@@ -41,7 +42,13 @@ type MarketFilter = 'all' | 'volume' | 'funding' | 'watchlist';
 type PerpsSortColumn = 'default' | 'coin' | 'price' | 'change24h' | 'funding' | 'oi';
 
 const PERPS_TAB_ACTIVE_CLASS = 'bg-accent-perps-tint text-accent-perps-ink';
-const PERPS_TAB_IDLE_CLASS = 'bg-transparent text-muted hover:bg-fill hover:text-ink';
+const PERPS_TAB_IDLE_CLASS =
+  'bg-transparent text-muted [@media(hover:hover)]:hover:bg-fill [@media(hover:hover)]:hover:text-ink';
+
+function renderPerpsSortArrow(active: boolean, sortAsc: boolean) {
+  const iconName = active ? (sortAsc ? IconName.ArrowUp : IconName.ArrowDown) : IconName.ArrowUpDown;
+  return <Icon name={iconName} size="xs" fill="currentColor" className={active ? 'text-ink' : 'opacity-50'} />;
+}
 
 export interface PerpsRootProps {
   embedded?: boolean;
@@ -115,10 +122,11 @@ const PerpsPositionRow = memo<{ position: PerpsAssetPosition; hideBalances: bool
   );
 });
 
-const PerpsMarketRow = memo<{ market: PerpsMarket; closeOnly: boolean }>(function PerpsMarketRow({
-  market,
-  closeOnly
-}) {
+const PerpsMarketRow = memo<{
+  market: PerpsMarket;
+  closeOnly: boolean;
+  onQuickTrade: (coin: string) => void;
+}>(function PerpsMarketRow({ market, closeOnly, onQuickTrade }) {
   const { t } = useTranslation();
   const livePrice = usePerpsStore(state => state.mids[market.coin]) ?? market.markPx;
   const changePct = resolvePerpsChange24hPct(market);
@@ -134,9 +142,10 @@ const PerpsMarketRow = memo<{ market: PerpsMarket; closeOnly: boolean }>(functio
         ? 'text-negative-ink'
         : 'text-muted';
   const tradeLabel = t('marketsQuickTrade');
+  const levBadgeLabel = `${market.maxLeverage}x`;
 
   return (
-    <div className="group flex items-center gap-1.5 px-3 py-1 transition-colors hover:bg-fill-pressed/60">
+    <div className="group flex items-center gap-1.5 px-3 py-1 transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/60 md:gap-3">
       <button
         type="button"
         disabled={closeOnly}
@@ -144,7 +153,7 @@ const PerpsMarketRow = memo<{ market: PerpsMarket; closeOnly: boolean }>(functio
         onClick={() => navigate(`/perps/market/${encodeURIComponent(market.coin)}`)}
         className={cn(
           'flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 min-[390px]:gap-3 rounded-xl py-1 text-left transition-colors outline-none',
-          'md:grid md:grid-cols-[minmax(0,1.7fr)_96px_76px_88px_72px] md:items-center md:gap-2.5',
+          'md:grid md:grid-cols-[minmax(0,1.7fr)_96px_84px_104px_76px] md:items-center md:gap-3',
           'focus-visible:ring-2 focus-visible:ring-accent-perps/40',
           closeOnly ? 'cursor-default opacity-50' : ''
         )}
@@ -152,7 +161,9 @@ const PerpsMarketRow = memo<{ market: PerpsMarket; closeOnly: boolean }>(functio
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <span className="text-row-title font-semibold text-ink">{market.coin}</span>
-            <Pill size="tag" tone="neutral">{`${market.maxLeverage}x`}</Pill>
+            <Pill size="tag" tone="page">
+              {levBadgeLabel}
+            </Pill>
           </div>
           <div className="flex items-center gap-1.5 min-[390px]:gap-2 whitespace-nowrap text-caption tabular-nums md:hidden">
             <span className={cn('whitespace-nowrap', fundingClass)}>{funding.label}</span>
@@ -161,7 +172,7 @@ const PerpsMarketRow = memo<{ market: PerpsMarket; closeOnly: boolean }>(functio
             )}
           </div>
         </div>
-        <div className="flex shrink-0 flex-col items-end tabular-nums md:hidden">
+        <div className="flex min-w-[82px] shrink-0 flex-col items-end tabular-nums md:hidden">
           <span className="text-value font-semibold text-ink">{formatUsdDisplay(livePrice)}</span>
           <span className={cn('text-badge font-semibold', changeTone)}>{changeText}</span>
         </div>
@@ -178,19 +189,21 @@ const PerpsMarketRow = memo<{ market: PerpsMarket; closeOnly: boolean }>(functio
         </span>
         <span className="hidden text-right text-caption text-muted tabular-nums md:block">{oiLabel}</span>
       </button>
-      {!closeOnly && (
-        <button
-          type="button"
-          data-testid={`perps-quick-trade-${market.coin}`}
-          onClick={() => navigate(`/perps/trade/${encodeURIComponent(market.coin)}?side=long`)}
-          className="hidden h-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps/40 md:inline-flex md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:group-focus-within:opacity-100"
-        >
-          <span className="inline-flex h-7 items-center rounded-full bg-accent-perps-tint px-2.5 text-pill font-semibold text-accent-perps-ink hover:opacity-90">
-            {tradeLabel}
-          </span>
-        </button>
-      )}
-      <WatchlistStarButton kind="perps" id={market.coin} label={`${market.coin}-PERP`} />
+      <div className="flex shrink-0 items-center justify-end gap-1 md:w-[116px]">
+        {!closeOnly && (
+          <button
+            type="button"
+            data-testid={`perps-quick-trade-${market.coin}`}
+            onClick={() => onQuickTrade(market.coin)}
+            className="hidden h-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps/40 md:inline-flex md:opacity-0 md:transition-opacity md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+          >
+            <span className="inline-flex h-7 items-center rounded-full bg-accent-perps-tint px-2.5 text-pill font-semibold text-accent-perps-ink hover:opacity-90">
+              {tradeLabel}
+            </span>
+          </button>
+        )}
+        <WatchlistStarButton kind="perps" id={market.coin} label={`${market.coin}-PERP`} />
+      </div>
     </div>
   );
 });
@@ -201,9 +214,10 @@ const PerpsMarketRow = memo<{ market: PerpsMarket; closeOnly: boolean }>(functio
  */
 export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
   const { t } = useTranslation();
+  const pageActive = usePageActive();
   const command = useFlowPresentation() === 'command';
   const hideBalances = useHideBalances();
-  const runtime = usePerpsRuntime();
+  const runtime = usePerpsRuntime(embedded ? { active: pageActive } : undefined);
   const {
     closeOnly,
     perpsConfig,
@@ -256,7 +270,7 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
   }, []);
 
   const requiredTerms = perpsConfig?.termsVersion || 'v1';
-  const needsOnboarding = (prefsHydrated || loaded) && !closeOnly && acceptedTermsVersion !== requiredTerms;
+  const needsOnboarding = prefsHydrated && !closeOnly && acceptedTermsVersion !== requiredTerms;
 
   const openGatedRoute = (route: string) => {
     if (needsOnboarding) {
@@ -314,7 +328,7 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
         if (sortColumn === 'change24h') {
           return (resolvePerpsChange24hPct(a) ?? -Infinity) - (resolvePerpsChange24hPct(b) ?? -Infinity);
         }
-        if (sortColumn === 'funding') return Math.abs(Number(a.fundingRate)) - Math.abs(Number(b.fundingRate));
+        if (sortColumn === 'funding') return Number(a.fundingRate) - Number(b.fundingRate);
         return (
           computePerpsOpenInterestUsd(a.openInterest, a.markPx) - computePerpsOpenInterestUsd(b.openInterest, b.markPx)
         );
@@ -515,7 +529,7 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
                       size="sm"
                       variant={ButtonVariant.Secondary}
                       title={t('perpsWithdraw')}
-                      className="min-h-11"
+                      className="min-h-11 border border-hairline bg-page text-ink hover:bg-fill-pressed"
                       data-testid="perps-action-withdraw"
                       onClick={() => navigate('/perps/withdraw')}
                     />
@@ -523,7 +537,7 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
                       size="sm"
                       variant={ButtonVariant.Secondary}
                       title={t('perpsHistory')}
-                      className="min-h-11"
+                      className="min-h-11 border border-hairline bg-page text-ink hover:bg-fill-pressed"
                       data-testid="perps-action-history"
                       onClick={() => navigate('/perps/history')}
                     />
@@ -627,56 +641,89 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
               )
             ) : (
               <div className="flex flex-col divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">
-                <div className="hidden md:grid md:grid-cols-[minmax(0,1.7fr)_96px_76px_88px_72px_auto] md:items-center md:gap-2.5 md:px-3 md:text-badge md:font-semibold md:text-muted">
-                  <button
-                    type="button"
-                    data-testid="perps-sort-coin"
-                    onClick={() => togglePerpsSort('coin')}
-                    className="flex min-h-11 items-center gap-1 text-left hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                <div
+                  role="row"
+                  className="hidden md:grid md:grid-cols-[minmax(0,1.7fr)_96px_84px_104px_76px_116px] md:items-center md:gap-3 md:px-3 md:text-badge md:font-semibold md:text-muted"
+                >
+                  <div
+                    role="columnheader"
+                    aria-sort={sortColumn === 'coin' ? (sortAsc ? 'ascending' : 'descending') : 'none'}
                   >
-                    <span>{t('marketsColMarket')}</span>
-                    {sortColumn === 'coin' && <Icon name={IconName.ArrowUpDown} size="xs" />}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="perps-sort-price"
-                    onClick={() => togglePerpsSort('price')}
-                    className="flex min-h-11 items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                    <button
+                      type="button"
+                      data-testid="perps-sort-coin"
+                      onClick={() => togglePerpsSort('coin')}
+                      className="flex min-h-11 w-full items-center gap-1 text-left hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                    >
+                      <span>{t('marketsColMarket')}</span>
+                      {renderPerpsSortArrow(sortColumn === 'coin', sortAsc)}
+                    </button>
+                  </div>
+                  <div
+                    role="columnheader"
+                    aria-sort={sortColumn === 'price' ? (sortAsc ? 'ascending' : 'descending') : 'none'}
                   >
-                    <span>{t('marketsColPrice')}</span>
-                    {sortColumn === 'price' && <Icon name={IconName.ArrowUpDown} size="xs" />}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="perps-sort-change"
-                    onClick={() => togglePerpsSort('change24h')}
-                    className="flex min-h-11 items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                    <button
+                      type="button"
+                      data-testid="perps-sort-price"
+                      onClick={() => togglePerpsSort('price')}
+                      className="flex min-h-11 w-full items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                    >
+                      <span>{t('marketsColPrice')}</span>
+                      {renderPerpsSortArrow(sortColumn === 'price', sortAsc)}
+                    </button>
+                  </div>
+                  <div
+                    role="columnheader"
+                    aria-sort={sortColumn === 'change24h' ? (sortAsc ? 'ascending' : 'descending') : 'none'}
                   >
-                    <span>{t('marketsColChange24h')}</span>
-                    {sortColumn === 'change24h' && <Icon name={IconName.ArrowUpDown} size="xs" />}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="perps-sort-funding"
-                    onClick={() => togglePerpsSort('funding')}
-                    className="flex min-h-11 items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                    <button
+                      type="button"
+                      data-testid="perps-sort-change"
+                      onClick={() => togglePerpsSort('change24h')}
+                      className="flex min-h-11 w-full items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                    >
+                      <span>{t('marketsColChange24h')}</span>
+                      {renderPerpsSortArrow(sortColumn === 'change24h', sortAsc)}
+                    </button>
+                  </div>
+                  <div
+                    role="columnheader"
+                    aria-sort={sortColumn === 'funding' ? (sortAsc ? 'ascending' : 'descending') : 'none'}
                   >
-                    <span>{t('marketsColFunding')}</span>
-                    {sortColumn === 'funding' && <Icon name={IconName.ArrowUpDown} size="xs" />}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="perps-sort-oi"
-                    onClick={() => togglePerpsSort('oi')}
-                    className="flex min-h-11 items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                    <button
+                      type="button"
+                      data-testid="perps-sort-funding"
+                      onClick={() => togglePerpsSort('funding')}
+                      className="flex min-h-11 w-full items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                    >
+                      <span>{t('marketsColFunding')}</span>
+                      {renderPerpsSortArrow(sortColumn === 'funding', sortAsc)}
+                    </button>
+                  </div>
+                  <div
+                    role="columnheader"
+                    aria-sort={sortColumn === 'oi' ? (sortAsc ? 'ascending' : 'descending') : 'none'}
                   >
-                    <span>{t('marketsColOi')}</span>
-                    {sortColumn === 'oi' && <Icon name={IconName.ArrowUpDown} size="xs" />}
-                  </button>
-                  <span className="w-[100px]" aria-hidden="true" />
+                    <button
+                      type="button"
+                      data-testid="perps-sort-oi"
+                      onClick={() => togglePerpsSort('oi')}
+                      className="flex min-h-11 w-full items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                    >
+                      <span>{t('marketsColOi')}</span>
+                      {renderPerpsSortArrow(sortColumn === 'oi', sortAsc)}
+                    </button>
+                  </div>
+                  <span aria-hidden="true" />
                 </div>
                 {filteredMarkets.map(market => (
-                  <PerpsMarketRow key={market.coin} market={market} closeOnly={closeOnly} />
+                  <PerpsMarketRow
+                    key={market.coin}
+                    market={market}
+                    closeOnly={closeOnly}
+                    onQuickTrade={coin => openGatedRoute(`/perps/trade/${encodeURIComponent(coin)}?side=long`)}
+                  />
                 ))}
               </div>
             )}

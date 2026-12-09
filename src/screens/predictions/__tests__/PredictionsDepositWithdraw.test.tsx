@@ -173,8 +173,8 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       usePredictionsStore.setState({
         sessionEpoch: 0,
         acceptedTermsVersion: '1',
-        prefsScopeKey: null,
-        prefsHydratedScopeKey: null,
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: 'mid1acct:testnet',
         slippageBps: 500,
         burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
         activeBurnerIndex: 0,
@@ -251,27 +251,36 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions');
   });
 
-  it('keeps deposit slider interactive after dismissing terms and reopens onboarding on swipe', async () => {
+  it('enforces fail-closed onboarding without firing quoteDeposit until terms are accepted, and renders Skeleton while prefs hydrate', async () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: undefined,
         prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: null
+      });
+    });
+    const { rerender } = render(<PredictionsDeposit />);
+    expect(screen.getByTestId('predictions-deposit-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
+
+    act(() => {
+      usePredictionsStore.setState({
         prefsHydratedScopeKey: 'mid1acct:testnet'
       });
     });
-    render(<PredictionsDeposit />);
+    rerender(<PredictionsDeposit />);
 
     expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('drawer-dismiss-trigger'));
+    expect(screen.queryByTestId('predictions-deposit-submit')).not.toBeInTheDocument();
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+
     await waitFor(() => expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument());
-
     await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalled());
-    const submit = screen.getByTestId('predictions-deposit-submit');
-    await waitFor(() => expect(submit).toBeEnabled());
-    fireEvent.click(submit, { detail: 0 });
-
-    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
-    expect(mockExecuteDeposit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('predictions-deposit-submit')).toBeInTheDocument();
   });
 
   it('caps deposit against Miden USDC balance including empty-match 0 balance and supports Max + rail switch', async () => {

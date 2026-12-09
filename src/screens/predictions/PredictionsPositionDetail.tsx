@@ -518,7 +518,7 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
               className="flex items-center justify-between gap-2 border border-hairline"
             >
               <div className="min-w-0 text-body-sm text-ink tabular-nums">
-                {`${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${order.sz} @ ${formatOutcomeCents(order.limitPx, locale)}`}
+                {`${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${formatPrivateAmount(String(order.sz), hideBalances)} @ ${formatOutcomeCents(order.limitPx, locale)}`}
               </div>
               <Button
                 variant={ButtonVariant.Destructive}

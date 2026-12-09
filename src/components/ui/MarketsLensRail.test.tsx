@@ -103,4 +103,38 @@ describe('MarketsLensRail', () => {
     expect(rail.querySelector('[data-lens-sheen="spot"]')?.className).toContain('opacity-0');
     expect(rail.querySelector('[data-lens-sheen="predictions"]')?.className).toContain('opacity-0');
   });
+
+  it('centers the raised slot from transform-invariant center when active tab is mid-press scale(0.96)', () => {
+    const offsetWSpy = jest.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(80);
+    const offsetHSpy = jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(44);
+    const boundsSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const tid = this.getAttribute('data-testid');
+      if (tid === 'markets-lens-spot') {
+        // Scaled 0.96 around center x=120 -> width 76.8, left=81.6
+        return new DOMRect(81.6, 0.88, 76.8, 42.24);
+      }
+      if (tid === 'markets-lens-pulse') {
+        return new DOMRect(0, 0, 80, 44);
+      }
+      return new DOMRect(0, 0, 320, 44);
+    });
+
+    try {
+      const { rerender } = render(
+        <MarketsLensRail options={BASE_OPTIONS} value="pulse" onChange={jest.fn()} ariaLabel="Markets views" />
+      );
+      rerender(<MarketsLensRail options={BASE_OPTIONS} value="spot" onChange={jest.fn()} ariaLabel="Markets views" />);
+
+      const slot = screen.getByTestId('markets-lens-rail').querySelector('[aria-hidden="true"]') as HTMLElement;
+      expect(parseFloat(slot.style.left)).toBeCloseTo(80, 1);
+      expect(parseFloat(slot.style.width)).toBe(80);
+      expect(parseFloat(slot.style.height)).toBe(36);
+    } finally {
+      offsetWSpy.mockRestore();
+      offsetHSpy.mockRestore();
+      boundsSpy.mockRestore();
+    }
+  });
 });

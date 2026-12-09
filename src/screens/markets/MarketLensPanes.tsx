@@ -70,6 +70,7 @@ export const MarketLensPanes: FC<{
   const renderedRef = useRef<Partial<Record<MarketLensId, ReactNode>>>({});
   const containerRef = useRef<HTMLDivElement>(null);
   const prevLensRef = useRef<MarketLensId>(activeLens);
+  const scrollTopsRef = useRef<Partial<Record<MarketLensId, number>>>({});
 
   visitedRef.current.add(activeLens);
   for (const pane of panes) {
@@ -99,6 +100,9 @@ export const MarketLensPanes: FC<{
       const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
       if (paneId === activeLens && !searchActive) {
         showPane(el);
+        if (paneId) {
+          el.scrollTop = scrollTopsRef.current[paneId] ?? 0;
+        }
         if (!reduceMotion && previousLens !== activeLens) {
           playKeyframes(
             el,
@@ -111,6 +115,9 @@ export const MarketLensPanes: FC<{
           );
         }
       } else {
+        if (paneId && el.style.display !== 'none') {
+          scrollTopsRef.current[paneId] = el.scrollTop;
+        }
         hidePane(el);
       }
     }

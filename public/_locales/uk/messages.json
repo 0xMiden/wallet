@@ -13562,8 +13562,8 @@
     "englishSource": "Sports"
   },
   "predictionsCategoryWatchlist": {
-    "message": "Збережене",
-    "englishSource": "Saved"
+    "message": "Обране",
+    "englishSource": "Watchlist"
   },
   "predictionsChartEmpty": {
     "message": "Ще немає історії цін",
@@ -14392,111 +14392,111 @@
     "englishSource": "Your positions"
   },
   "markets": {
-    "message": "Markets",
+    "message": "Ринки",
     "englishSource": "Markets"
   },
   "marketsBuildStarterWatchlist": {
-    "message": "Build starter watchlist",
+    "message": "Зібрати список",
     "englishSource": "Build starter watchlist"
   },
   "marketsClearSearch": {
-    "message": "Clear search",
+    "message": "Очистити пошук",
     "englishSource": "Clear search"
   },
   "marketsFeaturedPredictionTitle": {
-    "message": "Featured prediction",
+    "message": "Головний прогноз",
     "englishSource": "Featured prediction"
   },
   "marketsFilterAll": {
-    "message": "All",
+    "message": "Усі",
     "englishSource": "All"
   },
   "marketsJumpPerpsSubtitle": {
-    "message": "Trade perpetuals",
+    "message": "Безстрокові контракти",
     "englishSource": "Trade perpetuals"
   },
   "marketsJumpPredictionsSubtitle": {
-    "message": "Event contracts",
+    "message": "Ринки подій",
     "englishSource": "Event contracts"
   },
   "marketsJumpSpotSubtitle": {
-    "message": "Miden tokens",
+    "message": "Токени Miden",
     "englishSource": "Miden tokens"
   },
   "marketsLensPulse": {
-    "message": "Pulse",
+    "message": "Пульс",
     "englishSource": "Pulse"
   },
   "marketsLensSwitcherAria": {
-    "message": "Markets views",
+    "message": "Розділи ринків",
     "englishSource": "Markets views"
   },
   "marketsNoMoversYet": {
-    "message": "Live movers will appear once quotes arrive.",
+    "message": "Лідери руху з’являться після отримання котирувань.",
     "englishSource": "Live movers will appear once quotes arrive."
   },
   "marketsRecentSearches": {
-    "message": "Recent searches",
+    "message": "Останні пошуки",
     "englishSource": "Recent searches"
   },
   "marketsRelatedTitle": {
-    "message": "Related markets",
+    "message": "Пов’язані ринки",
     "englishSource": "Related markets"
   },
   "marketsSearchNoResultsSubtitle": {
-    "message": "Try searching a ticker, token, or event.",
+    "message": "Спробуйте знайти тікер, токен або подію.",
     "englishSource": "Try searching a ticker, token, or event."
   },
   "marketsSearchNoResultsTitle": {
-    "message": "No markets found",
+    "message": "Ринки не знайдено",
     "englishSource": "No markets found"
   },
   "marketsSearchPlaceholder": {
-    "message": "Search markets",
+    "message": "Пошук ринків",
     "englishSource": "Search markets"
   },
   "marketsSeeAll": {
-    "message": "See all",
+    "message": "Усі",
     "englishSource": "See all"
   },
   "marketsShowAllTokens": {
-    "message": "Show all tokens",
+    "message": "Показати всі токени",
     "englishSource": "Show all tokens"
   },
   "marketsSpotEmptyFilter": {
-    "message": "No tokens match this filter right now.",
+    "message": "Немає токенів за цим фільтром.",
     "englishSource": "No tokens match this filter right now."
   },
   "marketsSpotEmptyHeld": {
-    "message": "Tokens you hold will appear here.",
+    "message": "Ваші наявні токени з’являться тут.",
     "englishSource": "Tokens you hold will appear here."
   },
   "marketsSpotEmptyWatchlist": {
-    "message": "Star any token to track it here.",
+    "message": "Позначте токен зірочкою, щоб стежити.",
     "englishSource": "Star any token to track it here."
   },
   "marketsSpotFilterGainers": {
-    "message": "Gainers",
+    "message": "Зростання",
     "englishSource": "Gainers"
   },
   "marketsSpotFilterHeld": {
-    "message": "Held",
+    "message": "У гаманці",
     "englishSource": "Held"
   },
   "marketsSpotFilterLosers": {
-    "message": "Losers",
+    "message": "Падіння",
     "englishSource": "Losers"
   },
   "marketsSpotFiltersAria": {
-    "message": "Spot token filters",
+    "message": "Фільтри спот-токенів",
     "englishSource": "Spot token filters"
   },
   "marketsTopMoversTitle": {
-    "message": "Top movers",
+    "message": "Лідери руху",
     "englishSource": "Top movers"
   },
   "marketsUnwatchAria": {
-    "message": "Remove $name$ from watchlist",
+    "message": "Прибрати $name$ з обраного",
     "englishSource": "Remove $name$ from watchlist",
     "placeholders": {
       "name": {
@@ -14505,23 +14505,23 @@
     }
   },
   "marketsVenuePerp": {
-    "message": "Perp",
+    "message": "Перп",
     "englishSource": "Perp"
   },
   "marketsVenuePredict": {
-    "message": "Predict",
+    "message": "Прогнози",
     "englishSource": "Predict"
   },
   "marketsVenueSpot": {
-    "message": "Spot",
+    "message": "Спот",
     "englishSource": "Spot"
   },
   "marketsVenuesTitle": {
-    "message": "Explore venues",
+    "message": "Усі розділи",
     "englishSource": "Explore venues"
   },
   "marketsWatchAria": {
-    "message": "Add $name$ to watchlist",
+    "message": "Додати $name$ до обраного",
     "englishSource": "Add $name$ to watchlist",
     "placeholders": {
       "name": {
@@ -14530,31 +14530,31 @@
     }
   },
   "marketsWatchlistEmptySubtitle": {
-    "message": "Track Spot tokens, Perpetuals, and Predictions in one place.",
+    "message": "Стежте за Спот, Перпами та Прогнозами в одному місці.",
     "englishSource": "Track Spot tokens, Perpetuals, and Predictions in one place."
   },
   "marketsWatchlistEmptyTitle": {
-    "message": "Your watchlist is empty",
+    "message": "Список обраного порожній",
     "englishSource": "Your watchlist is empty"
   },
   "marketsWatchlistTitle": {
-    "message": "Watchlist",
+    "message": "Обране",
     "englishSource": "Watchlist"
   },
   "marketsColBalance": {
-    "message": "Balance",
+    "message": "Баланс",
     "englishSource": "Balance"
   },
   "marketsColChange24h": {
-    "message": "24h",
+    "message": "24г",
     "englishSource": "24h"
   },
   "marketsColFunding": {
-    "message": "Funding",
+    "message": "Фандинг",
     "englishSource": "Funding"
   },
   "marketsColMarket": {
-    "message": "Market",
+    "message": "Ринок",
     "englishSource": "Market"
   },
   "marketsColOi": {
@@ -14562,15 +14562,15 @@
     "englishSource": "OI"
   },
   "marketsColPrice": {
-    "message": "Price",
+    "message": "Ціна",
     "englishSource": "Price"
   },
   "marketsColTrend": {
-    "message": "24h trend",
+    "message": "Тренд 24г",
     "englishSource": "24h trend"
   },
   "marketsLiveStatus": {
-    "message": "Live",
+    "message": "Наживо",
     "englishSource": "Live"
   },
   "marketsMaxLeverageBadge": {
@@ -14592,19 +14592,19 @@
     }
   },
   "marketsQuickSwap": {
-    "message": "Swap",
+    "message": "Обмін",
     "englishSource": "Swap"
   },
   "marketsQuickTrade": {
-    "message": "Trade",
+    "message": "Торг",
     "englishSource": "Trade"
   },
   "marketsRelatedSpotSwap": {
-    "message": "Spot • Swap",
+    "message": "Спот • Обмін",
     "englishSource": "Spot • Swap"
   },
   "marketsRelatedUpToLev": {
-    "message": "Up to $leverage$x",
+    "message": "До $leverage$x",
     "englishSource": "Up to $leverage$x",
     "placeholders": {
       "leverage": {
@@ -14613,7 +14613,7 @@
     }
   },
   "marketsShowAll": {
-    "message": "Show all ($count$)",
+    "message": "Усі ($count$)",
     "englishSource": "Show all ($count$)",
     "placeholders": {
       "count": {
@@ -14622,15 +14622,15 @@
     }
   },
   "marketsShowLess": {
-    "message": "Show less",
+    "message": "Згорнути",
     "englishSource": "Show less"
   },
   "marketsSpotNavBadge": {
-    "message": "NAV",
+    "message": "ВЧА",
     "englishSource": "NAV"
   },
   "marketsTelemetryCount": {
-    "message": "$count$ live",
+    "message": "$count$ актив.",
     "englishSource": "$count$ live",
     "placeholders": {
       "count": {
@@ -14639,19 +14639,19 @@
     }
   },
   "marketsTrendingHeading": {
-    "message": "Trending",
+    "message": "Тренди",
     "englishSource": "Trending"
   },
   "perpsEnableCta": {
-    "message": "Enable Perpetuals",
+    "message": "Увімкнути перпи",
     "englishSource": "Enable Perpetuals"
   },
   "perpsMarketsLoadErrorBody": {
-    "message": "Could not reach Perpetuals quotes right now.",
+    "message": "Не вдалося отримати котирування безстрокових контрактів.",
     "englishSource": "Could not reach Perpetuals quotes right now."
   },
   "perpsMarketsLoadErrorTitle": {
-    "message": "Unable to load markets",
+    "message": "Не вдалося завантажити ринки",
     "englishSource": "Unable to load markets"
   },
   "perpsOiShort": {
@@ -14683,7 +14683,11 @@
     }
   },
   "tokenDetailMarketPrice": {
-    "message": "Market price",
+    "message": "Ринкова ціна",
     "englishSource": "Market price"
+  },
+  "perps24hVolume": {
+    "message": "Обсяг 24г",
+    "englishSource": "24h vol"
   }
 }

@@ -93,6 +93,7 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
     window.setTimeout(() => {
       usePerpsStore.setState({
         loaded: true,
+        prefsHydrated: true,
         acceptedTermsVersion: '1',
         burnerSnapshots: { 0: FIXTURE_PERPS_ACTIVE_SNAPSHOT }
       });

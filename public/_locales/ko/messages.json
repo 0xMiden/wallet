@@ -13560,8 +13560,8 @@
     "englishSource": "Sports"
   },
   "predictionsCategoryWatchlist": {
-    "message": "관심",
-    "englishSource": "Saved"
+    "message": "관심목록",
+    "englishSource": "Watchlist"
   },
   "predictionsChartEmpty": {
     "message": "가격 기록이 없습니다",
@@ -14390,111 +14390,111 @@
     "englishSource": "Your positions"
   },
   "markets": {
-    "message": "Markets",
+    "message": "마켓",
     "englishSource": "Markets"
   },
   "marketsBuildStarterWatchlist": {
-    "message": "Build starter watchlist",
+    "message": "기본 관심목록 추가",
     "englishSource": "Build starter watchlist"
   },
   "marketsClearSearch": {
-    "message": "Clear search",
+    "message": "검색 지우기",
     "englishSource": "Clear search"
   },
   "marketsFeaturedPredictionTitle": {
-    "message": "Featured prediction",
+    "message": "주요 예측",
     "englishSource": "Featured prediction"
   },
   "marketsFilterAll": {
-    "message": "All",
+    "message": "전체",
     "englishSource": "All"
   },
   "marketsJumpPerpsSubtitle": {
-    "message": "Trade perpetuals",
+    "message": "무기한 선물 거래",
     "englishSource": "Trade perpetuals"
   },
   "marketsJumpPredictionsSubtitle": {
-    "message": "Event contracts",
+    "message": "이벤트 계약",
     "englishSource": "Event contracts"
   },
   "marketsJumpSpotSubtitle": {
-    "message": "Miden tokens",
+    "message": "Miden 토큰",
     "englishSource": "Miden tokens"
   },
   "marketsLensPulse": {
-    "message": "Pulse",
+    "message": "펄스",
     "englishSource": "Pulse"
   },
   "marketsLensSwitcherAria": {
-    "message": "Markets views",
+    "message": "마켓 보기 전환",
     "englishSource": "Markets views"
   },
   "marketsNoMoversYet": {
-    "message": "Live movers will appear once quotes arrive.",
+    "message": "시세가 수신되면 주요 변동 종목이 표시됩니다.",
     "englishSource": "Live movers will appear once quotes arrive."
   },
   "marketsRecentSearches": {
-    "message": "Recent searches",
+    "message": "최근 검색",
     "englishSource": "Recent searches"
   },
   "marketsRelatedTitle": {
-    "message": "Related markets",
+    "message": "관련 마켓",
     "englishSource": "Related markets"
   },
   "marketsSearchNoResultsSubtitle": {
-    "message": "Try searching a ticker, token, or event.",
+    "message": "티커, 토큰 또는 이벤트로 검색해 보세요.",
     "englishSource": "Try searching a ticker, token, or event."
   },
   "marketsSearchNoResultsTitle": {
-    "message": "No markets found",
+    "message": "마켓을 찾을 수 없음",
     "englishSource": "No markets found"
   },
   "marketsSearchPlaceholder": {
-    "message": "Search markets",
+    "message": "마켓 검색",
     "englishSource": "Search markets"
   },
   "marketsSeeAll": {
-    "message": "See all",
+    "message": "모두 보기",
     "englishSource": "See all"
   },
   "marketsShowAllTokens": {
-    "message": "Show all tokens",
+    "message": "전체 토큰 보기",
     "englishSource": "Show all tokens"
   },
   "marketsSpotEmptyFilter": {
-    "message": "No tokens match this filter right now.",
+    "message": "이 필터에 맞는 토큰이 없습니다.",
     "englishSource": "No tokens match this filter right now."
   },
   "marketsSpotEmptyHeld": {
-    "message": "Tokens you hold will appear here.",
+    "message": "보유 중인 토큰이 여기에 표시됩니다.",
     "englishSource": "Tokens you hold will appear here."
   },
   "marketsSpotEmptyWatchlist": {
-    "message": "Star any token to track it here.",
+    "message": "별표를 눌러 토큰을 관심목록에 추가하세요.",
     "englishSource": "Star any token to track it here."
   },
   "marketsSpotFilterGainers": {
-    "message": "Gainers",
+    "message": "상승",
     "englishSource": "Gainers"
   },
   "marketsSpotFilterHeld": {
-    "message": "Held",
+    "message": "보유",
     "englishSource": "Held"
   },
   "marketsSpotFilterLosers": {
-    "message": "Losers",
+    "message": "하락",
     "englishSource": "Losers"
   },
   "marketsSpotFiltersAria": {
-    "message": "Spot token filters",
+    "message": "현물 필터",
     "englishSource": "Spot token filters"
   },
   "marketsTopMoversTitle": {
-    "message": "Top movers",
+    "message": "주요 변동",
     "englishSource": "Top movers"
   },
   "marketsUnwatchAria": {
-    "message": "Remove $name$ from watchlist",
+    "message": "$name$ 관심목록에서 제거",
     "englishSource": "Remove $name$ from watchlist",
     "placeholders": {
       "name": {
@@ -14503,23 +14503,23 @@
     }
   },
   "marketsVenuePerp": {
-    "message": "Perp",
+    "message": "선물",
     "englishSource": "Perp"
   },
   "marketsVenuePredict": {
-    "message": "Predict",
+    "message": "예측",
     "englishSource": "Predict"
   },
   "marketsVenueSpot": {
-    "message": "Spot",
+    "message": "현물",
     "englishSource": "Spot"
   },
   "marketsVenuesTitle": {
-    "message": "Explore venues",
+    "message": "마켓 둘러보기",
     "englishSource": "Explore venues"
   },
   "marketsWatchAria": {
-    "message": "Add $name$ to watchlist",
+    "message": "$name$ 관심목록에 추가",
     "englishSource": "Add $name$ to watchlist",
     "placeholders": {
       "name": {
@@ -14528,31 +14528,31 @@
     }
   },
   "marketsWatchlistEmptySubtitle": {
-    "message": "Track Spot tokens, Perpetuals, and Predictions in one place.",
+    "message": "현물, 무기한 선물, 예측 마켓을 한곳에서 추적하세요.",
     "englishSource": "Track Spot tokens, Perpetuals, and Predictions in one place."
   },
   "marketsWatchlistEmptyTitle": {
-    "message": "Your watchlist is empty",
+    "message": "관심목록이 비어 있습니다",
     "englishSource": "Your watchlist is empty"
   },
   "marketsWatchlistTitle": {
-    "message": "Watchlist",
+    "message": "관심목록",
     "englishSource": "Watchlist"
   },
   "marketsColBalance": {
-    "message": "Balance",
+    "message": "잔액",
     "englishSource": "Balance"
   },
   "marketsColChange24h": {
-    "message": "24h",
+    "message": "24시간",
     "englishSource": "24h"
   },
   "marketsColFunding": {
-    "message": "Funding",
+    "message": "펀딩비",
     "englishSource": "Funding"
   },
   "marketsColMarket": {
-    "message": "Market",
+    "message": "마켓",
     "englishSource": "Market"
   },
   "marketsColOi": {
@@ -14560,19 +14560,19 @@
     "englishSource": "OI"
   },
   "marketsColPrice": {
-    "message": "Price",
+    "message": "가격",
     "englishSource": "Price"
   },
   "marketsColTrend": {
-    "message": "24h trend",
+    "message": "24시간 추세",
     "englishSource": "24h trend"
   },
   "marketsLiveStatus": {
-    "message": "Live",
+    "message": "실시간",
     "englishSource": "Live"
   },
   "marketsMaxLeverageBadge": {
-    "message": "$leverage$x",
+    "message": "$leverage$배",
     "englishSource": "$leverage$x",
     "placeholders": {
       "leverage": {
@@ -14590,19 +14590,19 @@
     }
   },
   "marketsQuickSwap": {
-    "message": "Swap",
+    "message": "스왑",
     "englishSource": "Swap"
   },
   "marketsQuickTrade": {
-    "message": "Trade",
+    "message": "거래",
     "englishSource": "Trade"
   },
   "marketsRelatedSpotSwap": {
-    "message": "Spot • Swap",
+    "message": "현물 • 스왑",
     "englishSource": "Spot • Swap"
   },
   "marketsRelatedUpToLev": {
-    "message": "Up to $leverage$x",
+    "message": "최대 $leverage$배",
     "englishSource": "Up to $leverage$x",
     "placeholders": {
       "leverage": {
@@ -14611,7 +14611,7 @@
     }
   },
   "marketsShowAll": {
-    "message": "Show all ($count$)",
+    "message": "전체 ($count$)",
     "englishSource": "Show all ($count$)",
     "placeholders": {
       "count": {
@@ -14620,7 +14620,7 @@
     }
   },
   "marketsShowLess": {
-    "message": "Show less",
+    "message": "접기",
     "englishSource": "Show less"
   },
   "marketsSpotNavBadge": {
@@ -14628,7 +14628,7 @@
     "englishSource": "NAV"
   },
   "marketsTelemetryCount": {
-    "message": "$count$ live",
+    "message": "$count$개 활성",
     "englishSource": "$count$ live",
     "placeholders": {
       "count": {
@@ -14637,23 +14637,23 @@
     }
   },
   "marketsTrendingHeading": {
-    "message": "Trending",
+    "message": "인기",
     "englishSource": "Trending"
   },
   "perpsEnableCta": {
-    "message": "Enable Perpetuals",
+    "message": "선물 활성화",
     "englishSource": "Enable Perpetuals"
   },
   "perpsMarketsLoadErrorBody": {
-    "message": "Could not reach Perpetuals quotes right now.",
+    "message": "현재 무기한 선물 시세에 연결할 수 없습니다.",
     "englishSource": "Could not reach Perpetuals quotes right now."
   },
   "perpsMarketsLoadErrorTitle": {
-    "message": "Unable to load markets",
+    "message": "마켓 불러오기 실패",
     "englishSource": "Unable to load markets"
   },
   "perpsOiShort": {
-    "message": "OI",
+    "message": "미결제",
     "englishSource": "OI"
   },
   "predictionsNoCents": {
@@ -14681,7 +14681,11 @@
     }
   },
   "tokenDetailMarketPrice": {
-    "message": "Market price",
+    "message": "시장가",
     "englishSource": "Market price"
+  },
+  "perps24hVolume": {
+    "message": "24시간 거래대금",
+    "englishSource": "24h vol"
   }
 }

@@ -63,8 +63,6 @@ export interface PredictionsPrefsScope {
   networkScope?: string | null;
 }
 
-let lastPrefsScope: PredictionsPrefsScope | undefined;
-
 export function buildPredictionsPrefsStorageKey(
   accountPublicKey?: string | null,
   networkScope?: string | null
@@ -273,9 +271,6 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     exposureChecking: true,
 
     async hydratePrefs(scope) {
-      if (scope !== undefined) {
-        lastPrefsScope = scope;
-      }
       const scopeKey = buildPredictionsPrefsStorageKey(scope?.accountPublicKey, scope?.networkScope);
       const state = get();
       if (state.prefsHydratedScopeKey === scopeKey) return;
@@ -299,26 +294,32 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         if (get().prefsScopeKey !== scopeKey) return;
         const prefs = res?.[scopeKey] as Partial<PredictionsPersistedPrefs> | undefined;
         if (!prefs) {
-          set({ prefsHydratedScopeKey: scopeKey });
+          set({
+            prefsHydratedScopeKey: scopeKey,
+            watchlist: [],
+            proMode: false,
+            slippageBps: PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
+            builderFeeConsentedBps: 0,
+            builderFeeConsentedByAddress: {},
+            acceptedTermsVersion: undefined,
+            hasRestoredBurners: false
+          });
           return;
         }
         set({
           prefsHydratedScopeKey: scopeKey,
-          ...(typeof prefs.proMode === 'boolean' ? { proMode: prefs.proMode } : {}),
-          ...(typeof prefs.slippageBps === 'number' ? { slippageBps: prefs.slippageBps } : {}),
-          ...(typeof prefs.builderFeeConsentedBps === 'number'
-            ? { builderFeeConsentedBps: prefs.builderFeeConsentedBps }
-            : {}),
-          ...(prefs.builderFeeConsentedByAddress && typeof prefs.builderFeeConsentedByAddress === 'object'
-            ? { builderFeeConsentedByAddress: prefs.builderFeeConsentedByAddress }
-            : {}),
-          ...(typeof prefs.acceptedTermsVersion === 'string'
-            ? { acceptedTermsVersion: prefs.acceptedTermsVersion }
-            : {}),
-          ...(typeof prefs.hasRestoredBurners === 'boolean' ? { hasRestoredBurners: prefs.hasRestoredBurners } : {}),
-          ...(Array.isArray(prefs.watchlist)
-            ? { watchlist: prefs.watchlist.filter(id => Number.isSafeInteger(id) && id >= 0) }
-            : {})
+          proMode: typeof prefs.proMode === 'boolean' ? prefs.proMode : false,
+          slippageBps: typeof prefs.slippageBps === 'number' ? prefs.slippageBps : PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
+          builderFeeConsentedBps: typeof prefs.builderFeeConsentedBps === 'number' ? prefs.builderFeeConsentedBps : 0,
+          builderFeeConsentedByAddress:
+            prefs.builderFeeConsentedByAddress && typeof prefs.builderFeeConsentedByAddress === 'object'
+              ? prefs.builderFeeConsentedByAddress
+              : {},
+          acceptedTermsVersion: typeof prefs.acceptedTermsVersion === 'string' ? prefs.acceptedTermsVersion : undefined,
+          hasRestoredBurners: typeof prefs.hasRestoredBurners === 'boolean' ? prefs.hasRestoredBurners : false,
+          watchlist: Array.isArray(prefs.watchlist)
+            ? prefs.watchlist.filter(id => Number.isSafeInteger(id) && id >= 0)
+            : []
         });
       } catch {
         // Keep defaults
@@ -516,7 +517,6 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     },
 
     resetOnLock() {
-      lastPrefsScope = undefined;
       for (const hook of activeWsResetHooks) {
         try {
           hook();
@@ -588,8 +588,38 @@ if (isExtension()) {
         if (areaName !== 'local') return;
         const currentKey = usePredictionsStore.getState().prefsScopeKey;
         if (currentKey && currentKey in changes) {
-          usePredictionsStore.setState({ prefsHydratedScopeKey: null });
-          void usePredictionsStore.getState().hydratePrefs(lastPrefsScope);
+          const nextRaw = changes[currentKey]?.newValue as Partial<PredictionsPersistedPrefs> | undefined;
+          if (nextRaw === undefined) {
+            usePredictionsStore.setState({
+              prefsHydratedScopeKey: currentKey,
+              watchlist: [],
+              proMode: false,
+              slippageBps: PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
+              builderFeeConsentedBps: 0,
+              builderFeeConsentedByAddress: {},
+              acceptedTermsVersion: undefined,
+              hasRestoredBurners: false
+            });
+          } else {
+            usePredictionsStore.setState({
+              prefsHydratedScopeKey: currentKey,
+              proMode: typeof nextRaw.proMode === 'boolean' ? nextRaw.proMode : false,
+              slippageBps:
+                typeof nextRaw.slippageBps === 'number' ? nextRaw.slippageBps : PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
+              builderFeeConsentedBps:
+                typeof nextRaw.builderFeeConsentedBps === 'number' ? nextRaw.builderFeeConsentedBps : 0,
+              builderFeeConsentedByAddress:
+                nextRaw.builderFeeConsentedByAddress && typeof nextRaw.builderFeeConsentedByAddress === 'object'
+                  ? nextRaw.builderFeeConsentedByAddress
+                  : {},
+              acceptedTermsVersion:
+                typeof nextRaw.acceptedTermsVersion === 'string' ? nextRaw.acceptedTermsVersion : undefined,
+              hasRestoredBurners: typeof nextRaw.hasRestoredBurners === 'boolean' ? nextRaw.hasRestoredBurners : false,
+              watchlist: Array.isArray(nextRaw.watchlist)
+                ? nextRaw.watchlist.filter(id => Number.isSafeInteger(id) && id >= 0)
+                : []
+            });
+          }
         }
       });
     })

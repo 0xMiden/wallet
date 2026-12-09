@@ -6,6 +6,7 @@ import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Card, Pill, SegmentedControl, StatusBadge, type Status } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import type { IPredictionsTransfer, PredictionsTransferStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -35,6 +36,7 @@ function transferStatusBadge(status: PredictionsTransferStatus): Status {
  */
 export const PredictionsHistory: FC = () => {
   const { t, i18n } = useTranslation();
+  const hideBalances = useHideBalances();
   const locale = i18n.resolvedLanguage ?? 'en';
   const handleBack = useBackWithFallback('/predictions');
 
@@ -136,12 +138,14 @@ export const PredictionsHistory: FC = () => {
                       {market?.title ?? fill.coin}
                     </div>
                     <div className="text-caption text-muted tabular-nums">
-                      {`${formatSharesCount(fill.sz)} @ ${formatOutcomeCents(fill.px, locale)}`}
+                      {`${formatPrivateAmount(formatSharesCount(fill.sz), hideBalances)} @ ${formatOutcomeCents(fill.px, locale)}`}
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-col items-end tabular-nums">
                     {Number.isFinite(pnl) && Math.abs(pnl) > 0 && (
-                      <span className="text-body-sm font-semibold text-ink">{formatSignedUsd(pnl)}</span>
+                      <span className="text-body-sm font-semibold text-ink">
+                        {formatPrivateAmount(formatSignedUsd(pnl), hideBalances)}
+                      </span>
                     )}
                     <span className="text-badge text-muted">{new Date(fill.time).toLocaleDateString(locale)}</span>
                   </div>
@@ -167,7 +171,7 @@ export const PredictionsHistory: FC = () => {
               >
                 <div className="min-w-0">
                   <div className="text-row-title font-semibold text-ink tabular-nums">
-                    {`${row.direction === 'deposit' ? t('predictionsDeposit') : t('predictionsWithdraw')} ${formatUsdDisplay(row.amountUsd)}`}
+                    {`${row.direction === 'deposit' ? t('predictionsDeposit') : t('predictionsWithdraw')} ${formatPrivateAmount(formatUsdDisplay(row.amountUsd), hideBalances)}`}
                   </div>
                   <div className="text-caption text-muted">
                     {row.substage === 'awaiting-hypercore-sweep'

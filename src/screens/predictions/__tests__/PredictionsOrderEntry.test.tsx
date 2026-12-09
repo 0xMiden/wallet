@@ -114,6 +114,8 @@ describe('PredictionsOrderEntry', () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: '1',
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: 'mid1acct:testnet',
         slippageBps: 500,
         builderFeeConsentedBps: 10,
         burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
@@ -444,5 +446,35 @@ describe('PredictionsOrderEntry', () => {
     await waitFor(() => expect(mockFetchMergedOrderBook).toHaveBeenCalledTimes(2));
     expect(mockSubscribeOutcomeBook).toHaveBeenCalledTimes(2);
     unmount();
+  });
+
+  it('shows Skeleton while prefs hydrate and enforces fail-closed onboarding on Buy when terms are unaccepted', () => {
+    act(() => {
+      usePredictionsStore.setState({
+        acceptedTermsVersion: undefined,
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: null
+      });
+    });
+
+    const { rerender } = render(<PredictionsOrderEntry outcomeId={101} />);
+    expect(screen.getByTestId('predictions-order-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+
+    act(() => {
+      usePredictionsStore.setState({
+        prefsHydratedScopeKey: 'mid1acct:testnet'
+      });
+    });
+    rerender(<PredictionsOrderEntry outcomeId={101} />);
+
+    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toBeInTheDocument();
   });
 });

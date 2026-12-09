@@ -14683,5 +14683,9 @@
   "tokenDetailMarketPrice": {
     "message": "Market price",
     "englishSource": "Market price"
+  },
+  "perps24hVolume": {
+    "message": "24h vol",
+    "englishSource": "24h vol"
   }
 }

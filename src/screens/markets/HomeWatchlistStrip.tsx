@@ -6,7 +6,7 @@ import { TokenLogo } from 'components/TokenLogo';
 import { CardButton, SectionHeader } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
-import { resolvePerpsChange24hPct } from 'lib/markets/selectors';
+import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { deltaTextToneClass, EMPTY_METRIC_DASH, formatSignedDeltaPct, venueDotClass } from 'lib/markets/sparkline';
 import type { WatchlistSnapshot } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
@@ -56,20 +56,19 @@ export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = 
             typeof s.balanceUsd === 'number' && s.balanceUsd > 0
               ? formatPrivateAmount(formatUsdDisplay(s.balanceUsd), hideBalances)
               : undefined;
-          const priceLabel = s.priceUsd !== undefined ? formatUsdDisplay(s.priceUsd) : EMPTY_METRIC_DASH;
-          snapUpdates[item.key] = {
-            title: s.symbol,
-            subtitle: t('marketsVenueSpot'),
-            priceText: priceLabel,
-            changePct: s.change24hPct
-          };
+          const canonicalSnap = buildCanonicalWatchlistSnapshot({
+            kind: 'spot',
+            row: s,
+            venueLabel: t('marketsVenueSpot')
+          });
+          snapUpdates[item.key] = canonicalSnap;
           list.push({
             key: item.key,
             title: s.symbol,
-            subtitle: heldLabel ?? t('marketsVenueSpot'),
+            subtitle: heldLabel ?? canonicalSnap.subtitle!,
             tokenId: s.tokenId,
             kind: 'spot',
-            priceLabel,
+            priceLabel: canonicalSnap.priceText ?? EMPTY_METRIC_DASH,
             deltaPct: s.change24hPct,
             route: `/token-detail/${encodeURIComponent(s.tokenId)}?from=markets`
           });
@@ -88,18 +87,17 @@ export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = 
       } else if (item.kind === 'perps' && perpsAvailable) {
         const p = perpsMap.get(item.id);
         if (p) {
-          const priceLabel = formatUsdDisplay(p.markPx);
-          const changePct = resolvePerpsChange24hPct(p);
           const title = t('marketsPerpTicker', { coin: p.coin });
-          const subtitle = `${p.maxLeverage}x ${t('marketsVenuePerp')}`;
-          snapUpdates[item.key] = { title, subtitle, priceText: priceLabel, changePct };
+          const subtitle = `${t('marketsMaxLeverageBadge', { leverage: p.maxLeverage })} ${t('marketsVenuePerp')}`;
+          const canonicalSnap = buildCanonicalWatchlistSnapshot({ kind: 'perps', market: p, title, subtitle });
+          snapUpdates[item.key] = canonicalSnap;
           list.push({
             key: item.key,
             title,
             subtitle,
             kind: 'perps',
-            priceLabel,
-            deltaPct: changePct,
+            priceLabel: canonicalSnap.priceText ?? EMPTY_METRIC_DASH,
+            deltaPct: canonicalSnap.changePct,
             route: `/perps/market/${encodeURIComponent(p.coin)}`
           });
         } else if (item.snapshot) {
@@ -116,18 +114,19 @@ export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = 
       } else if (item.kind === 'predictions' && predictionsAvailable) {
         const pr = predMap.get(item.id);
         if (pr) {
-          const yesCents = Math.round(Number(pr.yesPx) * 100);
-          const priceLabel = Number.isFinite(yesCents) ? `${yesCents}¢` : EMPTY_METRIC_DASH;
-          const changePct = Number.isFinite(pr.change24hPct) ? pr.change24hPct : undefined;
-          const title = pr.shortLabel || pr.title;
-          snapUpdates[item.key] = { title, subtitle: t('marketsVenuePredict'), priceText: priceLabel, changePct };
+          const canonicalSnap = buildCanonicalWatchlistSnapshot({
+            kind: 'predictions',
+            market: pr,
+            venueLabel: t('marketsVenuePredict')
+          });
+          snapUpdates[item.key] = canonicalSnap;
           list.push({
             key: item.key,
-            title,
-            subtitle: t('marketsVenuePredict'),
+            title: canonicalSnap.title,
+            subtitle: canonicalSnap.subtitle!,
             kind: 'predictions',
-            priceLabel,
-            deltaPct: changePct,
+            priceLabel: canonicalSnap.priceText ?? EMPTY_METRIC_DASH,
+            deltaPct: canonicalSnap.changePct,
             route: `/predictions/event/${pr.outcomeId}`
           });
         } else if (item.snapshot) {
@@ -163,7 +162,9 @@ export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = 
       className={cn('space-y-2', className)}
     >
       <div className="flex items-center justify-between gap-2">
-        <SectionHeader size="md">{t('marketsWatchlistTitle')}</SectionHeader>
+        <SectionHeader size="md" className="pb-0">
+          {t('marketsWatchlistTitle')}
+        </SectionHeader>
         <button
           type="button"
           onClick={() => navigate('/markets')}
@@ -175,7 +176,13 @@ export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = 
       <div
         className={cn(
           'flex gap-2.5 overflow-x-auto no-scrollbar sm:grid',
-          cards.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
+          cards.length === 1
+            ? 'sm:grid-cols-1'
+            : cards.length === 2
+              ? 'sm:grid-cols-2'
+              : cards.length === 3
+                ? 'sm:grid-cols-3'
+                : 'sm:grid-cols-4'
         )}
       >
         {cards.map(c => {

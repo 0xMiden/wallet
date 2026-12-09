@@ -9,6 +9,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, SwipeToConfirm, UsdAmount } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { PREDICTIONS_WITHDRAW3_MIN_USD } from 'lib/predictions/config';
@@ -32,6 +33,7 @@ const isActiveWithdrawTransfer = (r: IPredictionsTransfer): boolean =>
  */
 export const PredictionsWithdraw: FC = () => {
   const { t } = useTranslation();
+  const hideBalances = useHideBalances();
   const tRef = useRef(t);
   tRef.current = t;
   const handleBack = useBackWithFallback('/predictions');
@@ -416,7 +418,9 @@ export const PredictionsWithdraw: FC = () => {
         <div className="flex items-center justify-between text-caption text-muted">
           <span>{t('predictionsWithdrawAmountLabel')}</span>
           <span className="tabular-nums">
-            {t('predictionsCashAvailableWithAmount', { amount: formatUsdDisplay(combinedUsd, { rounding: 'down' }) })}
+            {t('predictionsCashAvailableWithAmount', {
+              amount: formatPrivateAmount(formatUsdDisplay(combinedUsd, { rounding: 'down' }), hideBalances)
+            })}
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -466,7 +470,7 @@ export const PredictionsWithdraw: FC = () => {
           <div className="text-row-title font-semibold text-ink">{t('predictionsSweepPerpTitle')}</div>
           <div className="text-caption text-muted tabular-nums">
             {t('predictionsSweepPerpBody', {
-              amount: formatUsdDisplay(perpWithdrawableStr, { rounding: 'down' })
+              amount: formatPrivateAmount(formatUsdDisplay(perpWithdrawableStr, { rounding: 'down' }), hideBalances)
             })}
           </div>
           <Button

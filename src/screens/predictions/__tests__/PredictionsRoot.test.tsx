@@ -214,6 +214,8 @@ describe('PredictionsRoot', () => {
         settledOutcomes: {},
         watchlist: [],
         acceptedTermsVersion: undefined,
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: 'mid1acct:testnet',
         feedStale: false
       });
       useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
@@ -436,7 +438,8 @@ describe('PredictionsRoot', () => {
     render(<PredictionsRoot />);
     expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$158.00');
     expect(screen.getByText(/"amount":"\$99\.99"/)).toBeInTheDocument();
-    expect(screen.getByText('$32.00')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-positions-compact-toggle')).toHaveTextContent('$32.00');
+    expect(screen.getByTestId('predictions-position-row-9990')).toHaveTextContent('$32.00');
 
     fireEvent.click(screen.getByTestId('predictions-burner-address'));
     expect(screen.getByTestId('predictions-trading-address-switcher')).toHaveTextContent('$158.00');

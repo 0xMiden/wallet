@@ -1031,12 +1031,7 @@ function isEnabledPerpsRoute(pathname: string, perps: PerpsAvailabilityState): b
   if (pathname === '/perps/recovery') {
     return perps.recoveryAvailable;
   }
-  if (
-    pathname === '/markets' ||
-    pathname === '/markets/perps' ||
-    pathname === '/perps' ||
-    pathname.startsWith('/perps/')
-  ) {
+  if (pathname === '/markets/perps' || pathname === '/perps' || pathname.startsWith('/perps/')) {
     return perps.canOpenPerps;
   }
   return false;

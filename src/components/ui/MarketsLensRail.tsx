@@ -284,12 +284,19 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
 
       const trackRect = track.getBoundingClientRect();
       const target = tab.getBoundingClientRect();
-      const relativeLeft = trackRect.width > 0 ? target.left - trackRect.left : tab.offsetLeft;
       const width = Math.max(0, tab.offsetWidth - 2 * BUBBLE_INSET_X);
       const height = Math.max(0, tab.offsetHeight - 2 * BUBBLE_INSET_Y);
+      const left =
+        trackRect.width > 0
+          ? (target.left + target.right) / 2 - trackRect.left - width / 2 + BUBBLE_INSET_X
+          : tab.offsetLeft + BUBBLE_INSET_X;
+      const top =
+        trackRect.height > 0
+          ? (target.top + target.bottom) / 2 - trackRect.top - height / 2
+          : tab.offsetTop + BUBBLE_INSET_Y;
       slot.hidden = false;
-      slot.style.left = `${relativeLeft + BUBBLE_INSET_X}px`;
-      slot.style.top = `${tab.offsetTop + BUBBLE_INSET_Y}px`;
+      slot.style.left = `${left}px`;
+      slot.style.top = `${top}px`;
       slot.style.width = `${width}px`;
       slot.style.height = `${height}px`;
       shownAt.current = value;
@@ -300,8 +307,8 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
       }
 
       const last = {
-        x: target.left + BUBBLE_INSET_X,
-        y: target.top + BUBBLE_INSET_Y,
+        x: trackRect.width > 0 ? trackRect.left + left : target.left + BUBBLE_INSET_X,
+        y: trackRect.height > 0 ? trackRect.top + top : target.top + BUBBLE_INSET_Y,
         width,
         height
       };

@@ -13,11 +13,13 @@ import {
   Notice,
   Pill,
   SegmentedControl,
+  Skeleton,
   SwipeToConfirm,
   UsdAmount
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, REDACTED_AMOUNT_TEXT, useHideBalances } from 'lib/markets/hooks';
 import { PREDICTIONS_MIN_ORDER_NOTIONAL_USD } from 'lib/predictions/config';
 import { classifyPredictionsError } from 'lib/predictions/errors';
 import {
@@ -63,6 +65,7 @@ export interface PredictionsOrderEntryProps {
  */
 export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeId }) => {
   const { t, i18n } = useTranslation();
+  const hideBalances = useHideBalances();
   const locale = i18n.resolvedLanguage ?? 'en';
   const handleBack = useBackWithFallback(`/predictions/event/${outcomeId}`);
   const pageActive = usePageActive();
@@ -111,7 +114,6 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const [submitting, setSubmitting] = useState(false);
   const [errorId, setErrorId] = useState<UserErrorId | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const seededLimitKeyRef = useRef<string | null>(null);
   const editedLimitByKeyRef = useRef<Map<string, string>>(new Map());
   const submittingRef = useRef(false);
@@ -272,19 +274,15 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const belowMinNotional = action === 'buy' && sharesInt > 0 && estNotionalUsd < minNotionalUsd;
 
   const termsVersion = predictionsConfig?.termsVersion || 'v1';
-  const prefsHydrating = prefsScopeKey === null || prefsHydratedScopeKey !== prefsScopeKey;
+  const prefsHydrating =
+    action === 'buy' && !closeOnly && (prefsScopeKey === null || prefsHydratedScopeKey !== prefsScopeKey);
   const needsOnboarding = action === 'buy' && !closeOnly && acceptedTermsVersion !== termsVersion;
-
-  useEffect(() => {
-    if (prefsHydrating) return;
-    if (needsOnboarding) {
-      setOnboardingOpen(true);
-    }
-  }, [needsOnboarding, prefsHydrating]);
 
   const emptyMarketBook = orderType === 'market' && mergedBook !== undefined && relevantLevels.length === 0;
   const canSubmit =
     Boolean(venueClient && activeBurner && outcome) &&
+    !prefsHydrating &&
+    !needsOnboarding &&
     !outcome?.settled &&
     !invalidLimitPrice &&
     !emptyMarketBook &&
@@ -315,12 +313,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   };
 
   const handleSubmit = async () => {
-    if (needsOnboarding) {
-      if (!prefsHydrating) {
-        setOnboardingOpen(true);
-      }
-      return;
-    }
+    if (prefsHydrating || needsOnboarding) return;
     if (!canSubmit || !venueClient || !activeBurner || !outcome || !accountPublicKey || submittingRef.current) return;
 
     const capturedAccountKey = accountPublicKey;
@@ -419,6 +412,31 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     action === 'buy'
       ? t('predictionsSwipeToBuy', { side: activeSideLabel })
       : t('predictionsSwipeToSell', { side: activeSideLabel });
+  const cashAvailableText = formatPrivateAmount(formatUsdDisplay(spotUsdcBalance, { rounding: 'down' }), hideBalances);
+  const availableSharesText = hideBalances
+    ? REDACTED_AMOUNT_TEXT
+    : availableShares === 1
+      ? t('predictionsSharesAvailableLabelOne')
+      : t('predictionsSharesAvailableLabel', { count: availableShares });
+  const availableCaption =
+    action === 'buy' ? t('predictionsCashAvailableWithAmount', { amount: cashAvailableText }) : availableSharesText;
+
+  if (prefsHydrating || needsOnboarding) {
+    return (
+      <SubPageLayout
+        data-testid="predictions-order-entry"
+        title={t('predictionsOrderTitle')}
+        commandTitle={t('predictionsOrderTitle')}
+        onBack={handleBack}
+      >
+        {prefsHydrating ? (
+          <Skeleton data-testid="predictions-order-loading" className="h-32 w-full rounded-2xl" />
+        ) : (
+          <PredictionsOnboarding inline open onOpenChange={() => undefined} termsVersion={termsVersion} />
+        )}
+      </SubPageLayout>
+    );
+  }
 
   return (
     <SubPageLayout
@@ -451,24 +469,6 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       {closeOnly && (
         <Notice tone="warning" title={t('predictionsCloseOnlyBannerTitle')}>
           {t('predictionsCloseOnlySellOnlyHint')}
-        </Notice>
-      )}
-
-      {needsOnboarding && (
-        <Notice
-          tone="caution"
-          title={t('predictionsOnboardingRequiredTitle')}
-          trailing={
-            <Button
-              size="sm"
-              variant={ButtonVariant.Secondary}
-              title={t('predictionsReviewTermsCta')}
-              onClick={() => setOnboardingOpen(true)}
-            />
-          }
-          data-testid="predictions-onboarding-required-notice"
-        >
-          {t('predictionsOnboardingRequiredBody')}
         </Notice>
       )}
 
@@ -581,15 +581,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
               </span>
             )}
           </div>
-          <span className="text-caption text-muted tabular-nums">
-            {action === 'buy'
-              ? t('predictionsCashAvailableWithAmount', {
-                  amount: formatUsdDisplay(spotUsdcBalance, { rounding: 'down' })
-                })
-              : availableShares === 1
-                ? t('predictionsSharesAvailableLabelOne')
-                : t('predictionsSharesAvailableLabel', { count: availableShares })}
-          </span>
+          <span className="text-caption text-muted tabular-nums">{availableCaption}</span>
         </div>
 
         <div className="flex items-center justify-between gap-2">
@@ -742,10 +734,6 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       </Card>
 
       <ErrorLine errorId={errorId ?? 'predictionsOrderSubmitFailed'}>{errorMsg}</ErrorLine>
-
-      {termsVersion && (
-        <PredictionsOnboarding open={onboardingOpen} onOpenChange={setOnboardingOpen} termsVersion={termsVersion} />
-      )}
     </SubPageLayout>
   );
 };

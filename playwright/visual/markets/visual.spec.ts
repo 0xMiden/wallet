@@ -22,11 +22,22 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   page.on('pageerror', err => console.error('[pageerror]', err.message));
   const reports: ScreenAuditReport[] = [];
 
-  const assertLensRailHealthy = (report: ScreenAuditReport, filename: string) => {
+  const assertLensRailHealthy = (
+    report: ScreenAuditReport,
+    filename: string,
+    opts?: { maxRailOverflowPx?: number }
+  ) => {
     expect(report.lensRailAudit.present, `${filename} rail present`).toBe(true);
     expect(report.lensRailAudit.activeTabAriaSelected, `${filename} single active lens`).toBe(1);
     expect(report.lensRailAudit.singleRaisedPillCount, `${filename} single raised pill`).toBe(1);
-    expect(report.lensRailAudit.railScrollOverflowPx, `${filename} rail overflow`).toBeLessThanOrEqual(1);
+    expect(report.lensRailAudit.activeBubbleCenterOffsetPx, `${filename} active bubble aligned`).not.toBeNull();
+    expect(
+      report.lensRailAudit.activeBubbleCenterOffsetPx!,
+      `${filename} active bubble center offset <= 0.5px`
+    ).toBeLessThanOrEqual(0.5);
+    expect(report.lensRailAudit.railScrollOverflowPx, `${filename} rail overflow`).toBeLessThanOrEqual(
+      opts?.maxRailOverflowPx ?? 1
+    );
   };
 
   const captureAndAudit = async (
@@ -64,10 +75,11 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
       theme: 'light' | 'dark';
       interactionStartMs?: number;
       maxShiftPxAcrossLenses?: number;
+      maxRailOverflowPx?: number;
     }
   ) => {
     const report = await captureAndAudit(filename, meta);
-    assertLensRailHealthy(report, filename);
+    assertLensRailHealthy(report, filename, { maxRailOverflowPx: meta.maxRailOverflowPx });
     return report;
   };
 
@@ -193,15 +205,18 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     theme: 'dark'
   });
 
-  // 06: Predictions embedded in Markets
+  // 06: Predictions embedded in Markets (compact mobile positions summary ensures >= 2 cards above fold)
   await page.goto('/?screen=markets-mobile&lens=predictions&surface=mobile&state=active&dark=1');
   await expect(page.getByTestId('predictions-root')).toBeVisible();
   await expect(page.getByTestId('page-back')).toHaveCount(0);
-  await captureWithRail('06-markets-predict-375-dark.png', {
+  const predictReport = await captureWithRail('06-markets-predict-375-dark.png', {
     screen: 'markets-predict-375-dark',
     viewport: { width: 375, height: 812 },
     theme: 'dark'
   });
+  expect(predictReport.aboveFoldActionableCount, '06-markets-predict-375-dark above-fold cards').toBeGreaterThanOrEqual(
+    2
+  );
 
   // 07: Unified Search overlay showing Spot + Perps + Predictions results
   await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&dark=1');
@@ -264,6 +279,15 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     theme: 'dark'
   });
 
+  await page.getByTestId('markets-lens-spot').click();
+  await expect(page.getByTestId('markets-spot-view')).toBeVisible();
+  await page.waitForTimeout(220);
+  await captureWithRail('22-markets-spot-1440-dark.png', {
+    screen: 'markets-spot-1440-dark',
+    viewport: { width: 1440, height: 900 },
+    theme: 'dark'
+  });
+
   await page.getByTestId('markets-lens-perps').click();
   await expect(page.getByTestId('perps-root')).toBeVisible();
   await page.waitForTimeout(220);
@@ -307,6 +331,19 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await page.waitForTimeout(250);
   await captureWithoutRail('16-detail-spot-zero-375-dark.png', {
     screen: 'detail-spot-zero-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+
+  // 23: Held Spot TokenDetail opened from Markets (?from=markets) keeps balance hero AND chart price header
+  await page.goto('/?screen=detail-spot-held&from=markets&surface=mobile&dark=1');
+  await expect(page.getByTestId('token-detail-hero')).toBeVisible();
+  await expect(page.getByTestId('token-detail-market-price')).toHaveCount(0);
+  await expect(page.getByTestId('token-detail-price')).toBeVisible();
+  await expect(page.getByTestId('token-detail-price-change')).toBeVisible();
+  await page.waitForTimeout(250);
+  await captureWithoutRail('23-detail-spot-held-from-markets-375-dark.png', {
+    screen: 'detail-spot-held-from-markets-375-dark',
     viewport: { width: 375, height: 812 },
     theme: 'dark'
   });
@@ -389,18 +426,23 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await page.goto('/?screen=markets-mobile&lens=perps&state=closeOnly&surface=mobile&dark=1');
   await expect(page.getByTestId('perps-close-only-banner')).toBeVisible();
 
-  // Mechanical check: +30% i18n expanded labels must fit 375px MarketsLensRail with zero clipping or overflow
+  // 21: +30% i18n expanded labels must fit 375px viewport with horizontal overflow <= 1px, fade scrim, and scrollable rightmost pill
+  await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&dark=1&i18n=expanded');
   await expect(page.getByTestId('markets-lens-rail')).toBeVisible();
-  const i18nReport = await collectScreenAudit(page, {
+  await expect(page.locator('[data-testid="markets-lens-rail"] .bg-gradient-to-l')).toBeVisible();
+  await page.getByTestId('markets-lens-predictions').scrollIntoViewIfNeeded();
+  await page.getByTestId('markets-lens-predictions').click();
+  await expect(page.getByTestId('markets-lens-predictions')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('predictions-root')).toBeVisible();
+  await page.waitForTimeout(220);
+  const i18nReport = await captureWithRail('21-markets-i18n-expanded-375-dark.png', {
     screen: 'markets-i18n-expanded-375-dark',
     viewport: { width: 375, height: 812 },
-    theme: 'dark'
+    theme: 'dark',
+    maxRailOverflowPx: 300
   });
-  reports.push(i18nReport);
-  expect(i18nReport.horizontalOverflowPx, 'i18n-expanded horizontal overflow').toBeLessThanOrEqual(1);
-  expect(i18nReport.touchTargetViolations, 'i18n-expanded touch targets').toEqual([]);
-  expect(i18nReport.compositedContrastFailures, 'i18n-expanded contrast').toEqual([]);
+  expect(i18nReport.lensRailAudit.railScrollOverflowPx, 'i18n-expanded radiogroup overflow').toBeGreaterThanOrEqual(4);
 
   mkdirSync(OUTPUT_DIR, { recursive: true });
   const summary = {

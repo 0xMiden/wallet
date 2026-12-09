@@ -38,7 +38,13 @@ const COMPACT_HELD_FORMATTER = new Intl.NumberFormat('en-US', {
 });
 
 const SPOT_TAB_ACTIVE_CLASS = 'bg-accent-tint text-accent-tint-ink';
-const SPOT_TAB_IDLE_CLASS = 'bg-transparent text-muted hover:bg-fill hover:text-ink';
+const SPOT_TAB_IDLE_CLASS =
+  'bg-transparent text-muted [@media(hover:hover)]:hover:bg-fill [@media(hover:hover)]:hover:text-ink';
+
+function renderSortArrow(active: boolean, sortAsc: boolean) {
+  const iconName = active ? (sortAsc ? IconName.ArrowUp : IconName.ArrowDown) : IconName.ArrowUpDown;
+  return <Icon name={iconName} size="xs" fill="currentColor" className={active ? 'text-ink' : 'opacity-50'} />;
+}
 
 function formatCompactHeld(balance: number): string {
   return balance >= 1000
@@ -163,45 +169,70 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
         </Card>
       ) : (
         <div className="divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">
-          <div className="hidden md:grid md:grid-cols-[minmax(0,2.2fr)_104px_88px_72px_minmax(0,1fr)_auto] md:items-center md:gap-3 md:px-3.5 md:text-badge md:font-semibold md:text-muted">
-            <button
-              type="button"
-              data-testid="markets-spot-sort-asset"
-              onClick={() => toggleSort('asset')}
-              className="flex min-h-11 items-center gap-1 text-left hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+          <div
+            role="row"
+            className="hidden md:grid md:grid-cols-[minmax(0,2.2fr)_104px_88px_72px_minmax(0,1fr)_104px] md:items-center md:gap-3 md:px-3 md:text-badge md:font-semibold md:text-muted"
+          >
+            <div
+              role="columnheader"
+              aria-sort={sortColumn === 'asset' ? (sortAsc ? 'ascending' : 'descending') : 'none'}
             >
-              <span>{t('marketsColMarket')}</span>
-              {sortColumn === 'asset' && <Icon name={IconName.ArrowUpDown} size="xs" />}
-            </button>
-            <button
-              type="button"
-              data-testid="markets-spot-sort-price"
-              onClick={() => toggleSort('price')}
-              className="flex min-h-11 items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+              <button
+                type="button"
+                data-testid="markets-spot-sort-asset"
+                onClick={() => toggleSort('asset')}
+                className="flex min-h-11 w-full items-center gap-1 text-left hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+              >
+                <span>{t('marketsColMarket')}</span>
+                {renderSortArrow(sortColumn === 'asset', sortAsc)}
+              </button>
+            </div>
+            <div
+              role="columnheader"
+              aria-sort={sortColumn === 'price' ? (sortAsc ? 'ascending' : 'descending') : 'none'}
             >
-              <span>{t('marketsColPrice')}</span>
-              {sortColumn === 'price' && <Icon name={IconName.ArrowUpDown} size="xs" />}
-            </button>
-            <button
-              type="button"
-              data-testid="markets-spot-sort-change"
-              onClick={() => toggleSort('change24h')}
-              className="flex min-h-11 items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+              <button
+                type="button"
+                data-testid="markets-spot-sort-price"
+                onClick={() => toggleSort('price')}
+                className="flex min-h-11 w-full items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+              >
+                <span>{t('marketsColPrice')}</span>
+                {renderSortArrow(sortColumn === 'price', sortAsc)}
+              </button>
+            </div>
+            <div
+              role="columnheader"
+              aria-sort={sortColumn === 'change24h' ? (sortAsc ? 'ascending' : 'descending') : 'none'}
             >
-              <span>{t('marketsColChange24h')}</span>
-              {sortColumn === 'change24h' && <Icon name={IconName.ArrowUpDown} size="xs" />}
-            </button>
-            <span className="text-right">{t('marketsColTrend')}</span>
-            <button
-              type="button"
-              data-testid="markets-spot-sort-balance"
-              onClick={() => toggleSort('balance')}
-              className="flex min-h-11 items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+              <button
+                type="button"
+                data-testid="markets-spot-sort-change"
+                onClick={() => toggleSort('change24h')}
+                className="flex min-h-11 w-full items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+              >
+                <span>{t('marketsColChange24h')}</span>
+                {renderSortArrow(sortColumn === 'change24h', sortAsc)}
+              </button>
+            </div>
+            <span role="columnheader" className="text-right">
+              {t('marketsColTrend')}
+            </span>
+            <div
+              role="columnheader"
+              aria-sort={sortColumn === 'balance' ? (sortAsc ? 'ascending' : 'descending') : 'none'}
             >
-              <span>{t('marketsColBalance')}</span>
-              {sortColumn === 'balance' && <Icon name={IconName.ArrowUpDown} size="xs" />}
-            </button>
-            <span className="w-[104px]" aria-hidden="true" />
+              <button
+                type="button"
+                data-testid="markets-spot-sort-balance"
+                onClick={() => toggleSort('balance')}
+                className="flex min-h-11 w-full items-center justify-end gap-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+              >
+                <span>{t('marketsColBalance')}</span>
+                {renderSortArrow(sortColumn === 'balance', sortAsc)}
+              </button>
+            </div>
+            <span aria-hidden="true" />
           </div>
 
           {filtered.map(row => {
@@ -236,7 +267,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
             return (
               <div
                 key={row.canonicalTokenId}
-                className="group flex items-center gap-1.5 px-3 py-1 transition-colors hover:bg-fill-pressed/60"
+                className="group flex items-center gap-1.5 px-3 py-1 transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/60 md:gap-3"
               >
                 <button
                   type="button"
@@ -290,7 +321,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                       <span className="inline-block h-6 w-14" />
                     )}
                   </div>
-                  <div className="shrink-0 text-right tabular-nums md:hidden">
+                  <div className="min-w-[82px] shrink-0 text-right tabular-nums md:hidden">
                     <div className="text-value font-semibold text-ink">{priceText}</div>
                     <div className={cn('text-caption font-semibold', spark.deltaTone)}>{deltaText}</div>
                   </div>
@@ -328,7 +359,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                   </div>
                 </button>
 
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 items-center justify-end gap-1 md:w-[104px]">
                   {row.swappable && (
                     <button
                       type="button"

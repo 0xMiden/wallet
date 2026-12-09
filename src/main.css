@@ -1722,20 +1722,28 @@ body[data-home-band]::before {
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0.08), transparent);
 }
 .lens-sheen-spot {
-  background: radial-gradient(85% 120% at 50% 0%, rgba(231, 117, 55, 0.13), transparent 72%);
+  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-primary) 13%, transparent), transparent 72%);
 }
 .dark .lens-sheen-spot {
-  background: radial-gradient(85% 120% at 50% 0%, rgba(231, 117, 55, 0.2), transparent 72%);
+  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-primary) 20%, transparent), transparent 72%);
 }
 .lens-sheen-perps {
-  background: radial-gradient(85% 120% at 50% 0%, rgba(68, 176, 184, 0.13), transparent 72%);
+  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-perps) 13%, transparent), transparent 72%);
 }
 .dark .lens-sheen-perps {
-  background: radial-gradient(85% 120% at 50% 0%, rgba(143, 193, 197, 0.2), transparent 72%);
+  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-perps) 20%, transparent), transparent 72%);
 }
 .lens-sheen-predictions {
-  background: radial-gradient(85% 120% at 50% 0%, rgba(110, 115, 214, 0.14), transparent 72%);
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-predictions) 14%, transparent),
+    transparent 72%
+  );
 }
 .dark .lens-sheen-predictions {
-  background: radial-gradient(85% 120% at 50% 0%, rgba(167, 171, 242, 0.2), transparent 72%);
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-predictions) 20%, transparent),
+    transparent 72%
+  );
 }

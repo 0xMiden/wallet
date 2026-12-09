@@ -5,18 +5,25 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { IconButton } from 'components/ui/IconButton';
-import { useMarketsCatalog } from 'lib/markets/hooks';
+import { useMarketsCatalog, useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
 import { resolvePerpsChange24hPct, selectUnifiedSearchResults } from 'lib/markets/selectors';
-import { formatCentsOrDash, formatPriceOrDash, formatSignedDeltaPct } from 'lib/markets/sparkline';
+import { deltaTextToneClass, formatCentsOrDash, formatPriceOrDash, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { navigate } from 'lib/woozie';
 
 import type { CommandAction } from './command-routes';
 import { COMMAND_ACTION_ICONS, COMMAND_DESTINATIONS } from './CommandDock';
 
-type PaletteEntry =
-  | { id: string; label: string; subtitle?: string; icon: IconName; route: string }
-  | { id: string; label: string; subtitle?: string; icon: IconName; route: string };
+type PaletteEntry = {
+  id: string;
+  label: string;
+  subtitle?: string;
+  priceText?: string;
+  deltaText?: string;
+  deltaTone?: string;
+  icon: IconName;
+  route: string;
+};
 
 export function CommandPalette({
   open,
@@ -29,6 +36,7 @@ export function CommandPalette({
 }): React.ReactElement {
   const { t } = useTranslation();
   const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable } = useMarketsCatalog();
+  useEnsurePublicMarketQuotes({ needsPerps: open, needsPredictions: open });
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
@@ -67,12 +75,14 @@ export function CommandPalette({
       for (const hit of search.results.slice(0, 6)) {
         if (hit.kind === 'spot') {
           const priceStr = formatPriceOrDash(hit.spot.priceUsd);
-          const deltaStr =
-            typeof hit.spot.change24hPct === 'number' ? formatSignedDeltaPct(hit.spot.change24hPct) : undefined;
+          const hasDelta = typeof hit.spot.change24hPct === 'number';
+          const deltaStr = hasDelta ? formatSignedDeltaPct(hit.spot.change24hPct) : undefined;
           items.push({
             id: hit.key,
             label: hit.spot.title,
-            subtitle: deltaStr ? `${priceStr} · ${deltaStr}` : `${t('marketsVenueSpot')} · ${priceStr}`,
+            priceText: deltaStr ? priceStr : `${t('marketsVenueSpot')} · ${priceStr}`,
+            deltaText: deltaStr,
+            deltaTone: hasDelta ? deltaTextToneClass(hit.spot.change24hPct) : undefined,
             icon: IconName.Convert,
             route: `/token-detail/${encodeURIComponent(hit.spot.tokenId)}?from=markets`
           });
@@ -83,15 +93,20 @@ export function CommandPalette({
           items.push({
             id: hit.key,
             label: t('marketsPerpTicker', { coin: hit.perp.coin }),
-            subtitle: deltaStr ? `${priceStr} · ${deltaStr}` : `${t('perps')} · ${priceStr}`,
+            priceText: deltaStr ? priceStr : `${t('perps')} · ${priceStr}`,
+            deltaText: deltaStr,
+            deltaTone: typeof delta === 'number' ? deltaTextToneClass(delta) : undefined,
             icon: IconName.Perps,
             route: `/perps/market/${encodeURIComponent(hit.perp.coin)}`
           });
         } else {
+          const hasDelta = Number.isFinite(hit.prediction.change24hPct);
           items.push({
             id: hit.key,
             label: hit.prediction.shortLabel || hit.prediction.title,
-            subtitle: `${t('marketsVenuePredict')} · ${formatCentsOrDash(hit.prediction.yesPx)}`,
+            priceText: `${t('marketsVenuePredict')} · ${formatCentsOrDash(hit.prediction.yesPx)}`,
+            deltaText: hasDelta ? formatSignedDeltaPct(hit.prediction.change24hPct, 2) : undefined,
+            deltaTone: hasDelta ? deltaTextToneClass(hit.prediction.change24hPct) : undefined,
             icon: IconName.Predictions,
             route: `/predictions/event/${hit.prediction.outcomeId}`
           });
@@ -196,7 +211,12 @@ export function CommandPalette({
                 <Icon name={entry.icon} size="sm" aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-              {entry.subtitle && <span className="shrink-0 text-caption text-muted">{entry.subtitle}</span>}
+              {(entry.priceText || entry.subtitle) && (
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-muted tabular-nums">
+                  <span>{entry.priceText ?? entry.subtitle}</span>
+                  {entry.deltaText && <span className={entry.deltaTone}>{entry.deltaText}</span>}
+                </span>
+              )}
             </button>
           ))}
         </div>

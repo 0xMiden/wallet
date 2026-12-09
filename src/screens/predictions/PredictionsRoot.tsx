@@ -119,6 +119,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
   const [sortBy, setSortBy] = useState<MarketSort>('volume');
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
+  const [positionsExpandedMobile, setPositionsExpandedMobile] = useState(false);
   const [cancelingOids, setCancelingOids] = useState<ReadonlySet<number>>(() => new Set());
   const [cancelOrderError, setCancelOrderError] = useState<string | null>(null);
   const cancelingOidsRef = useRef(new Set<number>());
@@ -163,7 +164,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
   const termsVersion = predictionsConfig?.termsVersion || 'v1';
   const needsOnboarding = !closeOnly && acceptedTermsVersion !== termsVersion;
   const showEnableBanner =
-    (prefsHydrated || loaded) && needsOnboarding && burners.length === 0 && !hasAnyExposure && !hasRestoredBurners;
+    prefsHydrated && needsOnboarding && burners.length === 0 && !hasAnyExposure && !hasRestoredBurners;
 
   const openGatedRoute = (path: string) => {
     if (needsOnboarding && termsVersion) {
@@ -281,24 +282,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
 
   const toolbarActions = (
     <div className="flex items-center gap-1.5">
-      {openOrders.length > 0 && (
-        <button
-          type="button"
-          data-testid="predictions-open-orders-trigger"
-          onClick={() => setOrdersOpen(true)}
-          className="group -my-1.5 inline-flex min-h-11 items-center focus-visible:outline-none"
-        >
-          <Pill
-            size="sm"
-            tone="selected"
-            accent="predictions"
-            className="cursor-pointer group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions"
-          >
-            {t('predictionsOpenOrdersChip', { count: openOrders.length })}
-          </Pill>
-        </button>
-      )}
-      {command ? (
+      {command || embedded ? (
         <button
           type="button"
           aria-label={t('predictionsHistoryTitle')}
@@ -330,7 +314,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
       <div
         key={`outcome-${outcome.outcomeId}`}
         data-testid={`predictions-market-card-${outcome.outcomeId}`}
-        className="flex h-full flex-col justify-between gap-3 rounded-2xl border border-hairline bg-fill p-3.5 transition-[border-color] hover:border-rule-strong"
+        className="flex h-full flex-col gap-2 rounded-2xl border border-hairline bg-fill p-3 transition-[border-color] [@media(hover:hover)]:hover:border-rule-strong"
       >
         <div className="flex items-start justify-between gap-2">
           <button
@@ -388,7 +372,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="mt-auto grid grid-cols-2 gap-2">
           <button
             type="button"
             disabled={outcome.settled}
@@ -442,7 +426,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
       <div
         key={group.groupKey}
         data-testid={`predictions-group-card-${primary.outcomeId}`}
-        className="flex h-full flex-col justify-between gap-2.5 rounded-2xl border border-hairline bg-fill p-3.5 transition-[border-color] hover:border-rule-strong"
+        className="flex h-full flex-col gap-2 rounded-2xl border border-hairline bg-fill p-3 transition-[border-color] [@media(hover:hover)]:hover:border-rule-strong"
       >
         <div className="flex items-start justify-between gap-2">
           <button
@@ -481,7 +465,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
               key={item.outcomeId}
               type="button"
               onClick={() => navigate(`/predictions/event/${item.outcomeId}`)}
-              className="flex min-h-11 items-center justify-between gap-2 rounded-xl bg-page px-3 py-2 text-left transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+              className="flex min-h-11 items-center justify-between gap-2 rounded-xl bg-page px-3 py-1.5 text-left transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
             >
               <span className="truncate text-body-sm font-medium text-ink">{item.shortLabel || item.title}</span>
               <span className="shrink-0 rounded-full bg-accent-predictions-tint px-2 py-0.5 text-badge font-semibold text-accent-predictions-ink tabular-nums">
@@ -493,7 +477,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
             <button
               type="button"
               onClick={() => navigate(`/predictions/event/${primary.outcomeId}`)}
-              className="text-left text-caption font-semibold text-accent-predictions-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+              className="inline-flex min-h-11 items-center rounded-lg px-1 text-left text-caption font-semibold text-accent-predictions-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
             >
               {remainingCount === 1
                 ? t('predictionsMoreOutcomesOne')
@@ -515,6 +499,30 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
       hideBalances
     )
   });
+
+  const positionsSummaryCountText =
+    holdings.length === 1
+      ? t('predictionsPositionsCountOne')
+      : t('predictionsPositionsCount', { count: holdings.length });
+  const totalPositionsExposure = holdings.reduce((sum, h) => {
+    const market = marketById.get(h.outcomeId);
+    const settled = h.settled ?? settledOutcomes[h.outcomeId];
+    const markPxStr = settled
+      ? settled.settledPxBySide[h.side]
+      : market
+        ? h.side === 0
+          ? market.yesPx
+          : market.noPx
+        : h.markPx;
+    const computedVal = Number(h.shares) * Number(markPxStr);
+    const valNum = Number.isFinite(computedVal) ? computedVal : Number(h.marketValueUsd);
+    return sum + (Number.isFinite(valNum) ? valNum : 0);
+  }, 0);
+  const compactExposureDisplay = formatPrivateAmount(
+    formatUsdDisplay(totalPositionsExposure, USD_ROUNDING_DOWN),
+    hideBalances
+  );
+  const compactToggleLabel = `${positionsSummaryCountText} · ${compactExposureDisplay}`;
 
   const bodyContent = (
     <>
@@ -550,8 +558,8 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
         </Notice>
       )}
 
-      <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
-        <div className="flex flex-col gap-3 lg:sticky lg:top-0 lg:col-span-4">
+      <div className="flex flex-col gap-2.5 lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
+        <div className="flex flex-col gap-2.5 lg:sticky lg:top-0 lg:col-span-4">
           {/* Portfolio Hero / Browse-first Enable Banner */}
           {showEnableBanner ? (
             <Card
@@ -578,10 +586,10 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
               </div>
             </Card>
           ) : (
-            <Card surface="fill" padding="none" className="flex flex-col gap-2 border border-hairline p-3 sm:p-3.5">
+            <Card surface="fill" padding="none" className="flex flex-col gap-1.5 border border-hairline p-3">
               <div className="flex items-start justify-between gap-2">
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-caption text-muted">{t('predictionsPortfolioValue')}</span>
+                <div className="min-w-0 flex flex-col gap-0.5">
+                  <span className="whitespace-nowrap text-caption text-muted">{t('predictionsPortfolioValue')}</span>
                   {!snapshotReady ? (
                     <Skeleton className="mt-1 h-7 w-28 rounded-lg" />
                   ) : (
@@ -613,17 +621,58 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
               </div>
 
               <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-muted tabular-nums">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-muted tabular-nums">
                   {!snapshotReady ? (
                     <Skeleton data-testid="predictions-cash-skeleton" className="h-4 w-28 rounded" />
                   ) : (
                     <>
                       <span>{cashAvailableDisplay}</span>
-                      <span>
-                        {holdings.length === 1
-                          ? t('predictionsPositionsCountOne')
-                          : t('predictionsPositionsCount', { count: holdings.length })}
-                      </span>
+                      {holdings.length > 0 ? (
+                        <>
+                          <button
+                            type="button"
+                            data-testid="predictions-positions-compact-toggle"
+                            aria-expanded={positionsExpandedMobile}
+                            onClick={() => setPositionsExpandedMobile(prev => !prev)}
+                            className="group -my-1.5 inline-flex min-h-11 items-center lg:hidden focus-visible:outline-none"
+                          >
+                            <Pill
+                              size="xs"
+                              tone="page"
+                              trailingIcon={
+                                <Icon
+                                  name={positionsExpandedMobile ? IconName.ChevronUp : IconName.ChevronDown}
+                                  size="xs"
+                                  fill="currentColor"
+                                />
+                              }
+                              className="cursor-pointer border border-hairline group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions"
+                            >
+                              {compactToggleLabel}
+                            </Pill>
+                          </button>
+                          <span className="hidden lg:inline">{positionsSummaryCountText}</span>
+                        </>
+                      ) : (
+                        <span>{positionsSummaryCountText}</span>
+                      )}
+                      {openOrders.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="predictions-open-orders-trigger"
+                          onClick={() => setOrdersOpen(true)}
+                          className="group -my-1.5 inline-flex min-h-11 items-center focus-visible:outline-none"
+                        >
+                          <Pill
+                            size="xs"
+                            tone="selected"
+                            accent="predictions"
+                            className="cursor-pointer group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions"
+                          >
+                            {t('predictionsOpenOrdersChip', { count: openOrders.length })}
+                          </Pill>
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
@@ -653,81 +702,87 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
           )}
 
           {/* Active & Settled Positions */}
-          {holdings.length > 0 && (
-            <section className="flex flex-col gap-2" data-testid="predictions-positions-section">
-              <div className="text-title-section font-bold text-ink">{t('predictionsYourPositions')}</div>
-              <div className="flex flex-col gap-2">
-                {holdings.map(h => {
-                  const market = marketById.get(h.outcomeId);
-                  const settled = h.settled ?? settledOutcomes[h.outcomeId];
-                  const sideLabel =
-                    market?.sideSpecs[h.side]?.shortLabel || (h.side === 0 ? t('predictionsYes') : t('predictionsNo'));
-                  const markPxStr = settled
-                    ? settled.settledPxBySide[h.side]
-                    : market
-                      ? h.side === 0
-                        ? market.yesPx
-                        : market.noPx
-                      : h.markPx;
-                  const computedVal = Number(h.shares) * Number(markPxStr);
-                  const valNum = Number.isFinite(computedVal) ? computedVal : Number(h.marketValueUsd);
-                  const valDisplay = formatPrivateAmount(formatUsdDisplay(valNum, USD_ROUNDING_DOWN), hideBalances);
-                  const entryNum = h.entryNtlUsd !== undefined ? Number(h.entryNtlUsd) : NaN;
-                  const hasPnl = Number.isFinite(valNum) && Number.isFinite(entryNum) && entryNum > 0;
-                  const pnl = hasPnl ? valNum - entryNum : 0;
-                  const sidePillClass = h.side === 0 ? PREDICTIONS_YES_PILL_CLASS : PREDICTIONS_NO_PILL_CLASS;
-                  const pnlClass = hideBalances
-                    ? PNL_MUTED_CLASS
-                    : pnl > 0
-                      ? PNL_POSITIVE_CLASS
-                      : pnl < 0
-                        ? PNL_NEGATIVE_CLASS
-                        : PNL_MUTED_CLASS;
+          {holdings.length > 0 &&
+            (() => {
+              const positionCards = holdings.map(h => {
+                const market = marketById.get(h.outcomeId);
+                const settled = h.settled ?? settledOutcomes[h.outcomeId];
+                const sideLabel =
+                  market?.sideSpecs[h.side]?.shortLabel || (h.side === 0 ? t('predictionsYes') : t('predictionsNo'));
+                const markPxStr = settled
+                  ? settled.settledPxBySide[h.side]
+                  : market
+                    ? h.side === 0
+                      ? market.yesPx
+                      : market.noPx
+                    : h.markPx;
+                const computedVal = Number(h.shares) * Number(markPxStr);
+                const valNum = Number.isFinite(computedVal) ? computedVal : Number(h.marketValueUsd);
+                const valDisplay = formatPrivateAmount(formatUsdDisplay(valNum, USD_ROUNDING_DOWN), hideBalances);
+                const entryNum = h.entryNtlUsd !== undefined ? Number(h.entryNtlUsd) : NaN;
+                const hasPnl = Number.isFinite(valNum) && Number.isFinite(entryNum) && entryNum > 0;
+                const pnl = hasPnl ? valNum - entryNum : 0;
+                const sidePillClass = h.side === 0 ? PREDICTIONS_YES_PILL_CLASS : PREDICTIONS_NO_PILL_CLASS;
+                const pnlClass = hideBalances
+                  ? PNL_MUTED_CLASS
+                  : pnl > 0
+                    ? PNL_POSITIVE_CLASS
+                    : pnl < 0
+                      ? PNL_NEGATIVE_CLASS
+                      : PNL_MUTED_CLASS;
 
-                  return (
-                    <button
-                      key={h.encoding}
-                      type="button"
-                      data-testid={`predictions-position-row-${h.encoding}`}
-                      onClick={() => navigate(`/predictions/position/${h.encoding}`)}
-                      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-fill p-3.5 text-left transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className={cn('rounded-full px-2 py-0.5 text-badge font-semibold', sidePillClass)}>
-                            {sideLabel}
-                          </span>
-                          {settled && (
-                            <Pill size="tag" tone="warning">
-                              {t('predictionsSettledBadge')}
-                            </Pill>
-                          )}
-                        </div>
-                        <div className="mt-1 truncate text-row-title font-semibold text-ink">
-                          {market?.title ?? t('predictionsOutcomeFallbackTitle', { id: h.outcomeId })}
-                        </div>
-                        <div className="mt-0.5 text-caption text-muted tabular-nums">
-                          {`${formatPrivateAmount(formatSharesCount(h.shares), hideBalances)} ${t('predictionsSharesUnit')} · ${formatOutcomeCents(markPxStr, locale)}`}
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-                        <span className="text-value font-bold text-ink">{valDisplay}</span>
-                        {hasPnl && (
-                          <span className={cn('text-badge font-semibold', pnlClass)}>
-                            {formatPrivateAmount(formatSignedUsd(pnl), hideBalances)}
-                          </span>
+                return (
+                  <button
+                    key={h.encoding}
+                    type="button"
+                    data-testid={`predictions-position-row-${h.encoding}`}
+                    onClick={() => navigate(`/predictions/position/${h.encoding}`)}
+                    className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-fill p-3.5 text-left transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn('rounded-full px-2 py-0.5 text-badge font-semibold', sidePillClass)}>
+                          {sideLabel}
+                        </span>
+                        {settled && (
+                          <Pill size="tag" tone="warning">
+                            {t('predictionsSettledBadge')}
+                          </Pill>
                         )}
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
+                      <div className="mt-1 truncate text-row-title font-semibold text-ink">
+                        {market?.title ?? t('predictionsOutcomeFallbackTitle', { id: h.outcomeId })}
+                      </div>
+                      <div className="mt-0.5 text-caption text-muted tabular-nums">
+                        {`${formatPrivateAmount(formatSharesCount(h.shares), hideBalances)} ${t('predictionsSharesUnit')} · ${formatOutcomeCents(markPxStr, locale)}`}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
+                      <span className="text-value font-bold text-ink">{valDisplay}</span>
+                      {hasPnl && (
+                        <span className={cn('text-badge font-semibold', pnlClass)}>
+                          {formatPrivateAmount(formatSignedUsd(pnl), hideBalances)}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              });
+
+              return (
+                <section
+                  className={cn('flex-col gap-2', positionsExpandedMobile ? 'flex' : 'hidden lg:flex')}
+                  data-testid="predictions-positions-section"
+                >
+                  <div className="text-title-section font-bold text-ink">{t('predictionsYourPositions')}</div>
+                  {positionCards}
+                </section>
+              );
+            })()}
         </div>
 
         {/* Discovery Search, Consolidated Open Category Strip & Inline Sort */}
-        <section className="flex min-w-0 flex-col gap-2.5 lg:col-span-8">
+        <section className="flex min-w-0 flex-col gap-2 lg:col-span-8">
           {!embedded && (
             <SearchInput
               value={search}
@@ -740,7 +795,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
           <div
             role="tablist"
             aria-label={t('predictionsCategoriesAria')}
-            className="-mx-1 flex items-center gap-0.5 overflow-x-auto px-1 no-scrollbar"
+            className="-mx-1 -my-1.5 flex items-center gap-0.5 overflow-x-auto px-1 no-scrollbar"
           >
             {categoryItems.map(chip => {
               const active = category === chip.id;
@@ -769,7 +824,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
             })}
           </div>
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="-my-1 flex items-center justify-between gap-2">
             <span className="text-title-section font-bold text-ink">
               {t('predictionsMarketsHeading', { count: filteredGroups.length })}
             </span>
@@ -852,6 +907,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
                 const sideLabel =
                   market?.sideSpecs[parsed?.side ?? 0]?.shortLabel ||
                   (parsed?.side === 0 ? t('predictionsYes') : t('predictionsNo'));
+                const orderMetaText = `${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${sideLabel} · ${formatPrivateAmount(String(order.sz), hideBalances)} @ ${formatOutcomeCents(order.limitPx, locale)}`;
                 return (
                   <Card
                     key={order.oid}
@@ -863,9 +919,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
                       <div className="truncate text-row-title font-semibold text-ink">
                         {market?.title ?? order.coin}
                       </div>
-                      <div className="mt-0.5 text-caption text-muted tabular-nums">
-                        {`${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${sideLabel} · ${order.sz} @ ${formatOutcomeCents(order.limitPx, locale)}`}
-                      </div>
+                      <div className="mt-0.5 text-caption text-muted tabular-nums">{orderMetaText}</div>
                     </div>
                     <Button
                       variant={ButtonVariant.Destructive}

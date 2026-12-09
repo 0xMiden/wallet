@@ -15,7 +15,11 @@ import History from 'app/templates/history/History';
 import type { PendingActivityItem, PendingActivityStatus } from 'app/templates/history/PendingActivityCard';
 import { useActivityClaimList } from 'app/templates/history/useActivityClaimList';
 import { BasketComposition } from 'components/BasketComposition';
-import { useFlowPresentation, useRegisterCommandFlowTitle } from 'components/flow/FlowPresentation';
+import {
+  useCommandWorkbenchHeaderSlots,
+  useFlowPresentation,
+  useRegisterCommandFlowTitle
+} from 'components/flow/FlowPresentation';
 import { NetworkChip } from 'components/NetworkChip';
 import { PageHeader } from 'components/PageHeader';
 import { TokenLogo } from 'components/TokenLogo';
@@ -36,6 +40,7 @@ import { UnverifiedTokenSheet } from 'components/UnverifiedTokenSheet';
 import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { findMetadataByFaucetId, resolveSpotTokenMetadata } from 'lib/markets/metadata-fallback';
+import { classifyMarketDelta, EMPTY_METRIC_DASH, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import { buildSpotCatalog } from 'lib/markets/spot-catalog';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { canOverrideMetadata } from 'lib/miden/metadata/overrides';
@@ -432,8 +437,23 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const hasPendingClaims = Boolean(toClaim || claiming);
   const retired = isRetiredTransferToken(bridgeConfig, tokenId, nativeFaucetId);
   const marketDiscovery = fromMarkets && zeroBalance && !hasPendingClaims && !retired;
-  const change24hPct =
-    quoteVisible && quote && Number.isFinite(quote.percentageChange24h) ? quote.percentageChange24h : null;
+  const rawChange24h =
+    quoteVisible && quote
+      ? quote.kind === 'basket' && quote.composition && !showingLastKnown
+        ? basketChange24h(quote.composition, tokenPrices)
+        : quote.percentageChange24h
+      : undefined;
+  const change24hPct = typeof rawChange24h === 'number' && Number.isFinite(rawChange24h) ? rawChange24h : null;
+  const marketDeltaClass = classifyMarketDelta(change24hPct ?? undefined);
+  const marketDeltaTone: PillTone =
+    marketDeltaClass === 'positive' ? 'positive' : marketDeltaClass === 'negative' ? 'negative' : 'neutral';
+  const marketDeltaText = change24hPct !== null ? formatSignedDeltaPct(change24hPct, 2) : null;
+  const marketPriceText = quoteVisible && quote ? formatUsdDisplay(quote.price) : EMPTY_METRIC_DASH;
+  const hiddenAmountText = formatPrivateAmount('', true);
+  const watchAction = (
+    <WatchlistStarButton kind="spot" id={tokenId} label={title} data-testid="token-detail-watchlist-btn" />
+  );
+  const commandHeaderSlot = useCommandWorkbenchHeaderSlots(null, command ? watchAction : null);
 
   const containerClass =
     command || isMobile() || sidePanel
@@ -444,14 +464,11 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
   return (
     <div className={classNames(containerClass, 'mx-auto overflow-hidden flex flex-col bg-page')}>
-      <PageHeader
-        className="px-4"
-        title={title}
-        onBack={command ? undefined : handleBack}
-        actions={
-          <WatchlistStarButton kind="spot" id={tokenId} label={title} data-testid="token-detail-watchlist-btn" />
-        }
-      />
+      {command ? (
+        commandHeaderSlot.node
+      ) : (
+        <PageHeader className="px-4" title={title} onBack={handleBack} actions={watchAction} />
+      )}
 
       <div className="flex-1 min-h-0 overflow-y-auto" ref={scrollParentRef}>
         <div className={classNames('flex flex-col gap-5 pb-6', command ? 'px-6' : 'px-4')}>
@@ -485,14 +502,14 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                 <div className="flex flex-col items-center gap-1">
                   <span className="text-caption font-normal text-muted">{t('tokenDetailMarketPrice')}</span>
                   <span className="tabular-nums" data-testid="token-detail-market-price">
-                    {quoteVisible && quote ? formatUsdDisplay(quote.price) : '—'}
+                    {marketPriceText}
                   </span>
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-1">
                   <span className="text-caption font-normal text-muted">{t('available')}</span>
                   {hideBalances ? (
-                    <span>{formatPrivateAmount('', true)}</span>
+                    <span>{hiddenAmountText}</span>
                   ) : (
                     <TokenAmount
                       amount={scaleIsKnown ? balance : null}
@@ -506,14 +523,14 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             }
             subtitle={
               marketDiscovery ? (
-                change24hPct !== null ? (
-                  <Pill size="sm" tone={change24hPct >= 0 ? 'positive' : 'negative'} className="tabular-nums">
-                    {`${change24hPct >= 0 ? '+' : ''}${change24hPct.toFixed(2)}%`}
+                marketDeltaText !== null ? (
+                  <Pill size="sm" tone={marketDeltaTone} className="tabular-nums">
+                    {marketDeltaText}
                   </Pill>
                 ) : undefined
               ) : scaleIsKnown && (quoteVisible || displayQuoteState === 'loading') ? (
                 hideBalances ? (
-                  <span className="text-body-sm text-muted">{formatPrivateAmount('', true)}</span>
+                  <span className="text-body-sm text-muted">{hiddenAmountText}</span>
                 ) : (
                   <UsdAmount amount={fiatValue} animated grouping={false} />
                 )
@@ -654,7 +671,8 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                       key={`${scopeKey}:${priceSymbol}`}
                       symbol={priceSymbol}
                       priceInfo={quote}
-                      hideHeader={fromMarkets}
+                      hideHeader={marketDiscovery}
+                      marketsStyle={fromMarkets}
                     />
                     <SectionDivider />
                   </>
@@ -668,7 +686,8 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                       key={`${scopeKey}:${priceSymbol}`}
                       symbol={priceSymbol}
                       priceInfo={quote}
-                      hideHeader={fromMarkets}
+                      hideHeader={marketDiscovery}
+                      marketsStyle={fromMarkets}
                       basket={{
                         composition: quote.composition,
                         prices: showingLastKnown ? displayPrices : tokenPrices,
@@ -820,8 +839,9 @@ const PriceChart: FC<{
   symbol: string;
   priceInfo: TokenPriceInfo;
   hideHeader?: boolean;
+  marketsStyle?: boolean;
   basket?: { composition: BasketComponent[]; prices: TokenPrices; lastKnown: boolean };
-}> = ({ symbol, priceInfo, hideHeader = false, basket }) => {
+}> = ({ symbol, priceInfo, hideHeader = false, marketsStyle = false, basket }) => {
   const { t } = useTranslation();
   const [timeframe, setTimeframe] = useState<Timeframe>('1D');
 
@@ -941,8 +961,8 @@ const PriceChart: FC<{
         items={TIMEFRAME_ITEMS}
         value={timeframe}
         onChange={setTimeframe}
-        size={hideHeader ? 'lg' : 'md'}
-        bubble={hideHeader ? 'tint' : 'solid'}
+        size={marketsStyle ? 'lg' : 'md'}
+        bubble={marketsStyle ? 'tint' : 'solid'}
         layout="fill"
         aria-label={t('chartTimeframe')}
         className="mt-2"

@@ -133,8 +133,9 @@ function usePerpsRuntimeInternal({
   const [marketsError, setMarketsError] = useState(false);
 
   const infoClient = useMemo(
-    () => (active && hasPerpsConfig ? buildPerpsInfoClient({ apiUrl }) : null),
-    [active, apiUrl, hasPerpsConfig]
+    () =>
+      active && (Boolean(accountPublicKey) || publicOnly) && hasPerpsConfig ? buildPerpsInfoClient({ apiUrl }) : null,
+    [accountPublicKey, active, apiUrl, hasPerpsConfig, publicOnly]
   );
 
   const exchangeClient = useMemo(
@@ -472,7 +473,7 @@ export const PerpsRuntimeProvider: FC<PerpsRuntimeProviderProps> = ({
   children
 }) => {
   const runtime = usePerpsRuntimeInternal({ active, publicOnly, skipTransferReconcile });
-  return createElement(PerpsRuntimeContext.Provider, { value: runtime }, children);
+  return createElement(PerpsRuntimeContext.Provider, { value: active ? runtime : null }, children);
 };
 
 /**

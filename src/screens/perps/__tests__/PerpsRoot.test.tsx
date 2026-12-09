@@ -60,6 +60,7 @@ describe('PerpsRoot', () => {
     mockRuntimeState.closeOnly = false;
     usePerpsStore.setState({
       loaded: true,
+      prefsHydrated: true,
       burnerLoadError: null,
       acceptedTermsVersion: '2026-12-01',
       activeBurnerIndex: 0,
@@ -151,7 +152,7 @@ describe('PerpsRoot', () => {
   });
 
   it('shows skeleton instead of $0.00 when store is not yet loaded', () => {
-    usePerpsStore.setState({ loaded: false, acceptedTermsVersion: undefined });
+    usePerpsStore.setState({ loaded: false, prefsHydrated: false, acceptedTermsVersion: undefined });
     render(<PerpsRoot />);
     expect(screen.getByTestId('perps-root-loading')).toBeInTheDocument();
     expect(screen.queryByTestId('perps-enable-banner')).not.toBeInTheDocument();

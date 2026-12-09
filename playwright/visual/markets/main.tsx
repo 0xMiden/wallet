@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { useTranslation } from 'react-i18next';
 
 import { seedMarketsFixtureStores } from './fixture';
-import { ACCOUNT_PUB, getVisualFixtureMode, SPOT_FAUCET_SOL, useHasUnreadActivity } from './stubs';
+import { ACCOUNT_PUB, getVisualFixtureMode, SPOT_FAUCET_MIDEN, SPOT_FAUCET_SOL, useHasUnreadActivity } from './stubs';
 import AwaitFonts from '../../../src/app/a11y/AwaitFonts';
 import { Icon, IconName } from '../../../src/app/icons/v2';
 import TokenDetail from '../../../src/app/pages/TokenDetail';
@@ -206,6 +206,15 @@ function VisualApp() {
       <FlowPresentationProvider value="mobile">
         <div className="flex h-full min-h-0 w-full flex-col bg-page text-ink">
           <TokenDetail tokenId={SPOT_FAUCET_SOL} />
+        </div>
+      </FlowPresentationProvider>
+    );
+  }
+  if (screen === 'detail-spot-held') {
+    return (
+      <FlowPresentationProvider value="mobile">
+        <div className="flex h-full min-h-0 w-full flex-col bg-page text-ink">
+          <TokenDetail tokenId={SPOT_FAUCET_MIDEN} />
         </div>
       </FlowPresentationProvider>
     );
