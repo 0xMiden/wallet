@@ -209,7 +209,8 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   const [qrSheetOpen, setQrSheetOpen] = useState(false);
   const [walletSheetOpen, setWalletSheetOpen] = useState(false);
   const [slideResetKey, setSlideResetKey] = useState(0);
-  // The pending deposits whose start this mounted screen runs. The claim in storage guards every other page and mount.
+  // The pending deposits whose start this mounted screen runs. The start turn in storage guards every other page and
+  // mount.
   const startedIds = useRef(new Set<string>());
   // False after the screen is gone: a backoff series of the arrival pricing then stops before its next try.
   const screenMounted = useRef(true);
