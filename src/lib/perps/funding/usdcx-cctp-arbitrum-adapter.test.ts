@@ -1,5 +1,6 @@
 import { padHex, decodeFunctionData, encodeFunctionData, erc20Abi, parseUnits, type Address, type Hex } from 'viem';
 
+import { RelayApiError } from 'lib/evm-relay/errors';
 import type { IPerpsTransfer } from 'lib/miden/db/types';
 import { planPerpsBurnerEvmSignature } from 'lib/miden/perps-key/sign-rules';
 import { PerpsError } from 'lib/perps/errors';
@@ -1167,7 +1168,14 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       };
 
       const pollPromise = adapter.pollTransferStatus(pollRow, snap);
-      await Promise.all([expect(pollPromise).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      let pollRejectedAt20s = false;
+      void pollPromise.catch(() => {
+        pollRejectedAt20s = true;
+      });
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(pollRejectedAt20s).toBe(false);
+      expect(accountSignals[0]?.aborted).toBe(false);
+      await Promise.all([expect(pollPromise).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(40_050)]);
       expect(accountSignals[0]?.aborted).toBe(true);
       releaseAccount();
       for (let i = 0; i < 6; i += 1) {
@@ -1217,7 +1225,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       });
 
       const deductPoll = deductAdapter.pollTransferStatus(pollRow, snap);
-      await Promise.all([expect(deductPoll).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      await Promise.all([expect(deductPoll).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(60_050)]);
       expect(quoteSignals[0]?.aborted).toBe(true);
       releaseQuote();
       for (let i = 0; i < 6; i += 1) {
@@ -1280,7 +1288,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         transferStore: { add: async () => {}, update: async () => {}, listNonTerminalByBurner: async () => [] }
       });
       const clampPoll = clampAdapter.pollTransferStatus(pollRow, snap);
-      await Promise.all([expect(clampPoll).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      await Promise.all([expect(clampPoll).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(60_050)]);
       expect(clampSignals).toHaveLength(2);
       expect(clampSignals[1]?.aborted).toBe(true);
       releaseClampQuote();
@@ -1322,7 +1330,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         transferStore: { add: async () => {}, update: async () => {}, listNonTerminalByBurner: async () => [] }
       });
       const batchAbortPoll = postSignalAdapter.pollTransferStatus(pollRow, snap);
-      await Promise.all([expect(batchAbortPoll).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+      await Promise.all([expect(batchAbortPoll).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(60_050)]);
       releaseBatchSign();
       for (let i = 0; i < 6; i += 1) {
         await Promise.resolve();
@@ -2211,5 +2219,153 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         slippageBps: 50
       })
     ).resolves.toMatchObject({ feeUsd: '0.025', estimatedNetUsd: '99.975' });
+  });
+
+  it('persists pre-dispatch externalId before postRelay so dropped/timed-out relay submissions recover even at 0n balance (C-58)', async () => {
+    const snap = makeSnapshot();
+    const digest = `0x${'f2'.repeat(32)}` as Hex;
+    const txHash = `0x${'c2'.repeat(32)}` as Hex;
+    let balance = parseUnits('50', 6);
+    const rows: IPerpsTransfer[] = [
+      {
+        id: 'dep-predispatch-1',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'submitted',
+        amountUsd: '50',
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000
+      }
+    ];
+    const storeUpdate = jest.fn(async (id: string, patch: Partial<IPerpsTransfer>) => {
+      const idx = rows.findIndex(r => r.id === id);
+      if (idx >= 0) rows[idx] = { ...rows[idx]!, ...patch };
+    });
+    const perpsSignBurnerEvmOp = jest.fn(async () => ({
+      op: 'batch' as const,
+      digest,
+      signature: `0x${'44'.repeat(65)}` as Hex
+    }));
+    const submitRelayFn = jest.fn(
+      async (): Promise<{ id: Hex; state: 'pending' | 'succeeded' | 'reverted' | 'expired'; txHash?: Hex }> => {
+        // Simulate relay accepting and spending Arbitrum USDC before HTTP response drops.
+        balance = 0n;
+        throw new Error('socket hangup after /v1/relay broadcast');
+      }
+    );
+    const fetchRelayJobFn = jest.fn(
+      async (): Promise<{ id: Hex; state: 'pending' | 'succeeded' | 'reverted' | 'expired'; txHash?: Hex }> => ({
+        id: digest,
+        state: 'succeeded',
+        txHash
+      })
+    );
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: {} as PerpsExchangeClient,
+      signer: { perpsSignBurnerEvmOp } as unknown as PerpsSignerPort,
+      fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n })),
+      fetchRelayAccount: jest.fn(async () => ({
+        chainId: 42161,
+        address: BURNER,
+        mode: 'sponsor' as const,
+        executor: EXECUTOR,
+        feeRecipient: null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [{ token: ARB_USDC, balance }]
+      })),
+      submitRelayFn: submitRelayFn as never,
+      fetchRelayJobFn: fetchRelayJobFn as never,
+      getNow: () => 1_700_000_000_500,
+      transferStore: {
+        add: async () => {},
+        update: storeUpdate,
+        listNonTerminalByBurner: async () => []
+      }
+    });
+
+    await expect(adapter.pollTransferStatus(rows[0]!, snap)).rejects.toThrow('socket hangup');
+    expect(storeUpdate).toHaveBeenCalledWith('dep-predispatch-1', expect.objectContaining({ externalId: digest }));
+    expect(rows[0]!.externalId).toBe(digest);
+    expect(balance).toBe(0n);
+
+    // Next poll uses pre-persisted externalId directly and resolves completed despite 0n Arbitrum balance.
+    const signsBeforeRecovery = perpsSignBurnerEvmOp.mock.calls.length;
+    await expect(adapter.pollTransferStatus(rows[0]!, snap)).resolves.toEqual({
+      status: 'completed',
+      externalId: digest,
+      txHash
+    });
+    expect(perpsSignBurnerEvmOp).toHaveBeenCalledTimes(signsBeforeRecovery);
+
+    // Close-Only refund pre-dispatch failure preserves CLOSE_ONLY_REFUND_NOTE and recovers as 'refunded'.
+    balance = parseUnits('50', 6);
+    const refundRow: IPerpsTransfer = {
+      id: 'dep-predispatch-refund',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '50',
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000
+    };
+    rows.push(refundRow);
+    await expect(adapter.pollTransferStatus(rows[1]!, snap, { closeOnly: true })).rejects.toThrow('socket hangup');
+    fetchRelayJobFn.mockResolvedValueOnce({ id: digest, state: 'pending', txHash });
+    await expect(adapter.pollTransferStatus(rows[1]!, snap, { closeOnly: false })).resolves.toEqual({
+      status: 'settling',
+      externalId: digest,
+      txHash,
+      errorMessage: 'Returning Arbitrum USDC to Miden (Close-Only mode)'
+    });
+    await expect(adapter.pollTransferStatus(rows[1]!, snap, { closeOnly: false })).resolves.toEqual({
+      status: 'refunded',
+      externalId: digest,
+      txHash
+    });
+
+    // 404 not_found when relay never recorded pre-dispatch job falls through to relayArbitrumBatch cleanly.
+    balance = parseUnits('50', 6);
+    fetchRelayJobFn.mockRejectedValueOnce(new RelayApiError('not_found', 404, 'missing'));
+    submitRelayFn.mockResolvedValueOnce({ id: digest, state: 'succeeded', txHash });
+    const rowNotStored: IPerpsTransfer = {
+      ...refundRow,
+      id: 'dep-404-fallback',
+      externalId: digest,
+      errorMessage: undefined
+    };
+    await expect(adapter.pollTransferStatus(rowNotStored, snap)).resolves.toEqual({
+      status: 'completed',
+      externalId: digest,
+      txHash
+    });
+
+    // Expired/reverted pre-dispatch job fails if burner funds were spent, or re-submits if balance remains.
+    balance = 0n;
+    fetchRelayJobFn.mockResolvedValueOnce({ id: digest, state: 'expired', txHash });
+    await expect(adapter.pollTransferStatus(rowNotStored, snap)).resolves.toEqual({
+      status: 'failed',
+      externalId: digest,
+      txHash
+    });
+    balance = parseUnits('50', 6);
+    fetchRelayJobFn.mockResolvedValueOnce({ id: digest, state: 'expired', txHash });
+    submitRelayFn.mockResolvedValueOnce({ id: digest, state: 'succeeded', txHash });
+    await expect(adapter.pollTransferStatus(rowNotStored, snap)).resolves.toEqual({
+      status: 'completed',
+      externalId: digest,
+      txHash
+    });
   });
 });

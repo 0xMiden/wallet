@@ -911,9 +911,17 @@ describe('perps funding reconciler', () => {
         }
       });
 
+      let pollSettledAt20s = false;
+      void reconcilePollPromise.then(() => {
+        pollSettledAt20s = true;
+      });
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(pollSettledAt20s).toBe(false);
+      expect(pollSignals[0]?.aborted).toBe(false);
+
       await Promise.all([
         expect(reconcilePollPromise).resolves.toEqual({ checked: 1, updated: 0 }),
-        jest.advanceTimersByTimeAsync(15_050)
+        jest.advanceTimersByTimeAsync(45_050)
       ]);
       expect(pollSignals[0]?.aborted).toBe(true);
       releaseSlowPoll();
@@ -970,7 +978,7 @@ describe('perps funding reconciler', () => {
 
       await Promise.all([
         expect(reconcileSpotPromise).resolves.toEqual({ checked: 1, updated: 0 }),
-        jest.advanceTimersByTimeAsync(15_050)
+        jest.advanceTimersByTimeAsync(65_050)
       ]);
       expect(spotSignals[0]?.aborted).toBe(true);
       releaseInnerSpot();
@@ -1025,7 +1033,7 @@ describe('perps funding reconciler', () => {
       });
       await Promise.all([
         expect(txStatusStallPromise).resolves.toEqual({ checked: 1, updated: 0 }),
-        jest.advanceTimersByTimeAsync(15_050)
+        jest.advanceTimersByTimeAsync(65_050)
       ]);
       releaseTxStatus();
       for (let i = 0; i < 6; i += 1) {

@@ -17,6 +17,7 @@ import { field, unsignedDecimal } from 'lib/bridge/providers/xreserve/cctp-schem
 import { postCircleJson } from 'lib/bridge/providers/xreserve/circle-http';
 import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch';
 import { fetchRelayAccount, fetchRelayJob, fetchRelayQuote, submitRelay } from 'lib/evm-relay/client';
+import { RelayApiError } from 'lib/evm-relay/errors';
 import type { RelayAuthorization } from 'lib/evm-relay/types';
 import type { IPerpsTransfer } from 'lib/miden/db/types';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_FEE_USD } from 'lib/perps/config';
@@ -66,6 +67,7 @@ const SUBMITTED_PARTIAL_ARRIVAL_GRACE_MS = 600_000;
 const SUBMITTED_UNARRIVED_TTL_MS = 3_600_000;
 const ARBITRUM_RELAY_ESTIMATE_FEE_USD = '0.025';
 const DEFAULT_RELAY_DEADLINE_SEC = 10 * 60;
+export const PERPS_CCTP_RELAY_MUTEX_TIMEOUT_MS = 60_000;
 const RELAY_JOB_ID_REGEX = /^0x[0-9a-fA-F]{64}$/;
 const CLOSE_ONLY_REFUND_NOTE = 'Returning Arbitrum USDC to Miden (Close-Only mode)';
 const PENDING_LEDGER_LOOKBACK_MS = 5_000;
@@ -74,6 +76,10 @@ const PENDING_UNCONFIRMED_TTL_MS = 600_000;
 
 function isValidRelayJobId(value: string | undefined): value is Hex {
   return typeof value === 'string' && RELAY_JOB_ID_REGEX.test(value);
+}
+
+function isRelayNotFoundError(err: unknown): boolean {
+  return err instanceof RelayApiError && (err.status === 404 || err.code === 'not_found');
 }
 
 export interface QuoteXReserveDepositExitParams {
@@ -359,7 +365,8 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     snapshot: BridgeConfigSnapshot,
     pendingStatus: 'settling' | 'restored',
     signal?: AbortSignal,
-    successStatus: 'completed' | 'refunded' = 'completed'
+    successStatus: 'completed' | 'refunded' = 'completed',
+    includeRefundNote = false
   ): Promise<PerpsFundingPollResult> {
     const { cctp, relay } = assertValidPerpsCctpConfig(snapshot);
     const job = await readRelayJob({ id: externalId, chainId: cctp.chainId }, relay, signal);
@@ -369,7 +376,8 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     return {
       status,
       externalId: job.id,
-      txHash: job.txHash
+      txHash: job.txHash,
+      ...(includeRefundNote && job.state === 'pending' ? { errorMessage: CLOSE_ONLY_REFUND_NOTE } : {})
     };
   }
 
@@ -677,6 +685,16 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     const signedBatch = await signBurnerOp(row.accountId, row.burnerIndex, signBatchReq, signal);
     if (signedBatch.op !== 'batch') throw new Error('Expected batch signature');
 
+    const preDispatchJobId = isValidRelayJobId(signedBatch.digest) ? signedBatch.digest : undefined;
+    if (preDispatchJobId && row.externalId !== preDispatchJobId) {
+      await transferStore.update(row.id, {
+        externalId: preDispatchJobId,
+        updatedAt: getNow(),
+        ...(closeOnlyRefund ? { errorMessage: CLOSE_ONLY_REFUND_NOTE } : {})
+      });
+      throwIfAborted(signal);
+    }
+
     const job = await postRelay(
       {
         chainId: cctp.chainId,
@@ -716,10 +734,13 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     outerSignal?: AbortSignal
   ): Promise<PerpsFundingPollResult> {
     throwIfAborted(outerSignal);
-    return withPerpsMutex(`perps-relay:${row.burnerAddress.toLowerCase()}`, innerSignal =>
-      withLinkedSignal(outerSignal, innerSignal, signal =>
-        relayArbitrumBatchUnlocked(row, snapshot, mode, closeOnlyRefund, signal)
-      )
+    return withPerpsMutex(
+      `perps-relay:${row.burnerAddress.toLowerCase()}`,
+      innerSignal =>
+        withLinkedSignal(outerSignal, innerSignal, signal =>
+          relayArbitrumBatchUnlocked(row, snapshot, mode, closeOnlyRefund, signal)
+        ),
+      PERPS_CCTP_RELAY_MUTEX_TIMEOUT_MS
     );
   }
 
@@ -975,10 +996,41 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         }
         return pollRelayJobReadOnly(row.externalId, snapshot, 'restored', signal);
       }
+      const isRefund = row.direction === 'deposit' && row.errorMessage === CLOSE_ONLY_REFUND_NOTE;
+      const successStatus = isRefund ? 'refunded' : 'completed';
       if (row.status === 'settling' && isValidRelayJobId(row.externalId)) {
-        const successStatus =
-          row.direction === 'deposit' && row.errorMessage === CLOSE_ONLY_REFUND_NOTE ? 'refunded' : 'completed';
-        return pollRelayJobReadOnly(row.externalId, snapshot, 'settling', signal, successStatus);
+        return pollRelayJobReadOnly(row.externalId, snapshot, 'settling', signal, successStatus, isRefund);
+      }
+      if (isValidRelayJobId(row.externalId)) {
+        try {
+          const recovered = await pollRelayJobReadOnly(
+            row.externalId,
+            snapshot,
+            'settling',
+            signal,
+            successStatus,
+            isRefund
+          );
+          if (recovered.status !== 'failed') {
+            return recovered;
+          }
+          const { cctp, relay, relayChain } = assertValidPerpsCctpConfig(snapshot);
+          const account = await readRelayAccount(
+            relayChain,
+            row.burnerAddress.toLowerCase() as Address,
+            [cctp.usdc],
+            relay,
+            signal
+          );
+          if ((account.balances[0]?.balance ?? 0n) < MIN_CCTP_BURN_UNITS) {
+            return recovered;
+          }
+        } catch (err) {
+          throwIfAborted(signal);
+          if (!isRelayNotFoundError(err)) {
+            throw err;
+          }
+        }
       }
       const closeOnlyRefund = opts?.closeOnly === true && row.direction === 'deposit';
       const mode = closeOnlyRefund ? 'withdraw' : row.direction;
