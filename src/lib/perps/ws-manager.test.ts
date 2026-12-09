@@ -98,6 +98,37 @@ describe('perps ws-manager', () => {
     expect(socket.sent).toContainEqual({ method: 'unsubscribe', subscription });
   });
 
+  it('retains a paused subscription and only reconnects once when resumed', () => {
+    const manager = buildPerpsWsManager({
+      wsUrl: 'wss://hl.test/ws',
+      WebSocketCtor: FakeSocket,
+      heartbeatMs: 1_000
+    });
+    const handler = jest.fn();
+    const subscription = { type: 'l2Book', coin: 'BTC' } as const;
+    manager.pause();
+    const unsubscribe = manager.subscribe(subscription, handler);
+    expect(FakeSocket.instances).toHaveLength(0);
+    expect(manager.isFeedStale()).toBe(false);
+
+    manager.resume();
+    const socket = FakeSocket.instances[0]!;
+    socket.emitOpen();
+    manager.resume();
+    jest.advanceTimersByTime(1_000);
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(socket.sent).toEqual([{ method: 'subscribe', subscription }, { method: 'ping' }]);
+
+    jest.spyOn(socket, 'close').mockImplementationOnce(() => {
+      throw new Error('Socket already closed');
+    });
+    manager.reset();
+    unsubscribe();
+    jest.advanceTimersByTime(2_000);
+    expect(manager.getStatus()).toBe('disconnected');
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
   it('retries when the socket cannot be constructed and stops retrying after unsubscribe', () => {
     let attempts = 0;
     class IntermittentSocket extends FakeSocket {

@@ -12,7 +12,11 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
 import { midenAccountRefToXReserveRecipient } from 'lib/usdcx/recipient';
 
-import { buildUsdcxCctpArbitrumAdapter, quoteXReserveDepositExit } from './usdcx-cctp-arbitrum-adapter';
+import {
+  buildUsdcxCctpArbitrumAdapter,
+  HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2,
+  quoteXReserveDepositExit
+} from './usdcx-cctp-arbitrum-adapter';
 
 const mockFetchRelayJob = jest.fn();
 jest.mock('lib/evm-relay/client', () => {
@@ -1939,7 +1943,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       sequence: 0n,
       feeTokens: [],
       allowedTargets: null,
-      balances: [{ token: ARB_USDC, balance: 0n }]
+      balances: []
     }));
     const fetchUserNonFundingLedgerUpdates = jest.fn();
 
@@ -2224,6 +2228,21 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         destinationUsdc: ARB_USDC,
         snapshot: xReserveSnap
       };
+      await expect(
+        quoteXReserveDepositExit({ ...quoteParams, snapshot: { ...xReserveSnap, config: null } })
+      ).resolves.toBeNull();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+
+      const { supportedEvmChains, ...xReserveConfig } = xReserveSnap.config!;
+      await expect(
+        quoteXReserveDepositExit({
+          ...quoteParams,
+          snapshot: {
+            ...xReserveSnap,
+            config: { ...xReserveConfig, supportedEvmChains: { ethereum: supportedEvmChains!.ethereum! } }
+          }
+        })
+      ).resolves.toEqual({ feeUsd: '1', receivedUsd: '999' });
       await expect(quoteXReserveDepositExit(quoteParams)).resolves.toEqual({ feeUsd: '1', receivedUsd: '999' });
 
       batches = [];
@@ -2266,7 +2285,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     const snap = makeSnapshot();
     const digest = `0x${'f2'.repeat(32)}` as Hex;
     const txHash = `0x${'c2'.repeat(32)}` as Hex;
-    let balance = parseUnits('50', 6);
+    let balance: bigint | undefined = parseUnits('50', 6);
     const rows: IPerpsTransfer[] = [
       {
         id: 'dep-predispatch-1',
@@ -2321,7 +2340,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
-        balances: [{ token: ARB_USDC, balance }]
+        balances: balance === undefined ? [] : [{ token: ARB_USDC, balance }]
       })),
       submitRelayFn: submitRelayFn as never,
       fetchRelayJobFn: fetchRelayJobFn as never,
@@ -2398,7 +2417,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     });
 
     // Expired/reverted pre-dispatch job fails if burner funds were spent, or re-submits if balance remains.
-    balance = 0n;
+    balance = undefined;
     fetchRelayJobFn.mockResolvedValueOnce({ id: digest, state: 'expired', txHash });
     await expect(adapter.pollTransferStatus(rowNotStored, snap)).resolves.toEqual({
       status: 'failed',
@@ -2949,7 +2968,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       ...snap,
       config: {
         ...snap.config!,
-        supportedEvmChains: {}
+        supportedEvmChains: { arbitrum: snap.config!.supportedEvmChains!.arbitrum! }
       }
     };
     const rows: IPerpsTransfer[] = [];
@@ -2992,6 +3011,8 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
 
     // 1. Missing xReserve executor config fails availability, quoteWithdraw, and executeWithdraw even for >= $6,
     //    while complete config keeps withdrawal availability enabled.
+    const testnet = makeSnapshot({ isTestnet: true, arbUsdc: HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2 });
+    expect(adapter.isAvailable(testnet, 'withdraw')).toBe(true);
     expect(adapter.isAvailable(snap, 'withdraw')).toBe(true);
     expect(adapter.isAvailable(missingExecSnap, 'withdraw')).toBe(false);
     await expect(

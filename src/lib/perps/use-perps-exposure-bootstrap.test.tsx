@@ -591,6 +591,37 @@ describe('usePerpsExposureBootstrap', () => {
     expect(isMissingEvmKeyError({})).toBe(false);
   });
 
+  it('retains previous spot funds and orders when their queries fail', async () => {
+    const infoClient = {
+      fetchClearinghouseState: mockFetchClearinghouseState,
+      fetchSpotClearinghouseState: mockFetchSpotClearinghouseState,
+      fetchFrontendOpenOrders: mockFetchFrontendOpenOrders,
+      fetchUserRole: mockFetchUserRole
+    } as unknown as Parameters<typeof fetchBurnerAccountSnapshot>[0];
+    const prior = {
+      burnerIndex: 0,
+      address: B0,
+      userRole: 'user' as const,
+      activated: true,
+      accountValueUsd: '0',
+      withdrawableUsd: '0',
+      spotUsdcUsd: '8',
+      clearinghouse: null,
+      openOrders: [{ coin: 'BTC', side: 'B' as const, limitPx: '100', sz: '1', oid: 1, timestamp: 1, origSz: '1' }],
+      updatedAt: 100
+    };
+    mockFetchClearinghouseState.mockResolvedValueOnce(null);
+    mockFetchSpotClearinghouseState.mockRejectedValueOnce(new Error('Spot unavailable'));
+    mockFetchFrontendOpenOrders.mockRejectedValueOnce(new Error('Orders unavailable'));
+
+    const result = await fetchBurnerAccountSnapshot(infoClient, { index: 0, address: B0 }, prior);
+    expect(result).toMatchObject({
+      ok: false,
+      snapshot: { activated: true, spotUsdcUsd: '8', openOrders: prior.openOrders }
+    });
+    expect(mockFetchUserRole).not.toHaveBeenCalled();
+  });
+
   it('marks hasActiveTransfers and hasAnyExposure true when non-terminal non-restored perpsTransfers exist despite $0 HyperCore balance', async () => {
     mockStorageGet.mockResolvedValue({
       perps_prefs_v1: { proMode: false, slippageBps: 50, builderFeeConsentedBps: 0, acceptedTermsVersion: '1' }

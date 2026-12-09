@@ -1660,6 +1660,23 @@ describe('near-intents perps funding adapter', () => {
       expect.any(AbortSignal)
     );
 
+    const roleAbort = Object.assign(new Error('Role lookup cancelled'), { name: 'AbortError' });
+    fetchUserRole.mockRejectedValueOnce(roleAbort);
+    const priorClassTransfers = usdClassTransfer.mock.calls.length;
+    const priorSpotSends = spotSend.mock.calls.length;
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: testnet,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '6.60',
+        slippageBps: 50
+      })
+    ).rejects.toBe(roleAbort);
+    expect(usdClassTransfer).toHaveBeenCalledTimes(priorClassTransfers);
+    expect(spotSend).toHaveBeenCalledTimes(priorSpotSends);
+
     // 4. Rejects amounts <= $1 with RangeError.
     for (const small of ['1', '0.5']) {
       await expect(

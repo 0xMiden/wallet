@@ -37,7 +37,8 @@ jest.mock('lib/perps/funding/default-adapters', () => ({
 const mockUsdClassTransfer = jest.fn().mockResolvedValue({});
 const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
 let mockCloseOnly = false;
-let mockHasHardwareProtector = false;
+let mockHasHardwareProtector: boolean | null = false;
+let mockInfoAvailable = true;
 let mockIsTestnet = false;
 
 jest.mock('app/hooks/useHardwareProtector', () => ({
@@ -63,7 +64,7 @@ jest.mock('../usePerpsRuntime', () => ({
       termsVersion: 'v1'
     },
     accountPublicKey: 'mid1acct',
-    infoClient: {},
+    infoClient: mockInfoAvailable ? {} : null,
     exchangeClient: { usdClassTransfer: mockUsdClassTransfer },
     refreshSnapshot: mockRefreshSnapshot
   })
@@ -83,6 +84,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     delete (mockAdapter as PerpsFundingAdapter).getMinWithdrawUsd;
     mockCloseOnly = false;
     mockHasHardwareProtector = false;
+    mockInfoAvailable = true;
     mockIsTestnet = false;
     mockAdapter.isAvailable.mockReturnValue(true);
     mockAdapter.quoteDeposit.mockResolvedValue({
@@ -253,6 +255,45 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     await waitFor(() => {
       expect(mockAdapter.executeWithdraw).toHaveBeenCalledWith(expect.objectContaining({ credential: undefined }));
     });
+  });
+
+  it('does not quote withdrawal or offer spot transfer without a trading address', () => {
+    usePerpsStore.setState({ burners: [], burnerSnapshots: {} });
+    render(<PerpsWithdraw />);
+
+    expect(screen.getByTestId('perps-withdraw-submit')).toBeDisabled();
+    expect(screen.queryByTestId('perps-transfer-spot-to-perp')).not.toBeInTheDocument();
+    expect(mockAdapter.quoteWithdraw).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('does not quote a withdrawal while the funding client is unavailable', () => {
+    mockInfoAvailable = false;
+    render(<PerpsWithdraw />);
+
+    expect(screen.getByTestId('perps-withdraw-submit')).toBeDisabled();
+    expect(screen.queryByText('perpsWithdrawNetRow')).not.toBeInTheDocument();
+    expect(mockAdapter.quoteWithdraw).not.toHaveBeenCalled();
+  });
+
+  it('keeps a quoted withdrawal disabled during the protector probe and clears the quote with the amount', async () => {
+    mockHasHardwareProtector = null;
+    usePerpsStore.setState({ activeBurnerIndex: 99 });
+    render(<PerpsWithdraw />);
+
+    expect(await screen.findByText('perpsWithdrawNetRow')).toBeInTheDocument();
+    expect(mockAdapter.quoteWithdraw).toHaveBeenCalledWith(expect.objectContaining({ burnerIndex: 0 }));
+    const submit = screen.getByTestId('perps-withdraw-submit');
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(screen.queryByTestId('perps-withdraw-password')).not.toBeInTheDocument();
+    expect(mockAdapter.executeWithdraw).not.toHaveBeenCalled();
+
+    mockAdapter.quoteWithdraw.mockClear();
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '' } });
+    expect(submit).toHaveAccessibleName('perpsWithdrawConfirmCta:{"amount":"0"}');
+    expect(screen.queryByText('perpsWithdrawNetRow')).not.toBeInTheDocument();
+    expect(mockAdapter.quoteWithdraw).not.toHaveBeenCalled();
   });
 
   it('keeps deposits disabled in Close-Only mode even when a quote is available', async () => {

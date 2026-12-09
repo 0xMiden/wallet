@@ -110,6 +110,30 @@ describe('perps margin & One-Way risk math', () => {
     expect(Number(flip.estimatedRealizedPnl)).toBeCloseTo(20);
   });
 
+  it('preserves a flat preview for a zero-size order and calculates short-side changes', () => {
+    expect(computeOneWayPreview(null, 'short', '0', '100')).toMatchObject({
+      resultingSide: null,
+      resultingSzi: '0',
+      resultingEntryPx: null,
+      estimatedRealizedPnl: '0'
+    });
+    expect(computeOneWayPreview(null, 'short', '2', '100')).toMatchObject({
+      effect: 'open',
+      resultingSide: 'short',
+      resultingSzi: '-2'
+    });
+    expect(computeOneWayPreview({ szi: '-2', entryPx: '100' }, 'short', '2', '120')).toMatchObject({
+      effect: 'increase',
+      resultingSide: 'short',
+      resultingSzi: '-4',
+      resultingEntryPx: '110'
+    });
+    expect(computeOneWayPreview({ szi: '-2', entryPx: '100' }, 'long', '2', '90')).toMatchObject({
+      effect: 'close',
+      estimatedRealizedPnl: '20'
+    });
+  });
+
   it('rejects SL past liquidation price for both Long and Short positions', () => {
     expect(
       validateTpSl({
