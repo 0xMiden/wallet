@@ -58,6 +58,8 @@ export class Vault {
   // The unlock backfill of the relay EVM address. It does nothing in the mock: the mock has no EVM key to derive from.
   async backfillRelayEvmAddresses() {}
 
+  async rewrapHotKeys() {}
+
   // Best-effort post-unlock backfill of guardianEndpoint onto legacy Guardian
   // accounts (#408 stage 2) — a no-op in the mock (no accounts to resolve).
   async backfillGuardianEndpoints() {}

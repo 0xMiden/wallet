@@ -5,13 +5,29 @@ import android.security.keystore.StrongBoxUnavailableException
 import androidx.biometric.BiometricManager
 import java.math.BigInteger
 
-/// Raised when the wrapped blob cannot be decrypted under ANY OAEP
-/// parameter set the current OS/key authorization allows — a blob/key
-/// mismatch (e.g. an MGF1-SHA-256 blob whose key lost that authorization
-/// in an OS upgrade), NOT a hardware failure. Surfaced to JS as
-/// UNWRAP_FAILED so it reads as "rotate the hot key", never as defective
-/// secure hardware.
+/// Raised when the wrapper key exists but cannot decrypt the blob: a legacy
+/// blob that no OAEP parameter set of the current OS/key authorization
+/// opens (e.g. an MGF1-SHA-256 blob whose key lost that authorization in an
+/// OS upgrade), or an AES-GCM blob whose tag does not verify. This is a
+/// blob/key mismatch, NOT a hardware failure. JS gets UNWRAP_FAILED, so it
+/// reads as "rotate the hot key", never as defective secure hardware.
 class UnwrapFailedException(message: String, cause: Throwable?) : Exception(message, cause)
+
+/// The four wire formats of a native hot-key blob. `legacy` formats are
+/// wrapped under a Keystore RSA key (read-only now). The other formats are
+/// wrapped under a Keystore AES-256-GCM key.
+enum class HotKeyBlobFormat(val falcon: Boolean, val legacy: Boolean) {
+    LEGACY_ECDSA(falcon = false, legacy = true),
+    LEGACY_FALCON(falcon = true, legacy = true),
+    AES_ECDSA(falcon = false, legacy = false),
+    AES_FALCON(falcon = true, legacy = false)
+}
+
+/// A blob that passed the strict parse. `suffix` is the base64 tag text as it
+/// is in the blob; the Keystore alias is derived from it.
+class ParsedHotKeyBlob(val format: HotKeyBlobFormat, val suffix: String, val payload: ByteArray) {
+    val alias: String get() = HotKeyLogic.aliasFor(format, suffix)
+}
 
 /// Pure logic split out of HotKeyPlugin so it is coverable by plain JUnit
 /// tests (no Android Keystore, emulator, or Robolectric): wire-format
@@ -38,28 +54,48 @@ object HotKeyLogic {
             BiometricManager.Authenticators.BIOMETRIC_STRONG
         }
 
-    // Wire-format bounds: 16-byte tag suffix (24 b64 chars) + ':' +
-    // RSA-2048 OAEP payload (exactly 256 bytes, 344 b64 chars). Enforced
-    // before any decode so a hostile JS caller can't force large native
-    // allocations or address arbitrary Keystore aliases.
+    // Wire formats. The plugin enforces the bounds before any decode, so a
+    // hostile JS caller cannot force large native allocations or address
+    // arbitrary Keystore aliases.
+    //
+    //   legacy ECDSA  <suffix>:<payload>             payload = RSA-2048 OAEP (256 bytes)
+    //   legacy Falcon falcon:<suffix>:<payload>      payload = OAEP(AES key) || nonce || GCM(secret)
+    //   AES ECDSA     v2:<suffix>:<payload>          payload = nonce || GCM(secret) (60 bytes)
+    //   AES Falcon    falcon:v2:<suffix>:<payload>   payload = nonce || GCM(secret) (1309 bytes)
+    //
+    // <suffix> is base64 of 16 random bytes (24 characters). A legacy suffix
+    // is always 24 characters, so a legacy blob can never start with "v2:"
+    // or "falcon:v2:". The marker is the only thing that selects the format.
     const val TAG_SUFFIX_BYTES = 16
     const val RSA_PAYLOAD_BYTES = 256
     const val MAX_CIPHERTEXT_CHARS = 512
     const val FALCON_PREFIX = "falcon:"
     const val FALCON_KEY_ALIAS_PREFIX = KEY_ALIAS_PREFIX + "falcon."
+    const val ECDSA_SECRET_BYTES = 32
     const val FALCON_SECRET_BYTES = 1281
     const val FALCON_NONCE_BYTES = 12
     const val FALCON_AUTH_TAG_BYTES = 16
     private const val FALCON_PAYLOAD_BYTES = RSA_PAYLOAD_BYTES + FALCON_NONCE_BYTES +
         FALCON_SECRET_BYTES + FALCON_AUTH_TAG_BYTES
-    private const val MAX_FALCON_CIPHERTEXT_CHARS = 2200
+    const val MAX_FALCON_CIPHERTEXT_CHARS = 2200
+
+    // AES-256-GCM wrap. The Keystore makes the 12-byte nonce; the tag is 128 bits.
+    const val AES_VERSION_MARKER = "v2"
+    const val AES_BLOB_PREFIX = AES_VERSION_MARKER + ":"
+    const val AES_FALCON_BLOB_PREFIX = FALCON_PREFIX + AES_BLOB_PREFIX
+    const val AES_KEY_ALIAS_PREFIX = KEY_ALIAS_PREFIX + "aes."
+    const val AES_FALCON_KEY_ALIAS_PREFIX = AES_KEY_ALIAS_PREFIX + "falcon."
+    const val AES_NONCE_BYTES = 12
+    const val AES_TAG_BYTES = 16
+    const val AES_ECDSA_PAYLOAD_BYTES = AES_NONCE_BYTES + ECDSA_SECRET_BYTES + AES_TAG_BYTES
+    const val AES_FALCON_PAYLOAD_BYTES = AES_NONCE_BYTES + FALCON_SECRET_BYTES + AES_TAG_BYTES
 
     /// Stable reject codes shared by the sign/reveal error mapping — see
     /// HotKeyPlugin.rejectClassified for the JS-facing messages:
     ///   BAD_CIPHERTEXT   — wire-format violation, nothing was attempted
-    ///   UNWRAP_FAILED    — key exists but can't decrypt this blob under any
-    ///                      allowed OAEP params → remedy is hot-key rotation,
-    ///                      NOT a hardware report
+    ///   UNWRAP_FAILED    — key exists but can't decrypt this blob (no allowed
+    ///                      OAEP params, or the AES-GCM tag does not verify)
+    ///                      → remedy is hot-key rotation, NOT a hardware report
     ///   KEY_INVALIDATED  — Keystore invalidated the key (e.g. legacy
     ///                      auth-bound key after biometric re-enrollment) →
     ///                      remedy is also rotation
@@ -67,14 +103,34 @@ object HotKeyLogic {
     ///   GENERIC          — everything else (no stable code attached)
     enum class RejectCode { BAD_CIPHERTEXT, UNWRAP_FAILED, KEY_INVALIDATED, HARDWARE_UNAVAILABLE, GENERIC }
 
-    /// Parse the ECDSA or Falcon wire format and bound allocations before decoding.
-    /// The scheme picks an independent alias namespace and payload length.
-    fun parseCiphertext(ct: String, decodeB64: (String) -> ByteArray): Pair<String, ByteArray> {
-        val falcon = ct.startsWith(FALCON_PREFIX)
-        val maxChars = if (falcon) MAX_FALCON_CIPHERTEXT_CHARS else MAX_CIPHERTEXT_CHARS
+    /// Select the wire format from the prefix only. This reads at most the
+    /// first 10 characters and does not validate the rest.
+    fun detectFormat(ct: String): HotKeyBlobFormat = when {
+        ct.startsWith(AES_FALCON_BLOB_PREFIX) -> HotKeyBlobFormat.AES_FALCON
+        ct.startsWith(FALCON_PREFIX) -> HotKeyBlobFormat.LEGACY_FALCON
+        ct.startsWith(AES_BLOB_PREFIX) -> HotKeyBlobFormat.AES_ECDSA
+        else -> HotKeyBlobFormat.LEGACY_ECDSA
+    }
+
+    /// Strict parse of all four wire formats. The length bound applies before
+    /// any other work, and the decoder runs only on input that passed the
+    /// bound. Every fault throws IllegalArgumentException (BAD_CIPHERTEXT).
+    fun parseBlob(ct: String, decodeB64: (String) -> ByteArray): ParsedHotKeyBlob {
+        val format = detectFormat(ct)
+        val maxChars = if (format.falcon) MAX_FALCON_CIPHERTEXT_CHARS else MAX_CIPHERTEXT_CHARS
         if (ct.length > maxChars) {
             throw IllegalArgumentException("Hot-key ciphertext too large")
         }
+        return if (format.legacy) parseLegacy(ct, format, decodeB64) else parseAes(ct, format, decodeB64)
+    }
+
+    /// Legacy parse. Its rules are the rules of the builds that wrote legacy
+    /// blobs; keep them as they are, so every stored legacy blob stays valid.
+    private fun parseLegacy(
+        ct: String,
+        format: HotKeyBlobFormat,
+        decodeB64: (String) -> ByteArray
+    ): ParsedHotKeyBlob {
         val parts = ct.removePrefix(FALCON_PREFIX).split(":", limit = 2)
         if (parts.size != 2 || parts[0].isEmpty()) {
             throw IllegalArgumentException("Malformed hot-key ciphertext")
@@ -84,12 +140,82 @@ object HotKeyLogic {
             throw IllegalArgumentException("Malformed hot-key ciphertext tag")
         }
         val payload = decodeB64(parts[1])
-        val expectedSize = if (falcon) FALCON_PAYLOAD_BYTES else RSA_PAYLOAD_BYTES
+        val expectedSize = if (format.falcon) FALCON_PAYLOAD_BYTES else RSA_PAYLOAD_BYTES
         if (payload.size != expectedSize) {
             throw IllegalArgumentException("Malformed hot-key ciphertext payload")
         }
-        val alias = (if (falcon) FALCON_KEY_ALIAS_PREFIX else KEY_ALIAS_PREFIX) + parts[0]
-        return alias to payload
+        return ParsedHotKeyBlob(format, parts[0], payload)
+    }
+
+    /// AES parse. Each segment must have its exact base64 length and only
+    /// base64 characters before the decoder sees it.
+    private fun parseAes(
+        ct: String,
+        format: HotKeyBlobFormat,
+        decodeB64: (String) -> ByteArray
+    ): ParsedHotKeyBlob {
+        val body = ct.substring(if (format.falcon) AES_FALCON_BLOB_PREFIX.length else AES_BLOB_PREFIX.length)
+        val parts = body.split(":")
+        if (parts.size != 2) {
+            throw IllegalArgumentException("Malformed hot-key ciphertext")
+        }
+        val suffixText = parts[0]
+        val payloadText = parts[1]
+        val payloadBytes = aesPayloadBytes(format.falcon)
+        if (suffixText.length != base64Chars(TAG_SUFFIX_BYTES) || !isStrictBase64(suffixText)) {
+            throw IllegalArgumentException("Malformed hot-key ciphertext tag")
+        }
+        if (payloadText.length != base64Chars(payloadBytes) || !isStrictBase64(payloadText)) {
+            throw IllegalArgumentException("Malformed hot-key ciphertext payload")
+        }
+        if (decodeB64(suffixText).size != TAG_SUFFIX_BYTES) {
+            throw IllegalArgumentException("Malformed hot-key ciphertext tag")
+        }
+        val payload = decodeB64(payloadText)
+        if (payload.size != payloadBytes) {
+            throw IllegalArgumentException("Malformed hot-key ciphertext payload")
+        }
+        return ParsedHotKeyBlob(format, suffixText, payload)
+    }
+
+    /// Build an AES-format blob from the base64 suffix and base64 payload.
+    fun packAesBlob(falcon: Boolean, suffix: String, payloadB64: String): String =
+        (if (falcon) AES_FALCON_BLOB_PREFIX else AES_BLOB_PREFIX) + suffix + ":" + payloadB64
+
+    /// Keystore alias of a legacy RSA wrapper key.
+    fun legacyAliasFor(falcon: Boolean, suffix: String): String =
+        (if (falcon) FALCON_KEY_ALIAS_PREFIX else KEY_ALIAS_PREFIX) + suffix
+
+    /// Keystore alias of an AES wrapper key. Base64 has no '.', so this
+    /// namespace never overlaps the legacy one for any suffix.
+    fun aesAliasFor(falcon: Boolean, suffix: String): String =
+        (if (falcon) AES_FALCON_KEY_ALIAS_PREFIX else AES_KEY_ALIAS_PREFIX) + suffix
+
+    fun aliasFor(format: HotKeyBlobFormat, suffix: String): String =
+        if (format.legacy) legacyAliasFor(format.falcon, suffix) else aesAliasFor(format.falcon, suffix)
+
+    fun secretBytes(falcon: Boolean): Int = if (falcon) FALCON_SECRET_BYTES else ECDSA_SECRET_BYTES
+
+    fun aesPayloadBytes(falcon: Boolean): Int = if (falcon) AES_FALCON_PAYLOAD_BYTES else AES_ECDSA_PAYLOAD_BYTES
+
+    /// Length of padded base64 text for `bytes` bytes.
+    fun base64Chars(bytes: Int): Int = ((bytes + 2) / 3) * 4
+
+    /// True for padded standard base64 text: only A-Z, a-z, 0-9, '+', '/',
+    /// and at most two '=' at the end. No whitespace and no line breaks.
+    fun isStrictBase64(s: String): Boolean {
+        if (s.isEmpty() || s.length % 4 != 0) return false
+        val padding = when {
+            s.endsWith("==") -> 2
+            s.endsWith("=") -> 1
+            else -> 0
+        }
+        for (i in 0 until s.length - padding) {
+            val c = s[i]
+            val ok = c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c == '+' || c == '/'
+            if (!ok) return false
+        }
+        return true
     }
 
     /// The rejection-sampling predicate for a secp256k1 private scalar:
@@ -113,6 +239,7 @@ object HotKeyLogic {
     fun classify(e: Exception): RejectCode = when {
         e is IllegalArgumentException -> RejectCode.BAD_CIPHERTEXT
         e is UnwrapFailedException -> RejectCode.UNWRAP_FAILED
+        e is javax.crypto.AEADBadTagException -> RejectCode.UNWRAP_FAILED
         e is android.security.keystore.KeyPermanentlyInvalidatedException -> RejectCode.KEY_INVALIDATED
         isHardwareUnavailable(e) -> RejectCode.HARDWARE_UNAVAILABLE
         else -> RejectCode.GENERIC

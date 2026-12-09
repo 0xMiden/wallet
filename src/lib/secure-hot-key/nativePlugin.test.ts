@@ -19,12 +19,14 @@ const mockGenerateHotKey = jest.fn();
 const mockSignWithHotKey = jest.fn();
 const mockDeleteHotKey = jest.fn();
 const mockRevealHotKey = jest.fn();
+const mockRewrapHotKey = jest.fn();
 jest.mock('./hotKeyPlugin', () => ({
   HotKey: {
     generateHotKey: (...a: unknown[]) => mockGenerateHotKey(...a),
     signWithHotKey: (...a: unknown[]) => mockSignWithHotKey(...a),
     deleteHotKey: (...a: unknown[]) => mockDeleteHotKey(...a),
-    revealHotKey: (...a: unknown[]) => mockRevealHotKey(...a)
+    revealHotKey: (...a: unknown[]) => mockRevealHotKey(...a),
+    rewrapHotKey: (...a: unknown[]) => mockRewrapHotKey(...a)
   }
 }));
 
@@ -111,6 +113,50 @@ const sharedForwardingSpec = (label: 'iOS' | 'Android', setPlatform: () => void)
         'Invalid raw Falcon hot key'
       );
       expect(mockGenerateHotKey).not.toHaveBeenCalled();
+    });
+
+    it('rewrapHotKey returns the new blob that native made for an older one', async () => {
+      mockRewrapHotKey.mockResolvedValue({ ciphertext: 'v2:tag:handle' });
+
+      await expect(secureHotKey.rewrapHotKey('tag:payload')).resolves.toBe('v2:tag:handle');
+      expect(mockRewrapHotKey).toHaveBeenCalledWith({ ciphertext: 'tag:payload' });
+    });
+
+    it('rewrapHotKey returns the same blob when native changed nothing', async () => {
+      mockRewrapHotKey.mockResolvedValue({ ciphertext: 'falcon:v2:tag:handle' });
+
+      await expect(secureHotKey.rewrapHotKey('falcon:v2:tag:handle')).resolves.toBe('falcon:v2:tag:handle');
+    });
+
+    it('rewrapHotKey refuses a blob that would sign through the JS fallback', async () => {
+      mockRewrapHotKey.mockResolvedValue({ ciphertext: 'deadbeef' });
+
+      await expect(secureHotKey.rewrapHotKey('tag:payload')).rejects.toThrow(
+        'Native plugin returned an invalid rewrapped hot key'
+      );
+    });
+
+    it.each([
+      ['an ECDSA blob that came back as Falcon', 'tag:payload', 'falcon:v2:tag:handle'],
+      ['a Falcon blob that came back as ECDSA', 'falcon:tag:payload', 'v2:tag:handle']
+    ])('rewrapHotKey refuses %s', async (_name, stored, returned) => {
+      mockRewrapHotKey.mockResolvedValue({ ciphertext: returned });
+
+      await expect(secureHotKey.rewrapHotKey(stored)).rejects.toThrow(
+        'Native plugin returned an invalid rewrapped hot key'
+      );
+    });
+
+    it('rewrapHotKey passes a native failure on and shows no prompt', async () => {
+      mockRewrapHotKey.mockRejectedValue(Object.assign(new Error('gone'), { code: 'KEY_NOT_FOUND' }));
+
+      await expect(secureHotKey.rewrapHotKey('tag:payload')).rejects.toThrow('gone');
+      expect(mockReportHotKeyHardwareFailure).not.toHaveBeenCalled();
+    });
+
+    it('rewrapHotKey leaves a JS-fallback blob alone and does not call native', async () => {
+      await expect(secureHotKey.rewrapHotKey('deadbeef')).resolves.toBe('deadbeef');
+      expect(mockRewrapHotKey).not.toHaveBeenCalled();
     });
 
     it('generateHotKey reports (without failing) when native carries a strongBoxError', async () => {

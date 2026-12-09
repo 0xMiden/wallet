@@ -62,7 +62,13 @@ export type TelemetryOperation =
   // saw the end of still reports that it started.
   | 'service_prover'
   | 'service_node'
-  | 'service_network';
+  | 'service_network'
+  // Not transactions: the move of a device-wrapped key to the current wrap
+  // format, which the wallet does by itself at unlock. `completed` is one key
+  // kind that moved; `errored` is one attempt that failed and left the old wrap
+  // in use. The key kind is in the name, as for the services above.
+  | 'rewrap_vault_key'
+  | 'rewrap_hot_key';
 
 export type TelemetryResult = 'completed' | 'cancelled' | 'errored';
 
