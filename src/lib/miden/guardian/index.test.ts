@@ -2351,7 +2351,9 @@ describe('MultisigService', () => {
 
       await service.sync();
 
-      expect(wasmLockOptionsSeen).toEqual([{ watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-sync' }]);
+      expect(wasmLockOptionsSeen).toEqual([
+        { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-sync', queueKind: expect.any(Function) }
+      ]);
     });
 
     it('rethrows immediately for non-nonce errors', async () => {
@@ -5007,7 +5009,7 @@ describe('MultisigService', () => {
   });
 
   describe('sync de-duplication', () => {
-    it('coalesces overlapping sync() calls onto a single in-flight run', async () => {
+    it('prioritizes a shared periodic sync when a submitted send joins it', async () => {
       let resolveSync: () => void = () => {};
       const syncState = jest.fn(
         () =>
@@ -5018,22 +5020,30 @@ describe('MultisigService', () => {
       const multisig = makeMultisig({ syncState });
       const service = new MultisigService(multisig as never, {} as never, 'https://x');
 
-      const first = service.sync();
-      const second = service.sync();
-      expect(first).toBe(second); // second tick reuses the in-flight promise
+      const first = service.sync({ reuseLocalAccount: true });
+      expect(service.sync()).toBe(first);
+      const { queueKind } = wasmLockOptionsSeen.at(-1) as WasmClientLockOptions;
+      expect(typeof queueKind === 'function' && queueKind()).toBeUndefined();
+
+      expect(service.sync({ postSubmit: true })).toBe(first);
+      expect(typeof queueKind === 'function' && queueKind()).toBe('guardian-post-submit');
 
       await Promise.resolve();
       resolveSync();
       await first;
       expect(syncState).toHaveBeenCalledTimes(1);
+      expect(syncState).toHaveBeenNthCalledWith(1, expect.any(Function));
 
       // After settling, a fresh call starts a new run.
       const third = service.sync();
       expect(third).not.toBe(first);
+      const { queueKind: nextQueueKind } = wasmLockOptionsSeen.at(-1) as WasmClientLockOptions;
+      expect(typeof nextQueueKind === 'function' && nextQueueKind()).toBeUndefined();
       await Promise.resolve();
       resolveSync();
       await third;
       expect(syncState).toHaveBeenCalledTimes(2);
+      expect(syncState).toHaveBeenNthCalledWith(2);
     });
   });
 

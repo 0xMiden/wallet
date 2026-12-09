@@ -147,6 +147,8 @@ quoted fee         = expected cost × price(native in USD) ÷ price(token in USD
 
 For 250,000 gas at an expected price of 0.021 gwei, the expected cost is 0.00000525 ETH. At 3,456.78 USD per ETH and 1 USD per USDC, the quote is 0.020871 USDC after the 15% buffer and rounding.
 
+The quote signature binds the chain, the address, the batch nonce, the fee token, the recipient, the fee amount, the gas and `validUntil` (`src/fee-quote-proof.ts`). It does not bind the calls. Thus a wallet can ask for the quote with a provisional amount, and then relay a batch whose bridge amount is the amount at the address less the quoted fee. The deposit flow of the wallet does this, so that nothing stays at the deposit address. The relay limits the cost of other calls with its gas check: an estimate above `floor(quote gas × (100 + QUOTE_MARGIN_PERCENT) / (100 − GAS_ESTIMATE_TOLERANCE_PERCENT))` gives `invalid_fee_quote` (`maxGasForQuote` in `src/fee.ts`; the values are 15 and 5, thus `quote gas × 115 / 95`). A change that binds the calls into the quote breaks this wallet flow, and `test/quote-calls.test.ts` then fails.
+
 ## Prices
 
 `src/prices.ts` gives the USD price of each market symbol that a fee needs: the native coin's `nativePrice` and the fee token's symbol, without the `usd` ones. A fee in the native coin, or a fee in a `usd` token on a `usd` chain, needs none.

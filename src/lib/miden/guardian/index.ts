@@ -369,6 +369,7 @@ export class MultisigService {
   // awaiting prior ticks, and the cached service instance is shared, so two ticks
   // could otherwise drive `syncState()` concurrently and clobber `syncRetryCount`.
   private syncInFlight: Promise<void> | null = null;
+  private syncPostSubmit = false;
   private switchProposalId?: string;
   /**
    * The Guardian client this account registers on: the one `load` signed, until `finalizeGuardianSwitch` moves it to
@@ -1331,7 +1332,11 @@ export class MultisigService {
     if (adopted) signalGuardianStateAdopted();
   }
 
-  sync({ reuseLocalAccount = false }: { reuseLocalAccount?: boolean } = {}): Promise<void> {
+  sync({
+    reuseLocalAccount = false,
+    postSubmit = false
+  }: { reuseLocalAccount?: boolean; postSubmit?: boolean } = {}): Promise<void> {
+    this.syncPostSubmit ||= postSubmit;
     // Coalesce overlapping ticks onto a single in-flight run so the retry
     // counter and `syncState` aren't driven concurrently. Not `async`: return
     // the cached promise itself so concurrent callers share one identity.
@@ -1340,6 +1345,7 @@ export class MultisigService {
     }
     this.syncInFlight = this.runSync(reuseLocalAccount).finally(() => {
       this.syncInFlight = null;
+      this.syncPostSubmit = false;
     });
     return this.syncInFlight;
   }
@@ -1386,7 +1392,11 @@ export class MultisigService {
             const after = localAccountCommitment(this.multisig);
             return after !== null && after !== before;
           },
-          { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-sync' }
+          {
+            watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS,
+            label: 'guardian-sync',
+            queueKind: () => (this.syncPostSubmit ? 'guardian-post-submit' : undefined)
+          }
         );
         this.syncRetryCount = 0; // Reset retry count on successful sync
         // Outside the hold: a newer state from the Guardian means another device made a

@@ -18372,6 +18372,7 @@ describe('generateTransaction - Guardian routing', () => {
       expect(failing.outcome.failed).toBe(true);
       expect(stampsOf(row())['guardian-syncing']).toBeUndefined();
       expect(service.sync).toHaveBeenCalledTimes(1);
+      expect(service.sync).toHaveBeenCalledWith({ postSubmit: true });
       expect(stampsOf(row())['guardian-synced']).toBeDefined();
       expect(row()?.status).toBe(ITransactionStatus.Completed);
     });

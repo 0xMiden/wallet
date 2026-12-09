@@ -6084,7 +6084,11 @@ const generateGuardianTransaction = async (
       await stampPostSubmitStage(transaction.id, 'guardian-syncing');
       let synced = false;
       try {
-        await service.sync();
+        if (transaction.type === 'send') {
+          await service.sync({ postSubmit: true });
+        } else {
+          await service.sync();
+        }
         synced = true;
       } catch (error) {
         console.warn('[Guardian] post-completion sync failed; will reconcile on next tick', error);
