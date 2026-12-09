@@ -1,9 +1,9 @@
 import BigNumber from 'bignumber.js';
-import type { Address } from 'viem';
+import { isAddress, type Address } from 'viem';
 
 import { fetchOneClickStatus, requestOneClickQuote } from 'lib/one-click/client';
 import { initiateOneClickMidenDeposit } from 'lib/one-click/tracking';
-import type { NearIntentsConfig, OneClickAsset, OneClickQuoteRequest } from 'lib/one-click/types';
+import type { OneClickAsset, OneClickQuoteRequest } from 'lib/one-click/types';
 import { isAmbiguousHyperliquidError } from 'lib/perps/funding/adapter';
 import { throwIfAborted, withPerpsMutex } from 'lib/perps/lock';
 import type { SpotClearinghouseState } from 'lib/perps/types';
@@ -52,7 +52,7 @@ function toBaseUnits(amountUsd: string, decimals: number): string {
 }
 
 function isNotFoundStatusError(err: unknown): boolean {
-  if (typeof err === 'object' && err !== null && 'status' in err && (err as { status?: number }).status === 404) {
+  if (typeof err === 'object' && err !== null && 'status' in err && err.status === 404) {
     return true;
   }
   const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
@@ -152,6 +152,25 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
     return cfg;
   }
 
+  function buildQuoteRequest(params: {
+    amountUsd: string;
+    originAsset: OneClickAsset;
+    destinationAsset: OneClickAsset;
+    refundTo: string;
+    recipient: string;
+    slippageBps: number;
+  }): OneClickQuoteRequest {
+    return {
+      amount: toBaseUnits(params.amountUsd, params.originAsset.decimals),
+      originAsset: params.originAsset,
+      destinationAsset: params.destinationAsset,
+      refundTo: params.refundTo,
+      recipient: params.recipient,
+      deadline: new Date(getNow() + 10 * 60_000).toISOString(),
+      slippageTolerance: params.slippageBps
+    };
+  }
+
   return {
     rail: 'near-intents' as const,
 
@@ -171,16 +190,14 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
     }) {
       const cfg = requireConfig(input.snapshot, false);
       const { midenAsset, hyperAsset } = pickNearPair(cfg, deps.label);
-      const deadline = new Date(getNow() + 10 * 60_000).toISOString();
-      const req: OneClickQuoteRequest = {
-        amount: toBaseUnits(input.amountUsd, midenAsset.decimals),
+      const req = buildQuoteRequest({
+        amountUsd: input.amountUsd,
         originAsset: midenAsset,
         destinationAsset: hyperAsset,
         refundTo: input.accountPublicKey,
         recipient: input.burnerAddress,
-        deadline,
-        slippageTolerance: input.slippageBps
-      };
+        slippageBps: input.slippageBps
+      });
       const res = await requestQuote(cfg, req, true);
       const inUsd = new BigNumber(input.amountUsd);
       const outUsd = new BigNumber(res.quote.amountOutFormatted);
@@ -207,16 +224,14 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
     }) {
       const cfg = requireConfig(input.snapshot, false);
       const { midenAsset, hyperAsset } = pickNearPair(cfg, deps.label);
-      const deadline = new Date(getNow() + 10 * 60_000).toISOString();
-      const request: OneClickQuoteRequest = {
-        amount: toBaseUnits(input.amountUsd, midenAsset.decimals),
+      const request = buildQuoteRequest({
+        amountUsd: input.amountUsd,
         originAsset: midenAsset,
         destinationAsset: hyperAsset,
         refundTo: input.accountPublicKey,
         recipient: input.burnerAddress,
-        deadline,
-        slippageTolerance: input.slippageBps
-      };
+        slippageBps: input.slippageBps
+      });
       const quote = await requestQuote(cfg, request, false);
       const now = getNow();
       const activationFee = input.burnerActivated ? 0 : deps.activationFeeUsd;
@@ -248,7 +263,7 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
           {
             request,
             quote,
-            config: cfg as unknown as NearIntentsConfig,
+            config: cfg,
             network: input.snapshot.network,
             accountId: input.accountPublicKey,
             accountAddress: input.accountPublicKey,
@@ -290,16 +305,14 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
     }) {
       const cfg = requireConfig(input.snapshot, true);
       const { midenAsset, hyperAsset } = pickNearPair(cfg, deps.label);
-      const deadline = new Date(getNow() + 10 * 60_000).toISOString();
-      const req: OneClickQuoteRequest = {
-        amount: toBaseUnits(input.amountUsd, hyperAsset.decimals),
+      const req = buildQuoteRequest({
+        amountUsd: input.amountUsd,
         originAsset: hyperAsset,
         destinationAsset: midenAsset,
         refundTo: input.burnerAddress,
         recipient: input.accountPublicKey,
-        deadline,
-        slippageTolerance: input.slippageBps
-      };
+        slippageBps: input.slippageBps
+      });
       const res = await requestQuote(cfg, req, true);
       const inUsd = new BigNumber(input.amountUsd);
       const outUsd = new BigNumber(res.quote.amountOutFormatted);
@@ -325,25 +338,24 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
     }) {
       const cfg = requireConfig(input.snapshot, true);
       if (deps.withdrawStrategy === 'spot-first' && !cfg.spotUsdcTokenId) {
-        throw new Error('Spot USDC token ID is required for Predictions NEAR Intents withdrawal');
+        throw new Error(`Spot USDC token ID is required for ${deps.label} NEAR Intents withdrawal`);
       }
       const { midenAsset, hyperAsset } = pickNearPair(cfg, deps.label);
       const network = deps.getNetwork(input.snapshot);
-      const deadline = new Date(getNow() + 10 * 60_000).toISOString();
-      const request: OneClickQuoteRequest = {
-        amount: toBaseUnits(input.amountUsd, hyperAsset.decimals),
+      const request = buildQuoteRequest({
+        amountUsd: input.amountUsd,
         originAsset: hyperAsset,
         destinationAsset: midenAsset,
         refundTo: input.burnerAddress,
         recipient: input.accountPublicKey,
-        deadline,
-        slippageTolerance: input.slippageBps
-      };
+        slippageBps: input.slippageBps
+      });
       const quote = await requestQuote(cfg, request, false);
-      const depositAddress = quote.quote.depositAddress as Address | undefined;
-      if (!depositAddress) {
+      const rawDepositAddress = quote.quote.depositAddress;
+      if (!rawDepositAddress || !isAddress(rawDepositAddress, { strict: false })) {
         throw new Error('1Click quote missing HyperCore depositAddress');
       }
+      const depositAddress: Address = rawDepositAddress;
 
       const spotToken =
         deps.withdrawStrategy === 'spot-first' && cfg.spotUsdcTokenId
@@ -363,7 +375,7 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
             const avail = await deps.venue.sumAvailableFundingUsd(input.burnerAddress, signal);
             spotAvailable = avail.spotAvailable;
             if (avail.totalAvailable.lt(requested)) {
-              throw new Error('Insufficient HyperCore USDC balance for Predictions withdrawal');
+              throw new Error(`Insufficient HyperCore USDC balance for ${deps.label} withdrawal`);
             }
           } else {
             const spotState = await deps.venue.fetchSpotClearinghouseState(input.burnerAddress, signal);
@@ -475,9 +487,10 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
 
       let statusRes;
       try {
-        statusRes = deps.passSignalToFetchStatus
-          ? await fetchStatus(cfg, row.depositAddress, undefined, undefined, undefined, opts?.signal)
-          : await fetchStatus(cfg, row.depositAddress);
+        statusRes =
+          opts?.signal !== undefined || deps.passSignalToFetchStatus
+            ? await fetchStatus(cfg, row.depositAddress, undefined, undefined, undefined, opts?.signal)
+            : await fetchStatus(cfg, row.depositAddress);
       } catch (err) {
         if (pastQuoteDeadline && isNotFoundStatusError(err)) {
           return {

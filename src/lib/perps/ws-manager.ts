@@ -54,16 +54,7 @@ export function buildPerpsWsManager(opts: {
     reconnectBaseMs: opts.reconnectBaseMs,
     refreshStaleOnPong: 'never',
     getSubscriptionKey: canonicalSubscriptionKey,
-    isPriceSubscription: sub => sub.type === 'allMids' || sub.type === 'l2Book' || sub.type === 'candle',
     isPriceChannel: channel => channel === 'allMids' || channel === 'l2Book' || channel === 'candle',
-    matchesMessage: (sub, _channel, data) => {
-      if (sub.type !== 'l2Book' && sub.type !== 'candle') return true;
-      const rec = data as { coin?: string; s?: string; i?: string } | undefined;
-      const coin = rec?.coin ?? rec?.s;
-      if (coin && coin !== sub.coin) return false;
-      if (sub.type === 'candle' && rec?.i && rec.i !== sub.interval) return false;
-      return true;
-    },
     onStatusChange: opts.onStatusChange,
     onStaleChange: opts.onStaleChange
   });

@@ -52,7 +52,7 @@ export function reconcilePerpsTransfers(deps: {
         row.rail === 'near-intents' &&
         poll.status === 'completed';
 
-      const nextStatus = needsNearIntentsSweep ? 'settling' : (poll.status as IPerpsTransfer['status']);
+      const nextStatus = needsNearIntentsSweep ? 'settling' : poll.status;
 
       if (
         nextStatus !== row.status ||

@@ -16,6 +16,8 @@ import {
 } from './adapter';
 import { buildNearIntentsAdapterCore } from './near-intents-core';
 
+const NEAR_INTENTS_QUOTE_EXPIRY_MS = 20 * 60_000;
+
 function mapOneClickStatusToPerps(status: string): PerpsTransferStatus {
   switch (status) {
     case 'SUCCESS':
@@ -52,6 +54,7 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
     activationFeeUsd: PERPS_HYPERCORE_ACTIVATION_FEE_USD,
     minWithdrawUsd: PERPS_WITHDRAW3_MIN_USD,
     withdrawStrategy: 'perp-first',
+    quoteExpiryMs: NEAR_INTENTS_QUOTE_EXPIRY_MS,
     getConfig: deps.getConfig ?? getPerpsNearIntentsConfig,
     requestQuote: deps.requestQuote,
     fetchStatus: deps.fetchStatus,

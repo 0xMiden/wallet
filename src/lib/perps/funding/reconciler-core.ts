@@ -40,8 +40,21 @@ export interface TransferPollResult {
   clearSubstage?: boolean;
 }
 
+export type TransferReconcileTable<TRow> = Pick<Table<TRow, string>, 'filter' | 'get'> & {
+  update: (id: string, changes: NoInfer<Partial<TRow>>) => Promise<number>;
+};
+
+export interface ReconcileAdapter<TRow, TPoll extends TransferPollResult = TransferPollResult> {
+  rail: string;
+  pollTransferStatus: (
+    row: TRow,
+    snapshot: BridgeConfigSnapshot,
+    opts?: { closeOnly?: boolean; signal?: AbortSignal }
+  ) => Promise<TPoll>;
+}
+
 export function buildDexieTransferReconcileStore<TRow extends ReconcilableTransferRow>(
-  table: Table<TRow, string>
+  table: TransferReconcileTable<TRow>
 ): TransferReconcileStore<TRow> {
   return {
     listNonTerminal(accountId) {
@@ -56,7 +69,7 @@ export function buildDexieTransferReconcileStore<TRow extends ReconcilableTransf
       return (await Repo.transactions?.get(id))?.status;
     },
     async update(id, patch) {
-      await table.update(id, patch as never);
+      await table.update(id, patch);
     }
   };
 }
@@ -66,19 +79,12 @@ export function buildDexieTransferReconcileStore<TRow extends ReconcilableTransf
  */
 export async function reconcileTransfersCore<
   TRow extends ReconcilableTransferRow,
-  TAdapter extends {
-    rail: string;
-    pollTransferStatus: (
-      row: TRow,
-      snapshot: BridgeConfigSnapshot,
-      opts?: { closeOnly?: boolean; signal?: AbortSignal }
-    ) => Promise<TransferPollResult>;
-  }
+  TPoll extends TransferPollResult = TransferPollResult
 >(opts: {
   mutexPrefix: string;
   accountId?: string;
   closeOnly: boolean;
-  adapters: readonly TAdapter[];
+  adapters: readonly ReconcileAdapter<TRow, TPoll>[];
   snapshot?: BridgeConfigSnapshot;
   store: TransferReconcileStore<TRow>;
   getNow?: () => number;
@@ -86,7 +92,7 @@ export async function reconcileTransfersCore<
   applyPollResult: (ctx: {
     row: TRow;
     isRestored: boolean;
-    poll: TransferPollResult;
+    poll: TPoll;
     signal: AbortSignal;
     store: TransferReconcileStore<TRow>;
     now: number;

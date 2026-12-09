@@ -41,33 +41,20 @@ export function createUserRoleRateLimiter(
   const wait = sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
 
   return async () => {
-    if (useSharedClock) {
-      while (true) {
-        const current = getNow();
-        pruneExpiredTimestamps(timestamps, current);
-        if (timestamps.length < USER_ROLE_MAX_CALLS_PER_WINDOW) {
-          timestamps.push(current);
-          return;
-        }
-        const earliest = timestamps[0]!;
-        const waitMs = Math.max(1, USER_ROLE_WINDOW_MS - (current - earliest) + 1);
-        await wait(waitMs);
+    while (true) {
+      const current = getNow();
+      pruneExpiredTimestamps(timestamps, current);
+      if (timestamps.length < USER_ROLE_MAX_CALLS_PER_WINDOW) {
+        timestamps.push(current);
+        return;
       }
-    }
-
-    const current = getNow();
-    pruneExpiredTimestamps(timestamps, current);
-    if (timestamps.length >= USER_ROLE_MAX_CALLS_PER_WINDOW) {
       const earliest = timestamps[0]!;
-      const waitMs = Math.max(0, USER_ROLE_WINDOW_MS - (current - earliest) + 1);
-      if (waitMs > 0) await wait(waitMs);
-      const after = getNow();
-      pruneExpiredTimestamps(timestamps, after);
-      if (timestamps.length >= USER_ROLE_MAX_CALLS_PER_WINDOW) {
+      const waitMs = Math.max(1, USER_ROLE_WINDOW_MS - (current - earliest) + 1);
+      await wait(waitMs);
+      if (sleep !== undefined && getNow() <= current) {
         // Custom mock `sleep` without a synthetic clock may resolve without advancing `now()`.
         timestamps.shift();
       }
     }
-    timestamps.push(getNow());
   };
 }

@@ -27,11 +27,30 @@ export interface BuildHyperliquidWsCoreOptions<TSub extends { type: string }> {
   now?: () => number;
   refreshStaleOnPong?: 'never' | 'after-price-frame';
   getSubscriptionKey: (sub: TSub) => string;
-  isPriceSubscription: (sub: TSub) => boolean;
+  isPriceSubscription?: (sub: TSub) => boolean;
   isPriceChannel: (channel: string) => boolean;
   matchesMessage?: (sub: TSub, channel: string, data: unknown) => boolean;
   onStatusChange?: (status: 'disconnected' | 'connecting' | 'connected') => void;
   onStaleChange?: (stale: boolean) => void;
+}
+
+function defaultMatchesMessage(sub: { type: string }, data: unknown): boolean {
+  if (sub.type !== 'l2Book' && sub.type !== 'candle') return true;
+  if (typeof data !== 'object' || data === null) return true;
+  const expectedCoin = 'coin' in sub && typeof sub.coin === 'string' ? sub.coin : undefined;
+  const dataCoin =
+    'coin' in data && typeof data.coin === 'string'
+      ? data.coin
+      : 's' in data && typeof data.s === 'string'
+        ? data.s
+        : undefined;
+  if (expectedCoin && dataCoin && dataCoin !== expectedCoin) return false;
+  if (sub.type === 'candle') {
+    const expectedInterval = 'interval' in sub && typeof sub.interval === 'string' ? sub.interval : undefined;
+    const dataInterval = 'i' in data && typeof data.i === 'string' ? data.i : undefined;
+    if (expectedInterval && dataInterval && dataInterval !== expectedInterval) return false;
+  }
+  return true;
 }
 
 /**
@@ -81,7 +100,10 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
 
   const hasPriceSubscription = () => {
     for (const entry of entries.values()) {
-      if (opts.isPriceSubscription(entry.sub)) return true;
+      const isPrice = opts.isPriceSubscription
+        ? opts.isPriceSubscription(entry.sub)
+        : opts.isPriceChannel(entry.sub.type);
+      if (isPrice) return true;
     }
     return false;
   };
@@ -146,7 +168,7 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
   };
 
   const scheduleReconnect = () => {
-    if (paused || entries.size === 0 || reconnectTimer !== null) return;
+    if (paused || entries.size === 0 || runningNow || socket || reconnectTimer !== null) return;
     const delay = Math.min(reconnectBaseMs * 2 ** reconnectAttempts, 15_000);
     reconnectAttempts += 1;
     reconnectTimer = setTimeout(() => {
@@ -157,8 +179,19 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
 
   const connectIfNeeded = () => {
     if (paused || entries.size === 0 || runningNow || socket || !WsCtor) return;
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     runningNow = true;
     setStatus('connecting');
+    if (!runningNow || paused || entries.size === 0 || socket || reconnectTimer !== null) {
+      if (!socket) {
+        runningNow = false;
+        setStatus('disconnected');
+      }
+      return;
+    }
     try {
       const ws = new WsCtor(opts.wsUrl);
       socket = ws;
@@ -168,6 +201,7 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
         reconnectAttempts = 0;
         hasPriceFrameOnConnection = false;
         setStatus('connected');
+        if (socket !== ws || paused || entries.size === 0) return;
         startTimers();
         for (const entry of entries.values()) {
           sendFrame({ method: 'subscribe', subscription: entry.sub });
@@ -193,7 +227,10 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
           for (const entry of entries.values()) {
             const sub = entry.sub;
             if (sub.type !== parsed.channel) continue;
-            if (opts.matchesMessage && !opts.matchesMessage(sub, parsed.channel, parsed.data)) continue;
+            const matches = opts.matchesMessage
+              ? opts.matchesMessage(sub, parsed.channel, parsed.data)
+              : defaultMatchesMessage(sub, parsed.data);
+            if (!matches) continue;
             for (const handler of entry.handlers) {
               handler(parsed.data);
             }
@@ -292,7 +329,7 @@ export function buildHyperliquidWsCore<TSub extends { type: string }>(
     },
 
     resume() {
-      if (!paused && socket) return;
+      if (!paused) return;
       paused = false;
       if (hasPriceSubscription()) {
         subscribedAt = getNow();

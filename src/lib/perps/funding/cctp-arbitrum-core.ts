@@ -358,6 +358,12 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
       : fetchRelayJob(query, { baseUrl: relay.baseUrl, signal });
   };
 
+  const withClearSubstage = (result: CctpPollResultBase): TPoll =>
+    (deps.emitClearSubstage &&
+    (result.status === 'completed' || result.status === 'failed' || result.status === 'refunded')
+      ? { ...result, clearSubstage: true }
+      : result) as TPoll;
+
   async function pollRelayJobReadOnly(
     externalId: Hex,
     row: TRow,
@@ -372,21 +378,19 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
       return { status: pendingStatus, externalId: job.id, txHash: job.txHash } as TPoll;
     }
     if (job.state !== 'succeeded') {
-      return {
+      return withClearSubstage({
         status: 'failed',
-        ...(deps.emitClearSubstage ? { clearSubstage: true } : {}),
         externalId: job.id,
         txHash: job.txHash
-      } as TPoll;
+      });
     }
     const isCloseOnlyRefund = row.direction === 'deposit' && row.errorMessage === CCTP_CLOSE_ONLY_REFUND_NOTE;
     if (isCloseOnlyRefund) {
-      return {
+      return withClearSubstage({
         status: 'refunded',
-        ...(deps.emitClearSubstage ? { clearSubstage: true } : {}),
         externalId: job.id,
         txHash: job.txHash
-      } as TPoll;
+      });
     }
     const custom = deps.onRelayJobSucceeded?.({
       row,
@@ -398,12 +402,11 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
       now: getNow()
     });
     if (custom) return custom;
-    return {
+    return withClearSubstage({
       status: 'completed',
-      ...(deps.emitClearSubstage ? { clearSubstage: true } : {}),
       externalId: job.id,
       txHash: job.txHash
-    } as TPoll;
+    });
   }
 
   async function relayArbitrumBatchUnlocked(
@@ -415,7 +418,10 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
   ): Promise<TPoll> {
     const { cctp, relay, relayChain } = deps.assertValidConfig(snapshot);
     if (closeOnlyRefund && !resolveArbitrumWithdrawExecutorSource(snapshot, cctp)) {
-      return { status: 'failed', errorMessage: 'Missing Arbitrum xReserve executor config for withdrawal' } as TPoll;
+      return withClearSubstage({
+        status: 'failed',
+        errorMessage: 'Missing Arbitrum xReserve executor config for withdrawal'
+      });
     }
     const burnerAddr = row.burnerAddress.toLowerCase() as Address;
     const siblings = (await deps.transferStore.listNonTerminalByBurner?.(row.accountId, burnerAddr)) ?? [];
@@ -474,7 +480,10 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
               );
               if (confirmed) return { status: 'submitted' } as TPoll;
               if (ageMs >= PENDING_LEDGER_NEGATIVE_FAIL_MS) {
-                return { status: 'failed', errorMessage: 'Withdrawal was not confirmed on Hyperliquid' } as TPoll;
+                return withClearSubstage({
+                  status: 'failed',
+                  errorMessage: 'Withdrawal was not confirmed on Hyperliquid'
+                });
               }
               return { status: row.status } as TPoll;
             } catch (err) {
@@ -483,13 +492,16 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
             }
           }
           if (ageMs >= PENDING_UNCONFIRMED_TTL_MS) {
-            return {
+            return withClearSubstage({
               status: 'failed',
               errorMessage: 'Pending withdrawal timed out without Arbitrum settlement'
-            } as TPoll;
+            });
           }
         } else if (!row.midenTxId && ageMs >= PENDING_UNCONFIRMED_TTL_MS) {
-          return { status: 'failed', errorMessage: 'Pending deposit timed out without Miden burn submission' } as TPoll;
+          return withClearSubstage({
+            status: 'failed',
+            errorMessage: 'Pending deposit timed out without Miden burn submission'
+          });
         }
       }
       return { status: row.status } as TPoll;
@@ -575,10 +587,10 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
     const availableUnits = isWithdrawRow && balance > requestedUnits ? requestedUnits : balance;
     let burnAmount = availableUnits < requestedUnits ? availableUnits : requestedUnits;
     if (burnAmount < MIN_CCTP_BURN_UNITS) {
-      return {
+      return withClearSubstage({
         status: 'failed',
         errorMessage: 'Arrived USDC balance is below the 1 USDC minimum for Arbitrum CCTP relay'
-      } as TPoll;
+      });
     }
     let current = await burnBaseCalls(burnAmount);
     let relayQuote: Awaited<ReturnType<typeof fetchRelayQuote>> | undefined;
@@ -591,17 +603,17 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
         if (totalSpend <= availableUnits) break;
         const totalFee = current.feeTotalAmount + relayQuote.fee;
         if (availableUnits <= totalFee) {
-          return {
+          return withClearSubstage({
             status: 'failed',
             errorMessage: 'Arrived USDC balance is insufficient to cover CCTP and relay fees'
-          } as TPoll;
+          });
         }
         const clampedBurn = availableUnits - totalFee;
         if (clampedBurn < MIN_CCTP_BURN_UNITS) {
-          return {
+          return withClearSubstage({
             status: 'failed',
             errorMessage: 'Arrived USDC balance is below the 1 USDC minimum after CCTP and relay fees'
-          } as TPoll;
+          });
         }
         burnAmount = clampedBurn;
         current = await burnBaseCalls(burnAmount);
@@ -609,7 +621,10 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
         relayQuote = await readRelayQuote(relayChain, burnerAddr, cctp.usdc, finalCalls, relay, signal);
       }
       if (burnAmount + current.feeTotalAmount + relayQuote.fee > availableUnits) {
-        return { status: 'failed', errorMessage: 'Arrived USDC balance cannot cover CCTP and relay fees' } as TPoll;
+        return withClearSubstage({
+          status: 'failed',
+          errorMessage: 'Arrived USDC balance cannot cover CCTP and relay fees'
+        });
       }
       finalCalls = [
         current.approveCall,
@@ -622,19 +637,25 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
       ];
     } else if (burnAmount + current.feeTotalAmount > availableUnits) {
       if (availableUnits <= current.feeTotalAmount) {
-        return { status: 'failed', errorMessage: 'Arrived USDC balance is insufficient to cover CCTP fees' } as TPoll;
+        return withClearSubstage({
+          status: 'failed',
+          errorMessage: 'Arrived USDC balance is insufficient to cover CCTP fees'
+        });
       }
       const clampedBurn = availableUnits - current.feeTotalAmount;
       if (clampedBurn < MIN_CCTP_BURN_UNITS) {
-        return {
+        return withClearSubstage({
           status: 'failed',
           errorMessage: 'Arrived USDC balance is below the 1 USDC minimum after CCTP fees'
-        } as TPoll;
+        });
       }
       burnAmount = clampedBurn;
       current = await burnBaseCalls(burnAmount);
       if (burnAmount + current.feeTotalAmount > availableUnits) {
-        return { status: 'failed', errorMessage: 'Arrived USDC balance cannot cover CCTP fees' } as TPoll;
+        return withClearSubstage({
+          status: 'failed',
+          errorMessage: 'Arrived USDC balance cannot cover CCTP fees'
+        });
       }
       finalCalls = [current.approveCall, current.burnCall];
     }
@@ -682,7 +703,7 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
 
     if (job.state === 'succeeded') {
       if (closeOnlyRefund) {
-        return { status: 'refunded', externalId: job.id, txHash: job.txHash } as TPoll;
+        return withClearSubstage({ status: 'refunded', externalId: job.id, txHash: job.txHash });
       }
       const custom = deps.onRelayJobSucceeded?.({
         row,
@@ -693,14 +714,14 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
         now: getNow()
       });
       if (custom) return custom;
-      return { status: 'completed', externalId: job.id, txHash: job.txHash } as TPoll;
+      return withClearSubstage({ status: 'completed', externalId: job.id, txHash: job.txHash });
     }
-    return {
+    return withClearSubstage({
       status: job.state === 'pending' ? 'settling' : 'failed',
       externalId: job.id,
       txHash: job.txHash,
       ...(closeOnlyRefund && job.state === 'pending' ? { errorMessage: CCTP_CLOSE_ONLY_REFUND_NOTE } : {})
-    } as TPoll;
+    });
   }
 
   function relayArbitrumBatch(
@@ -780,76 +801,80 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
       if (!gross.isFinite() || gross.lt(deps.minDepositUsd)) {
         throw new RangeError(`Minimum Arbitrum deposit is $${deps.minDepositUsd}`);
       }
-      return withPerpsMutex(`${deps.relayMutexPrefix}:${input.burnerAddress.toLowerCase()}`, async signal => {
-        const active =
-          (await deps.transferStore.listNonTerminalByBurner?.(input.accountPublicKey, input.burnerAddress)) ?? [];
-        if (active.length > 0) {
-          throw new Error('Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish');
-        }
-        const feeEst = await estimateBurnFee(input.accountPublicKey, cctp.chainId);
-        if (feeEst.outcome !== 'measured') {
-          throw new Error('Miden USDCx burn fee reserve unavailable');
-        }
-        throwIfAborted(signal);
-        const faucetId = getUsdcxFaucetId();
-        const amountBase = parseUnits(input.amountUsd, 6);
-        const now = getNow();
-        const activationFee = input.burnerActivated ? 0 : deps.activationFeeUsd;
-        const suffix = Math.random().toString(36).slice(2, 8);
-        const transferId = `${deps.depositIdPrefix}-${input.burnerIndex}-${now}-${suffix}`;
-        const pendingRow = {
-          id: transferId,
-          accountId: input.accountPublicKey,
-          burnerIndex: input.burnerIndex,
-          burnerAddress: input.burnerAddress,
-          direction: 'deposit',
-          rail: 'usdcx-cctp',
-          status: 'pending',
-          amountUsd: deps.formatDecimal(input.amountUsd),
-          feeUsd: '0.025',
-          expectedNetUsd: deps.formatDecimal(
-            BigNumber.max(0, new BigNumber(input.amountUsd).minus(0.025).minus(activationFee))
-          ),
-          createdAt: now,
-          updatedAt: now
-        } as TRow;
-        await deps.transferStore.add(pendingRow);
-
-        let midenTxId: string;
-        try {
+      return withPerpsMutex(
+        `${deps.relayMutexPrefix}:${input.burnerAddress.toLowerCase()}`,
+        async signal => {
+          const active =
+            (await deps.transferStore.listNonTerminalByBurner?.(input.accountPublicKey, input.burnerAddress)) ?? [];
+          if (active.length > 0) {
+            throw new Error('Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish');
+          }
+          const feeEst = await estimateBurnFee(input.accountPublicKey, cctp.chainId);
+          if (feeEst.outcome !== 'measured') {
+            throw new Error('Miden USDCx burn fee reserve unavailable');
+          }
           throwIfAborted(signal);
-          midenTxId = await initiateBurn({
-            senderPublicKey: input.accountPublicKey,
-            faucetId,
-            amount: amountBase,
-            destinationAddress: input.burnerAddress,
-            destinationChainId: cctp.chainId,
-            networkFeeBudget: {
-              faucetId: feeEst.faucetId,
-              maxAmount: feeEst.reserve.toString(),
-              scope: feeEst.scope
-            }
-          });
-        } catch (err) {
-          await deps.markFailedBestEffort(transferId, err, getNow());
-          throw err;
-        }
+          const faucetId = getUsdcxFaucetId();
+          const amountBase = parseUnits(input.amountUsd, 6);
+          const now = getNow();
+          const activationFee = input.burnerActivated ? 0 : deps.activationFeeUsd;
+          const suffix = Math.random().toString(36).slice(2, 8);
+          const transferId = `${deps.depositIdPrefix}-${input.burnerIndex}-${now}-${suffix}`;
+          const pendingRow = {
+            id: transferId,
+            accountId: input.accountPublicKey,
+            burnerIndex: input.burnerIndex,
+            burnerAddress: input.burnerAddress,
+            direction: 'deposit',
+            rail: 'usdcx-cctp',
+            status: 'pending',
+            amountUsd: deps.formatDecimal(input.amountUsd),
+            feeUsd: '0.025',
+            expectedNetUsd: deps.formatDecimal(
+              BigNumber.max(0, new BigNumber(input.amountUsd).minus(0.025).minus(activationFee))
+            ),
+            createdAt: now,
+            updatedAt: now
+          } as TRow;
+          await deps.transferStore.add(pendingRow);
 
-        const updatedAt = getNow();
-        await deps.transferStore.update(transferId, {
-          status: 'submitted',
-          midenTxId,
-          updatedAt
-        } as Partial<TRow>);
-        return {
-          transfer: {
-            ...pendingRow,
+          let midenTxId: string;
+          try {
+            throwIfAborted(signal);
+            midenTxId = await initiateBurn({
+              senderPublicKey: input.accountPublicKey,
+              faucetId,
+              amount: amountBase,
+              destinationAddress: input.burnerAddress,
+              destinationChainId: cctp.chainId,
+              networkFeeBudget: {
+                faucetId: feeEst.faucetId,
+                maxAmount: feeEst.reserve.toString(),
+                scope: feeEst.scope
+              }
+            });
+          } catch (err) {
+            await deps.markFailedBestEffort(transferId, err, getNow());
+            throw err;
+          }
+
+          const updatedAt = getNow();
+          await deps.transferStore.update(transferId, {
             status: 'submitted',
             midenTxId,
             updatedAt
-          } as TRow
-        };
-      });
+          } as Partial<TRow>);
+          return {
+            transfer: {
+              ...pendingRow,
+              status: 'submitted',
+              midenTxId,
+              updatedAt
+            } as TRow
+          };
+        },
+        deps.relayMutexTimeoutMs
+      );
     },
 
     async quoteWithdraw(input: { snapshot: BridgeConfigSnapshot; amountUsd: string }) {

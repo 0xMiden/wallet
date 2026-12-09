@@ -146,5 +146,5 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         input.credential === undefined ? 90_000 : 15_000
       );
     }
-  }) as PerpsFundingAdapter;
+  });
 }
