@@ -955,6 +955,8 @@ body[data-home-band]::before {
     /* A raised, clicky bubble (tab bars' active pill): white, a hairline ring so it holds on white,
      * and a soft drop. Pressed sinks it: a tighter, lighter shadow. */
     --ds-raised: #ffffff;
+    --ds-well: #f3f0ec;
+    --ds-lens-raised: #ffffff;
     --ds-shadow-raised: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.08);
     --ds-shadow-raised-pressed: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 1px rgba(0, 0, 0, 0.05);
     /* Status badge tones, drawn from the activity icon family (sage #99ac94 for received): opaque
@@ -1087,6 +1089,8 @@ body[data-home-band]::before {
     /* A drop shadow barely reads on #191919, so dark raises the bubble with the lighter fill, a
      * lit top edge and a faint ring. */
     --ds-raised: #262422;
+    --ds-well: #121110;
+    --ds-lens-raised: #2c2926;
     --ds-shadow-raised:
       inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.5);
     --ds-shadow-raised-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(255, 255, 255, 0.06);

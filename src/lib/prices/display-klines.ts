@@ -206,3 +206,24 @@ export function useDisplayKlines(symbols: readonly string[] | undefined, timefra
   useQuoteClock(Number.isFinite(nextExpiry) ? nextExpiry : undefined);
   return visible.size > 0 || (cached && live) ? visible : undefined;
 }
+
+/** Cache-only read of stored display klines (never triggers network fetches). */
+export async function readCachedDisplayKlines(
+  symbols: readonly string[],
+  timeframe: Timeframe,
+  quotes?: TokenPrices
+): Promise<Map<string, KlineSeries>> {
+  const year = timeframe === 'YTD' ? new Date().getFullYear() : null;
+  const marketKey = (symbol: string) => `${symbol}:${year ?? timeframe}`;
+  const stored = await readCache().catch(() => undefined);
+  const now = Date.now();
+  const visible = new Map<string, KlineSeries>();
+  for (const symbol of symbols) {
+    if (!/^[A-Z0-9]{1,30}$/.test(symbol)) continue;
+    const quote = quotes?.[symbol];
+    const provider = quote?.kind === 'market' ? quote.provider : undefined;
+    const saved = cachedSeries(stored, marketKey(symbol), provider, now);
+    if (saved) visible.set(symbol, saved.series);
+  }
+  return visible;
+}

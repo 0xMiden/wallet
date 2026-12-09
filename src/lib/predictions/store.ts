@@ -2,8 +2,10 @@ import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
 import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
+import { isExtension } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { WalletStatus } from 'lib/shared/types';
+import { onStorageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 
 import {
@@ -567,4 +569,23 @@ if (typeof useWalletStore?.subscribe === 'function') {
       usePredictionsStore.getState().resetOnLock();
     }
   );
+}
+
+onStorageCleared(() => {
+  usePredictionsStore.getState().resetOnLock();
+});
+
+if (isExtension()) {
+  void import('webextension-polyfill')
+    .then(({ default: browser }) => {
+      browser.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== 'local') return;
+        const currentKey = usePredictionsStore.getState().prefsScopeKey;
+        if (currentKey && currentKey in changes) {
+          usePredictionsStore.setState({ prefsHydratedScopeKey: null });
+          void usePredictionsStore.getState().hydratePrefs();
+        }
+      });
+    })
+    .catch(() => undefined);
 }

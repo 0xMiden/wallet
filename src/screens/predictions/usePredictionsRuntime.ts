@@ -150,6 +150,11 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
   return session;
 }
 
+export interface UsePredictionsRuntimeOptions {
+  active?: boolean;
+  skipAlerts?: boolean;
+}
+
 export interface PredictionsRuntimeState {
   closeOnly: boolean;
   tradeAvailable: boolean;
@@ -169,7 +174,9 @@ export interface PredictionsRuntimeState {
  * Coordinates the Predictions venue client, funding adapters, burner snapshots,
  * live WebSocket connection lifecycle, and lockscreen-redacted alerts for `/predictions*`.
  */
-export function usePredictionsRuntime(): PredictionsRuntimeState {
+export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}): PredictionsRuntimeState {
+  const active = options.active ?? true;
+  const skipAlerts = options.skipAlerts ?? false;
   const account = useAccount();
   const accountPublicKey = account.publicKey;
   const accountPublicKeyRef = useRef(accountPublicKey);
@@ -182,9 +189,13 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
   const wsUrl = predictionsConfig?.wsBaseUrl ?? PREDICTIONS_DEFAULT_MAINNET_WS_URL;
   const hasPredictionsConfig = Boolean(predictionsConfig);
 
-  const pageActive = usePageActive();
+  const pageActive = usePageActive() && active;
   const burners = usePredictionsStore(s => s.burners);
   const burnersLoaded = usePredictionsStore(s => s.loaded);
+  const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
+  const hasAnyExposure = usePredictionsStore(s => s.hasAnyExposure);
+  const hasRestoredBurners = usePredictionsStore(s => s.hasRestoredBurners);
+  const shouldListBurners = Boolean(acceptedTermsVersion || hasAnyExposure || hasRestoredBurners);
   const activeBurnerIndex = usePredictionsStore(s => s.activeBurnerIndex);
   const markets = usePredictionsStore(s => s.markets);
   const burnersKey = useMemo(() => burners.map(b => `${b.index}:${b.address.toLowerCase()}`).join(','), [burners]);
@@ -405,7 +416,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
             latestStore.applySettledOutcomes(result.settledOutcomes);
           }
 
-          if (result.snapshot?.activated) {
+          if (!skipAlerts && result.snapshot?.activated) {
             const session = getOrCreateAlertSession(accountPublicKey);
             const heldOutcomeIds = result.snapshot.holdings.map(h => h.outcomeId);
             if (heldOutcomeIds.length > 0 && Object.keys(result.settledOutcomes).length > 0) {
@@ -459,7 +470,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
       venueEntry.snapshotInFlight.set(flightKey, entry);
       await waitWithSignal(entry);
     },
-    [accountPublicKey, venueEntry]
+    [accountPublicKey, skipAlerts, venueEntry]
   );
 
   // Hydrate persisted prefs scoped by account and network
@@ -487,7 +498,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
         burnerLoadError: null
       });
     }
-    if (!accountPublicKey) return undefined;
+    if (!accountPublicKey || !active || !shouldListBurners) return undefined;
 
     const signer = buildWalletPredictionsSigner();
     void signer
@@ -507,7 +518,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
     return () => {
       cancelled = true;
     };
-  }, [accountPublicKey, entryRevision]);
+  }, [accountPublicKey, active, entryRevision, shouldListBurners]);
 
   // Sync loading indicator if another stacked screen already populated markets
   useEffect(() => {

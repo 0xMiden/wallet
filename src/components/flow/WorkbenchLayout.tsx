@@ -10,8 +10,13 @@ export interface WorkbenchLayoutProps {
   composition?: React.ReactNode;
   summary?: React.ReactNode;
   footer?: React.ReactNode;
+  headerCenter?: React.ReactNode;
+  headerActions?: React.ReactNode;
   summaryOutlet?: (node: HTMLDivElement | null) => void;
   footerOutlet?: (node: HTMLElement | null) => void;
+  headerCenterOutlet?: (node: HTMLDivElement | null) => void;
+  headerActionsOutlet?: (node: HTMLDivElement | null) => void;
+  hasHeaderCenter?: boolean;
   onBack?: () => void;
   onMinimize?: () => void;
   children: React.ReactNode;
@@ -22,19 +27,25 @@ export function WorkbenchLayout({
   composition,
   summary,
   footer,
+  headerCenter,
+  headerActions,
   summaryOutlet,
   footerOutlet,
+  headerCenterOutlet,
+  headerActionsOutlet,
+  hasHeaderCenter,
   onBack,
   onMinimize,
   children
 }: WorkbenchLayoutProps): React.ReactElement {
   const { t } = useTranslation();
+  const centerActive = hasHeaderCenter ?? headerCenter != null;
   return (
     <section
       className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden rounded-[1.625rem] border border-accent-tint-ink/30 border-t-accent-tint-ink/55 bg-page bg-linear-to-br from-fill via-page to-fill/70 text-ink shadow-2xl ring-1 ring-inset ring-ink/5"
       data-testid="command-workbench"
     >
-      <header className="flex shrink-0 items-center gap-3 border-b border-hairline bg-fill/40 px-4 py-3 sm:px-7 sm:py-5">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-hairline bg-fill/40 px-4 py-3 sm:px-7 sm:py-4">
         {onBack && (
           <IconButton
             icon={IconName.ArrowLeft}
@@ -43,7 +54,22 @@ export function WorkbenchLayout({
             className="focus-visible:ring-accent-tint-ink dark:focus-visible:ring-accent-primary"
           />
         )}
-        <h1 className="min-w-0 flex-1 text-title-tab">{title}</h1>
+        <h1 className={centerActive ? 'min-w-0 flex-1 text-title-tab lg:flex-none' : 'min-w-0 flex-1 text-title-tab'}>
+          {title}
+        </h1>
+        {(headerCenter || headerCenterOutlet) && (
+          <div
+            ref={headerCenterOutlet}
+            className="order-last flex basis-full justify-center empty:hidden lg:order-none lg:min-w-0 lg:flex-1 lg:basis-auto"
+          >
+            {headerCenter}
+          </div>
+        )}
+        {(headerActions || headerActionsOutlet) && (
+          <div ref={headerActionsOutlet} className="flex shrink-0 items-center gap-2 empty:hidden">
+            {headerActions}
+          </div>
+        )}
         {onMinimize && (
           <IconButton
             icon={IconName.Close}

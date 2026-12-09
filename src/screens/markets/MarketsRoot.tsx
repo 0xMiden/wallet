@@ -1,0 +1,348 @@
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { useTranslation } from 'react-i18next';
+
+import { IconName } from 'app/icons/v2';
+import { useFlowPresentation, useCommandWorkbenchHeaderSlots } from 'components/flow/FlowPresentation';
+import {
+  HeaderRule,
+  MarketsLensRail,
+  type MarketLensOption,
+  SearchInput,
+  TabHeader,
+  TabHeaderAction
+} from 'components/ui';
+import { useMarketsCatalog, useMarketsPublicFeeds } from 'lib/markets/hooks';
+import { selectUnifiedSearchResults } from 'lib/markets/selectors';
+import type { MarketLensId } from 'lib/markets/types';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { selectDisplayQuotes } from 'lib/prices/display-cache';
+import { cn } from 'lib/ui/util';
+import { PerpsRoot } from 'screens/perps/PerpsRoot';
+import { PredictionsRoot } from 'screens/predictions/PredictionsRoot';
+
+import { type MarketLensPaneDescriptor, MarketLensPanes } from './MarketLensPanes';
+import { MarketsPulseView } from './MarketsPulseView';
+import { MarketsSearchOverlay } from './MarketsSearchOverlay';
+import { MarketsSpotView } from './MarketsSpotView';
+
+export const MARKETS_TAB_RESET_EVENT = 'markets-tab-reset';
+
+export interface MarketsRootProps {
+  initialLens?: MarketLensId;
+}
+
+export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
+  const { t } = useTranslation();
+  const isCommand = useFlowPresentation() === 'command';
+  const catalog = useMarketsCatalog();
+  const {
+    account,
+    balancesLoading,
+    spotRows,
+    tokenPrices,
+    cachedQuotes,
+    perpsMarkets,
+    predictionMarkets,
+    perpsAvailable,
+    predictionsAvailable,
+    hideBalances
+  } = catalog;
+
+  const hydrated = useMarketsWatchlistStore(s => s.hydrated);
+  const hydrate = useMarketsWatchlistStore(s => s.hydrate);
+  const storedLens = useMarketsWatchlistStore(s => s.activeLens);
+  const setStoredLens = useMarketsWatchlistStore(s => s.setActiveLens);
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    void hydrate({ accountPublicKey: account.publicKey });
+  }, [account.publicKey, hydrate]);
+
+  const availableIds = useMemo<MarketLensId[]>(() => {
+    if (!perpsAvailable && !predictionsAvailable) return ['spot'];
+    const ids: MarketLensId[] = ['pulse', 'spot'];
+    if (perpsAvailable) ids.push('perps');
+    if (predictionsAvailable) ids.push('predictions');
+    return ids;
+  }, [perpsAvailable, predictionsAvailable]);
+
+  const [localLens, setLocalLens] = useState<MarketLensId>(() => initialLens ?? storedLens);
+  const lastInitialLensRef = useRef<MarketLensId | undefined>(undefined);
+
+  const activeLens = useMemo<MarketLensId>(() => {
+    if (availableIds.includes(localLens)) return localLens;
+    return availableIds[0] ?? 'spot';
+  }, [availableIds, localLens]);
+
+  const selectLens = useCallback(
+    (next: MarketLensId) => {
+      if (!availableIds.includes(next)) return;
+      setLocalLens(next);
+      setStoredLens(next);
+    },
+    [availableIds, setStoredLens]
+  );
+
+  // Sync explicit route lenses (e.g. /perps or /markets/spot) on mount or route change without locking clicks
+  useEffect(() => {
+    if (initialLens === undefined) {
+      lastInitialLensRef.current = undefined;
+      return;
+    }
+    if (initialLens !== lastInitialLensRef.current && availableIds.includes(initialLens)) {
+      lastInitialLensRef.current = initialLens;
+      setLocalLens(initialLens);
+      setStoredLens(initialLens);
+    }
+  }, [availableIds, initialLens, setStoredLens]);
+
+  // Tab reset listener (re-tapping active Markets BottomNav tab resets search and returns to default lens)
+  useEffect(() => {
+    const onReset = () => {
+      const defaultLens = availableIds.includes('pulse') ? 'pulse' : 'spot';
+      setSearchOpen(false);
+      setSearchQuery('');
+      setLocalLens(defaultLens);
+      setStoredLens(defaultLens);
+    };
+    window.addEventListener(MARKETS_TAB_RESET_EVENT, onReset);
+    return () => window.removeEventListener(MARKETS_TAB_RESET_EVENT, onReset);
+  }, [availableIds, setStoredLens]);
+
+  useMarketsPublicFeeds({
+    activeLens,
+    searchOpen,
+    perpsAvailable,
+    predictionsAvailable
+  });
+
+  const displayPrices = useMemo(() => selectDisplayQuotes(tokenPrices, cachedQuotes), [cachedQuotes, tokenPrices]);
+
+  const searchActive = searchOpen || searchQuery.trim().length > 0;
+
+  const searchOutput = useMemo(
+    () =>
+      selectUnifiedSearchResults(searchQuery, {
+        spot: spotRows,
+        perps: perpsMarkets,
+        predictions: predictionMarkets,
+        perpsAvailable,
+        predictionsAvailable
+      }),
+    [perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, searchQuery, spotRows]
+  );
+
+  const multiLens = availableIds.length > 1;
+
+  const lensOptions = useMemo<MarketLensOption[]>(() => {
+    const labelMap: Record<MarketLensId, string> = {
+      pulse: searchActive ? t('marketsFilterAll') : t('marketsLensPulse'),
+      spot: t('marketsVenueSpot'),
+      perps: t('perps'),
+      predictions: t('marketsVenuePredict')
+    };
+    const iconMap: Record<MarketLensId, IconName> = {
+      pulse: IconName.Markets,
+      spot: IconName.Convert,
+      perps: IconName.Perps,
+      predictions: IconName.Predictions
+    };
+    const badgeMap: Record<MarketLensId, number> = {
+      pulse: searchOutput.counts.all,
+      spot: searchOutput.counts.spot,
+      perps: searchOutput.counts.perps,
+      predictions: searchOutput.counts.predictions
+    };
+    return availableIds.map(id => ({
+      id,
+      label: labelMap[id],
+      icon: iconMap[id],
+      ...(searchActive ? { badge: badgeMap[id] } : {})
+    }));
+  }, [availableIds, searchActive, searchOutput.counts, t]);
+
+  // Desktop keyboard shortcuts: 1-4 switch available lenses, / focuses search, Escape clears search
+  useEffect(() => {
+    if (!isCommand) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.isContentEditable === true;
+
+      if (e.key === 'Escape' && searchActive) {
+        e.preventDefault();
+        setSearchQuery('');
+        setSearchOpen(false);
+        return;
+      }
+      if (inInput) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        setSearchOpen(true);
+        return;
+      }
+      const index = Number(e.key) - 1;
+      if (Number.isInteger(index) && index >= 0 && index < availableIds.length) {
+        e.preventDefault();
+        selectLens(availableIds[index]!);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [availableIds, isCommand, searchActive, selectLens]);
+
+  const panes = useMemo<MarketLensPaneDescriptor[]>(() => {
+    const list: MarketLensPaneDescriptor[] = [
+      {
+        id: 'pulse',
+        render: () => (
+          <MarketsPulseView
+            spotRows={spotRows}
+            perpsMarkets={perpsMarkets}
+            predictionMarkets={predictionMarkets}
+            displayPrices={displayPrices}
+            perpsAvailable={perpsAvailable}
+            predictionsAvailable={predictionsAvailable}
+            onSelectLens={selectLens}
+          />
+        )
+      },
+      {
+        id: 'spot',
+        render: () => <MarketsSpotView rows={spotRows} displayPrices={displayPrices} hideBalances={hideBalances} />
+      }
+    ];
+    if (perpsAvailable) {
+      list.push({ id: 'perps', render: () => <PerpsRoot embedded /> });
+    }
+    if (predictionsAvailable) {
+      list.push({ id: 'predictions', render: () => <PredictionsRoot embedded /> });
+    }
+    return list;
+  }, [
+    displayPrices,
+    hideBalances,
+    perpsAvailable,
+    perpsMarkets,
+    predictionMarkets,
+    predictionsAvailable,
+    selectLens,
+    spotRows
+  ]);
+
+  const commandHeaderSlots = useCommandWorkbenchHeaderSlots(
+    isCommand && multiLens ? (
+      <MarketsLensRail
+        options={lensOptions}
+        value={activeLens}
+        onChange={selectLens}
+        variant="command"
+        searchMode={searchActive}
+        ariaLabel={t('marketsLensSwitcherAria')}
+      />
+    ) : null,
+    isCommand ? (
+      <div className="flex items-center gap-2">
+        <SearchInput
+          size="sm"
+          className="w-44 lg:w-56"
+          value={searchQuery}
+          onChange={v => {
+            setSearchQuery(v);
+            if (v && !searchOpen) setSearchOpen(true);
+          }}
+          onEscape={() => {
+            setSearchQuery('');
+            setSearchOpen(false);
+          }}
+          placeholder={t('marketsSearchPlaceholder')}
+          data-testid="markets-search-input"
+        />
+      </div>
+    ) : null
+  );
+
+  const hydratedFlag = hydrated && !balancesLoading ? 'true' : undefined;
+
+  return (
+    <div
+      data-testid="markets-root"
+      data-markets-hydrated={hydratedFlag}
+      data-active-lens={activeLens}
+      className={cn('flex min-h-0 flex-1 flex-col', !isCommand && 'h-full bg-app-bg')}
+    >
+      {isCommand ? (
+        commandHeaderSlots.node
+      ) : (
+        <div className="shrink-0 bg-app-bg">
+          <TabHeader
+            title={t('markets')}
+            actions={
+              <TabHeaderAction
+                icon={searchOpen ? IconName.Close : IconName.Search}
+                label={searchOpen ? t('close') : t('marketsSearchPlaceholder')}
+                active={false}
+                data-testid="markets-search-toggle"
+                onClick={() => {
+                  if (searchOpen) {
+                    setSearchQuery('');
+                    setSearchOpen(false);
+                  } else {
+                    setSearchOpen(true);
+                  }
+                }}
+              />
+            }
+            search={{
+              open: searchOpen,
+              value: searchQuery,
+              onChange: setSearchQuery,
+              onEscape: () => {
+                setSearchQuery('');
+                setSearchOpen(false);
+              },
+              placeholder: t('marketsSearchPlaceholder'),
+              'data-testid': 'markets-search-input'
+            }}
+          />
+          <HeaderRule className="mx-4 mb-2" />
+          {multiLens && (
+            <div className="px-4 pb-2">
+              <MarketsLensRail
+                options={lensOptions}
+                value={activeLens}
+                onChange={selectLens}
+                variant="compact"
+                searchMode={searchActive}
+                ariaLabel={t('marketsLensSwitcherAria')}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {searchActive ? (
+        <MarketsSearchOverlay
+          query={searchQuery}
+          activeLens={activeLens}
+          results={searchOutput.results}
+          onPickRecent={term => {
+            setSearchQuery(term);
+            setSearchOpen(true);
+          }}
+          onClearSearch={() => {
+            setSearchQuery('');
+            setSearchOpen(false);
+          }}
+        />
+      ) : (
+        <MarketLensPanes panes={panes} activeLens={activeLens} searchActive={searchActive} />
+      )}
+    </div>
+  );
+};

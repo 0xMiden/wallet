@@ -19,11 +19,14 @@ import {
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { computeImpliedScalarValue } from 'lib/predictions/math';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { CandleInterval, L2BookSnapshot, PredictionSideIndex } from 'lib/predictions/types';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
+import { RelatedMarketsSection } from 'screens/markets/RelatedMarketsSection';
+import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
 
 import { getPredictionCategoryLabel } from './category-label';
 import {
@@ -37,7 +40,6 @@ import {
 } from './formatters';
 import { PredictionsOnboarding } from './PredictionsOnboarding';
 import { usePredictionsRuntime } from './usePredictionsRuntime';
-import { WatchlistStarIcon } from './WatchlistStarIcon';
 
 type DetailTab = 'book' | 'rules';
 
@@ -79,12 +81,11 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   const applyOrderBook = usePredictionsStore(s => s.applyOrderBook);
   const candlesMap = usePredictionsStore(s => s.candles);
   const applyCandles = usePredictionsStore(s => s.applyCandles);
-  const watchlist = usePredictionsStore(s => s.watchlist);
-  const toggleWatchlist = usePredictionsStore(s => s.toggleWatchlist);
   const activeBurnerIndex = usePredictionsStore(s => s.activeBurnerIndex);
   const burnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
   const feedStale = usePredictionsStore(s => s.feedStale);
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
+  const hideBalances = useHideBalances();
 
   const [selectedOutcomeId, setSelectedOutcomeId] = useState(eventId);
   const [activeSide, setActiveSide] = useState<PredictionSideIndex>(0);
@@ -209,7 +210,6 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
     navigate(route);
   };
 
-  const isStarred = watchlist.includes(currentOutcomeId);
   const yesPriceStr = outcome?.yesPx ?? '0.5';
   const noPriceStr = outcome?.noPx ?? '0.5';
   const displayedPxStr = activeSide === 0 ? yesPriceStr : noPriceStr;
@@ -240,16 +240,12 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   );
 
   const headerWatchAction = (
-    <button
-      type="button"
-      aria-label={isStarred ? t('predictionsUnwatchAria') : t('predictionsWatchAria')}
-      aria-pressed={isStarred}
+    <WatchlistStarButton
+      kind="predictions"
+      id={String(currentOutcomeId)}
+      label={outcome?.shortLabel || outcome?.title || t('predictionsEventDetailTitle')}
       data-testid="predictions-detail-watchlist-btn"
-      onClick={() => toggleWatchlist(currentOutcomeId)}
-      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-fill transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
-    >
-      <WatchlistStarIcon filled={isStarred} />
-    </button>
+    />
   );
 
   if (!outcome) {
@@ -375,7 +371,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
               </span>
             </div>
           )}
-          <Pill size="sm" tone={displayedChange24h >= 0 ? 'positive' : 'negative'}>
+          <Pill size="sm" tone={displayedChange24h >= 0 ? 'positive' : 'negative'} className="tabular-nums">
             {formatSignedPct(displayedChange24h)}
           </Pill>
         </div>
@@ -428,7 +424,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
                     })}
                   </div>
                   <div className="text-caption text-muted tabular-nums">
-                    {`${marketValueText} · ${formatOutcomeCents(h.markPx, locale)}`}
+                    {`${formatPrivateAmount(marketValueText, hideBalances)} · ${formatOutcomeCents(h.markPx, locale)}`}
                   </div>
                 </div>
                 <Icon name={IconName.ChevronRight} size="sm" className="shrink-0 text-accent-predictions-ink" />
@@ -438,144 +434,150 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
         </div>
       )}
 
-      {/* Probability Chart */}
-      <Card surface="fill" padding="none" className="flex flex-col gap-2 border border-hairline p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <Pill
-              size="sm"
-              tone={activeSide === 0 ? 'selected' : 'page'}
-              accent="predictions"
-              onClick={() => setActiveSide(0)}
-            >
-              {outcome.sideSpecs[0]?.shortLabel || t('predictionsYes')}
-            </Pill>
-            <Pill
-              size="sm"
-              tone={activeSide === 1 ? 'selected' : 'page'}
-              accent="predictions"
-              onClick={() => setActiveSide(1)}
-            >
-              {outcome.sideSpecs[1]?.shortLabel || t('predictionsNo')}
-            </Pill>
-          </div>
-          <SegmentedControl
-            items={intervalItems}
-            value={interval}
-            onChange={setInterval}
-            size="sm"
-            accent="predictions"
-            layout="scroll"
-          />
-        </div>
-
-        {outcome.scalarBounds?.isScalar && (
-          <div className="text-badge text-muted tabular-nums">
-            {t('predictionsScalarChartUnitHint', {
-              low: formatScalarValue(outcome.scalarBounds.low, outcome.scalarBounds.unit),
-              high: formatScalarValue(outcome.scalarBounds.high, outcome.scalarBounds.unit)
-            })}
-          </div>
-        )}
-
-        {showChartSkeleton ? (
-          <Skeleton
-            className={
-              command
-                ? 'h-[210px] w-full rounded-xl'
-                : outcome.scalarBounds?.isScalar
-                  ? 'h-[148px] w-full rounded-xl'
-                  : 'h-[184px] w-full rounded-xl'
-            }
-          />
-        ) : (
-          <CandlestickChart
-            candles={candles}
-            height={command ? 210 : outcome.scalarBounds?.isScalar ? 148 : 184}
-            priceFormat={CANDLE_PRICE_FORMAT}
-            emptyLabel={t('predictionsChartEmpty')}
-            emptyMessage={t('predictionsChartInsufficientHistory')}
-            loadingLabel={t('predictionsChartLoading')}
-            data-testid="predictions-candlestick-chart"
-          />
-        )}
-      </Card>
-
-      {/* Multi-Outcome Breakdown when group has sibling contracts */}
-      {siblingGroup && siblingGroup.outcomes.length > 1 && (
-        <section className="flex flex-col gap-2">
-          <div className="text-title-section font-bold text-ink">{t('predictionsAllOutcomes')}</div>
-          <div className="flex flex-col gap-1.5">
-            {siblingGroup.outcomes.map(item => {
-              const selected = item.outcomeId === outcome.outcomeId;
-              return (
-                <button
-                  key={item.outcomeId}
-                  type="button"
-                  onClick={() => setSelectedOutcomeId(item.outcomeId)}
-                  className={cn(
-                    'flex items-center justify-between gap-2 rounded-2xl border p-3 text-left transition-[background-color,border-color]',
-                    selected
-                      ? 'border-accent-predictions bg-accent-predictions-tint'
-                      : 'border-hairline bg-fill hover:bg-fill-pressed'
-                  )}
+      <div className={cn(command && 'grid grid-cols-[minmax(0,62fr)_minmax(0,38fr)] items-start gap-4')}>
+        <div className="flex min-w-0 flex-col gap-4">
+          {/* Probability Chart */}
+          <Card surface="fill" padding="none" className="flex flex-col gap-2 border border-hairline p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Pill
+                  size="sm"
+                  tone={activeSide === 0 ? 'selected' : 'page'}
+                  accent="predictions"
+                  onClick={() => setActiveSide(0)}
                 >
-                  <span className="truncate text-row-title font-semibold text-ink">
-                    {item.shortLabel || item.title}
-                  </span>
-                  <span className="shrink-0 text-value font-bold text-ink tabular-nums">
-                    {formatProbabilityPct(item.yesPx)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
+                  {outcome.sideSpecs[0]?.shortLabel || t('predictionsYes')}
+                </Pill>
+                <Pill
+                  size="sm"
+                  tone={activeSide === 1 ? 'selected' : 'page'}
+                  accent="predictions"
+                  onClick={() => setActiveSide(1)}
+                >
+                  {outcome.sideSpecs[1]?.shortLabel || t('predictionsNo')}
+                </Pill>
+              </div>
+              <SegmentedControl
+                items={intervalItems}
+                value={interval}
+                onChange={setInterval}
+                size="sm"
+                accent="predictions"
+                layout="scroll"
+              />
+            </div>
 
-      {/* Order Book & Rules Tabs */}
-      <section className="flex flex-col gap-2">
-        <SegmentedControl
-          items={tabItems}
-          value={detailTab}
-          onChange={setDetailTab}
-          layout="fill"
-          size="sm"
-          accent="predictions"
-        />
-
-        {detailTab === 'book' ? (
-          <OrderBook
-            book={l2Snapshot}
-            szDecimals={0}
-            levelsCount={command ? 6 : outcome.scalarBounds?.isScalar ? 3 : 4}
-            priceLabel={t('predictionsBookPrice')}
-            sizeLabel={t('predictionsBookShares')}
-            spreadLabel={t('predictionsBookSpread')}
-            emptyLabel={t('predictionsBookEmpty')}
-            formatPrice={px => formatOutcomeCents(px, locale)}
-            formatSpread={spread => `${(spread * 100).toFixed(1)}¢`}
-            onSelectPrice={closeOnly ? undefined : px => goTrade(activeSide, px)}
-            data-testid="predictions-order-book"
-          />
-        ) : (
-          <Card surface="fill" className="flex flex-col gap-2 border border-hairline p-4">
-            <div className="text-row-title font-bold text-ink">{t('predictionsResolutionRulesTitle')}</div>
-            <p className="text-body-sm text-muted">
-              {outcome.description || t('predictionsDefaultResolutionDescription')}
-            </p>
             {outcome.scalarBounds?.isScalar && (
-              <p className="text-caption text-muted">
-                {t('predictionsScalarFormulaNote', {
+              <div className="text-badge text-muted tabular-nums">
+                {t('predictionsScalarChartUnitHint', {
                   low: formatScalarValue(outcome.scalarBounds.low, outcome.scalarBounds.unit),
                   high: formatScalarValue(outcome.scalarBounds.high, outcome.scalarBounds.unit)
                 })}
-              </p>
+              </div>
             )}
-            <p className="text-caption text-muted">{t('predictionsVenueDisclosureNote')}</p>
+
+            {showChartSkeleton ? (
+              <Skeleton
+                className={
+                  command
+                    ? 'h-[210px] w-full rounded-xl'
+                    : outcome.scalarBounds?.isScalar
+                      ? 'h-[148px] w-full rounded-xl'
+                      : 'h-[184px] w-full rounded-xl'
+                }
+              />
+            ) : (
+              <CandlestickChart
+                candles={candles}
+                height={command ? 210 : outcome.scalarBounds?.isScalar ? 148 : 184}
+                priceFormat={CANDLE_PRICE_FORMAT}
+                emptyLabel={t('predictionsChartEmpty')}
+                emptyMessage={t('predictionsChartInsufficientHistory')}
+                loadingLabel={t('predictionsChartLoading')}
+                data-testid="predictions-candlestick-chart"
+              />
+            )}
           </Card>
-        )}
-      </section>
+
+          {/* Multi-Outcome Breakdown when group has sibling contracts */}
+          {siblingGroup && siblingGroup.outcomes.length > 1 && (
+            <section className="flex flex-col gap-2">
+              <div className="text-title-section font-bold text-ink">{t('predictionsAllOutcomes')}</div>
+              <div className="flex flex-col gap-1.5">
+                {siblingGroup.outcomes.map(item => {
+                  const selected = item.outcomeId === outcome.outcomeId;
+                  return (
+                    <button
+                      key={item.outcomeId}
+                      type="button"
+                      onClick={() => setSelectedOutcomeId(item.outcomeId)}
+                      className={cn(
+                        'flex items-center justify-between gap-2 rounded-2xl border p-3 text-left transition-[background-color,border-color]',
+                        selected
+                          ? 'border-accent-predictions bg-accent-predictions-tint'
+                          : 'border-hairline bg-fill hover:bg-fill-pressed'
+                      )}
+                    >
+                      <span className="truncate text-row-title font-semibold text-ink">
+                        {item.shortLabel || item.title}
+                      </span>
+                      <span className="shrink-0 text-value font-bold text-ink tabular-nums">
+                        {formatProbabilityPct(item.yesPx)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </div>
+
+        {/* Order Book & Rules Tabs */}
+        <section className="flex min-w-0 flex-col gap-2">
+          <SegmentedControl
+            items={tabItems}
+            value={detailTab}
+            onChange={setDetailTab}
+            layout="fill"
+            size="sm"
+            accent="predictions"
+          />
+
+          {detailTab === 'book' ? (
+            <OrderBook
+              book={l2Snapshot}
+              szDecimals={0}
+              levelsCount={command ? 6 : outcome.scalarBounds?.isScalar ? 3 : 4}
+              priceLabel={t('predictionsBookPrice')}
+              sizeLabel={t('predictionsBookShares')}
+              spreadLabel={t('predictionsBookSpread')}
+              emptyLabel={t('predictionsBookEmpty')}
+              formatPrice={px => formatOutcomeCents(px, locale)}
+              formatSpread={spread => `${(spread * 100).toFixed(1)}¢`}
+              onSelectPrice={closeOnly ? undefined : px => goTrade(activeSide, px)}
+              data-testid="predictions-order-book"
+            />
+          ) : (
+            <Card surface="fill" className="flex flex-col gap-2 border border-hairline p-4">
+              <div className="text-row-title font-bold text-ink">{t('predictionsResolutionRulesTitle')}</div>
+              <p className="text-body-sm text-muted">
+                {outcome.description || t('predictionsDefaultResolutionDescription')}
+              </p>
+              {outcome.scalarBounds?.isScalar && (
+                <p className="text-caption text-muted">
+                  {t('predictionsScalarFormulaNote', {
+                    low: formatScalarValue(outcome.scalarBounds.low, outcome.scalarBounds.unit),
+                    high: formatScalarValue(outcome.scalarBounds.high, outcome.scalarBounds.unit)
+                  })}
+                </p>
+              )}
+              <p className="text-caption text-muted">{t('predictionsVenueDisclosureNote')}</p>
+            </Card>
+          )}
+        </section>
+      </div>
+
+      <RelatedMarketsSection kind="predictions" id={String(outcome.outcomeId)} title={outcome.title} className="pt-1" />
 
       {termsVersion && (
         <PredictionsOnboarding

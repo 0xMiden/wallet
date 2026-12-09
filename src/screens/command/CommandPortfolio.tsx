@@ -18,6 +18,7 @@ import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
 import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
 
@@ -345,8 +346,11 @@ export function CommandPortfolio({
           )}
         </section>
         <div className="flex flex-col gap-3 border-t border-hairline px-5 py-3.5 empty:hidden sm:px-8 lg:col-span-12 lg:row-start-2">
-          <PerpsHomeStrip />
-          <PredictionsHomeStrip />
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 empty:hidden">
+            <PerpsHomeStrip />
+            <PredictionsHomeStrip />
+          </div>
+          <HomeWatchlistStrip />
         </div>
         <section
           className="min-w-0 border-t border-hairline bg-page bg-[radial-gradient(ellipse_at_bottom_right,var(--ds-accent-tint),transparent_72%)] px-5 py-5 sm:px-8 lg:col-span-12 lg:row-start-3"

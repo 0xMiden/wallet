@@ -1,0 +1,365 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import sharp from 'sharp';
+
+import { collectScreenAudit, installClsObserver, markClsPhase, type ScreenAuditReport } from './a11y-audit';
+
+const OUTPUT_DIR = 'test-results/markets-visual';
+
+async function snap(page: Page, filename: string): Promise<void> {
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+  await page.evaluate(
+    () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  );
+  const outPath = join(OUTPUT_DIR, filename);
+  const buffer = await page.screenshot({ path: outPath, animations: 'disabled', caret: 'hide' });
+  await sharp(buffer).resize(1800, 1800, { fit: 'inside', withoutEnlargement: true }).toFile(outPath);
+}
+
+test('captures unified Markets visual matrix and runs Grader v2.0 mechanical audit', async ({ page }) => {
+  await installClsObserver(page);
+  page.on('pageerror', err => console.error('[pageerror]', err.message));
+  const reports: ScreenAuditReport[] = [];
+
+  const assertLensRailHealthy = (report: ScreenAuditReport, filename: string) => {
+    expect(report.lensRailAudit.present, `${filename} rail present`).toBe(true);
+    expect(report.lensRailAudit.activeTabAriaSelected, `${filename} single active lens`).toBe(1);
+    expect(report.lensRailAudit.singleRaisedPillCount, `${filename} single raised pill`).toBe(1);
+    expect(report.lensRailAudit.railScrollOverflowPx, `${filename} rail overflow`).toBeLessThanOrEqual(1);
+  };
+
+  const captureAndAudit = async (
+    filename: string,
+    meta: {
+      screen: string;
+      viewport: { width: number; height: number };
+      theme: 'light' | 'dark';
+      interactionStartMs?: number;
+      maxShiftPxAcrossLenses?: number;
+    }
+  ) => {
+    const report = await collectScreenAudit(page, meta);
+    if (meta.maxShiftPxAcrossLenses !== undefined) {
+      report.lensRailAudit.maxShiftPxAcrossLenses = meta.maxShiftPxAcrossLenses;
+    }
+    reports.push(report);
+
+    expect(report.horizontalOverflowPx, `${filename} horizontal overflow`).toBeLessThanOrEqual(1);
+    expect(report.untranslatedKeyViolations, `${filename} untranslated keys`).toEqual([]);
+    expect(report.cardShadowViolations, `${filename} flat card shadows`).toBe(0);
+
+    await snap(page, filename);
+    return report;
+  };
+
+  const captureWithRail = async (
+    filename: string,
+    meta: {
+      screen: string;
+      viewport: { width: number; height: number };
+      theme: 'light' | 'dark';
+      interactionStartMs?: number;
+      maxShiftPxAcrossLenses?: number;
+    }
+  ) => {
+    const report = await captureAndAudit(filename, meta);
+    assertLensRailHealthy(report, filename);
+    return report;
+  };
+
+  const captureWithoutRail = async (
+    filename: string,
+    meta: { screen: string; viewport: { width: number; height: number }; theme: 'light' | 'dark' }
+  ) => {
+    const report = await captureAndAudit(filename, meta);
+    expect(report.lensRailAudit.present, `${filename} rail absent`).toBe(false);
+    return report;
+  };
+
+  // 01: 375x812 Mobile Light Pulse
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&unread=1');
+  await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await captureWithRail('01-markets-pulse-375-light.png', {
+    screen: 'markets-pulse-375-light',
+    viewport: { width: 375, height: 812 },
+    theme: 'light'
+  });
+
+  // 02: 375x812 Mobile Dark Pulse + measure lens rail geometry & HeaderRule Y invariance
+  await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&dark=1&unread=1');
+  await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  const baseHeaderRuleY = await page.evaluate(() => {
+    const r = document.querySelector('[data-testid="header-rule"]');
+    return r ? r.getBoundingClientRect().y : -1;
+  });
+  const basePillBounds = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('[data-testid="markets-lens-rail"] [role="radio"]')).map(el => ({
+      testId: el.getAttribute('data-testid') ?? '',
+      left: el.getBoundingClientRect().left,
+      width: el.getBoundingClientRect().width,
+      height: el.getBoundingClientRect().height
+    }))
+  );
+  await captureWithRail('02-markets-pulse-375-dark.png', {
+    screen: 'markets-pulse-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+
+  // Switch Pulse -> Spot and verify <= 0.5px shift on rail & header rule
+  const interactionStart = await markClsPhase(page);
+  await page.getByTestId('markets-lens-spot').click();
+  await expect(page.getByTestId('markets-spot-view')).toBeVisible();
+  await page.waitForTimeout(220);
+
+  const spotShift = await page.evaluate(
+    ([origRuleY, origBounds]) => {
+      const rule = document.querySelector('[data-testid="header-rule"]');
+      const nextRuleY = rule ? rule.getBoundingClientRect().y : -1;
+      let maxDelta = origRuleY >= 0 && nextRuleY >= 0 ? Math.abs(nextRuleY - origRuleY) : 0;
+      const nextTabs = Array.from(document.querySelectorAll('[data-testid="markets-lens-rail"] [role="radio"]'));
+      nextTabs.forEach((el, idx) => {
+        const b = el.getBoundingClientRect();
+        const o = origBounds[idx];
+        if (o) {
+          maxDelta = Math.max(
+            maxDelta,
+            Math.abs(b.left - o.left),
+            Math.abs(b.width - o.width),
+            Math.abs(b.height - o.height)
+          );
+        }
+      });
+      return Math.round(maxDelta * 100) / 100;
+    },
+    [baseHeaderRuleY, basePillBounds] as const
+  );
+  expect(spotShift, 'lens rail pill shift Pulse->Spot').toBeLessThanOrEqual(0.5);
+
+  await captureWithRail('03-markets-spot-375-dark.png', {
+    screen: 'markets-spot-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark',
+    interactionStartMs: interactionStart,
+    maxShiftPxAcrossLenses: spotShift
+  });
+
+  // 04: 375x812 Perps browse-first (onboarding state)
+  await page.goto('/?screen=markets-mobile&lens=perps&surface=mobile&state=onboarding&dark=1');
+  await expect(page.getByTestId('perps-root')).toBeVisible();
+  await expect(page.getByTestId('perps-enable-banner')).toBeVisible();
+  await expect(page.getByTestId('perps-market-row-BTC')).toBeVisible();
+  await captureWithRail('04-markets-perps-375-dark.png', {
+    screen: 'markets-perps-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+
+  // 05: Perps Enable bottom Drawer open
+  await page.getByTestId('perps-enable-trigger').click();
+  await expect(page.getByTestId('perps-onboarding-drawer')).toBeVisible();
+  await page.waitForTimeout(200);
+  await captureWithRail('05-markets-perps-onboarding-drawer-375-dark.png', {
+    screen: 'markets-perps-onboarding-drawer-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+
+  // 06: Predictions embedded in Markets
+  await page.goto('/?screen=markets-mobile&lens=predictions&surface=mobile&state=active&dark=1');
+  await expect(page.getByTestId('predictions-root')).toBeVisible();
+  await expect(page.getByTestId('page-back')).toHaveCount(0);
+  await captureWithRail('06-markets-predict-375-dark.png', {
+    screen: 'markets-predict-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+
+  // 07: Unified Search overlay showing Spot + Perps + Predictions results
+  await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&dark=1');
+  await page.getByTestId('markets-search-toggle').click();
+  await page.getByTestId('markets-search-input').fill('btc');
+  await expect(page.getByTestId('markets-search-overlay')).toBeVisible();
+  await captureWithRail('07-markets-search-375-dark.png', {
+    screen: 'markets-search-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+
+  // 08: Narrow 320x568 Light
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile');
+  await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await captureWithRail('08-markets-pulse-320-light.png', {
+    screen: 'markets-pulse-320-light',
+    viewport: { width: 320, height: 568 },
+    theme: 'light'
+  });
+
+  // 09: Geo spot-only collapse at 375x812 Dark
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&geo=spot-only&dark=1');
+  await expect(page.getByTestId('markets-lens-rail')).toHaveCount(0);
+  await expect(page.getByTestId('markets-spot-view')).toBeVisible();
+  await captureWithoutRail('09-markets-spot-only-375-dark.png', {
+    screen: 'markets-spot-only-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+
+  // 10: 400x800 Extension Sidepanel Dark
+  await page.setViewportSize({ width: 400, height: 800 });
+  await page.goto('/?screen=markets-mobile&lens=pulse&surface=extension&dark=1');
+  await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await captureWithRail('10-markets-sidepanel-400-dark.png', {
+    screen: 'markets-sidepanel-400-dark',
+    viewport: { width: 400, height: 800 },
+    theme: 'dark'
+  });
+
+  // 11-14: Desktop Command 1440x900 Light & Dark
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?screen=markets-desktop&lens=pulse&surface=command');
+  await expect(page.getByTestId('command-workbench')).toBeVisible();
+  await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await captureWithRail('11-markets-pulse-1440-light.png', {
+    screen: 'markets-pulse-1440-light',
+    viewport: { width: 1440, height: 900 },
+    theme: 'light'
+  });
+
+  await page.goto('/?screen=markets-desktop&lens=pulse&surface=command&dark=1');
+  await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await captureWithRail('12-markets-pulse-1440-dark.png', {
+    screen: 'markets-pulse-1440-dark',
+    viewport: { width: 1440, height: 900 },
+    theme: 'dark'
+  });
+
+  await page.getByTestId('markets-lens-perps').click();
+  await expect(page.getByTestId('perps-root')).toBeVisible();
+  await page.waitForTimeout(220);
+  await captureWithRail('13-markets-perps-1440-dark.png', {
+    screen: 'markets-perps-1440-dark',
+    viewport: { width: 1440, height: 900 },
+    theme: 'dark'
+  });
+
+  await page.getByTestId('markets-lens-predictions').click();
+  await expect(page.getByTestId('predictions-root')).toBeVisible();
+  await page.waitForTimeout(220);
+  await captureWithRail('14-markets-predict-1440-dark.png', {
+    screen: 'markets-predict-1440-dark',
+    viewport: { width: 1440, height: 900 },
+    theme: 'dark'
+  });
+
+  // 15: Reduced motion traversal across all 4 lenses
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&dark=1');
+  for (const id of ['spot', 'perps', 'predictions', 'pulse'] as const) {
+    await page.getByTestId(`markets-lens-${id}`).click();
+    await page.waitForTimeout(80);
+  }
+  await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await captureWithRail('15-markets-reduced-motion-375-dark.png', {
+    screen: 'markets-reduced-motion-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  // 16: Spot detail zero balance (?from=markets)
+  await page.goto('/?screen=detail-spot-zero&from=markets&surface=mobile&dark=1');
+  await expect(page.getByTestId('token-detail-market-price')).toBeVisible();
+  await expect(page.getByTestId('token-detail-swap')).toBeVisible();
+  await expect(page.getByTestId('token-detail-send')).toHaveCount(0);
+  await expect(page.getByTestId('related-markets-section')).toBeVisible();
+  await page.waitForTimeout(250);
+  await captureWithoutRail('16-detail-spot-zero-375-dark.png', {
+    screen: 'detail-spot-zero-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+
+  // 17: Perps Market Detail + RelatedMarketsSection
+  await page.goto('/?screen=detail-perps&surface=mobile&dark=1');
+  await expect(page.getByTestId('perps-market')).toBeVisible();
+  await expect(page.getByTestId('perps-market-price')).toBeVisible();
+  await page.waitForTimeout(250);
+  await captureWithoutRail('17-detail-perps-375-dark.png', {
+    screen: 'detail-perps-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+
+  // 18: Predictions Event Detail + RelatedMarketsSection
+  await page.goto('/?screen=detail-predict&surface=mobile&dark=1');
+  await expect(page.getByTestId('predictions-event-detail')).toBeVisible();
+  await page.waitForTimeout(200);
+  await captureWithoutRail('18-detail-predict-375-dark.png', {
+    screen: 'detail-predict-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+
+  // 19: Mobile Home + HomeWatchlistStrip + Perps/Predictions strips
+  await page.goto('/?screen=home-mobile&surface=mobile&dark=1');
+  await expect(page.getByTestId('home-watchlist-strip')).toBeVisible();
+  await captureWithoutRail('19-home-watchlist-375-dark.png', {
+    screen: 'home-watchlist-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+
+  // 20: Desktop Command Home + HomeWatchlistStrip + 2-col strips
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?screen=home-desktop&surface=command&dark=1');
+  await expect(page.getByTestId('home-watchlist-strip')).toBeVisible();
+  await captureWithoutRail('20-home-watchlist-1440-dark.png', {
+    screen: 'home-watchlist-1440-dark',
+    viewport: { width: 1440, height: 900 },
+    theme: 'dark'
+  });
+
+  // Mechanical check: Perps loading state at t=0ms and t=+400ms must NEVER flash $0.00 or onboarding banner
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/?screen=perps-loading&state=loading&surface=mobile&dark=1');
+  await expect(page.getByTestId('perps-root-loading')).toBeVisible();
+  await expect(page.getByTestId('perps-enable-banner')).toHaveCount(0);
+  expect(await page.getByTestId('perps-root').textContent()).not.toContain('$0.00');
+  await page.waitForTimeout(400);
+  await expect(page.getByTestId('perps-root-loading')).toBeVisible();
+  await expect(page.getByTestId('perps-enable-banner')).toHaveCount(0);
+  expect(await page.getByTestId('perps-root').textContent()).not.toContain('$0.00');
+
+  // Mechanical check: Hidden balances masks amounts across Spot / Home strips
+  await page.goto('/?screen=home-mobile&state=hidden-balances&surface=mobile&dark=1');
+  await expect(page.getByTestId('home-watchlist-strip')).toBeVisible();
+  const homeHiddenText = (await page.getByTestId('home-watchlist-strip').textContent()) ?? '';
+  expect(homeHiddenText).not.toContain('$2,627');
+  await page.goto('/?screen=markets-mobile&lens=spot&state=hidden-balances&surface=mobile&dark=1');
+  await expect(page.getByTestId('markets-spot-view')).toBeVisible();
+  const spotHiddenText = (await page.getByTestId('markets-spot-view').textContent()) ?? '';
+  expect(spotHiddenText).toContain('••');
+
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+  const summary = {
+    totalScreens: reports.length,
+    maxHorizontalOverflowPx: Math.max(...reports.map(r => r.horizontalOverflowPx)),
+    totalTouchTargetViolations: reports.reduce((s, r) => s + r.touchTargetViolations.length, 0),
+    totalContrastFailures: reports.reduce((s, r) => s + r.compositedContrastFailures.length, 0),
+    totalCardShadowViolations: reports.reduce((s, r) => s + r.cardShadowViolations, 0),
+    totalTabularNumsMissing: reports.reduce((s, r) => s + r.tabularNumsMissingCount, 0),
+    totalUntranslatedKeys: reports.reduce((s, r) => s + r.untranslatedKeyViolations.length, 0),
+    minAboveFoldActionable: Math.min(...reports.map(r => r.aboveFoldActionableCount)),
+    maxInitialCls: Math.max(...reports.map(r => r.initialCls)),
+    maxInteractionCls: Math.max(...reports.map(r => r.interactionCls)),
+    maxShiftPxAcrossLenses: Math.max(0, ...reports.map(r => r.lensRailAudit.maxShiftPxAcrossLenses ?? 0))
+  };
+
+  writeFileSync(join(OUTPUT_DIR, 'audit.json'), JSON.stringify({ summary, reports }, null, 2));
+});

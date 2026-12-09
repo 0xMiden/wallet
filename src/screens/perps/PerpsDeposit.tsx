@@ -11,11 +11,13 @@ import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import { usePerpsStore } from 'lib/perps/store';
 import { runTrackedPerpsTransfer } from 'lib/perps/use-perps-exposure-bootstrap';
+import { selectPerpsConfig } from 'lib/remote-config/values';
 import { cn } from 'lib/ui/util';
 import { goBack } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
 
 import { formatNegativeUsd } from './formatters';
+import { PerpsOnboarding } from './PerpsOnboarding';
 import { usePerpsFundingQuote } from './usePerpsFundingQuote';
 import { usePerpsRuntime } from './usePerpsRuntime';
 import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
@@ -23,6 +25,10 @@ import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
 export const PerpsDeposit: FC = () => {
   const { t } = useTranslation();
   const { closeOnly, snapshot, accountPublicKey, exchangeClient, infoClient, refreshSnapshot } = usePerpsRuntime();
+
+  const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
+  const perpsConfig = selectPerpsConfig(snapshot);
+  const requiredTerms = perpsConfig?.termsVersion ?? 'v1';
 
   const burners = usePerpsStore(state => state.burners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
@@ -127,6 +133,14 @@ export const PerpsDeposit: FC = () => {
       : adapter?.rail === 'usdcx-cctp'
         ? t('perpsFundingRailCctp')
         : t('perpsFundingRailUnavailable');
+
+  if (!closeOnly && acceptedTermsVersion !== requiredTerms) {
+    return (
+      <SubPageLayout data-testid="perps-deposit" title={t('perpsDepositTitle')} onBack={goBack}>
+        <PerpsOnboarding termsVersion={requiredTerms} maxLeverage={perpsConfig?.maxLeverage ?? 40} />
+      </SubPageLayout>
+    );
+  }
 
   return (
     <SubPageLayout

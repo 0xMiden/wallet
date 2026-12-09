@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useId, useRef, useState } from 'react';
+import React, { FC, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import classNames from 'clsx';
 import { format } from 'date-fns';
@@ -15,6 +15,7 @@ import History from 'app/templates/history/History';
 import type { PendingActivityItem, PendingActivityStatus } from 'app/templates/history/PendingActivityCard';
 import { useActivityClaimList } from 'app/templates/history/useActivityClaimList';
 import { BasketComposition } from 'components/BasketComposition';
+import { useFlowPresentation, useRegisterCommandFlowTitle } from 'components/flow/FlowPresentation';
 import { NetworkChip } from 'components/NetworkChip';
 import { PageHeader } from 'components/PageHeader';
 import { TokenLogo } from 'components/TokenLogo';
@@ -32,12 +33,16 @@ import { Skeleton } from 'components/ui/Skeleton';
 import { TextAction } from 'components/ui/TextAction';
 import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
 import { UnverifiedTokenSheet } from 'components/UnverifiedTokenSheet';
-import { formatAmountDisplay } from 'lib/i18n/amount-display';
+import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
+import { findMetadataByFaucetId, resolveSpotTokenMetadata } from 'lib/markets/metadata-fallback';
+import { buildSpotCatalog } from 'lib/markets/spot-catalog';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { canOverrideMetadata } from 'lib/miden/metadata/overrides';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
-import { normalizedFaucetId, priceSymbolFor, quoteMayArrive } from 'lib/miden/swap/tokens';
+import { getSwapPartners, normalizedFaucetId, priceSymbolFor, quoteMayArrive } from 'lib/miden/swap/tokens';
+import { useSwapTokens } from 'lib/miden/swap/use-swap-tokens';
 import { getExplorerAccountUrl } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
@@ -59,8 +64,10 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { useWalletStore } from 'lib/store';
 import { useTokenVerification } from 'lib/token-list/useTokenVerification';
 import { ChartContainer } from 'lib/ui/charts';
-import { goBack, navigate } from 'lib/woozie';
+import { goBack, navigate, useLocation } from 'lib/woozie';
 import { EXPLORER_TITLE } from 'screens/generating-transaction/constants';
+import { RelatedMarketsSection } from 'screens/markets/RelatedMarketsSection';
+import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
 import { truncateHash } from 'utils/string';
 
 import { EditTokenDetailsDrawer, TokenDetailsValues } from './EditTokenDetailsDrawer';
@@ -260,7 +267,10 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const account = useAccount();
   const scrollParentRef = useRef<HTMLDivElement>(null);
   const sendReasonId = useId();
+  const command = useFlowPresentation() === 'command';
+  const hideBalances = useHideBalances();
   const allTokensMetadata = useAllTokensBaseMetadata();
+  const swapTokens = useSwapTokens();
   const {
     data: balances,
     isLoading: balancesLoading,
@@ -275,13 +285,38 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const nativeFaucetId = useMidenFaucetId();
 
+  const { search } = useLocation();
+  const fromMarkets = new URLSearchParams(search).get('from') === 'markets';
   const canonicalTokenId = normalizedFaucetId(tokenId);
   const effectiveNetwork = getEffectiveNetworkName();
   const scopeKey = `${account.publicKey}:${effectiveNetwork}:${canonicalTokenId}`;
   const token = balances?.find(b => normalizedFaucetId(b.tokenId) === canonicalTokenId);
-  const metadata = token?.metadata ?? findByFaucetId(allTokensMetadata, tokenId, canonicalTokenId);
+  const metadata =
+    fromMarkets || balances !== null
+      ? resolveSpotTokenMetadata(tokenId, {
+          balanceMeta: token?.metadata,
+          allTokensMetadata,
+          swapTokens,
+          network: effectiveNetwork
+        })
+      : (token?.metadata ?? findMetadataByFaucetId(allTokensMetadata, tokenId, canonicalTokenId));
+  const swappable = getSwapPartners(tokenId).length > 0;
+  const spotRows = useMemo(
+    () =>
+      buildSpotCatalog({
+        balances,
+        allTokensMetadata,
+        swapTokens,
+        tokenPrices,
+        cachedQuotes,
+        bridgeConfig,
+        network: effectiveNetwork
+      }),
+    [allTokensMetadata, balances, bridgeConfig, cachedQuotes, effectiveNetwork, swapTokens, tokenPrices]
+  );
   const symbol = metadata?.symbol || t('unknown');
   const title = midenTokenLabel(bridgeConfig, tokenId, symbol);
+  useRegisterCommandFlowTitle(title);
   // No figure until the balances have been read: the page shows the placeholder, not a made-up
   // 0.00. Once read, a token with no entry holds nothing.
   const balance = !balancesLoading && balances ? (token?.balance ?? 0) : null;
@@ -393,8 +428,15 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
   const handleBack = () => goBack();
 
+  const zeroBalance = scaleIsKnown && balance === 0;
+  const hasPendingClaims = Boolean(toClaim || claiming);
+  const retired = isRetiredTransferToken(bridgeConfig, tokenId, nativeFaucetId);
+  const marketDiscovery = fromMarkets && zeroBalance && !hasPendingClaims && !retired;
+  const change24hPct =
+    quoteVisible && quote && Number.isFinite(quote.percentageChange24h) ? quote.percentageChange24h : null;
+
   const containerClass =
-    isMobile() || sidePanel
+    command || isMobile() || sidePanel
       ? 'h-full w-full'
       : fullPage
         ? 'h-[640px] max-h-[640px] w-[600px] max-w-[600px]'
@@ -402,10 +444,17 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
   return (
     <div className={classNames(containerClass, 'mx-auto overflow-hidden flex flex-col bg-page')}>
-      <PageHeader className="px-4" title={title} onBack={handleBack} />
+      <PageHeader
+        className="px-4"
+        title={title}
+        onBack={command ? undefined : handleBack}
+        actions={
+          <WatchlistStarButton kind="spot" id={tokenId} label={title} data-testid="token-detail-watchlist-btn" />
+        }
+      />
 
       <div className="flex-1 min-h-0 overflow-y-auto" ref={scrollParentRef}>
-        <div className="flex flex-col gap-5 px-4 pb-4">
+        <div className={classNames('flex flex-col gap-5 pb-6', command ? 'px-6' : 'px-4')}>
           <Hero
             data-testid="token-detail-hero"
             valueClassName="font-extrabold"
@@ -432,19 +481,42 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
               />
             }
             value={
-              <div className="flex flex-col items-center gap-1">
-                <span className="text-caption font-normal text-muted">{t('available')}</span>
-                <TokenAmount
-                  amount={scaleIsKnown ? balance : null}
-                  animated
-                  rounding="down"
-                  trimTrailingZeros={false}
-                />
-              </div>
+              marketDiscovery ? (
+                <div className="flex flex-col items-center gap-1">
+                  <span className="text-caption font-normal text-muted">{t('tokenDetailMarketPrice')}</span>
+                  <span className="tabular-nums" data-testid="token-detail-market-price">
+                    {quoteVisible && quote ? formatUsdDisplay(quote.price) : '—'}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-1">
+                  <span className="text-caption font-normal text-muted">{t('available')}</span>
+                  {hideBalances ? (
+                    <span>{formatPrivateAmount('', true)}</span>
+                  ) : (
+                    <TokenAmount
+                      amount={scaleIsKnown ? balance : null}
+                      animated
+                      rounding="down"
+                      trimTrailingZeros={false}
+                    />
+                  )}
+                </div>
+              )
             }
             subtitle={
-              scaleIsKnown && (quoteVisible || displayQuoteState === 'loading') ? (
-                <UsdAmount amount={fiatValue} animated grouping={false} />
+              marketDiscovery ? (
+                change24hPct !== null ? (
+                  <Pill size="sm" tone={change24hPct >= 0 ? 'positive' : 'negative'} className="tabular-nums">
+                    {`${change24hPct >= 0 ? '+' : ''}${change24hPct.toFixed(2)}%`}
+                  </Pill>
+                ) : undefined
+              ) : scaleIsKnown && (quoteVisible || displayQuoteState === 'loading') ? (
+                hideBalances ? (
+                  <span className="text-body-sm text-muted">{formatPrivateAmount('', true)}</span>
+                ) : (
+                  <UsdAmount amount={fiatValue} animated grouping={false} />
+                )
               ) : undefined
             }
           />
@@ -510,21 +582,35 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
           )}
 
           <div className="flex gap-2.5">
-            {/* The pair names the two flows it opens, so each takes that flow's colour, like the
-                tab bar's icons: Send blue, Receive green. Labels are the 19px bold CTA face, which
-                is the size the 3:1 floor on an action colour is allowed at. */}
-            <Button
-              variant={ButtonVariant.Primary}
-              accent="send"
-              disabled={balance === null || sendReason !== null}
-              aria-describedby={sendReason ? sendReasonId : undefined}
-              onClick={() => navigate({ pathname: '/send', search: `?tokenId=${tokenId}` })}
-              data-testid="token-detail-send"
-              className="min-w-0 flex-1 max-w-none"
-            >
-              <SendIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
-              <span className="truncate">{t('send')}</span>
-            </Button>
+            {!marketDiscovery && (
+              <Button
+                variant={ButtonVariant.Primary}
+                accent="send"
+                disabled={balance === null || sendReason !== null}
+                aria-describedby={sendReason ? sendReasonId : undefined}
+                onClick={() => navigate({ pathname: '/send', search: `?tokenId=${tokenId}` })}
+                data-testid="token-detail-send"
+                className="min-w-0 flex-1 max-w-none"
+              >
+                <SendIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
+                <span className="truncate">{t('send')}</span>
+              </Button>
+            )}
+            {swappable &&
+              (marketDiscovery ||
+                (fromMarkets && !retired) ||
+                (!zeroBalance && !retired && balance !== null && balance > 0)) && (
+                <Button
+                  variant={ButtonVariant.Primary}
+                  accent="swap"
+                  onClick={() => navigate(`/swap?to=${encodeURIComponent(tokenId)}`)}
+                  data-testid="token-detail-swap"
+                  className="min-w-0 flex-1 max-w-none"
+                >
+                  <Icon name={IconName.Convert} size="sm" className="shrink-0" />
+                  <span className="truncate">{t('swap')}</span>
+                </Button>
+              )}
             <Button
               variant={ButtonVariant.Primary}
               accent="receive"
@@ -537,7 +623,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             </Button>
           </div>
 
-          {sendReason && (
+          {sendReason && !marketDiscovery && (
             <Notice
               id={sendReasonId}
               variant="inline"
@@ -553,80 +639,107 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
           <SectionDivider />
 
-          {quoteVisible && quote?.kind === 'market' && priceSymbol && (
-            <>
-              <PriceChart key={`${scopeKey}:${priceSymbol}`} symbol={priceSymbol} priceInfo={quote} />
-              <SectionDivider />
-            </>
-          )}
+          {(() => {
+            const primarySections = (
+              <>
+                {quoteVisible && quote?.kind === 'market' && priceSymbol && (
+                  <>
+                    <PriceChart key={`${scopeKey}:${priceSymbol}`} symbol={priceSymbol} priceInfo={quote} />
+                    <SectionDivider />
+                  </>
+                )}
 
-          {/* A basket priced from its vault: its line and move are its tokens', weighted by the vault's mix, and the
-              mix itself follows. */}
-          {quoteVisible && quote?.kind === 'basket' && quote.composition && priceSymbol && (
-            <>
-              <PriceChart
-                key={`${scopeKey}:${priceSymbol}`}
-                symbol={priceSymbol}
-                priceInfo={quote}
-                basket={{
-                  composition: quote.composition,
-                  prices: showingLastKnown ? displayPrices : tokenPrices,
-                  lastKnown: showingLastKnown
-                }}
-              />
-              <SectionDivider />
-              <BasketComposition components={quote.composition} />
-              <SectionDivider />
-            </>
-          )}
+                {/* A basket priced from its vault: its line and move are its tokens', weighted by the vault's mix, and the
+                    mix itself follows. */}
+                {quoteVisible && quote?.kind === 'basket' && quote.composition && priceSymbol && (
+                  <>
+                    <PriceChart
+                      key={`${scopeKey}:${priceSymbol}`}
+                      symbol={priceSymbol}
+                      priceInfo={quote}
+                      basket={{
+                        composition: quote.composition,
+                        prices: showingLastKnown ? displayPrices : tokenPrices,
+                        lastKnown: showingLastKnown
+                      }}
+                    />
+                    <SectionDivider />
+                    <BasketComposition components={quote.composition} />
+                    <SectionDivider />
+                  </>
+                )}
 
-          {positionHeld !== undefined && metadata && (
-            <>
-              <TokenDetailPosition
-                key={scopeKey}
-                accountId={account.publicKey}
-                network={effectiveNetwork}
-                faucetId={canonicalTokenId}
-                held={positionHeld}
-                decimals={metadata.decimals}
-                symbol={metadata.symbol}
-                quote={liveQuote?.kind === 'nominal' ? undefined : liveQuote}
-              />
-              <SectionDivider />
-            </>
-          )}
+                {positionHeld !== undefined && metadata && (
+                  <>
+                    <TokenDetailPosition
+                      key={scopeKey}
+                      accountId={account.publicKey}
+                      network={effectiveNetwork}
+                      faucetId={canonicalTokenId}
+                      held={positionHeld}
+                      decimals={metadata.decimals}
+                      symbol={metadata.symbol}
+                      quote={liveQuote?.kind === 'nominal' ? undefined : liveQuote}
+                    />
+                    <SectionDivider />
+                  </>
+                )}
 
-          <TokenInfo key={scopeKey} tokenId={tokenId} address={account.publicKey} metadata={metadata} />
+                <TokenInfo key={scopeKey} tokenId={tokenId} address={account.publicKey} metadata={metadata} />
+              </>
+            );
+            const secondarySections = (
+              <>
+                <RelatedMarketsSection
+                  kind="spot"
+                  id={tokenId}
+                  symbol={symbol}
+                  priceSymbol={priceSymbol}
+                  spotRows={spotRows}
+                />
 
-          <SectionDivider />
+                <section data-testid="token-detail-activity">
+                  <SectionHeader
+                    size="2xl"
+                    tone="muted"
+                    className="px-0 pb-3"
+                    action={
+                      <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
+                        {t('seeAll')}
+                      </TextAction>
+                    }
+                  >
+                    {t('recentActivity')}
+                  </SectionHeader>
+                  <History
+                    address={account.publicKey}
+                    tokenId={tokenId}
+                    fullHistory={true}
+                    numItems={RECENT_ACTIVITY_COUNT}
+                    // The section's heading names the list; each day is a quiet caption under it.
+                    dateStyle="caption"
+                    scrollParentRef={scrollParentRef}
+                    pendingItems={representedItems}
+                    drawnPendingItems={drawnTokenPendingItems}
+                    renderPendingItem={renderPendingItem}
+                    externalLoading={isLoadingNotes}
+                  />
+                </section>
+              </>
+            );
 
-          <section data-testid="token-detail-activity">
-            <SectionHeader
-              size="2xl"
-              tone="muted"
-              className="px-0 pb-3"
-              action={
-                <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
-                  {t('seeAll')}
-                </TextAction>
-              }
-            >
-              {t('recentActivity')}
-            </SectionHeader>
-            <History
-              address={account.publicKey}
-              tokenId={tokenId}
-              fullHistory={true}
-              numItems={RECENT_ACTIVITY_COUNT}
-              // The section's heading names the list; each day is a quiet caption under it.
-              dateStyle="caption"
-              scrollParentRef={scrollParentRef}
-              pendingItems={representedItems}
-              drawnPendingItems={drawnTokenPendingItems}
-              renderPendingItem={renderPendingItem}
-              externalLoading={isLoadingNotes}
-            />
-          </section>
+            return command ? (
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                <div className="flex flex-col gap-5 lg:col-span-7">{primarySections}</div>
+                <div className="flex flex-col gap-5 lg:col-span-5">{secondarySections}</div>
+              </div>
+            ) : (
+              <>
+                {primarySections}
+                {secondarySections}
+              </>
+            );
+          })()}
         </div>
       </div>
     </div>

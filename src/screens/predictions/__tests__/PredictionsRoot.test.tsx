@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import { navigate } from 'lib/woozie';
@@ -215,6 +216,7 @@ describe('PredictionsRoot', () => {
         acceptedTermsVersion: undefined,
         feedStale: false
       });
+      useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
     });
   });
 
@@ -361,6 +363,14 @@ describe('PredictionsRoot', () => {
         markets: groupedOutcomes,
         watchlist: [201, 202]
       });
+      useMarketsWatchlistStore.setState({
+        items: [
+          { kind: 'predictions', id: '201', key: 'predictions:201', addedAt: 1 },
+          { kind: 'predictions', id: '202', key: 'predictions:202', addedAt: 2 }
+        ],
+        recentSearches: [],
+        hydrated: true
+      });
     });
 
     const { rerender } = render(<PredictionsRoot />);
@@ -371,8 +381,8 @@ describe('PredictionsRoot', () => {
     expect(screen.getByTestId('predictions-group-card-201')).toBeInTheDocument();
 
     // Unstarring group card clears all starred outcomes in group
-    fireEvent.click(screen.getByLabelText('predictionsUnwatchAria'));
-    expect(usePredictionsStore.getState().watchlist).toEqual([]);
+    fireEvent.click(screen.getByTestId('predictions-watchlist-toggle-201'));
+    expect(useMarketsWatchlistStore.getState().items).toEqual([]);
 
     fireEvent.change(screen.getByTestId('predictions-search-input'), { target: { value: 'does-not-exist' } });
     expect(screen.getByText('predictionsWatchlistEmpty')).toBeInTheDocument();

@@ -40,6 +40,7 @@ jest.mock('lib/token-list/runtime', () => ({
   peekTokenPriceAssets: () => mockVerifiedPriceAssets
 }));
 beforeEach(() => {
+  mockLocation = { pathname: '/token-detail', search: '' };
   mockVerifiedPriceAssets.clear();
   for (const token of TEST_SWAP_TOKENS) {
     if (token.priceSymbol) mockVerifiedPriceAssets.set(token.faucetId, token.priceSymbol);
@@ -230,9 +231,11 @@ jest.mock('lib/ui/charts', () => ({
 
 const mockGoBack = jest.fn();
 const mockNavigate = jest.fn();
+let mockLocation = { pathname: '/token-detail', search: '' };
 jest.mock('lib/woozie', () => ({
   goBack: (...args: unknown[]) => mockGoBack(...args),
-  navigate: (...args: unknown[]) => mockNavigate(...args)
+  navigate: (...args: unknown[]) => mockNavigate(...args),
+  useLocation: () => mockLocation
 }));
 
 const mockHapticSelection = jest.fn();
@@ -425,6 +428,7 @@ jest.mock('lib/miden/front/storage', () => ({
   fetchFromStorage: jest.fn(),
   putToStorage: jest.fn(),
   inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn,
+  useNonSuspendingStorage: (_key: string, fallback: unknown) => fallback,
   onStorageChanged: jest.fn(() => () => {}),
   registerStorageReread: jest.fn()
 }));
@@ -2698,5 +2702,19 @@ describe('position profit and loss', () => {
       view.unmount();
     }
     expect(mockUseTrackedPosition).not.toHaveBeenCalled();
+  });
+});
+
+describe('TokenDetail market discovery (?from=markets)', () => {
+  it('renders price-first hero and Swap CTA for zero-balance tokens opened from Markets without pending claims', () => {
+    mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?from=markets' };
+    renderPage({ balances: [{ tokenId: TOKEN_ID, balance: 0, metadata: { symbol: 'ETH', decimals: 8 } }] });
+
+    expect(screen.getByTestId('token-detail-market-price')).toHaveTextContent('$2,000.00');
+    expect(screen.queryByTestId('token-detail-send')).toBeNull();
+    const swapBtn = screen.getByTestId('token-detail-swap');
+    expect(swapBtn).toBeEnabled();
+    fireEvent.click(swapBtn);
+    expect(mockNavigate).toHaveBeenCalledWith(`/swap?to=${encodeURIComponent(TOKEN_ID)}`);
   });
 });

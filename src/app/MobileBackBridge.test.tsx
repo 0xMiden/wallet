@@ -169,11 +169,11 @@ describe('MobileBackBridge', () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it('on a cold-opened predictions subpage (/predictions/event/101): replaces to /predictions', () => {
+  it('on a cold-opened predictions subpage (/predictions/event/101): replaces to /markets/predictions', () => {
     const { handler } = renderAt('/predictions/event/101', 0);
 
     expect(handler()).toBe(true);
-    expect(navigateMock).toHaveBeenCalledWith('/predictions', HistoryAction.Replace);
+    expect(navigateMock).toHaveBeenCalledWith('/markets/predictions', HistoryAction.Replace);
     expect(goBackMock).not.toHaveBeenCalled();
   });
 

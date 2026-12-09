@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
   Button,
   ButtonVariant,
@@ -19,12 +18,18 @@ import {
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
+import { computePerpsOpenInterestUsd, formatPerpsFundingRate, resolvePerpsChange24hPct } from 'lib/markets/selectors';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, CandleInterval, L2BookSnapshot } from 'lib/perps/types';
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 import { cn } from 'lib/ui/util';
 import { goBack, navigate } from 'lib/woozie';
+import { RelatedMarketsSection } from 'screens/markets/RelatedMarketsSection';
+import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
 
 import { formatCandleTooltipTime, formatCompactUsd, formatSignedPct } from './formatters';
+import { PerpsOnboarding } from './PerpsOnboarding';
 import { usePerpsRuntime } from './usePerpsRuntime';
 
 type ProTab = 'chart' | 'book';
@@ -35,12 +40,6 @@ const INTERVAL_LOOKBACK_MS: Record<'15m' | '1h' | '4h' | '1d', number> = {
   '4h': 7 * 24 * 60 * 60 * 1000,
   '1d': 30 * 24 * 60 * 60 * 1000
 };
-
-function formatFundingRatePct(rate: string): string {
-  const num = Number(rate);
-  if (!Number.isFinite(num)) return '0.0000%';
-  return `${(num * 100).toFixed(4)}%`;
-}
 
 function useIsWideSplit(minWidthPx = 560): boolean {
   const [wide, setWide] = useState(() =>
@@ -71,9 +70,10 @@ export interface PerpsMarketDetailProps {
  */
 export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   const { t } = useTranslation();
-  const { closeOnly, infoClient } = usePerpsRuntime();
-  const command = useFlowPresentation() === 'command';
+  const { closeOnly, perpsConfig, infoClient } = usePerpsRuntime();
+  const hideBalances = useHideBalances();
 
+  const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
   const proMode = usePerpsStore(state => state.proMode);
   const setProMode = usePerpsStore(state => state.setProMode);
   const markets = usePerpsStore(state => state.markets);
@@ -86,6 +86,8 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   const [proTab, setProTab] = useState<ProTab>('chart');
   const [candles, setCandles] = useState<CandleBar[]>([]);
   const [book, setBook] = useState<L2BookSnapshot | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [pendingTradeRoute, setPendingTradeRoute] = useState<string | null>(null);
 
   const market = useMemo(() => markets.find(m => m.coin === coin), [coin, markets]);
   const livePrice = mids[coin] ?? market?.markPx ?? '0';
@@ -157,16 +159,30 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
 
   const openInterestUsd = useMemo(() => {
     if (!market) return formatCompactUsd('0');
-    return formatCompactUsd(Number(market.openInterest) * Number(livePrice));
+    return formatCompactUsd(computePerpsOpenInterestUsd(market.openInterest, livePrice));
   }, [livePrice, market]);
 
-  const change24hPct = market?.change24hPct ?? 0;
-  const change24hText = formatSignedPct(change24hPct);
+  const change24hPct = market ? resolvePerpsChange24hPct(market) : undefined;
+  const change24hText = change24hPct === undefined ? '—' : formatSignedPct(change24hPct);
   const priceDisplay = formatUsdDisplay(livePrice);
-  const fundingText = formatFundingRatePct(market?.fundingRate ?? '0');
+  const fundingDisplay = formatPerpsFundingRate(market?.fundingRate ?? '0');
+
+  const requiredTerms = perpsConfig?.termsVersion ?? 'v1';
+  const needsOnboarding = !closeOnly && acceptedTermsVersion !== requiredTerms;
+
+  const openGatedTrade = (route: string) => {
+    if (needsOnboarding) {
+      setPendingTradeRoute(route);
+      setOnboardingOpen(true);
+      return;
+    }
+    navigate(route);
+  };
 
   const handleSelectBookPrice = (px: string) => {
-    navigate(`/perps/trade/${encodeURIComponent(coin)}?side=long&orderType=limit&price=${encodeURIComponent(px)}`);
+    openGatedTrade(
+      `/perps/trade/${encodeURIComponent(coin)}?side=long&orderType=limit&price=${encodeURIComponent(px)}`
+    );
   };
 
   const footer = (
@@ -177,22 +193,22 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           disabled={closeOnly || !market}
           title={t('perpsOpenLongCta', { coin })}
           data-testid="perps-open-long-cta"
-          onClick={() => navigate(`/perps/trade/${encodeURIComponent(coin)}?side=long`)}
+          onClick={() => openGatedTrade(`/perps/trade/${encodeURIComponent(coin)}?side=long`)}
         />
         <Button
           variant={ButtonVariant.Secondary}
           disabled={closeOnly || !market}
           title={t('perpsOpenShortCta', { coin })}
           data-testid="perps-open-short-cta"
-          onClick={() => navigate(`/perps/trade/${encodeURIComponent(coin)}?side=short`)}
+          onClick={() => openGatedTrade(`/perps/trade/${encodeURIComponent(coin)}?side=short`)}
         />
       </div>
     </div>
   );
 
   const proToggle = (
-    <div className="flex items-center gap-2">
-      <span className="text-caption text-muted">{t('perpsProModeLabel')}</span>
+    <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5">
+      <span className="whitespace-nowrap text-caption text-muted">{t('perpsProModeLabel')}</span>
       <Toggle
         checked={proMode}
         onCheckedChange={setProMode}
@@ -200,7 +216,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
         aria-label={t('perpsProModeLabel')}
         data-testid="perps-market-pro-toggle"
       />
-    </div>
+    </label>
   );
 
   const chartControl = (
@@ -214,7 +230,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           accent="perps"
           aria-label={t('perpsIntervalLabel')}
         />
-        {command && proToggle}
+        {proToggle}
       </div>
 
       {!proMode ? (
@@ -254,6 +270,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
                   fill="url(#perpsSimpleChartGrad)"
                   fillOpacity={1}
                   strokeWidth={2}
+                  isAnimationActive={false}
                 />
               </AreaChart>
             </ResponsiveContainer>
@@ -292,10 +309,12 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
     <SubPageLayout
       data-testid="perps-market"
       data-coin={coin}
-      title={t('perpsMarketTitle', { coin })}
+      title={<span className="whitespace-nowrap">{t('perpsMarketTitle', { coin })}</span>}
       onBack={goBack}
       footer={footer}
-      headerActions={command ? undefined : proToggle}
+      headerActions={
+        <WatchlistStarButton kind="perps" id={coin} label={`${coin}-PERP`} data-testid="perps-detail-watchlist-btn" />
+      }
     >
       {closeOnly && (
         <Notice
@@ -308,12 +327,30 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
         </Notice>
       )}
 
+      {position && (
+        <Card
+          surface="fill"
+          className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-caption tabular-nums"
+        >
+          <span className="text-muted">{t('perpsOpenPositions')}</span>
+          <span className="font-semibold text-ink">
+            {formatPrivateAmount(formatUsdDisplay(position.positionValue), hideBalances)}
+          </span>
+        </Card>
+      )}
+
       <Card surface="fill" padding="tile" className="flex flex-col gap-3">
         <div className="flex items-baseline justify-between gap-2">
           <div className="text-display text-ink tabular-nums" data-testid="perps-market-price">
             {priceDisplay}
           </div>
-          <Pill size="sm" tone={change24hPct >= 0 ? 'positive' : 'negative'}>
+          <Pill
+            size="sm"
+            tone={
+              change24hPct === undefined || change24hPct === 0 ? 'neutral' : change24hPct > 0 ? 'positive' : 'negative'
+            }
+            className="tabular-nums"
+          >
             {change24hText}
           </Pill>
         </div>
@@ -327,9 +364,16 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           />
           <MetricCard
             className="px-1.5 py-2"
-            valueClassName="text-body-sm font-semibold"
+            valueClassName={cn(
+              'text-body-sm font-semibold',
+              fundingDisplay.tone === 'positive'
+                ? 'text-positive-ink'
+                : fundingDisplay.tone === 'negative'
+                  ? 'text-negative-ink'
+                  : undefined
+            )}
             label={t('perpsFundingRate')}
-            value={fundingText}
+            value={fundingDisplay.label}
           />
           <MetricCard
             className="px-1.5 py-2"
@@ -361,6 +405,29 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           {proTab === 'chart' ? chartControl : bookView}
         </div>
       )}
+
+      <RelatedMarketsSection kind="perps" id={coin} symbol={coin} className="pt-1" />
+
+      <Drawer open={onboardingOpen} onOpenChange={setOnboardingOpen} screenKey="perps-onboarding">
+        <DrawerContent data-testid="perps-onboarding-drawer">
+          <DrawerHeader>
+            <DrawerTitle>{t('perpsOnboardingTitle')}</DrawerTitle>
+          </DrawerHeader>
+          <PerpsOnboarding
+            hideTitle
+            termsVersion={requiredTerms}
+            maxLeverage={perpsConfig?.maxLeverage ?? 40}
+            onAccepted={() => {
+              setOnboardingOpen(false);
+              if (pendingTradeRoute) {
+                const target = pendingTradeRoute;
+                setPendingTradeRoute(null);
+                navigate(target);
+              }
+            }}
+          />
+        </DrawerContent>
+      </Drawer>
     </SubPageLayout>
   );
 };

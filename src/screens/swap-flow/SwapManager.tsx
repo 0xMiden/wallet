@@ -13,6 +13,7 @@ import { SpendingLimitChallenge, SpendingLimitChallengeProps } from 'components/
 import { Notice } from 'components/ui/Notice';
 import { confirmSensitiveAction } from 'lib/biometric';
 import { amountExceedsTokenDecimals, formatBigInt, stringToBigInt, typedAmountExceedsBalance } from 'lib/i18n/numbers';
+import { resolveSwapQueryPair } from 'lib/markets/swap-query';
 import { initiateSwapTransaction, requestSWTransactionProcessing } from 'lib/miden/activity';
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
 import { IConsumedAssetTotal } from 'lib/miden/db/types';
@@ -31,6 +32,7 @@ import {
   getDefaultSwapPair,
   getSwapPartners,
   getSwapTokenByFaucetId,
+  getSwapTokens,
   isSwapPair,
   SwapPair,
   SwapToken,
@@ -95,7 +97,9 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const savedSwap = savedDraft?.engine === 'swap' ? savedDraft : undefined;
   const autoReviewPending = useRef(Boolean(savedSwap?.autoReview));
   const { navigateTo, goBack, cardStack } = useNavigator();
-  const { pathname } = useLocation();
+  const { pathname, search, historyPosition } = useLocation();
+  const initialQueryPair = useMemo(() => resolveSwapQueryPair(search, getSwapTokens()), [search]);
+  const lastQueryKeyRef = useRef<string | null>(search ? `${historyPosition}:${search}` : null);
   const { publicKey } = useAccount();
   const activeAccount = useRef(publicKey);
   activeAccount.current = publicKey;
@@ -107,13 +111,26 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const feeAssetMissing = hasNoFeeAsset(balanceData, nativeFaucetId, verificationBaseFee);
 
   const [offerToken, setOfferToken] = useState<SwapToken>(
-    () => getSwapTokenByFaucetId(savedSwap?.payTokenId) ?? defaultPair.offer
+    () => initialQueryPair?.offer ?? getSwapTokenByFaucetId(savedSwap?.payTokenId) ?? defaultPair.offer
   );
   const [requestToken, setRequestToken] = useState<SwapToken>(
-    () => getSwapTokenByFaucetId(savedSwap?.receiveTokenId) ?? defaultPair.request
+    () => initialQueryPair?.request ?? getSwapTokenByFaucetId(savedSwap?.receiveTokenId) ?? defaultPair.request
   );
   const [offerAmount, setOfferAmount] = useState(savedSwap?.payAmount ?? '');
   const [requestAmount, setRequestAmount] = useState('');
+  useEffect(() => {
+    if (!pathname.startsWith('/swap')) return;
+    const key = `${historyPosition}:${search}`;
+    if (lastQueryKeyRef.current === key) return;
+    lastQueryKeyRef.current = key;
+    const pair = resolveSwapQueryPair(search, getSwapTokens());
+    if (!pair) return;
+    setOfferToken(pair.offer);
+    setRequestToken(pair.request);
+    setOfferAmount('');
+    setRequestAmount('');
+  }, [historyPosition, pathname, search]);
+
   const prices = useWalletStore(state => state.tokenPrices);
   const offerUsdQuote = tokenQuote(prices, offerToken.faucetId, offerToken.symbol);
   useQuoteClock(quoteExpiryMs(offerUsdQuote));

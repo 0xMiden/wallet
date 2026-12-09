@@ -14388,5 +14388,167 @@
   "predictionsYourPositions": {
     "message": "Your positions",
     "englishSource": "Your positions"
+  },
+  "markets": {
+    "message": "Markets",
+    "englishSource": "Markets"
+  },
+  "marketsBuildStarterWatchlist": {
+    "message": "Build starter watchlist",
+    "englishSource": "Build starter watchlist"
+  },
+  "marketsClearSearch": {
+    "message": "Clear search",
+    "englishSource": "Clear search"
+  },
+  "marketsFeaturedPredictionTitle": {
+    "message": "Featured prediction",
+    "englishSource": "Featured prediction"
+  },
+  "marketsFilterAll": {
+    "message": "All",
+    "englishSource": "All"
+  },
+  "marketsJumpPerpsSubtitle": {
+    "message": "Trade perpetuals",
+    "englishSource": "Trade perpetuals"
+  },
+  "marketsJumpPredictionsSubtitle": {
+    "message": "Event contracts",
+    "englishSource": "Event contracts"
+  },
+  "marketsJumpSpotSubtitle": {
+    "message": "Miden tokens",
+    "englishSource": "Miden tokens"
+  },
+  "marketsLensPulse": {
+    "message": "Pulse",
+    "englishSource": "Pulse"
+  },
+  "marketsLensSwitcherAria": {
+    "message": "Markets views",
+    "englishSource": "Markets views"
+  },
+  "marketsNoMoversYet": {
+    "message": "Live movers will appear once quotes arrive.",
+    "englishSource": "Live movers will appear once quotes arrive."
+  },
+  "marketsRecentSearches": {
+    "message": "Recent searches",
+    "englishSource": "Recent searches"
+  },
+  "marketsRelatedTitle": {
+    "message": "Related markets",
+    "englishSource": "Related markets"
+  },
+  "marketsSearchNoResultsSubtitle": {
+    "message": "Try searching a ticker, token, or event.",
+    "englishSource": "Try searching a ticker, token, or event."
+  },
+  "marketsSearchNoResultsTitle": {
+    "message": "No markets found",
+    "englishSource": "No markets found"
+  },
+  "marketsSearchPlaceholder": {
+    "message": "Search markets",
+    "englishSource": "Search markets"
+  },
+  "marketsSeeAll": {
+    "message": "See all",
+    "englishSource": "See all"
+  },
+  "marketsShowAllTokens": {
+    "message": "Show all tokens",
+    "englishSource": "Show all tokens"
+  },
+  "marketsSpotEmptyFilter": {
+    "message": "No tokens match this filter right now.",
+    "englishSource": "No tokens match this filter right now."
+  },
+  "marketsSpotEmptyHeld": {
+    "message": "Tokens you hold will appear here.",
+    "englishSource": "Tokens you hold will appear here."
+  },
+  "marketsSpotEmptyWatchlist": {
+    "message": "Star any token to track it here.",
+    "englishSource": "Star any token to track it here."
+  },
+  "marketsSpotFilterGainers": {
+    "message": "Gainers",
+    "englishSource": "Gainers"
+  },
+  "marketsSpotFilterHeld": {
+    "message": "Held",
+    "englishSource": "Held"
+  },
+  "marketsSpotFilterLosers": {
+    "message": "Losers",
+    "englishSource": "Losers"
+  },
+  "marketsSpotFiltersAria": {
+    "message": "Spot token filters",
+    "englishSource": "Spot token filters"
+  },
+  "marketsTopMoversTitle": {
+    "message": "Top movers",
+    "englishSource": "Top movers"
+  },
+  "marketsUnwatchAria": {
+    "message": "Remove $name$ from watchlist",
+    "englishSource": "Remove $name$ from watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsVenuePerp": {
+    "message": "Perp",
+    "englishSource": "Perp"
+  },
+  "marketsVenuePredict": {
+    "message": "Predict",
+    "englishSource": "Predict"
+  },
+  "marketsVenueSpot": {
+    "message": "Spot",
+    "englishSource": "Spot"
+  },
+  "marketsVenuesTitle": {
+    "message": "Explore venues",
+    "englishSource": "Explore venues"
+  },
+  "marketsWatchAria": {
+    "message": "Add $name$ to watchlist",
+    "englishSource": "Add $name$ to watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsWatchlistEmptySubtitle": {
+    "message": "Track Spot tokens, Perpetuals, and Predictions in one place.",
+    "englishSource": "Track Spot tokens, Perpetuals, and Predictions in one place."
+  },
+  "marketsWatchlistEmptyTitle": {
+    "message": "Your watchlist is empty",
+    "englishSource": "Your watchlist is empty"
+  },
+  "marketsWatchlistTitle": {
+    "message": "Watchlist",
+    "englishSource": "Watchlist"
+  },
+  "perpsEnableCta": {
+    "message": "Enable Perpetuals",
+    "englishSource": "Enable Perpetuals"
+  },
+  "perpsOiShort": {
+    "message": "OI",
+    "englishSource": "OI"
+  },
+  "tokenDetailMarketPrice": {
+    "message": "Market price",
+    "englishSource": "Market price"
   }
 }

@@ -48,6 +48,7 @@ import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
 
 import { formatLeverageBadge, formatPctBadge } from './formatters';
 import { FundingSourceDrawer } from './FundingSourceDrawer';
+import { PerpsOnboarding } from './PerpsOnboarding';
 import { usePerpsRuntime } from './usePerpsRuntime';
 
 const PCT_PRESETS = [0.25, 0.5, 0.75, 1] as const;
@@ -113,6 +114,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     refreshSnapshot
   } = runtime;
 
+  const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
   const proMode = usePerpsStore(state => state.proMode);
   const slippageBps = usePerpsStore(state => state.slippageBps);
   const builderFeeConsentedBps = usePerpsStore(state => state.builderFeeConsentedBps);
@@ -575,6 +577,15 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       {burnerSnapshot?.activated ? t('perpsActivatedBadge') : t('perpsUnactivatedBadge')}
     </Pill>
   );
+
+  const requiredTerms = perpsConfig?.termsVersion ?? 'v1';
+  if (!closeOnly && acceptedTermsVersion !== requiredTerms) {
+    return (
+      <SubPageLayout data-testid="perps-trade" data-coin={coin} title={t('perpsTradeTitle', { coin })} onBack={goBack}>
+        <PerpsOnboarding termsVersion={requiredTerms} maxLeverage={perpsConfig?.maxLeverage ?? 40} />
+      </SubPageLayout>
+    );
+  }
 
   return (
     <SubPageLayout

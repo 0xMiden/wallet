@@ -115,6 +115,10 @@ function usePerpsRuntimeInternal({
   const perpsConfig = selectPerpsConfig(snapshot);
   const hasPerpsConfig = Boolean(perpsConfig);
   const burners = usePerpsStore(state => state.burners);
+  const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
+  const hasAnyExposure = usePerpsStore(state => state.hasAnyExposure);
+  const hasRestoredBurners = usePerpsStore(state => state.hasRestoredBurners);
+  const shouldListBurners = Boolean(acceptedTermsVersion || hasAnyExposure || hasRestoredBurners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
   const burnersKey = useMemo(() => burners.map(b => `${b.index}:${b.address.toLowerCase()}`).join(','), [burners]);
 
@@ -185,7 +189,7 @@ function usePerpsRuntimeInternal({
     const store = usePerpsStore.getState();
     void store.hydratePrefs();
 
-    if (!accountPublicKey) return undefined;
+    if (!accountPublicKey || !shouldListBurners) return undefined;
 
     const signer = buildWalletPerpsSigner();
     void signer
@@ -202,7 +206,7 @@ function usePerpsRuntimeInternal({
     return () => {
       cancelled = true;
     };
-  }, [accountPublicKey, active]);
+  }, [accountPublicKey, active, shouldListBurners]);
 
   useEffect(() => {
     if (!infoClient || !accountPublicKey) return undefined;
@@ -431,8 +435,11 @@ export const PerpsRuntimeProvider: FC<PerpsRuntimeProviderProps> = ({
  * Coordinates the Perps info/exchange clients, live WebSocket mids subscription,
  * and periodic burner account snapshots for the active Miden account.
  */
-export function usePerpsRuntime(): PerpsRuntimeState {
+export function usePerpsRuntime(options?: UsePerpsRuntimeOptions): PerpsRuntimeState {
   const shared = useContext(PerpsRuntimeContext);
-  const local = usePerpsRuntimeInternal({ active: shared === null });
+  const local = usePerpsRuntimeInternal({
+    active: shared === null && (options?.active ?? true),
+    skipTransferReconcile: options?.skipTransferReconcile
+  });
   return shared ?? local;
 }

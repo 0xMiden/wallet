@@ -1,0 +1,77 @@
+import type { AssetMetadata } from 'lib/miden/metadata';
+import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
+import type { SwapToken } from 'lib/miden/swap/tokens';
+import { peekTokenDecimals, peekTokenSymbols } from 'lib/token-list/runtime';
+
+export interface SpotMetadataLookupInput {
+  balanceMeta?: AssetMetadata;
+  allTokensMetadata?: Record<string, AssetMetadata>;
+  swapTokens?: readonly SwapToken[];
+  network: string;
+}
+
+export function findMetadataByFaucetId(
+  allTokensMetadata: Record<string, AssetMetadata> | undefined,
+  rawId: string,
+  canonicalId: string
+): AssetMetadata | undefined {
+  if (!allTokensMetadata) return undefined;
+  const direct = allTokensMetadata[rawId] ?? allTokensMetadata[canonicalId];
+  if (direct) return direct;
+  for (const [key, meta] of Object.entries(allTokensMetadata)) {
+    if (normalizedFaucetId(key) === canonicalId) return meta;
+  }
+  return undefined;
+}
+
+function findMapValueByFaucetId<V>(
+  map: Map<string, V> | null | undefined,
+  rawId: string,
+  canonicalId: string
+): V | undefined {
+  if (!map) return undefined;
+  if (map.has(rawId)) return map.get(rawId);
+  if (map.has(canonicalId)) return map.get(canonicalId);
+  for (const [key, value] of map.entries()) {
+    if (normalizedFaucetId(key) === canonicalId) return value;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves Spot token metadata across held balances, IndexedDB/allTokensMetadata, swap pairs,
+ * and the verified token-list before falling back to undefined ("Unknown" in the UI).
+ */
+export function resolveSpotTokenMetadata(
+  tokenId: string,
+  { balanceMeta, allTokensMetadata, swapTokens, network }: SpotMetadataLookupInput
+): AssetMetadata | undefined {
+  if (!tokenId) return undefined;
+  const canonicalId = normalizedFaucetId(tokenId);
+
+  if (balanceMeta) return balanceMeta;
+
+  const fromStored = findMetadataByFaucetId(allTokensMetadata, tokenId, canonicalId);
+  if (fromStored) return fromStored;
+
+  const swapMatch = swapTokens?.find(token => normalizedFaucetId(token.faucetId) === canonicalId);
+  if (swapMatch) {
+    return {
+      symbol: swapMatch.symbol,
+      name: swapMatch.symbol,
+      decimals: swapMatch.decimals
+    };
+  }
+
+  const listSymbol = findMapValueByFaucetId(peekTokenSymbols(network), tokenId, canonicalId);
+  if (listSymbol) {
+    const listDecimals = findMapValueByFaucetId(peekTokenDecimals(network), tokenId, canonicalId);
+    return {
+      symbol: listSymbol,
+      name: listSymbol,
+      decimals: typeof listDecimals === 'number' && Number.isFinite(listDecimals) ? listDecimals : 6
+    };
+  }
+
+  return undefined;
+}

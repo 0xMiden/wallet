@@ -227,6 +227,8 @@ export default {
         'action-bar': 'var(--ds-action-bar)',
         hairline: 'var(--ds-hairline)',
         raised: 'var(--ds-raised)',
+        well: 'var(--ds-well)',
+        'lens-raised': 'var(--ds-lens-raised)',
         ink: 'var(--ds-ink)',
         'back-glyph': 'var(--ds-back-glyph)',
         muted: 'var(--ds-muted)',

@@ -57,6 +57,7 @@ import { WalletAccount } from 'lib/shared/types';
 import { isWalletReadyNow, useWalletStore } from 'lib/store';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
+import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
 import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
 import { isHexAddress } from 'utils/miden';
@@ -719,6 +720,9 @@ const HomeOverview: FC<HomeOverviewProps> = ({
           assetListRef={assetListRef}
         />
       )}
+      <div data-home-reveal="" className="empty:hidden">
+        <HomeWatchlistStrip />
+      </div>
       <WalletPostQuantumBadge account={account} />
     </>
   );

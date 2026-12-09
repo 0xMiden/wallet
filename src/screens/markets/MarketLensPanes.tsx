@@ -1,0 +1,134 @@
+import React, { FC, memo, ReactNode, useLayoutEffect, useRef } from 'react';
+
+import { useReducedMotion } from 'framer-motion';
+
+import { PageActiveContext, usePageActive } from 'app/layouts/page-active';
+import { cancelSpring, durations, playKeyframes } from 'lib/animation';
+import type { MarketLensId } from 'lib/markets/types';
+
+export interface MarketLensPaneDescriptor {
+  id: MarketLensId;
+  render: () => ReactNode;
+}
+
+interface PaneProps {
+  id: MarketLensId;
+  active: boolean;
+  inert: boolean;
+  node: ReactNode;
+}
+
+const LensPane = memo(function LensPane({ id, active, inert, node }: PaneProps) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (inert) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  }, [inert]);
+
+  return (
+    <div ref={ref} data-markets-pane={id} className="min-h-0 flex-1 overflow-y-auto">
+      <PageActiveContext.Provider value={active}>{node}</PageActiveContext.Provider>
+    </div>
+  );
+});
+
+function hidePane(el: HTMLElement) {
+  cancelSpring(el);
+  el.style.display = 'none';
+  el.style.visibility = 'hidden';
+  el.style.setProperty('content-visibility', 'hidden');
+  for (const prop of ['opacity', 'transform', 'pointer-events']) el.style.removeProperty(prop);
+}
+
+function showPane(el: HTMLElement) {
+  cancelSpring(el);
+  el.style.display = '';
+  el.style.visibility = 'visible';
+  el.style.removeProperty('content-visibility');
+  el.style.opacity = '1';
+  el.style.removeProperty('transform');
+  el.style.removeProperty('pointer-events');
+}
+
+/**
+ * Retains visited Market lens panes mounted (preserving scroll + Perps/Predictions WebSocket state)
+ * while pausing inactive background polling via `PageActiveContext` and playing a compositor cross-fade.
+ */
+export const MarketLensPanes: FC<{
+  panes: readonly MarketLensPaneDescriptor[];
+  activeLens: MarketLensId;
+  searchActive: boolean;
+}> = ({ panes, activeLens, searchActive }) => {
+  const parentActive = usePageActive();
+  const reduceMotion = useReducedMotion();
+  const visitedRef = useRef(new Set<MarketLensId>([activeLens]));
+  const renderedRef = useRef<Partial<Record<MarketLensId, ReactNode>>>({});
+  const containerRef = useRef<HTMLDivElement>(null);
+  const prevLensRef = useRef<MarketLensId>(activeLens);
+
+  visitedRef.current.add(activeLens);
+  for (const pane of panes) {
+    if (pane.id === activeLens || !(pane.id in renderedRef.current)) {
+      if (visitedRef.current.has(pane.id)) {
+        renderedRef.current[pane.id] = pane.render();
+      }
+    }
+  }
+
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement) {
+      const focusedPane = focused.closest('[data-markets-pane]');
+      if (focusedPane && focusedPane.getAttribute('data-markets-pane') !== activeLens) {
+        focused.blur();
+      }
+    }
+
+    const container = containerRef.current;
+    if (!container) return;
+    const elements = Array.from(container.querySelectorAll<HTMLElement>(':scope > [data-markets-pane]'));
+    const previousLens = prevLensRef.current;
+    prevLensRef.current = activeLens;
+
+    for (const el of elements) {
+      const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
+      if (paneId === activeLens && !searchActive) {
+        showPane(el);
+        if (!reduceMotion && previousLens !== activeLens) {
+          playKeyframes(
+            el,
+            [
+              { opacity: 0.72, transform: 'translate3d(0, 4px, 0)' },
+              { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+            ],
+            Math.round(durations.fast * 1000),
+            { opacity: 1, transform: 'none' }
+          );
+        }
+      } else {
+        hidePane(el);
+      }
+    }
+  }, [activeLens, panes, reduceMotion, searchActive]);
+
+  return (
+    <div ref={containerRef} className="relative flex min-h-0 flex-1 flex-col">
+      {panes.map(pane => {
+        if (!visitedRef.current.has(pane.id)) return null;
+        const isCurrent = pane.id === activeLens && !searchActive;
+        return (
+          <LensPane
+            key={pane.id}
+            id={pane.id}
+            active={Boolean(isCurrent && parentActive)}
+            inert={!isCurrent}
+            node={renderedRef.current[pane.id]}
+          />
+        );
+      })}
+    </div>
+  );
+};

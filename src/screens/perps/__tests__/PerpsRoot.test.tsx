@@ -47,7 +47,9 @@ jest.mock('lib/telemetry', () => ({
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({ open, children }: { open?: boolean; children: React.ReactNode }) =>
     open ? <div data-testid="drawer">{children}</div> : null,
-  DrawerContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DrawerContent: ({ children, 'data-testid': testId }: { children: React.ReactNode; 'data-testid'?: string }) => (
+    <div data-testid={testId}>{children}</div>
+  ),
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
 }));
@@ -149,9 +151,10 @@ describe('PerpsRoot', () => {
   });
 
   it('shows skeleton instead of $0.00 when store is not yet loaded', () => {
-    usePerpsStore.setState({ loaded: false });
+    usePerpsStore.setState({ loaded: false, acceptedTermsVersion: undefined });
     render(<PerpsRoot />);
     expect(screen.getByTestId('perps-root-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-enable-banner')).not.toBeInTheDocument();
     expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
   });
 
@@ -170,9 +173,13 @@ describe('PerpsRoot', () => {
     expect(screen.getByTestId('perps-root-unavailable')).toHaveTextContent('perpsBurnerLoadFailed');
   });
 
-  it('shows onboarding until acceptedTermsVersion matches config.termsVersion', () => {
-    usePerpsStore.setState({ acceptedTermsVersion: undefined });
+  it('allows browsing markets with an inline enable banner and opens onboarding drawer when triggered', () => {
+    usePerpsStore.setState({ loaded: true, acceptedTermsVersion: undefined });
     render(<PerpsRoot />);
+    expect(screen.getByTestId('perps-enable-banner')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-market-row-ETH')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('perps-enable-trigger'));
+    expect(screen.getByTestId('perps-onboarding-drawer')).toBeInTheDocument();
     expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
   });
 

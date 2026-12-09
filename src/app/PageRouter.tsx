@@ -54,6 +54,7 @@ import EarnWithdrawAmount from 'screens/earn-flow/EarnWithdrawAmount';
 import EarnWithdrawReview from 'screens/earn-flow/EarnWithdrawReview';
 import EarnWithdrawStatus from 'screens/earn-flow/EarnWithdrawStatus';
 import { GeneratingTransactionPage } from 'screens/generating-transaction/GeneratingTransaction';
+import { MarketsRoot } from 'screens/markets/MarketsRoot';
 import MidenNameClaim from 'screens/miden-name/MidenNameClaim';
 import MidenNameStatus from 'screens/miden-name/MidenNameStatus';
 import { NearIntentsDepositPage } from 'screens/near-intents-flow/NearIntentsDepositPage';
@@ -63,7 +64,6 @@ import { PerpsMarketDetail } from 'screens/perps/PerpsMarketDetail';
 import { PerpsOrderEntry } from 'screens/perps/PerpsOrderEntry';
 import { PerpsPositionDetail } from 'screens/perps/PerpsPositionDetail';
 import { PerpsRecovery } from 'screens/perps/PerpsRecovery';
-import { PerpsRoot } from 'screens/perps/PerpsRoot';
 import { PerpsWithdraw } from 'screens/perps/PerpsWithdraw';
 import { PerpsRuntimeProvider } from 'screens/perps/usePerpsRuntime';
 import { PredictionsDeposit } from 'screens/predictions/PredictionsDeposit';
@@ -72,7 +72,6 @@ import { PredictionsHistory } from 'screens/predictions/PredictionsHistory';
 import { PredictionsOrderEntry } from 'screens/predictions/PredictionsOrderEntry';
 import { PredictionsPositionDetail } from 'screens/predictions/PredictionsPositionDetail';
 import { PredictionsRecovery } from 'screens/predictions/PredictionsRecovery';
-import { PredictionsRoot } from 'screens/predictions/PredictionsRoot';
 import { PredictionsWithdraw } from 'screens/predictions/PredictionsWithdraw';
 import { ReviewTransaction } from 'screens/send-flow/ReviewTransaction';
 import { SendFlow } from 'screens/send-flow/SendManager';
@@ -445,11 +444,15 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ],
   [
     '/token-detail/:tokenId',
-    onlyReady(({ tokenId }) => (
-      <FullScreenPage key={`token-detail-${tokenId}`}>
+    onlyReady(({ tokenId }, ctx) =>
+      ctx.command ? (
         <TokenDetail tokenId={tokenId!} />
-      </FullScreenPage>
-    ))
+      ) : (
+        <FullScreenPage key={`token-detail-${tokenId}`}>
+          <TokenDetail tokenId={tokenId!} />
+        </FullScreenPage>
+      )
+    )
   ],
   [
     // Full-screen review page — registered before /send (earn convention).
@@ -632,6 +635,58 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   // The retired Pending notes page: an old link or a restored URL still lands where it went.
   ['/pending-notes', () => <Woozie.Redirect to={ACTIVITY_PENDING_PATH} />],
   [
+    '/markets/spot',
+    onlyReady((_params, ctx) =>
+      ctx.command ? (
+        <MarketsRoot initialLens="spot" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot initialLens="spot" />
+        </TabLayout>
+      )
+    )
+  ],
+  [
+    '/markets/perps',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/markets" />;
+      return ctx.command ? (
+        <MarketsRoot initialLens="perps" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot initialLens="perps" />
+        </TabLayout>
+      );
+    })
+  ],
+  [
+    '/markets/predictions',
+    onlyReady((_params, ctx) => {
+      if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/markets" />;
+      return ctx.command ? (
+        <MarketsRoot initialLens="predictions" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot initialLens="predictions" />
+        </TabLayout>
+      );
+    })
+  ],
+  [
+    '/markets',
+    onlyReady((_params, ctx) =>
+      ctx.command ? (
+        <MarketsRoot />
+      ) : (
+        <TabLayout>
+          <MarketsRoot />
+        </TabLayout>
+      )
+    )
+  ],
+  [
     '/perps/recovery',
     onlyReady((_params, ctx) => {
       if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
@@ -743,10 +798,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
       if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
       return ctx.command ? (
-        <PerpsRoot />
+        <MarketsRoot initialLens="perps" />
       ) : (
         <TabLayout>
-          <PerpsRoot />
+          <MarketsRoot initialLens="perps" />
         </TabLayout>
       );
     })
@@ -795,10 +850,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
     '/predictions',
     onlyPredictions((_params, ctx) =>
       ctx.command ? (
-        <PredictionsRoot />
+        <MarketsRoot initialLens="predictions" />
       ) : (
         <TabLayout>
-          <PredictionsRoot />
+          <MarketsRoot initialLens="predictions" />
         </TabLayout>
       )
     )
@@ -976,7 +1031,12 @@ function isEnabledPerpsRoute(pathname: string, perps: PerpsAvailabilityState): b
   if (pathname === '/perps/recovery') {
     return perps.recoveryAvailable;
   }
-  if (pathname === '/perps' || pathname.startsWith('/perps/')) {
+  if (
+    pathname === '/markets' ||
+    pathname.startsWith('/markets/') ||
+    pathname === '/perps' ||
+    pathname.startsWith('/perps/')
+  ) {
     return perps.canOpenPerps;
   }
   return false;

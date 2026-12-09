@@ -15,6 +15,7 @@ export function screenForPath(pathname: string): TelemetryScreen {
     case 'receive':
     case 'swap':
     case 'earn':
+    case 'markets':
     case 'perps':
     case 'predictions':
     case 'me':

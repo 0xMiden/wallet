@@ -11,6 +11,7 @@ import {
   useCommandWorkbenchSlotsState
 } from 'components/flow/FlowPresentation';
 import { WorkbenchLayout } from 'components/flow/WorkbenchLayout';
+import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
 import type { CommandRoute } from './command-routes';
@@ -32,7 +33,17 @@ export function CommandWorkbench({
   const activeBack = flowContext?.activeBack;
   const activeTitle = flowContext?.activeTitle;
   const contentRef = useRef<HTMLDivElement>(null);
-  const { owner, setFooterHost, setSummaryHost, slotContextValue } = useCommandWorkbenchSlotsState();
+  const {
+    owner,
+    headerOwner,
+    setFooterHost,
+    setSummaryHost,
+    setHeaderCenterHost,
+    setHeaderActionsHost,
+    slotContextValue
+  } = useCommandWorkbenchSlotsState();
+  const isMarketsSurface =
+    route.kind === 'flow' && (route.action === 'markets' || route.action === 'perps' || route.action === 'predictions');
   const defaultTitle =
     route.kind === 'flow'
       ? t(route.action === 'bridge' ? 'commandBridge' : route.action)
@@ -66,7 +77,11 @@ export function CommandWorkbench({
           <div
             ref={contentRef}
             tabIndex={-1}
-            className="pointer-events-auto relative flex h-full min-h-0 w-full min-w-0 max-w-[66rem] flex-col outline-none sm:h-fit sm:max-h-full"
+            data-testid={route.kind === 'flow' && route.action === 'markets' ? 'markets-command-workbench' : undefined}
+            className={cn(
+              'pointer-events-auto relative flex h-full min-h-0 w-full min-w-0 flex-col outline-none sm:h-fit sm:max-h-full',
+              isMarketsSurface ? 'max-w-[74rem]' : 'max-w-[66rem]'
+            )}
           >
             <Dialog.Title className="sr-only">{title}</Dialog.Title>
             <CommandWorkbenchSlotsProvider value={slotContextValue}>
@@ -76,6 +91,9 @@ export function CommandWorkbench({
                 onMinimize={() => navigate('/')}
                 footerOutlet={owner?.footer ? setFooterHost : undefined}
                 summaryOutlet={owner?.summary ? setSummaryHost : undefined}
+                headerCenterOutlet={setHeaderCenterHost}
+                headerActionsOutlet={setHeaderActionsHost}
+                hasHeaderCenter={Boolean(headerOwner?.headerCenter)}
               >
                 {children}
               </WorkbenchLayout>
