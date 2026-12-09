@@ -179,7 +179,7 @@ describe('usePredictionsRuntime', () => {
     expect(mockFetchMarkets).not.toHaveBeenCalled();
     expect(mockFetchSpot).not.toHaveBeenCalled();
 
-    expect(mockListBurners).not.toHaveBeenCalled();
+    expect(mockListBurners.mock.calls).toEqual(accountPublicKey ? [[accountPublicKey]] : []);
     expect(result.current).toMatchObject(
       hasConfig ? { venueClient: expect.any(Object) } : { venueClient: null, fundingAdapters: [], marketsLoading: false }
     );
