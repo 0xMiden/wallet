@@ -725,9 +725,15 @@ describe('NearDepositFlow hand-over', () => {
     expect(
       routeSheetProps?.routes.map(option => [option.id, option.best, option.fastest, option.selected, option.fee])
     ).toEqual([
-      ['usdcx', true, false, false, undefined],
-      ['epoch', false, true, false, undefined],
-      ['near-intents', false, false, true, { kind: 'amount', value: { amount: 40_000_000n, decimals: 6 } }]
+      // Only NEAR Intents has a quote here, so only its row has an amount and a fee; the relay rows follow it.
+      ['near-intents', true, false, true, { kind: 'amount', value: { amount: 40_000_000n, decimals: 6 } }],
+      ['usdcx', false, false, false, undefined],
+      ['epoch', false, true, false, undefined]
+    ]);
+    expect(routeSheetProps?.routes.map(option => [option.id, option.received, option.less])).toEqual([
+      ['near-intents', { amount: 1_960_000n, decimals: 6 }, undefined],
+      ['usdcx', undefined, undefined],
+      ['epoch', undefined, undefined]
     ]);
     expect(routeSheetProps).toMatchObject({ receivedSymbol: 'USDCx', feeSymbol: 'USDC' });
 
@@ -737,7 +743,7 @@ describe('NearDepositFlow hand-over', () => {
     expect(onRelay).toHaveBeenCalledWith({ pairId: '1:CIRCLE_USDC', amount: '2', route: 'epoch' });
   });
 
-  it('gives Agglayer no fee in the route sheet', () => {
+  it('gives a relay route no amount and no fee in the route sheet, Agglayer too', () => {
     const pairs: DepositPairs = {
       ...PAIRS,
       pairs: PAIRS.pairs.map(pair =>

@@ -78,21 +78,19 @@ function nearPairOf(pairs: DepositPairs, id: string | undefined): DepositPair | 
   );
 }
 
-/** The relay rows of the route sheet for a pair that the relay also serves: they deliver the typed amount. */
-function relayRouteRows(
-  pair: DepositPair,
-  received: DepositAmountValue | undefined,
-  t: (key: string) => string
-): DepositRouteOption[] {
+/**
+ * The relay rows of the route sheet for a pair that the relay also serves. This flow quotes only NEAR Intents, so a
+ * relay row has no amount and no fee line, as a route whose numbers are not known has none on the relay screen
+ * (`relayRouteRows` in `relay-amounts.ts`): a route can take a bridge fee, and in `deduct` mode every relay route
+ * keeps a relay fee. The relay screen quotes the route after the hand-over.
+ */
+function relayRouteRows(pair: DepositPair, t: (key: string) => string): DepositRouteOption[] {
   const relay = pair.relay;
   if (relay === undefined) return [];
   return relay.routes.map(route => ({
     id: route,
     name: t(relayRouteNameKey(route)),
     arrivesIn: t(arrivalKeyOf(route, relay.chainId)),
-    received,
-    // Only Agglayer's fee is known here: it takes none. The relay screen quotes the others.
-    fee: route === 'agglayer' ? { kind: 'none' } : undefined,
     best: false,
     fastest: false,
     selected: false
@@ -346,7 +344,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
 
   const routes = rankRouteOptions(
     [
-      ...relayRouteRows(pair, amountUnits === undefined ? undefined : { amount: amount.trim() }, t),
+      ...relayRouteRows(pair, t),
       nearRouteOption({
         name: routeName,
         arrivesIn,
