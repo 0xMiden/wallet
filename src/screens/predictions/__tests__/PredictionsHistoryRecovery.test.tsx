@@ -183,6 +183,62 @@ describe('PredictionsHistory & PredictionsRecovery', () => {
     }
   });
 
+  it('shows the current burner’s outcome sales and discards fills from the previous burner', async () => {
+    const { burners } = usePredictionsStore.getState();
+    act(() => {
+      usePredictionsStore.setState({
+        burners: [
+          ...burners,
+          { index: 1, address: '0x2222222222222222222222222222222222222222', alias: 'Alt', createdAt: 2 }
+        ]
+      });
+    });
+    let resolveOldFills!: (fills: typeof mockFills) => void;
+    mockVenueClient.fetchUserFillsByTime
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveOldFills = resolve;
+          })
+      )
+      .mockResolvedValueOnce([
+        { ...mockFills[0]!, coin: '#1021', side: 'A', closedPnl: '2.5', tid: 43 },
+        { ...mockFills[0]!, coin: 'BTC', side: 'B', tid: 44 }
+      ]);
+
+    render(<PredictionsHistory />);
+    await waitFor(() => expect(mockVenueClient.fetchUserFillsByTime).toHaveBeenCalledTimes(1));
+    act(() => usePredictionsStore.setState({ activeBurnerIndex: 1 }));
+    await screen.findByText('#1021');
+    expect(screen.getByText('predictionsSell predictionsNo')).toBeInTheDocument();
+    expect(screen.getByText('+$2.50')).toBeInTheDocument();
+    expect(screen.queryByText('BTC')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveOldFills(mockFills);
+    });
+    expect(screen.queryByText('ETH > $4k')).not.toBeInTheDocument();
+    expect(screen.getByText('#1021')).toBeInTheDocument();
+  });
+
+  it('distinguishes completed, failed and refunded funding in transfer history', async () => {
+    const row = { ...defaultTransfers[0]!, substage: undefined };
+    mockTransferRows = [
+      { ...row, id: 'credited', amountUsd: '25', status: 'completed' },
+      { ...row, id: 'failed', amountUsd: '30', status: 'failed', direction: 'withdraw', rail: 'near-intents' },
+      { ...row, id: 'refunded', amountUsd: '35', status: 'refunded' }
+    ];
+    render(<PredictionsHistory />);
+
+    fireEvent.click(screen.getByText('predictionsHistoryTabTransfers'));
+    await screen.findByText('predictionsWithdraw $30.00');
+    expect(screen.getByText('predictionsFundingRailNear')).toBeInTheDocument();
+    expect(screen.getAllByText('predictionsFundingRailCctp')).toHaveLength(2);
+    expect(screen.getByText('completed')).toBeInTheDocument();
+    expect(screen.getByText('failed')).toBeInTheDocument();
+    expect(screen.getByText('cancelled')).toBeInTheDocument();
+  });
+
   it('scans predictions burners without racing onDiscovered persistence, disables Open while scanning, and lets user activate recovered burner', async () => {
     const mockRestoreBurners = jest.fn().mockResolvedValue(undefined);
     const mockListBurners = jest.fn().mockResolvedValue([

@@ -1,4 +1,4 @@
-import { buildHip4InfoClient, invertCandlesForSide1 } from './info-client';
+import { buildHip4InfoClient, invertCandlesForSide1, normalizeHip4Markets } from './info-client';
 
 function jsonRes(body: unknown): Response {
   return {
@@ -88,6 +88,76 @@ describe('HIP-4 info client', () => {
     expect(book.yesCoin).toBe('#50');
     expect(book.noBids).toEqual([{ px: '0.27', sz: '15', n: 1 }]);
     expect(book.noAsks).toEqual([{ px: '0.29', sz: '20', n: 1 }]);
+  });
+
+  it('normalizes sparse spot responses and groups open and settled outcomes together', () => {
+    const { outcomes, groups } = normalizeHip4Markets(
+      {
+        outcomes: [
+          { outcome: 5, name: 'Open market' },
+          { outcome: 6, name: 'Settled group member' },
+          { outcome: 7, name: 'Standalone outcome' },
+          { outcome: 8, name: 'Live market without a price' }
+        ],
+        questions: [{ question: 2, outcomes: [5, 6], settledNamedOutcomes: [6] }]
+      },
+      [],
+      [
+        {
+          tokens: [
+            { index: 0, name: 'USDC' },
+            { index: 1, name: '+50' },
+            { index: 2, name: '#70' }
+          ],
+          universe: [
+            { index: 0, name: 'Open/USDC', tokens: [1, 0] },
+            { index: 1, name: '#70', tokens: [2, 0] }
+          ]
+        },
+        [{ midPx: '0.123456', dayNtlVlm: '15' }, { coin: '#70', midPx: '1', dayNtlVlm: 'NaN' }, {}]
+      ]
+    );
+
+    expect(outcomes).toMatchObject([
+      { outcomeId: 5, questionId: 2, yesPx: '0.12346', noPx: '0.87654', markPx: '0.12346', settled: false },
+      { outcomeId: 6, questionId: 2, yesPx: '0.5', dayNtlVlm: '0', settled: true },
+      { outcomeId: 7, yesPx: '0.5', markPx: '0.5', settled: false }
+    ]);
+    expect(groups).toMatchObject([
+      {
+        groupKey: 'q:2',
+        outcomes: [{ outcomeId: 5 }, { outcomeId: 6 }],
+        totalDayNtlVlm: 15,
+        settled: false
+      },
+      { groupKey: 'o:7', title: 'Standalone outcome', totalDayNtlVlm: 0, settled: false }
+    ]);
+  });
+
+  it('normalizes winning-side-only settlements and leaves unresolved results uncached', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(jsonRes({ winningSide: 0 }))
+      .mockResolvedValueOnce(jsonRes({ winningSide: 1 }))
+      .mockResolvedValueOnce(jsonRes({ settledAt: 1 }))
+      .mockResolvedValueOnce(jsonRes({ settledPx: ['0.4', '0.6'] }));
+    const info = buildHip4InfoClient({ apiUrl: 'https://api.example', fetchImpl, storage: createMemoryStorage() });
+
+    await expect(info.fetchSettledOutcome(5)).resolves.toMatchObject({
+      winningSide: 0,
+      settledPxBySide: ['1', '0']
+    });
+    await expect(info.fetchSettledOutcome(6)).resolves.toMatchObject({
+      winningSide: 1,
+      settledPxBySide: ['0', '1']
+    });
+    await expect(info.fetchSettledOutcome(7)).resolves.toBeNull();
+    await expect(info.fetchSettledOutcome(7)).resolves.toMatchObject({
+      winningSide: null,
+      settleFractionSide0: 0.4,
+      settledPxBySide: ['0.4', '0.6']
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
   });
 
   it('inverts NO-side candles cleanly and caches immutable settledOutcome responses', async () => {

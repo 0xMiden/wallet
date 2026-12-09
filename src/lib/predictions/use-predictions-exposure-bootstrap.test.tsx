@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Address } from 'viem';
 
 import * as Repo from 'lib/miden/repo';
@@ -59,8 +59,31 @@ const MARKET_5: PredictionOutcomeMarket = {
   settled: false
 };
 
+const SNAPSHOT = {
+  status: 'ready',
+  network: 'mainnet',
+  config: {
+    features: { predictions: true },
+    geo: {},
+    predictions: {
+      venue: 'hyperliquid-hip4',
+      apiUrl: 'https://api.example',
+      wsBaseUrl: 'wss://api.example/ws',
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 5,
+      minOrderNotionalUsd: 10,
+      termsVersion: '2026-12-01'
+    }
+  },
+  derived: null,
+  lastFetch: null,
+  geo: { state: 'ready', allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true } }
+} as unknown as BridgeConfigSnapshot;
+
 describe('Predictions exposure bootstrap snapshot fetcher', () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     resetUserRoleRateLimiterForTests();
     (Repo as unknown as { __predRows: unknown[] }).__predRows.length = 0;
     usePredictionsStore.getState().resetOnLock();
@@ -75,6 +98,134 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     rows.push({ id: 'live', accountId: 'acc1', status: 'settling', restoredFromBackup: false });
     expect(await syncActivePredictionsTransfers('acc1')).toBe(true);
     expect(usePredictionsStore.getState().hasActiveTransfers).toBe(true);
+  });
+
+  it('sets exposure checking according to wallet readiness, configuration and account opt-in', async () => {
+    const { rerender } = renderHook(
+      ({ ready, account, snapshot }) => usePredictionsExposureBootstrap(ready, account, snapshot),
+      { initialProps: { ready: false, account: 'acc-gates' as string | undefined, snapshot: SNAPSHOT } }
+    );
+    expect(usePredictionsStore.getState().exposureChecking).toBe(true);
+
+    rerender({ ready: true, account: undefined, snapshot: SNAPSHOT });
+    expect(usePredictionsStore.getState().exposureChecking).toBe(false);
+
+    rerender({ ready: true, account: 'acc-gates', snapshot: { ...SNAPSHOT, status: 'loading', config: null } });
+    expect(usePredictionsStore.getState().exposureChecking).toBe(true);
+
+    rerender({ ready: true, account: 'acc-gates', snapshot: { ...SNAPSHOT, config: null } });
+    expect(usePredictionsStore.getState()).toMatchObject({
+      hydratedAccountPublicKey: 'acc-gates',
+      hydratedApiUrl: null,
+      exposureChecking: false
+    });
+
+    rerender({ ready: true, account: 'acc-gates', snapshot: SNAPSHOT });
+    await waitFor(() =>
+      expect(usePredictionsStore.getState()).toMatchObject({
+        hydratedAccountPublicKey: 'acc-gates',
+        hydratedApiUrl: 'https://api.example',
+        exposureChecking: false
+      })
+    );
+    expect(buildWalletPredictionsSigner).not.toHaveBeenCalled();
+  });
+
+  it('reuses exposure already hydrated for the current account and API', () => {
+    const store = usePredictionsStore.getState();
+    store.setHydratedAccountPublicKey('acc-hydrated', 'https://api.example');
+    store.setExposureHydrated(true);
+
+    renderHook(() => usePredictionsExposureBootstrap(true, 'acc-hydrated', SNAPSHOT));
+
+    expect(usePredictionsStore.getState().exposureChecking).toBe(false);
+    expect(buildWalletPredictionsSigner).not.toHaveBeenCalled();
+  });
+
+  it('preserves a new account when the previous account burner lookup finishes late', async () => {
+    const account = 'acc-old';
+    const nextAccount = 'acc-new';
+    const rows = (Repo as unknown as { __predRows: Array<Record<string, unknown>> }).__predRows;
+    rows.push({ id: 'active', accountId: account, status: 'pending' });
+    usePredictionsStore.getState().setHydratedAccountPublicKey(account, 'https://api.example');
+
+    const oldBurners = [{ ...BURNER, alias: 'Previous account', createdAt: 1 }];
+    let resolveOldBurners!: (burners: typeof oldBurners) => void;
+    const oldLookup = new Promise<typeof oldBurners>(resolve => {
+      resolveOldBurners = resolve;
+    });
+    const predictionsListBurners = jest.fn(() => oldLookup);
+    (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
+
+    const { rerender } = renderHook(
+      ({ accountId }) => usePredictionsExposureBootstrap(true, accountId, SNAPSHOT),
+      { initialProps: { accountId: account } }
+    );
+    await waitFor(() => expect(predictionsListBurners).toHaveBeenCalledWith(account));
+    const oldEpoch = usePredictionsStore.getState().sessionEpoch;
+
+    rerender({ accountId: nextAccount });
+    await waitFor(() =>
+      expect(usePredictionsStore.getState()).toMatchObject({
+        hydratedAccountPublicKey: nextAccount,
+        exposureChecking: false,
+        hasActiveTransfers: false
+      })
+    );
+    await act(async () => {
+      resolveOldBurners(oldBurners);
+      await oldLookup;
+    });
+
+    expect(usePredictionsStore.getState().sessionEpoch).toBeGreaterThan(oldEpoch);
+    expect(usePredictionsStore.getState().burners).toEqual([]);
+    expect(createPredictionVenueClient).not.toHaveBeenCalled();
+  });
+
+  it('reports a missing EVM key without attempting venue reads', async () => {
+    const accountId = 'acc-missing-key';
+    (Repo as unknown as { __predRows: unknown[] }).__predRows.push({ id: 'active', accountId, status: 'settling' });
+    const predictionsListBurners = jest.fn().mockRejectedValue(new Error('Account has no EVM key'));
+    (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
+
+    renderHook(() => usePredictionsExposureBootstrap(true, accountId, SNAPSHOT));
+
+    await waitFor(() =>
+      expect(usePredictionsStore.getState()).toMatchObject({
+        burnerLoadError: 'no-evm-key',
+        exposureChecking: false,
+        hasActiveTransfers: false
+      })
+    );
+    expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+    expect(createPredictionVenueClient).not.toHaveBeenCalled();
+  });
+
+  it('backs off after a temporary signer failure and clears its pending retry on unmount', async () => {
+    jest.useFakeTimers();
+    try {
+      const accountId = 'acc-retry';
+      (Repo as unknown as { __predRows: unknown[] }).__predRows.push({ id: 'active', accountId, status: 'settling' });
+      const predictionsListBurners = jest.fn().mockRejectedValue(new Error('Signer temporarily unavailable'));
+      (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
+
+      const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, accountId, SNAPSHOT));
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+      expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+      expect(usePredictionsStore.getState().exposureChecking).toBe(true);
+
+      await act(async () => jest.advanceTimersByTimeAsync(1_999));
+      expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+      await act(async () => jest.advanceTimersByTimeAsync(1));
+      expect(predictionsListBurners).toHaveBeenCalledTimes(2);
+
+      unmount();
+      await act(async () => jest.advanceTimersByTimeAsync(8_000));
+      expect(predictionsListBurners).toHaveBeenCalledTimes(2);
+      expect(createPredictionVenueClient).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('queries settledOutcome strictly for non-zero +<enc> holdings and respects shared userRole rate limiter', async () => {
@@ -171,6 +322,48 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     expect(warm.ok).toBe(false);
     expect(warm.snapshot?.perpAccountValueUsd).toBe('12');
     expect(warm.snapshot?.spotUsdcUsd).toBe('5');
+  });
+
+  it('preserves prior spot holdings and orders when only clearinghouse data refreshes', async () => {
+    const fetchSpotClearinghouseState = jest.fn().mockResolvedValueOnce({
+      balances: [
+        { coin: 'USDC', token: 0, total: '12', hold: '2' },
+        { coin: '+51', token: 51, total: '10' }
+      ]
+    });
+    const fetchFrontendOpenOrders = jest.fn().mockResolvedValueOnce([{ coin: '#50', oid: 19 }]);
+    const fetchClearinghouseState = jest.fn().mockResolvedValue({
+      marginSummary: { accountValue: '21' },
+      withdrawable: '11',
+      assetPositions: []
+    });
+    const fetchSettledOutcomesForHoldings = jest.fn().mockResolvedValue({});
+    const client = {
+      fetchClearinghouseState,
+      fetchSpotClearinghouseState,
+      fetchFrontendOpenOrders,
+      fetchSettledOutcomesForHoldings,
+      fetchUserRole: jest.fn()
+    } as unknown as PredictionVenueClient;
+
+    const first = await fetchPredictionBurnerAccountSnapshot(client, BURNER, [MARKET_5]);
+    expect(first.snapshot).toMatchObject({
+      spotUsdcAvailableUsd: '10',
+      openOrders: [{ oid: 19 }],
+      holdings: [{ side: 1, markPx: '0.4', holdShares: '0', marketValueUsd: '4.0000' }]
+    });
+
+    fetchSpotClearinghouseState.mockRejectedValueOnce(new Error('Spot unavailable'));
+    fetchFrontendOpenOrders.mockRejectedValueOnce(new Error('Orders unavailable'));
+    fetchSettledOutcomesForHoldings.mockRejectedValueOnce(new Error('Settlement unavailable'));
+    const warm = await fetchPredictionBurnerAccountSnapshot(client, BURNER, [MARKET_5], first.snapshot ?? undefined);
+
+    expect(warm).toMatchObject({
+      ok: false,
+      settledOutcomes: {},
+      snapshot: { spotUsdcUsd: '12', spotUsdcAvailableUsd: '10', openOrders: [{ oid: 19 }], perpWithdrawableUsd: '11' }
+    });
+    expect(warm.snapshot?.holdings).toEqual(first.snapshot?.holdings);
   });
 
   it('guards syncActivePredictionsTransfers against resetOnLock and avoids burning userRole slots when aborted', async () => {
@@ -310,29 +503,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'acc-scalar', networkScope: 'mainnet' });
     usePredictionsStore.getState().acceptTerms('2026-12-01');
 
-    const snapshot = {
-      status: 'ready',
-      network: 'mainnet',
-      config: {
-        features: { predictions: true },
-        geo: {},
-        predictions: {
-          venue: 'hyperliquid-hip4',
-          apiUrl: 'https://api.example',
-          wsBaseUrl: 'wss://api.example/ws',
-          isTestnet: false,
-          platforms: { ios: true, android: true, extension: true, desktop: true },
-          maxBuilderFeeBps: 5,
-          minOrderNotionalUsd: 10,
-          termsVersion: '2026-12-01'
-        }
-      },
-      derived: null,
-      lastFetch: null,
-      geo: { state: 'ready', allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true } }
-    } as unknown as BridgeConfigSnapshot;
-
-    const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, 'acc-scalar', snapshot));
+    const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, 'acc-scalar', SNAPSHOT));
 
     await act(async () => {
       for (let i = 0; i < 10; i += 1) {

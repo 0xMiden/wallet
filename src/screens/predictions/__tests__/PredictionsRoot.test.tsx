@@ -391,6 +391,50 @@ describe('PredictionsRoot', () => {
     expect(mockRuntime.refreshMarkets).toHaveBeenCalled();
   });
 
+  it('clears the address creation cap when a trailing burner holds Predictions value', () => {
+    const { burnerSnapshots } = usePredictionsStore.getState();
+    const funded = burnerSnapshots[0]!;
+    const burners = Array.from({ length: 6 }, (_, i) => ({
+      index: i,
+      address: `0x${String(i + 1).repeat(40)}` as `0x${string}`,
+      alias: `Burner ${i + 1}`,
+      createdAt: i + 1
+    }));
+    const last = {
+      ...funded,
+      burnerIndex: 5,
+      address: burners[5]!.address,
+      activated: false,
+      spotUsdcUsd: '0',
+      perpAccountValueUsd: '0',
+      perpWithdrawableUsd: '0',
+      outcomeSharesValueUsd: '0'
+    };
+
+    act(() => usePredictionsStore.setState({ burners, burnerSnapshots: { 0: funded, 5: last } }));
+    render(<PredictionsRoot />);
+    fireEvent.click(screen.getByTestId('predictions-burner-address'));
+    const create = screen.getByTestId('predictions-create-address-btn');
+    expect(screen.getByText('predictionsUnfundedCapReached')).toBeInTheDocument();
+    expect(create).toBeDisabled();
+    fireEvent.click(create);
+    expect(mockCreateBurner).not.toHaveBeenCalled();
+
+    for (const balance of [
+      'spotUsdcUsd',
+      'perpAccountValueUsd',
+      'perpWithdrawableUsd',
+      'outcomeSharesValueUsd'
+    ] as const) {
+      act(() => usePredictionsStore.setState({ burnerSnapshots: { 0: funded, 5: { ...last, [balance]: '1' } } }));
+      expect(screen.queryByText('predictionsUnfundedCapReached')).not.toBeInTheDocument();
+      expect(create).toBeEnabled();
+    }
+
+    act(() => usePredictionsStore.setState({ burnerSnapshots: { 0: funded, 5: last } }));
+    expect(create).toBeDisabled();
+  });
+
   it('rounds portfolio equity and available Spot cash down cleanly without .toFixed(2) inflation', () => {
     act(() => {
       const snap = usePredictionsStore.getState().burnerSnapshots[0]!;

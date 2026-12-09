@@ -199,6 +199,56 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     });
   });
 
+  it.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit, 'predictionsFundingQuoteFailed'],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw, 'predictionsWithdrawFailed']
+  ] as const)(
+    'ignores a stale %s quote after the current amount fails to quote',
+    async (direction, Screen, quote, execute, error) => {
+      let resolveStale!: (value: {
+        rail: string;
+        feeUsd: string;
+        activationFeeUsd: string;
+        estimatedNetUsd: string;
+      }) => void;
+      quote.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveStale = resolve;
+          })
+      );
+      quote.mockRejectedValueOnce(new Error('quote unavailable'));
+      quote.mockResolvedValueOnce({
+        rail: 'near-intents',
+        feeUsd: '0.25',
+        activationFeeUsd: '0',
+        estimatedNetUsd: '34.75'
+      });
+
+      render(<Screen />);
+      await waitFor(() => expect(quote).toHaveBeenCalledTimes(1));
+      const amount = screen.getByTestId(`predictions-${direction}-amount`);
+      const submit = screen.getByTestId(`predictions-${direction}-submit`);
+      fireEvent.change(amount, { target: { value: '30' } });
+      await screen.findByText(error);
+      expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: '30' }));
+      expect(submit).toBeDisabled();
+
+      await act(async () => {
+        resolveStale({ rail: 'near-intents', feeUsd: '0.25', activationFeeUsd: '1', estimatedNetUsd: '19.75' });
+      });
+      expect(screen.queryByText('$19.75')).not.toBeInTheDocument();
+      expect(submit).toBeDisabled();
+      fireEvent.click(submit, { detail: 0 });
+      expect(execute).not.toHaveBeenCalled();
+
+      fireEvent.change(amount, { target: { value: '35' } });
+      await screen.findByText('$34.75');
+      expect(screen.queryByText(error)).not.toBeInTheDocument();
+      expect(submit).toBeEnabled();
+    }
+  );
+
   it('quotes and executes Spot-first deposit via SwipeToConfirm', async () => {
     act(() => {
       usePredictionsStore.setState({ sessionEpoch: 7 });
