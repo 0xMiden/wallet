@@ -10,6 +10,7 @@ import {
 import { hashAuthorization } from 'viem/utils';
 
 import { batchDigest, isRelayNonce, readFeeCall, type BatchCall } from 'lib/evm-relay/batch';
+import { resolveHyperliquidUserChain, type HyperliquidNetwork } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
 import { isRecord } from 'lib/update/guards';
 import {
@@ -66,13 +67,13 @@ function isNonEmptyPositiveDecimal(value: unknown): boolean {
   return Number(value) > 0;
 }
 
-function parseFeeRateBps(value: unknown): number | null {
+function parseFeeRateHundredthsBps(value: unknown): bigint | null {
   if (typeof value !== 'string' || !value.endsWith('%')) return null;
   const numText = value.slice(0, -1);
   if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(numText)) return null;
-  const pct = Number(numText);
-  if (!Number.isFinite(pct) || pct < 0) return null;
-  return Math.round(pct * 100);
+  const [intPart = '0', fracPart = ''] = numText.split('.');
+  const frac4 = fracPart.padEnd(4, '0');
+  return BigInt(intPart) * 10_000n + BigInt(frac4);
 }
 
 function hasReduceOnlyFlag(entry: unknown): boolean {
@@ -83,8 +84,38 @@ function isReduceOnlyTrue(entry: unknown): boolean {
   return isRecord(entry) && entry.r === true;
 }
 
+function validateOrderBuilder(
+  builder: unknown,
+  orders: unknown[],
+  opts: { closeOnly: boolean; allowedBuilder?: Address; maxBuilderFeeBps?: number }
+): SignValidationResult {
+  if (opts.closeOnly) {
+    return { ok: false, reason: 'Close-Only mode blocks order builder fees' };
+  }
+  if (orders.some(isReduceOnlyTrue)) {
+    return { ok: false, reason: 'Reduce-only orders cannot attach builder fees' };
+  }
+  if (!isRecord(builder) || typeof builder.b !== 'string' || !EVM_ADDRESS.test(builder.b)) {
+    return { ok: false, reason: 'Malformed order builder payload' };
+  }
+  if (typeof builder.f !== 'number' || !Number.isSafeInteger(builder.f) || builder.f < 0) {
+    return { ok: false, reason: 'Malformed order builder fee' };
+  }
+  if (!opts.allowedBuilder || lower(builder.b) !== lower(opts.allowedBuilder)) {
+    return { ok: false, reason: 'Order builder address does not match remote config' };
+  }
+  const maxBps = opts.maxBuilderFeeBps ?? 0;
+  if (!Number.isSafeInteger(maxBps) || maxBps < 0 || BigInt(builder.f) > BigInt(maxBps) * 10n) {
+    return { ok: false, reason: 'Order builder fee exceeds configured maxBuilderFeeBps' };
+  }
+  return { ok: true };
+}
+
 /** Validates Hyperliquid L1 actions against structure and Close-Only Safe Mode rules. */
-export function validatePerpsL1Action(action: unknown, opts: { closeOnly: boolean }): SignValidationResult {
+export function validatePerpsL1Action(
+  action: unknown,
+  opts: { closeOnly: boolean; allowedBuilder?: Address; maxBuilderFeeBps?: number }
+): SignValidationResult {
   if (!isRecord(action) || typeof action.type !== 'string') {
     return { ok: false, reason: 'Invalid L1 action payload' };
   }
@@ -101,11 +132,18 @@ export function validatePerpsL1Action(action: unknown, opts: { closeOnly: boolea
       if (opts.closeOnly && !action.orders.every(isReduceOnlyTrue)) {
         return { ok: false, reason: 'Close-Only mode permits reduceOnly orders only' };
       }
+      if (action.builder !== undefined) {
+        const builderCheck = validateOrderBuilder(action.builder, action.orders, opts);
+        if (!builderCheck.ok) return builderCheck;
+      }
       return { ok: true };
     }
     case 'modify': {
       if (!hasReduceOnlyFlag(action.order)) {
         return { ok: false, reason: 'Malformed modify payload' };
+      }
+      if ('builder' in action && action.builder !== undefined) {
+        return { ok: false, reason: 'Modify actions cannot include builder fees' };
       }
       if (opts.closeOnly && !isReduceOnlyTrue(action.order)) {
         return { ok: false, reason: 'Close-Only mode permits reduceOnly modify only' };
@@ -119,6 +157,9 @@ export function validatePerpsL1Action(action: unknown, opts: { closeOnly: boolea
         !action.modifies.every(item => isRecord(item) && hasReduceOnlyFlag(item.order))
       ) {
         return { ok: false, reason: 'Malformed batchModify payload' };
+      }
+      if ('builder' in action && action.builder !== undefined) {
+        return { ok: false, reason: 'Batch modify actions cannot include builder fees' };
       }
       if (opts.closeOnly && !action.modifies.every(item => isRecord(item) && isReduceOnlyTrue(item.order))) {
         return { ok: false, reason: 'Close-Only mode permits reduceOnly batchModify only' };
@@ -163,7 +204,7 @@ export function validatePerpsL1Action(action: unknown, opts: { closeOnly: boolea
  */
 export function validatePerpsUserAction(
   action: unknown,
-  opts: { closeOnly: boolean; allowedBuilder?: Address; maxBuilderFeeBps: number }
+  opts: { network: HyperliquidNetwork; closeOnly: boolean; allowedBuilder?: Address; maxBuilderFeeBps: number }
 ): SignValidationResult {
   if (!isRecord(action) || typeof action.type !== 'string') {
     return { ok: false, reason: 'Invalid user action payload' };
@@ -173,6 +214,11 @@ export function validatePerpsUserAction(
   }
   if (!ALLOWED_USER_ACTIONS.has(action.type)) {
     return { ok: false, reason: `Unsupported user action type: ${action.type}` };
+  }
+  try {
+    resolveHyperliquidUserChain(opts.network, action);
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : 'Invalid Hyperliquid chain metadata' };
   }
 
   switch (action.type) {
@@ -214,8 +260,11 @@ export function validatePerpsUserAction(
       if (!opts.allowedBuilder || lower(action.builder) !== lower(opts.allowedBuilder)) {
         return { ok: false, reason: 'Builder address does not match remote config' };
       }
-      const bps = parseFeeRateBps(action.maxFeeRate);
-      if (bps === null || bps > opts.maxBuilderFeeBps) {
+      if (!Number.isSafeInteger(opts.maxBuilderFeeBps) || opts.maxBuilderFeeBps < 0) {
+        return { ok: false, reason: 'Invalid configured maxBuilderFeeBps' };
+      }
+      const hundredthsBps = parseFeeRateHundredthsBps(action.maxFeeRate);
+      if (hundredthsBps === null || hundredthsBps > BigInt(opts.maxBuilderFeeBps) * 100n) {
         return { ok: false, reason: 'Builder fee exceeds configured maxBuilderFeeBps' };
       }
       return { ok: true };
@@ -322,7 +371,7 @@ function decodeComposableHookFrames(hookData: Hex): DecodedHookFrame[] {
 }
 
 function validateApproveCall(call: BatchCall, usdc: Address, messenger: Address): void {
-  if (call.to !== usdc || call.value !== 0n) {
+  if (call.to !== lower(usdc) || call.value !== 0n) {
     throw new PerpsSignRuleError('approve', 'call 0 must target Arbitrum USDC with zero value');
   }
   try {

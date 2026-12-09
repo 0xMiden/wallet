@@ -24,6 +24,7 @@ import { encryptAndSaveMany, isStored, removeMany, savePlain } from './safe-stor
 import { Vault } from './vault';
 
 const memoryStore: Record<string, unknown> = {};
+let storageSetHook: ((items: Record<string, unknown>) => Promise<void> | void) | null = null;
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: jest.fn(() => ({
     get: async (keys: string[]) => {
@@ -32,6 +33,7 @@ jest.mock('lib/platform/storage-adapter', () => ({
       return out;
     },
     set: async (items: Record<string, unknown>) => {
+      if (storageSetHook) await storageSetHook(items);
       Object.assign(memoryStore, items);
     },
     remove: async (keys: string[]) => {
@@ -129,6 +131,7 @@ const CCTP: PerpsCctpFundingConfig = {
 };
 
 async function createSeededVault(): Promise<Vault> {
+  storageSetHook = null;
   for (const key of Object.keys(memoryStore)) delete memoryStore[key];
   const vaultKeyBytes = Passworder.generateVaultKey();
   const vaultKey = await Passworder.importVaultKey(vaultKeyBytes);
@@ -199,9 +202,11 @@ describe('Vault Perps key management and structured signing', () => {
     expect(JSON.stringify(ensured)).not.toContain(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).privateKey.slice(2));
 
     // Verify approveAgent EIP-712 signature recovers to burner 0 address
-    const { typedData } = hashPerpsUserAction('mainnet', ensured.approveAgentAction);
+    expect(ensured.approveAgentAction).toBeDefined();
+    expect(ensured.signature).toBeDefined();
+    const { typedData } = hashPerpsUserAction('mainnet', ensured.approveAgentAction!);
     const sigHex =
-      `${ensured.signature.r}${ensured.signature.s.slice(2)}${ensured.signature.v === 27 ? '1b' : '1c'}` as Hex;
+      `${ensured.signature!.r}${ensured.signature!.s.slice(2)}${ensured.signature!.v === 27 ? '1b' : '1c'}` as Hex;
     const approveSigner = await recoverTypedDataAddress({ ...typedData, signature: sigHex });
     expect(approveSigner.toLowerCase()).toBe(derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address.toLowerCase());
 
@@ -285,7 +290,7 @@ describe('Vault Perps key management and structured signing', () => {
     expect(mockVerifyProtector).toHaveBeenCalledWith(TEST_PASSWORD, 'perps-spot-send');
   });
 
-  it('derives burner first, overwrites spoofed chain fields, and validates opts.authPurpose strictly before protector or nonce allocation', async () => {
+  it('derives burner first, binds default chain fields, and validates opts.authPurpose strictly before protector or nonce allocation', async () => {
     const vault = await createSeededVault();
     const burner0 = derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address;
     const mainnetNonceKey = `vault_perpsnoncehwm_${TEST_ACC_PUB.toLowerCase()}:0:mainnet`;
@@ -386,15 +391,13 @@ describe('Vault Perps key management and structured signing', () => {
     expect(mockVerifyProtector).not.toHaveBeenCalled();
     expect(await isStored(mainnetNonceKey)).toBe(false);
 
-    // Spoofed hyperliquidChain and signatureChainId are overwritten unconditionally and matching authPurpose works.
+    // Omitted hyperliquidChain and signatureChainId bind network defaults cleanly and matching authPurpose works.
     const withdrawSigned = await vault.signPerpsUserAction(
       TEST_ACC_PUB,
       0,
       'testnet',
       {
         type: 'withdraw3',
-        hyperliquidChain: 'Mainnet',
-        signatureChainId: '0x1',
         destination: FORWARDER,
         amount: '25',
         time: 123
@@ -417,8 +420,6 @@ describe('Vault Perps key management and structured signing', () => {
       'mainnet',
       {
         type: 'usdClassTransfer',
-        hyperliquidChain: 'Testnet',
-        signatureChainId: '0x1',
         amount: '5',
         toPerp: true,
         nonce: 9
@@ -768,5 +769,286 @@ describe('Vault Perps key management and structured signing', () => {
     // Subsequent call when already backfilled leaves consumePerpsAccountsUpdate() null.
     await vault.listPerpsBurners(accLegacyHd);
     expect(consume?.call(vault)).toBeNull();
+  });
+
+  it('rejects L1 signing for unapproved agents and serializes signPerpsL1Action behind perpsAgentQueues rotations', async () => {
+    const vault = await createSeededVault();
+    const closeAction = {
+      type: 'order',
+      orders: [{ a: 0, b: false, p: '100000', s: '0.01', r: true, t: { limit: { tif: 'Ioc' } } }],
+      grouping: 'na'
+    };
+
+    const ensured1 = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet');
+    // Unapproved agent key must be refused before markPerpsAgentApproved completes.
+    await expect(vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', closeAction, { closeOnly: true })).rejects.toThrow(
+      'AGENT_NOT_APPROVED'
+    );
+
+    await vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', ensured1.agentAddress);
+
+    // Pause ensurePerpsAgent({ forceRotate: true }) right before persisting the new unapproved agent key.
+    let markRotateEntered!: () => void;
+    const rotateEntered = new Promise<void>(resolve => {
+      markRotateEntered = resolve;
+    });
+    let releaseRotate!: () => void;
+    const rotateGate = new Promise<void>(resolve => {
+      releaseRotate = resolve;
+    });
+    try {
+      storageSetHook = async () => {
+        storageSetHook = null;
+        markRotateEntered();
+        await rotateGate;
+      };
+
+      const rotatePromise = vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet', { forceRotate: true });
+      await rotateEntered;
+
+      let l1Settled = false;
+      const l1Result = vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', closeAction, { closeOnly: true }).then(
+        val => {
+          l1Settled = true;
+          return { ok: true as const, val };
+        },
+        err => {
+          l1Settled = true;
+          return { ok: false as const, err };
+        }
+      );
+
+      // Wait long enough for un-queued WebCrypto read+decrypt+sign to finish if not serialized behind perpsAgentQueues.
+      await new Promise(resolve => setTimeout(resolve, 25));
+      // Must remain blocked behind perpsAgentQueues until the forceRotate finishes rather than signing with ensured1.
+      expect(l1Settled).toBe(false);
+
+      releaseRotate();
+      const rotated = await rotatePromise;
+      expect(rotated.agentAddress).not.toBe(ensured1.agentAddress);
+
+      const postRotate = await l1Result;
+      expect(postRotate).toEqual({
+        ok: false,
+        err: expect.objectContaining({ message: expect.stringContaining('AGENT_NOT_APPROVED') })
+      });
+
+      await vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', rotated.agentAddress);
+      const signed = await vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', closeAction, { closeOnly: true });
+      expect(signed.agentAddress).toBe(rotated.agentAddress);
+    } finally {
+      storageSetHook = null;
+    }
+  });
+
+  it('fast-paths already-approved ensurePerpsAgent without decrypting EVM key, allocating nonces, or signing', async () => {
+    const vault = await createSeededVault();
+    const ensured = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet');
+    expect(ensured.alreadyApproved).toBe(false);
+    expect(ensured.approveAgentAction).toBeDefined();
+    expect(ensured.signature).toBeDefined();
+    expect(typeof ensured.nonce).toBe('number');
+
+    await vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', ensured.agentAddress);
+
+    let storageWrites = 0;
+    const fetchEvmSpy = jest.spyOn(
+      vault as unknown as { fetchEvmPrivateKeyForPerps: (accountPublicKey: string) => Promise<Hex> },
+      'fetchEvmPrivateKeyForPerps'
+    );
+    try {
+      storageSetHook = () => {
+        storageWrites += 1;
+      };
+
+      const fast = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet');
+      expect(fast).toEqual({
+        agentAddress: ensured.agentAddress,
+        alreadyApproved: true
+      });
+      expect(fast.approveAgentAction).toBeUndefined();
+      expect(fast.signature).toBeUndefined();
+      expect(fast.nonce).toBeUndefined();
+      expect(storageWrites).toBe(0);
+      expect(fetchEvmSpy).not.toHaveBeenCalled();
+
+      // forceRotate still rotates key, persists unapproved record, and signs approveAgent.
+      const rotated = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet', { forceRotate: true });
+      expect(rotated.alreadyApproved).toBe(false);
+      expect(rotated.agentAddress).not.toBe(ensured.agentAddress);
+      expect(rotated.approveAgentAction).toBeDefined();
+      expect(rotated.signature).toBeDefined();
+      expect(typeof rotated.nonce).toBe('number');
+      expect(storageWrites).toBeGreaterThan(0);
+      expect(fetchEvmSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      storageSetHook = null;
+      fetchEvmSpy.mockRestore();
+    }
+  });
+
+  it('rejects sub-bps approveBuilderFee rounding escapes and unauthorized L1 order/modify builder payloads', async () => {
+    const vault = await createSeededVault();
+    const ensured = await vault.ensurePerpsAgent(TEST_ACC_PUB, 0, 'mainnet');
+    await vault.markPerpsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', ensured.agentAddress);
+
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'mainnet',
+        {
+          type: 'approveBuilderFee',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          maxFeeRate: '0.0149%',
+          builder: FORWARDER,
+          nonce: 1
+        },
+        { closeOnly: false, allowedBuilder: FORWARDER, maxBuilderFeeBps: 1 }
+      )
+    ).rejects.toThrow(PublicError);
+
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'mainnet',
+        {
+          type: 'approveBuilderFee',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          maxFeeRate: '0.0049%',
+          builder: FORWARDER,
+          nonce: 1
+        },
+        { closeOnly: false, allowedBuilder: FORWARDER, maxBuilderFeeBps: 0 }
+      )
+    ).rejects.toThrow(PublicError);
+
+    const openWithBuilder = {
+      type: 'order',
+      orders: [{ a: 0, b: true, p: '100000', s: '0.01', r: false, t: { limit: { tif: 'Gtc' } } }],
+      grouping: 'na',
+      builder: { b: FORWARDER.toLowerCase(), f: 50 }
+    };
+    await expect(
+      vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', openWithBuilder, {
+        closeOnly: false,
+        allowedBuilder: FORWARDER,
+        maxBuilderFeeBps: 4
+      })
+    ).rejects.toThrow(PublicError);
+
+    await expect(
+      vault.signPerpsL1Action(
+        TEST_ACC_PUB,
+        0,
+        'mainnet',
+        {
+          type: 'modify',
+          oid: 1,
+          order: { a: 0, b: true, p: '100000', s: '0.01', r: false, t: { limit: { tif: 'Gtc' } } },
+          builder: { b: FORWARDER, f: 10 }
+        },
+        { closeOnly: false, allowedBuilder: FORWARDER, maxBuilderFeeBps: 5 }
+      )
+    ).rejects.toThrow(PublicError);
+
+    const signedOrder = await vault.signPerpsL1Action(TEST_ACC_PUB, 0, 'mainnet', openWithBuilder, {
+      closeOnly: false,
+      allowedBuilder: FORWARDER,
+      maxBuilderFeeBps: 5
+    });
+    expect(signedOrder.agentAddress).toBe(ensured.agentAddress);
+  });
+
+  it('rejects cross-network hyperliquidChain and malformed signatureChainId in signPerpsUserAction and binds defaults', async () => {
+    const vault = await createSeededVault();
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'testnet',
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: FORWARDER,
+          amount: '25',
+          time: Date.now()
+        },
+        { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
+      )
+    ).rejects.toThrow(PublicError);
+    expect(mockVerifyProtector).not.toHaveBeenCalled();
+
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'testnet',
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Testnet',
+          signatureChainId: '0xa4b1',
+          destination: FORWARDER,
+          amount: '25',
+          time: Date.now()
+        },
+        { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
+      )
+    ).rejects.toThrow(PublicError);
+    expect(mockVerifyProtector).not.toHaveBeenCalled();
+
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'testnet',
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Testnet',
+          signatureChainId: '0x66eee_evil' as Hex,
+          destination: FORWARDER,
+          amount: '25',
+          time: Date.now()
+        },
+        { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
+      )
+    ).rejects.toThrow(PublicError);
+    expect(mockVerifyProtector).not.toHaveBeenCalled();
+
+    const defaulted = await vault.signPerpsUserAction(
+      TEST_ACC_PUB,
+      0,
+      'testnet',
+      {
+        type: 'usdClassTransfer',
+        amount: '10',
+        toPerp: true,
+        nonce: 1
+      },
+      { closeOnly: false, maxBuilderFeeBps: 0 }
+    );
+    expect(defaulted.action.hyperliquidChain).toBe('Testnet');
+    expect(defaulted.action.signatureChainId).toBe('0x66eee');
+
+    const mainnetA4b1 = await vault.signPerpsUserAction(
+      TEST_ACC_PUB,
+      0,
+      'mainnet',
+      {
+        type: 'usdClassTransfer',
+        hyperliquidChain: 'Mainnet',
+        signatureChainId: '0xa4b1',
+        amount: '10',
+        toPerp: true,
+        nonce: 2
+      },
+      { closeOnly: false, maxBuilderFeeBps: 0 }
+    );
+    expect(mainnetA4b1.action.hyperliquidChain).toBe('Mainnet');
+    expect(mainnetA4b1.action.signatureChainId).toBe('0xa4b1');
   });
 });

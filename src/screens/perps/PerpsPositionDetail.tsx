@@ -19,6 +19,7 @@ import { formatLeverageBadge, formatSignedPct, formatSignedUsd } from './formatt
 import { PnLShareCard } from './PnLShareCard';
 import { ReversePositionDrawer } from './ReversePositionDrawer';
 import { usePerpsRuntime } from './usePerpsRuntime';
+import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
 
 export interface PerpsPositionDetailProps {
   coin: string;
@@ -54,6 +55,8 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
     () => snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin)?.position,
     [coin, snapshot]
   );
+
+  useRefreshBurnerSnapshot(activeBurner?.index, refreshSnapshot);
 
   if (!position || !market || !activeBurner) {
     return (

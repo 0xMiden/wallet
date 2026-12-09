@@ -43,13 +43,19 @@ export function reconcilePredictionsTransfers(deps: {
           ? undefined
           : (poll.sweepPendingSince ?? row.sweepPendingSince);
 
+      const nextExternalId = poll.externalId || undefined;
+      const nextTxHash = poll.txHash || undefined;
+      const nextErrorMessage = poll.errorMessage || undefined;
+      const clearErrorMessageOnTerminal = TERMINAL_TRANSFER_STATUSES.has(poll.status) && nextErrorMessage === undefined;
+
       const changed =
         poll.status !== row.status ||
         nextSubstage !== row.substage ||
         nextSweepSince !== row.sweepPendingSince ||
-        (poll.txHash !== undefined && poll.txHash !== row.txHash) ||
-        (poll.errorMessage !== undefined && poll.errorMessage !== row.errorMessage) ||
-        (poll.externalId !== undefined && poll.externalId !== row.externalId);
+        (nextTxHash !== undefined && nextTxHash !== row.txHash) ||
+        (nextErrorMessage !== undefined && nextErrorMessage !== row.errorMessage) ||
+        (clearErrorMessageOnTerminal && row.errorMessage !== undefined) ||
+        (nextExternalId !== undefined && nextExternalId !== row.externalId);
 
       if (!changed) return false;
 
@@ -58,9 +64,10 @@ export function reconcilePredictionsTransfers(deps: {
         status: poll.status as IPredictionsTransfer['status'],
         substage: nextSubstage,
         sweepPendingSince: nextSweepSince,
-        ...(poll.externalId !== undefined ? { externalId: poll.externalId } : {}),
-        ...(poll.txHash !== undefined ? { txHash: poll.txHash } : {}),
-        ...(poll.errorMessage !== undefined ? { errorMessage: poll.errorMessage } : {}),
+        ...(nextExternalId ? { externalId: nextExternalId } : {}),
+        ...(nextTxHash ? { txHash: nextTxHash } : {}),
+        ...(nextErrorMessage ? { errorMessage: nextErrorMessage } : {}),
+        ...(clearErrorMessageOnTerminal ? { errorMessage: undefined } : {}),
         updatedAt: now
       });
       return true;

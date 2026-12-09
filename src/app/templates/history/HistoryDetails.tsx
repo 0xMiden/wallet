@@ -62,6 +62,7 @@ import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constan
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticLight } from 'lib/mobile/haptics';
 import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
+import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isNearIntentsDepositShownExpired, nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import type { TokenPrices } from 'lib/prices';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
@@ -69,7 +70,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { selectMidenUsdc } from 'lib/remote-config/values';
 import { formatAmount } from 'lib/shared/format';
 import { WalletAccount } from 'lib/shared/types';
-import { useWalletStore } from 'lib/store';
+import { selectIsLocked, useWalletStore } from 'lib/store';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -644,7 +645,15 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   // exit left on extension and desktop.
   const handleBack = useBackWithFallback('/history');
   // iOS edge swipe goes back the same way the header chevron does. A command-bar view has no page to leave.
-  useEdgeSwipeBack(handleBack, !command);
+  useEdgeSwipeBack(() => handleBack('edge_swipe'), !command);
+  useMobileBackHandler(
+    source => {
+      if (source !== 'edge_swipe' || command || selectIsLocked(useWalletStore.getState())) return false;
+      handleBack(source);
+      return true;
+    },
+    [command, handleBack]
+  );
   const maxNetworkFee = useNetworkFeeEstimate();
   const allAccounts = useAllAccounts();
   const account = useAccount();
@@ -1204,7 +1213,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
 
   return (
     <PageLayout embedded={command} hideToolbar>
-      {!command && <PageHeader className="px-4" title={t('transaction')} onBack={handleBack} />}
+      {!command && <PageHeader className="px-4" title={t('transaction')} onBack={() => handleBack()} />}
       {/* Every line of the detail page is Nunito: the body styles that read `--font-sans` (row labels,
           section labels, the ID chips) resolve to the heading face here, and the text that sets no
           face of its own inherits it. */}

@@ -167,6 +167,105 @@ describe('MockHyperliquidExchange', () => {
     expect(chOpen.assetPositions[0]!.position.szi).toBe('0.002');
     expect(Number(chOpen.assetPositions[0]!.position.unrealizedPnl)).toBeCloseTo(2);
 
+    // Rejects cross <-> isolated mode switch while a non-zero position is open without mutating stored leverage, while allowing same-mode leverage updates and post-close mode switches.
+    await expect(exchangeClient.updateLeverage('acc', 0, burner0.address, 0, false, 5)).rejects.toThrow(/margin mode/i);
+    await exchangeClient.placeOrder({
+      accountPublicKey: 'acc',
+      burnerIndex: 0,
+      burnerAddress: burner0.address,
+      orders: [
+        {
+          asset: 0,
+          coin: 'BTC',
+          isBuy: false,
+          price: '95000',
+          size: '0.002',
+          reduceOnly: true,
+          orderType: { limit: { tif: 'Ioc' } }
+        }
+      ]
+    });
+    const reopenCross = await exchangeClient.placeOrder({
+      accountPublicKey: 'acc',
+      burnerIndex: 0,
+      burnerAddress: burner0.address,
+      orders: [
+        {
+          asset: 0,
+          coin: 'BTC',
+          isBuy: true,
+          price: '96000',
+          size: '0.002',
+          reduceOnly: false,
+          orderType: { limit: { tif: 'Ioc' } }
+        }
+      ]
+    });
+    expect(reopenCross.statuses[0]?.filled).toBeDefined();
+    const chReopened = await infoClient.fetchClearinghouseState(burner0.address);
+    expect(chReopened.assetPositions[0]!.position.leverage).toEqual({ type: 'cross', value: 10 });
+
+    await exchangeClient.updateLeverage('acc', 0, burner0.address, 0, true, 5);
+    const chAfterLev = await infoClient.fetchClearinghouseState(burner0.address);
+    expect(chAfterLev.assetPositions[0]!.position.leverage).toEqual({ type: 'cross', value: 5 });
+
+    // Reduce-only sell closes position, unlocking cross -> isolated switch.
+    const closeRes = await exchangeClient.placeOrder({
+      accountPublicKey: 'acc',
+      burnerIndex: 0,
+      burnerAddress: burner0.address,
+      orders: [
+        {
+          asset: 0,
+          coin: 'BTC',
+          isBuy: false,
+          price: '95000',
+          size: '0.002',
+          reduceOnly: true,
+          orderType: { limit: { tif: 'Ioc' } }
+        }
+      ]
+    });
+    expect(closeRes.statuses[0]?.filled).toBeDefined();
+    await exchangeClient.updateLeverage('acc', 0, burner0.address, 0, false, 5);
+    const openIsoRes = await exchangeClient.placeOrder({
+      accountPublicKey: 'acc',
+      burnerIndex: 0,
+      burnerAddress: burner0.address,
+      orders: [
+        {
+          asset: 0,
+          coin: 'BTC',
+          isBuy: true,
+          price: '96000',
+          size: '0.002',
+          reduceOnly: false,
+          orderType: { limit: { tif: 'Ioc' } }
+        }
+      ]
+    });
+    expect(openIsoRes.statuses[0]?.filled).toBeDefined();
+    const chIso = await infoClient.fetchClearinghouseState(burner0.address);
+    expect(chIso.assetPositions[0]!.position.leverage).toMatchObject({ type: 'isolated', value: 5 });
+
+    // Close the isolated position so withdrawable perp margin is free for the withdraw3 check below.
+    await exchangeClient.placeOrder({
+      accountPublicKey: 'acc',
+      burnerIndex: 0,
+      burnerAddress: burner0.address,
+      orders: [
+        {
+          asset: 0,
+          coin: 'BTC',
+          isBuy: false,
+          price: '95000',
+          size: '0.002',
+          reduceOnly: true,
+          orderType: { limit: { tif: 'Ioc' } }
+        }
+      ]
+    });
+
     // Move $5 Spot -> Arbitrum via withdraw3 ($1 fee)
     await expect(exchangeClient.withdraw3('mainnet', 'acc', 0, burner0.address, RELAY_DEST, '1.5')).rejects.toThrow();
     await exchangeClient.usdClassTransfer('mainnet', 'acc', 0, burner0.address, '5', false);

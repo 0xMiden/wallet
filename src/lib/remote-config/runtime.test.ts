@@ -30,9 +30,14 @@ import type { SwapPairs } from './swap-pairs';
 import { selectEarnVaultCatalog, selectEpochDepositTokens, selectNativeEthFaucet, selectSwapPairs } from './values';
 
 let mockNetwork = 'testnet';
+const mockEndpointListeners = new Set<() => void>();
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => mockNetwork,
-  getEffectiveRpcUrl: () => `https://rpc.${mockNetwork}.example`
+  getEffectiveRpcUrl: () => `https://rpc.${mockNetwork}.example`,
+  subscribeEffectiveEndpoints: (listener: () => void) => {
+    mockEndpointListeners.add(listener);
+    return () => mockEndpointListeners.delete(listener);
+  }
 }));
 
 // One map stands in for platform storage: the mocked source keeps documents in it, the runtime its derivations.
@@ -213,6 +218,7 @@ beforeEach(() => {
   _resetBridgeConfigRuntimeForTest();
   jest.useFakeTimers({ now: NOW });
   mockNetwork = 'testnet';
+  mockEndpointListeners.clear();
   mockStorage.clear();
   mockLookup.mockReset().mockImplementation(async (network, version) => ({
     network,
@@ -1696,6 +1702,10 @@ describe('startup eligibility', () => {
     mockLookup.mockResolvedValueOnce({ network: 'testnet', version: 13, allowed });
     const result = await initFeatureEligibility();
     expect(result).toEqual({ state: 'ready', network: 'testnet', version: 13, allowed });
+    window.dispatchEvent(new Event('online'));
+    setVisibility('hidden');
+    setVisibility('visible');
+    await flush();
     expect(await initFeatureEligibility()).toBe(result);
     expect(mockLookup).toHaveBeenCalledTimes(1);
   });
@@ -1790,6 +1800,289 @@ describe('startup eligibility', () => {
     expect(await initFeatureEligibility()).toBe(result);
     expect(mockLookup).not.toHaveBeenCalled();
   });
+
+  it('recovers startup eligibility when an offline boot without config reconnects', async () => {
+    const online = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      failFetch('offline');
+      expect(await initFeatureEligibility()).toMatchObject({ state: 'failed' });
+      expect(mockLookup).not.toHaveBeenCalled();
+
+      serve(13);
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+      await flush();
+
+      expect(getBridgeConfigSnapshot().geo).toEqual({
+        state: 'ready',
+        network: 'testnet',
+        version: 13,
+        allowed: { wallet: true, earn: false, swap: true, perps: false, predictions: false }
+      });
+      expect(mockLookup).toHaveBeenCalledTimes(1);
+    } finally {
+      online.mockRestore();
+    }
+  });
+
+  it.each(['idle', 'with a pending failed refresh'])(
+    'recovers startup eligibility from the refreshed policy when reconnecting %s',
+    async refreshState => {
+      seed(13);
+      failFetch('offline');
+      mockLookup
+        .mockImplementationOnce(async (_network, _version, options) => {
+          options?.onFailure?.('request_failed', 'transport_error');
+          return null;
+        })
+        .mockImplementationOnce(async (network, version) =>
+          version === 14
+            ? { network, version, allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false } }
+            : null
+        );
+      expect(await initFeatureEligibility()).toMatchObject({ state: 'failed' });
+
+      const cachedDerivation = gate();
+      let pendingRefresh: Promise<BridgeConfigSnapshot> | undefined;
+      if (refreshState === 'with a pending failed refresh') {
+        mockDerive.mockImplementationOnce(async document => {
+          await cachedDerivation.opened;
+          return derivedFor(document, Date.now());
+        });
+        pendingRefresh = _refreshBridgeConfigForTest();
+        await flush();
+      }
+      expect(mockDerive).toHaveBeenCalledTimes(refreshState === 'idle' ? 1 : 2);
+      expect(mockDerive).toHaveBeenLastCalledWith(expect.objectContaining({ version: 13 }));
+
+      serve(14);
+      window.dispatchEvent(new Event('online'));
+      await flush();
+      cachedDerivation.release();
+      await pendingRefresh;
+      await flush();
+
+      expect(mockLookup).toHaveBeenNthCalledWith(2, 'testnet', 14, undefined);
+      expect(getBridgeConfigSnapshot().config?.version).toBe(14);
+      expect(getBridgeConfigSnapshot().geo).toEqual({
+        state: 'ready',
+        network: 'testnet',
+        version: 14,
+        allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
+      });
+      window.dispatchEvent(new Event('online'));
+      setVisibility('hidden');
+      setVisibility('visible');
+      await flush();
+      expect(mockLookup).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it('does not look up eligibility when the network changes during the reconnect refresh', async () => {
+    seed(13);
+    failFetch('offline');
+    mockLookup.mockImplementationOnce(async (_network, _version, options) => {
+      options?.onFailure?.('request_failed', 'transport_error');
+      return null;
+    });
+    const failed = await initFeatureEligibility();
+    expect(failed).toMatchObject({ state: 'failed' });
+
+    const configRefresh = gate();
+    mockFetch.mockImplementationOnce(async network => {
+      await configRefresh.opened;
+      return storeEntry(network, 14);
+    });
+    window.dispatchEvent(new Event('online'));
+    await flush();
+
+    for (const network of ['devnet', 'testnet']) {
+      mockNetwork = network;
+      mockEndpointListeners.forEach(listener => listener());
+    }
+    configRefresh.release();
+    await flush();
+
+    expect(mockLookup).toHaveBeenCalledTimes(1);
+    expect(getBridgeConfigSnapshot().geo).toBe(failed);
+  });
+
+  it.each([
+    { requestFailure: 'body_read_error', recovers: true },
+    { requestFailure: 'http_error', recovers: false },
+    { requestFailure: 'response_too_large', recovers: false },
+    { requestFailure: 'json_decode_error', recovers: false }
+  ])('applies the reconnect recovery rule for $requestFailure', async ({ requestFailure, recovers }) => {
+    seed(13);
+    serve(13);
+    mockLookup.mockImplementationOnce(async (_network, _version, options) => {
+      options?.onFailure?.('request_failed', requestFailure);
+      return null;
+    });
+    const failed = await initFeatureEligibility();
+    expect(failed).toMatchObject({
+      state: 'failed',
+      diagnostics: { startupEligibilityRequestFailure: requestFailure }
+    });
+
+    failFetch('offline');
+    window.dispatchEvent(new Event('online'));
+    setVisibility('hidden');
+    setVisibility('visible');
+    window.dispatchEvent(new Event('online'));
+    await flush();
+
+    const snapshot = getBridgeConfigSnapshot();
+    expect(mockLookup).toHaveBeenCalledTimes(recovers ? 2 : 1);
+    expect(mockLookup.mock.calls.slice(1)).toEqual(recovers ? [['testnet', 13, undefined]] : []);
+    expect(snapshot.lastFetch?.ok).toBe(!recovers);
+    expect(snapshot.geo).toMatchObject(recovers ? { state: 'ready', version: 13 } : failed);
+    expect(snapshot.geo === failed).toBe(!recovers);
+  });
+
+  it('runs one recovery lookup after a transport failure despite overlapping reconnect and visibility signals', async () => {
+    seed(13);
+    failFetch('offline');
+    const recovery = gate();
+    mockLookup
+      .mockImplementationOnce(async (_network, _version, options) => {
+        options?.onFailure?.('request_failed', 'transport_error');
+        return null;
+      })
+      .mockImplementationOnce(async (network, version) => {
+        await recovery.opened;
+        return {
+          network,
+          version,
+          allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
+        };
+      });
+    expect(await initFeatureEligibility()).toMatchObject({
+      state: 'failed',
+      diagnostics: {
+        startupEligibilityStage: 'eligibility_lookup',
+        startupEligibilityReason: 'request_failed',
+        startupEligibilityRequestFailure: 'transport_error',
+        startupEligibilityRetry: 'refresh_failed'
+      }
+    });
+    expect(mockLookup).toHaveBeenCalledTimes(1);
+
+    setVisibility('hidden');
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    setVisibility('visible');
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(getBridgeConfigSnapshot().geo).toMatchObject({ state: 'failed' });
+
+    recovery.release();
+    await flush();
+    expect(getBridgeConfigSnapshot().geo).toEqual({
+      state: 'ready',
+      network: 'testnet',
+      version: 13,
+      allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
+    });
+    setVisibility('hidden');
+    setVisibility('visible');
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the recovery attempt when a brief reconnect ends before startup completes', async () => {
+    const online = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      seed(13);
+      failFetch('offline');
+      const startup = gate();
+      mockLookup.mockImplementationOnce(async (_network, _version, options) => {
+        await startup.opened;
+        options?.onFailure?.('request_failed', 'transport_error');
+        return null;
+      });
+      const initial = initFeatureEligibility();
+      await flush();
+
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+      online.mockReturnValue(false);
+      startup.release();
+      await initial;
+      await flush();
+      expect(mockLookup).toHaveBeenCalledTimes(1);
+      expect(getBridgeConfigSnapshot().geo).toMatchObject({ state: 'failed' });
+
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+      await flush();
+      expect(mockLookup).toHaveBeenCalledTimes(2);
+      expect(getBridgeConfigSnapshot().geo).toMatchObject({ state: 'ready' });
+    } finally {
+      online.mockRestore();
+    }
+  });
+
+  it('discards a recovery result after switching away and back to the startup network', async () => {
+    seed(13);
+    seed(4, { network: 'devnet' });
+    serve(13);
+    const recovery = gate();
+    mockLookup
+      .mockImplementationOnce(async (_network, _version, options) => {
+        options?.onFailure?.('request_failed', 'transport_error');
+        return null;
+      })
+      .mockImplementationOnce(async (network, version) => {
+        await recovery.opened;
+        return {
+          network,
+          version,
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+        };
+      });
+    const failed = await initFeatureEligibility();
+    expect(failed).toMatchObject({ state: 'failed' });
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+
+    for (const network of ['devnet', 'testnet']) {
+      mockNetwork = network;
+      mockEndpointListeners.forEach(listener => listener());
+      followEffectiveNetwork();
+      await flush();
+    }
+    recovery.release();
+    await flush();
+
+    expect(getBridgeConfigSnapshot().geo).toBe(failed);
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['response_invalid', 'network_mismatch'])(
+    'keeps a lookup failure classified as %s after reconnect',
+    async reason => {
+      seed(13);
+      serve(13);
+      mockLookup.mockImplementationOnce(async (_network, _version, options) => {
+        options?.onFailure?.(reason);
+        return null;
+      });
+      const failed = await initFeatureEligibility();
+      expect(failed).toMatchObject({ state: 'failed' });
+
+      window.dispatchEvent(new Event('online'));
+      setVisibility('hidden');
+      setVisibility('visible');
+      await flush();
+      expect(mockLookup).toHaveBeenCalledTimes(1);
+      expect(getBridgeConfigSnapshot().geo).toBe(failed);
+    }
+  );
 
   it('settles a rejected startup lookup as unavailable once', async () => {
     seed(13);
@@ -1975,5 +2268,184 @@ describe('ensurePerpsBackendEligibility & ensurePredictionsBackendEligibility', 
     const testnetRes = await testnetReq;
     expect(testnetRes.allowed).toBe(false);
     expect(testnetRes.decision?.network).toBe('testnet');
+  });
+
+  it('invalidates perpsBackendCache on config version changes and isolates in-flight lookups across network switches and forceRefresh (C-65 / F-70)', async () => {
+    seed(13);
+    serve(13);
+    mockLookup.mockResolvedValueOnce({
+      network: 'testnet',
+      version: 13,
+      allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
+    });
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: true });
+    expect(mockLookup).toHaveBeenCalledTimes(1);
+
+    // 1. Advancing stored config version within the 5-minute TTL invalidates perpsBackendCache.
+    serve(14);
+    await _refreshBridgeConfigForTest();
+    mockLookup.mockResolvedValueOnce({
+      network: 'testnet',
+      version: 14,
+      allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+    });
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({
+      allowed: false,
+      reason: 'restricted'
+    });
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+    expect(mockLookup).toHaveBeenLastCalledWith('testnet', 14, expect.any(Object));
+    // Re-calling on the same version 14 hits cache.
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: false, reason: 'restricted' });
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+
+    // 2. Network switch while a lookup is in-flight does not join the prior network's perpsBackendInFlight promise.
+    _resetBridgeConfigRuntimeForTest();
+    seed(15);
+    serve(15);
+    seed(20, { network: 'mainnet' });
+    const testnetGate = gate();
+    mockLookup.mockImplementationOnce(async () => {
+      await testnetGate.opened;
+      return {
+        network: 'testnet',
+        version: 15,
+        allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
+      };
+    });
+    const pendingTestnet = ensurePerpsBackendEligibility();
+    await flush();
+
+    mockNetwork = 'mainnet';
+    mockLookup.mockResolvedValueOnce({
+      network: 'mainnet',
+      version: 20,
+      allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+    });
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: false, reason: 'restricted' });
+    testnetGate.release();
+    await expect(pendingTestnet).resolves.toMatchObject({ allowed: true });
+    // Mainnet's cached denial must not be overwritten by the late-resolving testnet promise.
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: false, reason: 'restricted' });
+
+    // 3. Stale non-forced lookup completing after forceRefresh: true cannot overwrite forceRefresh cache or clear its in-flight slot,
+    //    and same-network concurrent lookups coalesce onto one in-flight request.
+    _resetBridgeConfigRuntimeForTest();
+    mockNetwork = 'testnet';
+    seed(16);
+    serve(16);
+    const coalesceGate = gate();
+    mockLookup.mockClear().mockImplementationOnce(async () => {
+      await coalesceGate.opened;
+      return {
+        network: 'testnet',
+        version: 16,
+        allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
+      };
+    });
+    const coalescedA = ensurePerpsBackendEligibility();
+    const coalescedB = ensurePerpsBackendEligibility();
+    await flush();
+    expect(mockLookup).toHaveBeenCalledTimes(1);
+    coalesceGate.release();
+    await expect(Promise.all([coalescedA, coalescedB])).resolves.toEqual([
+      {
+        allowed: true,
+        decision: {
+          network: 'testnet',
+          version: 16,
+          allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
+        }
+      },
+      {
+        allowed: true,
+        decision: {
+          network: 'testnet',
+          version: 16,
+          allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
+        }
+      }
+    ]);
+
+    _resetBridgeConfigRuntimeForTest();
+    seed(16);
+    serve(16);
+    const staleGate = gate();
+    const forceGate = gate();
+    mockLookup
+      .mockClear()
+      .mockImplementationOnce(async () => {
+        await staleGate.opened;
+        return {
+          network: 'testnet',
+          version: 16,
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+        };
+      })
+      .mockImplementationOnce(async () => {
+        await forceGate.opened;
+        return {
+          network: 'testnet',
+          version: 16,
+          allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
+        };
+      });
+    const staleCall = ensurePerpsBackendEligibility();
+    await flush();
+    const forcedCall = ensurePerpsBackendEligibility({ forceRefresh: true });
+    await flush();
+
+    // Settling staleCall while forceRefresh is still in-flight must not clear perpsBackendInFlight or block coalescing.
+    staleGate.release();
+    await expect(staleCall).resolves.toMatchObject({ allowed: false, reason: 'restricted' });
+    const joinedForced = ensurePerpsBackendEligibility();
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+
+    forceGate.release();
+    await expect(Promise.all([forcedCall, joinedForced])).resolves.toEqual([
+      {
+        allowed: true,
+        decision: {
+          network: 'testnet',
+          version: 16,
+          allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
+        }
+      },
+      {
+        allowed: true,
+        decision: {
+          network: 'testnet',
+          version: 16,
+          allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
+        }
+      }
+    ]);
+
+    // Also confirm a fast forceRefresh finishing BEFORE an older non-forced lookup isn't overwritten when the older call finishes later.
+    _resetBridgeConfigRuntimeForTest();
+    seed(17);
+    serve(17);
+    const lateGate = gate();
+    mockLookup
+      .mockClear()
+      .mockImplementationOnce(async () => {
+        await lateGate.opened;
+        return {
+          network: 'testnet',
+          version: 17,
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+        };
+      })
+      .mockResolvedValueOnce({
+        network: 'testnet',
+        version: 17,
+        allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
+      });
+    const olderCall = ensurePerpsBackendEligibility();
+    await flush();
+    await expect(ensurePerpsBackendEligibility({ forceRefresh: true })).resolves.toMatchObject({ allowed: true });
+    lateGate.release();
+    await olderCall;
+    await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: true });
   });
 });

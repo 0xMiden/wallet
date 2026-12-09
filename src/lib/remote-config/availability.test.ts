@@ -491,5 +491,74 @@ describe('Predictions dual availability (trade vs Close-Only & resolvePrediction
       pending: true,
       reason: 'pending'
     });
+
+    // F-52: pending geo must not drop configResolved or escalate to closeOnly even with exposure and finished exposure check.
+    expect(
+      resolvePredictionsAvailability(predictionsReady(undefined), {
+        hasAnyExposure: true,
+        exposureChecking: false,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      configResolved: false,
+      pending: true,
+      reason: 'pending'
+    });
+
+    // Global kill switch (features.predictions=false): blocks opening without exposure, allows Close-Only with exposure,
+    // and stays fully disabled when predictions config is omitted.
+    const killSwitchOff = predictionsReady(true, false, true);
+    expect(
+      resolvePredictionsAvailability(killSwitchOff, {
+        hasAnyExposure: false,
+        exposureChecking: false,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      recoveryAvailable: true,
+      configResolved: true,
+      pending: false,
+      reason: 'off'
+    });
+    expect(
+      resolvePredictionsAvailability(killSwitchOff, {
+        hasAnyExposure: true,
+        exposureChecking: false,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailable: false,
+      closeOnly: true,
+      canOpenPredictions: true,
+      recoveryAvailable: true,
+      configResolved: true,
+      pending: false,
+      reason: 'off'
+    });
+
+    const missingConfig = predictionsReady(true, false, true);
+    if (!missingConfig.config) throw new Error('missing config');
+    delete missingConfig.config.predictions;
+    expect(
+      resolvePredictionsAvailability(missingConfig, {
+        hasAnyExposure: true,
+        exposureChecking: false,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      recoveryAvailable: false,
+      configResolved: true,
+      pending: false,
+      reason: 'not-configured'
+    });
   });
 });

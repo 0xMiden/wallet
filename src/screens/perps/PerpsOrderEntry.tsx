@@ -79,6 +79,15 @@ function parseQueryOrderInit(search: string): {
   }
 }
 
+function parsePositiveDecimal(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const bn = new BigNumber(trimmed);
+  if (!bn.isFinite() || bn.lte(0)) return null;
+  const num = bn.toNumber();
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
 export interface PerpsOrderEntryProps {
   coin: string;
 }
@@ -124,9 +133,13 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     () => burnerSnapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin)?.position ?? null,
     [burnerSnapshot, coin]
   );
+  const hasOpenPosition = existingPosition !== null && Number(existingPosition.szi) !== 0;
+  const positionLeverage = hasOpenPosition ? existingPosition.leverage : undefined;
+  const lockedMarginMode = market?.onlyIsolated ? 'isolated' : positionLeverage?.type;
 
   const maxLeverage = Math.max(1, Math.min(market?.maxLeverage ?? 40, perpsConfig?.maxLeverage ?? 40));
   const initialDraft = perpsDraft && perpsDraft.coin === coin ? perpsDraft : undefined;
+  const scopeKey = `${coin}:${activeBurner?.index ?? ''}`;
 
   const [side, setSide] = useState<'long' | 'short'>(() => queryInit.side ?? initialDraft?.side ?? 'long');
   const [orderType, setOrderType] = useState<PerpsOrderType>(
@@ -136,11 +149,19 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     initialDraft?.tif === 'Ioc' || initialDraft?.tif === 'Alo' ? initialDraft.tif : 'Gtc'
   );
   const [reduceOnly, setReduceOnly] = useState<boolean>(() => initialDraft?.reduceOnly ?? false);
-  const [marginMode, setMarginMode] = useState<'cross' | 'isolated'>(() =>
-    market?.onlyIsolated ? 'isolated' : (initialDraft?.marginMode ?? 'cross')
-  );
-  const [leverage, setLeverage] = useState<number>(() =>
-    Math.min(maxLeverage, Math.max(1, initialDraft?.leverage ?? Math.min(10, maxLeverage)))
+  const [marginOverride, setMarginOverride] = useState<{ scopeKey: string; mode: 'cross' | 'isolated' } | null>(null);
+  const [leverageOverride, setLeverageOverride] = useState<{ scopeKey: string; value: number } | null>(null);
+  const marginMode: 'cross' | 'isolated' =
+    lockedMarginMode ??
+    (marginOverride?.scopeKey === scopeKey ? marginOverride.mode : (initialDraft?.marginMode ?? 'cross'));
+  const leverage = Math.min(
+    maxLeverage,
+    Math.max(
+      1,
+      leverageOverride?.scopeKey === scopeKey
+        ? leverageOverride.value
+        : (initialDraft?.leverage ?? positionLeverage?.value ?? Math.min(10, maxLeverage))
+    )
   );
   const [sizeStr, setSizeStr] = useState(() => initialDraft?.size ?? '');
   const [limitPriceStr, setLimitPriceStr] = useState(() => queryInit.price ?? initialDraft?.limitPrice ?? '');
@@ -149,19 +170,12 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const [slStr, setSlStr] = useState(() => initialDraft?.stopLoss ?? '');
   const [fundingOpen, setFundingOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [partialSubmitted, setPartialSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (market?.onlyIsolated && marginMode !== 'isolated') {
-      setMarginMode('isolated');
-    }
-  }, [marginMode, market?.onlyIsolated]);
-
-  useEffect(() => {
-    if (leverage > maxLeverage) {
-      setLeverage(maxLeverage);
-    }
-  }, [leverage, maxLeverage]);
+    setPartialSubmitted(false);
+  }, [coin, accountPublicKey, activeBurner?.index]);
 
   useEffect(() => {
     if (queryInit.price) {
@@ -174,18 +188,23 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const usesLimitPrice = orderType === 'limit' || orderType === 'stopLimit';
   const usesTriggerPrice = orderType === 'stopMarket' || orderType === 'stopLimit';
 
-  const effectivePriceStr = usesLimitPrice && Number(limitPriceStr) > 0 ? limitPriceStr : markPxStr;
+  const parsedLimitPrice = parsePositiveDecimal(limitPriceStr);
+  const parsedTriggerPrice = parsePositiveDecimal(triggerPriceStr);
+  const parsedRawSize = parsePositiveDecimal(sizeStr);
+  const quantizedSize = market && parsedRawSize !== null ? quantizePerpsSize(sizeStr.trim(), market.szDecimals) : '0';
+  const effectivePriceStr = usesLimitPrice && parsedLimitPrice !== null ? limitPriceStr.trim() : markPxStr;
   const effectivePriceNum = Number(effectivePriceStr);
-  const sizeNum = Number(sizeStr);
+  const sizeNum = Number(quantizedSize);
 
-  const availableMarginNum = useMemo(() => {
-    if (!burnerSnapshot) return 0;
-    const withdrawable = Number(burnerSnapshot.withdrawableUsd);
-    const totalEq = Number(burnerSnapshot.accountValueUsd);
-    const used = Number(burnerSnapshot.clearinghouse?.marginSummary.totalMarginUsed ?? 0);
-    const free = Number.isFinite(totalEq) && Number.isFinite(used) ? Math.max(0, totalEq - used) : 0;
-    return Math.max(Number.isFinite(withdrawable) ? withdrawable : 0, free);
+  const availableMarginBn = useMemo(() => {
+    if (!burnerSnapshot) return new BigNumber(0);
+    const withdrawable = new BigNumber(burnerSnapshot.withdrawableUsd);
+    const totalEq = new BigNumber(burnerSnapshot.accountValueUsd);
+    const used = new BigNumber(burnerSnapshot.clearinghouse?.marginSummary.totalMarginUsed ?? 0);
+    const free = totalEq.isFinite() && used.isFinite() ? BigNumber.max(0, totalEq.minus(used)) : new BigNumber(0);
+    return BigNumber.max(withdrawable.isFinite() ? withdrawable : 0, free);
   }, [burnerSnapshot]);
+  const availableMarginNum = availableMarginBn.toNumber();
 
   const requiredMarginBn = useMemo(() => {
     if (!Number.isFinite(sizeNum) || sizeNum <= 0 || !Number.isFinite(effectivePriceNum) || effectivePriceNum <= 0) {
@@ -275,13 +294,14 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
   const insufficientMargin = !reduceOnly && hasValidSize && requiredMarginBn.gt(availableMarginNum);
   const staleBlocked = feedStale && !reduceOnly;
-  const triggerMissing = usesTriggerPrice && (!triggerPriceStr || Number(triggerPriceStr) <= 0);
-  const limitMissing = usesLimitPrice && (!limitPriceStr || Number(limitPriceStr) <= 0);
+  const triggerMissing = usesTriggerPrice && parsedTriggerPrice === null;
+  const limitMissing = usesLimitPrice && parsedLimitPrice === null;
 
   const canSubmit =
     !closeOnly &&
     !staleBlocked &&
     !submitting &&
+    !partialSubmitted &&
     Boolean(market && exchangeClient && activeBurner && accountPublicKey) &&
     hasValidSize &&
     !belowMinNotional &&
@@ -313,10 +333,10 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
   const marginModeItems = useMemo(
     () => [
-      { id: 'cross' as const, label: t('perpsMarginCross') },
-      { id: 'isolated' as const, label: t('perpsMarginIsolated') }
+      { id: 'cross' as const, label: t('perpsMarginCross'), disabled: hasOpenPosition },
+      { id: 'isolated' as const, label: t('perpsMarginIsolated'), disabled: hasOpenPosition }
     ],
-    [t]
+    [hasOpenPosition, t]
   );
 
   const tifItems = useMemo(
@@ -331,8 +351,9 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const leveragePresets = useMemo(() => buildLeveragePresets(maxLeverage), [maxLeverage]);
 
   const applyMarginFraction = (fraction: number) => {
-    if (!market || availableMarginNum <= 0 || !Number.isFinite(effectivePriceNum) || effectivePriceNum <= 0) return;
-    const rawSize = (availableMarginNum * fraction * leverage) / effectivePriceNum;
+    const effectivePriceBn = new BigNumber(effectivePriceStr);
+    if (!market || availableMarginBn.lte(0) || !effectivePriceBn.isFinite() || effectivePriceBn.lte(0)) return;
+    const rawSize = availableMarginBn.times(fraction).times(leverage).div(effectivePriceBn);
     setSizeStr(quantizePerpsSize(rawSize, market.szDecimals));
   };
 
@@ -346,14 +367,18 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
     try {
       await exchangeClient.ensureAgentApproved(accountPublicKey, activeBurner.index);
-      await exchangeClient.updateLeverage(
-        accountPublicKey,
-        activeBurner.index,
-        activeBurner.address,
-        market.assetIndex,
-        marginMode === 'cross',
-        leverage
-      );
+      const matchesExistingLeverage =
+        positionLeverage !== undefined && positionLeverage.type === marginMode && positionLeverage.value === leverage;
+      if (!reduceOnly && !matchesExistingLeverage) {
+        await exchangeClient.updateLeverage(
+          accountPublicKey,
+          activeBurner.index,
+          activeBurner.address,
+          market.assetIndex,
+          marginMode === 'cross',
+          leverage
+        );
+      }
 
       const quantizedSize = quantizePerpsSize(sizeStr, szDecimals);
       let primaryOrderType: HyperliquidWireOrderType;
@@ -424,7 +449,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           ? { address: perpsConfig.builderAddress as Address, feeBps: perpsConfig.maxBuilderFeeBps }
           : null;
 
-      await exchangeClient.placeOrder({
+      const res = await exchangeClient.placeOrder({
         accountPublicKey,
         burnerIndex: activeBurner.index,
         burnerAddress: activeBurner.address,
@@ -432,6 +457,19 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         grouping,
         builder
       });
+
+      if (res?.partialErrors?.length) {
+        reportOperation({
+          operation: 'perps_order',
+          result: 'errored',
+          errorKind: classifyError(res.partialErrors[0]?.error),
+          durationMs: Math.round(performance.now() - startedAt)
+        });
+        setPartialSubmitted(true);
+        setSubmitError(t('perpsOrderSubmitFailed'));
+        await refreshSnapshot(activeBurner.index);
+        return;
+      }
 
       reportOperation({
         operation: 'perps_order',
@@ -587,7 +625,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         <SegmentedControl
           items={marginModeItems}
           value={marginMode}
-          onChange={setMarginMode}
+          onChange={mode => setMarginOverride({ scopeKey, mode })}
           layout="fill"
           size="sm"
           accent="perps"
@@ -606,7 +644,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           value={leverage}
           presets={leveragePresets}
           formatPreset={formatLeverageBadge}
-          onChange={setLeverage}
+          onChange={value => setLeverageOverride({ scopeKey, value })}
           accent="perps"
           aria-label={t('perpsLeverageLabel')}
           data-testid="perps-leverage-slider"

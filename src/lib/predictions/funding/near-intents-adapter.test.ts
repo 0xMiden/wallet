@@ -150,7 +150,7 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
     ).rejects.toThrow(/Insufficient/i);
     expect(store.add).not.toHaveBeenCalled();
 
-    // Valid 20 USDC withdrawal needs 8 from Perp (20 - 12 Spot = 8).
+    // Valid 20 USDC withdrawal reserves $1 HyperCore activation gas ($19 spotSend + $1 reserve = $20 total, 20 - 12 Spot = 8 deficit).
     const ok = await adapter.executeWithdraw({
       snapshot: SNAPSHOT,
       accountPublicKey: 'acc',
@@ -168,7 +168,7 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
       BURNER,
       DEPOSIT_ADDR,
       `USDC:${SPOT_USDC_ID}`,
-      '20',
+      '19',
       'pw',
       expect.any(AbortSignal)
     );
@@ -191,11 +191,43 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
     expect(usdClassTransfer).toHaveBeenCalledTimes(1);
     expect(usdClassTransfer).toHaveBeenCalledWith('mainnet', 'acc', 0, BURNER, '8', false, expect.any(AbortSignal));
     expect([...rows.values()].some(r => r.status === 'failed')).toBe(true);
+
+    // Wakes Miden transaction processor after queuing NEAR Intents deposit and persists quoteDeadline.
+    const wakeTransactionProcessor = jest.fn(async () => {});
+    const depAdapter = buildNearIntentsPredictionsFundingAdapter({
+      getConfig: () => NEAR_CFG,
+      requestQuote: jest.fn(async () => ({
+        correlationId: 'corr-dep',
+        quoteRequest: { deadline: '2026-12-08T00:05:00Z' },
+        quote: { depositAddress: DEPOSIT_ADDR, amountOutFormatted: '9.9', deadline: '2026-12-08T00:04:00Z' }
+      })) as never,
+      initiateMidenDeposit: jest.fn(async () => 'miden-tx-ni-1') as never,
+      venueClient,
+      transferStore: store,
+      wakeTransactionProcessor,
+      getNow: () => Date.parse('2026-12-08T00:00:00Z')
+    });
+    const dep = await depAdapter.executeDeposit({
+      snapshot: SNAPSHOT,
+      accountPublicKey: 'acc',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '10',
+      slippageBps: 50
+    });
+    expect(dep.transfer.status).toBe('submitted');
+    expect(dep.transfer.quoteDeadline).toBe(Date.parse('2026-12-08T00:04:00Z'));
+    expect(wakeTransactionProcessor).toHaveBeenCalledTimes(1);
   });
 
-  it('marks INCOMPLETE_DEPOSIT failed and expires PENDING_DEPOSIT or 404 past the 20m quote window', async () => {
+  it('expires INCOMPLETE_DEPOSIT / PENDING_DEPOSIT or 404 past quote deadline + grace without promoting unconfirmed pending rows', async () => {
     let now = 5_000;
-    const fetchStatus = jest.fn(async () => ({ status: 'INCOMPLETE_DEPOSIT', quoteResponse: { quote: {} } }));
+    const deadlineIso = new Date(5_000 + 10 * 60_000).toISOString();
+    const fetchStatus = jest.fn(async () => ({
+      status: 'INCOMPLETE_DEPOSIT',
+      quoteResponse: { quote: { deadline: deadlineIso } }
+    }));
     const venueClient: Pick<
       PredictionVenueClient,
       'fetchSpotClearinghouseState' | 'fetchClearinghouseState' | 'usdClassTransfer' | 'spotSend'
@@ -211,30 +243,38 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
       venueClient,
       getNow: () => now
     });
-    const baseRow = {
+    const submittedRow = {
       id: 'w1',
       accountId: 'acc',
       burnerIndex: 0,
       burnerAddress: BURNER,
       direction: 'withdraw' as const,
       rail: 'near-intents' as const,
-      status: 'pending' as const,
+      status: 'submitted' as const,
       amountUsd: '10',
       depositAddress: DEPOSIT_ADDR,
       createdAt: 5_000,
       updatedAt: 5_000
     };
 
-    await expect(adapter.pollTransferStatus(baseRow, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
+    await expect(adapter.pollTransferStatus(submittedRow, SNAPSHOT)).resolves.toMatchObject({ status: 'submitted' });
 
-    fetchStatus.mockResolvedValueOnce({ status: 'PENDING_DEPOSIT', quoteResponse: { quote: {} } });
-    await expect(adapter.pollTransferStatus(baseRow, SNAPSHOT)).resolves.toMatchObject({ status: 'submitted' });
+    fetchStatus.mockResolvedValueOnce({
+      status: 'PENDING_DEPOSIT',
+      quoteResponse: { quote: { deadline: deadlineIso } }
+    });
+    await expect(adapter.pollTransferStatus(submittedRow, SNAPSHOT)).resolves.toMatchObject({ status: 'submitted' });
 
-    now = 5_000 + 20 * 60_000;
-    fetchStatus.mockResolvedValueOnce({ status: 'PENDING_DEPOSIT', quoteResponse: { quote: {} } });
-    await expect(adapter.pollTransferStatus(baseRow, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
+    now = 5_000 + 20 * 60_000 + 1;
+    await expect(adapter.pollTransferStatus(submittedRow, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
+
+    fetchStatus.mockResolvedValueOnce({
+      status: 'PENDING_DEPOSIT',
+      quoteResponse: { quote: { deadline: deadlineIso } }
+    });
+    await expect(adapter.pollTransferStatus(submittedRow, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
 
     fetchStatus.mockRejectedValueOnce(new Error('HTTP 404 Not Found'));
-    await expect(adapter.pollTransferStatus(baseRow, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
+    await expect(adapter.pollTransferStatus(submittedRow, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
   });
 });

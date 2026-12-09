@@ -395,6 +395,8 @@ export interface IUsdcxCctpLeg {
   messageTransmitter?: string;
   /** Destination wallet invocation ownership; hashless uncertainty never grants another gas prompt. */
   executeAttempt?: { id: string; phase: 'uncertain' | 'known'; hash?: string };
+  /** The Arc relay job, committed before submission. */
+  executeRelayJob?: RelayJobRef;
   /** The attested CCTP message and Circle's signature, kept once Iris reports them. */
   message?: string;
   attestation?: string;
@@ -1083,6 +1085,18 @@ export interface IRequeueStreak {
   count: number;
 }
 
+export function canSupplyRecipientEvidence(row: {
+  type?: unknown;
+  status?: unknown;
+  restoredFromBackup?: unknown;
+}): boolean {
+  return (
+    (row.type === 'send' || row.type === 'bridged-send') &&
+    row.status !== ITransactionStatus.Failed &&
+    !row.restoredFromBackup
+  );
+}
+
 export interface ITransaction {
   /** Display-only recipient name verified when this send was created. */
   recipientName?: string;
@@ -1092,6 +1106,8 @@ export interface ITransaction {
   recoveredBadgeNetwork?: string;
   /** Local revision used to detect changed badge evidence; backups cannot supply it. */
   badgeEvidenceRevision?: string;
+  recipientEvidence?: [sender: string, recipient: string];
+  recipientEvidencePending?: 1;
   /**
    * Set on a row rebuilt from a Guardian operator's retained history, and the
    * only field that means so; `recovery` is the data such a row, or a local row
@@ -2060,6 +2076,25 @@ export const nearIntentsSendTrackingOf = (
   }
 };
 
+const nonemptyAddress = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value.trim() || undefined : undefined;
+
+/** The chosen recipient, which can differ from the on-chain payment address for a bridge. */
+export function storedSendRecipientAddress(row: ITransaction): string | undefined {
+  const oneClick = nearIntentsSendTrackingOf(row);
+  if (oneClick) {
+    if (oneClick.direction !== 'miden-to-evm') return undefined;
+    const recipient = nonemptyAddress(oneClick.request?.recipient);
+    if (row.type === 'bridged-send' && nonemptyAddress(row.extraInputs?.destinationAddress) !== recipient) {
+      return undefined;
+    }
+    return recipient;
+  }
+  if (row.type === 'send') return nonemptyAddress(row.secondaryAccountId);
+  if (row.type === 'bridged-send') return nonemptyAddress(row.extraInputs?.destinationAddress);
+  return undefined;
+}
+
 /**
  * Open an Epoch lending position: a recallable P2IDE note to the solver's allocator
  * account, built once at initiate into `requestBytes` with its mandate-binding
@@ -2536,6 +2571,7 @@ export interface IPerpsTransfer {
   depositAddress?: string;
   txHash?: string;
   errorMessage?: string;
+  quoteDeadline?: number;
   createdAt: number;
   updatedAt: number;
   restoredFromBackup?: boolean;
@@ -2571,6 +2607,7 @@ export interface IPredictionsTransfer {
   depositAddress?: string;
   txHash?: string;
   errorMessage?: string;
+  quoteDeadline?: number;
   createdAt: number;
   updatedAt: number;
   restoredFromBackup?: boolean;

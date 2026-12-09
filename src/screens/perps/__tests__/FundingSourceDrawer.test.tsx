@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
 import type { PerpsFundingAdapter } from 'lib/perps/funding/adapter';
+import { usePerpsStore } from 'lib/perps/store';
 
 import { FundingSourceDrawer } from '../FundingSourceDrawer';
 
@@ -86,7 +87,11 @@ describe('FundingSourceDrawer', () => {
   });
 
   it('quotes primary adapter, shows $1.00 activation fee warning for unactivated burner, and submits deposit', async () => {
-    const onFunded = jest.fn();
+    usePerpsStore.setState({ hydratedAccountPublicKey: 'mid1acct', hasActiveTransfers: false, burnerSnapshots: {} });
+    let activeWhenOnFundedCalled = false;
+    const onFunded = jest.fn(() => {
+      activeWhenOnFundedCalled = usePerpsStore.getState().hasActiveTransfers && usePerpsStore.getState().hasAnyExposure;
+    });
     render(<FundingSourceDrawer {...baseRuntimeProps} onFunded={onFunded} />);
 
     await waitFor(() => {
@@ -111,6 +116,7 @@ describe('FundingSourceDrawer', () => {
       expect(mockAdapter.executeDeposit).toHaveBeenCalled();
       expect(onFunded).toHaveBeenCalled();
     });
+    expect(activeWhenOnFundedCalled).toBe(true);
   });
 
   it('displays quote failures via ErrorLine', async () => {
@@ -120,5 +126,184 @@ describe('FundingSourceDrawer', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('perpsFundingQuoteFailed');
     });
+  });
+
+  it('synchronously disables Submit while re-quoting after amount/burner/snapshot edits and avoids re-quoting unchanged snapshot wrappers (C-69)', async () => {
+    let resolveQuote2!: (q: Awaited<ReturnType<typeof mockAdapter.quoteDeposit>>) => void;
+    let resolveQuote3!: (q: Awaited<ReturnType<typeof mockAdapter.quoteDeposit>>) => void;
+    mockAdapter.quoteDeposit
+      .mockResolvedValueOnce({
+        rail: 'near-intents',
+        direction: 'deposit',
+        inputAmountUsd: '50',
+        feeUsd: '0.25',
+        activationFeeUsd: String(PERPS_HYPERCORE_ACTIVATION_FEE_USD),
+        estimatedNetUsd: '48.75',
+        estimatedSeconds: 20
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveQuote2 = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveQuote3 = resolve;
+          })
+      );
+
+    const { rerender } = render(<FundingSourceDrawer {...baseRuntimeProps} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-quick-fund-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByText('$48.75')).toBeInTheDocument();
+    expect(mockAdapter.quoteDeposit).toHaveBeenCalledTimes(1);
+
+    // Editing amountUsd immediately disables Submit and clears stale quote while pending.
+    fireEvent.change(screen.getByTestId('perps-quick-fund-amount'), { target: { value: '75' } });
+    expect(screen.getByTestId('perps-quick-fund-submit')).toBeDisabled();
+    expect(screen.queryByText('$48.75')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('perps-quick-fund-submit'));
+    expect(mockAdapter.executeDeposit).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(typeof resolveQuote2).toBe('function'));
+    await act(async () => {
+      resolveQuote2({
+        rail: 'near-intents',
+        direction: 'deposit',
+        inputAmountUsd: '75',
+        feeUsd: '0.35',
+        activationFeeUsd: String(PERPS_HYPERCORE_ACTIVATION_FEE_USD),
+        estimatedNetUsd: '73.65',
+        estimatedSeconds: 20
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-quick-fund-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByText('$73.65')).toBeInTheDocument();
+
+    // Recreating snapshot wrapper with identical values must NOT trigger an extra quoteDeposit or clear the quote.
+    rerender(
+      <FundingSourceDrawer
+        {...baseRuntimeProps}
+        snapshot={{
+          ...baseRuntimeProps.snapshot
+        }}
+      />
+    );
+    expect(mockAdapter.quoteDeposit).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('perps-quick-fund-submit')).not.toBeDisabled();
+
+    // Changing burnerActivated immediately disables Submit until the new quote resolves.
+    rerender(<FundingSourceDrawer {...baseRuntimeProps} burnerActivated={true} />);
+    expect(screen.getByTestId('perps-quick-fund-submit')).toBeDisabled();
+    expect(screen.queryByText('$73.65')).not.toBeInTheDocument();
+
+    await waitFor(() => expect(typeof resolveQuote3).toBe('function'));
+    await act(async () => {
+      resolveQuote3({
+        rail: 'near-intents',
+        direction: 'deposit',
+        inputAmountUsd: '75',
+        feeUsd: '0.35',
+        activationFeeUsd: '0',
+        estimatedNetUsd: '74.65',
+        estimatedSeconds: 20
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-quick-fund-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByText('$74.65')).toBeInTheDocument();
+
+    // Semantic snapshot changes (e.g., geo/config) invalidate the quote and re-quote.
+    let resolveQuote4!: (q: Awaited<ReturnType<typeof mockAdapter.quoteDeposit>>) => void;
+    mockAdapter.quoteDeposit.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveQuote4 = resolve;
+        })
+    );
+    rerender(
+      <FundingSourceDrawer
+        {...baseRuntimeProps}
+        burnerActivated={true}
+        snapshot={{
+          ...baseRuntimeProps.snapshot,
+          geo: {
+            state: 'ready',
+            network: 'mainnet',
+            version: 9,
+            allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true }
+          }
+        }}
+      />
+    );
+    expect(screen.getByTestId('perps-quick-fund-submit')).toBeDisabled();
+    await waitFor(() => expect(typeof resolveQuote4).toBe('function'));
+    await act(async () => {
+      resolveQuote4({
+        rail: 'near-intents',
+        direction: 'deposit',
+        inputAmountUsd: '75',
+        feeUsd: '0.30',
+        activationFeeUsd: '0',
+        estimatedNetUsd: '74.70',
+        estimatedSeconds: 20
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-quick-fund-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByText('$74.70')).toBeInTheDocument();
+
+    // Closing and reopening with the same initialAmountUsd invalidates the previous quote while the fresh quote is pending.
+    let resolveQuote5!: (q: Awaited<ReturnType<typeof mockAdapter.quoteDeposit>>) => void;
+    mockAdapter.quoteDeposit.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveQuote5 = resolve;
+        })
+    );
+    rerender(<FundingSourceDrawer {...baseRuntimeProps} burnerActivated={true} open={false} />);
+    rerender(<FundingSourceDrawer {...baseRuntimeProps} burnerActivated={true} open={true} />);
+    expect(screen.getByTestId('perps-quick-fund-submit')).toBeDisabled();
+    expect(screen.queryByText('$74.70')).not.toBeInTheDocument();
+    await waitFor(() => expect(typeof resolveQuote5).toBe('function'));
+    await act(async () => {
+      resolveQuote5({
+        rail: 'near-intents',
+        direction: 'deposit',
+        inputAmountUsd: '50',
+        feeUsd: '0.25',
+        activationFeeUsd: '0',
+        estimatedNetUsd: '49.75',
+        estimatedSeconds: 20
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('perps-quick-fund-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByText('$49.75')).toBeInTheDocument();
+
+    // Quote rejection shows error, and editing amount clears the error immediately while pending.
+    mockAdapter.quoteDeposit.mockRejectedValueOnce(new Error('quote error'));
+    fireEvent.change(screen.getByTestId('perps-quick-fund-amount'), { target: { value: '60' } });
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsFundingQuoteFailed');
+    });
+    let resolveQuote6!: (q: Awaited<ReturnType<typeof mockAdapter.quoteDeposit>>) => void;
+    mockAdapter.quoteDeposit.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveQuote6 = resolve;
+        })
+    );
+    fireEvent.change(screen.getByTestId('perps-quick-fund-amount'), { target: { value: '65' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() => expect(typeof resolveQuote6).toBe('function'));
   });
 });

@@ -1,9 +1,11 @@
 import BigNumber from 'bignumber.js';
-import type { Address } from 'viem';
+import { formatUnits, parseUnits, type Address } from 'viem';
 
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
+import { wakePerpsMidenTransactionProcessor } from 'lib/perps/funding/adapter';
 import {
   buildCctpArbitrumAdapterCore,
+  MIN_CCTP_BURN_UNITS,
   normalizeValidatedCctpConfig,
   type CctpSharedNetworkDeps
 } from 'lib/perps/funding/cctp-arbitrum-core';
@@ -209,6 +211,7 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
 
   const core = buildCctpArbitrumAdapterCore<IPredictionsTransfer, PredictionsFundingPollResult>({
     ...deps,
+    wakeTransactionProcessor: deps.wakeTransactionProcessor ?? wakePerpsMidenTransactionProcessor,
     fetchRelayAccount: deps.fetchRelayAccount ?? deps.readRelayAccountFn,
     label: 'Predictions',
     minDepositUsd: PREDICTIONS_CCTP_MIN_DEPOSIT_USD,
@@ -228,8 +231,8 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
     transferStore,
     markFailedBestEffort: (id, err, updatedAt) =>
       markPredictionsTransferFailedBestEffort(transferStore, id, err, updatedAt),
-    async executeWithdrawCustom(input) {
-      const { isTestnet } = assertValidPredictionsCctpConfig(input.snapshot);
+    async executeWithdrawCustom(input, ctx) {
+      const { isTestnet, cctp, relay, relayChain } = assertValidPredictionsCctpConfig(input.snapshot);
       const gross = new BigNumber(input.amountUsd);
       if (!gross.isFinite() || gross.lt(PREDICTIONS_CCTP_MIN_WITHDRAW_USD)) {
         throw new RangeError(`Minimum Arbitrum withdrawal is $${PREDICTIONS_CCTP_MIN_WITHDRAW_USD}`);
@@ -245,12 +248,32 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
             `predictions-spot:${burnerAddr}`,
             spotSignal =>
               withLinkedSignal(relaySignal, spotSignal, async signal => {
-                const active =
-                  (await transferStore.listNonTerminalByBurner?.(input.accountPublicKey, input.burnerAddress)) ?? [];
+                const active = await ctx.listNonTerminalWithAbort(input.accountPublicKey, input.burnerAddress, signal);
                 if (active.length > 0) {
                   throw new Error(
                     'Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish'
                   );
+                }
+
+                throwIfAborted(signal);
+                const expectedNetUsd = BigNumber.max(0, gross.minus(PREDICTIONS_WITHDRAW3_FEE_USD));
+                const expectedNetUnits = parseUnits(
+                  formatPredictionsDecimal(expectedNetUsd.decimalPlaces(6, BigNumber.ROUND_DOWN)),
+                  6
+                );
+                const hop2FeeUnits = await ctx.estimateWithdrawHop2FeeUnits(
+                  input.snapshot,
+                  cctp,
+                  relay,
+                  relayChain,
+                  input.accountPublicKey,
+                  burnerAddr,
+                  expectedNetUnits,
+                  signal
+                );
+                throwIfAborted(signal);
+                if (expectedNetUnits <= hop2FeeUnits || expectedNetUnits - hop2FeeUnits < MIN_CCTP_BURN_UNITS) {
+                  throw new RangeError('Arbitrum CCTP and relay fees leave less than the 1 USDC minimum bridge payout');
                 }
 
                 throwIfAborted(signal);
@@ -267,6 +290,7 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
                 const now = getNow();
                 const suffix = Math.random().toString(36).slice(2, 8);
                 const transferId = `predictions-cctp-wd-${input.burnerIndex}-${now}-${suffix}`;
+                const totalFeeUsd = new BigNumber(PREDICTIONS_WITHDRAW3_FEE_USD).plus(formatUnits(hop2FeeUnits, 6));
                 const pendingRow: IPredictionsTransfer = {
                   id: transferId,
                   accountId: input.accountPublicKey,
@@ -276,10 +300,8 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
                   rail: 'usdcx-cctp',
                   status: 'pending',
                   amountUsd: formatPredictionsDecimal(gross),
-                  feeUsd: formatPredictionsDecimal(PREDICTIONS_WITHDRAW3_FEE_USD),
-                  expectedNetUsd: formatPredictionsDecimal(
-                    BigNumber.max(0, gross.minus(PREDICTIONS_WITHDRAW3_FEE_USD))
-                  ),
+                  feeUsd: formatPredictionsDecimal(totalFeeUsd),
+                  expectedNetUsd: formatPredictionsDecimal(expectedNetUsd),
                   createdAt: now,
                   updatedAt: now
                 };

@@ -320,16 +320,15 @@ export function resolvePredictionsAvailability(
   const tradeAvailability = predictionsTradeAvailability(snapshot, options.platform);
   const closeOnlyAvailability = predictionsCloseOnlyAvailability(snapshot, options.hasAnyExposure);
   const tradeAvailable = tradeAvailability.state === 'available';
-  const closeOnly = !tradeAvailable && closeOnlyAvailability.state === 'available';
+  const geoPending = tradeAvailability.state === 'unavailable' && tradeAvailability.reason === 'pending';
+  const closeOnly = !tradeAvailable && !geoPending && closeOnlyAvailability.state === 'available';
   const canOpenPredictions = tradeAvailable || closeOnly;
   const recoveryAvailable = snapshot.config?.predictions !== undefined;
   const configResolved =
     snapshot.status === 'ready' &&
-    (tradeAvailable || (!options.exposureChecking && !options.accountMismatch && !options.apiUrlMismatch));
-  const pending =
-    !configResolved ||
-    tradeAvailability.state === 'loading' ||
-    (tradeAvailability.state === 'unavailable' && tradeAvailability.reason === 'pending');
+    (tradeAvailable ||
+      (!geoPending && !options.exposureChecking && !options.accountMismatch && !options.apiUrlMismatch));
+  const pending = !configResolved || tradeAvailability.state === 'loading' || geoPending;
   const reason = tradeAvailability.state === 'unavailable' ? tradeAvailability.reason : undefined;
   return {
     tradeAvailability,

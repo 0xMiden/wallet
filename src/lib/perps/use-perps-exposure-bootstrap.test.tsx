@@ -1,12 +1,16 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Address } from 'viem';
 
-import { usePerpsStore } from 'lib/perps/store';
+import { getPerpsLockEpoch, usePerpsStore } from 'lib/perps/store';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import {
   fetchBurnerAccountSnapshot,
+  refreshPerpsBurnerSnapshots,
   resetFetchUserRoleRateLimiterForTests,
+  runTrackedPerpsTransfer,
   usePerpsExposureBootstrap
 } from './use-perps-exposure-bootstrap';
 
@@ -20,11 +24,17 @@ const mockFetchFrontendOpenOrders = jest.fn();
 const mockFetchUserRole = jest.fn();
 const mockStorageGet = jest.fn();
 let mockDexieTransfers: Array<Record<string, unknown>> = [];
+let dexieToArrayDelay: (() => Promise<void>) | null = null;
 
 jest.mock('lib/miden/repo', () => ({
   perpsTransfers: {
     filter: (fn: (row: Record<string, unknown>) => boolean) => ({
-      toArray: async () => mockDexieTransfers.filter(fn)
+      toArray: async () => {
+        if (dexieToArrayDelay) {
+          await dexieToArrayDelay();
+        }
+        return mockDexieTransfers.filter(fn);
+      }
     })
   }
 }));
@@ -71,7 +81,10 @@ describe('usePerpsExposureBootstrap', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockDexieTransfers = [];
+    dexieToArrayDelay = null;
     resetFetchUserRoleRateLimiterForTests();
+    useWalletStore.setState({ status: WalletStatus.Idle, currentAccount: null });
+    usePerpsStore.getState().resetOnLock();
     usePerpsStore.setState({
       loaded: false,
       exposureHydrated: false,
@@ -600,6 +613,38 @@ describe('usePerpsExposureBootstrap', () => {
     expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
   });
 
+  it('runTrackedPerpsTransfer syncs hasActiveTransfers on active submission and ambiguous pending errors', async () => {
+    usePerpsStore.setState({ hydratedAccountPublicKey: 'miden-acc-1', hasActiveTransfers: false, burnerSnapshots: {} });
+    mockDexieTransfers = [];
+
+    await runTrackedPerpsTransfer('miden-acc-1', async () => ({ transfer: { status: 'submitted' as const } }));
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+
+    // Terminal result clears active transfers immediately.
+    await runTrackedPerpsTransfer('miden-acc-1', async () => ({ transfer: { status: 'completed' as const } }));
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+
+    // Ambiguous failure preserving a pending row in Dexie keeps hasActiveTransfers & hasAnyExposure true.
+    mockDexieTransfers = [{ id: 'ambig-1', accountId: 'miden-acc-1', status: 'pending', restoredFromBackup: false }];
+    await expect(
+      runTrackedPerpsTransfer('miden-acc-1', async () => {
+        throw new Error('network error');
+      })
+    ).rejects.toThrow('network error');
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+
+    // Definite failure without any non-terminal rows keeps hasActiveTransfers false.
+    mockDexieTransfers = [{ id: 'fail-1', accountId: 'miden-acc-1', status: 'failed', restoredFromBackup: false }];
+    await expect(
+      runTrackedPerpsTransfer('miden-acc-1', async () => {
+        throw new Error('rejected');
+      })
+    ).rejects.toThrow('rejected');
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+  });
+
   it('skips retry backoff immediately and sets burnerLoadError no-evm-key on permanent missing EVM key errors', async () => {
     mockStorageGet.mockResolvedValue({
       perps_prefs_v1: { proMode: false, slippageBps: 50, builderFeeConsentedBps: 0, acceptedTermsVersion: '1' }
@@ -637,6 +682,7 @@ describe('usePerpsExposureBootstrap', () => {
         expect(usePerpsStore.getState().exposureChecking).toBe(false);
       });
       expect(usePerpsStore.getState().burnerLoadError).toBe('no-evm-key');
+      expect(usePerpsStore.getState().hydratedAccountPublicKey).toBe('miden-acc-2');
       expect(jest.getTimerCount()).toBe(0);
     } finally {
       jest.useRealTimers();
@@ -726,5 +772,355 @@ describe('usePerpsExposureBootstrap', () => {
     expect(usePerpsStore.getState().hydratedApiUrl).toBe('https://api.hyperliquid-testnet.xyz');
     expect(usePerpsStore.getState().exposureHydrated).toBe(false);
     unmount();
+  });
+
+  it('drops runTrackedPerpsTransfer and stale bootstrap writes after wallet lock or account switch (C-68)', async () => {
+    // 1) runTrackedPerpsTransfer when wallet locks while execute() is in flight
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'miden-acc-1' } as never
+    });
+    let releaseTransfer!: (val: { transfer: { status: 'submitted' } }) => void;
+    const lockRun = runTrackedPerpsTransfer(
+      'miden-acc-1',
+      () =>
+        new Promise<{ transfer: { status: 'submitted' } }>(resolve => {
+          releaseTransfer = resolve;
+        })
+    );
+    await waitFor(() => {
+      expect(typeof releaseTransfer).toBe('function');
+    });
+    useWalletStore.setState({ status: WalletStatus.Locked });
+    releaseTransfer({ transfer: { status: 'submitted' } });
+    await lockRun;
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+    expect(usePerpsStore.getState().hasAnyExposure).toBe(false);
+
+    // 2) runTrackedPerpsTransfer error path after switching to miden-acc-2 (even before miden-acc-2 hydrates)
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'miden-acc-1' } as never
+    });
+    mockDexieTransfers = [{ id: 'tx-active', accountId: 'miden-acc-1', status: 'pending', restoredFromBackup: false }];
+    let rejectTransfer!: (err: Error) => void;
+    const switchErrRun = runTrackedPerpsTransfer(
+      'miden-acc-1',
+      () =>
+        new Promise<{ transfer: { status: 'submitted' } }>((_, reject) => {
+          rejectTransfer = reject;
+        })
+    );
+    await waitFor(() => {
+      expect(typeof rejectTransfer).toBe('function');
+    });
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'miden-acc-2' } as never
+    });
+    rejectTransfer(new Error('network ambiguous'));
+    await expect(switchErrRun).rejects.toThrow('network ambiguous');
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+
+    // 3) In-flight bootstrap for miden-acc-1 resolves late after switching to no-evm-key miden-acc-2
+    mockStorageGet.mockResolvedValue({
+      perps_prefs_v1: { proMode: false, slippageBps: 50, builderFeeConsentedBps: 0, acceptedTermsVersion: '1' }
+    });
+    let releaseBurners1!: (val: Array<{ index: number; address: Address; alias: string; createdAt: number }>) => void;
+    mockPerpsListBurners.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseBurners1 = resolve;
+        })
+    );
+    mockPerpsListBurners.mockRejectedValueOnce(new Error('EVM key not found'));
+    mockFetchClearinghouseState.mockResolvedValue({
+      marginSummary: { accountValue: '50.0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: '50.0',
+      assetPositions: [],
+      time: 1
+    });
+    mockFetchSpotClearinghouseState.mockResolvedValue({ balances: [] });
+    mockFetchFrontendOpenOrders.mockResolvedValue([]);
+    mockFetchUserRole.mockResolvedValue('missing');
+
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'miden-acc-1' } as never
+    });
+    const { rerender, unmount } = renderHook(
+      ({ acc }: { acc: string }) => usePerpsExposureBootstrap(true, acc, readySnapshot(true)),
+      { initialProps: { acc: 'miden-acc-1' } }
+    );
+    await waitFor(() => {
+      expect(typeof releaseBurners1).toBe('function');
+    });
+
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'miden-acc-2' } as never
+    });
+    rerender({ acc: 'miden-acc-2' });
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerLoadError).toBe('no-evm-key');
+    });
+    expect(usePerpsStore.getState().hydratedAccountPublicKey).toBe('miden-acc-2');
+
+    // Late resolution of miden-acc-1 must not clobber miden-acc-2's scope or burnerLoadError.
+    releaseBurners1([{ index: 0, address: B0, alias: 'Main', createdAt: 1 }]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().hydratedAccountPublicKey).toBe('miden-acc-2');
+    expect(usePerpsStore.getState().burnerLoadError).toBe('no-evm-key');
+    expect(usePerpsStore.getState().burners).toEqual([]);
+    unmount();
+  });
+
+  it('drops stale lock-epoch callbacks even after unlocking back into the same account (C-68)', async () => {
+    const chOk = {
+      marginSummary: { accountValue: '75.0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: '75.0',
+      assetPositions: [],
+      time: 1
+    };
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'miden-acc-1' } as never
+    });
+
+    // 1) runTrackedPerpsTransfer: lock -> unlock back to same account across submitted, else-sync, and error branches.
+    let releaseSubmitted!: (v: { transfer: { status: 'submitted' } }) => void;
+    const pSubmitted = runTrackedPerpsTransfer(
+      'miden-acc-1',
+      () =>
+        new Promise<{ transfer: { status: 'submitted' } }>(r => {
+          releaseSubmitted = r;
+        })
+    );
+    await waitFor(() => expect(typeof releaseSubmitted).toBe('function'));
+    useWalletStore.setState({ status: WalletStatus.Locked });
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'miden-acc-1' } as never
+    });
+    releaseSubmitted({ transfer: { status: 'submitted' } });
+    await pSubmitted;
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+
+    mockDexieTransfers = [{ id: 'tx-c', accountId: 'miden-acc-1', status: 'pending', restoredFromBackup: false }];
+    let releaseElse!: (v: { transfer: { status: 'completed' } }) => void;
+    const pElse = runTrackedPerpsTransfer(
+      'miden-acc-1',
+      () =>
+        new Promise<{ transfer: { status: 'completed' } }>(r => {
+          releaseElse = r;
+        })
+    );
+    await waitFor(() => expect(typeof releaseElse).toBe('function'));
+    usePerpsStore.getState().resetOnLock();
+    releaseElse({ transfer: { status: 'completed' } });
+    await pElse;
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+
+    let rejectErr!: (e: Error) => void;
+    const pErr = runTrackedPerpsTransfer(
+      'miden-acc-1',
+      () =>
+        new Promise<{ transfer: { status: 'completed' } }>((_, rej) => {
+          rejectErr = rej;
+        })
+    );
+    await waitFor(() => expect(typeof rejectErr).toBe('function'));
+    usePerpsStore.getState().resetOnLock();
+    rejectErr(new Error('ambig same account'));
+    await expect(pErr).rejects.toThrow('ambig same account');
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+
+    // 2) refreshPerpsBurnerSnapshots guards pre-entry stale epoch and mid-await lock-epoch bump.
+    const staleRes = await refreshPerpsBurnerSnapshots({
+      accountPublicKey: 'miden-acc-1',
+      infoClient: {
+        fetchClearinghouseState: mockFetchClearinghouseState,
+        fetchSpotClearinghouseState: mockFetchSpotClearinghouseState,
+        fetchFrontendOpenOrders: mockFetchFrontendOpenOrders,
+        fetchUserRole: mockFetchUserRole
+      } as never,
+      burners: [{ index: 0, address: B0, alias: 'Main', createdAt: 1 }],
+      apiUrl: 'https://api.hyperliquid-testnet.xyz',
+      expectedLockEpoch: getPerpsLockEpoch() - 1
+    });
+    expect(staleRes).toBe(false);
+    expect(mockFetchClearinghouseState).not.toHaveBeenCalled();
+
+    let releaseSnap!: (v: unknown) => void;
+    mockFetchClearinghouseState.mockImplementationOnce(
+      () =>
+        new Promise(r => {
+          releaseSnap = r;
+        })
+    );
+    mockFetchSpotClearinghouseState.mockResolvedValue({ balances: [] });
+    mockFetchFrontendOpenOrders.mockResolvedValue([]);
+    mockFetchUserRole.mockResolvedValue('missing');
+
+    const snapPromise = refreshPerpsBurnerSnapshots({
+      accountPublicKey: 'miden-acc-1',
+      infoClient: {
+        fetchClearinghouseState: mockFetchClearinghouseState,
+        fetchSpotClearinghouseState: mockFetchSpotClearinghouseState,
+        fetchFrontendOpenOrders: mockFetchFrontendOpenOrders,
+        fetchUserRole: mockFetchUserRole
+      } as never,
+      burners: [{ index: 0, address: B0, alias: 'Main', createdAt: 1 }],
+      apiUrl: 'https://api.hyperliquid-testnet.xyz',
+      expectedLockEpoch: getPerpsLockEpoch()
+    });
+    await waitFor(() => expect(typeof releaseSnap).toBe('function'));
+    usePerpsStore.getState().resetOnLock();
+    releaseSnap(chOk);
+    expect(await snapPromise).toBe(false);
+    expect(usePerpsStore.getState().burnerSnapshots).toEqual({});
+
+    // 3) usePerpsExposureBootstrap mid-hydratePrefs lock abort skips Dexie & burners & leaves exposureChecking=true.
+    mockDexieTransfers = [
+      { id: 'tx-after-prefs', accountId: 'miden-acc-1', status: 'pending', restoredFromBackup: false }
+    ];
+    let releasePrefs!: (v: unknown) => void;
+    mockStorageGet.mockImplementationOnce(
+      () =>
+        new Promise(r => {
+          releasePrefs = r;
+        })
+    );
+    const { rerender, unmount } = renderHook(
+      ({ acc, snap }: { acc: string; snap: BridgeConfigSnapshot }) => usePerpsExposureBootstrap(true, acc, snap),
+      { initialProps: { acc: 'miden-acc-1', snap: readySnapshot(true) } }
+    );
+    await waitFor(() => expect(typeof releasePrefs).toBe('function'));
+    usePerpsStore.getState().resetOnLock();
+    releasePrefs({ perps_prefs_v1: { acceptedTermsVersion: '1' } });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockPerpsListBurners).not.toHaveBeenCalled();
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+    expect(usePerpsStore.getState().exposureChecking).toBe(true);
+
+    // 4) usePerpsExposureBootstrap mid-Dexie sync abort stops before burners and keeps hasActiveTransfers=false.
+    mockStorageGet.mockResolvedValue({ perps_prefs_v1: { acceptedTermsVersion: '1' } });
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-2' } as never });
+    let releaseDexie!: () => void;
+    dexieToArrayDelay = () =>
+      new Promise<void>(r => {
+        releaseDexie = r;
+      });
+    rerender({ acc: 'miden-acc-2', snap: readySnapshot(true) });
+    await waitFor(() => expect(typeof releaseDexie).toBe('function'));
+    usePerpsStore.getState().resetOnLock();
+    releaseDexie();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    dexieToArrayDelay = null;
+    expect(mockPerpsListBurners).not.toHaveBeenCalled();
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+
+    // 5) no-evm-key rejection arriving AFTER resetOnLock() does not write burnerLoadError or hydratedAccountPublicKey.
+    mockDexieTransfers = [];
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-3' } as never });
+    let rejectNoKey!: (e: Error) => void;
+    mockPerpsListBurners.mockImplementationOnce(
+      () =>
+        new Promise((_, rej) => {
+          rejectNoKey = rej;
+        })
+    );
+    rerender({ acc: 'miden-acc-3', snap: readySnapshot(true) });
+    await waitFor(() => expect(typeof rejectNoKey).toBe('function'));
+    usePerpsStore.getState().resetOnLock();
+    rejectNoKey(new Error('EVM key not found'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().burnerLoadError).toBeNull();
+    expect(usePerpsStore.getState().hydratedAccountPublicKey).toBeNull();
+    expect(usePerpsStore.getState().exposureChecking).toBe(true);
+
+    // 6) perpsListBurners fulfillment AFTER resetOnLock() skips hydrateBurners & snapshots.
+    mockFetchClearinghouseState.mockClear();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-4' } as never });
+    let releaseListLate!: (v: Array<{ index: number; address: Address; alias: string; createdAt: number }>) => void;
+    mockPerpsListBurners.mockImplementationOnce(
+      () =>
+        new Promise(r => {
+          releaseListLate = r;
+        })
+    );
+    rerender({ acc: 'miden-acc-4', snap: readySnapshot(true) });
+    await waitFor(() => expect(typeof releaseListLate).toBe('function'));
+    usePerpsStore.getState().resetOnLock();
+    releaseListLate([{ index: 0, address: B0, alias: 'Main', createdAt: 1 }]);
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 0));
+    });
+    expect(usePerpsStore.getState().hydratedAccountPublicKey).toBeNull();
+    expect(usePerpsStore.getState().burners).toEqual([]);
+    expect(mockFetchClearinghouseState).not.toHaveBeenCalled();
+
+    // 7) resetOnLock() + re-hydration of same account mid-snapshot inside bootstrap drops exposureHydrated & skips retry/exposureChecking=false.
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-5' } as never });
+    mockPerpsListBurners.mockResolvedValueOnce([{ index: 0, address: B0, alias: 'Main', createdAt: 1 }]);
+    let releaseSnapLate!: (v: unknown) => void;
+    mockFetchClearinghouseState.mockImplementationOnce(
+      () =>
+        new Promise(r => {
+          releaseSnapLate = r;
+        })
+    );
+    rerender({ acc: 'miden-acc-5', snap: readySnapshot(true) });
+    await waitFor(() => expect(typeof releaseSnapLate).toBe('function'));
+    usePerpsStore.getState().resetOnLock();
+    usePerpsStore.getState().setHydratedAccountPublicKey('miden-acc-5', 'https://api.hyperliquid-testnet.xyz');
+    releaseSnapLate(chOk);
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 0));
+    });
+    expect(usePerpsStore.getState().exposureHydrated).toBe(false);
+    expect(usePerpsStore.getState().exposureChecking).toBe(true);
+    unmount();
+
+    // 8) Pending retry timer aborts cleanly before calling hydratePrefs if resetOnLock() fires before backoff expires.
+    jest.useFakeTimers();
+    try {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-6' } as never });
+      mockPerpsListBurners.mockClear();
+      mockPerpsListBurners.mockRejectedValue(new Error('transient vault error'));
+      const retryHook = renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-6', readySnapshot(true)));
+      await waitFor(() => {
+        expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(jest.getTimerCount()).toBe(1);
+      mockStorageGet.mockClear();
+      usePerpsStore.getState().resetOnLock();
+      await act(async () => {
+        jest.advanceTimersByTime(10_000);
+        await Promise.resolve();
+      });
+      expect(mockStorageGet).not.toHaveBeenCalled();
+      expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
+      retryHook.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

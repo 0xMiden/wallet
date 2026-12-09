@@ -194,16 +194,36 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
   it('prepares agent with agentName="Bread", enforces HIP-4 & Close-Only rules before incrementing nonce HWM', async () => {
     const { vault, vaultKey } = await createSeededVaultWithKey();
     const ensured = await vault.ensurePredictionsAgent(TEST_ACC_PUB, 0, 'mainnet');
-    expect(ensured.approveAgentAction.agentName).toBe('Bread');
+    expect(ensured.approveAgentAction?.agentName).toBe('Bread');
     expect(ensured.alreadyApproved).toBe(false);
 
-    const { typedData } = hashPerpsUserAction('mainnet', ensured.approveAgentAction);
+    const { typedData } = hashPerpsUserAction('mainnet', ensured.approveAgentAction!);
     const sigHex =
-      `${ensured.signature.r}${ensured.signature.s.slice(2)}${ensured.signature.v === 27 ? '1b' : '1c'}` as Hex;
+      `${ensured.signature!.r}${ensured.signature!.s.slice(2)}${ensured.signature!.v === 27 ? '1b' : '1c'}` as Hex;
     const approveSigner = await recoverTypedDataAddress({ ...typedData, signature: sigHex });
     expect(approveSigner.toLowerCase()).toBe(derivePredictionsBurnerKey(TEST_ROOT_EVM_KEY, 0).address.toLowerCase());
 
+    await expect(
+      vault.signPredictionsL1Action(
+        TEST_ACC_PUB,
+        0,
+        'mainnet',
+        {
+          type: 'order',
+          orders: [{ a: 100_000_050, b: false, p: '0.55', s: '10', r: false, t: { limit: { tif: 'Ioc' } } }],
+          grouping: 'na'
+        },
+        { closeOnly: true }
+      )
+    ).rejects.toThrow('AGENT_NOT_APPROVED');
+
     await vault.markPredictionsAgentApproved(TEST_ACC_PUB, 0, 'mainnet', ensured.agentAddress);
+
+    const fastPath = await vault.ensurePredictionsAgent(TEST_ACC_PUB, 0, 'mainnet');
+    expect(fastPath).toEqual({
+      agentAddress: ensured.agentAddress,
+      alreadyApproved: true
+    });
 
     const nonceKey = `vault_predictionsnoncehwm_${TEST_ACC_PUB.toLowerCase()}:0:mainnet`;
     expect(await isStored(nonceKey)).toBe(true);
@@ -290,15 +310,50 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
     expect(mockVerifyProtector).not.toHaveBeenCalled();
     expect(await isStored(mainnetNonceKey)).toBe(false);
 
-    // Valid self-withdraw with spoofed caller chain fields gets overwritten to Testnet + 0x66eee and uses 'predictions-withdraw'.
+    // Mismatched hyperliquidChain or non-canonical signatureChainId on testnet rejects BEFORE verifyProtector is called.
+    await expect(
+      vault.signPredictionsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'testnet',
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: burner0.toLowerCase() as Address,
+          amount: '25',
+          time: 123
+        },
+        { closeOnly: true, spotUsdcTokenId: SPOT_USDC_ID, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
+      )
+    ).rejects.toThrow(PublicError);
+    expect(mockVerifyProtector).not.toHaveBeenCalled();
+
+    await expect(
+      vault.signPredictionsUserAction(
+        TEST_ACC_PUB,
+        0,
+        'testnet',
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Testnet',
+          signatureChainId: '0xa4b1',
+          destination: burner0.toLowerCase() as Address,
+          amount: '25',
+          time: 123
+        },
+        { closeOnly: true, spotUsdcTokenId: SPOT_USDC_ID, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
+      )
+    ).rejects.toThrow(PublicError);
+    expect(mockVerifyProtector).not.toHaveBeenCalled();
+
+    // Valid self-withdraw on testnet defaults omitted chain metadata to Testnet + 0x66eee and uses 'predictions-withdraw'.
     const withdrawSigned = await vault.signPredictionsUserAction(
       TEST_ACC_PUB,
       0,
       'testnet',
       {
         type: 'withdraw3',
-        hyperliquidChain: 'Mainnet',
-        signatureChainId: '0x1',
         destination: burner0.toLowerCase() as Address,
         amount: '25',
         time: 123

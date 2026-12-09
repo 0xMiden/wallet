@@ -50,7 +50,7 @@ const mockLocation: { pathname: string; search: string; trigger: string | null }
 };
 const mockEnv = { popup: false, fullPage: false, sidePanel: false, confirmWindow: false };
 var mockExtension = { value: false };
-const mockAccount = { publicKey: 'account-a' };
+let mockAccount: { publicKey: string } | null = { publicKey: 'account-a' };
 const mockMiden = { ready: false, locked: false, hydrated: false };
 const mockSwapEnabled = { value: true };
 const mockPerpsAvailability = {
@@ -130,7 +130,7 @@ jest.mock('lib/platform', () => ({
   isExtension: () => mockExtension?.value ?? false
 }));
 jest.mock('lib/store', () => ({
-  useWalletStore: (select: (state: { currentAccount: { publicKey: string } }) => unknown) =>
+  useWalletStore: (select: (state: { currentAccount: { publicKey: string } | null }) => unknown) =>
     select({ currentAccount: mockAccount })
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
@@ -325,6 +325,20 @@ jest.mock('lib/perps/use-perps-exposure-bootstrap', () => ({
 const mockUsePerpsTransferReconciler = jest.fn();
 jest.mock('lib/perps/use-perps-transfer-reconciler', () => ({
   usePerpsTransferReconciler: (...args: unknown[]) => mockUsePerpsTransferReconciler(...args)
+}));
+const mockPerpsRuntimeProvider = jest.fn();
+jest.mock('screens/perps/usePerpsRuntime', () => ({
+  PerpsRuntimeProvider: ({
+    children,
+    ...props
+  }: {
+    children: React.ReactNode;
+    active?: boolean;
+    skipTransferReconcile?: boolean;
+  }) => {
+    mockPerpsRuntimeProvider(props);
+    return <>{children}</>;
+  }
 }));
 jest.mock('screens/perps/PerpsRoot', () => ({ PerpsRoot: () => <div data-testid="perps-root" /> }));
 jest.mock('screens/perps/PerpsMarketDetail', () => ({
@@ -1403,6 +1417,72 @@ describe('app/PageRouter — Perps routes and compliance guards', () => {
     mockUsePerpsTransferReconciler.mockClear();
     renderAt('/perps', { ready: true, locked: true, hydrated: true });
     expect(mockUsePerpsTransferReconciler).toHaveBeenCalledWith(false, 'account-a', expect.anything(), false);
+  });
+
+  it('activates shared PerpsRuntimeProvider with skipTransferReconcile across /perps* routes and deactivates off-perps or locked', () => {
+    mockPerpsAvailability.configResolved = true;
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.tradeAvailable = true;
+    mockPerpsAvailability.recoveryAvailable = true;
+    mockPerpsAvailability.closeOnly = false;
+
+    for (const path of ['/perps', '/perps/market/ETH', '/perps/trade/ETH', '/perps/recovery']) {
+      mockPerpsRuntimeProvider.mockClear();
+      const { unmount } = renderAt(path, ready);
+      expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+      unmount();
+    }
+
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount: unmountHome } = renderAt('/', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmountHome();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount: unmountLocked } = renderAt('/perps', { ready: true, locked: true, hydrated: true });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmountLocked();
+
+    mockPerpsRuntimeProvider.mockClear();
+    act(() => backgroundLockPending.set(true));
+    const { unmount: unmountParked } = renderAt('/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmountParked();
+    act(() => backgroundLockPending.set(false));
+
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPerpsAvailability.recoveryAvailable = true;
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount: unmountDisabledPerps } = renderAt('/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmountDisabledPerps();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount: unmountRecoveryOnly } = renderAt('/perps/recovery', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+    unmountRecoveryOnly();
+
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.configResolved = false;
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount: unmountUnresolved } = renderAt('/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmountUnresolved();
+
+    mockPerpsAvailability.configResolved = true;
+    mockPerpsRuntimeProvider.mockClear();
+    try {
+      mockAccount = null;
+      const { unmount: unmountOnboarding } = renderAt('/', { ready: false, locked: false, hydrated: true });
+      expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+      unmountOnboarding();
+
+      mockPerpsRuntimeProvider.mockClear();
+      renderAt('/perps', ready);
+      expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    } finally {
+      mockAccount = { publicKey: 'account-a' };
+    }
   });
 });
 

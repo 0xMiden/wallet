@@ -1,6 +1,7 @@
 import type { Address } from 'viem';
 
 import { ITransactionStatus, type IPredictionsTransfer } from 'lib/miden/db/types';
+import { CCTP_CLOSE_ONLY_REFUND_NOTE } from 'lib/perps/funding/cctp-arbitrum-core';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import type { PredictionsFundingAdapter } from './adapter';
@@ -151,5 +152,94 @@ describe('Predictions funding transfer reconciler', () => {
     expect(result.updated).toBe(0);
     expect(pollSpy).toHaveBeenCalledTimes(1);
     expect(updateSpy).not.toHaveBeenCalled();
+  });
+
+  it('ignores empty poll strings without clobbering existing fields and clears Close-Only refund notes on terminal completion or refund', async () => {
+    const sampleRows: IPredictionsTransfer[] = [
+      {
+        id: 'non-clobber-1',
+        accountId: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'withdraw',
+        rail: 'usdcx-cctp',
+        status: 'submitted',
+        externalId: `0x${'ab'.repeat(32)}`,
+        txHash: '0xexisting-tx',
+        errorMessage: 'transient-note',
+        amountUsd: '25',
+        createdAt: 10,
+        updatedAt: 10
+      },
+      {
+        id: 'refund-note-1',
+        accountId: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        externalId: `0x${'cd'.repeat(32)}`,
+        errorMessage: CCTP_CLOSE_ONLY_REFUND_NOTE,
+        amountUsd: '30',
+        createdAt: 11,
+        updatedAt: 11
+      },
+      {
+        id: 'completed-note-1',
+        accountId: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        externalId: `0x${'ef'.repeat(32)}`,
+        errorMessage: CCTP_CLOSE_ONLY_REFUND_NOTE,
+        amountUsd: '40',
+        createdAt: 12,
+        updatedAt: 12
+      }
+    ];
+    const rowMap = new Map(sampleRows.map(r => [r.id, r]));
+    const patches = new Map<string, Partial<IPredictionsTransfer>>();
+    const customStore: PredictionsReconcileStore = {
+      listNonTerminal: async () => [...rowMap.values()],
+      getById: async id => rowMap.get(id),
+      getTransactionStatus: async () => ITransactionStatus.Completed,
+      update: async (id, patch) => {
+        patches.set(id, patch);
+        const cur = rowMap.get(id);
+        if (cur) rowMap.set(id, { ...cur, ...patch });
+      }
+    };
+    const cctpAdapter = {
+      rail: 'usdcx-cctp',
+      pollTransferStatus: jest
+        .fn()
+        .mockResolvedValueOnce({ status: 'submitted' as const, externalId: '', txHash: '', errorMessage: '' })
+        .mockResolvedValueOnce({ status: 'refunded' as const, clearSubstage: true })
+        .mockResolvedValueOnce({ status: 'completed' as const, clearSubstage: true })
+    } as unknown as PredictionsFundingAdapter;
+
+    const res = await reconcilePredictionsTransfers({
+      accountId: 'acc1',
+      closeOnly: false,
+      adapters: [cctpAdapter],
+      snapshot: SNAPSHOT,
+      store: customStore,
+      getNow: () => 999
+    });
+
+    expect(res).toEqual({ checked: 3, updated: 2 });
+    expect(patches.has('non-clobber-1')).toBe(false);
+    expect(rowMap.get('non-clobber-1')).toMatchObject({
+      externalId: `0x${'ab'.repeat(32)}`,
+      txHash: '0xexisting-tx',
+      errorMessage: 'transient-note'
+    });
+    expect(patches.get('refund-note-1')).toMatchObject({ status: 'refunded', errorMessage: undefined });
+    expect(rowMap.get('refund-note-1')?.errorMessage).toBeUndefined();
+    expect(patches.get('completed-note-1')).toMatchObject({ status: 'completed', errorMessage: undefined });
+    expect(rowMap.get('completed-note-1')?.errorMessage).toBeUndefined();
   });
 });

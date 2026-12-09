@@ -265,9 +265,18 @@ export function buildHip4ExchangeClient(opts: {
           forceRotate
         });
         throwIfAborted(effSignal, preDispatchAbort);
-        if (ensured.alreadyApproved && !forceRotate) {
+        if (ensured.alreadyApproved) {
           approvedAgentCache.set(cacheKey, ensured.agentAddress);
           return ensured.agentAddress;
+        }
+        if (!ensured.approveAgentAction || !ensured.signature || ensured.nonce === undefined) {
+          throw new PredictionsError(
+            'UNKNOWN',
+            'predictionsOrderSubmitFailed',
+            'Missing approveAgent payload',
+            false,
+            'Missing approveAgent payload'
+          );
         }
 
         const env = await postExchange(

@@ -90,4 +90,26 @@ describe('OrderBook', () => {
     expect(screen.getByText('1.8')).toBeInTheDocument();
     expect(screen.queryByText('3.59999')).not.toBeInTheDocument();
   });
+
+  it('preserves full decimal precision for sub-cent bid-ask spreads instead of truncating to 0.00', () => {
+    const tightBook: L2BookSnapshot = {
+      coin: 'TOKEN',
+      time: 1_700_000_000_000,
+      levels: [[{ px: '0.15000', sz: '100', n: 1 }], [{ px: '0.15002', sz: '100', n: 1 }]]
+    };
+
+    render(
+      <OrderBook
+        book={tightBook}
+        szDecimals={0}
+        priceLabel="Price"
+        sizeLabel="Size"
+        spreadLabel="Spread"
+        emptyLabel="Empty"
+      />
+    );
+
+    expect(screen.getByText('0.00002 (0.013%)')).toBeInTheDocument();
+    expect(screen.queryByText(/^0\.00 \(/)).not.toBeInTheDocument();
+  });
 });

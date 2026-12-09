@@ -116,4 +116,150 @@ describe('perps gap-limit recovery scanner', () => {
     expect(batch.highestScannedIndex).toBe(22);
     expect(infoClient.fetchClearinghouseState).toHaveBeenCalledTimes(10);
   });
+
+  it('aborts rate-limiter sleeps, RPC waits, and batch scans cleanly without calling perpsRestoreBurners', async () => {
+    jest.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const addr0 = derivePerpsBurnerKey(ROOT_KEY, 0).address.toLowerCase();
+      const chSignals: Array<AbortSignal | undefined> = [];
+      const spotSignals: Array<AbortSignal | undefined> = [];
+      const openOrderSignals: Array<AbortSignal | undefined> = [];
+      const roleSignals: Array<AbortSignal | undefined> = [];
+      const perpsRestoreBurners = jest.fn(async () => []);
+
+      const infoClient = {
+        fetchClearinghouseState: jest.fn(async (user: Address, signal?: AbortSignal) => {
+          chSignals.push(signal);
+          if (user.toLowerCase() === addr0) {
+            return {
+              marginSummary: { accountValue: '50', totalNtlPos: '0', totalRawUsd: '50', totalMarginUsed: '0' },
+              crossMarginSummary: { accountValue: '50', totalNtlPos: '0', totalRawUsd: '50', totalMarginUsed: '0' },
+              crossMaintenanceMarginUsed: '0',
+              withdrawable: '50',
+              assetPositions: [],
+              time: 1
+            };
+          }
+          return {
+            marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+            crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+            crossMaintenanceMarginUsed: '0',
+            withdrawable: '0',
+            assetPositions: [],
+            time: 1
+          };
+        }),
+        fetchSpotClearinghouseState: jest.fn(async (_user: Address, signal?: AbortSignal) => {
+          spotSignals.push(signal);
+          return { balances: [] };
+        }),
+        fetchFrontendOpenOrders: jest.fn(async (_user: Address, signal?: AbortSignal) => {
+          openOrderSignals.push(signal);
+          return [];
+        }),
+        fetchUserRole: jest.fn(async (_user: Address, signal?: AbortSignal) => {
+          roleSignals.push(signal);
+          return 'missing' as const;
+        })
+      } as unknown as PerpsInfoClient;
+
+      let nowMs = 1_000_000;
+      const scanPromise = scanPerpsBurners({
+        accountPublicKey: ACC_PUB,
+        deriveAddress: idx => derivePerpsBurnerKey(ROOT_KEY, idx).address,
+        infoClient,
+        signer: { perpsRestoreBurners } as unknown as PerpsSignerPort,
+        signal: controller.signal,
+        now: () => nowMs
+      });
+
+      // Let idx=0 (active) and idx=1,2 (first 2 userRole calls) finish so idx=3 blocks on 15s rate-limiter sleep.
+      for (let i = 0; i < 25; i += 1) {
+        await Promise.resolve();
+      }
+      expect(jest.getTimerCount()).toBe(1);
+      controller.abort('account switched');
+      await expect(scanPromise).rejects.toThrow(/abort|cancelled/i);
+      expect(jest.getTimerCount()).toBe(0);
+      expect(perpsRestoreBurners).not.toHaveBeenCalled();
+      expect(chSignals.every(s => s === controller.signal)).toBe(true);
+      expect(spotSignals.every(s => s === controller.signal)).toBe(true);
+      expect(openOrderSignals.every(s => s === controller.signal)).toBe(true);
+      expect(roleSignals.every(s => s === controller.signal)).toBe(true);
+
+      // scanNextPerpsBurnerBatch forwards signal, stops before RPC on abort inside deriveAddress, and skips perpsRestoreBurners.
+      const chCountBeforeBatchAbort = (infoClient.fetchClearinghouseState as jest.Mock).mock.calls.length;
+      const batchCtrl = new AbortController();
+      const batchPromise = scanNextPerpsBurnerBatch({
+        accountPublicKey: ACC_PUB,
+        startIndex: 0,
+        batchSize: 5,
+        deriveAddress: idx => {
+          if (idx === 1) batchCtrl.abort('unmount');
+          return derivePerpsBurnerKey(ROOT_KEY, idx).address;
+        },
+        infoClient,
+        signer: { perpsRestoreBurners } as unknown as PerpsSignerPort,
+        signal: batchCtrl.signal,
+        sleep: async () => {}
+      });
+      await expect(batchPromise).rejects.toThrow(/abort|cancelled|unmount/i);
+      expect(infoClient.fetchClearinghouseState).toHaveBeenCalledTimes(chCountBeforeBatchAbort + 1);
+      expect(perpsRestoreBurners).not.toHaveBeenCalled();
+
+      // Abort occurring on the final item right before loop termination still blocks perpsRestoreBurners.
+      const tailCtrl = new AbortController();
+      const tailRestore = jest.fn(async () => []);
+      const tailInfoClient = {
+        ...infoClient,
+        fetchClearinghouseState: jest.fn(async () => {
+          tailCtrl.abort('late abort after final check');
+          return {
+            marginSummary: { accountValue: '50', totalNtlPos: '0', totalRawUsd: '50', totalMarginUsed: '0' },
+            crossMarginSummary: { accountValue: '50', totalNtlPos: '0', totalRawUsd: '50', totalMarginUsed: '0' },
+            crossMaintenanceMarginUsed: '0',
+            withdrawable: '50',
+            assetPositions: [],
+            time: 1
+          };
+        })
+      } as unknown as PerpsInfoClient;
+      await expect(
+        scanNextPerpsBurnerBatch({
+          accountPublicKey: ACC_PUB,
+          startIndex: 0,
+          batchSize: 1,
+          deriveAddress: idx => derivePerpsBurnerKey(ROOT_KEY, idx).address,
+          infoClient: tailInfoClient,
+          signer: { perpsRestoreBurners: tailRestore } as unknown as PerpsSignerPort,
+          signal: tailCtrl.signal,
+          sleep: async () => {}
+        })
+      ).rejects.toThrow(/abort|late abort/i);
+      expect(tailRestore).not.toHaveBeenCalled();
+
+      // Custom sleep ignoring signal in scanNextPerpsBurnerBatch still rejects immediately on abort.
+      const customSleepCtrl = new AbortController();
+      const customSleepScan = scanNextPerpsBurnerBatch({
+        accountPublicKey: ACC_PUB,
+        startIndex: 1,
+        batchSize: 5,
+        deriveAddress: idx => derivePerpsBurnerKey(ROOT_KEY, idx).address,
+        infoClient,
+        signer: { perpsRestoreBurners } as unknown as PerpsSignerPort,
+        signal: customSleepCtrl.signal,
+        now: () => nowMs,
+        sleep: () => new Promise<void>(() => {})
+      });
+      for (let i = 0; i < 25; i += 1) {
+        await Promise.resolve();
+      }
+      customSleepCtrl.abort();
+      await expect(customSleepScan).rejects.toThrow(/abort/i);
+      expect(perpsRestoreBurners).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

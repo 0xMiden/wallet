@@ -6,6 +6,7 @@ import { throwIfAborted, withPerpsMutex } from 'lib/perps/lock';
 import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 export const TERMINAL_TRANSFER_STATUSES = new Set(['completed', 'failed', 'refunded']);
+export const DEFAULT_RECONCILE_MUTEX_TIMEOUT_MS = 65_000;
 
 export interface ReconcilableTransferRow {
   id: string;
@@ -87,6 +88,7 @@ export async function reconcileTransfersCore<
   adapters: readonly ReconcileAdapter<TRow, TPoll>[];
   snapshot?: BridgeConfigSnapshot;
   store: TransferReconcileStore<TRow>;
+  mutexTimeoutMs?: number;
   getNow?: () => number;
   clearSubstageOnMidenFailure?: boolean;
   applyPollResult: (ctx: {
@@ -110,47 +112,52 @@ export async function reconcileTransfersCore<
     const adapter = opts.adapters.find(a => a.rail === staleRow.rail);
     if (!adapter) continue;
     try {
-      const didUpdate = await withPerpsMutex(`${opts.mutexPrefix}:${staleRow.id}`, async signal => {
-        const row = (await opts.store.getById?.(staleRow.id)) ?? staleRow;
-        if (TERMINAL_TRANSFER_STATUSES.has(row.status)) return false;
+      const didUpdate = await withPerpsMutex(
+        `${opts.mutexPrefix}:${staleRow.id}`,
+        async signal => {
+          const row = (await opts.store.getById?.(staleRow.id)) ?? staleRow;
+          if (TERMINAL_TRANSFER_STATUSES.has(row.status)) return false;
 
-        const isRestored = row.restoredFromBackup === true || row.status === 'restored';
-        if (
-          !isRestored &&
-          row.direction === 'deposit' &&
-          row.midenTxId &&
-          (row.status === 'pending' || row.status === 'submitted') &&
-          !row.txHash
-        ) {
-          const txStatus = await opts.store.getTransactionStatus?.(row.midenTxId);
-          if (txStatus === ITransactionStatus.Failed) {
-            throwIfAborted(signal);
-            await opts.store.update(row.id, {
-              status: 'failed',
-              errorMessage: 'Miden funding transaction failed',
-              ...(opts.clearSubstageOnMidenFailure ? { substage: undefined, sweepPendingSince: undefined } : {}),
-              updatedAt: getNow()
-            } as Partial<TRow>);
-            return true;
+          const isRestored = row.restoredFromBackup === true || row.status === 'restored';
+          if (
+            !isRestored &&
+            row.direction === 'deposit' &&
+            row.midenTxId &&
+            (row.status === 'pending' || row.status === 'submitted') &&
+            !row.txHash
+          ) {
+            const txStatus = await opts.store.getTransactionStatus?.(row.midenTxId);
+            if (txStatus === ITransactionStatus.Failed) {
+              throwIfAborted(signal);
+              await opts.store.update(row.id, {
+                status: 'failed',
+                errorMessage: 'Miden funding transaction failed',
+                ...(opts.clearSubstageOnMidenFailure ? { substage: undefined, sweepPendingSince: undefined } : {}),
+                updatedAt: getNow()
+              } as Partial<TRow>);
+              return true;
+            }
           }
-        }
 
-        throwIfAborted(signal);
-        const poll = await adapter.pollTransferStatus(row, snapshot, { closeOnly: opts.closeOnly, signal });
-        return opts.applyPollResult({
-          row,
-          isRestored,
-          poll,
-          signal,
-          store: opts.store,
-          now: getNow()
-        });
-      });
+          throwIfAborted(signal);
+          const poll = await adapter.pollTransferStatus(row, snapshot, { closeOnly: opts.closeOnly, signal });
+          return opts.applyPollResult({
+            row,
+            isRestored,
+            poll,
+            signal,
+            store: opts.store,
+            now: getNow()
+          });
+        },
+        opts.mutexTimeoutMs ?? DEFAULT_RECONCILE_MUTEX_TIMEOUT_MS
+      );
       if (didUpdate) {
         updated += 1;
       }
-    } catch {
+    } catch (error) {
       // Transient polling errors keep row non-terminal for next pass
+      console.warn(`[${opts.mutexPrefix}] transfer reconcile failed`, staleRow.id, staleRow.rail, error);
     }
   }
 

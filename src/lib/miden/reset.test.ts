@@ -7,7 +7,7 @@ _g.__resetTest = {
 
 const mockDbDelete = jest.fn();
 const mockDbOpen = jest.fn();
-const mockTransactionsClear = jest.fn();
+const mockReplaceTransactionHistory = jest.fn();
 const mockSpendingLimitsClear = jest.fn();
 const mockPortfolioObservationsClear = jest.fn();
 const mockPositionEventsClear = jest.fn();
@@ -18,9 +18,7 @@ jest.mock('lib/miden/repo', () => ({
     delete: () => mockDbDelete(),
     open: () => mockDbOpen()
   },
-  transactions: {
-    clear: () => mockTransactionsClear()
-  },
+  replaceTransactionHistory: () => mockReplaceTransactionHistory(),
   spendingLimits: {
     clear: () => mockSpendingLimitsClear()
   },
@@ -144,7 +142,7 @@ beforeEach(() => {
   for (const step of [
     mockDbDelete,
     mockDbOpen,
-    mockTransactionsClear,
+    mockReplaceTransactionHistory,
     mockSpendingLimitsClear,
     mockPortfolioObservationsClear,
     mockPositionEventsClear,
@@ -211,7 +209,7 @@ it.each(extensionWipes)(
 
 describe('clearStorage', () => {
   it('still drops observations if a transaction-table clear rejects after the vault wipe', async () => {
-    mockTransactionsClear.mockRejectedValueOnce(new Error('transaction table blocked'));
+    mockReplaceTransactionHistory.mockRejectedValueOnce(new Error('transaction table blocked'));
     await expect(clearStorage()).rejects.toThrow('transaction table blocked');
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
@@ -231,7 +229,7 @@ describe('clearStorage', () => {
   });
   it('clears the transactions table by default and never deletes the DB', async () => {
     await clearStorage();
-    expect(mockTransactionsClear).toHaveBeenCalled();
+    expect(mockReplaceTransactionHistory).toHaveBeenCalled();
     // The caps and the history they are computed from go together. Recovery from the same
     // mnemonic reproduces the same account ids, so a configuration left behind here would keep
     // enforcing a cap over a spend total that was just zeroed.
@@ -246,7 +244,7 @@ describe('clearStorage', () => {
 
   it('skips the table clear when clearDb=false', async () => {
     await clearStorage(false);
-    expect(mockTransactionsClear).not.toHaveBeenCalled();
+    expect(mockReplaceTransactionHistory).not.toHaveBeenCalled();
     expect(mockSpendingLimitsClear).not.toHaveBeenCalled();
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(mockDbDelete).not.toHaveBeenCalled();
@@ -373,7 +371,7 @@ describe('clearStorage', () => {
     await clearStorage();
 
     expect(mockBrowserStorageRemove.mock.invocationCallOrder[0]!).toBeLessThan(
-      mockTransactionsClear.mock.invocationCallOrder[0]!
+      mockReplaceTransactionHistory.mock.invocationCallOrder[0]!
     );
     expect(mockBrowserStorageRemove.mock.invocationCallOrder[0]!).toBeLessThan(
       mockSpendingLimitsClear.mock.invocationCallOrder[0]!
@@ -388,7 +386,7 @@ describe('clearStorage', () => {
 
     await expect(clearStorage()).rejects.toBe(clearError);
 
-    expect(mockTransactionsClear).not.toHaveBeenCalled();
+    expect(mockReplaceTransactionHistory).not.toHaveBeenCalled();
     expect(mockSpendingLimitsClear).not.toHaveBeenCalled();
   });
 
@@ -534,7 +532,7 @@ describe('resetStorageDestructive', () => {
 
     await expect(resetStorageDestructive()).rejects.toBe(deleteError);
 
-    expect(mockTransactionsClear).toHaveBeenCalledTimes(1);
+    expect(mockReplaceTransactionHistory).toHaveBeenCalledTimes(1);
     expect(mockSpendingLimitsClear).toHaveBeenCalledTimes(1);
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
@@ -557,7 +555,7 @@ describe('resetStorageDestructive', () => {
     const deleteError = new Error('delete blocked');
     mockDbDelete.mockRejectedValueOnce(deleteError);
     mockDbOpen.mockRejectedValueOnce(new Error('open failed'));
-    mockTransactionsClear.mockRejectedValueOnce(new Error('clear failed'));
+    mockReplaceTransactionHistory.mockRejectedValueOnce(new Error('clear failed'));
 
     await expect(resetStorageDestructive()).rejects.toBe(deleteError);
 

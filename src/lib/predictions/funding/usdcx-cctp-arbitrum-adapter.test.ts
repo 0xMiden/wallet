@@ -37,6 +37,35 @@ const RELAY: RelayConfig = {
   maxFee: { l1: 5_000_000, l2: 500_000 }
 };
 
+const mockFetchCctpQuote = () => jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 0n }));
+const mockFetchRelayAccount = () =>
+  jest.fn(async () => ({
+    chainId: 42161,
+    address: BURNER,
+    mode: 'deduct' as const,
+    executor: EXECUTOR,
+    feeRecipient: EXECUTOR,
+    needsAuthorization: false,
+    authorizationNonce: 0,
+    salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+    sequence: 0n,
+    feeTokens: [USDC],
+    allowedTargets: null,
+    balances: [{ token: USDC, balance: 0n }]
+  }));
+const mockFetchRelayQuote = () =>
+  jest.fn(async () => ({
+    chainId: 42161,
+    token: USDC,
+    recipient: EXECUTOR,
+    fee: 25_000n,
+    gas: 120_000n,
+    sequence: 0n,
+    validUntil: Math.floor(Date.now() / 1000) + 600,
+    signature: '0x55' as Hex
+  }));
+const mockGetRemoteRecipientHex = () => `0x${'00'.repeat(16)}${'12'.repeat(16)}` as Hex;
+
 const SNAPSHOT = {
   status: 'ready',
   network: 'mainnet',
@@ -49,7 +78,29 @@ const SNAPSHOT = {
       agglayer: {},
       usdcx: { midenDomain: 100, irisUrl: 'https://iris.example' }
     },
-    supportedEvmChains: {},
+    supportedEvmChains: {
+      arbitrum: {
+        chainId: 42161,
+        bridges: {
+          usdcx: {
+            domain: 3,
+            deposit: { route: 'executor', executorChain: 'ethereum' },
+            tokens: { USDC: { contractAddress: USDC } }
+          }
+        }
+      },
+      ethereum: {
+        chainId: 1,
+        bridges: {
+          usdcx: {
+            domain: 0,
+            deposit: { route: 'xreserve', xReserve: EXECUTOR },
+            executor: { address: EXECUTOR, handler: EXECUTOR },
+            tokens: { USDC: { contractAddress: USDC } }
+          }
+        }
+      }
+    },
     features: { swap: true, earn: true, nearIntents: true, relayDeposit: true, perps: true, predictions: true },
     relay: RELAY,
     predictions: {
@@ -209,6 +260,10 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
       },
       signer: {} as PredictionsSignerPort,
       transferStore: store,
+      fetchCctpQuote: mockFetchCctpQuote(),
+      fetchRelayAccount: mockFetchRelayAccount(),
+      fetchRelayQuote: mockFetchRelayQuote(),
+      getRemoteRecipientHex: mockGetRemoteRecipientHex,
       getNow: () => 3_000_000
     });
 
@@ -289,6 +344,10 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
       transferStore: store,
       fetchRelayJobFn,
       estimateBurnFee: estimateBurnFee as never,
+      fetchCctpQuote: mockFetchCctpQuote(),
+      fetchRelayAccount: mockFetchRelayAccount(),
+      fetchRelayQuote: mockFetchRelayQuote(),
+      getRemoteRecipientHex: mockGetRemoteRecipientHex,
       getNow: () => 2_050_000
     });
 
@@ -557,6 +616,9 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
       signer: {} as PredictionsSignerPort,
       transferStore,
       readRelayAccountFn: readRelayAccountFn as never,
+      fetchCctpQuote: mockFetchCctpQuote(),
+      fetchRelayQuote: mockFetchRelayQuote(),
+      getRemoteRecipientHex: mockGetRemoteRecipientHex,
       getNow: () => now
     });
 
@@ -612,6 +674,9 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
       signer: {} as PredictionsSignerPort,
       transferStore,
       readRelayAccountFn: readRelayAccountFn as never,
+      fetchCctpQuote: mockFetchCctpQuote(),
+      fetchRelayQuote: mockFetchRelayQuote(),
+      getRemoteRecipientHex: mockGetRemoteRecipientHex,
       getNow: () => now
     });
 
@@ -690,5 +755,145 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
       ?.predictions_cctp_moved_perp_deficit_v1 as Record<string, string> | undefined;
     expect(persistedDeficits?.[submittedSpotFirst.transfer.id]).toBeUndefined();
     expect(persistedDeficits?.[closeOnlyRow.id]).toBe('5');
+  });
+
+  it('fails closed on missing withdraw executor config and wakes Miden transaction processor after deposit submission', async () => {
+    const withdraw3 = jest.fn(async () => {});
+    const events: string[] = [];
+    const wakeTransactionProcessor = jest.fn(async () => {
+      events.push('wakeTransactionProcessor');
+    });
+    const initiateBurn = jest.fn(async () => {
+      events.push('initiateBurn');
+      return 'miden-pred-burn-1';
+    });
+    const rows: IPredictionsTransfer[] = [];
+
+    const adapter = buildUsdcxCctpPredictionsArbitrumAdapter({
+      venueClient: {
+        fetchSpotClearinghouseState: jest.fn(async () => ({
+          balances: [{ coin: 'USDC', token: 0, total: '50', hold: '0' }]
+        })),
+        fetchClearinghouseState: jest.fn(async () => ({
+          marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+          crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+          crossMaintenanceMarginUsed: '0',
+          withdrawable: '0',
+          assetPositions: [],
+          time: 1
+        })),
+        fetchUserNonFundingLedgerUpdates: jest.fn(async () => []),
+        usdClassTransfer: jest.fn(async () => {}),
+        withdraw3
+      },
+      signer: {} as PredictionsSignerPort,
+      estimateBurnFee: jest.fn(async () => ({
+        outcome: 'measured' as const,
+        reserve: 0n,
+        faucetId: '0xfaucet',
+        scope: 'single' as const
+      })) as never,
+      initiateBurn: initiateBurn as never,
+      getUsdcxFaucetId: () => '0xfaucet',
+      fetchCctpQuote: mockFetchCctpQuote(),
+      fetchRelayAccount: mockFetchRelayAccount(),
+      fetchRelayQuote: mockFetchRelayQuote(),
+      getRemoteRecipientHex: mockGetRemoteRecipientHex,
+      wakeTransactionProcessor,
+      transferStore: {
+        add: async r => {
+          events.push(`add:${r.status}`);
+          rows.push({ ...r });
+        },
+        update: async (id, patch) => {
+          events.push(`update:${patch.status ?? 'patch'}:${patch.midenTxId ?? ''}`);
+          const idx = rows.findIndex(r => r.id === id);
+          if (idx >= 0) rows[idx] = { ...rows[idx]!, ...patch };
+        },
+        listNonTerminalByBurner: async () => []
+      }
+    });
+
+    const noExecSnap = {
+      ...SNAPSHOT,
+      config: {
+        ...SNAPSHOT.config,
+        supportedEvmChains: {}
+      }
+    } as unknown as BridgeConfigSnapshot;
+
+    expect(adapter.isAvailable(noExecSnap, 'withdraw')).toBe(false);
+    await expect(
+      adapter.quoteWithdraw({
+        snapshot: noExecSnap,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        slippageBps: 50,
+        amountUsd: '10'
+      })
+    ).rejects.toThrow(/Missing Arbitrum xReserve executor/i);
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: noExecSnap,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        slippageBps: 50,
+        amountUsd: '10',
+        credential: {} as never
+      })
+    ).rejects.toThrow(/Missing Arbitrum xReserve executor/i);
+    expect(withdraw3).not.toHaveBeenCalled();
+
+    const ok = await adapter.executeDeposit({
+      snapshot: SNAPSHOT,
+      accountPublicKey: 'acc1',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '25',
+      slippageBps: 50
+    });
+    expect(ok.transfer.status).toBe('submitted');
+    expect(events).toEqual([
+      'add:pending',
+      'initiateBurn',
+      'update:submitted:miden-pred-burn-1',
+      'wakeTransactionProcessor'
+    ]);
+
+    wakeTransactionProcessor.mockClear();
+    initiateBurn.mockRejectedValueOnce(new Error('burn queue failed'));
+    await expect(
+      adapter.executeDeposit({
+        snapshot: SNAPSHOT,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('burn queue failed');
+    expect(wakeTransactionProcessor).not.toHaveBeenCalled();
+
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      wakeTransactionProcessor.mockRejectedValueOnce(new Error('wake failed'));
+      const res = await adapter.executeDeposit({
+        snapshot: SNAPSHOT,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '25',
+        slippageBps: 50
+      });
+      expect(res.transfer.status).toBe('submitted');
+      expect(res.transfer.midenTxId).toBe('miden-pred-burn-1');
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

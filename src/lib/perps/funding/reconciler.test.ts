@@ -37,7 +37,7 @@ jest.mock('lib/miden/repo', () => ({
 }));
 
 const BURNER: Address = '0x1111111111111111111111111111111111111111';
-const MIDEN_ACC = 'mm1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqz8z9c';
+const MIDEN_ACC = 'mm1azx6jytj04d48yt09s3pcqxqjy2e9g5p_qr7qqq9wr6w';
 
 describe('perps funding reconciler', () => {
   it('completes restored rows via read-only polling without executing side-effecting sweeps and sweeps active completed deposits to Perp margin', async () => {
@@ -201,6 +201,204 @@ describe('perps funding reconciler', () => {
     expect(rows[0]!.status).toBe('settling');
     expect(rows[0]!.externalId).toBe(`0x${'ab'.repeat(32)}`);
     expect(rows[1]!.externalId).toBe('corr-1');
+  });
+
+  it('skips store.update when poll omits txHash/errorMessage, clears stale errorMessage on refund/completion, and logs warnings on errors', async () => {
+    const closeOnlyNote = 'Returning Arbitrum USDC to Miden (Close-Only mode)';
+    const rows: IPerpsTransfer[] = [
+      {
+        id: 'settling-close-only',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        externalId: 'job-1',
+        txHash: '0xpending-refund',
+        errorMessage: closeOnlyNote,
+        amountUsd: '50',
+        createdAt: 1,
+        updatedAt: 1
+      },
+      {
+        id: 'restored-with-note',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'restored',
+        txHash: '0xrestored-hash',
+        errorMessage: 'Restored note',
+        amountUsd: '25',
+        createdAt: 2,
+        updatedAt: 2,
+        restoredFromBackup: true
+      }
+    ];
+    const update = jest.fn(async (id: string, patch: Partial<IPerpsTransfer>) => {
+      const target = rows.find(r => r.id === id)!;
+      Object.assign(target, patch);
+    });
+    let phase: 'still-settling' | 'refunded' = 'still-settling';
+    const cctpAdapter: PerpsFundingAdapter = {
+      rail: 'usdcx-cctp',
+      isAvailable: () => true,
+      quoteDeposit: jest.fn(),
+      executeDeposit: jest.fn(),
+      quoteWithdraw: jest.fn(),
+      executeWithdraw: jest.fn(),
+      pollTransferStatus: jest.fn(async row =>
+        row.id === 'restored-with-note'
+          ? { status: 'restored' as const }
+          : phase === 'still-settling'
+            ? { status: 'settling' as const, externalId: 'job-1' }
+            : { status: 'refunded' as const, externalId: 'job-1', txHash: '0xrefunded-hash' }
+      )
+    };
+
+    const stillSettling = await reconcilePerpsTransfers({
+      network: 'mainnet',
+      closeOnly: true,
+      adapters: [cctpAdapter],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      store: { listNonTerminal: async () => rows, update }
+    });
+    expect(stillSettling).toEqual({ checked: 2, updated: 0 });
+    expect(update).not.toHaveBeenCalled();
+    expect(rows[0]!.txHash).toBe('0xpending-refund');
+    expect(rows[0]!.errorMessage).toBe(closeOnlyNote);
+    expect(rows[1]!.txHash).toBe('0xrestored-hash');
+    expect(rows[1]!.errorMessage).toBe('Restored note');
+
+    phase = 'refunded';
+    const refunded = await reconcilePerpsTransfers({
+      network: 'mainnet',
+      closeOnly: true,
+      adapters: [cctpAdapter],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      store: { listNonTerminal: async () => rows, update }
+    });
+    expect(refunded).toEqual({ checked: 2, updated: 1 });
+    expect(rows[0]!.status).toBe('refunded');
+    expect(rows[0]!.txHash).toBe('0xrefunded-hash');
+    expect(rows[0]!.errorMessage).toBeUndefined();
+
+    // Completing a row with a prior transient errorMessage clears stale errorMessage too.
+    const completedRows: IPerpsTransfer[] = [
+      {
+        id: 'completing-stale-err',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'withdraw',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        errorMessage: 'Transient note',
+        amountUsd: '20',
+        createdAt: 1,
+        updatedAt: 1
+      }
+    ];
+    await reconcilePerpsTransfers({
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [
+        {
+          rail: 'usdcx-cctp',
+          isAvailable: () => true,
+          quoteDeposit: jest.fn(),
+          executeDeposit: jest.fn(),
+          quoteWithdraw: jest.fn(),
+          executeWithdraw: jest.fn(),
+          pollTransferStatus: jest.fn(async () => ({ status: 'completed' as const }))
+        }
+      ],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      store: {
+        listNonTerminal: async () => completedRows,
+        update: async (id, patch) => {
+          const target = completedRows.find(r => r.id === id)!;
+          Object.assign(target, patch);
+        }
+      }
+    });
+    expect(completedRows[0]!.status).toBe('completed');
+    expect(completedRows[0]!.errorMessage).toBeUndefined();
+
+    // Errors in Spot sweep and pollTransferStatus log console.warn instead of failing silently.
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const errorRows: IPerpsTransfer[] = [
+        {
+          id: 'sweep-fail-row',
+          accountId: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          direction: 'deposit',
+          rail: 'near-intents',
+          status: 'submitted',
+          amountUsd: '30',
+          createdAt: 3,
+          updatedAt: 3
+        },
+        {
+          id: 'poll-fail-row',
+          accountId: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          direction: 'withdraw',
+          rail: 'near-intents',
+          status: 'submitted',
+          amountUsd: '15',
+          createdAt: 4,
+          updatedAt: 4
+        }
+      ];
+      const failingAdapter: PerpsFundingAdapter = {
+        rail: 'near-intents',
+        isAvailable: () => true,
+        quoteDeposit: jest.fn(),
+        executeDeposit: jest.fn(),
+        quoteWithdraw: jest.fn(),
+        executeWithdraw: jest.fn(),
+        pollTransferStatus: jest.fn(async row => {
+          if (row.id === 'poll-fail-row') throw new Error('poll boom');
+          return { status: 'completed' as const };
+        })
+      };
+
+      await reconcilePerpsTransfers({
+        network: 'mainnet',
+        closeOnly: false,
+        adapters: [failingAdapter],
+        infoClient: {
+          fetchSpotClearinghouseState: jest.fn(async () => {
+            throw new Error('spot boom');
+          })
+        } as unknown as PerpsInfoClient,
+        exchangeClient: {} as PerpsExchangeClient,
+        store: { listNonTerminal: async () => errorRows, update: async () => {} }
+      });
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[perps-reconcile] spot sweep failed; keeping settling for retry',
+        'sweep-fail-row',
+        expect.any(Error)
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[perps-reconcile] transfer reconcile failed',
+        'poll-fail-row',
+        'near-intents',
+        expect.any(Error)
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('scopes Dexie store by accountId, subtracts .hold on case-insensitive USDC, updates store before sweep, and serializes per-row reconciliation', async () => {
@@ -713,9 +911,17 @@ describe('perps funding reconciler', () => {
         }
       });
 
+      let pollSettledAt20s = false;
+      void reconcilePollPromise.then(() => {
+        pollSettledAt20s = true;
+      });
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(pollSettledAt20s).toBe(false);
+      expect(pollSignals[0]?.aborted).toBe(false);
+
       await Promise.all([
         expect(reconcilePollPromise).resolves.toEqual({ checked: 1, updated: 0 }),
-        jest.advanceTimersByTimeAsync(15_050)
+        jest.advanceTimersByTimeAsync(45_050)
       ]);
       expect(pollSignals[0]?.aborted).toBe(true);
       releaseSlowPoll();
@@ -772,7 +978,7 @@ describe('perps funding reconciler', () => {
 
       await Promise.all([
         expect(reconcileSpotPromise).resolves.toEqual({ checked: 1, updated: 0 }),
-        jest.advanceTimersByTimeAsync(15_050)
+        jest.advanceTimersByTimeAsync(65_050)
       ]);
       expect(spotSignals[0]?.aborted).toBe(true);
       releaseInnerSpot();
@@ -827,7 +1033,7 @@ describe('perps funding reconciler', () => {
       });
       await Promise.all([
         expect(txStatusStallPromise).resolves.toEqual({ checked: 1, updated: 0 }),
-        jest.advanceTimersByTimeAsync(15_050)
+        jest.advanceTimersByTimeAsync(65_050)
       ]);
       releaseTxStatus();
       for (let i = 0; i < 6; i += 1) {
@@ -959,7 +1165,11 @@ describe('perps funding reconciler', () => {
       signer: {
         perpsSignBurnerEvmOp: jest.fn(async (_a, _i, req: { op: string }) =>
           req.op === 'batch'
-            ? { op: 'batch' as const, signature: `0x${'77'.repeat(65)}` as `0x${string}` }
+            ? {
+                op: 'batch' as const,
+                digest: `0x${'66'.repeat(32)}` as `0x${string}`,
+                signature: `0x${'77'.repeat(65)}` as `0x${string}`
+              }
             : {
                 op: 'authorization' as const,
                 authorization: {
@@ -994,8 +1204,7 @@ describe('perps funding reconciler', () => {
         txHash: `0x${'cc'.repeat(32)}` as `0x${string}`
       })),
       transferStore,
-      getUsdcxFaucetId: () => 'mm1usdcxfaucet',
-      getRemoteRecipientHex: () => `0x${'00'.repeat(16)}00112233445566778899aabbccddee00` as `0x${string}`
+      getUsdcxFaucetId: () => 'mm1usdcxfaucet'
     });
 
     // While the deposit is non-terminal, executeWithdraw on that burner is blocked.
@@ -1030,7 +1239,67 @@ describe('perps funding reconciler', () => {
     });
     expect(res).toEqual({ checked: 1, updated: 1 });
     expect(mockDexieTransfers[0]!.status).toBe('refunded');
+    expect(mockDexieTransfers[0]!.errorMessage).toBeUndefined();
     expect(usdClassTransfer).not.toHaveBeenCalled();
+
+    // Immediate reverted Close-Only relay at 0n Arbitrum balance also clears pre-persisted Close-Only refund note on terminal 'failed'.
+    const failRowId = 'cctp-close-only-reverted';
+    mockDexieTransfers.push({
+      id: failRowId,
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '50',
+      createdAt: 2,
+      updatedAt: 2
+    });
+    const revertedCctpAdapter = buildUsdcxCctpArbitrumAdapter({
+      signer: {
+        perpsSignBurnerEvmOp: jest.fn(async () => ({
+          op: 'batch' as const,
+          digest: `0x${'77'.repeat(32)}` as `0x${string}`,
+          signature: `0x${'88'.repeat(65)}` as `0x${string}`
+        }))
+      } as never,
+      exchangeClient: { withdraw3, usdClassTransfer } as unknown as PerpsExchangeClient,
+      fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as `0x${string}`, feeTotalAmount: 20_000n })),
+      fetchRelayAccount: jest.fn(async () => ({
+        address: BURNER,
+        mode: 'sponsor',
+        executor: '0x4444444444444444444444444444444444444444',
+        feeRecipient: null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}6666666666666666666666666666666666666666` as `0x${string}`,
+        sequence: 0n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [{ token: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' as Address, balance: 50_000_000n }]
+      })) as never,
+      submitRelayFn: jest.fn(async () => ({
+        id: `0x${'77'.repeat(32)}` as `0x${string}`,
+        state: 'reverted' as const,
+        txHash: `0x${'ee'.repeat(32)}` as `0x${string}`
+      })),
+      transferStore,
+      getUsdcxFaucetId: () => 'mm1usdcxfaucet'
+    });
+    const failRes = await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: true,
+      snapshot: closeOnlySnapshot,
+      adapters: [revertedCctpAdapter],
+      infoClient: {} as PerpsInfoClient,
+      exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+      store: buildDexieReconcileStore()
+    });
+    expect(failRes).toEqual({ checked: 1, updated: 1 });
+    expect(mockDexieTransfers[1]!.status).toBe('failed');
+    expect(mockDexieTransfers[1]!.errorMessage).toBeUndefined();
 
     // Terminal refunded status unblocks subsequent Close-Only withdrawal on the same burner.
     expect(await transferStore.listNonTerminalByBurner?.(MIDEN_ACC, BURNER)).toEqual([]);
@@ -1044,5 +1313,217 @@ describe('perps funding reconciler', () => {
     });
     expect(wd.transfer.status).toBe('submitted');
     expect(withdraw3).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps unconfirmed pending NEAR Intents withdrawals pending on PENDING_DEPOSIT and settles them once Hyperliquid confirms or fails negatively', async () => {
+    mockDexieTransfers.length = 0;
+    mockDexieTransactions.length = 0;
+    let nowMs = 1_700_000_000_000;
+    const depositAddress = '0xcccccccccccccccccccccccccccccccccccccccc';
+    mockDexieTransfers.push({
+      id: 'ni-wd-reconcile',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'withdraw',
+      rail: 'near-intents',
+      status: 'pending',
+      amountUsd: '20',
+      depositAddress,
+      createdAt: nowMs,
+      updatedAt: nowMs
+    });
+
+    const nearConfig = {
+      serviceUrl: 'https://one-click.example',
+      spotUsdcTokenId: '0x6d1e7cde53ba9467b783cb7c530ce054',
+      midenAssets: [{ id: 'usdcx', assetId: 'nep141:miden-usdc.omft.near', faucetId: 'mm1usdcxfaucet', decimals: 6 }],
+      chains: [
+        {
+          id: 'hypercore',
+          name: 'HyperCore',
+          addressKind: 'evm',
+          tokens: [{ symbol: 'USDC', assetId: 'nep141:hl-usdc.omft.near', decimals: 6, miden: ['usdcx'] }]
+        }
+      ]
+    };
+    const fetchUserNonFundingLedgerUpdates = jest.fn(async () => []);
+    const infoClient = { fetchUserNonFundingLedgerUpdates } as unknown as PerpsInfoClient;
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => nearConfig as never,
+      requestQuote: jest.fn() as never,
+      fetchStatus: jest.fn(async () => ({ status: 'PENDING_DEPOSIT' })) as never,
+      getNow: () => nowMs,
+      exchangeClient: {} as PerpsExchangeClient,
+      infoClient,
+      transferStore: buildDexiePerpsTransferStore()
+    });
+    const store = buildDexieReconcileStore();
+    const snap = { network: 'mainnet', config: { perps: { isTestnet: false } } } as never;
+
+    nowMs += 30_000;
+    const pass1 = await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      snapshot: snap,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      store
+    });
+    expect(pass1).toEqual({ checked: 1, updated: 0 });
+    expect(mockDexieTransfers[0]!.status).toBe('pending');
+
+    nowMs += 100_000;
+    const pass2 = await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      snapshot: snap,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      store
+    });
+    expect(pass2).toEqual({ checked: 1, updated: 1 });
+    expect(mockDexieTransfers[0]!.status).toBe('failed');
+    expect(mockDexieTransfers[0]!.errorMessage).toBe('Withdrawal was not confirmed on Hyperliquid');
+    expect(await store.listNonTerminal(MIDEN_ACC)).toEqual([]);
+  });
+
+  it('promotes confirmed pending NEAR Intents withdrawals via Hyperliquid spotTransfer and completes deposits via Spot sweep', async () => {
+    mockDexieTransfers.length = 0;
+    mockDexieTransactions.length = 0;
+    let nowMs = 1_700_000_000_000;
+    const wdDepositAddr = '0xcccccccccccccccccccccccccccccccccccccccc';
+    const depDepositAddr = '0xdddddddddddddddddddddddddddddddddddddddd';
+
+    mockDexieTransfers.push(
+      {
+        id: 'ni-wd-confirm-sweep',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'withdraw',
+        rail: 'near-intents',
+        status: 'pending',
+        amountUsd: '20',
+        depositAddress: wdDepositAddr,
+        quoteDeadline: nowMs + 10 * 60_000,
+        createdAt: nowMs,
+        updatedAt: nowMs
+      },
+      {
+        id: 'ni-dep-sweep',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'submitted',
+        amountUsd: '50',
+        depositAddress: depDepositAddr,
+        quoteDeadline: nowMs + 10 * 60_000,
+        createdAt: nowMs,
+        updatedAt: nowMs
+      }
+    );
+
+    const nearConfig = {
+      serviceUrl: 'https://one-click.example',
+      spotUsdcTokenId: '0x6d1e7cde53ba9467b783cb7c530ce054',
+      midenAssets: [{ id: 'usdcx', assetId: 'nep141:miden-usdc.omft.near', faucetId: 'mm1usdcxfaucet', decimals: 6 }],
+      chains: [
+        {
+          id: 'hypercore',
+          name: 'HyperCore',
+          addressKind: 'evm',
+          tokens: [{ symbol: 'USDC', assetId: 'nep141:hl-usdc.omft.near', decimals: 6, miden: ['usdcx'] }]
+        }
+      ]
+    };
+
+    const fetchUserNonFundingLedgerUpdates = jest.fn(async () => [
+      {
+        time: nowMs,
+        hash: '0xspotconfirm-e2e',
+        delta: {
+          type: 'spotTransfer',
+          user: BURNER,
+          destination: wdDepositAddr,
+          token: 'USDC',
+          amount: '20'
+        }
+      }
+    ]);
+    const fetchStatus = jest.fn(async (_cfg: unknown, depositAddr: string) => {
+      if (depositAddr === depDepositAddr) {
+        return {
+          status: 'SUCCESS',
+          swapDetails: { destinationChainTxHashes: [{ hash: '0xdep-hyper' }] }
+        };
+      }
+      return {
+        status: 'SUCCESS',
+        swapDetails: { destinationChainTxHashes: [{ hash: '0xwd-miden' }] }
+      };
+    });
+    const fetchSpotClearinghouseState = jest.fn(async () => ({
+      balances: [{ coin: 'USDC', token: 0, total: '50', hold: '0' }]
+    }));
+    const usdClassTransfer = jest.fn(async () => ({ status: 'ok' }));
+    const infoClient = {
+      fetchUserNonFundingLedgerUpdates,
+      fetchSpotClearinghouseState
+    } as unknown as PerpsInfoClient;
+    const exchangeClient = { usdClassTransfer } as unknown as PerpsExchangeClient;
+
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => nearConfig as never,
+      requestQuote: jest.fn() as never,
+      fetchStatus: fetchStatus as never,
+      getNow: () => nowMs,
+      exchangeClient,
+      infoClient,
+      transferStore: buildDexiePerpsTransferStore()
+    });
+    const store = buildDexieReconcileStore();
+    const snap = { network: 'mainnet', config: { perps: { isTestnet: false } } } as never;
+
+    nowMs += 30_000;
+    const pass1 = await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      snapshot: snap,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(pass1).toEqual({ checked: 2, updated: 2 });
+    expect(mockDexieTransfers[0]!.status).toBe('submitted');
+    expect(mockDexieTransfers[1]!.status).toBe('completed');
+    expect(mockDexieTransfers[1]!.txHash).toBe('0xdep-hyper');
+    expect(usdClassTransfer).toHaveBeenCalledWith('mainnet', MIDEN_ACC, 0, BURNER, '50', true, expect.any(AbortSignal));
+
+    nowMs += 30_000;
+    const pass2 = await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      snapshot: snap,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(pass2).toEqual({ checked: 1, updated: 1 });
+    expect(mockDexieTransfers[0]!.status).toBe('completed');
+    expect(mockDexieTransfers[0]!.txHash).toBe('0xwd-miden');
+    expect(await store.listNonTerminal(MIDEN_ACC)).toEqual([]);
   });
 });

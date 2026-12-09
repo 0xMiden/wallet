@@ -1,4 +1,4 @@
-import React, { FC, useCallback, useEffect, useRef, useState } from 'react';
+import React, { FC, useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
@@ -7,7 +7,12 @@ import { Button, ButtonVariant, Card, ErrorLine } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_RECOVERY_BATCH_SIZE } from 'lib/perps/config';
-import { type DiscoveredBurnerDetail, scanNextPerpsBurnerBatch, scanPerpsBurners } from 'lib/perps/recovery/scanner';
+import {
+  type DiscoveredBurnerDetail,
+  type ScanBurnersResult,
+  scanNextPerpsBurnerBatch,
+  scanPerpsBurners
+} from 'lib/perps/recovery/scanner';
 import { buildWalletPerpsSigner } from 'lib/perps/signing';
 import { usePerpsStore } from 'lib/perps/store';
 import { goBack } from 'lib/woozie';
@@ -29,35 +34,66 @@ export const PerpsRecovery: FC = () => {
   const [highestScanned, setHighestScanned] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const scanGenerationRef = useRef(0);
   const addressCacheRef = useRef<Map<number, Address>>(new Map());
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scanGenerationRef.current += 1;
+      scanAbortRef.current?.abort('unmount');
+      scanAbortRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    scanGenerationRef.current += 1;
+    scanAbortRef.current?.abort('account switched');
+    scanAbortRef.current = null;
     addressCacheRef.current.clear();
+    setScanning(false);
     setDiscovered([]);
     setHighestScanned(null);
     setErrorMsg(null);
   }, [accountPublicKey]);
 
+  const isActiveScan = (generation: number, signal: AbortSignal): boolean =>
+    mountedRef.current && !signal.aborted && scanGenerationRef.current === generation;
+
   const hydrateRecoveredBurners = async (
+    targetAccountPublicKey: string,
     signer: ReturnType<typeof buildWalletPerpsSigner>,
-    recovered: DiscoveredBurnerDetail[]
+    recovered: DiscoveredBurnerDetail[],
+    generation: number,
+    signal: AbortSignal
   ) => {
     if (recovered.length === 0) return;
     setHasRestoredBurners(true);
     if (typeof signer.perpsListBurners === 'function') {
-      const latest = await signer.perpsListBurners(accountPublicKey).catch(() => null);
+      const latest = await signer.perpsListBurners(targetAccountPublicKey).catch(() => null);
+      if (!isActiveScan(generation, signal)) return;
       if (latest) hydrateBurners(latest);
     }
     await Promise.allSettled(recovered.map(item => refreshSnapshot(item.index)));
   };
 
-  const deriveAddress = useCallback(
+  const createDeriveAddress =
+    (targetAccountPublicKey: string, generation: number, signal: AbortSignal) =>
     async (index: number): Promise<Address> => {
+      if (!isActiveScan(generation, signal)) {
+        throw new Error('Perps recovery scan cancelled');
+      }
       const cached = addressCacheRef.current.get(index);
       if (cached) return cached;
       const signer = buildWalletPerpsSigner();
       const batchStart = Math.floor(index / PREVIEW_BATCH_SIZE) * PREVIEW_BATCH_SIZE;
-      const list = await signer.perpsPreviewBurnerAddresses(accountPublicKey, batchStart, PREVIEW_BATCH_SIZE);
+      const list = await signer.perpsPreviewBurnerAddresses(targetAccountPublicKey, batchStart, PREVIEW_BATCH_SIZE);
+      if (!isActiveScan(generation, signal)) {
+        throw new Error('Perps recovery scan cancelled');
+      }
       for (const item of list) {
         addressCacheRef.current.set(item.index, item.address);
       }
@@ -66,59 +102,88 @@ export const PerpsRecovery: FC = () => {
         throw new Error(`Missing derived burner address for index ${index}`);
       }
       return resolved;
-    },
-    [accountPublicKey]
-  );
+    };
 
-  const runGapScan = async () => {
-    if (!infoClient || !accountPublicKey || scanning) return;
+  const executeScan = async (
+    run: (ctx: {
+      targetAccountPublicKey: string;
+      infoClient: NonNullable<typeof infoClient>;
+      signer: ReturnType<typeof buildWalletPerpsSigner>;
+      deriveAddress: (index: number) => Promise<Address>;
+      signal: AbortSignal;
+    }) => Promise<ScanBurnersResult>,
+    onResult: (result: ScanBurnersResult) => void
+  ) => {
+    const client = infoClient;
+    if (!client || !accountPublicKey || scanning) return;
+    scanAbortRef.current?.abort('superseded');
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+    const generation = ++scanGenerationRef.current;
+    const targetAccountPublicKey = accountPublicKey;
+
     setScanning(true);
     setErrorMsg(null);
     const signer = buildWalletPerpsSigner();
     try {
-      const result = await scanPerpsBurners({
-        accountPublicKey,
-        deriveAddress,
-        infoClient,
-        signer
+      const result = await run({
+        targetAccountPublicKey,
+        infoClient: client,
+        signer,
+        deriveAddress: createDeriveAddress(targetAccountPublicKey, generation, controller.signal),
+        signal: controller.signal
       });
-      setDiscovered(result.discovered);
+      if (!isActiveScan(generation, controller.signal)) return;
+      onResult(result);
       setHighestScanned(result.highestScannedIndex);
-      await hydrateRecoveredBurners(signer, result.discovered);
+      await hydrateRecoveredBurners(targetAccountPublicKey, signer, result.discovered, generation, controller.signal);
     } catch {
-      setErrorMsg(t('perpsRecoveryFailed'));
+      if (isActiveScan(generation, controller.signal)) {
+        setErrorMsg(t('perpsRecoveryFailed'));
+      }
     } finally {
-      setScanning(false);
+      if (scanAbortRef.current === controller) {
+        scanAbortRef.current = null;
+      }
+      if (isActiveScan(generation, controller.signal)) {
+        setScanning(false);
+      }
     }
   };
 
-  const scanNextBatch = async () => {
-    if (!infoClient || !accountPublicKey || scanning) return;
-    setScanning(true);
-    setErrorMsg(null);
-    const signer = buildWalletPerpsSigner();
+  const runGapScan = () =>
+    executeScan(
+      ({ targetAccountPublicKey, infoClient: client, signer, deriveAddress, signal }) =>
+        scanPerpsBurners({
+          accountPublicKey: targetAccountPublicKey,
+          deriveAddress,
+          infoClient: client,
+          signer,
+          signal
+        }),
+      result => setDiscovered(result.discovered)
+    );
+
+  const scanNextBatch = () => {
     const startIndex = (highestScanned ?? -1) + 1;
-    try {
-      const result = await scanNextPerpsBurnerBatch({
-        accountPublicKey,
-        startIndex,
-        batchSize: PERPS_RECOVERY_BATCH_SIZE,
-        deriveAddress,
-        infoClient,
-        signer
-      });
-      setDiscovered(prev => {
-        const byIndex = new Map(prev.map(item => [item.index, item]));
-        for (const item of result.discovered) byIndex.set(item.index, item);
-        return Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
-      });
-      setHighestScanned(result.highestScannedIndex);
-      await hydrateRecoveredBurners(signer, result.discovered);
-    } catch {
-      setErrorMsg(t('perpsRecoveryFailed'));
-    } finally {
-      setScanning(false);
-    }
+    return executeScan(
+      ({ targetAccountPublicKey, infoClient: client, signer, deriveAddress, signal }) =>
+        scanNextPerpsBurnerBatch({
+          accountPublicKey: targetAccountPublicKey,
+          startIndex,
+          batchSize: PERPS_RECOVERY_BATCH_SIZE,
+          deriveAddress,
+          infoClient: client,
+          signer,
+          signal
+        }),
+      result =>
+        setDiscovered(prev => {
+          const byIndex = new Map(prev.map(item => [item.index, item]));
+          for (const item of result.discovered) byIndex.set(item.index, item);
+          return Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
+        })
+    );
   };
 
   return (

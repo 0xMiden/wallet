@@ -53,6 +53,7 @@ import * as Passworder from 'lib/miden/passworder';
 import { derivePerpsBurnerKey, MAX_PERPS_BURNER_INDEX, type PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import {
   hashPerpsL1Action,
+  resolveHyperliquidUserChain,
   signPerpsUserActionTypedData,
   signatureToHyperliquidWire,
   type HyperliquidNetwork,
@@ -92,6 +93,7 @@ import {
   HotKeyRotatedOutVerdict,
   ImportedAccountBackup,
   KeyDerivation,
+  PerpsEnsureAgentResult,
   SignEvmOperation,
   WalletAccount,
   WalletBackupMaterial,
@@ -368,7 +370,7 @@ interface HyperCoreDomainScope {
   validateL1Action: (action: unknown, opts: HyperCoreL1SignOpts) => SignValidationResult;
   validateUserAction: (
     action: HyperliquidUserActionPayload,
-    opts: HyperCoreUserSignOpts & { burnerAddress: Address }
+    opts: HyperCoreUserSignOpts & { network: HyperliquidNetwork; burnerAddress: Address }
   ) => SignValidationResult;
   userActionAuthPurpose: (type: 'withdraw3' | 'spotSend') => AuthPurpose;
 }
@@ -3254,9 +3256,15 @@ export class Vault {
     deriveBurner: derivePerpsBurnerKey,
     defaultAlias: idx => `Trading ${idx + 1}`,
     allowVaultAddress: true,
-    validateL1Action: (action, opts) => validatePerpsL1Action(action, { closeOnly: opts.closeOnly }),
+    validateL1Action: (action, opts) =>
+      validatePerpsL1Action(action, {
+        closeOnly: opts.closeOnly,
+        allowedBuilder: opts.allowedBuilder,
+        maxBuilderFeeBps: opts.maxBuilderFeeBps
+      }),
     validateUserAction: (action, opts) =>
       validatePerpsUserAction(action, {
+        network: opts.network,
         closeOnly: opts.closeOnly,
         allowedBuilder: opts.allowedBuilder,
         maxBuilderFeeBps: opts.maxBuilderFeeBps
@@ -3283,6 +3291,7 @@ export class Vault {
       }),
     validateUserAction: (action, opts) =>
       validatePredictionsUserAction(action, {
+        network: opts.network,
         closeOnly: opts.closeOnly,
         burnerAddress: opts.burnerAddress,
         spotUsdcTokenId: opts.spotUsdcTokenId,
@@ -3551,24 +3560,26 @@ export class Vault {
     burnerIndex: number,
     network: HyperliquidNetwork,
     opts: { forceRotate?: boolean } = {}
-  ): Promise<{
-    agentAddress: Address;
-    approveAgentAction: Extract<HyperliquidUserActionPayload, { type: 'approveAgent' }>;
-    signature: HyperliquidWireSignature;
-    nonce: number;
-    alreadyApproved: boolean;
-  }> {
+  ): Promise<PerpsEnsureAgentResult> {
     const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
     return this.enqueuePerpsScope(scope.agentQueues, scopeKey, () =>
       withError(`Failed to prepare ${scope.domainLabel} trading agent`, async () => {
-        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-        const burner = scope.deriveBurner(evmRootKey, burnerIndex);
         const storageKey = scope.agentSecretKeyStrgKey(scopeKey);
 
         let agentRecord: StoredHyperCoreAgentKey | null =
           !opts.forceRotate && (await isStored(storageKey))
             ? await fetchAndDecryptOne<StoredHyperCoreAgentKey>(storageKey, this.vaultKey)
             : null;
+
+        if (agentRecord?.approved) {
+          return {
+            agentAddress: agentRecord.address,
+            alreadyApproved: true
+          };
+        }
+
+        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+        const burner = scope.deriveBurner(evmRootKey, burnerIndex);
 
         if (!agentRecord) {
           let candidateBytes = secp256k1.utils.randomSecretKey();
@@ -3744,29 +3755,35 @@ export class Vault {
     action: unknown,
     opts: HyperCoreL1SignOpts
   ): Promise<{ signature: HyperliquidWireSignature; nonce: number; rawHex: Hex; agentAddress: Address }> {
-    return withError(`Failed to sign ${scope.domainLabel} L1 action`, async () => {
-      if (!scope.allowVaultAddress && opts.vaultAddress !== undefined) {
-        throw new PublicError(`${scope.domainLabel} actions do not support vault addresses`);
-      }
-      const check = scope.validateL1Action(action, opts);
-      if (!check.ok) throw new PublicError(check.reason);
+    const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
+    return this.enqueuePerpsScope(scope.agentQueues, scopeKey, () =>
+      withError(`Failed to sign ${scope.domainLabel} L1 action`, async () => {
+        if (!scope.allowVaultAddress && opts.vaultAddress !== undefined) {
+          throw new PublicError(`${scope.domainLabel} actions do not support vault addresses`);
+        }
+        const check = scope.validateL1Action(action, opts);
+        if (!check.ok) throw new PublicError(check.reason);
 
-      const storageKey = scope.agentSecretKeyStrgKey(perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network));
-      if (!(await isStored(storageKey))) {
-        throw new PublicError('AGENT_NOT_INITIALIZED');
-      }
-      const agent = await fetchAndDecryptOne<StoredHyperCoreAgentKey>(storageKey, this.vaultKey);
-      const nonce = await this.allocateScopedNonce(scope, accountPublicKey, burnerIndex, network);
-      const vaultAddress = scope.allowVaultAddress ? opts.vaultAddress : undefined;
-      const { typedData } = hashPerpsL1Action(network, action, nonce, vaultAddress, opts.expiresAfter);
-      const rawHex = await privateKeyToAccount(agent.privateKey).signTypedData(typedData);
-      return {
-        signature: signatureToHyperliquidWire(rawHex),
-        nonce,
-        rawHex,
-        agentAddress: agent.address
-      };
-    });
+        const storageKey = scope.agentSecretKeyStrgKey(scopeKey);
+        if (!(await isStored(storageKey))) {
+          throw new PublicError('AGENT_NOT_INITIALIZED');
+        }
+        const agent = await fetchAndDecryptOne<StoredHyperCoreAgentKey>(storageKey, this.vaultKey);
+        if (!agent.approved) {
+          throw new PublicError('AGENT_NOT_APPROVED');
+        }
+        const nonce = await this.allocateScopedNonce(scope, accountPublicKey, burnerIndex, network);
+        const vaultAddress = scope.allowVaultAddress ? opts.vaultAddress : undefined;
+        const { typedData } = hashPerpsL1Action(network, action, nonce, vaultAddress, opts.expiresAfter);
+        const rawHex = await privateKeyToAccount(agent.privateKey).signTypedData(typedData);
+        return {
+          signature: signatureToHyperliquidWire(rawHex),
+          nonce,
+          rawHex,
+          agentAddress: agent.address
+        };
+      })
+    );
   }
 
   private signScopedUserAction(
@@ -3788,7 +3805,7 @@ export class Vault {
       const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
       const burner = scope.deriveBurner(evmRootKey, burnerIndex);
 
-      const check = scope.validateUserAction(action, { ...opts, burnerAddress: burner.address });
+      const check = scope.validateUserAction(action, { ...opts, network, burnerAddress: burner.address });
       if (!check.ok) throw new PublicError(check.reason);
 
       if (action.type === 'withdraw3' || action.type === 'spotSend') {
@@ -3802,11 +3819,11 @@ export class Vault {
       }
 
       const allocated = await this.allocateScopedNonce(scope, accountPublicKey, burnerIndex, network);
-      const hyperliquidChain = network === 'mainnet' ? 'Mainnet' : 'Testnet';
+      const { hyperliquidChain, signatureChainId } = resolveHyperliquidUserChain(network, action);
       const payload: HyperliquidUserActionPayload =
         action.type === 'withdraw3' || action.type === 'spotSend'
-          ? { ...action, hyperliquidChain, signatureChainId: '0x66eee', time: allocated }
-          : { ...action, hyperliquidChain, signatureChainId: '0x66eee', nonce: allocated };
+          ? { ...action, hyperliquidChain, signatureChainId, time: allocated }
+          : { ...action, hyperliquidChain, signatureChainId, nonce: allocated };
       const rawHex = await signPerpsUserActionTypedData(privateKeyToAccount(burner.privateKey), network, payload);
       return {
         action: payload,
@@ -3823,7 +3840,13 @@ export class Vault {
     burnerIndex: number,
     network: HyperliquidNetwork,
     action: unknown,
-    opts: { closeOnly: boolean; vaultAddress?: Address; expiresAfter?: number }
+    opts: {
+      closeOnly: boolean;
+      allowedBuilder?: Address;
+      maxBuilderFeeBps?: number;
+      vaultAddress?: Address;
+      expiresAfter?: number;
+    }
   ): Promise<{ signature: HyperliquidWireSignature; nonce: number; rawHex: Hex; agentAddress: Address }> {
     return this.signScopedL1Action(this.perpsDomainScope, accountPublicKey, burnerIndex, network, action, opts);
   }

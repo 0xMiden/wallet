@@ -182,6 +182,7 @@ describe('PerpsOrderEntry', () => {
 
     expect(screen.getByTestId('perps-risk-ribbon')).toHaveAttribute('data-compact', 'false');
 
+    fireEvent.click(screen.getByRole('button', { name: '20x' }));
     fireEvent.click(screen.getByText('perpsShort'));
     fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.005' } });
 
@@ -314,6 +315,323 @@ describe('PerpsOrderEntry', () => {
     }
   });
 
+  it('refreshes snapshot and prevents duplicate submission when multi-leg placeOrder returns partialErrors', async () => {
+    const { goBack } = jest.requireMock('lib/woozie') as { goBack: jest.Mock };
+    mockPlaceOrder.mockResolvedValueOnce({
+      ok: true,
+      reconciled: false,
+      statuses: [
+        { filled: { totalSz: '0.002', avgPx: '100000', oid: 88 } },
+        { error: 'Reduce only order would increase position.' }
+      ],
+      partialErrors: [{ index: 1, error: 'Reduce only order would increase position.' }]
+    });
+
+    usePerpsStore.setState({
+      markets: [
+        BTC_MARKET,
+        { ...BTC_MARKET, assetIndex: 1, coin: 'ETH', markPx: '3500', oraclePx: '3500', midPx: '3500' }
+      ],
+      mids: { BTC: '100000', ETH: '3500' }
+    });
+    const { rerender } = render(<PerpsOrderEntry coin="BTC" />);
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+    fireEvent.change(screen.getByTestId('perps-tp-input'), { target: { value: '110000' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+
+    await waitFor(() => {
+      expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsOrderSubmitFailed');
+    });
+    expect(goBack).not.toHaveBeenCalled();
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+
+    // Navigating to a different market resets partialSubmitted so the new market can be traded.
+    rerender(<PerpsOrderEntry coin="ETH" />);
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    fireEvent.change(screen.getByTestId('perps-tp-input'), { target: { value: '' } });
+    expect(screen.getByTestId('perps-order-swipe')).not.toBeDisabled();
+  });
+
+  it('disables submit for non-finite limit/trigger prices, sub-step zero-lot sizes, and sub-min-notional rounded sizes', () => {
+    usePerpsStore.setState({
+      proMode: true,
+      markets: [{ ...BTC_MARKET, szDecimals: 2 }],
+      mids: { BTC: '99000' }
+    });
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    fireEvent.click(screen.getByText('perpsOrderTypeLimit'));
+    for (const invalidPrice of ['.', '95,000', 'Infinity']) {
+      fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: invalidPrice } });
+      expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+    }
+
+    fireEvent.click(screen.getByText('perpsOrderTypeStopMarket'));
+    for (const invalidPrice of ['.', '95,000', 'Infinity']) {
+      fireEvent.change(screen.getByTestId('perps-trigger-price-input'), { target: { value: invalidPrice } });
+      expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+    }
+
+    // Back to market order: reduceOnly with raw 0.005 rounds to '0' at szDecimals=2 -> disabled.
+    fireEvent.click(screen.getByText('perpsOrderTypeMarket'));
+    fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.005' } });
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+
+    // Non-reduceOnly with raw size passing $10 ($10.395 at 99000) whose quantized size ($9.90) falls below $10 min notional -> disabled.
+    usePerpsStore.setState({
+      markets: [{ ...BTC_MARKET, szDecimals: 4 }],
+      mids: { BTC: '99000' }
+    });
+    fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.000105' } });
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+  });
+
+  it('defaults and locks margin mode to existing open isolated position and skips updateLeverage on reduceOnly and matching leverage', async () => {
+    const isolatedSnap = {
+      ...usePerpsStore.getState().burnerSnapshots[0]!,
+      clearinghouse: {
+        ...usePerpsStore.getState().burnerSnapshots[0]!.clearinghouse!,
+        assetPositions: [
+          {
+            type: 'oneWay' as const,
+            position: {
+              coin: 'BTC',
+              szi: '0.01',
+              leverage: { type: 'isolated' as const, value: 15 },
+              entryPx: '98000',
+              positionValue: '1000',
+              unrealizedPnl: '20',
+              returnOnEquity: '0.2',
+              liquidationPx: '92000',
+              marginUsed: '66.67',
+              maxLeverage: 50
+            }
+          }
+        ]
+      }
+    };
+    usePerpsStore.setState({
+      proMode: true,
+      markets: [
+        BTC_MARKET,
+        { ...BTC_MARKET, assetIndex: 1, coin: 'ETH', markPx: '3500', oraclePx: '3500', midPx: '3500' }
+      ],
+      mids: { BTC: '100000', ETH: '3500' },
+      burnerSnapshots: { 0: isolatedSnap }
+    });
+
+    const { rerender } = render(<PerpsOrderEntry coin="BTC" />);
+
+    const crossRadio = screen.getByRole('radio', { name: 'perpsMarginCross' });
+    const isolatedRadio = screen.getByRole('radio', { name: 'perpsMarginIsolated' });
+    expect(isolatedRadio).toHaveAttribute('aria-checked', 'true');
+    expect(crossRadio).toBeDisabled();
+    expect(isolatedRadio).toBeDisabled();
+    expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '15');
+
+    // Locked while position is open: clicking Cross cannot change margin mode.
+    fireEvent.click(crossRadio);
+    expect(isolatedRadio).toHaveAttribute('aria-checked', 'true');
+
+    // Limit reduceOnly close never invokes updateLeverage before placeOrder.
+    fireEvent.click(screen.getByText('perpsOrderTypeLimit'));
+    fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: '105000' } });
+    fireEvent.click(screen.getByText('perpsShort'));
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orders: [expect.objectContaining({ coin: 'BTC', reduceOnly: true })]
+        })
+      );
+    });
+    expect(mockUpdateLeverage).not.toHaveBeenCalled();
+
+    // Non-reduceOnly order matching existing isolated 15x skips redundant updateLeverage.
+    mockPlaceOrder.mockClear();
+    fireEvent.click(screen.getByTestId('perps-reduce-only-toggle'));
+    fireEvent.click(screen.getByText('perpsLong'));
+    fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: '99000' } });
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+    });
+    expect(mockUpdateLeverage).not.toHaveBeenCalled();
+
+    // Increasing leverage on an open isolated position sends isCross: false (never cross).
+    mockPlaceOrder.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '20x' }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockUpdateLeverage).toHaveBeenCalledWith(
+        'mid1acct',
+        0,
+        '0x1111111111111111111111111111111111111111',
+        0,
+        false,
+        20
+      );
+    });
+
+    // Navigating to ETH (no open position) unlocks margin mode and resets untouched defaults to cross 10x.
+    mockUpdateLeverage.mockClear();
+    mockPlaceOrder.mockClear();
+    rerender(<PerpsOrderEntry coin="ETH" />);
+    expect(screen.getByRole('radio', { name: 'perpsMarginCross' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: 'perpsMarginCross' })).not.toBeDisabled();
+    expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '10');
+
+    fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: '3500' } });
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'perpsMarginIsolated' }));
+    expect(screen.getByRole('radio', { name: 'perpsMarginIsolated' })).toHaveAttribute('aria-checked', 'true');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockUpdateLeverage).toHaveBeenCalledWith(
+        'mid1acct',
+        0,
+        '0x1111111111111111111111111111111111111111',
+        1,
+        false,
+        10
+      );
+    });
+  });
+
+  it('syncs margin mode and leverage when existingPosition arrives asynchronously unless leverage was user-edited', async () => {
+    render(<PerpsOrderEntry coin="BTC" />);
+    expect(screen.getByRole('radio', { name: 'perpsMarginCross' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '10');
+
+    act(() => {
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          0: {
+            ...usePerpsStore.getState().burnerSnapshots[0]!,
+            clearinghouse: {
+              ...usePerpsStore.getState().burnerSnapshots[0]!.clearinghouse!,
+              assetPositions: [
+                {
+                  type: 'oneWay',
+                  position: {
+                    coin: 'BTC',
+                    szi: '-0.02',
+                    leverage: { type: 'isolated', value: 15 },
+                    entryPx: '100000',
+                    positionValue: '2000',
+                    unrealizedPnl: '0',
+                    returnOnEquity: '0',
+                    liquidationPx: '106000',
+                    marginUsed: '133.33',
+                    maxLeverage: 50
+                  }
+                }
+              ]
+            }
+          }
+        }
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: 'perpsMarginIsolated' })).toHaveAttribute('aria-checked', 'true');
+      expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '15');
+    });
+
+    // User-edited leverage is preserved across subsequent snapshot polls.
+    fireEvent.click(screen.getByRole('button', { name: '20x' }));
+    act(() => {
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          0: {
+            ...usePerpsStore.getState().burnerSnapshots[0]!,
+            updatedAt: 99
+          }
+        }
+      });
+    });
+    expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '20');
+  });
+
+  it('computes margin preset fraction sizing with exact decimal BigNumber division instead of binary floats (C-66 / F-71)', () => {
+    const decimalBtc: PerpsMarket = { ...BTC_MARKET, szDecimals: 1, markPx: '100.1' };
+    usePerpsStore.setState({
+      markets: [decimalBtc],
+      mids: { BTC: '100.1' },
+      burnerSnapshots: {
+        0: {
+          ...usePerpsStore.getState().burnerSnapshots[0]!,
+          accountValueUsd: '100.1',
+          withdrawableUsd: '100.1',
+          clearinghouse: {
+            marginSummary: { accountValue: '100.1', totalNtlPos: '0', totalRawUsd: '100.1', totalMarginUsed: '0' },
+            crossMarginSummary: { accountValue: '100.1', totalNtlPos: '0', totalRawUsd: '100.1', totalMarginUsed: '0' },
+            crossMaintenanceMarginUsed: '0',
+            withdrawable: '100.1',
+            assetPositions: [],
+            time: 1
+          }
+        }
+      }
+    });
+
+    render(<PerpsOrderEntry coin="BTC" />);
+    // Default leverage is 10x: (100.1 * 0.75 * 10) / 100.1 === 7.5 exact (JS float produces 7.499999999999999 -> '7.4').
+    fireEvent.click(screen.getByRole('button', { name: '75%' }));
+    expect(screen.getByTestId('perps-size-input')).toHaveValue('7.5');
+
+    // Free-margin subtraction (10.3 - 9.1 = 1.2 exact vs 1.1999999999999993) also avoids float truncation on 100%.
+    act(() => {
+      usePerpsStore.setState({
+        markets: [{ ...BTC_MARKET, szDecimals: 1, markPx: '10' }],
+        mids: { BTC: '10' },
+        burnerSnapshots: {
+          0: {
+            ...usePerpsStore.getState().burnerSnapshots[0]!,
+            accountValueUsd: '10.3',
+            withdrawableUsd: '0',
+            clearinghouse: {
+              marginSummary: { accountValue: '10.3', totalNtlPos: '0', totalRawUsd: '10.3', totalMarginUsed: '9.1' },
+              crossMarginSummary: {
+                accountValue: '10.3',
+                totalNtlPos: '0',
+                totalRawUsd: '10.3',
+                totalMarginUsed: '9.1'
+              },
+              crossMaintenanceMarginUsed: '0',
+              withdrawable: '0',
+              assetPositions: [],
+              time: 1
+            }
+          }
+        }
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: '100%' }));
+    expect(screen.getByTestId('perps-size-input')).toHaveValue('1.2');
+  });
+
   it('initializes from URL query params, validates min notional & closeOnly, and computes One-Way preview variants', () => {
     mockLocationSearch = '?side=short&orderType=limit&price=95000';
     usePerpsStore.setState({
@@ -371,8 +689,8 @@ describe('PerpsOrderEntry', () => {
     fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.005' } });
     expect(screen.getByTestId('perps-one-way-preview')).toHaveTextContent('perpsOneWayEffectIncrease');
 
-    // Below min notional error (<$10 -> e.g. 0.00001 * 95000 = $0.95)
-    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.00001' } });
+    // Below min notional error (<$10 -> e.g. 0.0001 * 95000 = $9.50, valid 4-decimal lot step)
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.0001' } });
     expect(screen.getByText(/perpsMinNotionalError/)).toBeInTheDocument();
     expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
 

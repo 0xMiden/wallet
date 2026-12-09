@@ -1,6 +1,10 @@
 import { isAddress, type Address } from 'viem';
 
-import type { HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
+import {
+  resolveHyperliquidUserChain,
+  type HyperliquidNetwork,
+  type HyperliquidUserActionPayload
+} from 'lib/miden/perps-key/hyperliquid-digest';
 import {
   PerpsSignRuleError,
   planPerpsBurnerEvmSignature,
@@ -183,6 +187,7 @@ export function validatePredictionsL1Action(
 export function validatePredictionsUserAction(
   action: HyperliquidUserActionPayload,
   opts: {
+    network: HyperliquidNetwork;
     closeOnly: boolean;
     burnerAddress: Address;
     spotUsdcTokenId?: string;
@@ -192,6 +197,11 @@ export function validatePredictionsUserAction(
 ): SignValidationResult {
   if (!isPlainRecord(action)) {
     return { ok: false, reason: 'Predictions user action must be an object' };
+  }
+  try {
+    resolveHyperliquidUserChain(opts.network, action);
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : 'Invalid Hyperliquid chain metadata' };
   }
 
   switch (action.type) {

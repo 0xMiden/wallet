@@ -5,11 +5,13 @@ import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import * as Repo from 'lib/miden/repo';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { selectPerpsConfig } from 'lib/remote-config/values';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import { PERPS_DUST_EXPOSURE_USD } from './config';
 import { buildPerpsInfoClient, type PerpsInfoClient } from './info-client';
 import { buildWalletPerpsSigner } from './signing';
-import { usePerpsStore } from './store';
+import { getPerpsLockEpoch, usePerpsStore } from './store';
 import type { PerpsBurnerAccountSnapshot, PerpsUserRole } from './types';
 import { resetUserRoleRateLimiterForTests, tryAcquireUserRoleSlot } from './user-role-rate-limiter';
 
@@ -25,8 +27,8 @@ export function isMissingEvmKeyError(err: unknown): boolean {
   return MISSING_EVM_KEY_ERROR_RE.test(message);
 }
 
-/** Queries Dexie and syncs `hasActiveTransfers` for `accountPublicKey`, returning whether active transfers exist. */
-export async function syncActivePerpsTransfers(accountPublicKey: string): Promise<boolean | undefined> {
+/** Queries Dexie for whether `accountPublicKey` has any non-restored active Perps transfers. */
+export async function queryActivePerpsTransfers(accountPublicKey: string): Promise<boolean | undefined> {
   try {
     const activeRows = await Repo.perpsTransfers
       .filter(
@@ -36,14 +38,101 @@ export async function syncActivePerpsTransfers(accountPublicKey: string): Promis
           ACTIVE_PERPS_TRANSFER_STATUSES.has(row.status)
       )
       .toArray();
-    const active = activeRows.length > 0;
-    const latest = usePerpsStore.getState();
-    if (!latest.hydratedAccountPublicKey || latest.hydratedAccountPublicKey === accountPublicKey) {
-      latest.setHasActiveTransfers(active);
-    }
-    return active;
+    return activeRows.length > 0;
   } catch {
     return undefined;
+  }
+}
+
+function isPerpsWalletScopeActive(
+  accountPublicKey: string,
+  expectedLockEpoch?: number,
+  isCancelled?: () => boolean
+): boolean {
+  if (isCancelled?.()) return false;
+  if (expectedLockEpoch !== undefined && getPerpsLockEpoch() !== expectedLockEpoch) {
+    return false;
+  }
+  const walletState = typeof useWalletStore?.getState === 'function' ? useWalletStore.getState() : undefined;
+  if (walletState) {
+    if (walletState.status === WalletStatus.Locked) {
+      return false;
+    }
+    if (walletState.status === WalletStatus.Ready && walletState.currentAccount?.publicKey !== accountPublicKey) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Returns true when async Perps work for `accountPublicKey` still matches the
+ * active lock epoch, live wallet lock/account state, and Perps store scope.
+ */
+export function isPerpsAccountScopeActive(
+  accountPublicKey: string,
+  expectedLockEpoch?: number,
+  isCancelled?: () => boolean
+): boolean {
+  if (!isPerpsWalletScopeActive(accountPublicKey, expectedLockEpoch, isCancelled)) {
+    return false;
+  }
+  const hydratedAccountPublicKey = usePerpsStore.getState().hydratedAccountPublicKey;
+  return !hydratedAccountPublicKey || hydratedAccountPublicKey === accountPublicKey;
+}
+
+/** Updates `hasActiveTransfers` when `accountPublicKey` scope is still active. */
+export function applyActivePerpsTransfers(
+  accountPublicKey: string,
+  active: boolean | undefined,
+  expectedLockEpoch?: number,
+  isCancelled?: () => boolean
+): void {
+  if (active === undefined) return;
+  if (!isPerpsAccountScopeActive(accountPublicKey, expectedLockEpoch, isCancelled)) return;
+  usePerpsStore.getState().setHasActiveTransfers(active);
+}
+
+/** Queries Dexie and syncs `hasActiveTransfers` for `accountPublicKey`, returning whether active transfers exist. */
+export async function syncActivePerpsTransfers(
+  accountPublicKey: string,
+  expectedLockEpoch = getPerpsLockEpoch(),
+  isCancelled?: () => boolean
+): Promise<boolean | undefined> {
+  if (!isPerpsAccountScopeActive(accountPublicKey, expectedLockEpoch, isCancelled)) {
+    return undefined;
+  }
+  const active = await queryActivePerpsTransfers(accountPublicKey);
+  if (!isPerpsAccountScopeActive(accountPublicKey, expectedLockEpoch, isCancelled)) {
+    return undefined;
+  }
+  if (active !== undefined) {
+    usePerpsStore.getState().setHasActiveTransfers(active);
+  }
+  return active;
+}
+
+/**
+ * Runs a funding execution and keeps `hasActiveTransfers` synchronized across both
+ * active submissions (before subsequent snapshot refreshes) and ambiguous failures
+ * that may have already persisted a pending transfer record in Dexie.
+ */
+export async function runTrackedPerpsTransfer<T extends { transfer?: { status: PerpsTransferStatus } }>(
+  accountPublicKey: string,
+  execute: () => Promise<T>
+): Promise<T> {
+  const lockEpoch = getPerpsLockEpoch();
+  try {
+    const result = await execute();
+    if (result.transfer && ACTIVE_PERPS_TRANSFER_STATUSES.has(result.transfer.status)) {
+      applyActivePerpsTransfers(accountPublicKey, true, lockEpoch);
+    } else {
+      await syncActivePerpsTransfers(accountPublicKey, lockEpoch).catch(() => undefined);
+    }
+    return result;
+  } catch (error) {
+    await syncActivePerpsTransfers(accountPublicKey, lockEpoch).catch(() => undefined);
+    throw error;
   }
 }
 
@@ -132,6 +221,52 @@ export async function fetchBurnerAccountSnapshot(
   return { snapshot, ok: allOk };
 }
 
+export interface RefreshBurnerSnapshotsInput {
+  accountPublicKey: string;
+  infoClient: PerpsInfoClient;
+  burners: readonly PerpsBurnerMetadata[];
+  apiUrl?: string | null;
+  expectedLockEpoch?: number;
+  isCancelled?: () => boolean;
+}
+
+/**
+ * Fetches and applies fresh clearinghouse/spot/order snapshots for `burners`,
+ * dropping stale writes when account or API URL scope changes.
+ */
+export async function refreshPerpsBurnerSnapshots({
+  accountPublicKey,
+  infoClient,
+  burners,
+  apiUrl,
+  expectedLockEpoch = getPerpsLockEpoch(),
+  isCancelled
+}: RefreshBurnerSnapshotsInput): Promise<boolean> {
+  if (!isPerpsAccountScopeActive(accountPublicKey, expectedLockEpoch, isCancelled)) {
+    return false;
+  }
+  const results = await Promise.allSettled(
+    burners.map(async burner => {
+      const existingSnap = usePerpsStore.getState().burnerSnapshots[burner.index];
+      const prevSnapshot =
+        existingSnap && existingSnap.address.toLowerCase() === burner.address.toLowerCase() ? existingSnap : undefined;
+
+      const result = await fetchBurnerAccountSnapshot(infoClient, burner, prevSnapshot);
+      const latest = usePerpsStore.getState();
+      const apiMismatch = Boolean(apiUrl) && Boolean(latest.hydratedApiUrl) && latest.hydratedApiUrl !== apiUrl;
+      if (!isPerpsAccountScopeActive(accountPublicKey, expectedLockEpoch, isCancelled) || apiMismatch) {
+        return false;
+      }
+      if (result.snapshot && result.snapshot !== prevSnapshot) {
+        latest.applyBurnerSnapshot(result.snapshot);
+      }
+      return result.ok;
+    })
+  );
+
+  return results.every(r => r.status === 'fulfilled' && r.value === true);
+}
+
 /**
  * Hydrates Perps burner exposure at router root once the wallet is unlocked so
  * Close-Only Safe Mode and Home position strips survive full browser reloads
@@ -185,6 +320,9 @@ export function usePerpsExposureBootstrap(
       return undefined;
     }
 
+    const lockEpoch = getPerpsLockEpoch();
+    const isWalletScopeActive = () => isPerpsWalletScopeActive(accountPublicKey, lockEpoch, () => cancelled);
+    const isScopeActive = () => isPerpsAccountScopeActive(accountPublicKey, lockEpoch, () => cancelled);
     store.setExposureChecking(true);
 
     const scheduleRetry = (attempt: number) => {
@@ -192,7 +330,7 @@ export function usePerpsExposureBootstrap(
       const delayMs = INITIAL_BOOTSTRAP_RETRY_DELAY_MS * 2 ** attempt;
       retryTimer = setTimeout(() => {
         retryTimer = undefined;
-        if (cancelled) return;
+        if (!isScopeActive()) return;
         void runAttempt(attempt + 1);
       }, delayMs);
     };
@@ -201,10 +339,9 @@ export function usePerpsExposureBootstrap(
       let shouldRetry = false;
       try {
         await usePerpsStore.getState().hydratePrefs();
-        if (cancelled) return;
 
-        const activeTransfers = await syncActivePerpsTransfers(accountPublicKey);
-        if (cancelled) return;
+        const activeTransfers = await syncActivePerpsTransfers(accountPublicKey, lockEpoch, () => cancelled);
+        if (!isWalletScopeActive()) return;
 
         const { acceptedTermsVersion, hasRestoredBurners, exposureHydrated, hydratedAccountPublicKey, hydratedApiUrl } =
           usePerpsStore.getState();
@@ -222,9 +359,10 @@ export function usePerpsExposureBootstrap(
         try {
           list = await signer.perpsListBurners(accountPublicKey);
         } catch (err) {
-          if (cancelled) return;
+          if (!isWalletScopeActive()) return;
           if (isMissingEvmKeyError(err)) {
             const latest = usePerpsStore.getState();
+            latest.setHydratedAccountPublicKey(accountPublicKey, apiUrl);
             latest.setBurnerLoadError('no-evm-key');
             latest.setHasActiveTransfers(false);
             shouldRetry = false;
@@ -232,39 +370,26 @@ export function usePerpsExposureBootstrap(
           }
           throw err;
         }
-        if (cancelled) return;
+        if (!isWalletScopeActive()) return;
         const perpsStore = usePerpsStore.getState();
         perpsStore.setHydratedAccountPublicKey(accountPublicKey, apiUrl);
         perpsStore.hydrateBurners(list);
 
         const infoClient = buildPerpsInfoClient({ apiUrl });
-        const results = await Promise.allSettled(
-          list.map(async burner => {
-            const existingSnap = usePerpsStore.getState().burnerSnapshots[burner.index];
-            const prevSnapshot =
-              existingSnap && existingSnap.address.toLowerCase() === burner.address.toLowerCase()
-                ? existingSnap
-                : undefined;
+        const allOk = await refreshPerpsBurnerSnapshots({
+          accountPublicKey,
+          infoClient,
+          burners: list,
+          apiUrl,
+          isCancelled: () => cancelled
+        });
 
-            const result = await fetchBurnerAccountSnapshot(infoClient, burner, prevSnapshot);
-            const latest = usePerpsStore.getState();
-            if (cancelled || latest.hydratedAccountPublicKey !== accountPublicKey || latest.hydratedApiUrl !== apiUrl) {
-              return false;
-            }
-            if (result.snapshot && result.snapshot !== prevSnapshot) {
-              latest.applyBurnerSnapshot(result.snapshot);
-            }
-            return result.ok;
-          })
-        );
-
-        if (cancelled) return;
+        if (!isScopeActive()) return;
         const latestState = usePerpsStore.getState();
         if (latestState.hydratedAccountPublicKey !== accountPublicKey || latestState.hydratedApiUrl !== apiUrl) {
           return;
         }
 
-        const allOk = results.every(r => r.status === 'fulfilled' && r.value === true);
         if (allOk) {
           latestState.setExposureHydrated(true);
         } else {
@@ -274,7 +399,7 @@ export function usePerpsExposureBootstrap(
         // Fail closed on network/Vault errors and retry up to MAX_BOOTSTRAP_RETRIES
         shouldRetry = !cancelled;
       } finally {
-        if (!cancelled) {
+        if (isScopeActive()) {
           if (shouldRetry && attempt < MAX_BOOTSTRAP_RETRIES) {
             scheduleRetry(attempt);
           } else {

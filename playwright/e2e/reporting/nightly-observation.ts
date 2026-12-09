@@ -26,12 +26,15 @@ export type OperationContext = {
     | 'agglayer-deposit'
     | 'agglayer-withdrawal'
     | 'native-round-trip'
-    | 'registration';
+    | 'registration'
+    | 'perps-deposit'
+    | 'perps-trade'
+    | 'perps-withdraw';
   kind: 'swap' | 'bridge' | 'setup' | 'recovery' | 'other';
   surface?: 'wallet_ui' | 'helper_sdk' | 'wallet_ui_and_helper' | 'unknown';
   sourceRunId?: string;
-  provider?: 'solver' | 'Epoch' | 'NEAR' | 'Circle xReserve' | 'Circle USDCx' | 'AggLayer';
-  sourceNetwork?: 'Miden' | 'Ethereum' | 'Base' | 'Arc' | 'Polygon' | 'Arbitrum';
+  provider?: 'solver' | 'Epoch' | 'NEAR' | 'Circle xReserve' | 'Circle USDCx' | 'AggLayer' | 'Hyperliquid';
+  sourceNetwork?: 'Miden' | 'Ethereum' | 'Base' | 'Arc' | 'Polygon' | 'Arbitrum' | 'HyperCore';
   destinationNetwork?: OperationContext['sourceNetwork'];
 };
 

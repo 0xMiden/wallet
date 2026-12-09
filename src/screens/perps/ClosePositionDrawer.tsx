@@ -1,5 +1,6 @@
 import React, { FC, useMemo, useState } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
@@ -47,10 +48,10 @@ export const ClosePositionDrawer: FC<ClosePositionDrawerProps> = ({
 
   const items = useMemo(() => PCT_FRACTIONS.map(val => ({ id: val, label: formatPctBadge(Number(val)) })), []);
 
-  const absSize = Math.abs(Number(position.szi));
+  const absSizeBn = useMemo(() => new BigNumber(position.szi).abs(), [position.szi]);
   const closeSize = useMemo(
-    () => quantizePerpsSize(absSize * Number(fraction), market.szDecimals),
-    [absSize, fraction, market.szDecimals]
+    () => (absSizeBn.isFinite() ? quantizePerpsSize(absSizeBn.times(fraction), market.szDecimals) : '0'),
+    [absSizeBn, fraction, market.szDecimals]
   );
 
   const handleClose = async () => {

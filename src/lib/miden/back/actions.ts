@@ -1160,9 +1160,11 @@ const HYPERCORE_DOMAINS: Record<HyperCoreDomainKey, HyperCoreDomainSpec> = {
       vault.ensurePerpsAgent(accountPublicKey, burnerIndex, network, opts),
     markAgentApproved: (vault, accountPublicKey, burnerIndex, network, agentAddress) =>
       vault.markPerpsAgentApproved(accountPublicKey, burnerIndex, network, agentAddress),
-    signL1Action: (vault, accountPublicKey, burnerIndex, network, action, opts) =>
+    signL1Action: (vault, accountPublicKey, burnerIndex, network, action, opts, domainConfig) =>
       vault.signPerpsL1Action(accountPublicKey, burnerIndex, network, action, {
         closeOnly: opts.closeOnly,
+        allowedBuilder: domainConfig.builderAddress,
+        maxBuilderFeeBps: domainConfig.maxBuilderFeeBps,
         vaultAddress: opts.vaultAddress,
         expiresAfter: opts.expiresAfter
       }),

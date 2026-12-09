@@ -116,6 +116,104 @@ describe('hyperliquid-digest', () => {
       expect(built.digest).toMatch(/^0x[0-9a-f]{64}$/);
     }
     expect(hyperliquidUserDomain('0x66eee').verifyingContract).toBe(zeroAddress);
+    expect(hyperliquidUserDomain('0x66eee', 'mainnet').chainId).toBe(421614);
+    expect(hyperliquidUserDomain('0x66eee', 'testnet').chainId).toBe(421614);
+    expect(hyperliquidUserDomain('0xa4b1', 'mainnet').chainId).toBe(42161);
     expect(Object.keys(HYPERLIQUID_USER_TYPES)).toHaveLength(5);
+
+    const mainnetA4b1: Parameters<typeof hashPerpsUserAction>[1] = {
+      type: 'usdClassTransfer',
+      hyperliquidChain: 'Mainnet',
+      signatureChainId: '0xa4b1',
+      amount: '50',
+      toPerp: true,
+      nonce: 105
+    };
+    expect(hashPerpsUserAction('mainnet', mainnetA4b1).typedData.domain.chainId).toBe(42161);
+    const sigMainnetA4b1 = await signPerpsUserActionTypedData(burner, 'mainnet', mainnetA4b1);
+    expect((await recoverPerpsUserActionAddress('mainnet', mainnetA4b1, sigMainnetA4b1)).toLowerCase()).toBe(
+      burner.address.toLowerCase()
+    );
+
+    const testnetExplicit: Parameters<typeof hashPerpsUserAction>[1] = {
+      type: 'withdraw3',
+      hyperliquidChain: 'Testnet',
+      signatureChainId: '0x66eee',
+      destination: burner.address,
+      amount: '25',
+      time: 106
+    };
+    const testnetBuilt = hashPerpsUserAction('testnet', testnetExplicit);
+    expect(testnetBuilt.typedData.domain.chainId).toBe(421614);
+    expect(testnetBuilt.typedData.message.hyperliquidChain).toBe('Testnet');
+    const sigTestnet = await signPerpsUserActionTypedData(burner, 'testnet', testnetExplicit);
+    expect((await recoverPerpsUserActionAddress('testnet', testnetExplicit, sigTestnet)).toLowerCase()).toBe(
+      burner.address.toLowerCase()
+    );
+
+    const defaultedTestnet: Parameters<typeof hashPerpsUserAction>[1] = {
+      type: 'usdClassTransfer',
+      amount: '10',
+      toPerp: false,
+      nonce: 107
+    };
+    const defaultedBuilt = hashPerpsUserAction('testnet', defaultedTestnet);
+    expect(defaultedBuilt.typedData.domain.chainId).toBe(421614);
+    expect(defaultedBuilt.typedData.message.hyperliquidChain).toBe('Testnet');
+    const sigDefaulted = await signPerpsUserActionTypedData(burner, 'testnet', defaultedTestnet);
+    expect((await recoverPerpsUserActionAddress('testnet', defaultedTestnet, sigDefaulted)).toLowerCase()).toBe(
+      burner.address.toLowerCase()
+    );
+  });
+
+  it('rejects cross-network hyperliquidChain overrides and malformed signatureChainId in user action digests', async () => {
+    const burner = privateKeyToAccount(TEST_BURNER_KEY);
+    const agentAddr: Address = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+    const crossNetworkAction = {
+      type: 'withdraw3' as const,
+      hyperliquidChain: 'Mainnet' as const,
+      signatureChainId: '0x66eee' as const,
+      destination: agentAddr,
+      amount: '25',
+      time: 102
+    };
+    expect(() => hashPerpsUserAction('testnet', crossNetworkAction)).toThrow();
+    await expect(signPerpsUserActionTypedData(burner, 'testnet', crossNetworkAction)).rejects.toThrow();
+    await expect(recoverPerpsUserActionAddress('testnet', crossNetworkAction, '0x1234')).rejects.toThrow();
+
+    expect(() =>
+      hashPerpsUserAction('mainnet', {
+        type: 'withdraw3',
+        hyperliquidChain: 'Testnet',
+        signatureChainId: '0x66eee',
+        destination: agentAddr,
+        amount: '25',
+        time: 102
+      })
+    ).toThrow();
+    expect(() =>
+      hashPerpsUserAction('testnet', {
+        type: 'withdraw3',
+        hyperliquidChain: 'Testnet',
+        signatureChainId: '0xa4b1',
+        destination: agentAddr,
+        amount: '25',
+        time: 102
+      })
+    ).toThrow();
+    expect(() => hyperliquidUserDomain('0xa4b1', 'testnet')).toThrow();
+    for (const badChainId of ['66eee', '0x066eee', '0x66EEE', '0x66eee_evil', null, 421614]) {
+      expect(() => hyperliquidUserDomain(badChainId as Hex)).toThrow();
+      expect(() =>
+        hashPerpsUserAction('mainnet', {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: badChainId as Hex,
+          destination: agentAddr,
+          amount: '25',
+          time: 102
+        })
+      ).toThrow();
+    }
   });
 });

@@ -1188,9 +1188,9 @@ export interface SignRelayResponse extends WalletMessageBase {
 
 export interface PerpsEnsureAgentResult {
   agentAddress: `0x${string}`;
-  approveAgentAction: Extract<HyperliquidUserActionPayload, { type: 'approveAgent' }>;
-  signature: HyperliquidWireSignature;
-  nonce: number;
+  approveAgentAction?: Extract<HyperliquidUserActionPayload, { type: 'approveAgent' }>;
+  signature?: HyperliquidWireSignature;
+  nonce?: number;
   alreadyApproved: boolean;
 }
 

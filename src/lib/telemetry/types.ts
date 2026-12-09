@@ -264,7 +264,7 @@ export const TELEMETRY_SCREENS = [
 
 export type TelemetryScreen = (typeof TELEMETRY_SCREENS)[number];
 
-/** How the visit was reached. Only route changes from the bottom navigation and Home actions are tagged explicitly. */
+/** How the visit was reached. Explicit labels describe a known route change. */
 export const TELEMETRY_NAV_SOURCES = [
   'initial',
   'push',
@@ -272,7 +272,8 @@ export const TELEMETRY_NAV_SOURCES = [
   'replace',
   'resume',
   'bottom_nav',
-  'home_actions'
+  'home_actions',
+  'edge_swipe'
 ] as const;
 
 export type TelemetryNavSource = (typeof TELEMETRY_NAV_SOURCES)[number];

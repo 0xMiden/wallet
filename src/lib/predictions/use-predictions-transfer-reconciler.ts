@@ -29,7 +29,10 @@ export interface SharedPredictionsTransferReconcileInput {
 export const runSharedPredictionsTransferReconcile =
   createSharedTransferReconciler<SharedPredictionsTransferReconcileInput>({
     featureSection: 'predictions',
-    isCloseOnlyFromSnapshot: snapshot => predictionsTradeAvailability(snapshot).state !== 'available',
+    isCloseOnlyFromSnapshot: snapshot => {
+      const availability = predictionsTradeAvailability(snapshot);
+      return availability.state === 'unavailable' && availability.reason !== 'pending';
+    },
     reconcile: reconcilePredictionsTransfers,
     syncActiveTransfers: syncActivePredictionsTransfers
   });

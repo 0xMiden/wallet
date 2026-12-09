@@ -1589,6 +1589,7 @@ export const initiateBridgedReceiveTransaction = async (args: {
   sourceSymbol: string;
   outputAmount?: string;
   outputSymbol?: string;
+  pendingRelayDepositId?: string;
   operation?: BridgeOperationInput;
 }): Promise<string> => {
   const walletScope = args.operation ? captureBridgeWalletScope() : undefined;
@@ -1603,6 +1604,8 @@ export const initiateBridgedReceiveTransaction = async (args: {
     args.outputAmount,
     args.outputSymbol
   );
+  // A pending deposit and its tracking row share a durable identity across the storage handoff.
+  if (args.pendingRelayDepositId !== undefined) dbTransaction.id = args.pendingRelayDepositId;
   dbTransaction.extraInputs.sourceChainId = args.sourceChainId;
   if (args.provider === 'agglayer') {
     if (!args.agglayerRoute) throw new Error('AggLayer recovery values are required');

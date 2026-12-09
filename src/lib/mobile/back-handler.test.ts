@@ -232,13 +232,15 @@ describe('back-handler', () => {
 });
 
 describe('back-handler overlay tier', () => {
-  async function setup(android = false) {
+  type BackPayload = { canGoBack: boolean; source?: unknown };
+
+  async function setup(android = false, ios = !android) {
     jest.resetModules();
-    let backButtonCallback: (() => void) | null = null;
+    let backButtonCallback: ((payload?: BackPayload) => void) | null = null;
     const minimizeApp = jest.fn();
     jest.doMock('@capacitor/app', () => ({
       App: {
-        addListener: jest.fn().mockImplementation((event: string, callback: () => void) => {
+        addListener: jest.fn().mockImplementation((event: string, callback: (payload?: BackPayload) => void) => {
           if (event === 'backButton') {
             backButtonCallback = callback;
           }
@@ -249,12 +251,35 @@ describe('back-handler overlay tier', () => {
     }));
     jest.doMock('lib/platform', () => ({
       isMobile: jest.fn().mockReturnValue(true),
-      isAndroid: jest.fn().mockReturnValue(android)
+      isAndroid: jest.fn().mockReturnValue(android),
+      isIOS: jest.fn().mockReturnValue(ios)
     }));
     const { initMobileBackHandler, registerMobileBackHandler } = await import('./back-handler');
     await initMobileBackHandler();
-    return { register: registerMobileBackHandler, back: () => backButtonCallback!(), minimizeApp };
+    return {
+      register: registerMobileBackHandler,
+      back: (payload?: BackPayload) => backButtonCallback!(payload),
+      minimizeApp
+    };
   }
+
+  it.each([
+    { android: false, ios: true, source: 'edge_swipe', expected: ['edge_swipe'] },
+    { android: false, ios: true, source: 'unknown', expected: [] },
+    { android: true, ios: false, source: 'edge_swipe', expected: [] },
+    { android: false, ios: false, source: 'edge_swipe', expected: [] }
+  ])('passes closed iOS source to page handlers only (%j)', async ({ android, ios, source, expected }) => {
+    const { register, back } = await setup(android, ios);
+    const overlay = jest.fn(() => false);
+    const page = jest.fn(() => true);
+    register(overlay, { overlay: true });
+    register(page);
+
+    back({ canGoBack: true, source });
+
+    expect(overlay.mock.calls).toEqual([[]]);
+    expect(page.mock.calls).toEqual([expected]);
+  });
 
   it('consumes iOS back before dispatch while the background lock cover is pending', async () => {
     const { register, back, minimizeApp } = await setup();

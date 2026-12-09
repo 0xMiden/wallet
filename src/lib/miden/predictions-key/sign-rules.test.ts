@@ -162,7 +162,13 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           amount: '15',
           time: 1
         },
-        { closeOnly: true, burnerAddress: BURNER, spotUsdcTokenId: SPOT_USDC_TOKEN_ID, maxBuilderFeeBps: 1 }
+        {
+          network: 'mainnet',
+          closeOnly: true,
+          burnerAddress: BURNER,
+          spotUsdcTokenId: SPOT_USDC_TOKEN_ID,
+          maxBuilderFeeBps: 1
+        }
       ).ok
     ).toBe(true);
 
@@ -176,7 +182,13 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           amount: '15',
           time: 1
         },
-        { closeOnly: true, burnerAddress: BURNER, spotUsdcTokenId: SPOT_USDC_TOKEN_ID, maxBuilderFeeBps: 1 }
+        {
+          network: 'mainnet',
+          closeOnly: true,
+          burnerAddress: BURNER,
+          spotUsdcTokenId: SPOT_USDC_TOKEN_ID,
+          maxBuilderFeeBps: 1
+        }
       ).ok
     ).toBe(false);
 
@@ -190,7 +202,7 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           toPerp: true,
           nonce: 1
         },
-        { closeOnly: true, burnerAddress: BURNER, maxBuilderFeeBps: 0 }
+        { network: 'mainnet', closeOnly: true, burnerAddress: BURNER, maxBuilderFeeBps: 0 }
       ).ok
     ).toBe(true);
   });
@@ -208,6 +220,7 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
 
     expect(
       validatePredictionsUserAction(spotPayload, {
+        network: 'mainnet',
         closeOnly: true,
         burnerAddress: BURNER,
         spotUsdcTokenId: undefined,
@@ -218,18 +231,54 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
     expect(
       validatePredictionsUserAction(
         { ...spotPayload, token: 'USDC:0xeb62eee3685fc4c43992febcd9e75443' },
-        { closeOnly: true, burnerAddress: BURNER, spotUsdcTokenId: SPOT_USDC_TOKEN_ID, maxBuilderFeeBps: 0 }
+        {
+          network: 'mainnet',
+          closeOnly: true,
+          burnerAddress: BURNER,
+          spotUsdcTokenId: SPOT_USDC_TOKEN_ID,
+          maxBuilderFeeBps: 0
+        }
       ).ok
     ).toBe(false);
 
     expect(
       validatePredictionsUserAction(spotPayload, {
+        network: 'mainnet',
         closeOnly: true,
         burnerAddress: BURNER,
         spotUsdcTokenId: SPOT_USDC_TOKEN_ID,
         maxBuilderFeeBps: 0
       }).ok
     ).toBe(true);
+  });
+
+  it('rejects cross-network hyperliquidChain and disallowed signatureChainId in user actions', () => {
+    expect(
+      validatePredictionsUserAction(
+        {
+          type: 'usdClassTransfer',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          amount: '10',
+          toPerp: true,
+          nonce: 1
+        },
+        { network: 'testnet', closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 0 }
+      ).ok
+    ).toBe(false);
+    expect(
+      validatePredictionsUserAction(
+        {
+          type: 'usdClassTransfer',
+          hyperliquidChain: 'Testnet',
+          signatureChainId: '0xa4b1',
+          amount: '10',
+          toPerp: true,
+          nonce: 1
+        },
+        { network: 'testnet', closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 0 }
+      ).ok
+    ).toBe(false);
   });
 
   it('validates approveBuilderFee using exact integer tenths-of-bps math and rejects rounding bypasses', () => {
@@ -249,7 +298,7 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           maxFeeRate: '0.01%',
           nonce: 1
         },
-        { closeOnly: false, burnerAddress: BURNER, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
+        { network: 'mainnet', closeOnly: false, burnerAddress: BURNER, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(true);
 
@@ -263,7 +312,7 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           maxFeeRate: '0.011%',
           nonce: 1
         },
-        { closeOnly: false, burnerAddress: BURNER, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
+        { network: 'mainnet', closeOnly: false, burnerAddress: BURNER, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(false);
 
@@ -277,7 +326,7 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           maxFeeRate: '0%',
           nonce: 1
         },
-        { closeOnly: true, burnerAddress: BURNER, allowedBuilder: BUILDER, maxBuilderFeeBps: 10 }
+        { network: 'mainnet', closeOnly: true, burnerAddress: BURNER, allowedBuilder: BUILDER, maxBuilderFeeBps: 10 }
       ).ok
     ).toBe(false);
 
@@ -291,7 +340,7 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           agentName: 'x',
           nonce: 1
         },
-        { closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
+        { network: 'mainnet', closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(false);
   });
@@ -382,7 +431,7 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           toPerp: false,
           nonce: 1
         },
-        { closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
+        { network: 'mainnet', closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(false);
     expect(
@@ -395,7 +444,7 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           amount: '5',
           time: 1
         },
-        { closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
+        { network: 'mainnet', closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(false);
     expect(
@@ -408,7 +457,7 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           amount: '0',
           time: 1
         },
-        { closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
+        { network: 'mainnet', closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(false);
     expect(
@@ -422,7 +471,13 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           amount: '5',
           time: 1
         },
-        { closeOnly: false, burnerAddress: BURNER, spotUsdcTokenId: SPOT_USDC_TOKEN_ID, maxBuilderFeeBps: 1 }
+        {
+          network: 'mainnet',
+          closeOnly: false,
+          burnerAddress: BURNER,
+          spotUsdcTokenId: SPOT_USDC_TOKEN_ID,
+          maxBuilderFeeBps: 1
+        }
       ).ok
     ).toBe(false);
     expect(
@@ -435,13 +490,13 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
           maxFeeRate: '0.01%',
           nonce: 1
         },
-        { closeOnly: false, burnerAddress: BURNER, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
+        { network: 'mainnet', closeOnly: false, burnerAddress: BURNER, allowedBuilder: BUILDER, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(false);
     expect(
       validatePredictionsUserAction(
         { type: 'unknown' } as unknown as Parameters<typeof validatePredictionsUserAction>[0],
-        { closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
+        { network: 'mainnet', closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(false);
   });

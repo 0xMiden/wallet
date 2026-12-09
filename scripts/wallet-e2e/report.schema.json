@@ -212,7 +212,7 @@
       }
     },
     "stages": {"type": "array", "items": {"$ref": "#/$defs/stage"}, "maxItems": 32},
-    "invocations": {"type": "array", "items": {"$ref": "#/$defs/invocation"}, "maxItems": 17}
+    "invocations": {"type": "array", "items": {"$ref": "#/$defs/invocation"}, "maxItems": 18}
   },
   "$defs": {
     "id": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$", "maxLength": 20},
@@ -365,7 +365,8 @@
         "mainnet-1click-loop.spec.ts",
         "mainnet-round-trip.spec.ts",
         "mainnet-bridge-loop.spec.ts",
-        "mainnet-agglayer-loop.spec.ts"
+        "mainnet-agglayer-loop.spec.ts",
+        "mainnet-perps-loop.spec.ts"
       ]
     },
     "operationKind": {"enum": ["swap", "bridge", "setup", "recovery", "other"]},
@@ -388,7 +389,10 @@
         "agglayer-deposit",
         "agglayer-withdrawal",
         "native-round-trip",
-        "registration"
+        "registration",
+        "perps-deposit",
+        "perps-trade",
+        "perps-withdraw"
       ]
     },
     "mode": {"enum": ["authorize_recovery_return", "recover", "prepare", "forward", "reverse", "round_trip"]},
@@ -410,7 +414,8 @@
         "near-reverse",
         "native-round-trip",
         "usdcx-round-trip",
-        "agglayer-round-trip"
+        "agglayer-round-trip",
+        "perps-round-trip"
       ]
     },
     "tokenSymbol": {
@@ -806,7 +811,7 @@
             "bridge_completion_asserted"
           ]
         },
-        "provider": {"enum": [null, "solver", "Epoch", "NEAR", "Circle xReserve", "Circle USDCx", "AggLayer"]},
+        "provider": {"enum": [null, "solver", "Epoch", "NEAR", "Circle xReserve", "Circle USDCx", "AggLayer", "Hyperliquid"]},
         "sourceNetwork": {
           "enum": [
             null,
@@ -821,7 +826,8 @@
             "Monad",
             "BNB",
             "Near",
-            "OP Mainnet"
+            "OP Mainnet",
+            "HyperCore"
           ]
         },
         "destinationNetwork": {
@@ -838,7 +844,8 @@
             "Monad",
             "BNB",
             "Near",
-            "OP Mainnet"
+            "OP Mainnet",
+            "HyperCore"
           ]
         },
         "offered": {
@@ -980,7 +987,8 @@
             "register the two long-lived mainnet accounts",
             "plain and guardian exchange one base unit of the native asset",
             "loops the minimum on every mainnet USDCx route",
-            "loops ETH from Ethereum to Miden and back over AggLayer"
+            "loops ETH from Ethereum to Miden and back over AggLayer",
+            "loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx claim"
           ]
         },
         "project": {"const": "default"},
@@ -1011,7 +1019,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/invocationId"},
         "mode": {"$ref": "#/$defs/mode"},
-        "suite": {"enum": ["solver", "epoch", "near", "native", "usdcx", "agglayer"]},
+        "suite": {"enum": ["solver", "epoch", "near", "native", "usdcx", "agglayer", "perps"]},
         "spec": {"$ref": "#/$defs/spec"},
         "shard": {
           "anyOf": [

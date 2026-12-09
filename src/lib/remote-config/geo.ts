@@ -69,7 +69,7 @@ export function retainedStartupRequestFailure(
   return BOUNDED_JSON_FAILURES.find(value => value === failure);
 }
 
-/** A failed startup decision keeps geo-gated features off until the page restarts; the wallet stays open. */
+/** A failed startup decision keeps geo-gated features off while the wallet stays open. */
 export type GeoLookup =
   | { state: 'loading' }
   | { state: 'failed'; diagnostics?: StartupEligibilityDiagnostics }

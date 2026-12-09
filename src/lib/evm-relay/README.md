@@ -252,14 +252,18 @@ A throw of `feeFor` ends that send before any read or signature, and the next qu
 `feeFor` together are a `TypeError`. A flow that can put all calls in one batch
 (`sendCalls([approve, bridgeCall])`) pays one fee and needs no `feeFor`.
 
+`checkCalls(calls)` is an optional flow-specific guard. It runs on the calls of each send before `feeFor` and before
+the submitter reads relay state or signs. A refusal is passed to the caller, and no quote or signature is requested.
+
 ## The integration point of a flow that sends its own transactions: the relay provider (`provider.ts`)
 
 A bridge flow that sends its own transactions through an EIP-1193 provider (the Agglayer helpers of
 `lib/bridge/providers`) or a viem `WalletClient` (the Epoch SDK) gets the relay provider in the place of the
 WalletConnect provider. The provider is a thin adapter over the submitter: it adds no relay rule of its own.
 
-- `createRelayProvider({ chain, address, rpcUrl, sign, beforeSign?, onJob?, fee?, feeFor? })` gives
-  `{ chainId, address, request, sendCalls, submitter }`. It builds one submitter from the same options (tests also
+- `createRelayProvider({ chain, address, rpcUrl, sign, beforeSign?, onJob?, checkCalls?, fee?, feeFor? })` gives
+  `{ chainId, address, request, sendCalls, submitter }`. `checkCalls` sees the calls about to be signed before a fee
+  quote or any relay read, and a throw stops that send. It builds one submitter from the same options (tests also
   inject the submitter's dependencies and `readRpc`). `beforeSign` and `onJob` go to EACH `submit`, so a flow that
   uses the provider also gets the review check and the durable job reference. A provider `fee` pays only the send
   that uses its quoted sequence; a later send with it is refused as `quote-expired` before signing. Use `feeFor` when
@@ -275,8 +279,20 @@ WalletConnect provider. The provider is a thin adapter over the submitter: it ad
   - The read methods of `RELAY_READ_METHODS` (`rpc.ts`) go to `rpcUrl`, as in the native Reown shim. An RPC error
     keeps its code and data. A later change should share this read forwarding with `buildNativeReownProvider`
     (`lib/walletconnect/native.ts`).
-  - Every other method (`personal_sign`, `eth_signTypedData_v4`, `wallet_sendCalls`, a switch to another chain, ...)
-    rejects with an EIP-1193 error of code 4200.
+  - EIP-5792, so that a flow which sends several calls for one user action sends them as ONE relay batch:
+    - `wallet_getCapabilities`: `{ <own chain>: { atomic: { status: "supported" } } }`. A relay batch is atomic.
+      Another account gives 4100; a list of other chains only gives `{}`.
+    - `wallet_sendCalls`: the calls of the request go to `sendCalls` as one batch. It resolves when the batch is
+      mined, as `eth_sendTransaction` does, with `{ id }`: the mined transaction hash. Another sender gives 4100; a
+      capability that is not optional gives 4200; bad parameters give -32602.
+    - `wallet_getCallsStatus`: the one receipt of a batch that this provider sent, read from `rpcUrl` (status 200,
+      or 500 for a reverted receipt, or 100 while the endpoint has no receipt yet). Another id gives -32602.
+    - The provider keeps the calls of each `wallet_sendCalls` request that it took. An `eth_sendTransaction` of one of
+      those calls is refused: with the error of the batch when the batch failed, else with 4100. A
+      `wallet_sendCalls` with one of those calls is refused with the error of the batch while its end is not known.
+      See "One batch for the Epoch deposit" below.
+  - Every other method (`personal_sign`, `eth_signTypedData_v4`, a switch to another chain, ...) rejects with an
+    EIP-1193 error of code 4200.
 - `sendCalls(calls)` relays several calls in one batch and gives the mined hash. A `TypeError` of the submitter or of
   `feeFor` (a call that it cannot take) becomes -32602.
 - Every relay error goes to the caller as it is. viem wraps a provider error in its own RPC error types; the typed
@@ -332,8 +348,9 @@ The EVM-collateral deposit of `solveIntent` (Epoch SDK 2.0.1) calls these on the
 | --- | --- |
 | `walletClient.chain` (id, default RPC), `walletClient.account` (address, type `json-rpc`) | Fields of the client: the source chain with the wallet's RPC, and the relay address |
 | `shouldUseGaslessRelay` (account type) | `json-rpc`, not `local`: the SDK does not take the gasless path, so it asks for no `signTypedData` (sponsor signature) and no `signAuthorization` |
-| `getCapabilities` → `wallet_getCapabilities` (only for approve + deposit) | Refused with 4200, so the SDK picks `sequential-tx` and sends no `wallet_sendCalls` |
-| `sendTransactionSync` for each deposit call (approve, then `depositERC20AndRegister`; one call for native) | `eth_chainId` (the source chain), `eth_sendTransaction` (one relay batch, resolves with the mined hash), then `eth_getTransactionReceipt` through the chain RPC |
+| `getCapabilities` → `wallet_getCapabilities` (only for approve + deposit) | Atomic batches are supported, so the SDK picks `atomic` |
+| `sendCalls` → `wallet_sendCalls`, then `waitForCallsStatus` → `wallet_getCallsStatus` (approve + deposit) | ONE relay batch with the two calls (one fee in `deduct` mode); it resolves with the mined hash as the id, and the status gives the one receipt |
+| `sendTransactionSync` (one call: the native deposit, or an ERC-20 deposit whose allowance is sufficient) | `eth_chainId` (the source chain), `eth_sendTransaction` (one relay batch, resolves with the mined hash), then `eth_getTransactionReceipt` through the chain RPC |
 | `switchChain` (only in the no-lock execution path) | `wallet_switchEthereumChain` to its own chain is `null`; another chain is refused with 4200 |
 | Reads (`allowance`, `getCode`, forced-withdrawal status, lock balances, receipt wait with 3 confirmations) | The SDK's own HTTP public clients on `walletClient.chain.rpcUrls.default`, not the wallet client |
 
@@ -349,10 +366,19 @@ before. The reconciler then reads the job
 
 Recovery (`initateDepositWithdrawal`, `disableForcedWithdrawal`, `withdrawToken`, the `register` of a retry) uses
 `writeContract`, which is `eth_chainId` and one `eth_sendTransaction`. No call of these paths needs a signature that
-the relay key cannot give. The relay does not answer EIP-5792 on purpose: after a failed `wallet_sendCalls` the SDK
-sends the same calls again one by one, which can run a deposit twice when the batch outcome is not known.
+the relay key cannot give.
 Recovery entry points accept an optional `{ relayFeeFor }` callback for relay sponsors. In `deduct` mode it supplies
 the reviewed fee for each recovery send before signing; external-wallet sponsors do not use it.
+
+**One batch for the Epoch deposit.** The relay answers EIP-5792, so `approve` and the deposit go as one relay batch.
+One hazard comes with it: after a failed `wallet_sendCalls` the SDK sends the same calls again one by one
+(`depositToCompact`), which can run a deposit twice when the batch outcome is not known. The provider closes it: it
+keeps the calls of each batch that it took, and refuses a later `eth_sendTransaction` of one of them before anything
+is signed, in every gas mode (with the error of the batch when the batch failed, else 4100). A later
+`wallet_sendCalls` with one of them is refused too while the outcome of the batch is not known; after a batch that
+failed with no job, or that succeeded, the same calls can be sent again. So a failed batch fails the deposit, and
+the store's open-job watch follows a batch whose outcome is not known. `lib/epoch/relay-source.test.ts` runs the SDK's own batch and single-send functions
+over the relay provider and pins this.
 
 The Compact, the deposit token and the Compact's `register` are targets of the batch: a chain whose `allowedTargets`
 is not null must name them.
