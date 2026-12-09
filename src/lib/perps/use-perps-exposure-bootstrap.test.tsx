@@ -8,9 +8,11 @@ import { useWalletStore } from 'lib/store';
 
 import {
   fetchBurnerAccountSnapshot,
+  isMissingEvmKeyError,
   refreshPerpsBurnerSnapshots,
   resetFetchUserRoleRateLimiterForTests,
   runTrackedPerpsTransfer,
+  syncActivePerpsTransfers,
   usePerpsExposureBootstrap
 } from './use-perps-exposure-bootstrap';
 
@@ -551,6 +553,42 @@ describe('usePerpsExposureBootstrap', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('recognizes spot exposure without inventing a USDC balance or looking up the user role', async () => {
+    const infoClient = {
+      fetchClearinghouseState: mockFetchClearinghouseState,
+      fetchSpotClearinghouseState: mockFetchSpotClearinghouseState,
+      fetchFrontendOpenOrders: mockFetchFrontendOpenOrders,
+      fetchUserRole: mockFetchUserRole
+    } as unknown as Parameters<typeof fetchBurnerAccountSnapshot>[0];
+    mockFetchClearinghouseState.mockResolvedValueOnce(null);
+    mockFetchSpotClearinghouseState.mockResolvedValueOnce({
+      balances: [{ coin: 'ETH', token: 1, total: '1', hold: '0' }]
+    });
+    mockFetchFrontendOpenOrders.mockResolvedValueOnce([]);
+
+    const result = await fetchBurnerAccountSnapshot(infoClient, { index: 0, address: B0 });
+    expect(result).toMatchObject({
+      ok: true,
+      snapshot: { activated: true, userRole: 'user', spotUsdcUsd: '0', withdrawableUsd: '0' }
+    });
+    expect(mockFetchUserRole).not.toHaveBeenCalled();
+  });
+
+  it('preserves active-transfer state when the local transfer lookup fails', async () => {
+    usePerpsStore.getState().setHasActiveTransfers(true);
+    dexieToArrayDelay = async () => {
+      throw new Error('Database unavailable');
+    };
+
+    await expect(syncActivePerpsTransfers('miden-acc-1')).resolves.toBeUndefined();
+    expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
+  });
+
+  it('classifies a missing key only when the error actually describes one', () => {
+    expect(isMissingEvmKeyError('EVM key not found')).toBe(true);
+    expect(isMissingEvmKeyError({})).toBe(false);
   });
 
   it('marks hasActiveTransfers and hasAnyExposure true when non-terminal non-restored perpsTransfers exist despite $0 HyperCore balance', async () => {

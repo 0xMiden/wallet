@@ -75,6 +75,39 @@ const CCTP: PerpsCctpFundingConfig = {
 };
 
 describe('validatePerpsL1Action', () => {
+  it.each([
+    [null, 'Invalid L1 action payload'],
+    [{ type: 'order', orders: [] }, 'Malformed orders payload'],
+    [{ type: 'order', orders: [{}] }, 'Malformed orders payload'],
+    [{ type: 'order', orders: [{ r: false }], builder: null }, 'Malformed order builder payload'],
+    [{ type: 'modify' }, 'Malformed modify payload'],
+    [{ type: 'batchModify', modifies: [] }, 'Malformed batchModify payload'],
+    [{ type: 'batchModify', modifies: [{}] }, 'Malformed batchModify payload'],
+    [{ type: 'updateIsolatedMargin', ntli: 0 }, 'Malformed isolated margin adjustment'],
+    [{ type: 'updateLeverage', leverage: 0 }, 'Malformed leverage payload'],
+    [{ type: 'cancel', cancels: [] }, 'Malformed cancel payload']
+  ])('rejects malformed input %j', (action, reason) => {
+    expect(validatePerpsL1Action(action, { closeOnly: false })).toEqual({ ok: false, reason });
+  });
+
+  it.each([
+    [{ type: 'modify', order: { r: false } }, 'Close-Only mode permits reduceOnly modify only'],
+    [
+      { type: 'batchModify', modifies: [{ order: { r: true } }, { order: { r: false } }] },
+      'Close-Only mode permits reduceOnly batchModify only'
+    ]
+  ])('rejects non-reducing amendments in Close-Only mode %j', (action, reason) => {
+    expect(validatePerpsL1Action(action, { closeOnly: true })).toEqual({ ok: false, reason });
+  });
+
+  it.each([
+    { type: 'modify', order: { r: true } },
+    { type: 'batchModify', modifies: [{ order: { r: true } }] },
+    { type: 'scheduleCancel' }
+  ])('allows supported maintenance in Close-Only mode %j', action => {
+    expect(validatePerpsL1Action(action, { closeOnly: true })).toEqual({ ok: true });
+  });
+
   it('allows normal open orders, leverage updates, and cancels when closeOnly is false', () => {
     expect(
       validatePerpsL1Action(
@@ -214,6 +247,34 @@ describe('validatePerpsL1Action', () => {
 });
 
 describe('validatePerpsUserAction', () => {
+  it.each([
+    [null, 'Invalid user action payload'],
+    [{ type: 'unrecognized' }, 'Unsupported user action type: unrecognized'],
+    [{ type: 'usdClassTransfer', toPerp: true, amount: 10 }, 'Malformed usdClassTransfer payload'],
+    [{ type: 'usdClassTransfer', toPerp: true, amount: 'invalid' }, 'Malformed usdClassTransfer payload'],
+    [{ type: 'withdraw3', destination: BURNER, amount: '0' }, 'Malformed withdraw3 payload'],
+    [{ type: 'spotSend', destination: BURNER, token: 'BTC', amount: '1' }, 'Malformed spotSend payload'],
+    [{ type: 'approveBuilderFee', builder: 'invalid', maxFeeRate: '0%' }, 'Malformed builder address'],
+    [{ type: 'approveBuilderFee', builder: BURNER, maxFeeRate: '0%' }, 'Builder address does not match remote config'],
+    [
+      { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0.1' },
+      'Builder fee exceeds configured maxBuilderFeeBps'
+    ],
+    [
+      { type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: '0.00001%' },
+      'Builder fee exceeds configured maxBuilderFeeBps'
+    ]
+  ])('rejects invalid user actions %j', (action, reason) => {
+    expect(
+      validatePerpsUserAction(action, {
+        network: 'mainnet',
+        closeOnly: false,
+        allowedBuilder: FEE_RECIPIENT,
+        maxBuilderFeeBps: 10
+      })
+    ).toEqual({ ok: false, reason });
+  });
+
   it('always rejects caller-supplied approveAgent payloads', () => {
     expect(
       validatePerpsUserAction(
@@ -451,6 +512,35 @@ describe('planPerpsBurnerEvmSignature', () => {
     salt: SALT,
     deadline: NOW + 600
   };
+
+  it.each([
+    [null, 'request'],
+    [{ op: 'authorization', chainId: CCTP.chainId, nonce: -1 }, 'nonce'],
+    [{ op: 'authorization', chainId: arc.id, nonce: 0 }, 'chain-id'],
+    [{ op: 'unknown', chainId: CCTP.chainId }, 'op'],
+    [{ ...validDepositBatch, calls: [] }, 'calls'],
+    [{ ...validDepositBatch, calls: [null, validDepositBatch.calls[1]] }, 'calls'],
+    [{ ...validDepositBatch, calls: [{ to: zeroAddress }, validDepositBatch.calls[1]] }, 'call-to'],
+    [{ ...validDepositBatch, calls: [{ to: USDC, data: 'invalid' }, validDepositBatch.calls[1]] }, 'call-data'],
+    [
+      { ...validDepositBatch, calls: [{ ...validDepositBatch.calls[0], value: '-1' }, validDepositBatch.calls[1]] },
+      'call-value'
+    ],
+    [{ ...validDepositBatch, batchNonce: '0' }, 'batch-nonce'],
+    [{ ...validDepositBatch, salt: '0x' }, 'salt'],
+    [{ ...validDepositBatch, deadline: NOW }, 'deadline'],
+    [{ ...validDepositBatch, deadline: NOW + 2 * 86_400 }, 'deadline']
+  ])('refuses invalid signing request %j', (request, reason) => {
+    expect(() =>
+      planPerpsBurnerEvmSignature(request, {
+        burnerAddress: BURNER,
+        cctpConfig: CCTP,
+        relayConfig: RELAY,
+        nowSeconds: NOW,
+        closeOnly: false
+      })
+    ).toThrow(`Perps EVM signature refused: ${reason}`);
+  });
 
   it('accepts a valid 3-call Arbitrum CCTP deposit batch and computes Calibur digest', () => {
     const plan = planPerpsBurnerEvmSignature(validDepositBatch, {
@@ -890,7 +980,7 @@ describe('planPerpsBurnerEvmSignature', () => {
     ).toThrow(PerpsSignRuleError);
   });
 
-  it('accepts a valid Calibur EIP-7702 authorization op and rejects zero address or wrong chain', () => {
+  it('accepts a valid Calibur EIP-7702 authorization with the initial nonce', () => {
     const auth = planPerpsBurnerEvmSignature(
       { op: 'authorization', chainId: CCTP.chainId, nonce: 0 },
       {
@@ -905,6 +995,5 @@ describe('planPerpsBurnerEvmSignature', () => {
       op: 'authorization',
       authorization: { address: CALIBUR, chainId: CCTP.chainId, nonce: 0 }
     });
-    expect(zeroAddress).toBeDefined();
   });
 });

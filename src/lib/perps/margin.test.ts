@@ -60,6 +60,28 @@ describe('perps margin & One-Way risk math', () => {
     expect(classifyPositionHealth(5)).toBe('danger');
   });
 
+  it('deducts other cross-maintenance margin and rejects unusable liquidation inputs', () => {
+    const cross = {
+      isLong: true,
+      entryPrice: '100',
+      size: '10',
+      leverage: 10,
+      marginMode: 'cross' as const,
+      maxLeverage: 50
+    };
+    expect(estimateLiquidationPrice(cross)?.toNumber()).toBeCloseTo(90.91, 2);
+    expect(
+      estimateLiquidationPrice({ ...cross, crossAccountValue: '100', crossTotalMaintenanceMargin: '20' })?.toNumber()
+    ).toBeCloseTo(92.93, 2);
+    expect(estimateLiquidationPrice({ ...cross, entryPrice: '0' })).toBeNull();
+    expect(estimateLiquidationPrice({ ...cross, size: 'NaN' })).toBeNull();
+    expect(estimateLiquidationPrice({ ...cross, size: '0' })).toBeNull();
+    expect(computeDistanceToLiqPct('0', '90', true)).toBeNull();
+    expect(computeDistanceToLiqPct('100', null, true)).toBeNull();
+    expect(() => estimateInitialMargin('100', 0)).toThrow(RangeError);
+    expect(() => maintenanceMarginRateFor(0)).toThrow(RangeError);
+  });
+
   it('computes One-Way position previews across open, increase, reduce, close, and flip', () => {
     const open = computeOneWayPreview(null, 'long', '2', '100');
     expect(open.effect).toBe('open');
@@ -118,5 +140,19 @@ describe('perps margin & One-Way risk math', () => {
         stopLoss: '95'
       })
     ).toEqual({ valid: true });
+  });
+
+  it('reports the directional take-profit and stop-loss errors independently', () => {
+    const base = { entryOrMarkPrice: '100', liqPrice: null };
+    expect(validateTpSl({ ...base, isLong: false, takeProfit: '110', stopLoss: '95' })).toEqual({
+      valid: false,
+      tpError: 'perpsErrorTpBelowEntryRequired',
+      slError: 'perpsErrorSlAboveEntryRequired'
+    });
+    expect(validateTpSl({ ...base, isLong: true, takeProfit: 'invalid', stopLoss: '0' })).toEqual({
+      valid: false,
+      tpError: 'perpsErrorInvalidTakeProfit',
+      slError: 'perpsErrorInvalidStopLoss'
+    });
   });
 });

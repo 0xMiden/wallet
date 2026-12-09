@@ -14,66 +14,64 @@ jest.mock('react-i18next', () => ({
 jest.mock('lib/woozie', () => ({ goBack: jest.fn() }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 
-const mockTransfers = [
-  {
-    id: 'tr-1',
-    accountId: 'mid1acct',
-    burnerIndex: 0,
-    burnerAddress: '0x1111111111111111111111111111111111111111',
-    direction: 'deposit' as const,
-    rail: 'near-intents' as const,
-    status: 'completed' as const,
-    amountUsd: '100',
-    feeUsd: '0.5',
-    expectedNetUsd: '98.5',
-    createdAt: 1_700_000_000_000,
-    updatedAt: 1_700_000_010_000
-  }
-];
+const TRANSFER = {
+  id: 'tr-1',
+  accountId: 'mid1acct',
+  burnerIndex: 0,
+  burnerAddress: '0x1111111111111111111111111111111111111111',
+  direction: 'deposit' as const,
+  rail: 'near-intents' as const,
+  status: 'completed' as const,
+  amountUsd: '100',
+  feeUsd: '0.5',
+  expectedNetUsd: '98.5',
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_010_000
+};
+const mockFetchTransfers = jest.fn();
 
 jest.mock('lib/miden/repo', () => ({
   perpsTransfers: {
     where: () => ({
       equals: () => ({
         reverse: () => ({
-          sortBy: async () => mockTransfers
+          sortBy: mockFetchTransfers
         })
       })
     })
   }
 }));
 
-const mockFetchFills = jest.fn().mockResolvedValue([
-  {
-    coin: 'BTC',
-    px: '95000',
-    sz: '0.01',
-    side: 'B',
-    time: 1_700_000_000_000,
-    startPosition: '0',
-    dir: 'Open Long',
-    closedPnl: '0',
-    hash: '0xh1',
-    oid: 1,
-    crossed: true,
-    fee: '0.33',
-    tid: 1
-  }
-]);
-const mockFetchFunding = jest.fn().mockResolvedValue([
-  {
-    time: 1_700_000_000_000,
-    hash: '0xf1',
-    delta: { type: 'funding', coin: 'ETH', usdc: '-0.12', szi: '0.5', fundingRate: '0.0001' }
-  }
-]);
+const FILL = {
+  coin: 'BTC',
+  px: '95000',
+  sz: '0.01',
+  side: 'B',
+  time: 1_700_000_000_000,
+  startPosition: '0',
+  dir: 'Open Long',
+  closedPnl: '0',
+  hash: '0xh1',
+  oid: 1,
+  crossed: true,
+  fee: '0.33',
+  tid: 1
+};
+const FUNDING = {
+  time: 1_700_000_000_000,
+  hash: '0xf1',
+  delta: { type: 'funding', coin: 'ETH', usdc: '-0.12', szi: '0.5', fundingRate: '0.0001' }
+};
+const mockFetchFills = jest.fn();
+const mockFetchFunding = jest.fn();
+let mockAccountPublicKey: string | undefined;
 
 jest.mock('../usePerpsRuntime', () => ({
   usePerpsRuntime: () => ({
     closeOnly: false,
     snapshot: { network: 'mainnet', status: 'ready', config: null, derived: null, lastFetch: null },
     perpsConfig: null,
-    accountPublicKey: 'mid1acct',
+    accountPublicKey: mockAccountPublicKey,
     infoClient: {
       fetchUserFillsByTime: mockFetchFills,
       fetchUserFunding: mockFetchFunding
@@ -90,6 +88,10 @@ describe('PerpsHistory', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockAccountPublicKey = 'mid1acct';
+    mockFetchTransfers.mockResolvedValue([TRANSFER]);
+    mockFetchFills.mockResolvedValue([FILL]);
+    mockFetchFunding.mockResolvedValue([FUNDING]);
     usePerpsStore.setState({
       activeBurnerIndex: 0,
       burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
@@ -127,5 +129,71 @@ describe('PerpsHistory', () => {
 
     fireEvent.click(screen.getByText('perpsHistoryTabTransfers'));
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
+  });
+
+  it('shows short fills and trigger orders, a funding credit, and distinct withdrawal statuses', async () => {
+    mockFetchFills.mockResolvedValue([{ ...FILL, side: 'A' }]);
+    mockFetchFunding.mockResolvedValue([{ ...FUNDING, delta: { ...FUNDING.delta, usdc: '0.12' } }]);
+    mockFetchTransfers.mockResolvedValue([
+      { ...TRANSFER, id: 'failed', direction: 'withdraw', status: 'failed' },
+      { ...TRANSFER, id: 'refunded', direction: 'withdraw', status: 'refunded' },
+      { ...TRANSFER, id: 'submitted', direction: 'withdraw', status: 'submitted' }
+    ]);
+    const snapshot = usePerpsStore.getState().burnerSnapshots[0]!;
+    usePerpsStore.setState({
+      activeBurnerIndex: 99,
+      burnerSnapshots: {
+        0: { ...snapshot, openOrders: [{ ...snapshot.openOrders[0]!, side: 'A', triggerPx: '205' }] }
+      }
+    });
+
+    render(<PerpsHistory />);
+
+    expect(await screen.findByText('perpsShort')).toBeInTheDocument();
+    expect(mockFetchFills).toHaveBeenCalledWith(
+      snapshot.address,
+      expect.any(Number),
+      undefined,
+      expect.any(AbortSignal)
+    );
+
+    fireEvent.click(screen.getByText('perpsHistoryTabFunding'));
+    expect(await screen.findByText('+$0.12')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('perpsHistoryTabOrders'));
+    expect(screen.getByText('perpsShort')).toBeInTheDocument();
+    expect(screen.getByText('1 · $205.00')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('perpsHistoryTabTransfers'));
+    expect(await screen.findByText('failed')).toBeInTheDocument();
+    expect(screen.getByText('cancelled')).toBeInTheDocument();
+    expect(screen.getByText('pending')).toBeInTheDocument();
+    expect(screen.getAllByText('perpsWithdraw')).toHaveLength(3);
+  });
+
+  it('shows empty history without requesting account or burner data when neither is available', () => {
+    mockAccountPublicKey = undefined;
+    usePerpsStore.setState({ burners: [], burnerSnapshots: {} });
+
+    render(<PerpsHistory />);
+
+    expect(screen.getByText('perpsHistoryEmpty')).toBeInTheDocument();
+    for (const tab of ['Funding', 'Orders', 'Transfers']) {
+      fireEvent.click(screen.getByText(`perpsHistoryTab${tab}`));
+      expect(screen.getByText('perpsHistoryEmpty')).toBeInTheDocument();
+    }
+    expect(mockFetchFills).not.toHaveBeenCalled();
+    expect(mockFetchFunding).not.toHaveBeenCalled();
+    expect(mockFetchTransfers).not.toHaveBeenCalled();
+  });
+
+  it('keeps successful fills visible when the funding request fails', async () => {
+    mockFetchFunding.mockRejectedValue(new Error('Funding history unavailable'));
+
+    render(<PerpsHistory />);
+
+    expect(await screen.findByText('BTC')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('perpsHistoryTabFunding'));
+    expect(screen.getByText('perpsHistoryEmpty')).toBeInTheDocument();
   });
 });

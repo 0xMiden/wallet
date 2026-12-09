@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import type { PerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { usePerpsStore } from 'lib/perps/store';
@@ -38,6 +38,7 @@ const mockUsdClassTransfer = jest.fn().mockResolvedValue({});
 const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
 let mockCloseOnly = false;
 let mockHasHardwareProtector = false;
+let mockIsTestnet = false;
 
 jest.mock('app/hooks/useHardwareProtector', () => ({
   useHardwareProtector: () => ({
@@ -55,7 +56,7 @@ jest.mock('../usePerpsRuntime', () => ({
     perpsConfig: {
       apiUrl: 'https://api.hyperliquid.xyz',
       wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
-      isTestnet: false,
+      isTestnet: mockIsTestnet,
       platforms: { ios: true, android: true, extension: true, desktop: true },
       maxBuilderFeeBps: 0,
       maxLeverage: 40,
@@ -82,6 +83,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     delete (mockAdapter as PerpsFundingAdapter).getMinWithdrawUsd;
     mockCloseOnly = false;
     mockHasHardwareProtector = false;
+    mockIsTestnet = false;
     mockAdapter.isAvailable.mockReturnValue(true);
     mockAdapter.quoteDeposit.mockResolvedValue({
       rail: 'near-intents',
@@ -251,6 +253,91 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     await waitFor(() => {
       expect(mockAdapter.executeWithdraw).toHaveBeenCalledWith(expect.objectContaining({ credential: undefined }));
     });
+  });
+
+  it('keeps deposits disabled in Close-Only mode even when a quote is available', async () => {
+    mockCloseOnly = true;
+    render(<PerpsDeposit />);
+
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '50' } });
+    expect(await screen.findByText('$48.75')).toBeInTheDocument();
+    const confirm = screen.getByTestId('perps-deposit-submit');
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(mockAdapter.executeDeposit).not.toHaveBeenCalled();
+  });
+
+  it('shows an unavailable deposit rail when no adapter supports the account', () => {
+    mockAdapter.isAvailable.mockReturnValue(false);
+    usePerpsStore.setState({
+      burners: [{ ...usePerpsStore.getState().burners[0]!, alias: '' }],
+      burnerSnapshots: {},
+      activeBurnerIndex: 99
+    });
+    render(<PerpsDeposit />);
+
+    expect(screen.getByText('perpsFundingRailUnavailable')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-deposit-burner-0')).toHaveTextContent('perpsDefaultAddressName');
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '50' } });
+    expect(screen.getByTestId('perps-deposit-submit')).toBeDisabled();
+    expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();
+  });
+
+  it('surfaces a rejected deposit and clears the error when the quoted amount changes', async () => {
+    mockAdapter.executeDeposit.mockRejectedValueOnce(new Error('Deposit submission failed'));
+    render(<PerpsDeposit />);
+
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '50' } });
+    await waitFor(() => expect(screen.getByTestId('perps-deposit-submit')).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-deposit-submit'));
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('perpsFundingSubmitFailed');
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '55' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('perps-deposit-submit')).toBeEnabled());
+  });
+
+  it('clears a rejected withdrawal credential so retry cannot reuse it', async () => {
+    mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Withdrawal authorization failed'));
+    render(<PerpsWithdraw />);
+    const submit = screen.getByTestId('perps-withdraw-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+
+    fireEvent.click(submit);
+    const password = await screen.findByTestId('perps-withdraw-password');
+    fireEvent.change(password, { target: { value: 'invalid test password' } });
+    const confirm = screen.getByTestId('perps-withdraw-auth-confirm');
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+
+    expect(within(confirm.closest('form')!).getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+    expect(password).toHaveValue('');
+    expect(confirm).toBeDisabled();
+    expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the testnet exchange for Spot transfers and surfaces a transfer failure', async () => {
+    mockIsTestnet = true;
+    mockUsdClassTransfer.mockRejectedValueOnce(new Error('Spot transfer failed'));
+    render(<PerpsWithdraw />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-transfer-spot-to-perp'));
+    });
+
+    expect(mockUsdClassTransfer).toHaveBeenCalledWith(
+      'testnet',
+      'mid1acct',
+      0,
+      '0x1111111111111111111111111111111111111111',
+      '15',
+      true
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+    expect(screen.getByTestId('perps-transfer-spot-to-perp')).toBeEnabled();
   });
 
   it('PerpsWithdraw uses adapter.getMinWithdrawUsd and renders quote.feeUsd instead of hardcoded withdraw3 constants', async () => {
