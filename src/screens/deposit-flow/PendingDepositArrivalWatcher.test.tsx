@@ -346,6 +346,29 @@ describe('PendingDepositArrivalWatcher', () => {
     expect(mockShowNotice).not.toHaveBeenCalled();
   });
 
+  it('starts no read of another chain when a read fails after the watch stopped', async () => {
+    mockDeposits = [deposit('d1'), deposit('d2', { chainId: CHAIN.chainId + 1 })];
+    let fail: (error: Error) => void = () => {};
+    mockFetchRelayAccount.mockImplementation(
+      () =>
+        new Promise<RelayAccount>((_resolve, reject) => {
+          fail = reject;
+        })
+    );
+    const view = render(<PendingDepositArrivalWatcher />);
+    await flush();
+    expect(mockFetchRelayAccount).toHaveBeenCalledTimes(1);
+
+    // The deposit screen opens: the watch stops while the first read is out.
+    mockPathname = '/bridge/deposit';
+    view.rerender(<PendingDepositArrivalWatcher />);
+    await act(async () => {
+      fail(new Error('timeout'));
+    });
+    await flush();
+    expect(mockFetchRelayAccount).toHaveBeenCalledTimes(1);
+  });
+
   it('announces nothing for an answer that fails the guard or a read that fails', async () => {
     let call = 0;
     mockFetchRelayAccount.mockImplementation(async () => {
