@@ -61,13 +61,18 @@ function navButton(page: Page, name: string | RegExp) {
 
 async function openPerpsTab(page: Page): Promise<void> {
   await waitForWalletShell(page);
-  const perpsBtn = page
+  const marketsBtn = page
     .getByRole('navigation', { name: /wallet actions/i })
-    .getByRole('button', { name: 'Perps', exact: true })
-    .or(navButton(page, 'Perps'))
+    .getByRole('button', { name: 'Markets', exact: true })
+    .or(navButton(page, 'Markets'))
     .first();
-  await expect(perpsBtn).toBeVisible({ timeout: 30_000 });
-  await perpsBtn.click();
+  await expect(marketsBtn).toBeVisible({ timeout: 30_000 });
+  await marketsBtn.click();
+  const perpsLens = page.getByTestId('markets-lens-perps');
+  await expect(perpsLens).toBeVisible({ timeout: 30_000 });
+  if ((await perpsLens.getAttribute('aria-selected')) !== 'true') {
+    await perpsLens.click();
+  }
 }
 
 async function clickHeaderBack(page: Page): Promise<void> {

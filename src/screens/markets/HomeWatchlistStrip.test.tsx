@@ -4,7 +4,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import { useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
+import { WalletType } from 'screens/onboarding/types';
 
 import { HomeWatchlistStrip } from './HomeWatchlistStrip';
 
@@ -119,5 +121,28 @@ describe('HomeWatchlistStrip', () => {
 
     render(<HomeWatchlistStrip />);
     expect(screen.getByTestId('home-watchlist-card-spot:faucet-miden')).toHaveTextContent('••••••');
+  });
+
+  it('hydrates scoped watchlist when currentAccount is selected and renders nothing while empty', () => {
+    const hydrateSpy = jest.fn().mockResolvedValue(undefined);
+    useMarketsWatchlistStore.setState({
+      hydrated: false,
+      items: [],
+      hydrate: hydrateSpy
+    });
+    useWalletStore.setState({
+      currentAccount: {
+        publicKey: 'acct-strip-empty',
+        name: 'Account',
+        type: WalletType.OnChain,
+        isPublic: true,
+        hdIndex: 0,
+        authScheme: 'falcon'
+      }
+    });
+
+    const { container } = render(<HomeWatchlistStrip />);
+    expect(container.firstChild).toBeNull();
+    expect(hydrateSpy).toHaveBeenCalledWith({ accountPublicKey: 'acct-strip-empty' });
   });
 });

@@ -1,0 +1,155 @@
+import React from 'react';
+
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import { PageActiveContext } from 'app/layouts/page-active';
+
+import { MarketLensPanes, type MarketLensPaneDescriptor } from './MarketLensPanes';
+
+describe('MarketLensPanes', () => {
+  it('mounts visited lenses lazily, retains state, pauses inactive panes, and updates inert attribute', () => {
+    const activeByLens: Record<string, boolean> = {};
+    const Probe: React.FC<{ id: string }> = ({ id }) => {
+      activeByLens[id] = React.useContext(PageActiveContext);
+      return <div data-testid={`probe-${id}`}>{id}</div>;
+    };
+
+    const panes: readonly MarketLensPaneDescriptor[] = [
+      { id: 'pulse', render: () => <Probe id="pulse" /> },
+      { id: 'spot', render: () => <Probe id="spot" /> },
+      { id: 'perps', render: () => <Probe id="perps" /> }
+    ];
+
+    const { rerender, container } = render(
+      <PageActiveContext.Provider value={true}>
+        <MarketLensPanes panes={panes} activeLens="pulse" searchActive={false} />
+      </PageActiveContext.Provider>
+    );
+
+    expect(screen.getByTestId('probe-pulse')).toBeInTheDocument();
+    expect(screen.queryByTestId('probe-spot')).not.toBeInTheDocument();
+    expect(activeByLens.pulse).toBe(true);
+
+    const pulsePane = container.querySelector('[data-markets-pane="pulse"]') as HTMLElement;
+    expect(pulsePane.style.display).toBe('');
+    expect(pulsePane.hasAttribute('inert')).toBe(false);
+
+    rerender(
+      <PageActiveContext.Provider value={true}>
+        <MarketLensPanes panes={panes} activeLens="spot" searchActive={false} />
+      </PageActiveContext.Provider>
+    );
+
+    expect(screen.getByTestId('probe-pulse')).toBeInTheDocument();
+    expect(screen.getByTestId('probe-spot')).toBeInTheDocument();
+    expect(activeByLens.pulse).toBe(false);
+    expect(activeByLens.spot).toBe(true);
+
+    const spotPane = container.querySelector('[data-markets-pane="spot"]') as HTMLElement;
+    expect(pulsePane.style.display).toBe('none');
+    expect(pulsePane.style.visibility).toBe('hidden');
+    expect(pulsePane.hasAttribute('inert')).toBe(true);
+    expect(spotPane.style.display).toBe('');
+    expect(spotPane.hasAttribute('inert')).toBe(false);
+
+    rerender(
+      <PageActiveContext.Provider value={true}>
+        <MarketLensPanes panes={panes} activeLens="spot" searchActive={true} />
+      </PageActiveContext.Provider>
+    );
+
+    expect(activeByLens.spot).toBe(false);
+    expect(spotPane.style.display).toBe('none');
+    expect(spotPane.hasAttribute('inert')).toBe(true);
+  });
+
+  it('preserves pane scrollTop and falls back to ancestor .overflow-y-auto without matching self', () => {
+    const panes: readonly MarketLensPaneDescriptor[] = [
+      { id: 'pulse', render: () => <div data-testid="pulse-body">pulse</div> },
+      { id: 'spot', render: () => <div data-testid="spot-body">spot</div> }
+    ];
+
+    const { rerender, container } = render(
+      <div data-testid="parent-scroller" className="overflow-y-auto">
+        <MarketLensPanes panes={panes} activeLens="pulse" searchActive={false} />
+      </div>
+    );
+
+    const parentScroller = screen.getByTestId('parent-scroller');
+    const pulsePane = container.querySelector('[data-markets-pane="pulse"]') as HTMLElement;
+    Object.defineProperty(pulsePane, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(pulsePane, 'clientHeight', { value: 600, configurable: true });
+    pulsePane.scrollTop = 240;
+
+    // Focus an element inside pulse so switching lenses blurs offscreen focus.
+    const focusTarget = document.createElement('button');
+    pulsePane.appendChild(focusTarget);
+    act(() => {
+      focusTarget.focus();
+    });
+    expect(document.activeElement).toBe(focusTarget);
+
+    rerender(
+      <div data-testid="parent-scroller" className="overflow-y-auto">
+        <MarketLensPanes panes={panes} activeLens="spot" searchActive={false} />
+      </div>
+    );
+
+    expect(document.activeElement).not.toBe(focusTarget);
+
+    // On parent-scrolled desktop layouts where a pane does not own its own scrollbox, parent is resolved.
+    const spotPane = container.querySelector('[data-markets-pane="spot"]') as HTMLElement;
+    Object.defineProperty(spotPane, 'scrollHeight', { value: 400, configurable: true });
+    Object.defineProperty(spotPane, 'clientHeight', { value: 600, configurable: true });
+    parentScroller.scrollTop = 180;
+
+    rerender(
+      <div data-testid="parent-scroller" className="overflow-y-auto">
+        <MarketLensPanes panes={panes} activeLens="pulse" searchActive={false} />
+      </div>
+    );
+    expect(pulsePane.scrollTop).toBe(240);
+    expect(parentScroller.scrollTop).toBe(180);
+
+    fireEvent.scroll(parentScroller);
+    rerender(
+      <div data-testid="parent-scroller" className="overflow-y-auto">
+        <MarketLensPanes panes={panes} activeLens="spot" searchActive={false} />
+      </div>
+    );
+    expect(parentScroller.scrollTop).toBe(180);
+  });
+
+  it('prunes visited lens panes when removed from panes descriptor list and mounts fresh if re-added', () => {
+    let mountCount = 0;
+    const PerpsProbe: React.FC = () => {
+      React.useEffect(() => {
+        mountCount += 1;
+      }, []);
+      return <div data-testid="perps-pane-probe">perps</div>;
+    };
+
+    const fullPanes: readonly MarketLensPaneDescriptor[] = [
+      { id: 'pulse', render: () => <div data-testid="pulse-pane-probe">pulse</div> },
+      { id: 'perps', render: () => <PerpsProbe /> }
+    ];
+    const reducedPanes: readonly MarketLensPaneDescriptor[] = [fullPanes[0]!];
+
+    const { rerender, container } = render(
+      <MarketLensPanes panes={fullPanes} activeLens="perps" searchActive={false} />
+    );
+    expect(screen.getByTestId('perps-pane-probe')).toBeInTheDocument();
+    expect(mountCount).toBe(1);
+
+    // Turning Perps off-tab retains it while still in `panes`, then prunes when removed from `panes`.
+    rerender(<MarketLensPanes panes={fullPanes} activeLens="pulse" searchActive={false} />);
+    expect(container.querySelector('[data-markets-pane="perps"]')).not.toBeNull();
+
+    rerender(<MarketLensPanes panes={reducedPanes} activeLens="pulse" searchActive={false} />);
+    expect(container.querySelector('[data-markets-pane="perps"]')).toBeNull();
+    expect(screen.queryByTestId('perps-pane-probe')).not.toBeInTheDocument();
+
+    rerender(<MarketLensPanes panes={fullPanes} activeLens="perps" searchActive={false} />);
+    expect(mountCount).toBe(2);
+  });
+});

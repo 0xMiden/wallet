@@ -64,13 +64,18 @@ function navButton(page: Page, name: string | RegExp) {
 
 async function openPredictionsTab(page: Page): Promise<void> {
   await waitForWalletShell(page);
-  const predictionsBtn = page
+  const marketsBtn = page
     .getByRole('navigation', { name: /wallet actions/i })
-    .getByRole('button', { name: /^(Predict|Predictions)$/i })
-    .or(navButton(page, /^(Predict|Predictions)$/i))
+    .getByRole('button', { name: 'Markets', exact: true })
+    .or(navButton(page, 'Markets'))
     .first();
-  await expect(predictionsBtn).toBeVisible({ timeout: 30_000 });
-  await predictionsBtn.click();
+  await expect(marketsBtn).toBeVisible({ timeout: 30_000 });
+  await marketsBtn.click();
+  const predictionsLens = page.getByTestId('markets-lens-predictions');
+  await expect(predictionsLens).toBeVisible({ timeout: 30_000 });
+  if ((await predictionsLens.getAttribute('aria-selected')) !== 'true') {
+    await predictionsLens.click();
+  }
 }
 
 async function clickHeaderBack(page: Page): Promise<void> {

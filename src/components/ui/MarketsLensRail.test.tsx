@@ -137,4 +137,96 @@ describe('MarketsLensRail', () => {
       boundsSpy.mockRestore();
     }
   });
+
+  it('activates via Space/Enter, skips disabled options during keyboard nav, and handles pointer press on active lens', () => {
+    const onChange = jest.fn();
+    const options: readonly MarketLensOption[] = [
+      { id: 'pulse', label: 'Pulse', icon: IconName.Markets },
+      { id: 'spot', label: 'Spot', icon: IconName.Convert, disabled: true },
+      { id: 'perps', label: 'Perps', icon: IconName.Perps },
+      { id: 'predictions', label: 'Predict', icon: IconName.Predictions }
+    ];
+
+    render(<MarketsLensRail options={options} value="pulse" onChange={onChange} ariaLabel="Markets views" />);
+
+    const pulseBtn = screen.getByTestId('markets-lens-pulse');
+    const spotBtn = screen.getByTestId('markets-lens-spot');
+    const perpsBtn = screen.getByTestId('markets-lens-perps');
+    expect(spotBtn).toBeDisabled();
+
+    fireEvent.keyDown(perpsBtn, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith('perps');
+    onChange.mockClear();
+
+    fireEvent.keyDown(perpsBtn, { key: ' ' });
+    expect(onChange).toHaveBeenCalledWith('perps');
+    onChange.mockClear();
+
+    fireEvent.keyDown(spotBtn, { key: 'Enter' });
+    expect(onChange).not.toHaveBeenCalled();
+
+    const group = screen.getByRole('radiogroup', { name: 'Markets views' });
+    pulseBtn.focus();
+    fireEvent.keyDown(group, { key: 'ArrowRight' });
+    expect(onChange).toHaveBeenCalledWith('perps');
+
+    const prevDOMMatrix = (globalThis as Record<string, unknown>).DOMMatrixReadOnly;
+    Object.defineProperty(globalThis, 'DOMMatrixReadOnly', {
+      configurable: true,
+      value: class FakeDOMMatrixReadOnly {
+        a = 1;
+        constructor(t?: string) {
+          const m = t?.match(/matrix\(([^,]+),/);
+          if (m?.[1]) this.a = Number(m[1]);
+        }
+      }
+    });
+    try {
+      fireEvent.pointerDown(pulseBtn, { pointerType: 'mouse', button: 0, isPrimary: true });
+      const bubble = screen.getByTestId('markets-lens-rail').querySelector('[data-pressed]') as HTMLElement;
+      expect(bubble).toHaveAttribute('data-pressed', 'true');
+      fireEvent.pointerUp(pulseBtn);
+      expect(bubble).toHaveAttribute('data-pressed', 'false');
+    } finally {
+      if (prevDOMMatrix === undefined) {
+        Reflect.deleteProperty(globalThis, 'DOMMatrixReadOnly');
+      } else {
+        Object.defineProperty(globalThis, 'DOMMatrixReadOnly', { configurable: true, value: prevDOMMatrix });
+      }
+    }
+  });
+
+  it('renders scroll fade masks when scrollable and centers out-of-view active tab via scrollTo', () => {
+    const scrollWSpy = jest.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(600);
+    const clientWSpy = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(240);
+    const boundsSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      if (this.getAttribute('role') === 'radiogroup') {
+        return new DOMRect(0, 0, 240, 44);
+      }
+      if (this.getAttribute('data-testid') === 'markets-lens-predictions') {
+        return new DOMRect(420, 0, 90, 44);
+      }
+      return new DOMRect(0, 0, 90, 44);
+    });
+    const scrollToSpy = jest.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: scrollToSpy, configurable: true });
+
+    try {
+      const { container, unmount } = render(
+        <MarketsLensRail options={BASE_OPTIONS} value="predictions" onChange={jest.fn()} ariaLabel="Markets views" />
+      );
+      expect(scrollToSpy).toHaveBeenCalled();
+      const scroller = screen.getByRole('radiogroup');
+      scroller.scrollLeft = 40;
+      fireEvent.scroll(scroller);
+      expect(container.querySelectorAll('[aria-hidden="true"].pointer-events-none').length).toBeGreaterThanOrEqual(2);
+      unmount();
+    } finally {
+      scrollWSpy.mockRestore();
+      clientWSpy.mockRestore();
+      boundsSpy.mockRestore();
+    }
+  });
 });

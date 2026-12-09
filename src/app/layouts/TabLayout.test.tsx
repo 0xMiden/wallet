@@ -1222,35 +1222,25 @@ describe('TabLayout — mount fade and tab panes', () => {
     expect(paneOf('explore')).toHaveStyle({ visibility: 'hidden' });
   });
 
-  it('prunes retained perps and predictions panes when their feature availability turns false off-tab', () => {
+  it('unifies /markets, /perps, and /predictions under the single markets pane without separate venue panes', () => {
     mockPerpsAvailability.canOpenPerps = true;
     mockPredictionsAvailability.canOpenPredictions = true;
     mockLocation.pathname = '/predictions';
     const { rerender } = renderLayout(<div data-testid="predictions-pane" />);
     expect(screen.getByTestId('predictions-pane')).toBeInTheDocument();
-    expect(paneOf('predictions')).not.toBeNull();
+    expect(paneOf('markets')).not.toBeNull();
+    expect(paneOf('predictions')).toBeNull();
 
     mockLocation.pathname = '/perps';
     rerender(<TabLayout>{<div data-testid="perps-pane" />}</TabLayout>);
     expect(screen.getByTestId('perps-pane')).toBeInTheDocument();
-    expect(paneOf('perps')).not.toBeNull();
-    expect(paneOf('predictions')).not.toBeNull();
-
-    mockLocation.pathname = '/';
-    rerender(<TabLayout>{<div data-testid="home-child" />}</TabLayout>);
-    expect(paneOf('perps')).not.toBeNull();
-    expect(paneOf('predictions')).not.toBeNull();
-
-    mockPredictionsAvailability.canOpenPredictions = false;
-    rerender(<TabLayout>{<div data-testid="home-child" />}</TabLayout>);
-    expect(paneOf('predictions')).toBeNull();
-    expect(screen.queryByTestId('predictions-pane')).not.toBeInTheDocument();
-    expect(paneOf('perps')).not.toBeNull();
-
-    mockPerpsAvailability.canOpenPerps = false;
-    rerender(<TabLayout>{<div data-testid="home-child" />}</TabLayout>);
+    expect(paneOf('markets')).not.toBeNull();
     expect(paneOf('perps')).toBeNull();
-    expect(screen.queryByTestId('perps-pane')).not.toBeInTheDocument();
+
+    mockLocation.pathname = '/markets';
+    rerender(<TabLayout>{<div data-testid="markets-pane" />}</TabLayout>);
+    expect(screen.getByTestId('markets-pane')).toBeInTheDocument();
+    expect(paneOf('markets')).not.toBeNull();
   });
 
   // Every route PageRouter wraps in TabLayout. A tab that lights up in the nav without a pane shows a
@@ -1421,7 +1411,7 @@ it('marks Profile unread independently from Activity', () => {
   expect(screen.queryByTestId('topbar-activity-unread')).not.toBeInTheDocument();
 });
 
-describe('TabLayout — unified Markets tab integration', () => {
+describe('TabLayout - unified Markets tab integration', () => {
   it('places Markets between Home and Explore with relaxed padding across 4 tabs', () => {
     mockPerpsAvailability.canOpenPerps = true;
     mockPredictionsAvailability.canOpenPredictions = true;

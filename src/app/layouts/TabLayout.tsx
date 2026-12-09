@@ -451,12 +451,6 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   // Each pane stays mounted after its first visit, like a native tab controller, so a tab change is
   // one visibility swap and each tab keeps its scroll position and state. Panes render in visit
   // order: a tab only ever joins the end, so no pane moves and no list of tab ids can fall behind.
-  if (!canOpenPerps && activeTab !== 'perps') {
-    delete panesRef.current.perps;
-  }
-  if (!canOpenPredictions && activeTab !== 'predictions') {
-    delete panesRef.current.predictions;
-  }
   const panes = Object.keys(panesRef.current);
 
   return (

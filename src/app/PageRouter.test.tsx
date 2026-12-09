@@ -1612,7 +1612,7 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     const commandReady = { ...ready, fullPage: true };
     const { unmount: unmountRoot } = renderAt('/predictions', commandReady);
     expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
-    expect(screen.getByTestId('predictions-root')).toBeInTheDocument();
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'predictions');
     expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     unmountRoot();
 
@@ -1688,7 +1688,7 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
   });
 });
 
-describe('app/PageRouter — unified /markets routes', () => {
+describe('app/PageRouter - unified /markets routes', () => {
   beforeEach(() => {
     mockExtension.value = false;
     mockPerpsAvailability.canOpenPerps = true;

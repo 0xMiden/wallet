@@ -136,7 +136,15 @@ let lastWatchlistScope: { accountPublicKey?: string | null; networkScope?: strin
 let unsubScopedWatchlistStorage: (() => void) | null = null;
 let subscribedStorageKey: string | null = null;
 
+async function rereadWatchlistFromStorage(): Promise<void> {
+  useMarketsWatchlistStore.setState({ hydrated: false });
+  await useMarketsWatchlistStore.getState().hydrate(lastWatchlistScope);
+}
+
 function ensureWatchlistStorageListener(storageKey: string): void {
+  if (typeof registerStorageReread === 'function') {
+    registerStorageReread(rereadWatchlistFromStorage);
+  }
   if (subscribedStorageKey === storageKey) return;
   if (unsubScopedWatchlistStorage) {
     unsubScopedWatchlistStorage();
@@ -144,6 +152,7 @@ function ensureWatchlistStorageListener(storageKey: string): void {
   }
   subscribedStorageKey = storageKey;
   if (storageKey === MARKETS_WATCHLIST_STORAGE_KEY) return;
+  if (typeof onStorageChanged !== 'function') return;
   unsubScopedWatchlistStorage = onStorageChanged<unknown>(storageKey, nextValue => {
     if (useMarketsWatchlistStore.getState().storageKey !== storageKey) return;
     const parsed = parsePersistedWatchlist(nextValue);
@@ -448,25 +457,24 @@ if (typeof useWalletStore?.subscribe === 'function') {
   );
 }
 
-onStorageCleared(() => {
-  useMarketsWatchlistStore.getState().resetPrefs();
-});
-
-registerStorageReread(async () => {
-  useMarketsWatchlistStore.setState({ hydrated: false });
-  await useMarketsWatchlistStore.getState().hydrate(lastWatchlistScope);
-});
-
-onStorageChanged<unknown>(MARKETS_WATCHLIST_STORAGE_KEY, nextValue => {
-  if (useMarketsWatchlistStore.getState().storageKey !== MARKETS_WATCHLIST_STORAGE_KEY) return;
-  const parsed = parsePersistedWatchlist(nextValue);
-  if (!parsed) {
-    useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
-    return;
-  }
-  useMarketsWatchlistStore.setState({
-    items: parsed.items,
-    recentSearches: parsed.recentSearches,
-    hydrated: true
+if (typeof onStorageCleared === 'function') {
+  onStorageCleared(() => {
+    useMarketsWatchlistStore.getState().resetPrefs();
   });
-});
+}
+
+if (typeof onStorageChanged === 'function') {
+  onStorageChanged<unknown>(MARKETS_WATCHLIST_STORAGE_KEY, nextValue => {
+    if (useMarketsWatchlistStore.getState().storageKey !== MARKETS_WATCHLIST_STORAGE_KEY) return;
+    const parsed = parsePersistedWatchlist(nextValue);
+    if (!parsed) {
+      useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
+      return;
+    }
+    useMarketsWatchlistStore.setState({
+      items: parsed.items,
+      recentSearches: parsed.recentSearches,
+      hydrated: true
+    });
+  });
+}

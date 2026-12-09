@@ -10,6 +10,7 @@ import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { deltaTextToneClass, EMPTY_METRIC_DASH, formatSignedDeltaPct, venueDotClass } from 'lib/markets/sparkline';
 import type { WatchlistSnapshot } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
@@ -24,17 +25,12 @@ interface HomeWatchlistCard {
   route: string;
 }
 
-export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = ({ className, reveal }) => {
+const HomeWatchlistStripContent: FC<{ className?: string; reveal?: boolean }> = ({ className, reveal }) => {
   const { t } = useTranslation();
-  const { account, spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable, hideBalances } =
+  const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable, hideBalances } =
     useMarketsCatalog();
   const items = useMarketsWatchlistStore(s => s.items);
-  const hydrate = useMarketsWatchlistStore(s => s.hydrate);
   const updateSnapshots = useMarketsWatchlistStore(s => s.updateSnapshots);
-
-  useEffect(() => {
-    void hydrate({ accountPublicKey: account.publicKey });
-  }, [account.publicKey, hydrate]);
 
   const needsPerpsQuotes = items.some(item => item.kind === 'perps');
   const needsPredictionsQuotes = items.some(item => item.kind === 'predictions');
@@ -219,4 +215,20 @@ export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = 
       </div>
     </section>
   );
+};
+
+export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = ({ className, reveal }) => {
+  const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey);
+  const items = useMarketsWatchlistStore(s => s.items);
+  const hydrate = useMarketsWatchlistStore(s => s.hydrate);
+
+  useEffect(() => {
+    if (accountPublicKey) {
+      void hydrate({ accountPublicKey });
+    }
+  }, [accountPublicKey, hydrate]);
+
+  if (items.length === 0) return null;
+
+  return <HomeWatchlistStripContent className={className} reveal={reveal} />;
 };

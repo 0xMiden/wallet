@@ -72,6 +72,15 @@ export const MarketLensPanes: FC<{
   const prevLensRef = useRef<MarketLensId>(activeLens);
   const scrollTopsRef = useRef<Partial<Record<MarketLensId, number>>>({});
 
+  const validIds = new Set(panes.map(p => p.id));
+  for (const staleId of Array.from(visitedRef.current)) {
+    if (!validIds.has(staleId)) {
+      visitedRef.current.delete(staleId);
+      delete renderedRef.current[staleId];
+      delete scrollTopsRef.current[staleId];
+    }
+  }
+
   visitedRef.current.add(activeLens);
   for (const pane of panes) {
     if (pane.id === activeLens || !(pane.id in renderedRef.current)) {
@@ -99,7 +108,7 @@ export const MarketLensPanes: FC<{
     for (const el of elements) {
       const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
       const scrollContainer =
-        el.scrollHeight > el.clientHeight + 1 ? el : (el.closest<HTMLElement>('.overflow-y-auto') ?? el);
+        el.scrollHeight > el.clientHeight + 1 ? el : (el.parentElement?.closest<HTMLElement>('.overflow-y-auto') ?? el);
       if (paneId === activeLens && !searchActive) {
         showPane(el);
         if (paneId) {

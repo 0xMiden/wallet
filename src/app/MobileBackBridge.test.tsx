@@ -153,11 +153,19 @@ describe('MobileBackBridge', () => {
     expect(goBackMock).not.toHaveBeenCalled();
   });
 
-  it.each(['/perps', '/predictions'])('on root tab %s: replaces to home even with history', tabPath => {
+  it.each(['/markets', '/perps', '/predictions'])('on root tab %s: replaces to home even with history', tabPath => {
     const { handler } = renderAt(tabPath, 3);
 
     expect(handler()).toBe(true);
     expect(navigateMock).toHaveBeenCalledWith('/', HistoryAction.Replace);
+    expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('on a cold-opened /markets subpage (/markets/spot): replaces to /markets', () => {
+    const { handler } = renderAt('/markets/spot', 0);
+
+    expect(handler()).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith('/markets', HistoryAction.Replace);
     expect(goBackMock).not.toHaveBeenCalled();
   });
 

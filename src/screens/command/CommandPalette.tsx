@@ -25,7 +25,16 @@ type PaletteEntry = {
   route: string;
 };
 
-export function CommandPalette({
+export function CommandPalette(props: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  container: HTMLElement | null;
+}): React.ReactElement | null {
+  if (!props.open) return null;
+  return <CommandPaletteContent {...props} />;
+}
+
+function CommandPaletteContent({
   open,
   onOpenChange,
   container
