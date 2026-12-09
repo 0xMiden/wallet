@@ -177,7 +177,7 @@ describe('near-intents perps funding adapter', () => {
       BURNER,
       DEPOSIT_ADDR,
       'USDC:0x6d1e7cde53ba9467b783cb7c530ce054',
-      '20',
+      '19',
       undefined,
       expect.any(AbortSignal)
     );
@@ -985,7 +985,7 @@ describe('near-intents perps funding adapter', () => {
       {
         time: nowMs,
         hash: '0x5',
-        delta: { type: 'spotTransfer', user: BURNER, destination: DEPOSIT_ADDR, token: 'USDC', amount: '19' }
+        delta: { type: 'spotTransfer', user: BURNER, destination: DEPOSIT_ADDR, token: 'USDC', amount: '18' }
       },
       {
         time: nowMs,
@@ -1337,5 +1337,193 @@ describe('near-intents perps funding adapter', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it('reserves $1 HyperCore activation gas on unactivated NEAR Intents spotSend withdrawals and skips reserve for activated destinations', async () => {
+    const savedRows: IPerpsTransfer[] = [];
+    const fetchUserRole = jest.fn(async () => 'missing' as const);
+    const usdClassTransfer = jest.fn(async () => ({ status: 'ok' }));
+    const spotSend = jest.fn(async () => ({ status: 'ok' }));
+    const fetchUserNonFundingLedgerUpdates = jest.fn(async () => []);
+    const requestQuote = jest.fn(async (_cfg: unknown, req: { amount: string }, dry: boolean) => ({
+      correlationId: dry ? 'corr-dry' : 'corr-live',
+      timestamp: '2026-12-07T00:00:00Z',
+      signature: 'sig',
+      quoteRequest: { amount: req.amount, deadline: '2026-12-08T00:00:00Z' },
+      quote: {
+        amountOutFormatted: dry ? '5.374624' : '5.374624',
+        depositAddress: DEPOSIT_ADDR,
+        deadline: '2026-12-08T00:00:00Z',
+        timeEstimate: 20
+      }
+    }));
+
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => perpsNearConfig,
+      requestQuote: requestQuote as never,
+      fetchStatus: jest.fn(async () => ({ status: 'PENDING_DEPOSIT' })) as never,
+      getNow: () => 1_700_000_000_000,
+      exchangeClient: { usdClassTransfer, spotSend } as unknown as PerpsExchangeClient,
+      infoClient: {
+        fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [] })),
+        fetchUserRole,
+        fetchUserNonFundingLedgerUpdates
+      } as unknown as PerpsInfoClient,
+      transferStore: {
+        add: async row => {
+          savedRows.push({ ...row });
+        },
+        update: async (id, patch) => {
+          const idx = savedRows.findIndex(r => r.id === id);
+          if (idx >= 0) savedRows[idx] = { ...savedRows[idx]!, ...patch };
+        }
+      }
+    });
+
+    const snap = makeSnapshot();
+
+    // 1. quoteWithdraw('6.60') quotes 1Click for 5.60 USDC (5600000 base units for 6-dec hyperAsset here) with $1 activationFeeUsd.
+    const q = await adapter.quoteWithdraw({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '6.60',
+      slippageBps: 50
+    });
+    expect(requestQuote).toHaveBeenNthCalledWith(
+      1,
+      perpsNearConfig,
+      expect.objectContaining({ amount: '5600000' }),
+      true
+    );
+    expect(q).toMatchObject({
+      inputAmountUsd: '6.6',
+      activationFeeUsd: '1',
+      feeUsd: '1.225376',
+      estimatedNetUsd: '5.374624'
+    });
+
+    // 2. Unactivated destination ('missing'): $0 Spot moves '6.6' Perp -> Spot and calls spotSend('5.6').
+    const wdMissing = await adapter.executeWithdraw({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '6.60',
+      slippageBps: 50
+    });
+    expect(fetchUserRole).toHaveBeenCalledWith(DEPOSIT_ADDR, expect.any(AbortSignal));
+    expect(usdClassTransfer).toHaveBeenLastCalledWith(
+      'mainnet',
+      MIDEN_ACC,
+      0,
+      BURNER,
+      '6.6',
+      false,
+      expect.any(AbortSignal)
+    );
+    expect(spotSend).toHaveBeenLastCalledWith(
+      'mainnet',
+      MIDEN_ACC,
+      0,
+      BURNER,
+      DEPOSIT_ADDR,
+      'USDC:0x6d1e7cde53ba9467b783cb7c530ce054',
+      '5.6',
+      undefined,
+      expect.any(AbortSignal)
+    );
+    expect(wdMissing.transfer.amountUsd).toBe('6.6');
+
+    // Rolls back '6.6' cleanly if spotSend rejects definitively.
+    spotSend.mockRejectedValueOnce(new Error('HL rejected'));
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '6.60',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('HL rejected');
+    expect(usdClassTransfer).toHaveBeenLastCalledWith('mainnet', MIDEN_ACC, 0, BURNER, '6.6', true);
+
+    // 3. Activated destination ('user'): $0 Spot moves only '5.6' Perp -> Spot and calls spotSend('5.6').
+    (fetchUserRole as jest.Mock).mockResolvedValueOnce('user');
+    const wdUser = await adapter.executeWithdraw({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '6.60',
+      slippageBps: 50
+    });
+    expect(usdClassTransfer).toHaveBeenLastCalledWith(
+      'mainnet',
+      MIDEN_ACC,
+      0,
+      BURNER,
+      '5.6',
+      false,
+      expect.any(AbortSignal)
+    );
+    expect(spotSend).toHaveBeenLastCalledWith(
+      'mainnet',
+      MIDEN_ACC,
+      0,
+      BURNER,
+      DEPOSIT_ADDR,
+      'USDC:0x6d1e7cde53ba9467b783cb7c530ce054',
+      '5.6',
+      undefined,
+      expect.any(AbortSignal)
+    );
+    expect(wdUser.transfer.amountUsd).toBe('5.6');
+
+    // 4. Rejects amounts <= $1 with RangeError.
+    for (const small of ['1', '0.5']) {
+      await expect(
+        adapter.quoteWithdraw({
+          snapshot: snap,
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          amountUsd: small,
+          slippageBps: 50
+        })
+      ).rejects.toThrow(RangeError);
+      await expect(
+        adapter.executeWithdraw({
+          snapshot: snap,
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          amountUsd: small,
+          slippageBps: 50
+        })
+      ).rejects.toThrow(RangeError);
+    }
+
+    // 5. Pending-withdraw ledger reconciliation matches spotTransfer amount '5.6' against pending row amountUsd '6.6'.
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
+      {
+        time: 1_700_000_000_000,
+        hash: '0xspot56',
+        delta: {
+          type: 'spotTransfer',
+          user: BURNER,
+          destination: DEPOSIT_ADDR,
+          token: 'USDC:0x6d1e7cde53ba9467b783cb7c530ce054',
+          amount: '5.6'
+        }
+      }
+    ] as never);
+    const pendingRow: IPerpsTransfer = {
+      ...wdMissing.transfer,
+      status: 'pending'
+    };
+    expect(await adapter.pollTransferStatus(pendingRow, snap)).toEqual({ status: 'submitted' });
   });
 });

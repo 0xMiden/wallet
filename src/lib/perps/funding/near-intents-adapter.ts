@@ -92,6 +92,17 @@ function resolveRowQuoteDeadlineMs(row: IPerpsTransfer, statusRes?: OneClickStat
   );
 }
 
+function resolveWithdrawSpotSendAmount(amountUsd: string): { gross: BigNumber; spotSendAmount: BigNumber } {
+  const gross = new BigNumber(amountUsd);
+  const spotSendAmount = gross.minus(PERPS_HYPERCORE_ACTIVATION_FEE_USD);
+  if (!gross.isFinite() || !spotSendAmount.isFinite() || spotSendAmount.lte(0)) {
+    throw new RangeError(
+      `Withdrawal amount ($${amountUsd}) must exceed HyperCore's $${PERPS_HYPERCORE_ACTIVATION_FEE_USD} activation reserve`
+    );
+  }
+  return { gross, spotSendAmount };
+}
+
 function isMatchingSpotTransfer(
   entry: PerpsNonFundingLedgerUpdate,
   minLedgerTime: number,
@@ -109,7 +120,11 @@ function isMatchingSpotTransfer(
     return false;
   }
   const amount = new BigNumber(entry.delta.amount).abs();
-  if (!amount.isFinite() || !amount.eq(amountUsd)) {
+  const expectedGross = new BigNumber(amountUsd);
+  const expectedAfterActivation = expectedGross.minus(PERPS_HYPERCORE_ACTIVATION_FEE_USD);
+  const amountMatches =
+    amount.eq(expectedGross) || (expectedAfterActivation.gt(0) && amount.eq(expectedAfterActivation));
+  if (!amount.isFinite() || !amountMatches) {
     return false;
   }
   if (
@@ -360,9 +375,10 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
     async quoteWithdraw(input: PerpsFundingWithdrawInput) {
       const cfg = requireConfig({ snapshot: input.snapshot, allowCloseOnly: true });
       const { midenAsset, hyperAsset } = pickPerpsNearPair(cfg);
+      const { gross, spotSendAmount } = resolveWithdrawSpotSendAmount(input.amountUsd);
       const deadline = new Date(getNow() + 10 * 60_000).toISOString();
       const req = {
-        amount: toBaseUnits(input.amountUsd, hyperAsset.decimals),
+        amount: toBaseUnits(formatPerpsDecimal(spotSendAmount), hyperAsset.decimals),
         originAsset: hyperAsset,
         destinationAsset: midenAsset,
         refundTo: input.burnerAddress,
@@ -371,14 +387,13 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
         slippageTolerance: input.slippageBps
       };
       const res = await requestQuote(cfg, req, true);
-      const inUsd = new BigNumber(input.amountUsd);
       const outUsd = new BigNumber(res.quote.amountOutFormatted);
       return {
         rail: 'near-intents',
         direction: 'withdraw',
-        inputAmountUsd: formatPerpsDecimal(inUsd),
-        feeUsd: formatPerpsDecimal(BigNumber.max(0, inUsd.minus(outUsd))),
-        activationFeeUsd: '0',
+        inputAmountUsd: formatPerpsDecimal(gross),
+        feeUsd: formatPerpsDecimal(BigNumber.max(0, gross.minus(outUsd))),
+        activationFeeUsd: formatPerpsDecimal(PERPS_HYPERCORE_ACTIVATION_FEE_USD),
         estimatedNetUsd: formatPerpsDecimal(outUsd),
         estimatedSeconds: res.quote.timeEstimate ?? 20
       };
@@ -387,11 +402,12 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
     async executeWithdraw(input: PerpsFundingWithdrawInput) {
       const cfg = requireConfig({ snapshot: input.snapshot, allowCloseOnly: true });
       const { midenAsset, hyperAsset } = pickPerpsNearPair(cfg);
+      const { spotSendAmount } = resolveWithdrawSpotSendAmount(input.amountUsd);
       const network = input.snapshot.config?.perps?.isTestnet ? 'testnet' : 'mainnet';
       const requestDeadlineMs = getNow() + QUOTE_DEADLINE_WINDOW_MS;
       const deadline = new Date(requestDeadlineMs).toISOString();
       const request = {
-        amount: toBaseUnits(input.amountUsd, hyperAsset.decimals),
+        amount: toBaseUnits(formatPerpsDecimal(spotSendAmount), hyperAsset.decimals),
         originAsset: hyperAsset,
         destinationAsset: midenAsset,
         refundTo: input.burnerAddress,
@@ -413,15 +429,29 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
         `perps-spot:${input.burnerAddress.toLowerCase()}`,
         async signal => {
           throwIfAborted(signal);
-          // Check existing Spot USDC before moving only the needed deficit out of Perp margin.
+          // Check existing Spot USDC and destination activation state before moving Perp margin.
           const spotState = await deps.infoClient.fetchSpotClearinghouseState(input.burnerAddress, signal);
           const usdcBalance = spotState.balances.find(b => b.coin.toUpperCase() === 'USDC');
           const spotAvailable = BigNumber.max(
             0,
             new BigNumber(usdcBalance?.total ?? '0').minus(usdcBalance?.hold ?? '0')
           );
-          const requested = new BigNumber(input.amountUsd);
-          const deficit = requested.minus(spotAvailable);
+          let destinationGasFee = new BigNumber(PERPS_HYPERCORE_ACTIVATION_FEE_USD);
+          if (typeof deps.infoClient?.fetchUserRole === 'function') {
+            try {
+              const role = await deps.infoClient.fetchUserRole(depositAddress, signal);
+              throwIfAborted(signal);
+              if (role !== 'missing') {
+                destinationGasFee = new BigNumber(0);
+              }
+            } catch (err) {
+              throwIfAborted(signal);
+              if (isAbortError(err)) throw err;
+              // Preserve the $1 activation reserve on transient userRole lookup errors.
+            }
+          }
+          const requiredSpot = spotSendAmount.plus(destinationGasFee);
+          const deficit = requiredSpot.minus(spotAvailable);
 
           throwIfAborted(signal);
           const now = getNow();
@@ -434,8 +464,8 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
             direction: 'withdraw',
             rail: 'near-intents',
             status: 'pending',
-            amountUsd: formatPerpsDecimal(requested),
-            feeUsd: formatPerpsDecimal(BigNumber.max(0, requested.minus(quote.quote.amountOutFormatted))),
+            amountUsd: formatPerpsDecimal(requiredSpot),
+            feeUsd: formatPerpsDecimal(BigNumber.max(0, requiredSpot.minus(quote.quote.amountOutFormatted))),
             expectedNetUsd: formatPerpsDecimal(quote.quote.amountOutFormatted),
             externalId: quote.correlationId,
             depositAddress,
@@ -473,7 +503,7 @@ export function buildNearIntentsPerpsFundingAdapter(deps: NearIntentsPerpsAdapte
               input.burnerAddress,
               depositAddress,
               spotToken,
-              formatPerpsDecimal(requested),
+              formatPerpsDecimal(spotSendAmount),
               input.credential,
               signal
             );
