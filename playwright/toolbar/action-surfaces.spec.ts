@@ -191,18 +191,26 @@ for (const theme of ['light', 'dark'] as const) {
       const readNativeTiming = `({
         timeOrigin: performance.timeOrigin,
         navigation: performance.getEntriesByType('navigation').map(
-          ({ responseEnd, domContentLoadedEventEnd, loadEventEnd }) =>
-            ({ responseEnd, domContentLoadedEventEnd, loadEventEnd })
+          ({ requestStart, responseStart, responseEnd, domContentLoadedEventEnd, loadEventEnd }) =>
+            ({ requestStart, responseStart, responseEnd, domContentLoadedEventEnd, loadEventEnd })
         )[0],
         paints: performance.getEntriesByType('paint').map(({ name, startTime }) => ({ name, startTime })),
         marks: performance.getEntriesByType('mark')
           .filter(({ name }) => name.startsWith('sidebar-startup:'))
-          .map(({ name, startTime }) => ({ name, startTime }))
+          .map(({ name, startTime }) => ({ name, startTime })),
+        resources: performance.getEntriesByType('resource')
+          .filter(({ name }) => new URL(name).pathname.endsWith('/static/styles/main.css'))
+          .map(({ initiatorType, startTime, responseStart, responseEnd }) =>
+            ({ initiatorType, startTime, responseStart, responseEnd }))
       })`;
       const readSnapshot = `({ summary: ${readProbe}, nativeTiming: ${includeNativeTiming ? readNativeTiming : 'undefined'} })`;
       const snapshot = await new Promise<{
         summary?: SidebarSummary;
-        nativeTiming?: Pick<SidebarTiming, 'navigation' | 'paints' | 'marks'> & { timeOrigin: number };
+        nativeTiming?: Pick<SidebarTiming, 'paints' | 'marks'> & {
+          timeOrigin: number;
+          navigation?: NonNullable<SidebarTiming['navigation']> & { requestStart: number; responseStart: number };
+          resources: { initiatorType: string; startTime: number; responseStart: number; responseEnd: number }[];
+        };
       }>((resolveSnapshot, reject) => {
         const connection = new WebSocket(target.webSocketDebuggerUrl);
         const close = () => {
