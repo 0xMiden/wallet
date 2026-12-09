@@ -354,4 +354,93 @@ describe('rewards/engine', () => {
     expect(useRewardsStore.getState().state).toBeNull();
     e2.stop();
   });
+
+  it('awaits queued dirty refresh pass when claimQuest runs during an active refresh', async () => {
+    const storage = new Map<string, unknown>();
+    let releaseSlowRead!: () => void;
+    let blockNextRead = false;
+
+    const engine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 10_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1', evmAddress: '0xevm1' }],
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => {
+        if (blockNextRead) {
+          blockNextRead = false;
+          await new Promise<void>(resolve => {
+            releaseSlowRead = resolve;
+          });
+        }
+        return [];
+      },
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchBurnerFills: async () => [],
+      canVerifyWasm: () => true,
+      verifyChainTxCommitted: async () => true,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async k => storage.get(k) ?? null,
+      putStorage: async (k, v) => {
+        storage.set(k, v);
+      },
+      inTurn: async (_k, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+
+    engine.ingestPerpsSnapshot({
+      accountId: 'acc1',
+      burnerAddress: '0xb0',
+      fills: [
+        {
+          coin: 'ETH',
+          px: '2000',
+          sz: '3',
+          side: 'B',
+          time: SEASON_1_START_MS + 5_000,
+          oid: 1,
+          fee: '2',
+          tid: 1,
+          hash: '0xh1',
+          dir: 'Open Long',
+          startPosition: '0',
+          closedPnl: '0',
+          crossed: true
+        }
+      ],
+      isTestnet: false
+    });
+
+    // Seed initial snapshot so pioneer-first-perps is completed & claimable.
+    await engine.refresh();
+    const initialPts = useRewardsStore.getState().state?.totalPoints ?? 0;
+    expect(useRewardsStore.getState().quests.find(q => q.id === 'pioneer-first-perps')?.completed).toBe(true);
+
+    // Trigger an in-flight refresh that pauses inside readMidenEvents.
+    blockNextRead = true;
+    const inflightRefresh = engine.refresh();
+    await Promise.resolve();
+
+    let claimResolved = false;
+    const claimPromise = engine.claimQuest('pioneer-first-perps').then(ok => {
+      claimResolved = true;
+      return ok;
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(claimResolved).toBe(false);
+
+    releaseSlowRead();
+    await inflightRefresh;
+    const ok = await claimPromise;
+    expect(ok).toBe(true);
+    expect(useRewardsStore.getState().state?.questPoints).toBe(100);
+    expect(useRewardsStore.getState().state?.totalPoints).toBeGreaterThan(initialPts);
+    engine.stop();
+  });
 });

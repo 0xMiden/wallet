@@ -8,6 +8,9 @@ export interface TierVisualStyle {
   inkClass: string;
   accentClass: string;
   tintClass: string;
+  accentVar: string;
+  inkVar: string;
+  tintVar: string;
   canvasGradient: readonly [string, string];
   canvasAccent: string;
   canvasPillBg: string;
@@ -20,6 +23,9 @@ export const TIER_VISUAL_STYLES: Readonly<Record<RewardsTierId, TierVisualStyle>
     inkClass: 'text-tier-starter-ink',
     accentClass: 'text-tier-starter-accent',
     tintClass: 'bg-tier-starter-tint',
+    accentVar: 'var(--tier-starter-accent)',
+    inkVar: 'var(--tier-starter-ink)',
+    tintVar: 'var(--tier-starter-tint)',
     canvasGradient: ['#232830', '#38414f'],
     canvasAccent: '#c8d2e0',
     canvasPillBg: 'rgba(200, 210, 224, 0.16)',
@@ -30,6 +36,9 @@ export const TIER_VISUAL_STYLES: Readonly<Record<RewardsTierId, TierVisualStyle>
     inkClass: 'text-tier-bronze-ink',
     accentClass: 'text-tier-bronze-accent',
     tintClass: 'bg-tier-bronze-tint',
+    accentVar: 'var(--tier-bronze-accent)',
+    inkVar: 'var(--tier-bronze-ink)',
+    tintVar: 'var(--tier-bronze-tint)',
     canvasGradient: ['#3a2115', '#6e371b'],
     canvasAccent: '#f4ad84',
     canvasPillBg: 'rgba(244, 173, 132, 0.2)',
@@ -40,6 +49,9 @@ export const TIER_VISUAL_STYLES: Readonly<Record<RewardsTierId, TierVisualStyle>
     inkClass: 'text-tier-silver-ink',
     accentClass: 'text-tier-silver-accent',
     tintClass: 'bg-tier-silver-tint',
+    accentVar: 'var(--tier-silver-accent)',
+    inkVar: 'var(--tier-silver-ink)',
+    tintVar: 'var(--tier-silver-tint)',
     canvasGradient: ['#1d2838', '#334d6e'],
     canvasAccent: '#b2ccf0',
     canvasPillBg: 'rgba(178, 204, 240, 0.2)',
@@ -50,6 +62,9 @@ export const TIER_VISUAL_STYLES: Readonly<Record<RewardsTierId, TierVisualStyle>
     inkClass: 'text-tier-gold-ink',
     accentClass: 'text-tier-gold-accent',
     tintClass: 'bg-tier-gold-tint',
+    accentVar: 'var(--tier-gold-accent)',
+    inkVar: 'var(--tier-gold-ink)',
+    tintVar: 'var(--tier-gold-tint)',
     canvasGradient: ['#33270f', '#6b4d12'],
     canvasAccent: '#f3c864',
     canvasPillBg: 'rgba(243, 200, 100, 0.22)',
@@ -60,6 +75,9 @@ export const TIER_VISUAL_STYLES: Readonly<Record<RewardsTierId, TierVisualStyle>
     inkClass: 'text-tier-obsidian-ink',
     accentClass: 'text-tier-obsidian-accent',
     tintClass: 'bg-tier-obsidian-tint',
+    accentVar: 'var(--tier-obsidian-accent)',
+    inkVar: 'var(--tier-obsidian-ink)',
+    tintVar: 'var(--tier-obsidian-tint)',
     canvasGradient: ['#201a33', '#423275'],
     canvasAccent: '#cec4f9',
     canvasPillBg: 'rgba(206, 196, 249, 0.2)',

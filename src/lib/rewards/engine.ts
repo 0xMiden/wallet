@@ -345,6 +345,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
   let stopped = false;
   let running = false;
   let dirty = false;
+  let pendingForceSecondary = false;
+  let activeRunPromise: Promise<void> | null = null;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let lastSecondaryPollAt = 0;
 
@@ -702,9 +704,26 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       };
     }
 
+    let addedConcurrentClaim = false;
     await deps.inTurn(BADGE_STORAGE_KEY, async () => {
       if (stopped || !(await deps.isWalletStored())) return;
       if (JSON.stringify([...deps.getAccounts()].sort()) !== fingerprint) return;
+
+      const concurrentRaw = await deps.fetchStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null);
+      const concurrentState = sanitizeRewardsState(concurrentRaw);
+      const concurrentClaims = concurrentState?.claimedQuestKeys ?? {};
+      let mergedClaims = finalState.claimedQuestKeys;
+      for (const [k, ts] of Object.entries(concurrentClaims)) {
+        if (mergedClaims[k] === undefined) {
+          if (!addedConcurrentClaim) mergedClaims = { ...mergedClaims };
+          mergedClaims[k] = ts;
+          addedConcurrentClaim = true;
+        }
+      }
+      if (addedConcurrentClaim) {
+        dirty = true;
+        finalState = { ...finalState, claimedQuestKeys: mergedClaims };
+      }
 
       await deps.replaceSeasonReceipts(computed.seasonId, computed.receipts);
       await deps.putStorage(REWARDS_STATE_STORAGE_KEY, finalState);
@@ -716,7 +735,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       }
     });
 
-    if (!stopped) {
+    if (!stopped && !addedConcurrentClaim) {
       useRewardsStore.getState().applySnapshot({
         state: finalState,
         receipts: computed.receipts,
@@ -731,22 +750,32 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
   async function refresh(options?: { forceSecondaryPoll?: boolean }): Promise<void> {
     if (stopped) return;
     dirty = true;
-    if (running) return;
-    running = true;
-    let forceNext = options?.forceSecondaryPoll === true;
-    try {
-      while (dirty && !stopped) {
-        dirty = false;
-        await runPass(forceNext);
-        forceNext = false;
-      }
-    } catch (err) {
-      if (!stopped) {
-        useRewardsStore.getState().setError(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      running = false;
+    if (options?.forceSecondaryPoll === true) {
+      pendingForceSecondary = true;
     }
+    if (running && activeRunPromise) {
+      await activeRunPromise;
+      return;
+    }
+    running = true;
+    activeRunPromise = (async () => {
+      try {
+        while (dirty && !stopped) {
+          dirty = false;
+          const forceNext = pendingForceSecondary;
+          pendingForceSecondary = false;
+          await runPass(forceNext);
+        }
+      } catch (err) {
+        if (!stopped) {
+          useRewardsStore.getState().setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        running = false;
+        activeRunPromise = null;
+      }
+    })();
+    await activeRunPromise;
   }
 
   async function claimQuest(questIdOrKey: string): Promise<boolean> {

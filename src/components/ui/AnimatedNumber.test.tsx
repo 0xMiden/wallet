@@ -160,6 +160,18 @@ describe('AnimatedNumber', () => {
       expect(screen.getByTestId('n')).toHaveTextContent(shown);
     });
 
+    it('counts up from zero when animateFromZero is true, while still snapping across true sign flips', async () => {
+      installMatchMedia();
+      const { rerender } = render(<AnimatedNumber value={0} format={usd} animateFromZero data-testid="n" />);
+
+      rerender(<AnimatedNumber value={100} format={usd} animateFromZero data-testid="n" />);
+
+      await waitFor(() => expect(screen.getByTestId('n')).toHaveTextContent('$100.00'));
+
+      rerender(<AnimatedNumber value={-10} format={usd} animateFromZero data-testid="n" />);
+      expect(screen.getByTestId('n')).toHaveTextContent('$-10.00');
+    });
+
     it('still travels between two values of the same sign', async () => {
       installMatchMedia();
       const { rerender } = render(<AnimatedNumber value={2.5} format={usd} data-testid="n" />);

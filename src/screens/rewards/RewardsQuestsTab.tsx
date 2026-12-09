@@ -2,8 +2,7 @@ import React, { useMemo } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
-import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant } from 'components/ui/Button';
+import { IconName } from 'app/icons/v2';
 import { Card } from 'components/ui/Card';
 import { EmptyState } from 'components/ui/EmptyState';
 import { Pill } from 'components/ui/Pill';
@@ -12,15 +11,18 @@ import { SectionHeader } from 'components/ui/SectionHeader';
 import { questClaimKey } from 'lib/rewards/quests';
 import { formatCountdownParts } from 'lib/rewards/seasons';
 import type { QuestCategory, RewardsQuestProgress } from 'lib/rewards/types';
+import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
+import { QuestCardSheen, QuestClaimAction } from './QuestCelebration';
 import { questActionCtaKey } from './tier-styles';
 
 export interface RewardsQuestsTabProps {
   quests: readonly RewardsQuestProgress[];
   weekEndsInMs: number;
-  claimingKey: string | null;
-  onClaimQuest: (claimKey: string) => void;
+  claimingKeys: ReadonlySet<string>;
+  recentlyClaimedKeys: ReadonlySet<string>;
+  onClaimQuest: (claimKey: string, triggerEl?: HTMLElement | null) => void;
 }
 
 const CATEGORY_ORDER: readonly QuestCategory[] = ['pioneer', 'weekly', 'seasonal', 'ecosystem'];
@@ -41,7 +43,8 @@ function categoryHeadingKey(category: QuestCategory): string {
 export const RewardsQuestsTab: React.FC<RewardsQuestsTabProps> = ({
   quests,
   weekEndsInMs,
-  claimingKey,
+  claimingKeys,
+  recentlyClaimedKeys,
   onClaimQuest
 }) => {
   const { t } = useTranslation();
@@ -76,7 +79,7 @@ export const RewardsQuestsTab: React.FC<RewardsQuestsTabProps> = ({
   }
 
   return (
-    <div className="flex flex-col gap-5" data-testid="rewards-quests-tab">
+    <div className="flex flex-col gap-5 overflow-x-clip" data-testid="rewards-quests-tab">
       {grouped.map(({ category, items }) => (
         <section key={category} data-testid={`rewards-quests-group-${category}`}>
           <SectionHeader
@@ -95,7 +98,8 @@ export const RewardsQuestsTab: React.FC<RewardsQuestsTabProps> = ({
           <div className="flex flex-col gap-2.5">
             {items.map(quest => {
               const cKey = questClaimKey(quest);
-              const isClaiming = claimingKey === cKey;
+              const isClaiming = claimingKeys.has(cKey);
+              const isCelebrating = recentlyClaimedKeys.has(cKey);
               const safeTarget = Math.max(1, quest.target);
               const safeCurrent = Math.min(safeTarget, Math.max(0, quest.current));
               return (
@@ -103,9 +107,13 @@ export const RewardsQuestsTab: React.FC<RewardsQuestsTabProps> = ({
                   key={cKey}
                   surface="outline"
                   padding="tile"
-                  className="flex flex-col gap-3"
+                  className={cn(
+                    'relative flex flex-col gap-3 transition-colors',
+                    isCelebrating && 'border-positive-ink/45'
+                  )}
                   data-testid={`rewards-quest-card-${quest.id}`}
                 >
+                  <QuestCardSheen active={isCelebrating} />
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <h3 className="text-row-title text-ink">{t(quest.titleKey, quest.titleParams)}</h3>
@@ -113,7 +121,11 @@ export const RewardsQuestsTab: React.FC<RewardsQuestsTabProps> = ({
                         {t(quest.descriptionKey, quest.descriptionParams)}
                       </p>
                     </div>
-                    <Pill size="sm" tone={quest.claimed ? 'positive' : 'selected'} className="shrink-0 tabular-nums">
+                    <Pill
+                      size="sm"
+                      tone={quest.claimed ? 'positive' : 'selected'}
+                      className="shrink-0 tabular-nums transition-colors"
+                    >
                       {t('rewardsQuestRewardPts', { pts: quest.points })}
                     </Pill>
                   </div>
@@ -130,43 +142,20 @@ export const RewardsQuestsTab: React.FC<RewardsQuestsTabProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-end gap-2">
-                    {quest.claimed ? (
-                      <Pill
-                        size="md"
-                        tone="positive"
-                        icon={
-                          <Icon
-                            name={IconName.Checkmark}
-                            size="xs"
-                            fill="currentColor"
-                            className="[&_path]:fill-current"
-                          />
-                        }
-                        data-testid={`rewards-quest-claimed-${quest.id}`}
-                      >
-                        {t('rewardsQuestClaimed')}
-                      </Pill>
-                    ) : quest.completed ? (
-                      <Button
-                        size="sm"
-                        isLoading={isClaiming}
-                        onClick={() => onClaimQuest(cKey)}
-                        data-testid={`rewards-claim-quest-${quest.id}`}
-                      >
-                        {t('rewardsClaim')}
-                      </Button>
-                    ) : quest.actionTarget !== 'rewards' ? (
-                      <Button
-                        size="sm"
-                        variant={ButtonVariant.Secondary}
-                        onClick={() => navigate(quest.actionRoute)}
-                        data-testid={`rewards-go-quest-${quest.id}`}
-                      >
-                        {t(questActionCtaKey(quest.actionTarget))}
-                      </Button>
-                    ) : null}
-                  </div>
+                  <QuestClaimAction
+                    questId={quest.id}
+                    claimKey={cKey}
+                    claimed={quest.claimed}
+                    completed={quest.completed}
+                    isClaiming={isClaiming}
+                    justClaimed={isCelebrating}
+                    actionTarget={quest.actionTarget}
+                    actionRoute={quest.actionRoute}
+                    actionCtaLabel={t(questActionCtaKey(quest.actionTarget))}
+                    pillSize="md"
+                    onClaim={onClaimQuest}
+                    onNavigateAction={route => navigate(route)}
+                  />
                 </Card>
               );
             })}

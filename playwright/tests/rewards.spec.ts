@@ -469,7 +469,8 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   await expect(page.getByTestId('rewards-notifications-toggle')).toHaveAttribute('aria-checked', expectedChecked);
   await page.keyboard.press('Escape');
 
-  // Claim a completed quest & verify live feedback + persistence across reload
+  // Claim a completed quest & verify celebration portal, floating +pts, live feedback & persistence across reload
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.getByTestId('rewards-tab-quests').click();
   const claimButtons = page.locator('[data-testid^="rewards-claim-quest-"]');
   const firstClaimBtn = claimButtons.first();
@@ -477,8 +478,11 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   const claimTestId = (await firstClaimBtn.getAttribute('data-testid'))!;
   const claimedQuestId = claimTestId.replace('rewards-claim-quest-', '');
   await firstClaimBtn.click();
+  await expect(page.getByTestId('rewards-celebration-portal')).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByTestId(`rewards-float-pts-${claimedQuestId}`)).toBeVisible({ timeout: 5_000 });
   await expect(page.getByTestId('rewards-claim-feedback')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId(`rewards-quest-claimed-${claimedQuestId}`)).toBeVisible({ timeout: 10_000 });
+  await assertNoHorizontalOverflow(page);
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId(`rewards-quest-claimed-${claimedQuestId}`)).toBeVisible({ timeout: 20_000 });
@@ -538,11 +542,17 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   });
   await expect(page.getByTestId('rewards-total-points')).not.toContainText('••••', { timeout: 10_000 });
 
-  // Verify Extension Popup (360x600) & Mobile Sidepanel (390x844) Home Strip + /rewards tabs + /me/badges invariance
+  // Verify Extension Popup (360x600) & Mobile Sidepanel (390x844) Home Strip + /rewards tabs + live burst no-overflow + /me/badges invariance
   const popup = await openPopup(extensionContext, extensionId, '/');
+  await popup.emulateMedia({ reducedMotion: 'no-preference' });
   await expect(popup.getByTestId('rewards-home-strip')).toBeVisible({ timeout: 20_000 });
   await popup.getByTestId('rewards-home-strip').click();
   await verifyAllTabsResponsive(popup, 'popup');
+  const popupClaimBtn = popup.locator('[data-testid^="rewards-claim-quest-"]').first();
+  await expect(popupClaimBtn).toBeVisible({ timeout: 10_000 });
+  await popupClaimBtn.click();
+  await expect(popup.getByTestId('rewards-celebration-portal')).toBeVisible({ timeout: 5_000 });
+  await assertNoHorizontalOverflow(popup);
   await popup.close();
 
   const mobile = await openSidepanel(extensionContext, extensionId, '/');

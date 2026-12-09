@@ -84,6 +84,7 @@ jest.mock('lib/woozie', () => ({
 
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
+  hapticMedium: jest.fn(),
   hapticSelection: jest.fn(),
   hapticSuccess: jest.fn(),
   hapticError: jest.fn()
@@ -538,5 +539,129 @@ describe('RewardsRoot & satellite components', () => {
     );
     expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
     expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+  });
+
+  it('celebrates quest claim with hold-in-place, portal burst, tier-up banner (0 bps silent), privacy redaction, and clean unmount timers', async () => {
+    jest.useFakeTimers();
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = jest.fn(
+      () => null
+    ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    try {
+      const quests = makeQuests();
+      seedStore({
+        state: makeState({
+          totalPoints: 2425,
+          tierId: 'bronze',
+          feeTierId: 'bronze',
+          carryoverTierId: null,
+          streak: {
+            currentWeeks: 1,
+            longestWeeks: 1,
+            lastActiveWeek: '2026-W42',
+            shieldsHeld: 2,
+            shieldsGrantedTiers: ['bronze'],
+            activeDaysThisWeek: ['2026-10-15'],
+            multiplierBps: 10_500,
+            atRisk: false,
+            weekEndsInMs: 86_400_000
+          }
+        }),
+        quests
+      });
+
+      mockClaimQuest.mockImplementationOnce(async () => {
+        useRewardsStore.setState(prev => ({
+          ...prev,
+          state: prev.state
+            ? {
+                ...prev.state,
+                totalPoints: 2525,
+                tierId: 'silver',
+                feeTierId: 'silver',
+                streak: { ...prev.state.streak, shieldsHeld: 2 }
+              }
+            : null,
+          quests: prev.quests.map(q => (q.id === 'pioneer-first-swap' ? { ...q, claimed: true } : q))
+        }));
+        return true;
+      });
+
+      const { unmount } = render(<RewardsRoot />);
+      // Never open TierUpBanner on cold mount / hydration
+      expect(screen.queryByTestId('rewards-tier-up-banner')).toBeNull();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+      });
+
+      // Claimed card stays mounted on Overview during grace window instead of vanishing immediately
+      expect(screen.getByTestId('rewards-quest-claimed-pioneer-first-swap')).toBeInTheDocument();
+      expect(screen.getByTestId('rewards-celebration-portal')).toBeInTheDocument();
+      expect(screen.getByTestId('rewards-float-pts-pioneer-first-swap')).toHaveTextContent(
+        'rewardsReceiptPlusPts(pts=100)'
+      );
+      expect(screen.getByTestId('rewards-total-points')).toHaveTextContent('2,525');
+
+      // Tier-Up Banner opens strictly without fee copy when maxBuilderFeeBps === 0 and omits shield at 2/2 cap
+      const banner = screen.getByTestId('rewards-tier-up-banner');
+      expect(banner).toHaveAttribute('data-tier', 'silver');
+      expect(banner.textContent).not.toContain('rewardsTierUpFeeDiscount');
+      expect(banner.textContent).not.toContain('rewardsTierUpShield');
+      expect(screen.getByTestId('rewards-celebration-live')).toHaveTextContent(
+        'rewardsTierUpAnnouncement(pts=100,tier=Silver)'
+      );
+
+      // Clicking Share opens SeasonShareDrawer cleanly
+      fireEvent.click(screen.getByTestId('rewards-tier-up-share'));
+      expect(screen.getByTestId('rewards-share-drawer')).toBeInTheDocument();
+
+      // Advance hold timer -> celebration sheen & portal unmount cleanly
+      act(() => {
+        jest.advanceTimersByTime(1500);
+      });
+      const heroSheen = screen.getByTestId('rewards-season-hero').querySelector('[data-celebrating="true"]');
+      expect(heroSheen).toBeNull();
+      expect(screen.queryByTestId('rewards-celebration-portal')).toBeNull();
+
+      // Unmount with active tier-up auto-dismiss timer -> zero console.error / act warnings
+      unmount();
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      errorSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps privacy masking intact across live announcement & Share under privacyHidden', async () => {
+    mockPrivacyHidden = true;
+    seedStore({
+      state: makeState({ totalPoints: 2425, tierId: 'bronze', feeTierId: 'bronze', carryoverTierId: null })
+    });
+    mockClaimQuest.mockImplementationOnce(async () => {
+      useRewardsStore.setState(prev => ({
+        ...prev,
+        state: prev.state ? { ...prev.state, totalPoints: 2525, tierId: 'silver', feeTierId: 'silver' } : null,
+        quests: prev.quests.map(q => (q.id === 'pioneer-first-swap' ? { ...q, claimed: true } : q))
+      }));
+      return true;
+    });
+
+    render(<RewardsRoot />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+    });
+
+    expect(screen.getByTestId('rewards-total-points')).toHaveTextContent('••••');
+    expect(screen.getByTestId('rewards-float-pts-pioneer-first-swap')).toHaveTextContent('rewardsQuestClaimed');
+    expect(screen.getByTestId('rewards-celebration-live')).toHaveTextContent(
+      'rewardsTierUpAnnouncementMasked(tier=Silver)'
+    );
+    expect(screen.getByTestId('rewards-celebration-live').textContent).not.toContain('100');
   });
 });

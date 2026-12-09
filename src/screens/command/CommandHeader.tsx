@@ -1,6 +1,7 @@
-import React, { useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import * as Dialog from '@radix-ui/react-dialog';
+import { motion, useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { useHasUnreadActivity } from 'app/hooks/useHasUnreadActivity';
@@ -9,6 +10,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { NetworkChip } from 'components/NetworkChip';
 import { IconButton } from 'components/ui/IconButton';
 import { UnreadDot } from 'components/ui/UnreadDot';
+import { springs } from 'lib/animation';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { getBridgeConfigSnapshot, subscribeBridgeConfig } from 'lib/remote-config/runtime';
@@ -23,6 +25,7 @@ import { TIER_VISUAL_STYLES } from 'screens/rewards/tier-styles';
 
 export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactElement {
   const { t } = useTranslation();
+  const reduceMotion = useReducedMotion();
   const hasUnreadActivity = useHasUnreadActivity();
   const account = useWalletStore(state => state.currentAccount);
   const ready = useWalletStore(state => state.status === WalletStatus.Ready);
@@ -41,6 +44,16 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
   const rewardsPoints = rewardsState?.totalPoints ?? 0;
   const rewardsTierId = rewardsState?.tierId ?? tierForPoints(rewardsPoints).id;
   const rewardsTierStyle = TIER_VISUAL_STYLES[rewardsTierId];
+  const prevRewardsTierRef = useRef(rewardsTierId);
+  const [tierPopSeq, setTierPopSeq] = useState(0);
+  useEffect(() => {
+    if (prevRewardsTierRef.current !== rewardsTierId) {
+      prevRewardsTierRef.current = rewardsTierId;
+      if (!reduceMotion && rewardsState) {
+        setTierPopSeq(seq => seq + 1);
+      }
+    }
+  }, [rewardsTierId, reduceMotion, rewardsState]);
   const hasClaimableRewards = rewardsQuests.some(q => q.completed && !q.claimed);
   return (
     <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-hairline bg-fill/40 px-4 py-3 sm:px-8 lg:px-12 lg:py-5">
@@ -69,9 +82,18 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
           >
             <Icon name={IconName.ProfileBadge} size="sm" className={rewardsTierStyle.inkClass} aria-hidden="true" />
             <span>{t('rewardsTitle')}</span>
-            <span className={cn('rounded-full px-1.5 py-0.5 text-tag font-bold', rewardsTierStyle.badgeClass)}>
+            <motion.span
+              key={tierPopSeq}
+              initial={tierPopSeq > 0 ? { scale: reduceMotion ? 1 : 0.78 } : false}
+              animate={{ scale: 1 }}
+              transition={reduceMotion ? { duration: 0.001 } : springs.tabIconPop}
+              className={cn(
+                'rounded-full px-1.5 py-0.5 text-tag font-bold transition-colors',
+                rewardsTierStyle.badgeClass
+              )}
+            >
               {formatRewardsTierLabel(rewardsTierId, t)}
-            </span>
+            </motion.span>
             <UnreadDot
               unread={hasClaimableRewards}
               placement="badge"

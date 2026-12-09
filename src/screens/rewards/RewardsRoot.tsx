@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
@@ -15,24 +16,42 @@ import { Skeleton } from 'components/ui/Skeleton';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { useNetwork } from 'lib/miden/front';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
-import { hapticError, hapticSuccess } from 'lib/mobile/haptics';
+import { hapticError, hapticMedium, hapticSuccess } from 'lib/mobile/haptics';
 import { isDesktop } from 'lib/platform';
 import { rewardsEngine } from 'lib/rewards/engine';
+import { questClaimKey } from 'lib/rewards/quests';
 import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
+import { formatRewardsTierLabel, REWARDS_TIER_BY_ID } from 'lib/rewards/tiers';
 import type { IRewardsReceipt, RewardsTab } from 'lib/rewards/types';
 import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PointsReceiptDrawer } from './PointsReceiptDrawer';
+import {
+  ClaimFeedbackHud,
+  computeSafeBurstOrigin,
+  QuestCelebrationPortal,
+  TierUpBanner,
+  type QuestCelebrationBurst,
+  type TierUpCelebration
+} from './QuestCelebration';
 import { RewardsOverviewTab } from './RewardsOverviewTab';
 import { RewardsQuestsTab } from './RewardsQuestsTab';
 import { RewardsRulesDrawer } from './RewardsRulesDrawer';
 import { RewardsTiersTab } from './RewardsTiersTab';
 import { SeasonRecapDrawer } from './SeasonRecapDrawer';
 import { SeasonShareDrawer } from './SeasonShareCard';
-import { useRewardsFeeVisibility } from './tier-styles';
+import { formatRewardsPoints, useRewardsFeeVisibility } from './tier-styles';
 import { useRewardsPrivacyHidden } from './useRewardsPrivacyHidden';
 
 const VALID_TABS = new Set<RewardsTab>(['overview', 'quests', 'tiers', 'badges']);
+const MAX_CONCURRENT_BURSTS = 3;
+const BURST_DURATION_MS = 1350;
+const OVERVIEW_HOLD_MS = 1150;
+const QUESTS_SHEEN_MS = 750;
+const HERO_SHEEN_MS = 750;
+const DELTA_PILL_MS = 2400;
+const FEEDBACK_HUD_MS = 2600;
+const TIER_UP_AUTO_DISMISS_MS = 4800;
 
 function normalizeTab(tab?: string): RewardsTab {
   return tab && VALID_TABS.has(tab as RewardsTab) ? (tab as RewardsTab) : 'overview';
@@ -63,13 +82,57 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   const setPrefs = useRewardsStore(s => s.setPrefs);
   const setNotificationsEnabled = useRewardsStore(s => s.setNotificationsEnabled);
 
+  const reduceMotion = useReducedMotion();
+
   const [tab, setTab] = useState<RewardsTab>(() => normalizeTab(initialTab));
-  const [claimingKey, setClaimingKey] = useState<string | null>(null);
+  const [claimingKeys, setClaimingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [claimFeedback, setClaimFeedback] = useState<{ tone: 'positive' | 'negative'; text: string } | null>(null);
+  const [bursts, setBursts] = useState<QuestCelebrationBurst[]>([]);
+  const [recentlyClaimedKeys, setRecentlyClaimedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [heroCelebrating, setHeroCelebrating] = useState(false);
+  const [sessionDeltaPoints, setSessionDeltaPoints] = useState(0);
+  const [activeTierUp, setActiveTierUp] = useState<TierUpCelebration | null>(null);
+  const [tierUpHovered, setTierUpHovered] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [rulesOpen, setRulesOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<IRewardsReceipt | null>(null);
   const [dismissedRecapId, setDismissedRecapId] = useState<string | null>(null);
+
+  const mountedRef = useRef(true);
+  const seqRef = useRef(0);
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const clearTimer = useCallback((key: string) => {
+    const existing = timersRef.current.get(key);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      timersRef.current.delete(key);
+    }
+  }, []);
+
+  const scheduleTimer = useCallback(
+    (key: string, fn: () => void, ms: number) => {
+      clearTimer(key);
+      const id = setTimeout(() => {
+        timersRef.current.delete(key);
+        if (!mountedRef.current) return;
+        fn();
+      }, ms);
+      timersRef.current.set(key, id);
+    },
+    [clearTimer]
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const timers = timersRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const id of timers.values()) clearTimeout(id);
+      timers.clear();
+    };
+  }, []);
 
   useEffect(() => {
     setTab(normalizeTab(initialTab));
@@ -83,40 +146,172 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
     void rewardsEngine.refresh();
   }, [isHydrated]);
 
+  useEffect(() => {
+    if (!activeTierUp || tierUpHovered) {
+      clearTimer('tier-up-dismiss');
+      return;
+    }
+    scheduleTimer('tier-up-dismiss', () => setActiveTierUp(null), TIER_UP_AUTO_DISMISS_MS);
+  }, [activeTierUp, tierUpHovered, scheduleTimer, clearTimer]);
+
   const unseenArchive = useMemo(() => {
+    if (activeTierUp) return null;
     const latest = archives[0];
     if (!latest) return null;
     if (prefs.lastSeenRecapSeasonId === latest.seasonId) return null;
     if (dismissedRecapId === latest.seasonId) return null;
     return latest;
-  }, [archives, prefs.lastSeenRecapSeasonId, dismissedRecapId]);
+  }, [activeTierUp, archives, prefs.lastSeenRecapSeasonId, dismissedRecapId]);
 
-  const handleTabChange = useCallback((nextTab: RewardsTab) => {
-    setTab(nextTab);
-    navigate(nextTab === 'overview' ? '/rewards' : `/rewards/${nextTab}`, HistoryAction.Replace);
-  }, []);
+  const handleTabChange = useCallback(
+    (nextTab: RewardsTab) => {
+      // Clear viewport-anchored bursts so particles never orphan across unrelated tab layouts.
+      for (const key of [...timersRef.current.keys()]) {
+        if (key.startsWith('burst:')) clearTimer(key);
+      }
+      setBursts([]);
+      setTab(nextTab);
+      navigate(nextTab === 'overview' ? '/rewards' : `/rewards/${nextTab}`, HistoryAction.Replace);
+    },
+    [clearTimer]
+  );
 
   const handleClaimQuest = useCallback(
-    async (claimKey: string) => {
-      setClaimingKey(claimKey);
+    async (claimKey: string, triggerEl?: HTMLElement | null) => {
+      const origin = computeSafeBurstOrigin(triggerEl ?? null);
+      const before = useRewardsStore.getState();
+      const prevTierId = before.state?.tierId ?? 'starter';
+      const prevEffectiveFeeTierId = selectEffectiveFeeTierId(before);
+      const prevShieldsHeld = before.state?.streak.shieldsHeld ?? 0;
+      const prevTotalPoints = before.state?.totalPoints ?? 0;
+      const matchedQuest =
+        before.quests.find(q => questClaimKey(q) === claimKey) ?? quests.find(q => questClaimKey(q) === claimKey);
+
+      setClaimingKeys(prev => {
+        const next = new Set(prev);
+        next.add(claimKey);
+        return next;
+      });
       setClaimFeedback(null);
+
       try {
         const ok = await rewardsEngine.claimQuest(claimKey);
-        if (ok) {
-          void hapticSuccess();
-          setClaimFeedback({ tone: 'positive', text: t('rewardsQuestClaimSuccess') });
-        } else {
+        if (!mountedRef.current) return;
+
+        if (!ok) {
           void hapticError();
           setClaimFeedback({ tone: 'negative', text: t('rewardsQuestClaimFailed') });
+          return;
+        }
+
+        const after = useRewardsStore.getState();
+        const nextTierId = after.state?.tierId ?? prevTierId;
+        const nextEffectiveFeeTierId = selectEffectiveFeeTierId(after);
+        const nextShieldsHeld = after.state?.streak.shieldsHeld ?? prevShieldsHeld;
+        const nextTotalPoints = after.state?.totalPoints ?? prevTotalPoints;
+
+        const pointsAwarded = matchedQuest?.points ?? Math.max(0, nextTotalPoints - prevTotalPoints);
+        const upgradedTier = isMainnet && REWARDS_TIER_BY_ID[nextTierId].order > REWARDS_TIER_BY_ID[prevTierId].order;
+        const shieldsGained = Math.max(0, nextShieldsHeld - prevShieldsHeld);
+        const effectiveFeeTierUpgraded =
+          REWARDS_TIER_BY_ID[nextEffectiveFeeTierId].order > REWARDS_TIER_BY_ID[prevEffectiveFeeTierId].order;
+
+        if (upgradedTier && !reduceMotion) {
+          void hapticMedium();
+          scheduleTimer('tier-haptic', () => void hapticSuccess(), 120);
+        } else {
+          void hapticSuccess();
+        }
+
+        setRecentlyClaimedKeys(prev => {
+          const next = new Set(prev);
+          next.add(claimKey);
+          return next;
+        });
+        scheduleTimer(
+          'hold-clear',
+          () => setRecentlyClaimedKeys(new Set()),
+          tab === 'overview' ? OVERVIEW_HOLD_MS : QUESTS_SHEEN_MS
+        );
+
+        if (pointsAwarded > 0) {
+          setSessionDeltaPoints(prev => prev + pointsAwarded);
+          scheduleTimer('delta-clear', () => setSessionDeltaPoints(0), DELTA_PILL_MS);
+        }
+
+        setHeroCelebrating(true);
+        scheduleTimer('hero-sheen', () => setHeroCelebrating(false), HERO_SHEEN_MS);
+
+        if (!reduceMotion) {
+          const burstId = ++seqRef.current;
+          const burst: QuestCelebrationBurst = {
+            id: burstId,
+            claimKey,
+            questId: matchedQuest?.id ?? claimKey,
+            points: pointsAwarded,
+            origin,
+            tierId: nextTierId,
+            upgradedTier
+          };
+          setBursts(prev => {
+            const next = [...prev, burst];
+            while (next.length > MAX_CONCURRENT_BURSTS) {
+              const evicted = next.shift();
+              if (evicted) clearTimer(`burst:${evicted.id}`);
+            }
+            return next;
+          });
+          scheduleTimer(
+            `burst:${burstId}`,
+            () => setBursts(prev => prev.filter(item => item.id !== burstId)),
+            BURST_DURATION_MS
+          );
+        }
+
+        if (upgradedTier) {
+          const tierUpId = ++seqRef.current;
+          setActiveTierUp(prev => ({
+            id: tierUpId,
+            prevTierId: prev?.prevTierId ?? prevTierId,
+            nextTierId,
+            pointsAwarded: (prev?.pointsAwarded ?? 0) + pointsAwarded,
+            shieldsGained: (prev?.shieldsGained ?? 0) + shieldsGained,
+            effectiveFeeTierUpgraded: Boolean(prev?.effectiveFeeTierUpgraded || effectiveFeeTierUpgraded)
+          }));
+          setClaimFeedback(null);
+          clearTimer('feedback-clear');
+        } else {
+          setClaimFeedback({ tone: 'positive', text: t('rewardsQuestClaimSuccess') });
+          scheduleTimer('feedback-clear', () => setClaimFeedback(null), FEEDBACK_HUD_MS);
+        }
+
+        const tierLabel = formatRewardsTierLabel(nextTierId, t);
+        if (privacyHidden) {
+          setLiveAnnouncement(
+            upgradedTier ? t('rewardsTierUpAnnouncementMasked', { tier: tierLabel }) : t('rewardsQuestClaimSuccess')
+          );
+        } else {
+          setLiveAnnouncement(
+            upgradedTier
+              ? t('rewardsTierUpAnnouncement', { pts: formatRewardsPoints(pointsAwarded), tier: tierLabel })
+              : t('rewardsQuestClaimAnnouncement', { pts: formatRewardsPoints(pointsAwarded) })
+          );
         }
       } catch {
+        if (!mountedRef.current) return;
         void hapticError();
         setClaimFeedback({ tone: 'negative', text: t('rewardsQuestClaimFailed') });
       } finally {
-        setClaimingKey(prev => (prev === claimKey ? null : prev));
+        if (mountedRef.current) {
+          setClaimingKeys(prev => {
+            const next = new Set(prev);
+            next.delete(claimKey);
+            return next;
+          });
+        }
       }
     },
-    [t]
+    [clearTimer, isMainnet, privacyHidden, quests, reduceMotion, scheduleTimer, t, tab]
   );
 
   const handleDismissRecap = useCallback(() => {
@@ -178,8 +373,18 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         </Notice>
       )}
 
-      {claimFeedback && (
-        <Notice variant="inline" tone={claimFeedback.tone} role="status" data-testid="rewards-claim-feedback">
+      <div
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="rewards-celebration-live"
+      >
+        {liveAnnouncement}
+      </div>
+
+      {claimFeedback?.tone === 'negative' && (
+        <Notice variant="inline" tone="negative" role="alert" data-testid="rewards-claim-feedback">
           {claimFeedback.text}
         </Notice>
       )}
@@ -191,13 +396,25 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
             value={tab}
             onChange={handleTabChange}
             layout="fill"
-            className="flex justify-between gap-1 sm:grid sm:grid-flow-col sm:auto-cols-fr sm:gap-2 [&_[role=radio]]:shrink-0 [&_[role=radio]]:px-2.5 sm:[&_[role=radio]]:px-4"
+            className="flex justify-between gap-1 sm:grid sm:grid-flow-col sm:auto-cols-fr sm:gap-2 [&_[role=radio]]:shrink-0 [&_[role=radio]]:px-2 sm:[&_[role=radio]]:px-4 [&_[data-slot=badge]]:ml-0.5 sm:[&_[data-slot=badge]]:ml-1.5"
             aria-label={t('rewardsTabsAria')}
             data-testid="rewards-tabs"
           />
         </div>
         {isCommand && actionButtons}
       </div>
+
+      <TierUpBanner
+        tierUp={activeTierUp}
+        isMainnet={isMainnet}
+        feeVisibility={feeVisibility}
+        onShare={() => setShareOpen(true)}
+        onDismiss={() => {
+          setTierUpHovered(false);
+          setActiveTierUp(null);
+        }}
+        onHoverChange={setTierUpHovered}
+      />
 
       {!isHydrated ? (
         <div className="flex flex-col gap-3" data-testid="rewards-loading-skeleton">
@@ -222,9 +439,13 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
               pending={pending}
               privacyHidden={privacyHidden}
               isMainnet={isMainnet}
-              claimingKey={claimingKey}
+              claimingKeys={claimingKeys}
+              recentlyClaimedKeys={recentlyClaimedKeys}
+              heroCelebrating={heroCelebrating}
+              sessionDeltaPoints={sessionDeltaPoints}
+              activeTierUp={activeTierUp}
               feeVisibility={feeVisibility}
-              onClaimQuest={claimKey => void handleClaimQuest(claimKey)}
+              onClaimQuest={(claimKey, el) => void handleClaimQuest(claimKey, el)}
               onOpenQuestsTab={() => handleTabChange('quests')}
               onSelectReceipt={setSelectedReceipt}
             />
@@ -233,8 +454,9 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
             <RewardsQuestsTab
               quests={quests}
               weekEndsInMs={state?.streak.weekEndsInMs ?? 0}
-              claimingKey={claimingKey}
-              onClaimQuest={claimKey => void handleClaimQuest(claimKey)}
+              claimingKeys={claimingKeys}
+              recentlyClaimedKeys={recentlyClaimedKeys}
+              onClaimQuest={(claimKey, el) => void handleClaimQuest(claimKey, el)}
             />
           )}
           {tab === 'tiers' && (
@@ -251,6 +473,16 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
           {tab === 'badges' && <BadgesGridContent showMainnetNotice={false} />}
         </>
       )}
+
+      <ClaimFeedbackHud
+        visible={claimFeedback?.tone === 'positive' && !activeTierUp}
+        showLedgerCounter={tab === 'quests'}
+        totalPoints={state?.totalPoints ?? null}
+        sessionDeltaPoints={sessionDeltaPoints}
+        privacyHidden={privacyHidden}
+      />
+
+      <QuestCelebrationPortal bursts={bursts} privacyHidden={privacyHidden} />
 
       <RewardsRulesDrawer
         open={rulesOpen}

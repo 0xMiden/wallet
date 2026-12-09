@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant } from 'components/ui/Button';
+import { AnimatedNumber } from 'components/ui/AnimatedNumber';
 import { Card } from 'components/ui/Card';
 import { EmptyState } from 'components/ui/EmptyState';
 import { ListRow } from 'components/ui/ListRow';
@@ -11,6 +12,7 @@ import { Pill } from 'components/ui/Pill';
 import { ProgressMeter } from 'components/ui/ProgressMeter';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { TextAction } from 'components/ui/TextAction';
+import { durations, easings, springs, usePreset } from 'lib/animation';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
 import { questClaimKey } from 'lib/rewards/quests';
@@ -26,6 +28,7 @@ import type {
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
+import { QuestCardSheen, QuestClaimAction, type TierUpCelebration } from './QuestCelebration';
 import {
   PRIVACY_MASK,
   TIER_VISUAL_STYLES,
@@ -45,14 +48,19 @@ export interface RewardsOverviewTabProps {
   pending: readonly PendingRewardsActivity[];
   privacyHidden: boolean;
   isMainnet: boolean;
-  claimingKey: string | null;
+  claimingKeys: ReadonlySet<string>;
+  recentlyClaimedKeys: ReadonlySet<string>;
+  heroCelebrating: boolean;
+  sessionDeltaPoints: number;
+  activeTierUp: TierUpCelebration | null;
   feeVisibility: RewardsFeeVisibility;
-  onClaimQuest: (claimKey: string) => void;
+  onClaimQuest: (claimKey: string, triggerEl?: HTMLElement | null) => void;
   onOpenQuestsTab: () => void;
   onSelectReceipt: (receipt: IRewardsReceipt) => void;
 }
 
 const INITIAL_RECEIPT_LIMIT = 6;
+const formatHeroPoints = (v: number) => formatRewardsPoints(v, false);
 
 export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
   state,
@@ -62,19 +70,51 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
   pending,
   privacyHidden,
   isMainnet,
-  claimingKey,
+  claimingKeys,
+  recentlyClaimedKeys,
+  heroCelebrating,
+  sessionDeltaPoints,
+  activeTierUp,
   feeVisibility,
   onClaimQuest,
   onOpenQuestsTab,
   onSelectReceipt
 }) => {
   const { t } = useTranslation();
+  const reduceMotion = useReducedMotion();
+  const pop = usePreset('pop');
   const [showAllReceipts, setShowAllReceipts] = useState(false);
+  const [tierCrossoverStage, setTierCrossoverStage] = useState<'idle' | 'ceiling' | 'reset'>('idle');
   const numberSymbols = getNumberSymbols();
+
+  const canAnimateBrowser = typeof window !== 'undefined' && typeof window.matchMedia === 'function';
+  useEffect(() => {
+    if (!activeTierUp || reduceMotion || !canAnimateBrowser) {
+      setTierCrossoverStage('idle');
+      return;
+    }
+    setTierCrossoverStage('ceiling');
+    const resetTimer = setTimeout(() => setTierCrossoverStage('reset'), 280);
+    const settleTimer = setTimeout(() => setTierCrossoverStage('idle'), 330);
+    return () => {
+      clearTimeout(resetTimer);
+      clearTimeout(settleTimer);
+    };
+  }, [activeTierUp, canAnimateBrowser, reduceMotion]);
 
   const tierId: RewardsTierId = state?.tierId ?? 'starter';
   const tierDef = REWARDS_TIER_BY_ID[tierId];
   const tierStyle = TIER_VISUAL_STYLES[tierId];
+  const prevTierRef = useRef(tierId);
+  const [tierPopSeq, setTierPopSeq] = useState(0);
+  useEffect(() => {
+    if (prevTierRef.current !== tierId) {
+      prevTierRef.current = tierId;
+      if (!reduceMotion && activeTierUp) {
+        setTierPopSeq(seq => seq + 1);
+      }
+    }
+  }, [tierId, reduceMotion, activeTierUp]);
   const nextTier = nextTierFor(tierId);
   const totalPoints = state?.totalPoints ?? 0;
   const streak = state?.streak;
@@ -92,13 +132,17 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
 
   const tierProgressSpan = nextTier ? Math.max(1, nextTier.minPoints - tierDef.minPoints) : 1;
   const tierProgressVal = nextTier ? Math.max(0, Math.min(tierProgressSpan, totalPoints - tierDef.minPoints)) : 1;
+  const meterVal = tierCrossoverStage === 'ceiling' ? 1 : tierCrossoverStage === 'reset' ? 0 : tierProgressVal;
+  const meterMax = tierCrossoverStage === 'ceiling' ? 1 : tierProgressSpan;
   const pointsToNext = nextTier ? Math.max(0, nextTier.minPoints - totalPoints) : 0;
 
   const previewQuests = useMemo(() => {
-    const claimable = quests.filter(q => q.completed && !q.claimed);
-    const active = quests.filter(q => !q.completed);
-    return [...claimable, ...active].slice(0, 3);
-  }, [quests]);
+    const claimableOrHolding = quests.filter(
+      q => (q.completed && !q.claimed) || recentlyClaimedKeys.has(questClaimKey(q))
+    );
+    const active = quests.filter(q => !q.completed && !recentlyClaimedKeys.has(questClaimKey(q)));
+    return [...claimableOrHolding, ...active].slice(0, Math.max(3, claimableOrHolding.length));
+  }, [quests, recentlyClaimedKeys]);
 
   const visibleReceipts = showAllReceipts ? receipts : receipts.slice(0, INITIAL_RECEIPT_LIMIT);
   const activeWeekdays = Math.min(7, streak?.activeDaysThisWeek.length ?? 0);
@@ -116,20 +160,28 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
       : t('rewardsCountdownHoursMins', { hours: weekCountdown.hours, minutes: weekCountdown.minutes });
 
   return (
-    <div className="flex flex-col gap-5" data-testid="rewards-overview-tab">
-      <Card surface="outline" padding="tile" className="flex flex-col gap-4" data-testid="rewards-season-hero">
+    <div className="flex flex-col gap-5 overflow-x-clip" data-testid="rewards-overview-tab">
+      <Card surface="outline" padding="tile" className="relative flex flex-col gap-4" data-testid="rewards-season-hero">
+        <QuestCardSheen
+          active={heroCelebrating}
+          tierAccentVar={activeTierUp ? TIER_VISUAL_STYLES[activeTierUp.nextTierId].accentVar : undefined}
+        />
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span
+            <motion.span
+              key={tierPopSeq}
+              initial={tierPopSeq > 0 ? { scale: reduceMotion ? 1 : 0.78 } : false}
+              animate={{ scale: 1 }}
+              transition={reduceMotion ? { duration: 0.001 } : springs.tabSwitch}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-badge font-bold',
+                'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-badge font-bold transition-colors',
                 tierStyle.badgeClass
               )}
               data-testid="rewards-hero-tier-pill"
             >
               <Icon name={IconName.ProfileBadge} size="xs" aria-hidden="true" />
               {formatRewardsTierLabel(tierId, t)}
-            </span>
+            </motion.span>
             <Pill
               size="sm"
               tone={seasonCountdown.urgent ? 'warning' : 'neutral'}
@@ -145,9 +197,31 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
         <div className="flex flex-col gap-1">
           <span className="text-caption-heading text-muted">{t('rewardsSeasonPointsLabel')}</span>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="text-hero-value tabular-nums text-ink" data-testid="rewards-total-points">
-              {formatRewardsPoints(totalPoints, privacyHidden)}
-            </span>
+            <div className="flex items-baseline gap-2">
+              <AnimatedNumber
+                value={privacyHidden || !state ? null : totalPoints}
+                format={formatHeroPoints}
+                placeholder={privacyHidden ? PRIVACY_MASK : formatRewardsPoints(0)}
+                animateFromZero
+                className="text-hero-value text-ink"
+                data-testid="rewards-total-points"
+              />
+              <AnimatePresence>
+                {!privacyHidden && sessionDeltaPoints > 0 && (
+                  <motion.span
+                    key={sessionDeltaPoints}
+                    initial={pop.initial}
+                    animate={pop.animate}
+                    exit={pop.exit}
+                    transition={pop.transition}
+                    className="inline-flex items-center rounded-full bg-positive-tint px-2 py-0.5 text-badge font-extrabold tabular-nums text-positive-tint-ink"
+                    data-testid="rewards-points-delta"
+                  >
+                    {t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(sessionDeltaPoints) })}
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </div>
             <span className="text-right text-caption text-muted tabular-nums">
               {nextTier
                 ? t('rewardsNextTierHint', {
@@ -160,8 +234,10 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
         </div>
 
         <ProgressMeter
-          value={tierProgressVal}
-          max={tierProgressSpan}
+          value={meterVal}
+          max={meterMax}
+          instant={tierCrossoverStage === 'reset'}
+          barClassName={tierCrossoverStage === 'ceiling' ? 'bg-status-positive' : undefined}
           aria-label={t('rewardsTierProgressAria')}
           data-testid="rewards-tier-progress"
         />
@@ -275,57 +351,78 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
             {t('rewardsFeaturedQuestsHeading')}
           </SectionHeader>
           <div className="flex flex-col gap-2.5">
-            {previewQuests.map(quest => {
-              const cKey = questClaimKey(quest);
-              const isClaiming = claimingKey === cKey;
-              return (
-                <Card
-                  key={cKey}
-                  surface="outline"
-                  padding="row"
-                  className="flex flex-col gap-2.5"
-                  data-testid={`rewards-preview-quest-${quest.id}`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-row-title text-ink">{t(quest.titleKey, quest.titleParams)}</p>
-                      <p className="text-caption text-muted">{t(quest.descriptionKey, quest.descriptionParams)}</p>
-                    </div>
-                    <Pill size="sm" tone="selected" className="shrink-0 tabular-nums">
-                      {t('rewardsQuestRewardPts', { pts: quest.points })}
-                    </Pill>
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <ProgressMeter
-                        value={quest.current}
-                        max={Math.max(1, quest.target)}
-                        aria-label={t(quest.titleKey, quest.titleParams)}
-                      />
-                    </div>
-                    {quest.completed && !quest.claimed ? (
-                      <Button
-                        size="sm"
-                        isLoading={isClaiming}
-                        onClick={() => onClaimQuest(cKey)}
-                        data-testid={`rewards-claim-quest-${quest.id}`}
-                      >
-                        {t('rewardsClaim')}
-                      </Button>
-                    ) : quest.actionTarget !== 'rewards' ? (
-                      <Button
-                        size="sm"
-                        variant={ButtonVariant.Secondary}
-                        onClick={() => navigate(quest.actionRoute)}
-                        data-testid={`rewards-go-quest-${quest.id}`}
-                      >
-                        {t(questActionCtaKey(quest.actionTarget))}
-                      </Button>
-                    ) : null}
-                  </div>
-                </Card>
-              );
-            })}
+            <AnimatePresence initial={false}>
+              {previewQuests.map(quest => {
+                const cKey = questClaimKey(quest);
+                const isClaiming = claimingKeys.has(cKey);
+                const isCelebrating = recentlyClaimedKeys.has(cKey);
+                return (
+                  <motion.div
+                    key={cKey}
+                    layout={reduceMotion ? false : 'position'}
+                    initial={false}
+                    exit={
+                      reduceMotion
+                        ? { opacity: 0, transition: { duration: 0.001 } }
+                        : {
+                            opacity: 0,
+                            height: 0,
+                            transition: { duration: durations.normal, ease: easings.easeOutCubic }
+                          }
+                    }
+                    className={cn(!reduceMotion && 'overflow-hidden')}
+                  >
+                    <Card
+                      surface="outline"
+                      padding="row"
+                      className={cn(
+                        'relative flex flex-col gap-2.5 transition-colors',
+                        isCelebrating && 'border-positive-ink/45'
+                      )}
+                      data-testid={`rewards-preview-quest-${quest.id}`}
+                    >
+                      <QuestCardSheen active={isCelebrating} />
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-row-title text-ink">{t(quest.titleKey, quest.titleParams)}</p>
+                          <p className="text-caption text-muted">{t(quest.descriptionKey, quest.descriptionParams)}</p>
+                        </div>
+                        <Pill
+                          size="sm"
+                          tone={quest.claimed ? 'positive' : 'selected'}
+                          className="shrink-0 tabular-nums transition-colors"
+                        >
+                          {t('rewardsQuestRewardPts', { pts: quest.points })}
+                        </Pill>
+                      </div>
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <ProgressMeter
+                            value={quest.current}
+                            max={Math.max(1, quest.target)}
+                            aria-label={t(quest.titleKey, quest.titleParams)}
+                          />
+                        </div>
+                        <QuestClaimAction
+                          questId={quest.id}
+                          claimKey={cKey}
+                          claimed={quest.claimed}
+                          completed={quest.completed}
+                          isClaiming={isClaiming}
+                          justClaimed={isCelebrating}
+                          actionTarget={quest.actionTarget}
+                          actionRoute={quest.actionRoute}
+                          actionCtaLabel={t(questActionCtaKey(quest.actionTarget))}
+                          pillSize="sm"
+                          onClaim={onClaimQuest}
+                          onNavigateAction={route => navigate(route)}
+                        />
+                      </div>
+                    </Card>
+                  </motion.div>
+                );
+              })}
+            </AnimatePresence>
           </div>
         </section>
       )}

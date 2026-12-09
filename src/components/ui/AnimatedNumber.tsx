@@ -24,6 +24,8 @@ export interface AnimatedNumberProps {
   format: (value: number) => string;
   /** What to render while `value` is not a finite number: a dash, a mask, a skeleton, nothing. */
   placeholder?: ReactNode;
+  /** Allow counting upward from 0 (for non-negative counters like points, rather than signed deltas). */
+  animateFromZero?: boolean;
   className?: string;
   'data-testid'?: string;
 }
@@ -63,6 +65,7 @@ export const AnimatedNumber: FC<AnimatedNumberProps> = ({
   value,
   format,
   placeholder = null,
+  animateFromZero = false,
   className,
   'data-testid': dataTestId
 }) => {
@@ -101,7 +104,12 @@ export const AnimatedNumber: FC<AnimatedNumberProps> = ({
     // A change of sign lands instead of counting: callers style a signed figure by its destination
     // (a red or green delta, a toned pill), so a count through zero would show frames of the other
     // sign in that styling. Zero is a sign of its own, so leaving or reaching it lands too.
-    if (previous === null || Math.sign(previous) !== Math.sign(numeric) || reduceMotion || !realmCanAnimate()) {
+    if (
+      previous === null ||
+      (animateFromZero ? previous * numeric < 0 : Math.sign(previous) !== Math.sign(numeric)) ||
+      reduceMotion ||
+      !realmCanAnimate()
+    ) {
       motionValue.jump(numeric);
       return;
     }
@@ -112,7 +120,7 @@ export const AnimatedNumber: FC<AnimatedNumberProps> = ({
     if (node) node.textContent = formatRef.current(motionValue.get());
     const controls = animate(motionValue, numeric, presets.count.transition);
     return () => controls.stop();
-  }, [numeric, reduceMotion, motionValue]);
+  }, [numeric, reduceMotion, motionValue, animateFromZero]);
 
   return (
     <span

@@ -46,7 +46,8 @@ const FILES = [
   'screens/rewards/SeasonShareCard.tsx',
   'screens/rewards/SeasonRecapDrawer.tsx',
   'screens/rewards/RewardsHomeStrip.tsx',
-  'screens/rewards/ArcadeQuestStrip.tsx'
+  'screens/rewards/ArcadeQuestStrip.tsx',
+  'screens/rewards/QuestCelebration.tsx'
 ];
 
 describe('type scale guard', () => {
