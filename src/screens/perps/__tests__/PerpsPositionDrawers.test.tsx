@@ -294,4 +294,76 @@ describe('Perps position management drawers', () => {
     });
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
+
+  it('uses exact decimal BigNumber sizing before ROUND_DOWN and handles non-finite position.szi safely across drawers (C-66 / F-71)', async () => {
+    const placeOrder = jest.fn().mockResolvedValue({ ok: true, reconciled: false, statuses: [] });
+    const decimalMarket: PerpsMarket = { ...BTC_MARKET, szDecimals: 1 };
+    const decimalPos: AssetPosition['position'] = { ...POS, szi: '1.2' };
+
+    // 1. 1.2 * 0.75 is 0.9 exactly (binary float 0.8999999999999999 would floor to 0.8 with szDecimals=1).
+    const { rerender } = render(
+      <ClosePositionDrawer
+        {...commonProps}
+        market={decimalMarket}
+        position={decimalPos}
+        open
+        onOpenChange={jest.fn()}
+        exchangeClient={{ placeOrder } as never}
+      />
+    );
+    fireEvent.click(screen.getByText('75%'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-close-drawer-submit'));
+    });
+    await waitFor(() => {
+      expect(placeOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orders: [expect.objectContaining({ size: '0.9' })]
+        })
+      );
+    });
+
+    // 2. Non-finite position.szi renders disabled cleanly without throwing RangeError in any drawer.
+    const badPos: AssetPosition['position'] = { ...POS, szi: 'NaN' };
+    rerender(
+      <ClosePositionDrawer
+        {...commonProps}
+        market={decimalMarket}
+        position={badPos}
+        open
+        onOpenChange={jest.fn()}
+        exchangeClient={{ placeOrder } as never}
+      />
+    );
+    expect(screen.getByTestId('perps-close-drawer-submit')).toBeDisabled();
+
+    rerender(
+      <ReversePositionDrawer
+        {...commonProps}
+        market={decimalMarket}
+        position={badPos}
+        closeOnly={false}
+        feedStale={false}
+        open
+        onOpenChange={jest.fn()}
+        exchangeClient={{ placeOrder } as never}
+      />
+    );
+    expect(screen.getByTestId('perps-reverse-drawer-submit')).toBeDisabled();
+
+    rerender(
+      <EditTpSlDrawer
+        {...commonProps}
+        market={decimalMarket}
+        position={badPos}
+        open
+        onOpenChange={jest.fn()}
+        exchangeClient={{ placeOrder } as never}
+      />
+    );
+    fireEvent.change(screen.getByTestId('perps-edit-tp-input'), { target: { value: '90000' } });
+    expect(screen.getByTestId('perps-tpsl-drawer-submit')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('perps-tpsl-drawer-submit'));
+    expect(placeOrder).toHaveBeenCalledTimes(1);
+  });
 });

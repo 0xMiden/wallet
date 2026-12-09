@@ -196,14 +196,15 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const effectivePriceNum = Number(effectivePriceStr);
   const sizeNum = Number(quantizedSize);
 
-  const availableMarginNum = useMemo(() => {
-    if (!burnerSnapshot) return 0;
-    const withdrawable = Number(burnerSnapshot.withdrawableUsd);
-    const totalEq = Number(burnerSnapshot.accountValueUsd);
-    const used = Number(burnerSnapshot.clearinghouse?.marginSummary.totalMarginUsed ?? 0);
-    const free = Number.isFinite(totalEq) && Number.isFinite(used) ? Math.max(0, totalEq - used) : 0;
-    return Math.max(Number.isFinite(withdrawable) ? withdrawable : 0, free);
+  const availableMarginBn = useMemo(() => {
+    if (!burnerSnapshot) return new BigNumber(0);
+    const withdrawable = new BigNumber(burnerSnapshot.withdrawableUsd);
+    const totalEq = new BigNumber(burnerSnapshot.accountValueUsd);
+    const used = new BigNumber(burnerSnapshot.clearinghouse?.marginSummary.totalMarginUsed ?? 0);
+    const free = totalEq.isFinite() && used.isFinite() ? BigNumber.max(0, totalEq.minus(used)) : new BigNumber(0);
+    return BigNumber.max(withdrawable.isFinite() ? withdrawable : 0, free);
   }, [burnerSnapshot]);
+  const availableMarginNum = availableMarginBn.toNumber();
 
   const requiredMarginBn = useMemo(() => {
     if (!Number.isFinite(sizeNum) || sizeNum <= 0 || !Number.isFinite(effectivePriceNum) || effectivePriceNum <= 0) {
@@ -350,8 +351,9 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const leveragePresets = useMemo(() => buildLeveragePresets(maxLeverage), [maxLeverage]);
 
   const applyMarginFraction = (fraction: number) => {
-    if (!market || availableMarginNum <= 0 || !Number.isFinite(effectivePriceNum) || effectivePriceNum <= 0) return;
-    const rawSize = (availableMarginNum * fraction * leverage) / effectivePriceNum;
+    const effectivePriceBn = new BigNumber(effectivePriceStr);
+    if (!market || availableMarginBn.lte(0) || !effectivePriceBn.isFinite() || effectivePriceBn.lte(0)) return;
+    const rawSize = availableMarginBn.times(fraction).times(leverage).div(effectivePriceBn);
     setSizeStr(quantizePerpsSize(rawSize, market.szDecimals));
   };
 

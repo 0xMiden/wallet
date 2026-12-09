@@ -571,4 +571,62 @@ describe('PerpsOrderEntry', () => {
     });
     expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '20');
   });
+
+  it('computes margin preset fraction sizing with exact decimal BigNumber division instead of binary floats (C-66 / F-71)', () => {
+    const decimalBtc: PerpsMarket = { ...BTC_MARKET, szDecimals: 1, markPx: '100.1' };
+    usePerpsStore.setState({
+      markets: [decimalBtc],
+      mids: { BTC: '100.1' },
+      burnerSnapshots: {
+        0: {
+          ...usePerpsStore.getState().burnerSnapshots[0]!,
+          accountValueUsd: '100.1',
+          withdrawableUsd: '100.1',
+          clearinghouse: {
+            marginSummary: { accountValue: '100.1', totalNtlPos: '0', totalRawUsd: '100.1', totalMarginUsed: '0' },
+            crossMarginSummary: { accountValue: '100.1', totalNtlPos: '0', totalRawUsd: '100.1', totalMarginUsed: '0' },
+            crossMaintenanceMarginUsed: '0',
+            withdrawable: '100.1',
+            assetPositions: [],
+            time: 1
+          }
+        }
+      }
+    });
+
+    render(<PerpsOrderEntry coin="BTC" />);
+    // Default leverage is 10x: (100.1 * 0.75 * 10) / 100.1 === 7.5 exact (JS float produces 7.499999999999999 -> '7.4').
+    fireEvent.click(screen.getByRole('button', { name: '75%' }));
+    expect(screen.getByTestId('perps-size-input')).toHaveValue('7.5');
+
+    // Free-margin subtraction (10.3 - 9.1 = 1.2 exact vs 1.1999999999999993) also avoids float truncation on 100%.
+    act(() => {
+      usePerpsStore.setState({
+        markets: [{ ...BTC_MARKET, szDecimals: 1, markPx: '10' }],
+        mids: { BTC: '10' },
+        burnerSnapshots: {
+          0: {
+            ...usePerpsStore.getState().burnerSnapshots[0]!,
+            accountValueUsd: '10.3',
+            withdrawableUsd: '0',
+            clearinghouse: {
+              marginSummary: { accountValue: '10.3', totalNtlPos: '0', totalRawUsd: '10.3', totalMarginUsed: '9.1' },
+              crossMarginSummary: {
+                accountValue: '10.3',
+                totalNtlPos: '0',
+                totalRawUsd: '10.3',
+                totalMarginUsed: '9.1'
+              },
+              crossMaintenanceMarginUsed: '0',
+              withdrawable: '0',
+              assetPositions: [],
+              time: 1
+            }
+          }
+        }
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: '100%' }));
+    expect(screen.getByTestId('perps-size-input')).toHaveValue('1.2');
+  });
 });

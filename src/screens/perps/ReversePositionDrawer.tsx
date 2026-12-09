@@ -1,5 +1,6 @@
 import React, { FC, useState } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
@@ -45,10 +46,11 @@ export const ReversePositionDrawer: FC<ReversePositionDrawerProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const absSize = Math.abs(Number(position.szi));
+  const absSizeBn = new BigNumber(position.szi).abs();
   const targetBuy = Number(position.szi) < 0;
   const targetSideLabel = targetBuy ? t('perpsLong') : t('perpsShort');
-  const reverseSize = quantizePerpsSize(absSize * 2, market.szDecimals);
+  const reverseSize = absSizeBn.isFinite() ? quantizePerpsSize(absSizeBn.times(2), market.szDecimals) : '0';
+  const displaySize = absSizeBn.isFinite() ? quantizePerpsSize(absSizeBn, market.szDecimals) : '0';
   const blocked = closeOnly || feedStale;
 
   const handleReverse = async () => {
@@ -103,7 +105,7 @@ export const ReversePositionDrawer: FC<ReversePositionDrawerProps> = ({
 
           <p className="text-body-sm text-muted">
             {t('perpsReverseDescription', {
-              size: quantizePerpsSize(absSize, market.szDecimals),
+              size: displaySize,
               coin: market.coin
             })}
           </p>

@@ -1,5 +1,6 @@
 import React, { FC, useMemo, useState } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
@@ -45,7 +46,8 @@ export const EditTpSlDrawer: FC<EditTpSlDrawerProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isLong = Number(position.szi) > 0;
-  const absSize = quantizePerpsSize(Math.abs(Number(position.szi)), market.szDecimals);
+  const absSizeBn = new BigNumber(position.szi).abs();
+  const absSize = absSizeBn.isFinite() ? quantizePerpsSize(absSizeBn, market.szDecimals) : '0';
   const referencePrice = Number.isFinite(Number(markPrice)) && Number(markPrice) > 0 ? markPrice : position.entryPx;
   const validation = useMemo(
     () =>
@@ -160,7 +162,7 @@ export const EditTpSlDrawer: FC<EditTpSlDrawerProps> = ({
             accent="perps"
             title={t('perpsTpSlConfirmCta')}
             isLoading={submitting}
-            disabled={!exchangeClient || !hasAny || !validation.valid || submitting}
+            disabled={!exchangeClient || !hasAny || !validation.valid || submitting || Number(absSize) <= 0}
             data-testid="perps-tpsl-drawer-submit"
             onClick={() => void handleSave()}
           />
