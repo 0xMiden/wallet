@@ -1,0 +1,582 @@
+import { useEffect, useMemo, useRef } from 'react';
+
+import { useMidenContext } from 'lib/miden/front';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { buildPerpsInfoClient } from 'lib/perps/info-client';
+import { computeDistanceToLiqPct } from 'lib/perps/margin';
+import { usePerpsStore } from 'lib/perps/store';
+import { fetchBurnerAccountSnapshot } from 'lib/perps/use-perps-exposure-bootstrap';
+import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
+import { usePredictionsStore } from 'lib/predictions/store';
+import { fetchPredictionBurnerAccountSnapshot } from 'lib/predictions/use-predictions-exposure-bootstrap';
+import { createPredictionVenueClient } from 'lib/predictions/venues/hyperliquid-hip4/venue-client';
+import {
+  detectPerpsPlatform,
+  perpsCloseOnlyAvailability,
+  perpsTradeAvailability,
+  resolvePredictionsAvailability
+} from 'lib/remote-config/availability';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectPerpsConfig, selectPredictionsConfig } from 'lib/remote-config/values';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
+import { navigate } from 'lib/woozie';
+
+import { decryptRemoteAlertPayload, isRemoteAlertsEligible, sharedAlertsApiClient } from './api-client';
+import { PERPS_CAUTION_DISTANCE_PCT, PERPS_URGENT_DISTANCE_PCT } from './constants';
+import { tAlert } from './copy';
+import { dispatchAlertEvent, ingestRemoteInboxItem, setAlertsRuntimeContext } from './dispatcher';
+import {
+  buildMarginHealthDispatch,
+  evaluatePerpsPctRule,
+  evaluatePerpsPriceRule,
+  evaluatePredictionOddsRule,
+  evaluateSpotPctRule,
+  evaluateSpotPriceRule
+} from './engine';
+import { consumePendingAlertDeepLink } from './pending-deep-link';
+import { buildAlertScopeKey, ensureAlertsStorageListener, useAlertsStore } from './store';
+import type { AlertRule } from './types';
+
+const OFF_TAB_POLL_INTERVAL_MS = 30_000;
+const REMOTE_INBOX_POLL_INTERVAL_MS = 60_000;
+const MAX_OFF_TAB_BURNERS = 5;
+
+function applyRuleEvaluationOutcome(
+  scope: string,
+  rule: AlertRule,
+  outcome: ReturnType<typeof evaluateSpotPriceRule>,
+  nowMs: number
+): void {
+  const store = useAlertsStore.getState();
+  const prevArmed = store.isRuleArmed(rule.id);
+  if (outcome.nextArmed !== prevArmed) {
+    store.setRearmed(rule.id, outcome.nextArmed);
+  }
+
+  const patch: Partial<AlertRule> = {};
+  let dirty = false;
+
+  if (outcome.nextStatus && outcome.nextStatus !== rule.status) {
+    patch.status = outcome.nextStatus;
+    dirty = true;
+  }
+  if (typeof outcome.observedPrice === 'number' && outcome.observedPrice !== rule.lastObservedPrice) {
+    patch.lastObservedPrice = outcome.observedPrice;
+    dirty = true;
+  }
+  if (outcome.dispatch) {
+    patch.lastTriggeredAt = nowMs;
+    patch.triggerCount = rule.triggerCount + 1;
+    dirty = true;
+  }
+
+  if (dirty) {
+    store.updateRule(scope, rule.id, { ...patch, updatedAt: nowMs });
+  }
+  if (outcome.dispatch) {
+    void dispatchAlertEvent(outcome.dispatch, { nowMs });
+  }
+}
+
+export function evaluateActiveSpotRules(scope: string, spotUpdatedAtMs: number, nowMs = Date.now()): void {
+  const store = useAlertsStore.getState();
+  const rules = store.rulesByScope[scope];
+  if (!rules || rules.length === 0 || !store.preferences.enabled || !store.preferences.categories.prices) return;
+
+  const { tokenPrices, tokenPricesStatus } = useWalletStore.getState();
+  if (tokenPricesStatus !== 'ready') return;
+
+  for (const rule of rules) {
+    if (rule.kind === 'spot_price_target') {
+      const quote =
+        tokenPrices[rule.params.symbol] ??
+        tokenPrices[rule.params.symbol.toUpperCase()] ??
+        (rule.params.tokenId ? tokenPrices[rule.params.tokenId] : undefined);
+      const outcome = evaluateSpotPriceRule(
+        rule,
+        quote ? { price: quote.price, updatedAtMs: spotUpdatedAtMs } : undefined,
+        store.isRuleArmed(rule.id),
+        nowMs
+      );
+      applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
+    } else if (rule.kind === 'spot_pct_move_24h') {
+      const quote =
+        tokenPrices[rule.params.symbol] ??
+        tokenPrices[rule.params.symbol.toUpperCase()] ??
+        (rule.params.tokenId ? tokenPrices[rule.params.tokenId] : undefined);
+      const outcome = evaluateSpotPctRule(
+        rule,
+        quote
+          ? { price: quote.price, percentageChange24h: quote.percentageChange24h, updatedAtMs: spotUpdatedAtMs }
+          : undefined,
+        nowMs
+      );
+      applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
+    }
+  }
+}
+
+export function evaluateActivePerpsMarketRules(scope: string, nowMs = Date.now()): void {
+  const store = useAlertsStore.getState();
+  const rules = store.rulesByScope[scope];
+  if (!rules || rules.length === 0 || !store.preferences.enabled || !store.preferences.categories.perps) return;
+
+  const { mids, markets, lastMidUpdateAt, feedStale } = usePerpsStore.getState();
+  if (feedStale || lastMidUpdateAt === null) return;
+
+  for (const rule of rules) {
+    if (rule.kind === 'perps_price_target') {
+      const coin = rule.params.coin.toUpperCase();
+      const market = markets.find(item => item.coin.toUpperCase() === coin);
+      const rawPx = mids[coin] ?? mids[rule.params.coin] ?? market?.markPx;
+      const numericPx = rawPx !== undefined ? Number(rawPx) : NaN;
+      const outcome = evaluatePerpsPriceRule(
+        rule,
+        Number.isFinite(numericPx) && numericPx > 0 ? numericPx : undefined,
+        lastMidUpdateAt,
+        store.isRuleArmed(rule.id),
+        nowMs
+      );
+      applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
+    } else if (rule.kind === 'perps_pct_move_24h') {
+      const coin = rule.params.coin.toUpperCase();
+      const market = markets.find(item => item.coin.toUpperCase() === coin);
+      const rawPx = mids[coin] ?? mids[rule.params.coin] ?? market?.markPx;
+      const price = rawPx !== undefined ? Number(rawPx) : NaN;
+      const prevDayPx = market?.prevDayPx !== undefined ? Number(market.prevDayPx) : NaN;
+      const pct24h =
+        Number.isFinite(price) && Number.isFinite(prevDayPx) && prevDayPx > 0
+          ? ((price - prevDayPx) / prevDayPx) * 100
+          : undefined;
+      const outcome = evaluatePerpsPctRule(
+        rule,
+        Number.isFinite(price) && price > 0 ? price : undefined,
+        pct24h,
+        lastMidUpdateAt,
+        nowMs
+      );
+      applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
+    }
+  }
+}
+
+export function evaluateActivePredictionMarketRules(scope: string, nowMs = Date.now()): void {
+  const store = useAlertsStore.getState();
+  const rules = store.rulesByScope[scope];
+  if (!rules || rules.length === 0 || !store.preferences.enabled || !store.preferences.categories.predictions) return;
+
+  const { markets, lastMidUpdateAt, feedStale } = usePredictionsStore.getState();
+  if (feedStale || lastMidUpdateAt === null) return;
+
+  for (const rule of rules) {
+    if (rule.kind !== 'prediction_odds_target') continue;
+    const market = markets.find(item => item.outcomeId === rule.params.outcomeId);
+    const yesPx = market ? Number(market.yesPx) : NaN;
+    const yesProbPct = Number.isFinite(yesPx) && yesPx >= 0 && yesPx <= 1 ? yesPx * 100 : undefined;
+    const outcome = evaluatePredictionOddsRule(rule, yesProbPct, lastMidUpdateAt, store.isRuleArmed(rule.id), nowMs);
+    applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
+  }
+}
+
+function stableRulesSignature(rules: AlertRule[]): string {
+  return JSON.stringify(
+    rules.map(r => ({
+      id: r.id,
+      kind: r.kind,
+      category: r.category,
+      network: r.network,
+      status: r.status,
+      params: r.params,
+      cooldownSec: r.cooldownSec,
+      expiresAt: r.expiresAt ?? null,
+      snoozedUntilMs: r.snoozedUntilMs ?? null
+    }))
+  );
+}
+
+/**
+ * Wallet-wide alerts runtime coordinator:
+ * - Hydrates local persisted rules/inbox/dedup state and clears session on vault lock.
+ * - Consumes post-reload pending alert deep-links cleanly on unlock (including extension reload flows).
+ * - Evaluates Spot (with real quote observation timestamps), Perps, and Predictions rules off-tab.
+ * - Enforces triple-gate remote push sync across all scopes + E2EE inbox hydration + opt-out cleanup.
+ */
+export function useAlertsCoordinator(): void {
+  const { ready } = useMidenContext();
+  const walletStatus = useWalletStore(s => s.status);
+  const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
+  const tokenPrices = useWalletStore(s => s.tokenPrices);
+  const tokenPricesStatus = useWalletStore(s => s.tokenPricesStatus);
+
+  const perpsMids = usePerpsStore(s => s.mids);
+  const perpsMarkets = usePerpsStore(s => s.markets);
+  const perpsLastMidUpdateAt = usePerpsStore(s => s.lastMidUpdateAt);
+  const perpsHasExposure = usePerpsStore(s => s.hasAnyExposure);
+  const perpsWsStatus = usePerpsStore(s => s.wsStatus);
+
+  const predictionsMarkets = usePredictionsStore(s => s.markets);
+  const predictionsLastMidUpdateAt = usePredictionsStore(s => s.lastMidUpdateAt);
+  const predictionsHasExposure = usePredictionsStore(s => s.hasAnyExposure);
+  const predictionsWsStatus = usePredictionsStore(s => s.wsStatus);
+
+  const snapshot = useBridgeConfigSnapshot();
+  const hydrated = useAlertsStore(s => s.hydrated);
+  const preferences = useAlertsStore(s => s.preferences);
+  const remoteSyncState = useAlertsStore(s => s.remoteSyncState);
+  const rulesByScope = useAlertsStore(s => s.rulesByScope);
+
+  const network = getEffectiveNetworkName();
+  const scope = useMemo(() => buildAlertScopeKey(accountPublicKey, network), [accountPublicKey, network]);
+  const allRules = useMemo(() => Object.values(rulesByScope).flat().slice(0, 50), [rulesByScope]);
+  const currentRules = useMemo(() => rulesByScope[scope] ?? [], [rulesByScope, scope]);
+  const rulesSignature = useMemo(() => stableRulesSignature(allRules), [allRules]);
+  const hasActivePerpsRules = useMemo(
+    () => currentRules.some(r => r.category === 'perps' && r.status === 'active'),
+    [currentRules]
+  );
+  const hasActivePredictionsRules = useMemo(
+    () => currentRules.some(r => r.category === 'predictions' && r.status === 'active'),
+    [currentRules]
+  );
+
+  const prevRuleSigRef = useRef<string>('');
+  const spotPricesObservedAtRef = useRef<number>(Date.now());
+  const isLocked = !ready || walletStatus !== WalletStatus.Ready;
+
+  useEffect(() => {
+    ensureAlertsStorageListener();
+    if (!hydrated) {
+      void useAlertsStore.getState().hydrate();
+    }
+  }, [hydrated]);
+
+  useEffect(() => {
+    setAlertsRuntimeContext({
+      accountPublicKey,
+      network,
+      locked: isLocked
+    });
+    if (isLocked) {
+      sharedAlertsApiClient.clearSession();
+    }
+  }, [accountPublicKey, network, isLocked]);
+
+  // Consume any deferred deep-link left across extension window.location.reload() unlocks
+  useEffect(() => {
+    if (!hydrated || isLocked) return;
+    void consumePendingAlertDeepLink()
+      .then(pending => {
+        if (pending && pending.route && pending.route !== '/') {
+          if (pending.accountPublicKey && accountPublicKey && pending.accountPublicKey !== accountPublicKey) {
+            useAlertsStore.getState().setPendingMismatchAccount(pending.accountPublicKey);
+          }
+          navigate(pending.route);
+        }
+      })
+      .catch(() => {});
+  }, [hydrated, isLocked, accountPublicKey]);
+
+  useEffect(() => {
+    spotPricesObservedAtRef.current = Date.now();
+  }, [tokenPrices]);
+
+  useEffect(() => {
+    if (!hydrated || isLocked || tokenPricesStatus !== 'ready') return;
+    evaluateActiveSpotRules(scope, spotPricesObservedAtRef.current);
+  }, [hydrated, isLocked, tokenPricesStatus, tokenPrices, scope]);
+
+  useEffect(() => {
+    if (!hydrated || isLocked || perpsLastMidUpdateAt === null) return;
+    evaluateActivePerpsMarketRules(scope);
+  }, [hydrated, isLocked, perpsMids, perpsMarkets, perpsLastMidUpdateAt, scope]);
+
+  useEffect(() => {
+    if (!hydrated || isLocked || predictionsLastMidUpdateAt === null) return;
+    evaluateActivePredictionMarketRules(scope);
+  }, [hydrated, isLocked, predictionsMarkets, predictionsLastMidUpdateAt, scope]);
+
+  // Gated off-tab Perps poll: ZERO network traffic unless feature/geo eligible AND user has exposure or active rules
+  useEffect(() => {
+    if (!hydrated || isLocked || !preferences.enabled || !preferences.categories.perps) return;
+    if (!perpsHasExposure && !hasActivePerpsRules) return;
+    if (perpsWsStatus === 'connected') return;
+
+    const perpsConfig = selectPerpsConfig(snapshot);
+    if (!perpsConfig) return;
+    const tradeAvail = perpsTradeAvailability(snapshot);
+    const closeOnlyAvail = perpsCloseOnlyAvailability(snapshot, perpsHasExposure);
+    if (tradeAvail.state !== 'available' && closeOnlyAvail.state !== 'available') return;
+
+    const infoClient = buildPerpsInfoClient({ apiUrl: perpsConfig.apiUrl });
+    let cancelled = false;
+
+    const pollOnce = async () => {
+      if (cancelled) return;
+      try {
+        const mids = await infoClient.fetchAllMids();
+        if (cancelled) return;
+        const perpsStore = usePerpsStore.getState();
+        perpsStore.applyMids(mids);
+        if (perpsHasExposure && perpsStore.burners.length > 0) {
+          for (const burner of perpsStore.burners.slice(0, MAX_OFF_TAB_BURNERS)) {
+            if (cancelled) break;
+            const snapRes = await fetchBurnerAccountSnapshot(
+              infoClient,
+              burner,
+              perpsStore.burnerSnapshots[burner.index]
+            );
+            if (cancelled || !snapRes.snapshot) continue;
+            perpsStore.applyBurnerSnapshot(snapRes.snapshot);
+            const clearinghouse = snapRes.snapshot.clearinghouse;
+            if (!clearinghouse) continue;
+            for (const entry of clearinghouse.assetPositions) {
+              const pos = entry.position;
+              const szi = Number(pos.szi);
+              const markPx = mids[pos.coin] ?? mids[pos.coin.toUpperCase()] ?? pos.entryPx;
+              if (!Number.isFinite(szi) || szi === 0 || !markPx) continue;
+              const distancePct = computeDistanceToLiqPct(markPx, pos.liquidationPx, szi >= 0);
+              if (distancePct === null || distancePct >= PERPS_CAUTION_DISTANCE_PCT) continue;
+              const urgent = distancePct < PERPS_URGENT_DISTANCE_PCT;
+              void dispatchAlertEvent(
+                buildMarginHealthDispatch({
+                  coin: pos.coin,
+                  distancePct,
+                  urgent,
+                  accountPublicKey: accountPublicKey ?? undefined,
+                  network
+                })
+              );
+            }
+          }
+        }
+      } catch {
+        // Non-fatal off-tab background poll failure
+      }
+    };
+
+    const timer = setInterval(() => {
+      void pollOnce();
+    }, OFF_TAB_POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [
+    hydrated,
+    isLocked,
+    accountPublicKey,
+    network,
+    preferences.enabled,
+    preferences.categories.perps,
+    perpsHasExposure,
+    hasActivePerpsRules,
+    perpsWsStatus,
+    snapshot
+  ]);
+
+  // Gated off-tab Predictions poll: ZERO network traffic unless feature/geo eligible AND user has exposure or active rules
+  useEffect(() => {
+    if (!hydrated || isLocked || !preferences.enabled || !preferences.categories.predictions) return;
+    if (!predictionsHasExposure && !hasActivePredictionsRules) return;
+    if (predictionsWsStatus === 'connected') return;
+
+    const predConfig = selectPredictionsConfig(snapshot);
+    if (!predConfig) return;
+    const predAvail = resolvePredictionsAvailability(snapshot, {
+      hasAnyExposure: predictionsHasExposure,
+      exposureChecking: false
+    });
+    if (!predAvail.canOpenPredictions) return;
+
+    const client = createPredictionVenueClient(predConfig.venue ?? 'hyperliquid-hip4', {
+      apiUrl: predConfig.apiUrl,
+      signer: buildWalletPredictionsSigner()
+    });
+    let cancelled = false;
+
+    const pollOnce = async () => {
+      if (cancelled) return;
+      try {
+        const marketSnap = await client.fetchMarkets();
+        if (cancelled) return;
+        const predStore = usePredictionsStore.getState();
+        predStore.applyMarkets(marketSnap.outcomes, marketSnap.groups);
+        if (predictionsHasExposure && predStore.burners.length > 0) {
+          for (const burner of predStore.burners.slice(0, MAX_OFF_TAB_BURNERS)) {
+            if (cancelled) break;
+            const snapRes = await fetchPredictionBurnerAccountSnapshot(
+              client,
+              burner,
+              predStore.markets,
+              predStore.burnerSnapshots[burner.index]
+            );
+            if (cancelled || !snapRes.snapshot) continue;
+            predStore.applyBurnerSnapshot(snapRes.snapshot);
+            for (const holding of snapRes.snapshot.holdings) {
+              const settled = holding.settled ?? predStore.settledOutcomes[holding.outcomeId];
+              const shares = Number(holding.shares);
+              if (!settled || !Number.isFinite(shares) || shares <= 0) continue;
+              const route = `/predictions/event/${holding.outcomeId}`;
+              void dispatchAlertEvent({
+                entityKey: `predictions:settled:${holding.outcomeId}`,
+                dedupKey: `predictions_settled:${holding.outcomeId}`,
+                kind: 'prediction_settled',
+                category: 'predictions',
+                severity: 'normal',
+                accountPublicKey: accountPublicKey ?? undefined,
+                network,
+                redactedTitle: tAlert('alertsEngineSettledRedactedTitle', 'Prediction market settled'),
+                redactedBody: tAlert('alertsEngineSettledRedactedBody', 'Open Bread to check your settled outcome.'),
+                detailedTitle: tAlert('alertsEngineSettledDetailedTitle', `Outcome #${holding.outcomeId} settled`, {
+                  id: holding.outcomeId
+                }),
+                detailedBody: tAlert('alertsEngineSettledDetailedBody', 'Tap to review settlement status.'),
+                route,
+                primaryAction: {
+                  id: 'claim',
+                  labelKey: 'alertsActionViewMarket',
+                  fallbackLabel: 'View Market',
+                  route
+                },
+                cooldownMs: 365 * 24 * 60 * 60 * 1000,
+                isPublicMarketAlert: false
+              });
+            }
+          }
+        }
+      } catch {
+        // Non-fatal off-tab background poll failure
+      }
+    };
+
+    const timer = setInterval(() => {
+      void pollOnce();
+    }, OFF_TAB_POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      if (typeof client.dispose === 'function') client.dispose();
+      else client.getWsConnection().reset();
+    };
+  }, [
+    hydrated,
+    isLocked,
+    accountPublicKey,
+    network,
+    preferences.enabled,
+    preferences.categories.predictions,
+    predictionsHasExposure,
+    hasActivePredictionsRules,
+    predictionsWsStatus,
+    snapshot
+  ]);
+
+  // Triple-gate remote push sync across all scopes + Vault E2EE inbox fetch + opt-out unregister
+  useEffect(() => {
+    if (!hydrated || isLocked || !accountPublicKey) return;
+    const platform = detectPerpsPlatform();
+    const context = { remoteConfig: snapshot, preferences, platform };
+    const eligible = isRemoteAlertsEligible(context);
+
+    if (!eligible) {
+      if (remoteSyncState.profileRegistered && remoteSyncState.deviceId) {
+        const deviceId = remoteSyncState.deviceId;
+        void sharedAlertsApiClient
+          .unregisterDevice(snapshot, deviceId, platform)
+          .catch(() => false)
+          .finally(() => {
+            sharedAlertsApiClient.clearSession();
+            useAlertsStore.getState().setRemoteSyncState({
+              profileRegistered: false,
+              deviceId: undefined,
+              pushTokenHash: undefined,
+              lastSyncedPrivacyMode: undefined,
+              lastSyncedQuietHoursJson: undefined
+            });
+          });
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const quietJson = JSON.stringify(preferences.quietHours);
+    const syncRemote = async () => {
+      try {
+        const needsRegister =
+          !remoteSyncState.profileRegistered ||
+          remoteSyncState.registeredAccountPublicKey !== accountPublicKey ||
+          remoteSyncState.lastSyncedPrivacyMode !== preferences.privacyMode ||
+          remoteSyncState.lastSyncedQuietHoursJson !== quietJson;
+        if (needsRegister) {
+          await sharedAlertsApiClient.registerDevice(context, {
+            platform,
+            privacyMode: preferences.privacyMode,
+            quietHours: preferences.quietHours,
+            accountPublicKey
+          });
+        }
+        if (cancelled) return;
+        if (prevRuleSigRef.current !== rulesSignature) {
+          await sharedAlertsApiClient.syncRules(context, allRules);
+          prevRuleSigRef.current = rulesSignature;
+        }
+        if (cancelled) return;
+        const inboxRes = await sharedAlertsApiClient.fetchInbox(context);
+        if (cancelled || inboxRes.items.length === 0) return;
+        const deviceId = useAlertsStore.getState().remoteSyncState.deviceId;
+        const profileId = inboxRes.profileId ?? sharedAlertsApiClient.getProfileId();
+        const ackIds: string[] = [];
+        for (const rawItem of inboxRes.items) {
+          let decrypted: Record<string, unknown> | null = null;
+          if (rawItem.e2eeEnvelope && profileId && deviceId) {
+            decrypted = await decryptRemoteAlertPayload(rawItem.e2eeEnvelope, {
+              profileId,
+              deviceId,
+              eventId: rawItem.id
+            });
+          }
+          ingestRemoteInboxItem(rawItem, decrypted, { accountPublicKey, network });
+          ackIds.push(rawItem.id);
+        }
+        if (ackIds.length > 0 && !cancelled) {
+          await sharedAlertsApiClient.ackInbox(context, ackIds);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          useAlertsStore.getState().setRemoteSyncState({
+            lastError: err instanceof Error ? err.message : 'sync_failed'
+          });
+        }
+      }
+    };
+
+    const debounceTimer = setTimeout(() => {
+      void syncRemote();
+    }, 350);
+
+    const inboxTimer = setInterval(() => {
+      void syncRemote();
+    }, REMOTE_INBOX_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(debounceTimer);
+      clearInterval(inboxTimer);
+    };
+  }, [
+    hydrated,
+    isLocked,
+    accountPublicKey,
+    network,
+    snapshot,
+    preferences,
+    remoteSyncState.profileRegistered,
+    remoteSyncState.registeredAccountPublicKey,
+    remoteSyncState.deviceId,
+    remoteSyncState.lastSyncedPrivacyMode,
+    remoteSyncState.lastSyncedQuietHoursJson,
+    rulesSignature,
+    allRules
+  ]);
+}

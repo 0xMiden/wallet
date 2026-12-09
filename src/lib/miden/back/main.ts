@@ -1182,6 +1182,26 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         type: WalletMessageType.GetAuthSecretKeyResponse,
         key
       };
+    case WalletMessageType.GetAlertsPublicKeyRequest:
+      return {
+        type: WalletMessageType.GetAlertsPublicKeyResponse,
+        publicKey: await Actions.getAlertsPublicKey()
+      };
+    case WalletMessageType.SignAlertsLoginRequest:
+      return {
+        type: WalletMessageType.SignAlertsLoginResponse,
+        signatureHex: await Actions.signAlertsLogin(req.message)
+      };
+    case WalletMessageType.GetAlertsE2eePublicKeyRequest:
+      return {
+        type: WalletMessageType.GetAlertsE2eePublicKeyResponse,
+        publicKeyB64Url: await Actions.getAlertsE2eePublicKey()
+      };
+    case WalletMessageType.DecryptAlertEnvelopeRequest:
+      return {
+        type: WalletMessageType.DecryptAlertEnvelopeResponse,
+        payload: await Actions.decryptAlertEnvelope(req.envelopeB64Url, req.context)
+      };
     case MidenMessageType.DAppGetAllSessionsRequest:
       const allSessions = await Actions.getAllDAppSessions();
       return {

@@ -5,6 +5,15 @@ import './xhr-shim';
 import browser, { tabs, runtime } from 'webextension-polyfill';
 
 import { ACTIVITY_PENDING_PATH } from 'app/pages/activity-paths';
+import {
+  EXTENSION_ALERTS_ALARM_NAME,
+  getSyncMemoryNotificationTarget,
+  handleExtensionAlertsAlarm,
+  handleExtensionNotificationButtonClick,
+  resolveExtensionAlertClickRoute,
+  setupExtensionAlertsPoller,
+  syncExtensionBadgeFromStore
+} from 'lib/extension/alerts-poller';
 import { ensurePlatformUnlockStartup } from 'lib/extension/platform-unlock-startup';
 import { start } from 'lib/miden/back/main';
 import { doSync, setupSyncManager } from 'lib/miden/back/sync-manager';
@@ -30,7 +39,10 @@ if (process.env.TARGET_BROWSER === 'chrome') registerChromeUpdateListener();
 // synchronously at the top level so it survives MV3 SW eviction.
 runtime.onStartup.addListener(() => {
   ensurePlatformUnlockStartup()
-    .then(() => failInterruptedTransactions())
+    .then(async () => {
+      await failInterruptedTransactions();
+      await syncExtensionBadgeFromStore();
+    })
     .catch(err => console.warn('[Background] Interrupted-transaction sweep error:', err));
 });
 
@@ -44,6 +56,10 @@ browser.alarms.onAlarm.addListener(alarm => {
     ensurePlatformUnlockStartup()
       .then(() => doSync())
       .catch(err => console.warn('[SyncManager] Alarm sync error:', err));
+  } else if (alarm.name === EXTENSION_ALERTS_ALARM_NAME) {
+    ensurePlatformUnlockStartup()
+      .then(() => handleExtensionAlertsAlarm())
+      .catch(err => console.warn('[AlertsPoller] Alarm poll error:', err));
   }
   // 'miden-tx-processor' and 'miden-guardian-wait-keepalive' are keepalives only: no action needed
 });
@@ -53,6 +69,7 @@ start()
   .then(() => {
     setupSyncManager();
     setupTransactionProcessor();
+    void setupExtensionAlertsPoller();
   })
   .catch(err => console.warn('[Background] Startup remains blocked:', err));
 
@@ -66,6 +83,18 @@ browser.notifications.onClicked.addListener(notificationId => {
   browser.notifications
     .clear(notificationId)
     .catch((err: Error) => console.warn('[Background] Could not clear the notification:', err));
+  const cachedTarget = getSyncMemoryNotificationTarget(notificationId);
+  if (cachedTarget || notificationId.startsWith('miden-alert-')) {
+    ensurePlatformUnlockStartup()
+      .then(() => resolveExtensionAlertClickRoute(notificationId))
+      .then(route => {
+        tabs
+          .create({ url: runtime.getURL(`fullpage.html#${route}`) })
+          .catch((err: Error) => console.warn('[Background] Could not open the alert tab:', err));
+      })
+      .catch(err => console.warn('[Background] Alert click startup error:', err));
+    return;
+  }
   const targetPath = notificationId.startsWith('predictions-')
     ? '/predictions'
     : notificationId.startsWith('perps-')
@@ -75,6 +104,20 @@ browser.notifications.onClicked.addListener(notificationId => {
   tabs
     .create({ url: runtime.getURL(`fullpage.html#${targetPath}`) })
     .catch((err: Error) => console.warn('[Background] Could not open the Activity tab:', err));
+});
+
+// Guarded for Firefox / Safari MV2 where notifications.onButtonClicked may be undefined.
+browser.notifications.onButtonClicked?.addListener?.((notificationId, buttonIndex) => {
+  ensurePlatformUnlockStartup()
+    .then(() => handleExtensionNotificationButtonClick(notificationId, buttonIndex))
+    .then(route => {
+      if (route) {
+        tabs
+          .create({ url: runtime.getURL(`fullpage.html#${route}`) })
+          .catch((err: Error) => console.warn('[Background] Could not open the alert action tab:', err));
+      }
+    })
+    .catch(err => console.warn('[Background] Alert action startup error:', err));
 });
 
 function openFullPage() {

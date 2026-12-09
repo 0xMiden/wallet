@@ -1,0 +1,143 @@
+import XCTest
+import UserNotifications
+@testable import App
+
+final class PushAlertsLogicTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        PushAlertsPendingStore.shared.clear()
+    }
+
+    func testSanitizeAlertRoutePermitsExpectedAppRoutes() {
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/alerts"), "/alerts")
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/markets"), "/markets")
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/settings"), "/settings")
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/alerts?tab=inbox&filter=prices"), "/alerts?tab=inbox&filter=prices")
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/alerts?tab=inbox&filter=wallet"), "/alerts?tab=inbox&filter=wallet")
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/token-detail/MIDEN?action=trade&alertId=a1"), "/token-detail/MIDEN?action=trade&alertId=a1")
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/perps/position/BTC?action=add-margin&alertId=r4"), "/perps/position/BTC?action=add-margin&alertId=r4")
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/predictions/event/42?action=trade&side=1"), "/predictions/event/42?action=trade&side=1")
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/history?filter=pending&view=list"), "/history?filter=pending&view=list")
+    }
+
+    func testSanitizeAlertRouteBlocksTraversalSchemesAndUnknownParams() {
+        let blocked = [
+            "",
+            "https://evil.example/alerts",
+            "javascript:alert(1)",
+            "//evil.example/perps",
+            "/perps/position/../send",
+            "/perps/position/%2e%2e",
+            "/send?amount=100",
+            "/reset-wallet",
+            "/perps/market/BTC#frag",
+            "/alerts\u{0000}"
+        ]
+        for candidate in blocked {
+            XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute(candidate), "/alerts", "expected fallback for \(candidate)")
+        }
+
+        XCTAssertEqual(
+            PushAlertsLogic.sanitizeAlertRoute("/perps/position/ETH?action=add-margin&evil=1&redirect=https://bad"),
+            "/perps/position/ETH?action=add-margin"
+        )
+    }
+
+    func testHexTokenEncodesBytesLowercaseHex() {
+        let bytes = Data([0x00, 0xab, 0x10, 0xff])
+        XCTAssertEqual(PushAlertsLogic.hexToken(from: bytes), "00ab10ff")
+    }
+
+    func testCategoriesRequireAuthOnPrimaryAndKeepSnoozeSilent() {
+        let categories = PushAlertsLogic.makeCategories()
+        XCTAssertEqual(categories.count, PushAlertsCategory.allCases.count)
+
+        for category in categories {
+            XCTAssertEqual(category.hiddenPreviewsBodyPlaceholder, PushAlertsLogic.redactedLockscreenPlaceholder)
+            let primary = category.actions.first { $0.identifier == PushAlertsActionIdentifier.primary }
+            let snooze = category.actions.first { $0.identifier == PushAlertsActionIdentifier.snooze24h }
+            XCTAssertNotNil(primary)
+            XCTAssertNotNil(snooze)
+            XCTAssertEqual(primary?.options, [.foreground, .authenticationRequired])
+            XCTAssertEqual(snooze?.options, [])
+        }
+    }
+
+    func testExtractActionPayloadSeparatesPrimarySnoozeAndDismiss() {
+        let userInfo: [AnyHashable: Any] = [
+            "route": "/perps/position/BTC",
+            "primaryRoute": "/perps/position/BTC?action=add-margin&alertId=a_1",
+            "alertId": "a_1",
+            "ruleId": "rule_9",
+            "category": "perps"
+        ]
+
+        let defaultTap = PushAlertsLogic.extractActionPayload(
+            actionIdentifier: UNNotificationDefaultActionIdentifier,
+            userInfo: userInfo,
+            notificationIdentifier: "n1"
+        )
+        XCTAssertEqual(defaultTap?.type, "navigate")
+        XCTAssertEqual(defaultTap?.route, "/perps/position/BTC")
+
+        let primaryTap = PushAlertsLogic.extractActionPayload(
+            actionIdentifier: PushAlertsActionIdentifier.primary,
+            userInfo: userInfo,
+            notificationIdentifier: "n1"
+        )
+        XCTAssertEqual(primaryTap?.type, "navigate")
+        XCTAssertEqual(primaryTap?.route, "/perps/position/BTC?action=add-margin&alertId=a_1")
+
+        let snoozeTap = PushAlertsLogic.extractActionPayload(
+            actionIdentifier: PushAlertsActionIdentifier.snooze24h,
+            userInfo: userInfo,
+            notificationIdentifier: "n1"
+        )
+        XCTAssertEqual(snoozeTap?.type, "snooze")
+        XCTAssertEqual(snoozeTap?.ruleId, "rule_9")
+
+        XCTAssertNil(
+            PushAlertsLogic.extractActionPayload(
+                actionIdentifier: UNNotificationDismissActionIdentifier,
+                userInfo: userInfo,
+                notificationIdentifier: "n1"
+            )
+        )
+    }
+
+    func testPendingStoreBuffersPersistsAndDrainsCleanly() {
+        let suiteName = "PushAlertsLogicTests.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let writerStore = PushAlertsPendingStore(defaults: isolatedDefaults, storageKey: "pending_test")
+        let readerStore = PushAlertsPendingStore(defaults: isolatedDefaults, storageKey: "pending_test")
+        let event = PushAlertsActionEvent(
+            type: "snooze",
+            route: "/alerts",
+            alertId: "a_1",
+            ruleId: "rule_7",
+            category: "perps",
+            notificationId: "n_1"
+        )
+        writerStore.enqueue(event)
+        // Fresh store instance reads persisted UserDefaults across process termination
+        XCTAssertEqual(readerStore.drainAll(), [event])
+        XCTAssertTrue(readerStore.drainAll().isEmpty)
+    }
+
+    func testExtractActionPayloadHandlesLegacyCapExtraColdStartNote() {
+        let legacyTap = PushAlertsLogic.extractActionPayload(
+            actionIdentifier: UNNotificationDefaultActionIdentifier,
+            userInfo: [
+                "cap_extra": [
+                    "type": "note_received",
+                    "navigateTo": "/history?filter=pending"
+                ]
+            ],
+            notificationIdentifier: "1001"
+        )
+        XCTAssertEqual(legacyTap?.type, "navigate")
+        XCTAssertEqual(legacyTap?.route, "/history?filter=pending&view=list")
+    }
+}

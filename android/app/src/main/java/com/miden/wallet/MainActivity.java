@@ -26,12 +26,15 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(UpdateAvailabilityPlugin.class);
         registerPlugin(BreadConnectOpenerPlugin.class);
         registerPlugin(WalletPaymentsPlugin.class);
+        registerPlugin(PushAlertsPlugin.class);
 
         // A launch intent whose link an earlier instance already received is dropped here, before the bridge
         // reads the launch URL, so it cannot open its page again.
         Intent intent = getIntent();
         if (LaunchIntentLogic.alreadyDelivered(savedInstanceState != null, intent.getFlags())) {
             intent.setData(null);
+        } else {
+            PushAlertsPlugin.captureLaunchIntent(this, intent);
         }
 
         super.onCreate(savedInstanceState);
@@ -40,6 +43,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onNewIntent(Intent intent) {
+        PushAlertsPlugin.captureLaunchIntent(this, intent);
         super.onNewIntent(BreadAuthCallbacks.consume(intent));
     }
 

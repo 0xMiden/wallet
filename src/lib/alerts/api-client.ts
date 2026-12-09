@@ -1,0 +1,693 @@
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { detectPerpsPlatform } from 'lib/remote-config/availability';
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import type { PerpsPlatform } from 'lib/remote-config/schema';
+import { selectAlertsServiceUrl } from 'lib/remote-config/values';
+import { WalletMessageType } from 'lib/shared/types';
+import { getIntercom } from 'lib/store';
+
+import { alertsLoginMessage } from './alert-key';
+import { ALERTS_DEVICE_ID_KEY, REMOTE_SYNCABLE_KINDS } from './constants';
+import { useAlertsStore } from './store';
+import type { AlertInboxItem, AlertPreferences, AlertPrivacyMode, AlertQuietHours, AlertRule } from './types';
+
+export interface AlertsVaultSigner {
+  getPublicKey: () => Promise<string | null>;
+  signLogin: (message: string) => Promise<string | null>;
+  getE2eePublicKey: () => Promise<string | null>;
+  decryptEnvelope: (
+    envelopeB64Url: string,
+    context: { profileId: string; deviceId: string; eventId: string }
+  ) => Promise<Record<string, unknown> | null>;
+}
+
+export class AlertsApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string
+  ) {
+    super(message);
+    this.name = 'AlertsApiError';
+  }
+}
+
+export interface RemoteAlertsEligibilityInput {
+  remoteConfig: BridgeConfigSnapshot | null | undefined;
+  preferences: Pick<AlertPreferences, 'enabled' | 'remotePushOptIn'>;
+  platform?: PerpsPlatform;
+  envOverride?: string;
+}
+
+export interface RegisterDeviceParams {
+  platform?: PerpsPlatform;
+  pushToken?: string | null;
+  fcmToken?: string | null;
+  apnsToken?: string | null;
+  locale?: string;
+  privacyMode: AlertPrivacyMode;
+  quietHours?: AlertQuietHours;
+  accountPublicKey?: string;
+}
+
+export interface RemoteInboxRawItem {
+  id: string;
+  ruleId?: string;
+  kind: AlertInboxItem['kind'];
+  category: AlertInboxItem['category'];
+  severity: AlertInboxItem['severity'];
+  redactedTitle: string;
+  redactedBody: string;
+  detailedTitle?: string;
+  detailedBody?: string;
+  route?: string;
+  primaryAction?: AlertInboxItem['primaryAction'];
+  e2eeEnvelope?: string;
+  createdAt?: number;
+  readAt?: number;
+}
+
+export interface RemoteTestPushResult {
+  sent: boolean;
+  delivered: number;
+  eventId?: string;
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+const RETRY_DELAYS_MS = [1000, 2000];
+const DEFAULT_TOKEN_TTL_BUFFER_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 10_000;
+
+export function isLoopbackHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return (
+      parsed.protocol === 'http:' &&
+      LOOPBACK_HOSTS.has(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isValidAlertsServiceUrl(raw: string, allowLoopbackHttp: boolean): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+    if (parsed.protocol === 'https:') return true;
+    return allowLoopbackHttp && parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the alerts service base URL.
+ * - Remote-config kill switch (`features.alertsPush === false`) takes absolute precedence.
+ * - Optional `MIDEN_ALERTS_API_URL` env define is accepted ONLY for loopback HTTP URLs.
+ * - Signed remote config production URLs require HTTPS (`allowLoopbackHttp = false`).
+ */
+export function resolveAlertsApiUrl(
+  remoteConfig: BridgeConfigSnapshot | null | undefined,
+  platform: PerpsPlatform = detectPerpsPlatform(),
+  envOverride: string | undefined = process.env.MIDEN_ALERTS_API_URL
+): string | null {
+  if (remoteConfig?.config?.features.alertsPush === false) {
+    return null;
+  }
+
+  const trimmedEnv = envOverride?.trim();
+  if (trimmedEnv) {
+    const normalizedEnv = trimmedEnv.replace(/\/+$/, '');
+    return isLoopbackHttpUrl(normalizedEnv) ? normalizedEnv : null;
+  }
+
+  const fromRemote = selectAlertsServiceUrl(remoteConfig, platform)?.trim();
+  if (!fromRemote) return null;
+  const normalized = fromRemote.replace(/\/+$/, '');
+  const allowE2eLocalHttp =
+    process.env.MIDEN_E2E_TEST === 'true' && Boolean(process.env.MIDEN_REMOTE_CONFIG_URL?.trim());
+  return isValidAlertsServiceUrl(normalized, allowE2eLocalHttp) ? normalized : null;
+}
+
+/**
+ * Triple-gate zero-egress guarantee:
+ * Network egress to `services/alerts-push` is strictly disabled unless ALL three hold:
+ *   1. `preferences.enabled === true`
+ *   2. `preferences.remotePushOptIn === true`
+ *   3. `resolveAlertsApiUrl(...)` returns a non-null validated endpoint.
+ */
+export function isRemoteAlertsEligible({
+  remoteConfig,
+  preferences,
+  platform = detectPerpsPlatform(),
+  envOverride
+}: RemoteAlertsEligibilityInput): boolean {
+  if (!preferences.enabled || !preferences.remotePushOptIn) {
+    return false;
+  }
+  return resolveAlertsApiUrl(remoteConfig, platform, envOverride) !== null;
+}
+
+let pendingDeviceIdPromise: Promise<string> | null = null;
+
+async function resolveDeviceIdLocked(): Promise<string> {
+  const storage = getStorageProvider();
+  try {
+    const res = await storage.get([ALERTS_DEVICE_ID_KEY]);
+    const existing = res?.[ALERTS_DEVICE_ID_KEY];
+    if (typeof existing === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(existing)) {
+      return existing;
+    }
+  } catch {
+    // Fall back to fresh UUID
+  }
+  const generated =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `dev_${crypto.randomUUID()}`
+      : `dev_${Date.now().toString(36)}_${Array.from(crypto.getRandomValues(new Uint8Array(8)))
+          .map(b => b.toString(16).padStart(2, '0'))
+          .join('')}`;
+  try {
+    await storage.set({ [ALERTS_DEVICE_ID_KEY]: generated });
+  } catch {
+    // Ignore read-only test storage
+  }
+  return generated;
+}
+
+export function getOrCreateAlertsDeviceId(): Promise<string> {
+  if (!pendingDeviceIdPromise) {
+    const webLocks =
+      typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function' ? navigator.locks : null;
+    const rawPromise: Promise<string> = webLocks
+      ? (async () => {
+          let resolved: string | undefined;
+          await webLocks.request(ALERTS_DEVICE_ID_KEY, async () => {
+            resolved = await resolveDeviceIdLocked();
+          });
+          return resolved ?? resolveDeviceIdLocked();
+        })()
+      : resolveDeviceIdLocked();
+    const inFlight = rawPromise.finally(() => {
+      pendingDeviceIdPromise = null;
+    });
+    pendingDeviceIdPromise = inFlight;
+    return inFlight;
+  }
+  return pendingDeviceIdPromise;
+}
+
+export function createIntercomAlertsVaultSigner(): AlertsVaultSigner {
+  return {
+    async getPublicKey() {
+      const res = await getIntercom().request({ type: WalletMessageType.GetAlertsPublicKeyRequest });
+      if (
+        res &&
+        typeof res === 'object' &&
+        'type' in res &&
+        res.type === WalletMessageType.GetAlertsPublicKeyResponse
+      ) {
+        return res.publicKey;
+      }
+      return null;
+    },
+    async signLogin(message: string) {
+      const res = await getIntercom().request({ type: WalletMessageType.SignAlertsLoginRequest, message });
+      if (res && typeof res === 'object' && 'type' in res && res.type === WalletMessageType.SignAlertsLoginResponse) {
+        return res.signatureHex;
+      }
+      return null;
+    },
+    async getE2eePublicKey() {
+      const res = await getIntercom().request({ type: WalletMessageType.GetAlertsE2eePublicKeyRequest });
+      if (
+        res &&
+        typeof res === 'object' &&
+        'type' in res &&
+        res.type === WalletMessageType.GetAlertsE2eePublicKeyResponse
+      ) {
+        return res.publicKeyB64Url;
+      }
+      return null;
+    },
+    async decryptEnvelope(envelopeB64Url, context) {
+      const res = await getIntercom().request({
+        type: WalletMessageType.DecryptAlertEnvelopeRequest,
+        envelopeB64Url,
+        context
+      });
+      if (
+        res &&
+        typeof res === 'object' &&
+        'type' in res &&
+        res.type === WalletMessageType.DecryptAlertEnvelopeResponse
+      ) {
+        return res.payload;
+      }
+      return null;
+    }
+  };
+}
+
+function serializeRemoteRule(rule: AlertRule): Record<string, unknown> {
+  return {
+    id: rule.id,
+    kind: rule.kind,
+    category: rule.category,
+    network: rule.network,
+    status: rule.status,
+    params: rule.params,
+    cooldownSec: rule.cooldownSec,
+    ...(typeof rule.expiresAt === 'number' ? { expiresAt: rule.expiresAt } : {}),
+    ...(typeof rule.snoozedUntilMs === 'number' ? { snoozedUntilMs: rule.snoozedUntilMs } : {}),
+    updatedAt: rule.updatedAt
+  };
+}
+
+const syncableKindSet = new Set<string>(REMOTE_SYNCABLE_KINDS);
+
+function isIdempotentRequest(method: string, path: string): boolean {
+  if (method !== 'POST') return true;
+  return path === '/v1/auth/nonce' || path === '/v1/inbox/ack';
+}
+
+function mergeAbortSignals(
+  external?: AbortSignal,
+  timeoutMs = REQUEST_TIMEOUT_MS
+): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Alerts HTTP timeout')), timeoutMs);
+  const onExternalAbort = () => controller.abort(external?.reason);
+  if (external) {
+    if (external.aborted) controller.abort(external.reason);
+    else external.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      external?.removeEventListener('abort', onExternalAbort);
+    }
+  };
+}
+
+export class AlertsApiClient {
+  private accessToken: string | null = null;
+  private tokenExpiresAtMs = 0;
+  private authPromise: Promise<string> | null = null;
+  private profileId: string | null = null;
+  private sessionEpoch = 0;
+
+  constructor(
+    private readonly deps: {
+      signer?: AlertsVaultSigner;
+      fetchImpl?: typeof fetch;
+      sleepMs?: (ms: number) => Promise<void>;
+      nowMs?: () => number;
+    } = {}
+  ) {}
+
+  private get signer(): AlertsVaultSigner {
+    return this.deps.signer ?? createIntercomAlertsVaultSigner();
+  }
+
+  private get fetchFn(): typeof fetch {
+    return this.deps.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  }
+
+  private get now(): () => number {
+    return this.deps.nowMs ?? Date.now;
+  }
+
+  private async sleep(ms: number): Promise<void> {
+    if (this.deps.sleepMs) return this.deps.sleepMs(ms);
+    await new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  clearSession(): void {
+    this.sessionEpoch += 1;
+    this.accessToken = null;
+    this.tokenExpiresAtMs = 0;
+    this.authPromise = null;
+    this.profileId = null;
+  }
+
+  getProfileId(): string | null {
+    return this.profileId;
+  }
+
+  async decryptInboxEnvelope(
+    envelopeB64Url: string,
+    context: { profileId: string; deviceId: string; eventId: string }
+  ): Promise<Record<string, unknown> | null> {
+    try {
+      return await this.signer.decryptEnvelope(envelopeB64Url, context);
+    } catch {
+      return null;
+    }
+  }
+
+  async ensureAuthenticated(baseUrl: string, forceRefresh = false, signal?: AbortSignal): Promise<string> {
+    const nowMs = this.now();
+    if (!forceRefresh && this.accessToken && nowMs + DEFAULT_TOKEN_TTL_BUFFER_MS < this.tokenExpiresAtMs) {
+      return this.accessToken;
+    }
+    if (this.authPromise && !forceRefresh) {
+      return this.authPromise;
+    }
+
+    const epochAtStart = this.sessionEpoch;
+    const run = async (): Promise<string> => {
+      const publicKey = await this.signer.getPublicKey();
+      if (!publicKey || epochAtStart !== this.sessionEpoch) {
+        throw new AlertsApiError(401, 'alerts_key_unavailable', 'Alerts identity key is locked or unavailable');
+      }
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const nonceRes = await this.rawJson<{ nonce: string }>(
+          baseUrl,
+          'POST',
+          '/v1/auth/nonce',
+          undefined,
+          { publicKey },
+          signal
+        );
+        const message = alertsLoginMessage(nonceRes.nonce, publicKey);
+        const signatureHex = await this.signer.signLogin(message);
+        if (!signatureHex || epochAtStart !== this.sessionEpoch) {
+          throw new AlertsApiError(401, 'alerts_sign_unavailable', 'Unable to sign alerts login challenge');
+        }
+        try {
+          const loginRes = await this.rawJson<{ accessToken: string; expiresIn: number; profileId: string }>(
+            baseUrl,
+            'POST',
+            '/v1/auth/login',
+            undefined,
+            { publicKey, message, signature: signatureHex },
+            signal
+          );
+          if (epochAtStart !== this.sessionEpoch) {
+            throw new AlertsApiError(401, 'session_locked', 'Wallet locked during authentication');
+          }
+          this.accessToken = loginRes.accessToken;
+          this.tokenExpiresAtMs = this.now() + loginRes.expiresIn * 1000;
+          this.profileId = loginRes.profileId;
+          return loginRes.accessToken;
+        } catch (err) {
+          if (err instanceof AlertsApiError && err.code === 'nonce_invalid' && attempt === 0) {
+            continue;
+          }
+          throw err;
+        }
+      }
+      throw new AlertsApiError(401, 'auth_failed', 'Authentication failed');
+    };
+
+    const promise = run().finally(() => {
+      if (this.authPromise === promise) {
+        this.authPromise = null;
+      }
+    });
+    this.authPromise = promise;
+    return promise;
+  }
+
+  private async requestAuthed<T>(
+    baseUrl: string,
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal
+  ): Promise<T> {
+    let token = await this.ensureAuthenticated(baseUrl, false, signal);
+    try {
+      return await this.rawJson<T>(baseUrl, method, path, token, body, signal);
+    } catch (err) {
+      if (err instanceof AlertsApiError && err.status === 401 && !signal?.aborted) {
+        token = await this.ensureAuthenticated(baseUrl, true, signal);
+        return await this.rawJson<T>(baseUrl, method, path, token, body, signal);
+      }
+      throw err;
+    }
+  }
+
+  private async rawJson<T>(
+    baseUrl: string,
+    method: string,
+    path: string,
+    token?: string,
+    body?: unknown,
+    externalSignal?: AbortSignal
+  ): Promise<T> {
+    const canRetry = isIdempotentRequest(method, path);
+    const maxAttempts = canRetry ? RETRY_DELAYS_MS.length + 1 : 1;
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const { signal, cleanup } = mergeAbortSignals(externalSignal, REQUEST_TIMEOUT_MS);
+      try {
+        const res = await this.fetchFn(`${baseUrl}${path}`, {
+          method,
+          cache: 'no-store',
+          credentials: 'omit',
+          signal,
+          headers: {
+            'content-type': 'application/json',
+            ...(token ? { authorization: `Bearer ${token}` } : {})
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+        });
+        const text = await res.text();
+        let parsed: Record<string, unknown> = {};
+        if (text) {
+          try {
+            parsed = JSON.parse(text) as Record<string, unknown>;
+          } catch {
+            parsed = {};
+          }
+        }
+
+        if (!res.ok) {
+          const apiErr = new AlertsApiError(
+            res.status,
+            typeof parsed.error === 'string' ? parsed.error : `http_${res.status}`,
+            typeof parsed.message === 'string' ? parsed.message : `Alerts API HTTP ${res.status}`
+          );
+          if (canRetry && (res.status === 429 || res.status >= 500) && attempt < maxAttempts - 1) {
+            await this.sleep(RETRY_DELAYS_MS[attempt]!);
+            continue;
+          }
+          throw apiErr;
+        }
+
+        return parsed as T;
+      } catch (err) {
+        lastError = err;
+        if (err instanceof AlertsApiError || externalSignal?.aborted) throw err;
+        if (canRetry && attempt < maxAttempts - 1) {
+          await this.sleep(RETRY_DELAYS_MS[attempt]!);
+          continue;
+        }
+      } finally {
+        cleanup();
+      }
+    }
+    throw lastError instanceof Error ? lastError : new AlertsApiError(0, 'network_error', 'Network request failed');
+  }
+
+  async registerDevice(
+    context: RemoteAlertsEligibilityInput,
+    params: RegisterDeviceParams
+  ): Promise<{ registered: boolean; deviceId?: string; skipped?: string }> {
+    const platform = params.platform ?? context.platform ?? detectPerpsPlatform();
+    if (!isRemoteAlertsEligible({ ...context, platform })) {
+      return { registered: false, skipped: 'disabled' };
+    }
+    const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
+    if (!baseUrl) return { registered: false, skipped: 'no_endpoint' };
+
+    const deviceId = await getOrCreateAlertsDeviceId();
+    const e2eePublicKey = await this.signer.getE2eePublicKey();
+    if (!e2eePublicKey) {
+      return { registered: false, skipped: 'locked' };
+    }
+    const effectiveToken = params.pushToken ?? params.apnsToken ?? params.fcmToken ?? undefined;
+    const quietJson = params.quietHours ? JSON.stringify(params.quietHours) : undefined;
+
+    await this.requestAuthed(baseUrl, 'PUT', '/v1/devices', {
+      deviceId,
+      platform,
+      locale: params.locale ?? 'en',
+      privacyMode: params.privacyMode,
+      e2eePublicKey,
+      ...(effectiveToken ? { pushToken: effectiveToken } : {}),
+      ...(params.quietHours ? { quietHours: params.quietHours } : {})
+    });
+
+    useAlertsStore.getState().setRemoteSyncState({
+      profileRegistered: true,
+      registeredAccountPublicKey: params.accountPublicKey,
+      deviceId,
+      lastSyncedPrivacyMode: params.privacyMode,
+      ...(quietJson ? { lastSyncedQuietHoursJson: quietJson } : {}),
+      lastSyncAt: this.now(),
+      lastError: null
+    });
+
+    return { registered: true, deviceId };
+  }
+
+  async unregisterDevice(
+    remoteConfig: BridgeConfigSnapshot | null | undefined,
+    deviceId: string,
+    platform: PerpsPlatform = detectPerpsPlatform(),
+    envOverride?: string
+  ): Promise<boolean> {
+    const baseUrl = resolveAlertsApiUrl(remoteConfig, platform, envOverride);
+    if (!baseUrl) return false;
+    await this.requestAuthed(baseUrl, 'DELETE', `/v1/devices/${encodeURIComponent(deviceId)}`);
+    return true;
+  }
+
+  async syncRules(
+    context: RemoteAlertsEligibilityInput,
+    rules: AlertRule[]
+  ): Promise<{ synced: number; skipped?: string }> {
+    const platform = context.platform ?? detectPerpsPlatform();
+    if (!isRemoteAlertsEligible({ ...context, platform })) {
+      return { synced: 0, skipped: 'disabled' };
+    }
+    const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
+    if (!baseUrl) return { synced: 0, skipped: 'no_endpoint' };
+
+    const syncable = rules.filter(rule => syncableKindSet.has(rule.kind)).map(serializeRemoteRule);
+    await this.requestAuthed(baseUrl, 'PUT', '/v1/rules/sync', { rules: syncable });
+    useAlertsStore.getState().setRemoteSyncState({
+      profileRegistered: true,
+      lastSyncAt: this.now(),
+      lastError: null
+    });
+    return { synced: syncable.length };
+  }
+
+  async deleteRule(context: RemoteAlertsEligibilityInput, ruleId: string): Promise<boolean> {
+    const platform = context.platform ?? detectPerpsPlatform();
+    if (!isRemoteAlertsEligible({ ...context, platform })) return false;
+    const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
+    if (!baseUrl) return false;
+    await this.requestAuthed(baseUrl, 'DELETE', `/v1/rules/${encodeURIComponent(ruleId)}`);
+    return true;
+  }
+
+  async snoozeRule(context: RemoteAlertsEligibilityInput, ruleId: string, durationMs: number): Promise<boolean> {
+    const platform = context.platform ?? detectPerpsPlatform();
+    if (!isRemoteAlertsEligible({ ...context, platform })) return false;
+    const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
+    if (!baseUrl) return false;
+    await this.requestAuthed(baseUrl, 'POST', `/v1/rules/${encodeURIComponent(ruleId)}/snooze`, {
+      durationMs
+    });
+    return true;
+  }
+
+  async fetchInbox(
+    context: RemoteAlertsEligibilityInput,
+    since?: number
+  ): Promise<{ items: RemoteInboxRawItem[]; profileId?: string }> {
+    const platform = context.platform ?? detectPerpsPlatform();
+    if (!isRemoteAlertsEligible({ ...context, platform })) return { items: [] };
+    const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
+    if (!baseUrl) return { items: [] };
+    const deviceId = await getOrCreateAlertsDeviceId();
+    const qsParams = new URLSearchParams({ deviceId });
+    if (typeof since === 'number') qsParams.set('since', String(Math.floor(since)));
+    const res = await this.requestAuthed<{ items: RemoteInboxRawItem[]; profileId?: string }>(
+      baseUrl,
+      'GET',
+      `/v1/inbox?${qsParams.toString()}`
+    );
+    return {
+      items: Array.isArray(res.items) ? res.items : [],
+      ...(res.profileId ? { profileId: res.profileId } : {})
+    };
+  }
+
+  async ackInbox(context: RemoteAlertsEligibilityInput, ids: string[]): Promise<boolean> {
+    if (ids.length === 0) return true;
+    const platform = context.platform ?? detectPerpsPlatform();
+    if (!isRemoteAlertsEligible({ ...context, platform })) return false;
+    const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
+    if (!baseUrl) return false;
+    await this.requestAuthed(baseUrl, 'POST', '/v1/inbox/ack', { ids });
+    return true;
+  }
+
+  async sendTestPush(context: RemoteAlertsEligibilityInput, deviceId?: string): Promise<RemoteTestPushResult> {
+    const platform = context.platform ?? detectPerpsPlatform();
+    if (!isRemoteAlertsEligible({ ...context, platform })) {
+      return { sent: false, delivered: 0 };
+    }
+    const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
+    if (!baseUrl) return { sent: false, delivered: 0 };
+    const effectiveDeviceId = deviceId ?? (await getOrCreateAlertsDeviceId());
+    return this.requestAuthed<RemoteTestPushResult>(baseUrl, 'POST', '/v1/profile/test-push', {
+      deviceId: effectiveDeviceId
+    });
+  }
+
+  async deleteRemoteProfileBestEffort(
+    remoteConfig: BridgeConfigSnapshot | null | undefined,
+    options: { platform?: PerpsPlatform; envOverride?: string; timeoutMs?: number } = {}
+  ): Promise<boolean> {
+    const syncState = useAlertsStore.getState().remoteSyncState;
+    if (!syncState.profileRegistered && !syncState.deviceId) {
+      return false;
+    }
+    const platform = options.platform ?? detectPerpsPlatform();
+    const baseUrl = resolveAlertsApiUrl(remoteConfig, platform, options.envOverride);
+    if (!baseUrl) return false;
+
+    const timeoutMs = options.timeoutMs ?? 800;
+    const abortCtrl = new AbortController();
+    const timer =
+      timeoutMs > 0 ? setTimeout(() => abortCtrl.abort(new Error('reset cleanup timeout')), timeoutMs) : null;
+
+    try {
+      await this.requestAuthed(baseUrl, 'DELETE', '/v1/profile', undefined, abortCtrl.signal);
+      this.clearSession();
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: false,
+        deviceId: undefined,
+        pushTokenHash: undefined,
+        lastSyncedPrivacyMode: undefined,
+        lastSyncedQuietHoursJson: undefined,
+        lastError: null
+      });
+      await getStorageProvider()
+        .remove([ALERTS_DEVICE_ID_KEY])
+        .catch(() => {});
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+}
+
+export const sharedAlertsApiClient = new AlertsApiClient();
+
+export async function decryptRemoteAlertPayload(
+  envelopeB64Url: string,
+  context: { profileId: string; deviceId: string; eventId: string }
+): Promise<Record<string, unknown> | null> {
+  return sharedAlertsApiClient.decryptInboxEnvelope(envelopeB64Url, context);
+}

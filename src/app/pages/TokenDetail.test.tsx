@@ -319,6 +319,7 @@ jest.mock('recharts', () => ({
   Line: () => <div data-testid="line" />,
   AreaChart: ({ children }: { children: React.ReactNode }) => <div data-testid="line-chart">{children}</div>,
   Area: () => <div data-testid="line" />,
+  ReferenceLine: () => null,
   YAxis: (props: { domain?: [number, number] }) => (
     <div data-testid="yaxis" data-domain={JSON.stringify(props.domain)} />
   ),

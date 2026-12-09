@@ -1,9 +1,9 @@
-import React, { FC, useEffect, useId, useRef, useState } from 'react';
+import React, { FC, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import classNames from 'clsx';
 import { format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
-import { Area, AreaChart, Tooltip, YAxis } from 'recharts';
+import { Area, AreaChart, ReferenceLine, Tooltip, YAxis } from 'recharts';
 
 import { useAppEnv } from 'app/env';
 import { useHiddenTokens } from 'app/hooks/useHiddenTokens';
@@ -32,6 +32,8 @@ import { Skeleton } from 'components/ui/Skeleton';
 import { TextAction } from 'components/ui/TextAction';
 import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
 import { UnverifiedTokenSheet } from 'components/UnverifiedTokenSheet';
+import { parseAlertDeepLink } from 'lib/alerts/deep-link';
+import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { canOverrideMetadata } from 'lib/miden/metadata/overrides';
@@ -60,6 +62,10 @@ import { useWalletStore } from 'lib/store';
 import { useTokenVerification } from 'lib/token-list/useTokenVerification';
 import { ChartContainer } from 'lib/ui/charts';
 import { goBack, navigate } from 'lib/woozie';
+import { formatRulePriceDisplay } from 'screens/alerts/alert-formatting';
+import { AlertBellButton } from 'screens/alerts/AlertBellButton';
+import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
+import { useAlertLocation } from 'screens/alerts/useAlertLocation';
 import { EXPLORER_TITLE } from 'screens/generating-transaction/constants';
 import { truncateHash } from 'utils/string';
 
@@ -68,6 +74,12 @@ import { TokenDetailPosition } from './TokenDetailPosition';
 
 /** How many of the token's latest rows the page lists before "See all". */
 const RECENT_ACTIVITY_COUNT = 5;
+
+const ALERT_LINE_LABEL_PROPS = {
+  position: 'insideTopRight' as const,
+  fill: 'var(--ds-pending-ink)',
+  fontSize: 10
+};
 
 const TIMEFRAMES: Timeframe[] = ['1H', '1D', '1W', '1M', 'YTD'];
 
@@ -350,6 +362,35 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
       : undefined;
   const verification = useTokenVerification(tokenId);
   const [unverifiedSheetOpen, setUnverifiedSheetOpen] = useState(false);
+  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
+  const handledDeepLinkRef = useRef<string | null>(null);
+  const location = useAlertLocation();
+  const alertScope = buildAlertScopeKey(account.publicKey, effectiveNetwork);
+  const rulesByScope = useAlertsStore(s => s.rulesByScope);
+  const markInboxRead = useAlertsStore(s => s.markInboxRead);
+  const alertSymbol = (priceSymbol ?? symbol).toUpperCase();
+  const activeSpotRules = useMemo(
+    () =>
+      (rulesByScope[alertScope] ?? []).filter(
+        r =>
+          r.status === 'active' &&
+          (r.kind === 'spot_price_target' || r.kind === 'spot_pct_move_24h') &&
+          ((r.params.tokenId && r.params.tokenId === canonicalTokenId) || r.params.symbol.toUpperCase() === alertSymbol)
+      ),
+    [alertScope, alertSymbol, canonicalTokenId, rulesByScope]
+  );
+
+  useEffect(() => {
+    const rawRoute = `${location.pathname}${location.search ?? ''}`;
+    const parsed = parseAlertDeepLink(rawRoute);
+    if (parsed.alertId) {
+      markInboxRead(alertScope, parsed.alertId);
+    }
+    if (parsed.action === 'trade' && handledDeepLinkRef.current !== rawRoute) {
+      handledDeepLinkRef.current = rawRoute;
+      navigate({ pathname: '/swap', search: `?to=${tokenId}` });
+    }
+  }, [alertScope, location.pathname, location.search, markInboxRead, tokenId]);
 
   useEffect(() => {
     setUnverifiedSheetOpen(false);
@@ -402,7 +443,20 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
   return (
     <div className={classNames(containerClass, 'mx-auto overflow-hidden flex flex-col bg-page')}>
-      <PageHeader className="px-4" title={title} onBack={handleBack} />
+      <PageHeader
+        className="px-4"
+        title={title}
+        onBack={handleBack}
+        actions={
+          priceSymbol ? (
+            <AlertBellButton
+              activeRuleCount={activeSpotRules.length}
+              onClick={() => setAlertDrawerOpen(true)}
+              testId="token-detail-alert-bell"
+            />
+          ) : undefined
+        }
+      />
 
       <div className="flex-1 min-h-0 overflow-y-auto" ref={scrollParentRef}>
         <div className="flex flex-col gap-5 px-4 pb-4">
@@ -555,7 +609,12 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
           {quoteVisible && quote?.kind === 'market' && priceSymbol && (
             <>
-              <PriceChart key={`${scopeKey}:${priceSymbol}`} symbol={priceSymbol} priceInfo={quote} />
+              <PriceChart
+                key={`${scopeKey}:${priceSymbol}`}
+                symbol={priceSymbol}
+                tokenId={canonicalTokenId}
+                priceInfo={quote}
+              />
               <SectionDivider />
             </>
           )}
@@ -567,6 +626,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
               <PriceChart
                 key={`${scopeKey}:${priceSymbol}`}
                 symbol={priceSymbol}
+                tokenId={canonicalTokenId}
                 priceInfo={quote}
                 basket={{
                   composition: quote.composition,
@@ -629,6 +689,19 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
           </section>
         </div>
       </div>
+      {priceSymbol && (
+        <QuickAlertDrawer
+          open={alertDrawerOpen}
+          onOpenChange={setAlertDrawerOpen}
+          target={{
+            kind: 'spot',
+            symbol: priceSymbol.toUpperCase(),
+            tokenId: canonicalTokenId,
+            currentPrice: quote?.price,
+            displayName: title
+          }}
+        />
+      )}
     </div>
   );
 };
@@ -652,27 +725,59 @@ function priceChange(percentageChange24h: number): { tone: PillTone; label: stri
 
 const PriceChart: FC<{
   symbol: string;
+  tokenId?: string;
   priceInfo: TokenPriceInfo;
   basket?: { composition: BasketComponent[]; prices: TokenPrices; lastKnown: boolean };
-}> = ({ symbol, priceInfo, basket }) => {
+}> = ({ symbol, tokenId, priceInfo, basket }) => {
   const { t } = useTranslation();
   const [timeframe, setTimeframe] = useState<Timeframe>('1D');
+  const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
+  const rulesByScope = useAlertsStore(s => s.rulesByScope);
+  const alertScope = buildAlertScopeKey(accountPublicKey, getEffectiveNetworkName());
+  const spotAlertTargets = useMemo(
+    () =>
+      (rulesByScope[alertScope] ?? []).flatMap(r => {
+        if (r.status !== 'active' || r.kind !== 'spot_price_target') return [];
+        const matches =
+          (tokenId && r.params.tokenId === tokenId) || r.params.symbol.toUpperCase() === symbol.toUpperCase();
+        if (!matches) return [];
+        const price = Number(r.params.targetPrice);
+        if (!Number.isFinite(price) || price <= 0) return [];
+        const arrow = r.params.direction === 'above' ? '↑' : '↓';
+        return [{ id: r.id, price, label: `${arrow} $${formatRulePriceDisplay(price)}` }];
+      }),
+    [alertScope, rulesByScope, symbol, tokenId]
+  );
 
   const symbols = basket ? [...new Set(basket.composition.map(component => component.priceSymbol))].sort() : [symbol];
   const candles = useDisplayKlines(symbols, timeframe, basket?.prices ?? { [symbol]: priceInfo });
-  const chartData: KlinePoint[] = basket
-    ? basketKlines(
-        basket.composition,
-        basket.composition.flatMap(component => candles?.get(component.priceSymbol) ?? []),
-        priceInfo.price,
-        basket.prices
-      )
-    : (candles?.get(symbol)?.points ?? []);
+  const chartData: KlinePoint[] = useMemo(
+    () =>
+      basket
+        ? basketKlines(
+            basket.composition,
+            basket.composition.flatMap(component => candles?.get(component.priceSymbol) ?? []),
+            priceInfo.price,
+            basket.prices
+          )
+        : (candles?.get(symbol)?.points ?? []),
+    [basket, candles, priceInfo.price, symbol]
+  );
   const loading = candles === undefined;
   const hasChartData = chartData.length > 0;
+  const visibleSpotAlertTargets = useMemo(() => {
+    if (!hasChartData || spotAlertTargets.length === 0) return [];
+    const values = chartData.map(d => d.value);
+    const low = Math.min(...values) * 0.7;
+    const high = Math.max(...values) * 1.35;
+    return spotAlertTargets.filter(target => target.price >= low && target.price <= high);
+  }, [chartData, hasChartData, spotAlertTargets]);
   const yDomain: [number, number] | undefined = hasChartData
     ? (() => {
         const values = chartData.map(d => d.value);
+        for (const target of visibleSpotAlertTargets) {
+          values.push(target.price);
+        }
         const minVal = Math.min(...values);
         const maxVal = Math.max(...values);
         const padding = (maxVal - minVal) * 0.05 || maxVal * 0.01;
@@ -761,6 +866,18 @@ const PriceChart: FC<{
                 dot={false}
                 activeDot={{ r: 4, stroke: CHART_STROKE, fill: 'var(--ds-page)', strokeWidth: 2 }}
               />
+              {visibleSpotAlertTargets.map(target => (
+                <ReferenceLine
+                  key={target.id}
+                  y={target.price}
+                  stroke="var(--ds-pending-ink)"
+                  strokeDasharray="4 4"
+                  label={{
+                    ...ALERT_LINE_LABEL_PROPS,
+                    value: target.label
+                  }}
+                />
+              ))}
             </AreaChart>
           </ChartContainer>
         )}

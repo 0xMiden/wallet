@@ -11,8 +11,10 @@ import {
   EARN_VAULT_LOGO,
   type EarnVaultConfig,
   epochCollateralFaucetId,
+  type AlertsPushConfig,
   RELAY_L1_CHAIN_IDS,
   type PerpsConfig,
+  type PerpsPlatform,
   type PredictionsConfig,
   type RelayChainConfig,
   type RelayConfig,
@@ -247,6 +249,18 @@ export function selectPerpsConfig(s: BridgeConfigSnapshot | null | undefined): P
 
 export function selectPredictionsConfig(s: BridgeConfigSnapshot | null | undefined): PredictionsConfig | null {
   return s?.config?.predictions ?? null;
+}
+
+export function selectAlertsConfig(s: BridgeConfigSnapshot | null | undefined): AlertsPushConfig | null {
+  return s?.config?.features.alertsPush === true ? (s.config.alerts ?? null) : null;
+}
+
+export function selectAlertsServiceUrl(
+  s: BridgeConfigSnapshot | null | undefined,
+  platform: PerpsPlatform
+): string | null {
+  const alerts = selectAlertsConfig(s);
+  return alerts && alerts.platforms[platform] === true ? alerts.serviceUrl : null;
 }
 
 function selectHyperCoreRelayConfig(

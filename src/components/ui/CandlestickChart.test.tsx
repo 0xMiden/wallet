@@ -7,7 +7,8 @@ import type { CandleBar } from 'lib/perps/types';
 import { CandlestickChart } from './CandlestickChart';
 
 const mockSetData = jest.fn();
-const mockCreatePriceLine = jest.fn();
+const mockCreatePriceLine = jest.fn(() => ({ id: 'line' }));
+const mockRemovePriceLine = jest.fn();
 const mockRemove = jest.fn();
 const mockApplyOptions = jest.fn();
 const mockFitContent = jest.fn();
@@ -16,7 +17,7 @@ const mockAddSeries = jest.fn(() => ({
   setData: mockSetData,
   applyOptions: mockSeriesApplyOptions,
   createPriceLine: mockCreatePriceLine,
-  removePriceLine: jest.fn()
+  removePriceLine: mockRemovePriceLine
 }));
 const mockCreateChart = jest.fn(() => ({
   addSeries: mockAddSeries,
@@ -186,5 +187,36 @@ describe('CandlestickChart', () => {
         loadingLabel="Loading chart"
       />
     );
+  });
+
+  it('draws dashed alertLines alongside entry/liquidation lines', async () => {
+    const { rerender } = render(
+      <CandlestickChart
+        candles={SAMPLE_CANDLES}
+        alertLines={[{ id: 'a1', price: 96000, label: 'Alert $96k' }]}
+        emptyLabel="No chart data"
+        loadingLabel="Loading chart"
+      />
+    );
+
+    await waitFor(() =>
+      expect(mockCreatePriceLine).toHaveBeenCalledWith(
+        expect.objectContaining({
+          price: 96000,
+          lineStyle: 2,
+          title: 'Alert $96k'
+        })
+      )
+    );
+
+    rerender(
+      <CandlestickChart
+        candles={SAMPLE_CANDLES}
+        alertLines={[]}
+        emptyLabel="No chart data"
+        loadingLabel="Loading chart"
+      />
+    );
+    await waitFor(() => expect(mockRemovePriceLine).toHaveBeenCalled());
   });
 });

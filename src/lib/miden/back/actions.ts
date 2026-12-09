@@ -617,6 +617,23 @@ export function registerPerpsLockListener(listener: () => void): () => void {
   };
 }
 
+const alertsLockListeners = new Set<() => void>();
+
+export function registerAlertsLockListener(fn: () => void): () => void {
+  alertsLockListeners.add(fn);
+  return () => alertsLockListeners.delete(fn);
+}
+
+function onAlertsLock(): void {
+  for (const listener of alertsLockListeners) {
+    try {
+      listener();
+    } catch (error) {
+      console.warn('[lock] Alerts lock listener failed:', error);
+    }
+  }
+}
+
 function onPerpsLock(): void {
   for (const listener of perpsLockListeners) {
     try {
@@ -648,8 +665,9 @@ export async function lockForResetInTurn() {
       .catch(error => console.warn('[lock] could not drop reveal approvals:', error));
     // The backup's storage key and AES key live for one unlock only.
     onBackupLock();
-    // Synchronous fire-and-forget Perps teardown; never await inside WASM lock.
+    // Synchronous fire-and-forget Perps & Alerts teardown; never await inside WASM lock.
     onPerpsLock();
+    onAlertsLock();
     locked();
     // Only the vault being locked gives up its insert-key sink; one an unlock in
     // flight just installed stays (#878).
@@ -2045,4 +2063,38 @@ export function prepareRecoveryTransaction(transactionId: string) {
 
 export function releaseRecoveryAuthorization(transactionId: string) {
   return clearRecoveryAuthorization(transactionId);
+}
+
+const ALERTS_LOGIN_CHALLENGE_RE = /^miden-alerts:login:[A-Za-z0-9_-]{16,64}:(?:02|03)[0-9a-f]{64}$/;
+
+export function getAlertsPublicKey(): Promise<string | null> {
+  return withUnlocked(({ vault }) => vault.alertsPublicKey());
+}
+
+export function signAlertsLogin(message: string): Promise<string | null> {
+  if (typeof message !== 'string' || !ALERTS_LOGIN_CHALLENGE_RE.test(message)) {
+    throw new PublicError('Invalid alerts login challenge');
+  }
+  return withUnlocked(async ({ vault }) => {
+    const pub = await vault.alertsPublicKey();
+    const embeddedPub = message.split(':')[3];
+    if (!pub || embeddedPub !== pub) {
+      throw new PublicError('Alerts login challenge public key mismatch');
+    }
+    return vault.signWithAlertsKey(message);
+  });
+}
+
+export function getAlertsE2eePublicKey(): Promise<string | null> {
+  return withUnlocked(({ vault }) => vault.alertsE2eePublicKey());
+}
+
+export function decryptAlertEnvelope(
+  envelopeB64Url: string,
+  context: { profileId: string; deviceId: string; eventId: string }
+): Promise<Record<string, unknown> | null> {
+  if (typeof envelopeB64Url !== 'string' || envelopeB64Url.length > 16_384) {
+    throw new PublicError('Invalid alert envelope payload');
+  }
+  return withUnlocked(({ vault }) => vault.decryptAlertEnvelope(envelopeB64Url, context));
 }

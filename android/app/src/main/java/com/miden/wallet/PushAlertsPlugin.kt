@@ -1,0 +1,246 @@
+package com.miden.wallet
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationManagerCompat
+import com.getcapacitor.JSArray
+import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
+import java.lang.ref.WeakReference
+
+@CapacitorPlugin(
+    name = "PushAlerts",
+    permissions = [
+        Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = PushAlertsPlugin.NOTIFICATIONS_ALIAS)
+    ]
+)
+class PushAlertsPlugin : Plugin() {
+    companion object {
+        const val NOTIFICATIONS_ALIAS = "notifications"
+        @Volatile
+        private var activeInstance: WeakReference<PushAlertsPlugin>? = null
+        @Volatile
+        private var hasJsActionListener = false
+
+        @JvmStatic
+        fun captureLaunchIntent(context: Context?, intent: Intent?) {
+            val event = PushAlertsLogic.extractFromIntent(intent) ?: return
+            val notificationId = intent?.getIntExtra(PushAlertsLogic.EXTRA_NOTIFICATION_ID, 0) ?: 0
+            if (context != null && notificationId != 0) {
+                PushAlertsNotifier.cancelNotification(context, notificationId)
+            }
+            intent?.removeExtra(PushAlertsLogic.EXTRA_FROM_ALERT)
+            intent?.removeExtra("google.message_id")
+            dispatchOrBufferAction(event, context)
+        }
+
+        @JvmStatic
+        fun captureLaunchIntent(intent: Intent?) {
+            captureLaunchIntent(null, intent)
+        }
+
+        fun dispatchOrBufferAction(event: PushAlertsActionEvent, context: Context? = null) {
+            val plugin = activeInstance?.get()
+            if (plugin != null && hasJsActionListener && plugin.hasListeners("alertAction")) {
+                plugin.notifyListeners("alertAction", event.toJSObject(), true)
+            } else {
+                PushAlertsPendingStore.enqueue(event, context ?: plugin?.context)
+            }
+        }
+
+        fun notifyTokenRefresh(token: String) {
+            val plugin = activeInstance?.get() ?: return
+            val data = JSObject()
+            data.put("token", token)
+            data.put("platform", "android")
+            plugin.notifyListeners("pushTokenRefresh", data)
+        }
+    }
+
+    override fun load() {
+        super.load()
+        activeInstance = WeakReference(this)
+        PushAlertsNotifier.ensureChannels(context)
+    }
+
+    override fun handleOnNewIntent(intent: Intent) {
+        super.handleOnNewIntent(intent)
+        captureLaunchIntent(context, intent)
+    }
+
+    override fun handleOnDestroy() {
+        if (activeInstance?.get() === this) {
+            activeInstance = null
+            hasJsActionListener = false
+        }
+        super.handleOnDestroy()
+    }
+
+    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
+    override fun addListener(call: PluginCall) {
+        super.addListener(call)
+        if (call.getString("eventName") == "alertAction") {
+            hasJsActionListener = true
+            val pending = PushAlertsPendingStore.drainAll(context)
+            for (event in pending) {
+                notifyListeners("alertAction", event.toJSObject(), true)
+            }
+        }
+    }
+
+    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
+    override fun removeListener(call: PluginCall) {
+        super.removeListener(call)
+        if (!hasListeners("alertAction")) {
+            hasJsActionListener = false
+        }
+    }
+
+    @PluginMethod(returnType = PluginMethod.RETURN_PROMISE)
+    override fun removeAllListeners(call: PluginCall) {
+        hasJsActionListener = false
+        super.removeAllListeners(call)
+    }
+
+    private fun permissionStateString(): String {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            when (getPermissionState(NOTIFICATIONS_ALIAS)) {
+                PermissionState.GRANTED -> if (NotificationManagerCompat.from(context).areNotificationsEnabled()) "granted" else "denied"
+                PermissionState.DENIED -> "denied"
+                else -> "prompt"
+            }
+        } else {
+            if (NotificationManagerCompat.from(context).areNotificationsEnabled()) "granted" else "denied"
+        }
+    }
+
+    @PluginMethod
+    override fun checkPermissions(call: PluginCall) {
+        val result = JSObject()
+        result.put("display", permissionStateString())
+        call.resolve(result)
+    }
+
+    @PluginMethod
+    override fun requestPermissions(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || getPermissionState(NOTIFICATIONS_ALIAS) == PermissionState.GRANTED) {
+            val result = JSObject()
+            result.put("display", permissionStateString())
+            call.resolve(result)
+            return
+        }
+        requestPermissionForAlias(NOTIFICATIONS_ALIAS, call, "notificationsPermissionCallback")
+    }
+
+    @PermissionCallback
+    private fun notificationsPermissionCallback(call: PluginCall) {
+        val result = JSObject()
+        result.put("display", permissionStateString())
+        call.resolve(result)
+    }
+
+    @PluginMethod
+    fun registerForPush(call: PluginCall) {
+        PushTokenBridge.fetchToken(context) { token, supported, reason ->
+            val result = JSObject()
+            result.put("token", token ?: org.json.JSONObject.NULL)
+            result.put("supported", supported)
+            if (!reason.isNullOrEmpty()) {
+                result.put("reason", reason)
+            }
+            call.resolve(result)
+        }
+    }
+
+    @PluginMethod
+    fun showLocalAlert(call: PluginCall) {
+        val silent = call.getBoolean("silent", false) ?: false
+        if (silent) {
+            val result = JSObject()
+            result.put("shown", false)
+            call.resolve(result)
+            return
+        }
+
+        val notificationId = call.getInt("notificationId", (System.currentTimeMillis() and 0xFFFFFF).toInt()) ?: 1001
+        val category = call.getString("category")
+        val severity = call.getString("severity")
+        val route = PushAlertsLogic.sanitizeAlertRoute(call.getString("route"))
+        val primaryRoute = PushAlertsLogic.sanitizeAlertRoute(call.getString("primaryRoute") ?: route)
+        val primaryLabel = call.getString("primaryLabel") ?: PushAlertsLogic.defaultPrimaryLabel(category)
+        val channelId = PushAlertsLogic.resolveChannelId(call.getString("channelId"), category, severity)
+
+        val request = PushAlertsDisplayRequest(
+            notificationId = notificationId,
+            title = call.getString("title") ?: PushAlertsLogic.REDACTED_LOCKSCREEN_TITLE,
+            body = call.getString("body") ?: PushAlertsLogic.REDACTED_LOCKSCREEN_BODY,
+            route = route,
+            primaryRoute = primaryRoute,
+            primaryLabel = primaryLabel,
+            channelId = channelId,
+            severity = severity,
+            alertId = call.getString("alertId"),
+            ruleId = call.getString("ruleId"),
+            category = category
+        )
+
+        val shown = PushAlertsNotifier.showNotification(context, request)
+        val result = JSObject()
+        result.put("shown", shown)
+        result.put("identifier", "miden-alert-$notificationId")
+        call.resolve(result)
+    }
+
+    @PluginMethod
+    fun setBadgeCount(call: PluginCall) {
+        val count = (call.getInt("count", 0) ?: 0).coerceAtLeast(0)
+        val result = JSObject()
+        result.put("count", count)
+        call.resolve(result)
+    }
+
+    @PluginMethod
+    fun consumePendingAction(call: PluginCall) {
+        val array = JSArray()
+        for (event in PushAlertsPendingStore.drainAll(context)) {
+            array.put(event.toJSObject())
+        }
+        val result = JSObject()
+        result.put("actions", array)
+        call.resolve(result)
+    }
+
+    @PluginMethod
+    fun clearDeliveredAlerts(call: PluginCall) {
+        val identifiers = call.getArray("identifiers")
+        if (identifiers != null && identifiers.length() > 0) {
+            for (i in 0 until identifiers.length()) {
+                val raw = identifiers.optString(i, "")
+                val numeric = raw.removePrefix("miden-alert-").toIntOrNull()
+                if (numeric != null) {
+                    PushAlertsNotifier.cancelNotification(context, numeric)
+                }
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val alertChannels = PushAlertsLogic.CHANNELS.map { it.id }.toSet()
+            nm?.activeNotifications?.forEach { sbn ->
+                if (sbn.notification.channelId in alertChannels) {
+                    PushAlertsNotifier.cancelNotification(context, sbn.id)
+                }
+            }
+        } else {
+            NotificationManagerCompat.from(context).cancelAll()
+        }
+        call.resolve()
+    }
+}

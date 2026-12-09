@@ -159,7 +159,11 @@ jest.mock('lib/miden/back/actions', () => ({
   predictionsSignUserAction: (...args: unknown[]) =>
     (mockPredictionsSignUserAction as (...a: unknown[]) => unknown)(...args),
   predictionsSignBurnerEvmOp: (...args: unknown[]) =>
-    (mockPredictionsSignBurnerEvmOp as (...a: unknown[]) => unknown)(...args)
+    (mockPredictionsSignBurnerEvmOp as (...a: unknown[]) => unknown)(...args),
+  getAlertsPublicKey: () => Promise.resolve('02alerts_pub_hex'),
+  signAlertsLogin: (message: string) => Promise.resolve(`sig:${message}`),
+  getAlertsE2eePublicKey: () => Promise.resolve('e2ee_pub_b64'),
+  decryptAlertEnvelope: (env: string) => Promise.resolve({ env })
 }));
 const mockStartTransactionProcessing = jest.fn(async () => undefined);
 jest.mock('lib/miden/back/transaction-processor', () => ({
@@ -565,6 +569,41 @@ describe('processInProcessRequest', () => {
     expect(res).toEqual({ type: WalletMessageType.BackupDeleteProfileResponse, outcome: 'unchanged' });
     expect(mockDeleteBackup).toHaveBeenCalledTimes(1);
     expect(mockRefreshBackup).not.toHaveBeenCalled();
+  });
+
+  it('routes GetAlertsPublicKeyRequest and SignAlertsLoginRequest through Actions', async () => {
+    const pubRes = await processInProcessRequest({ type: WalletMessageType.GetAlertsPublicKeyRequest }, 'test-adapter');
+    expect(pubRes).toEqual({ type: WalletMessageType.GetAlertsPublicKeyResponse, publicKey: '02alerts_pub_hex' });
+
+    const signRes = await processInProcessRequest(
+      { type: WalletMessageType.SignAlertsLoginRequest, message: 'miden-alerts:login:n:k' },
+      'test-adapter'
+    );
+    expect(signRes).toEqual({
+      type: WalletMessageType.SignAlertsLoginResponse,
+      signatureHex: 'sig:miden-alerts:login:n:k'
+    });
+
+    expect(
+      await processInProcessRequest({ type: WalletMessageType.GetAlertsE2eePublicKeyRequest }, 'test-adapter')
+    ).toEqual({
+      type: WalletMessageType.GetAlertsE2eePublicKeyResponse,
+      publicKeyB64Url: 'e2ee_pub_b64'
+    });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.DecryptAlertEnvelopeRequest,
+          envelopeB64Url: 'env_1',
+          context: { profileId: 'p1', deviceId: 'd1', eventId: 'e1' }
+        },
+        'test-adapter'
+      )
+    ).toEqual({
+      type: WalletMessageType.DecryptAlertEnvelopeResponse,
+      payload: { env: 'env_1' }
+    });
   });
 
   it('a failed unlock does not kick transaction processing', async () => {

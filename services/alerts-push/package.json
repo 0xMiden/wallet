@@ -1,0 +1,19 @@
+{
+  "name": "miden-alerts-push",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker + D1 push & alert evaluator for Bread Wallet.",
+  "scripts": {
+    "build": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.test.json",
+    "check-deployment": "node check-deployment.mjs",
+    "dev": "npx wrangler@4.151.3 dev --port 8788",
+    "migrate:local": "npx wrangler@4.151.3 d1 migrations apply miden-alerts-push --local",
+    "migrate:remote": "npx wrangler@4.151.3 d1 migrations apply miden-alerts-push --remote",
+    "test": "node --test check-deployment.test.mjs && npx jest --config ../../jest.config.ts --rootDir ../.. services/alerts-push/test"
+  },
+  "dependencies": {
+    "@noble/ciphers": "1.3.0",
+    "@noble/curves": "1.9.7",
+    "@noble/hashes": "1.4.0"
+  }
+}

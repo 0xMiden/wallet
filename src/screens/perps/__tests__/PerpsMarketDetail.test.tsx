@@ -34,6 +34,7 @@ jest.mock('recharts', () => ({
   ),
   AreaChart: ({ children }: { children: React.ReactNode }) => <svg data-testid="recharts-area-chart">{children}</svg>,
   Area: () => null,
+  ReferenceLine: () => null,
   Tooltip: () => null,
   XAxis: () => null,
   YAxis: () => null

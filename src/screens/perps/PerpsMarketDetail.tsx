@@ -1,7 +1,7 @@
-import React, { FC, useEffect, useMemo, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
-import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Area, AreaChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
@@ -18,16 +18,30 @@ import {
   Toggle
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { parseAlertDeepLink } from 'lib/alerts/deep-link';
+import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, CandleInterval, L2BookSnapshot } from 'lib/perps/types';
+import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { goBack, navigate } from 'lib/woozie';
+import { formatRulePriceDisplay } from 'screens/alerts/alert-formatting';
+import { AlertBellButton } from 'screens/alerts/AlertBellButton';
+import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
+import { useAlertLocation } from 'screens/alerts/useAlertLocation';
 
 import { formatCandleTooltipTime, formatCompactUsd, formatSignedPct } from './formatters';
 import { usePerpsRuntime } from './usePerpsRuntime';
 
 type ProTab = 'chart' | 'book';
+
+const ALERT_LINE_LABEL_PROPS = {
+  position: 'insideTopRight' as const,
+  fill: 'var(--ds-pending-ink)',
+  fontSize: 10
+};
 
 const INTERVAL_LOOKBACK_MS: Record<'15m' | '1h' | '4h' | '1d', number> = {
   '15m': 24 * 60 * 60 * 1000,
@@ -86,8 +100,51 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   const [proTab, setProTab] = useState<ProTab>('chart');
   const [candles, setCandles] = useState<CandleBar[]>([]);
   const [book, setBook] = useState<L2BookSnapshot | null>(null);
+  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
+
+  const location = useAlertLocation();
+  const handledDeepLinkRef = useRef<string | null>(null);
+  const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
+  const alertScope = buildAlertScopeKey(accountPublicKey, getEffectiveNetworkName());
+  const rulesByScope = useAlertsStore(s => s.rulesByScope);
+  const markInboxRead = useAlertsStore(s => s.markInboxRead);
+  const activePerpsRules = useMemo(
+    () =>
+      (rulesByScope[alertScope] ?? []).filter(
+        r =>
+          r.status === 'active' &&
+          ((r.kind === 'perps_price_target' && r.params.coin.toUpperCase() === coin.toUpperCase()) ||
+            (r.kind === 'perps_pct_move_24h' && r.params.coin.toUpperCase() === coin.toUpperCase()))
+      ),
+    [alertScope, coin, rulesByScope]
+  );
+  const perpsAlertLines = useMemo(
+    () =>
+      activePerpsRules.flatMap(r => {
+        if (r.kind !== 'perps_price_target') return [];
+        const price = Number(r.params.targetPrice);
+        if (!Number.isFinite(price) || price <= 0) return [];
+        const arrow = r.params.direction === 'above' ? '↑' : '↓';
+        return [{ id: r.id, price, label: `${arrow} $${formatRulePriceDisplay(price)}` }];
+      }),
+    [activePerpsRules]
+  );
 
   const market = useMemo(() => markets.find(m => m.coin === coin), [coin, markets]);
+
+  useEffect(() => {
+    const rawRoute = `${location.pathname}${location.search ?? ''}`;
+    const parsed = parseAlertDeepLink(rawRoute);
+    if (parsed.alertId) {
+      markInboxRead(alertScope, parsed.alertId);
+    }
+    if (!market || closeOnly || handledDeepLinkRef.current === rawRoute) return;
+    if (parsed.action !== 'trade') return;
+    handledDeepLinkRef.current = rawRoute;
+    const sideQuery = parsed.side === 'short' || parsed.side === 'long' ? `?side=${parsed.side}` : '';
+    navigate(`/perps/trade/${encodeURIComponent(coin)}${sideQuery}`);
+  }, [alertScope, closeOnly, coin, location.pathname, location.search, markInboxRead, market]);
+
   const livePrice = mids[coin] ?? market?.markPx ?? '0';
   const snapshot = burnerSnapshots[activeBurnerIndex];
   const position = useMemo(
@@ -136,6 +193,14 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
       })),
     [candles]
   );
+  const visibleSimpleAlertLines = useMemo(() => {
+    if (simpleSeries.length === 0 || perpsAlertLines.length === 0) return [];
+    const closes = simpleSeries.map(p => p.close).filter(v => Number.isFinite(v) && v > 0);
+    if (closes.length === 0) return [];
+    const minVal = Math.min(...closes) * 0.7;
+    const maxVal = Math.max(...closes) * 1.35;
+    return perpsAlertLines.filter(line => line.price >= minVal && line.price <= maxVal);
+  }, [perpsAlertLines, simpleSeries]);
 
   const intervalItems = useMemo(
     () => [
@@ -190,6 +255,14 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
     </div>
   );
 
+  const alertBell = (
+    <AlertBellButton
+      activeRuleCount={activePerpsRules.length}
+      onClick={() => setAlertDrawerOpen(true)}
+      testId="perps-market-alert-bell"
+    />
+  );
+
   const proToggle = (
     <div className="flex items-center gap-2">
       <span className="text-caption text-muted">{t('perpsProModeLabel')}</span>
@@ -214,7 +287,12 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           accent="perps"
           aria-label={t('perpsIntervalLabel')}
         />
-        {command && proToggle}
+        {command && (
+          <div className="flex items-center gap-2">
+            {alertBell}
+            {proToggle}
+          </div>
+        )}
       </div>
 
       {!proMode ? (
@@ -255,6 +333,19 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
                   fillOpacity={1}
                   strokeWidth={2}
                 />
+                {visibleSimpleAlertLines.map(line => (
+                  <ReferenceLine
+                    key={line.id}
+                    y={line.price}
+                    stroke="var(--ds-pending-ink)"
+                    strokeDasharray="4 4"
+                    ifOverflow="extendDomain"
+                    label={{
+                      ...ALERT_LINE_LABEL_PROPS,
+                      value: line.label
+                    }}
+                  />
+                ))}
               </AreaChart>
             </ResponsiveContainer>
           )}
@@ -266,6 +357,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           liquidationPx={liqPx}
           entryLabel={t('perpsEntryLineLabel')}
           liquidationLabel={t('perpsLiqLineLabel')}
+          alertLines={perpsAlertLines}
           emptyLabel={t('perpsChartEmpty')}
           loadingLabel={t('perpsChartLoading')}
           height={240}
@@ -295,7 +387,14 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
       title={t('perpsMarketTitle', { coin })}
       onBack={goBack}
       footer={footer}
-      headerActions={command ? undefined : proToggle}
+      headerActions={
+        command ? undefined : (
+          <div className="flex items-center gap-2">
+            {alertBell}
+            {proToggle}
+          </div>
+        )
+      }
     >
       {closeOnly && (
         <Notice
@@ -361,6 +460,16 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           {proTab === 'chart' ? chartControl : bookView}
         </div>
       )}
+
+      <QuickAlertDrawer
+        open={alertDrawerOpen}
+        onOpenChange={setAlertDrawerOpen}
+        target={{
+          kind: 'perps',
+          coin,
+          currentPrice: Number.isFinite(Number(livePrice)) && Number(livePrice) > 0 ? Number(livePrice) : undefined
+        }}
+      />
     </SubPageLayout>
   );
 };

@@ -163,3 +163,17 @@ it('renders the top-right Activity button with unread badge and navigates to /hi
   fireEvent.click(btn);
   expect(navigate).toHaveBeenCalledWith('/history');
 });
+
+it('renders the top-right Alerts bell and navigates to /alerts', () => {
+  render(
+    <Dialog.Root>
+      <CommandHeader scope={personalScope} />
+    </Dialog.Root>
+  );
+
+  const bellBtn = screen.getByTestId('home-alerts-bell');
+  expect(bellBtn).toBeInTheDocument();
+
+  fireEvent.click(bellBtn);
+  expect(navigate).toHaveBeenCalledWith('/alerts', undefined, undefined);
+});

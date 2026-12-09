@@ -31,8 +31,26 @@ const mockSetupTransactionProcessor = jest.fn();
 const mockFailInterruptedTransactions = jest.fn(() => Promise.resolve());
 const mockRegisterChromeUpdateListener = jest.fn();
 const mockPlatformStartup = jest.fn<Promise<void>, []>(async () => undefined);
+const mockSetupExtensionAlertsPoller = jest.fn<Promise<void>, []>(async () => undefined);
+const mockHandleExtensionAlertsAlarm = jest.fn<Promise<void>, []>(async () => undefined);
+const mockGetSyncMemoryNotificationTarget = jest.fn<unknown, [string]>(() => null);
+const mockResolveExtensionAlertClickRoute = jest.fn<Promise<string>, [string]>(async () => '/alerts');
+const mockHandleExtensionNotificationButtonClick = jest.fn<Promise<string | null>, [string, number]>(async () => null);
+const mockSyncExtensionBadgeFromStore = jest.fn<Promise<void>, []>(async () => undefined);
+
 jest.mock('lib/extension/platform-unlock-startup', () => ({
   ensurePlatformUnlockStartup: () => mockPlatformStartup()
+}));
+
+jest.mock('lib/extension/alerts-poller', () => ({
+  EXTENSION_ALERTS_ALARM_NAME: 'miden-alerts-poll',
+  setupExtensionAlertsPoller: () => mockSetupExtensionAlertsPoller(),
+  handleExtensionAlertsAlarm: () => mockHandleExtensionAlertsAlarm(),
+  getSyncMemoryNotificationTarget: (notificationId: string) => mockGetSyncMemoryNotificationTarget(notificationId),
+  resolveExtensionAlertClickRoute: (notificationId: string) => mockResolveExtensionAlertClickRoute(notificationId),
+  handleExtensionNotificationButtonClick: (notificationId: string, buttonIndex: number) =>
+    mockHandleExtensionNotificationButtonClick(notificationId, buttonIndex),
+  syncExtensionBadgeFromStore: () => mockSyncExtensionBadgeFromStore()
 }));
 
 jest.mock('./xhr-shim', () => ({}));
@@ -89,7 +107,11 @@ jest.mock('webextension-polyfill', () => {
   };
   const tabs = { create: jest.fn(() => Promise.resolve()) };
   const alarms = { onAlarm: makeEvent() };
-  const notifications = { onClicked: makeEvent(), clear: jest.fn(() => Promise.resolve()) };
+  const notifications = {
+    onClicked: makeEvent(),
+    onButtonClicked: makeEvent(),
+    clear: jest.fn(() => Promise.resolve())
+  };
   const browserAction = { onClicked: makeEvent() };
 
   const browser = { runtime, tabs, alarms, notifications, browserAction };
@@ -103,7 +125,7 @@ type Polyfill = {
   runtime: { onUpdateAvailable: CapturedEvent; onStartup: CapturedEvent; reload: jest.Mock; getURL: jest.Mock };
   tabs: { create: jest.Mock };
   alarms: { onAlarm: CapturedEvent };
-  notifications: { onClicked: CapturedEvent; clear: jest.Mock };
+  notifications: { onClicked: CapturedEvent; onButtonClicked: CapturedEvent; clear: jest.Mock };
   browserAction: { onClicked: CapturedEvent };
 };
 
@@ -130,6 +152,12 @@ const loadBackground = (opts: { target?: string; chrome?: any } = {}): Polyfill 
   mockSetupTransactionProcessor.mockClear();
   mockFailInterruptedTransactions.mockClear();
   mockRegisterChromeUpdateListener.mockClear();
+  mockSetupExtensionAlertsPoller.mockClear();
+  mockHandleExtensionAlertsAlarm.mockClear();
+  mockGetSyncMemoryNotificationTarget.mockReset().mockReturnValue(null);
+  mockResolveExtensionAlertClickRoute.mockReset().mockResolvedValue('/alerts');
+  mockHandleExtensionNotificationButtonClick.mockReset().mockResolvedValue(null);
+  mockSyncExtensionBadgeFromStore.mockClear();
 
   if (opts.target === undefined) {
     delete process.env.TARGET_BROWSER;
@@ -411,6 +439,50 @@ describe('background.ts — core service-worker listeners', () => {
     await flush();
 
     expect(warnSpy).toHaveBeenCalledWith('[Background] Could not open the Activity tab:', err);
+  });
+
+  it('polls extension alerts when miden-alerts-poll alarm fires and sets up alerts poller on start', async () => {
+    const wep = loadBackground({ target: 'chrome', chrome: makeChromeStub({}, 'resolve') });
+    await flush();
+
+    expect(mockSetupExtensionAlertsPoller).toHaveBeenCalledTimes(1);
+
+    fire(wep.alarms.onAlarm, { name: 'miden-alerts-poll' });
+    await flush();
+
+    expect(mockHandleExtensionAlertsAlarm).toHaveBeenCalledTimes(1);
+  });
+
+  it('deep-links miden-alert-* notifications via resolved alert click route', async () => {
+    const wep = loadBackground({ target: 'chrome', chrome: makeChromeStub({}, 'resolve') });
+    mockResolveExtensionAlertClickRoute.mockResolvedValueOnce('/token/ETH');
+
+    fire(wep.notifications.onClicked, 'miden-alert-price-1');
+    await flush();
+
+    expect(mockResolveExtensionAlertClickRoute).toHaveBeenCalledWith('miden-alert-price-1');
+    expect(wep.runtime.getURL).toHaveBeenCalledWith('fullpage.html#/token/ETH');
+    expect(wep.tabs.create).toHaveBeenCalledWith({
+      url: 'chrome-extension://test-id/fullpage.html#/token/ETH'
+    });
+  });
+
+  it('handles notification action button clicks for deep links vs silent snooze', async () => {
+    const wep = loadBackground({ target: 'chrome', chrome: makeChromeStub({}, 'resolve') });
+    mockHandleExtensionNotificationButtonClick
+      .mockResolvedValueOnce('/perps/BTC-USD?action=add-margin')
+      .mockResolvedValueOnce(null);
+
+    fire(wep.notifications.onButtonClicked, 'miden-alert-margin-1', 0);
+    await flush();
+    expect(wep.tabs.create).toHaveBeenCalledWith({
+      url: 'chrome-extension://test-id/fullpage.html#/perps/BTC-USD?action=add-margin'
+    });
+
+    wep.tabs.create.mockClear();
+    fire(wep.notifications.onButtonClicked, 'miden-alert-margin-1', 1);
+    await flush();
+    expect(wep.tabs.create).not.toHaveBeenCalled();
   });
 });
 

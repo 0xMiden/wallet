@@ -230,6 +230,8 @@ export interface BridgeConfig {
     perps?: boolean;
     /** Prediction Markets trading enable switch; Close-Only Safe Mode ignores when `predictions` endpoints exist. */
     predictions?: boolean;
+    /** Actionable Remote Push & Price/Position Alerts service switch; absent means off. */
+    alertsPush?: boolean;
   };
   /**
    * Places where a feature must not start. Only the "yes" answers are kept. Absent means no place
@@ -280,7 +282,14 @@ export interface BridgeConfig {
   relay?: RelayConfig;
   perps?: PerpsConfig;
   predictions?: PredictionsConfig;
+  /** Actionable Remote Push service (`services/alerts-push`). Active when `features.alertsPush` is true. */
+  alerts?: AlertsPushConfig;
   updates?: UpdatesConfig;
+}
+
+export interface AlertsPushConfig {
+  serviceUrl: string;
+  platforms: Record<PerpsPlatform, boolean>;
 }
 
 export type PerpsPlatform = 'ios' | 'android' | 'extension' | 'desktop';
@@ -769,6 +778,19 @@ function readPerpsPlatforms(value: unknown): Record<PerpsPlatform, boolean> {
     android: input.android === undefined ? true : requiredBoolean(input.android),
     extension: input.extension === undefined ? true : requiredBoolean(input.extension),
     desktop: input.desktop === undefined ? true : requiredBoolean(input.desktop)
+  };
+}
+
+/**
+ * The actionable push-alerts service (`services/alerts-push`): parsed whenever present so ops can flip
+ * `features.alertsPush` off as a kill switch without failing document validation; required when `alertsPush` is true.
+ */
+function readAlerts(value: ConfigValue, enabled: boolean, allowLocalHttp: boolean): AlertsPushConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  const input = record(value);
+  return {
+    serviceUrl: baseUrl(input.serviceUrl, allowLocalHttp),
+    platforms: readPerpsPlatforms(input.platforms)
   };
 }
 
@@ -1284,6 +1306,7 @@ function readConfig(
     allowLocalHttp,
     allowOneClickLocalE2E
   );
+  const alerts = readAlerts(body.alerts, featureSwitch(features, 'alertsPush'), allowLocalHttp);
   const midenName = read(body, 'midenName', value => {
     const input = record(value);
     if (!isSafeIntegerInRange(input.registryCreationBlock, 0, 0xffff_ffff)) return invalid();
@@ -1325,7 +1348,8 @@ function readConfig(
           'relayDeposit',
           'openFullscreen',
           'perps',
-          'predictions'
+          'predictions',
+          'alertsPush'
         ]
           .filter(name => features[name] !== undefined)
           .map(name => [name, featureSwitch(features, name)])
@@ -1342,6 +1366,7 @@ function readConfig(
     ...(relay === undefined ? {} : { relay }),
     ...(perps === undefined ? {} : { perps }),
     ...(predictions === undefined ? {} : { predictions }),
+    ...(alerts === undefined ? {} : { alerts }),
     ...(midenName === undefined ? {} : { midenName }),
     ...(geo === undefined ? {} : { geo }),
     ...(updates === undefined ? {} : { updates })

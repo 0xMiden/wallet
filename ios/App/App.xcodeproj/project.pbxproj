@@ -15,6 +15,9 @@
 		E82100000000000000000003 /* UpdateAvailabilityLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82100000000000000000004 /* UpdateAvailabilityLogicTests.swift */; };
 		3859F48B956620297AC9F7A0 /* SecretClipboardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86024DE12AB40132B1E7E3F5 /* SecretClipboardTests.swift */; };
 		E82100000000000000000010 /* UpdateAvailabilityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82100000000000000000011 /* UpdateAvailabilityPlugin.swift */; };
+		E82200000000000000000001 /* PushAlertsLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82200000000000000000002 /* PushAlertsLogic.swift */; };
+		E82200000000000000000003 /* PushAlertsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82200000000000000000004 /* PushAlertsPlugin.swift */; };
+		E82200000000000000000005 /* PushAlertsLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82200000000000000000006 /* PushAlertsLogicTests.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
@@ -63,6 +66,9 @@
 		86024DE12AB40132B1E7E3F5 /* SecretClipboardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretClipboardTests.swift; sourceTree = "<group>"; };
 		E82100000000000000000006 /* AppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E82100000000000000000011 /* UpdateAvailabilityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateAvailabilityPlugin.swift; sourceTree = "<group>"; };
+		E82200000000000000000002 /* PushAlertsLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushAlertsLogic.swift; sourceTree = "<group>"; };
+		E82200000000000000000004 /* PushAlertsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushAlertsPlugin.swift; sourceTree = "<group>"; };
+		E82200000000000000000006 /* PushAlertsLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushAlertsLogicTests.swift; sourceTree = "<group>"; };
 		1A6B2865F76F213517CFCCD1 /* AppViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppViewController.swift; sourceTree = "<group>"; };
 		21A34DAD709C71D553F88951 /* LocalBiometricPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocalBiometricPlugin.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -162,6 +168,8 @@
 				AABBCCDD0000000000000001 /* PrivacyInfo.xcprivacy */,
 				E82100000000000000000002 /* UpdateAvailabilityLogic.swift */,
 				E82100000000000000000011 /* UpdateAvailabilityPlugin.swift */,
+				E82200000000000000000002 /* PushAlertsLogic.swift */,
+				E82200000000000000000004 /* PushAlertsPlugin.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -170,6 +178,7 @@
 			isa = PBXGroup;
 			children = (
 				E82100000000000000000004 /* UpdateAvailabilityLogicTests.swift */,
+				E82200000000000000000006 /* PushAlertsLogicTests.swift */,
 				86024DE12AB40132B1E7E3F5 /* SecretClipboardTests.swift */,
 				BCAD00000000000000000002 /* BreadPresentationTests.swift */,
 				BCAD00000000000000000004 /* BreadAuthTests.swift */,
@@ -305,6 +314,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				E82100000000000000000003 /* UpdateAvailabilityLogicTests.swift in Sources */,
+				E82200000000000000000005 /* PushAlertsLogicTests.swift in Sources */,
 				3859F48B956620297AC9F7A0 /* SecretClipboardTests.swift in Sources */,
 				BCAD00000000000000000001 /* BreadPresentationTests.swift in Sources */,
 				BCAD00000000000000000003 /* BreadAuthTests.swift in Sources */,
@@ -333,6 +343,8 @@
 				83CCE39C02FD0BF8DD39551F /* AppViewController.swift in Sources */,
 				E82100000000000000000001 /* UpdateAvailabilityLogic.swift in Sources */,
 				E82100000000000000000010 /* UpdateAvailabilityPlugin.swift in Sources */,
+				E82200000000000000000001 /* PushAlertsLogic.swift in Sources */,
+				E82200000000000000000003 /* PushAlertsPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

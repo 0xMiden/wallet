@@ -12,12 +12,15 @@ import { Button, ButtonVariant } from 'components/Button';
 import { Input } from 'components/Input';
 import { PasscodeScreen } from 'components/PasscodeScreen';
 import { ErrorLine } from 'components/ui/ErrorLine';
+import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
+import { useAlertsStore } from 'lib/alerts/store';
 import type { BiometricAvailability } from 'lib/biometric';
 import { readLocalStorage, useLocalStorage, useMidenContext, writeLocalStorage } from 'lib/miden/front';
 import { MidenSharedStorageKey } from 'lib/miden/types';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
 import { getPlatformCredential } from 'lib/platform-auth/webauthn';
+import { useWalletStore } from 'lib/store';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 
@@ -30,6 +33,16 @@ const BrandIcon = () => {
     </div>
   );
 };
+
+async function consumeAndBuildPostUnlockRoute(): Promise<string> {
+  const pendingLink = await consumePendingAlertDeepLink().catch(() => null);
+  if (!pendingLink?.route || pendingLink.route === '/') return '/';
+  const currentPub = useWalletStore.getState().currentAccount?.publicKey;
+  if (pendingLink.accountPublicKey && currentPub && pendingLink.accountPublicKey !== currentPub) {
+    useAlertsStore.getState().setPendingMismatchAccount(pendingLink.accountPublicKey);
+  }
+  return pendingLink.route;
+}
 
 const PASSCODE_LENGTH = 6;
 const LOCK_TIME = 60_000;
@@ -216,7 +229,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
             console.log('[Unlock] Attempting desktop hardware unlock (Touch ID)...');
             await unlock();
             setAttempt(1);
-            navigate('/');
+            navigate(await consumeAndBuildPostUnlockRoute());
             navigated = true;
             return;
           }
@@ -239,7 +252,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
             console.log('[Unlock] Attempting mobile hardware unlock (biometric)...');
             await unlock();
             setAttempt(1);
-            navigate('/');
+            navigate(await consumeAndBuildPostUnlockRoute());
             navigated = true;
             return;
           }
@@ -362,7 +375,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
         // On mobile/desktop, don't reload - the backend state is already updated in-process.
         // On extension, reload to sync with background worker.
         if (!isExtension()) {
-          navigate('/');
+          navigate(await consumeAndBuildPostUnlockRoute());
         } else {
           window.location.reload();
         }
@@ -489,7 +502,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
     try {
       await unlock();
       setAttempt(1);
-      navigate('/');
+      navigate(await consumeAndBuildPostUnlockRoute());
       navigated = true;
     } catch (err) {
       console.log('[Unlock] Hardware unlock retry failed:', err);

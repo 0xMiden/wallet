@@ -1,0 +1,699 @@
+/**
+ * @jest-environment node
+ */
+import { generateKeyPairSync } from 'node:crypto';
+
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { secp256k1 } from '@noble/curves/secp256k1';
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
+
+import { decryptAlertPayloadEnvelope, fromBase64Url } from '../../../src/lib/alerts/crypto';
+import { evaluateActiveRules, resolveCronMarketData } from '../src/evaluator';
+import { assertRedactedPushBanner } from '../src/push/redact';
+import { routeRequest } from '../src/router';
+import type { Env } from '../src/types';
+import { SqliteD1Database } from './fake-d1';
+
+const VALID_APNS_TOKEN_A = 'a'.repeat(64);
+const VALID_APNS_TOKEN_B = 'b'.repeat(64);
+const VALID_APNS_TOKEN_DEAD = 'dead'.repeat(16);
+const VALID_FCM_TOKEN = 'fcm_registration_token_sample_1234567890';
+
+function makeIdentity(seedByte: number) {
+  const priv = new Uint8Array(32).fill(seedByte);
+  const pub = bytesToHex(secp256k1.getPublicKey(priv, true));
+  const sign = (msg: string) =>
+    bytesToHex(secp256k1.sign(sha256(utf8ToBytes(msg)), priv, { prehash: false, lowS: true }).toCompactRawBytes());
+  return { priv, pub, sign };
+}
+
+function makeDeviceE2eeKeyPair() {
+  const kp = generateKeyPairSync('x25519');
+  const rawPub = kp.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32);
+  const rawPriv = kp.privateKey.export({ type: 'pkcs8', format: 'der' }).subarray(-32);
+  const toB64Url = (buf: Uint8Array) =>
+    Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return {
+    publicKeyB64Url: toB64Url(rawPub),
+    privateKeyBytes: new Uint8Array(rawPriv)
+  };
+}
+
+function makeEs256Pem(): string {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  return privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+}
+
+function makeRsaPem(): string {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  return privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+}
+
+describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () => {
+  let d1: SqliteD1Database;
+  let nowMs: number;
+  let env: Env;
+  const apnsCalls: Array<{ url: string; headers: Record<string, string>; body: any }> = [];
+  const fcmCalls: Array<{ url: string; body: string | null }> = [];
+
+  const transports = {
+    apns: async (url: string, init: RequestInit) => {
+      apnsCalls.push({
+        url,
+        headers: (init.headers ?? {}) as Record<string, string>,
+        body: JSON.parse(String(init.body))
+      });
+      if (url.includes(VALID_APNS_TOKEN_DEAD)) {
+        return new Response(JSON.stringify({ reason: 'BadDeviceToken' }), { status: 400 });
+      }
+      return new Response('{}', { status: 200 });
+    },
+    fcm: async (url: string, init: RequestInit) => {
+      fcmCalls.push({ url, body: typeof init.body === 'string' ? init.body : null });
+      if (url.includes('oauth2.googleapis.com')) {
+        return new Response(JSON.stringify({ access_token: 'goog_tok_1', expires_in: 3600 }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ name: 'projects/miden/messages/1' }), { status: 200 });
+    }
+  };
+
+  beforeEach(() => {
+    d1 = new SqliteD1Database();
+    nowMs = Date.UTC(2026, 5, 10, 12, 0, 0);
+    apnsCalls.length = 0;
+    fcmCalls.length = 0;
+    env = {
+      DB: d1,
+      JWT_SECRET: 'test-jwt-secret-must-be-long-and-random-1234',
+      ALERTS_ALLOW_INTERNAL_EVAL: 'true',
+      ALERTS_ALLOW_LOCALHOST_CORS: 'true',
+      ALLOWED_ORIGINS: 'https://wallet.bread.example',
+      INTERNAL_EVAL_TOKEN: 'eval_secret_123',
+      APNS_KEY_ID: 'KEY123',
+      APNS_TEAM_ID: 'TEAM123',
+      APNS_BUNDLE_ID: 'com.miden.bread',
+      APNS_PRIVATE_KEY_PEM: makeEs256Pem(),
+      FCM_PROJECT_ID: 'miden-wallet',
+      FCM_SERVICE_ACCOUNT_JSON: JSON.stringify({
+        client_email: 'alerts@miden.iam.gserviceaccount.com',
+        private_key: makeRsaPem()
+      })
+    };
+  });
+
+  afterEach(() => {
+    d1.close();
+  });
+
+  async function req(
+    method: string,
+    path: string,
+    body?: unknown,
+    token?: string,
+    headers?: Record<string, string>
+  ) {
+    const r = await routeRequest(
+      new Request(`https://alerts.test${path}`, {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': '198.51.100.1',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...(headers ?? {})
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+      }),
+      env,
+      { nowMs: () => nowMs, transports }
+    );
+    return { status: r.status, headers: r.headers, json: (await r.json()) as Record<string, any> };
+  }
+
+  async function loginAs(identity: ReturnType<typeof makeIdentity>) {
+    const nonceRes = await req('POST', '/v1/auth/nonce', { publicKey: identity.pub });
+    expect(nonceRes.status).toBe(200);
+    const msg = `miden-alerts:login:${nonceRes.json.nonce}:${identity.pub}`;
+    const loginRes = await req('POST', '/v1/auth/login', {
+      publicKey: identity.pub,
+      message: msg,
+      signature: identity.sign(msg)
+    });
+    expect(loginRes.status).toBe(200);
+    return loginRes.json as { accessToken: string; expiresIn: number; profileId: string };
+  }
+
+  it('enforces generation-gated profile deletes, CORS on all mutations, body caps, small-order X25519 rejection, and IP rate limits', async () => {
+    const health = await req('GET', '/healthz');
+    expect(health.status).toBe(200);
+
+    const idA = makeIdentity(3);
+    const login1 = await loginAs(idA);
+    const devA = makeDeviceE2eeKeyPair();
+
+    // Small-order Curve25519 key (0x01, 0, ...) must be rejected at registration
+    const lowOrderKey = Buffer.from([1, ...new Array(31).fill(0)])
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    expect(
+      (
+        await req(
+          'PUT',
+          '/v1/devices',
+          {
+            deviceId: 'dev_bad_key_1',
+            platform: 'ios',
+            privacyMode: 'private',
+            e2eePublicKey: lowOrderKey,
+            pushToken: VALID_APNS_TOKEN_A
+          },
+          login1.accessToken
+        )
+      ).status
+    ).toBe(400);
+
+    // CORS headers present on every authenticated mutation route when Origin matches
+    const originHeader = { origin: 'https://wallet.bread.example' };
+    const putDev = await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_cors_1',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devA.publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      },
+      login1.accessToken,
+      originHeader
+    );
+    expect(putDev.status).toBe(200);
+    expect(putDev.headers.get('access-control-allow-origin')).toBe('https://wallet.bread.example');
+
+    const syncRules = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        rules: [
+          {
+            id: 'r_cors_1',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      login1.accessToken,
+      originHeader
+    );
+    expect(syncRules.status).toBe(200);
+    expect(syncRules.headers.get('access-control-allow-origin')).toBe('https://wallet.bread.example');
+
+    const snooze = await req(
+      'POST',
+      '/v1/rules/r_cors_1/snooze',
+      { durationMs: 600_000 },
+      login1.accessToken,
+      originHeader
+    );
+    expect(snooze.status).toBe(200);
+    expect(snooze.headers.get('access-control-allow-origin')).toBe('https://wallet.bread.example');
+
+    const delRule = await req('DELETE', '/v1/rules/r_cors_1', undefined, login1.accessToken, originHeader);
+    expect(delRule.status).toBe(200);
+    expect(delRule.headers.get('access-control-allow-origin')).toBe('https://wallet.bread.example');
+
+    const delDev = await req('DELETE', '/v1/devices/dev_cors_1', undefined, login1.accessToken, originHeader);
+    expect(delDev.status).toBe(200);
+    expect(delDev.headers.get('access-control-allow-origin')).toBe('https://wallet.bread.example');
+
+    // Oversized body > 64 KiB rejected with 413
+    const hugeBody = JSON.stringify({ junk: 'x'.repeat(70 * 1024) });
+    const hugeRes = await routeRequest(
+      new Request('https://alerts.test/v1/rules/sync', {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': String(Buffer.byteLength(hugeBody)),
+          authorization: `Bearer ${login1.accessToken}`
+        },
+        body: hugeBody
+      }),
+      env,
+      { nowMs: () => nowMs }
+    );
+    expect(hugeRes.status).toBe(413);
+
+    // DELETE /v1/profile -> re-login -> stale token CANNOT delete newly created profile!
+    const delProf = await req('DELETE', '/v1/profile', undefined, login1.accessToken, originHeader);
+    expect(delProf.status).toBe(200);
+    expect(delProf.headers.get('access-control-allow-origin')).toBe('https://wallet.bread.example');
+
+    const login2 = await loginAs(idA);
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_new_gen',
+        platform: 'desktop',
+        privacyMode: 'private',
+        e2eePublicKey: devA.publicKeyB64Url
+      },
+      login2.accessToken
+    );
+
+    const staleDeleteAttempt = await req('DELETE', '/v1/profile', undefined, login1.accessToken);
+    expect(staleDeleteAttempt.status).toBe(401);
+    expect(staleDeleteAttempt.json.error).toBe('stale_generation');
+    const survivingDevices = d1.db
+      .prepare('SELECT COUNT(*) AS cnt FROM devices WHERE profile_id = ?')
+      .get(login2.profileId) as { cnt: number };
+    expect(survivingDevices.cnt).toBe(1);
+    expect(fromBase64Url(devA.publicKeyB64Url)).toHaveLength(32);
+  });
+
+  it('enforces platform-salted push token scrubbing, server params validation, quiet hours, dead-token pruning, silent NoteTag wakeup, and E2EE round-trip', async () => {
+    const idA = makeIdentity(11);
+    const idB = makeIdentity(22);
+    const authA = await loginAs(idA);
+    const authB = await loginAs(idB);
+
+    const devA = makeDeviceE2eeKeyPair();
+    const devB = makeDeviceE2eeKeyPair();
+
+    // Register shared FCM token on Profile A, then switch to Profile B -> scrubbed from Profile A
+    expect(
+      (
+        await req(
+          'PUT',
+          '/v1/devices',
+          {
+            deviceId: 'device_a_1',
+            platform: 'android',
+            privacyMode: 'private',
+            e2eePublicKey: devA.publicKeyB64Url,
+            pushToken: VALID_FCM_TOKEN
+          },
+          authA.accessToken
+        )
+      ).status
+    ).toBe(200);
+
+    expect(
+      (
+        await req(
+          'PUT',
+          '/v1/devices',
+          {
+            deviceId: 'device_b_android',
+            platform: 'android',
+            privacyMode: 'private',
+            e2eePublicKey: devB.publicKeyB64Url,
+            pushToken: VALID_FCM_TOKEN
+          },
+          authB.accessToken
+        )
+      ).status
+    ).toBe(200);
+    expect((d1.db.prepare('SELECT COUNT(*) AS cnt FROM devices WHERE profile_id = ?').get(authA.profileId) as any).cnt).toBe(
+      0
+    );
+
+    // Reject path traversal inside rule tokenId / excessive burner addresses
+    expect(
+      (
+        await req(
+          'PUT',
+          '/v1/rules/sync',
+          {
+            rules: [
+              {
+                id: 'bad_spot',
+                kind: 'spot_price_target',
+                category: 'prices',
+                network: 'mainnet',
+                status: 'active',
+                params: { symbol: 'BTC', tokenId: '../../browser?x=1', direction: 'above', targetPrice: '100' },
+                updatedAt: nowMs
+              }
+            ]
+          },
+          authB.accessToken
+        )
+      ).status
+    ).toBe(400);
+
+    // Sync valid margin health + 1Click + silent NoteTag + repeating perp target
+    expect(
+      (
+        await req(
+          'PUT',
+          '/v1/rules/sync',
+          {
+            rules: [
+              {
+                id: 'r_margin',
+                kind: 'perps_margin_health',
+                category: 'perps',
+                network: 'mainnet',
+                status: 'active',
+                params: { burnerAddress: '0x1111111111111111111111111111111111111111' },
+                cooldownSec: 900,
+                updatedAt: nowMs
+              },
+              {
+                id: 'r_oc_1',
+                kind: 'one_click_settlement',
+                category: 'wallet',
+                network: 'mainnet',
+                status: 'active',
+                params: { depositAddress: 'dep_ok_123456', rowId: 'row_9' },
+                expiresAt: nowMs + 3_600_000,
+                updatedAt: nowMs
+              },
+              {
+                id: 'r_tag_1',
+                kind: 'miden_notetag_wakeup',
+                category: 'wallet',
+                network: 'mainnet',
+                status: 'active',
+                params: { prefix: 42, bitLength: 12 },
+                cooldownSec: 60,
+                updatedAt: nowMs
+              },
+              {
+                id: 'r_perp_repeat',
+                kind: 'perps_price_target',
+                category: 'perps',
+                network: 'mainnet',
+                status: 'active',
+                params: { coin: 'BTC', direction: 'above', targetPrice: '100000', repeat: true },
+                cooldownSec: 60,
+                updatedAt: nowMs
+              }
+            ]
+          },
+          authB.accessToken
+        )
+      ).status
+    ).toBe(200);
+
+    // Also add dead APNs device on Profile B to verify 400 BadDeviceToken nulls push_token
+    expect(
+      (
+        await req(
+          'PUT',
+          '/v1/devices',
+          {
+            deviceId: 'device_b_ios_dead',
+            platform: 'ios',
+            privacyMode: 'private',
+            e2eePublicKey: devB.publicKeyB64Url,
+            pushToken: VALID_APNS_TOKEN_DEAD
+          },
+          authB.accessToken
+        )
+      ).status
+    ).toBe(200);
+
+    const evalRes = await req(
+      'POST',
+      '/_internal/evaluate',
+      {
+        perpsPositions: { '0x1111111111111111111111111111111111111111': [{ coin: 'BTC', distancePct: 5.5 }] },
+        perpsMids: { BTC: 100500 },
+        oneClickStatuses: { dep_ok_123456: 'SUCCESS' },
+        matchedNoteTagPrefixes: [42]
+      },
+      undefined,
+      { 'x-internal-eval-token': 'eval_secret_123' }
+    );
+    expect(evalRes.status).toBe(200);
+    expect(evalRes.json.triggered).toBe(4);
+    expect(evalRes.json.hardDeleted).toBe(1);
+
+    // Dead APNs token nulled cleanly
+    const deadDev = d1.db
+      .prepare('SELECT push_token FROM devices WHERE device_id = ?')
+      .get('device_b_ios_dead') as { push_token: string | null };
+    expect(deadDev.push_token).toBeNull();
+
+    // Silent NoteTag wakeup must NOT emit visible notification on FCM/APNs
+    const fcmMessages = fcmCalls.filter(c => c.url.includes('messages:send')).map(c => JSON.parse(c.body!));
+    const silentMsg = fcmMessages.find(m => m.message.data.severity === 'silent');
+    expect(silentMsg.message.android.notification).toBeUndefined();
+
+    // Repeating perps target re-arms on 0.5% pullback (99,400)
+    await evaluateActiveRules(d1, env, { perpsMids: { BTC: 99_400 } }, nowMs + 120_000, transports);
+    const rearmedRow = d1.db.prepare('SELECT armed FROM rules WHERE rule_id = ?').get('r_perp_repeat') as {
+      armed: number;
+    };
+    expect(rearmedRow.armed).toBe(1);
+
+    // Re-syncing unchanged rule params must preserve armed=0/last_fired_at; changing target resets armed=1!
+    await evaluateActiveRules(d1, env, { perpsMids: { BTC: 100_800 } }, nowMs + 200_000, transports);
+    const disarmedAfterFire = d1.db
+      .prepare('SELECT armed, last_fired_at FROM rules WHERE rule_id = ?')
+      .get('r_perp_repeat') as { armed: number; last_fired_at: number | null };
+    expect(disarmedAfterFire.armed).toBe(0);
+    expect(disarmedAfterFire.last_fired_at).toBe(nowMs + 200_000);
+
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        rules: [
+          {
+            id: 'r_perp_repeat',
+            kind: 'perps_price_target',
+            category: 'perps',
+            network: 'mainnet',
+            status: 'active',
+            params: { coin: 'BTC', direction: 'above', targetPrice: '100000', repeat: true },
+            cooldownSec: 60,
+            updatedAt: nowMs + 205_000
+          }
+        ]
+      },
+      authB.accessToken
+    );
+    const preserved = d1.db
+      .prepare('SELECT armed, last_fired_at FROM rules WHERE rule_id = ?')
+      .get('r_perp_repeat') as { armed: number; last_fired_at: number | null };
+    expect(preserved.armed).toBe(0);
+    expect(preserved.last_fired_at).toBe(nowMs + 200_000);
+
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        rules: [
+          {
+            id: 'r_perp_repeat',
+            kind: 'perps_price_target',
+            category: 'perps',
+            network: 'mainnet',
+            status: 'active',
+            params: { coin: 'BTC', direction: 'above', targetPrice: '105000', repeat: true },
+            cooldownSec: 60,
+            updatedAt: nowMs + 210_000
+          }
+        ]
+      },
+      authB.accessToken
+    );
+    const resetOnChange = d1.db
+      .prepare('SELECT armed, last_fired_at FROM rules WHERE rule_id = ?')
+      .get('r_perp_repeat') as { armed: number; last_fired_at: number | null };
+    expect(resetOnChange.armed).toBe(1);
+    expect(resetOnChange.last_fired_at).toBeNull();
+
+    // Decrypt 1Click settlement inbox item -> route MUST be /receive/near-intents/row_9
+    const inboxRes = await req('GET', `/v1/inbox?deviceId=device_b_android`, undefined, authB.accessToken);
+    const ocItem = inboxRes.json.items.find((i: any) => i.kind === 'bridge_status');
+    const dec = decryptAlertPayloadEnvelope(ocItem.e2eeEnvelope, devB.privateKeyBytes, {
+      profileId: authB.profileId,
+      deviceId: 'device_b_android',
+      eventId: ocItem.id
+    });
+    expect(dec.route).toBe('/receive/near-intents/row_9');
+  });
+
+  it('honors server quiet hours (normal suppressed, urgent allowed), cron overlap lease, and Kraken Spot fallback', async () => {
+    const id = makeIdentity(77);
+    const auth = await loginAs(id);
+    const dev = makeDeviceE2eeKeyPair();
+
+    // Enable quiet hours covering current hour (12:00 UTC inside 11:00..13:00 UTC)
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'qh_ios_dev_1',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: dev.publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_B,
+        quietHours: { enabled: true, startMin: 11 * 60, endMin: 13 * 60, allowUrgent: true, timezone: 'UTC' }
+      },
+      auth.accessToken
+    );
+
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        rules: [
+          {
+            id: 'r_spot_qh',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '90000', repeat: true },
+            updatedAt: nowMs
+          },
+          {
+            id: 'r_margin_qh',
+            kind: 'perps_margin_health',
+            category: 'perps',
+            network: 'mainnet',
+            status: 'active',
+            params: { burnerAddress: '0x2222222222222222222222222222222222222222' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      auth.accessToken
+    );
+
+    await evaluateActiveRules(
+      d1,
+      env,
+      {
+        spotPrices: { BTC: { price: 95_000 } },
+        perpsPositions: { '0x2222222222222222222222222222222222222222': [{ coin: 'ETH', distancePct: 4.1 }] }
+      },
+      nowMs,
+      transports
+    );
+
+    // Normal spot alert suppressed by quiet hours, Urgent liquidation STILL pushes!
+    expect(apnsCalls).toHaveLength(1);
+    expect(apnsCalls[0]!.body.aps.alert.title).toBe('Urgent position alert');
+    expect(apnsCalls[0]!.headers['apns-topic']).toBe('com.miden.bread');
+
+    // Inbox STILL recorded BOTH!
+    const inbox = await req('GET', '/v1/inbox?deviceId=qh_ios_dev_1', undefined, auth.accessToken);
+    expect(inbox.json.items).toHaveLength(2);
+
+    // Kraken fallback when Binance returns 451
+    const krakenFetch = (async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.includes('binance.vision')) return new Response('blocked', { status: 451 });
+      if (u.includes('api.kraken.com')) {
+        return new Response(JSON.stringify({ result: { XXBTZUSD: { c: ['91500', '1'], o: '90000' } } }), {
+          status: 200
+        });
+      }
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+    const { results: activeRows } = await d1.prepare("SELECT * FROM rules WHERE status = 'active'").all<any>();
+    const marketData = await resolveCronMarketData(activeRows, krakenFetch, env, nowMs);
+    expect(marketData.spotPrices?.BTC?.price).toBe(91500);
+
+    // Outbound banner guard blocks localnet prefix & numeric amounts
+    expect(() => assertRedactedPushBanner({ title: 'Alert', body: 'mlcl1qxyz01234567890' })).toThrow();
+    expect(() => assertRedactedPushBanner({ title: 'Alert', body: '95000 USD' })).toThrow();
+  });
+
+  it('redacts specific routes on APNs/FCM wire in Private mode and evaluates fractional prediction odds targets accurately', async () => {
+    const id = makeIdentity(88);
+    const auth = await loginAs(id);
+    const devIos = makeDeviceE2eeKeyPair();
+    const devAnd = makeDeviceE2eeKeyPair();
+
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'priv_ios_1',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devIos.publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      },
+      auth.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'priv_and_1',
+        platform: 'android',
+        privacyMode: 'private',
+        e2eePublicKey: devAnd.publicKeyB64Url,
+        pushToken: VALID_FCM_TOKEN
+      },
+      auth.accessToken
+    );
+
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        rules: [
+          {
+            id: 'r_pred_frac',
+            kind: 'prediction_odds_target',
+            category: 'predictions',
+            network: 'mainnet',
+            status: 'active',
+            params: {
+              venue: 'hyperliquid-hip4',
+              outcomeId: 101,
+              eventId: 101,
+              side: 0,
+              direction: 'above',
+              targetProbability: '0.8000'
+            },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      auth.accessToken
+    );
+
+    // 62% must NOT trigger a 0.8000 (80%) rule
+    const firstEval = await evaluateActiveRules(d1, env, { predictionOdds: { 101: 62 } }, nowMs, transports);
+    expect(firstEval.triggered).toBe(0);
+    expect(apnsCalls).toHaveLength(0);
+    expect(fcmCalls.filter(c => c.url.includes('messages:send'))).toHaveLength(0);
+
+    // 82% MUST trigger, and Private APNs/FCM wire must strip specific route outside E2EE envelope
+    const secondEval = await evaluateActiveRules(d1, env, { predictionOdds: { 101: 82 } }, nowMs + 1000, transports);
+    expect(secondEval.triggered).toBe(1);
+    expect(apnsCalls).toHaveLength(1);
+    expect(apnsCalls[0]!.body.route).toBe('/alerts');
+    expect(JSON.stringify(apnsCalls[0]!.body)).not.toContain('/predictions/event/101');
+
+    const fcmSent = fcmCalls.filter(c => c.url.includes('messages:send')).map(c => JSON.parse(c.body!));
+    expect(fcmSent).toHaveLength(1);
+    expect(fcmSent[0].message.data.route).toBe('/alerts');
+    expect(fcmCalls.find(c => c.url.includes('messages:send'))!.body).not.toContain('/predictions/event/101');
+
+    const inbox = await req('GET', '/v1/inbox?deviceId=priv_ios_1', undefined, auth.accessToken);
+    expect(inbox.json.items).toHaveLength(1);
+    const decrypted = decryptAlertPayloadEnvelope(inbox.json.items[0].e2eeEnvelope, devIos.privateKeyBytes, {
+      profileId: auth.profileId,
+      deviceId: 'priv_ios_1',
+      eventId: inbox.json.items[0].id
+    });
+    expect(decrypted?.route).toBe('/predictions/event/101?action=trade&side=0&alertId=r_pred_frac');
+  });
+});

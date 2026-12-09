@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePageActive } from 'app/layouts/page-active';
+import { dispatchAlertEvent, hasRegisteredPlatformSink, isOsDeliverySuppressed } from 'lib/alerts/dispatcher';
+import { useAlertsStore } from 'lib/alerts/store';
 import { useAccount } from 'lib/miden/front';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { showPredictionsAlertNotification } from 'lib/mobile/native-notifications';
 import { buildPredictionsAlertMonitor, type PredictionsAlertMonitor } from 'lib/predictions/alerts/monitor';
 import { PREDICTIONS_DEFAULT_MAINNET_API_URL, PREDICTIONS_DEFAULT_MAINNET_WS_URL } from 'lib/predictions/config';
@@ -129,7 +132,56 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
   disposeAlertSession();
   const monitor = buildPredictionsAlertMonitor({
     notify: payload => {
-      void showPredictionsAlertNotification(payload.idOffset, payload.title, payload.body, payload.route);
+      const nowMs = Date.now();
+      const network = getEffectiveNetworkName();
+      const { preferences } = useAlertsStore.getState();
+      const shouldShowFallback =
+        !hasRegisteredPlatformSink() &&
+        preferences.enabled &&
+        preferences.categories.predictions &&
+        !isOsDeliverySuppressed(preferences, 'normal', false, nowMs);
+      if (shouldShowFallback) {
+        void showPredictionsAlertNotification(payload.idOffset, payload.title, payload.body, payload.route);
+      }
+
+      const isSettled = payload.kind === 'settled';
+      const outcomeId = payload.route.startsWith('/predictions/event/')
+        ? payload.route.slice('/predictions/event/'.length).split('?')[0]
+        : '';
+      const dedupKey =
+        isSettled && outcomeId
+          ? `predictions_settled:${outcomeId}`
+          : `predictions_runtime:${payload.kind}:${payload.route}:${payload.idOffset}`;
+      const entityKey =
+        isSettled && outcomeId
+          ? `predictions:settled:${outcomeId}`
+          : `predictions:${payload.kind}:${payload.idOffset}:${payload.route}`;
+
+      void dispatchAlertEvent(
+        {
+          entityKey,
+          dedupKey,
+          kind: isSettled ? 'prediction_settled' : 'prediction_fill',
+          category: 'predictions',
+          severity: 'normal',
+          accountPublicKey,
+          network,
+          redactedTitle: payload.title,
+          redactedBody: payload.body,
+          detailedTitle: payload.title,
+          detailedBody: payload.body,
+          route: payload.route,
+          primaryAction: {
+            id: isSettled ? 'claim' : 'review',
+            labelKey: isSettled ? 'alertsActionViewMarket' : 'alertsActionReview',
+            fallbackLabel: isSettled ? 'View Market' : 'Review',
+            route: payload.route
+          },
+          bypassCooldown: true,
+          isPublicMarketAlert: false
+        },
+        { nowMs }
+      );
     }
   });
   let session: AlertRuntimeSession;

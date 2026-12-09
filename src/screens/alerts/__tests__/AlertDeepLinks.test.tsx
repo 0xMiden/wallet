@@ -1,0 +1,348 @@
+import React from 'react';
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
+import { usePerpsStore } from 'lib/perps/store';
+import { usePredictionsStore } from 'lib/predictions/store';
+import type { PredictionOutcomeMarket } from 'lib/predictions/types';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
+import { navigate } from 'lib/woozie';
+import { WalletType } from 'screens/onboarding/types';
+import { PerpsMarketDetail } from 'screens/perps/PerpsMarketDetail';
+import { PerpsPositionDetail } from 'screens/perps/PerpsPositionDetail';
+import { PredictionsEventDetail } from 'screens/predictions/PredictionsEventDetail';
+
+import { AccountMismatchBanner } from '../AccountMismatchBanner';
+
+let mockLocation = { pathname: '/', search: '' };
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key),
+    i18n: { resolvedLanguage: 'en' }
+  })
+}));
+jest.mock('lib/woozie', () => ({
+  goBack: jest.fn(),
+  navigate: jest.fn(),
+  useLocation: () => mockLocation
+}));
+jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
+jest.mock('recharts', () => ({
+  ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  AreaChart: ({ children }: { children: React.ReactNode }) => <svg>{children}</svg>,
+  Area: () => null,
+  ReferenceLine: () => null,
+  Tooltip: () => null,
+  XAxis: () => null,
+  YAxis: () => null
+}));
+jest.mock('components/flow/FlowPresentation', () => ({
+  useFlowPresentation: () => 'mobile',
+  useRegisterCommandFlowBack: jest.fn(),
+  useRegisterCommandFlowTitle: jest.fn(),
+  useCommandWorkbenchSlots: (footer: React.ReactNode) => footer
+}));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: () => 'mainnet',
+  getEffectiveRpcUrl: () => 'https://rpc.testnet.miden.io'
+}));
+jest.mock('lib/mobile/haptics', () => ({
+  hapticLight: jest.fn(),
+  hapticSelection: jest.fn(),
+  hapticMedium: jest.fn()
+}));
+jest.mock('lib/ui/drawer', () => ({
+  Drawer: ({ open, children }: { open?: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
+  DrawerContent: ({ children, 'data-testid': tid }: { children: React.ReactNode; 'data-testid'?: string }) => (
+    <div data-testid={tid}>{children}</div>
+  ),
+  DrawerFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DrawerHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
+}));
+jest.mock(
+  'lightweight-charts',
+  () => ({
+    CandlestickSeries: 'CandlestickSeries',
+    createChart: jest.fn(() => ({
+      addSeries: jest.fn(() => ({
+        setData: jest.fn(),
+        applyOptions: jest.fn(),
+        createPriceLine: jest.fn(),
+        removePriceLine: jest.fn()
+      })),
+      applyOptions: jest.fn(),
+      timeScale: () => ({ fitContent: jest.fn() }),
+      remove: jest.fn()
+    }))
+  }),
+  { virtual: true }
+);
+const mockExchangeClient = { placeOrder: jest.fn(), updateIsolatedMargin: jest.fn() };
+const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
+const mockPredictionsWsConnection = {
+  subscribeOutcomeCandles: jest.fn(() => jest.fn()),
+  subscribeOutcomeBook: jest.fn(() => jest.fn()),
+  reset: jest.fn()
+};
+const mockVenueClient = {
+  fetchOutcomeCandles: jest.fn().mockResolvedValue([]),
+  fetchMergedOrderBook: jest.fn().mockResolvedValue({
+    outcomeId: 103,
+    yesCoin: '#1030',
+    time: 1,
+    yesBids: [],
+    yesAsks: [],
+    noBids: [],
+    noAsks: []
+  }),
+  getWsConnection: () => mockPredictionsWsConnection
+};
+
+jest.mock('screens/perps/usePerpsRuntime', () => ({
+  usePerpsRuntime: () => ({
+    closeOnly: false,
+    snapshot: { network: 'mainnet', status: 'ready', config: null, derived: null, lastFetch: null },
+    perpsConfig: { termsVersion: 'v1' },
+    accountPublicKey: 'miden1active',
+    infoClient: {
+      fetchCandleSnapshot: jest.fn().mockResolvedValue([]),
+      fetchL2Book: jest.fn().mockResolvedValue(null)
+    },
+    exchangeClient: mockExchangeClient,
+    refreshSnapshot: mockRefreshSnapshot
+  })
+}));
+jest.mock('screens/predictions/usePredictionsRuntime', () => ({
+  usePredictionsRuntime: () => ({
+    closeOnly: false,
+    predictionsConfig: null,
+    venueClient: mockVenueClient
+  })
+}));
+
+function seedPerpsPosition(leverageType: 'isolated' | 'cross') {
+  usePerpsStore.setState({
+    markets: [
+      {
+        assetIndex: 0,
+        coin: 'BTC',
+        szDecimals: 4,
+        maxLeverage: 40,
+        onlyIsolated: false,
+        markPx: '98000',
+        oraclePx: '98000',
+        midPx: '98000',
+        prevDayPx: '95000',
+        change24hPct: 3.15,
+        dayNtlVlm: '1000000000',
+        openInterest: '500000000',
+        fundingRate: '0.0001',
+        nextFundingTime: 1_700_003_600_000
+      }
+    ],
+    mids: { BTC: '98000' },
+    burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+    activeBurnerIndex: 0,
+    burnerSnapshots: {
+      0: {
+        burnerIndex: 0,
+        address: '0x1111111111111111111111111111111111111111',
+        userRole: 'user',
+        activated: true,
+        accountValueUsd: '600',
+        withdrawableUsd: '400',
+        spotUsdcUsd: '0',
+        clearinghouse: {
+          time: Date.now(),
+          marginSummary: { accountValue: '600', totalNtlPos: '980', totalRawUsd: '600', totalMarginUsed: '100' },
+          crossMarginSummary: { accountValue: '600', totalNtlPos: '980', totalRawUsd: '600', totalMarginUsed: '100' },
+          crossMaintenanceMarginUsed: '10',
+          withdrawable: '400',
+          assetPositions: [
+            {
+              type: 'oneWay',
+              position: {
+                coin: 'BTC',
+                szi: '0.01',
+                entryPx: '95000',
+                positionValue: '980',
+                unrealizedPnl: '30',
+                returnOnEquity: '0.3',
+                liquidationPx: '86000',
+                marginUsed: '100',
+                maxLeverage: 40,
+                leverage: { type: leverageType, value: 10 },
+                cumFunding: { allTime: '0', sinceOpen: '0', sinceChange: '0' }
+              }
+            }
+          ]
+        },
+        openOrders: [],
+        updatedAt: Date.now()
+      }
+    }
+  });
+}
+
+describe('Alert Deep-Links & Account Mismatch Banner', () => {
+  beforeAll(() => {
+    Element.prototype.scrollIntoView = jest.fn();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockLocation = { pathname: '/', search: '' };
+    useAlertsStore.getState().reset();
+    useAlertsStore.setState({ hydrated: true });
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: {
+        publicKey: 'miden1active',
+        name: 'Active Wallet',
+        isPublic: false,
+        type: WalletType.OnChain,
+        hdIndex: 0,
+        authScheme: 'ecdsa'
+      },
+      accounts: [
+        {
+          publicKey: 'miden1active',
+          name: 'Active Wallet',
+          isPublic: false,
+          type: WalletType.OnChain,
+          hdIndex: 0,
+          authScheme: 'ecdsa'
+        },
+        {
+          publicKey: 'miden1other999',
+          name: 'Trading Vault',
+          isPublic: false,
+          type: WalletType.OnChain,
+          hdIndex: 1,
+          authScheme: 'ecdsa'
+        }
+      ]
+    });
+  });
+
+  it('opens CrossMarginRescueDrawer when ?action=add-margin lands on cross-margin position', async () => {
+    seedPerpsPosition('cross');
+    mockLocation = { pathname: '/perps/position/BTC', search: '?action=add-margin' };
+
+    render(<PerpsPositionDetail coin="BTC" />);
+
+    await waitFor(() => expect(screen.getByTestId('cross-margin-rescue-drawer')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('cross-margin-deposit-btn'));
+    expect(navigate).toHaveBeenCalledWith('/perps/deposit');
+  });
+
+  it('opens isolated margin modal on isolated position with ?action=add-margin and marks alert read', async () => {
+    seedPerpsPosition('isolated');
+    const scope = buildAlertScopeKey('miden1active', 'mainnet');
+    useAlertsStore.getState().recordInboxItem(scope, {
+      id: 'alert-pos-1',
+      notificationId: 500,
+      dedupKey: 'd1',
+      kind: 'liquidation_urgent',
+      category: 'perps',
+      severity: 'urgent',
+      network: 'mainnet',
+      redactedTitle: 'Urgent',
+      redactedBody: 'Open',
+      detailedTitle: 'Margin warning',
+      detailedBody: 'BTC margin low',
+      route: '/perps/position/BTC',
+      createdAt: Date.now()
+    });
+    mockLocation = { pathname: '/perps/position/BTC', search: '?action=add-margin&alertId=alert-pos-1' };
+
+    render(<PerpsPositionDetail coin="BTC" />);
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: /perpsMarginDrawerTitle/ })).toBeInTheDocument());
+    expect(useAlertsStore.getState().inboxByScope[scope]?.[0]?.readAt).toBeDefined();
+  });
+
+  it('opens ClosePositionDrawer on ?action=close and EditTpSlDrawer on ?action=tpsl', async () => {
+    seedPerpsPosition('cross');
+    mockLocation = { pathname: '/perps/position/BTC', search: '?action=close' };
+    const { rerender } = render(<PerpsPositionDetail coin="BTC" />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: /perpsCloseDrawerTitle/ })).toBeInTheDocument());
+
+    mockLocation = { pathname: '/perps/position/BTC', search: '?action=tpsl' };
+    rerender(<PerpsPositionDetail coin="BTC" />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: /perpsTpSlDrawerTitle/ })).toBeInTheDocument());
+  });
+
+  it('routes ?action=trade&side=1 on PredictionsEventDetail to trade ticket for NO side', async () => {
+    const market: PredictionOutcomeMarket = {
+      venue: 'hyperliquid-hip4',
+      outcomeId: 103,
+      questionId: 10,
+      title: 'Will ETH reach $5k?',
+      shortLabel: 'ETH > $5k',
+      description: 'Resolves YES if ETH exceeds $5,000.',
+      category: 'crypto',
+      yesPx: '0.45',
+      noPx: '0.55',
+      prevYesPx: '0.42',
+      midPx: '0.45',
+      markPx: '0.45',
+      change24hPct: 7.1,
+      dayNtlVlm: '12000',
+      closeTime: Date.now() + 86_400_000,
+      settled: false,
+      sideSpecs: [
+        { side: 0, label: 'Yes', shortLabel: 'Yes', encoding: 0, coin: '#1030', balanceCoin: '#1030', assetId: 1030 },
+        { side: 1, label: 'No', shortLabel: 'No', encoding: 1, coin: '#1031', balanceCoin: '#1031', assetId: 1031 }
+      ],
+      scalarBounds: undefined
+    };
+    usePredictionsStore.setState({ markets: [market] });
+    mockLocation = { pathname: '/predictions/event/103', search: '?action=trade&side=1' };
+
+    render(<PredictionsEventDetail eventId={103} />);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions/trade/103?side=1&action=buy'));
+  });
+
+  it('shows and dismisses AccountMismatchBanner when pendingMismatchAccount differs from active account', () => {
+    useAlertsStore.getState().setPendingMismatchAccount('miden1other999');
+    render(<AccountMismatchBanner />);
+
+    const banner = screen.getByTestId('alerts-account-mismatch-banner');
+    expect(banner).toBeInTheDocument();
+    expect(banner.textContent).toContain('Trading Vault');
+
+    fireEvent.click(screen.getByTestId('alerts-dismiss-mismatch-btn'));
+    expect(useAlertsStore.getState().pendingMismatchAccount).toBeNull();
+    expect(screen.queryByTestId('alerts-account-mismatch-banner')).toBeNull();
+  });
+
+  it('routes ?action=trade&alertId=... on PerpsMarketDetail to trade flow and marks alert read', async () => {
+    seedPerpsPosition('cross');
+    const scope = buildAlertScopeKey('miden1active', 'mainnet');
+    useAlertsStore.getState().recordInboxItem(scope, {
+      id: 'alert-mkt-1',
+      notificationId: 501,
+      dedupKey: 'dm1',
+      kind: 'price_target',
+      category: 'perps',
+      severity: 'normal',
+      network: 'mainnet',
+      redactedTitle: 'Bread Alert',
+      redactedBody: 'Safe',
+      detailedTitle: 'BTC-PERP crossed above 98000',
+      detailedBody: 'Target hit',
+      route: '/perps/market/BTC',
+      createdAt: Date.now()
+    });
+    mockLocation = { pathname: '/perps/market/BTC', search: '?action=trade&alertId=alert-mkt-1' };
+
+    render(<PerpsMarketDetail coin="BTC" />);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC'));
+    expect(useAlertsStore.getState().inboxByScope[scope]?.[0]?.readAt).toBeDefined();
+  });
+});

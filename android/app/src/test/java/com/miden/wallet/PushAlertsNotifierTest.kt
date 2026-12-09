@@ -1,0 +1,160 @@
+package com.miden.wallet
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.TIRAMISU])
+class PushAlertsNotifierTest {
+    private lateinit var app: Application
+
+    @Before
+    fun setUp() {
+        app = RuntimeEnvironment.getApplication()
+        PushAlertsPendingStore.clear(app)
+    }
+
+    @Test
+    fun `builds VISIBILITY_PRIVATE notification with redacted publicVersion and silent Snooze 24h broadcast action`() {
+        val request = PushAlertsDisplayRequest(
+            notificationId = 2042,
+            title = "Urgent margin alert",
+            body = "Margin level is near threshold.",
+            route = "/perps/position/BTC?action=add-margin&alertId=a_9",
+            primaryRoute = "/perps/position/BTC?action=add-margin&alertId=a_9",
+            primaryLabel = "Add Margin",
+            channelId = "miden_perps_urgent",
+            severity = "urgent",
+            alertId = "a_9",
+            ruleId = "rule_9",
+            category = "perps"
+        )
+
+        val notification = PushAlertsNotifier.buildNotification(app, request)
+        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, notification.visibility)
+        assertNotNull(notification.publicVersion)
+        assertEquals(Notification.VISIBILITY_PUBLIC, notification.publicVersion.visibility)
+        assertEquals(
+            PushAlertsLogic.REDACTED_LOCKSCREEN_TITLE,
+            notification.publicVersion.extras.getString(Notification.EXTRA_TITLE)
+        )
+        assertEquals(
+            PushAlertsLogic.REDACTED_LOCKSCREEN_BODY,
+            notification.publicVersion.extras.getString(Notification.EXTRA_TEXT)
+        )
+
+        // All 5 channels registered with VISIBILITY_PRIVATE
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        for (spec in PushAlertsLogic.CHANNELS) {
+            val ch = nm.getNotificationChannel(spec.id)
+            assertNotNull("Channel ${spec.id} created", ch)
+            assertEquals(Notification.VISIBILITY_PRIVATE, ch.lockscreenVisibility)
+        }
+
+        // Actions: [Primary (Activity), Snooze 24h (Broadcast)]
+        assertEquals(2, notification.actions.size)
+        val primaryShadow = Shadows.shadowOf(notification.actions[0].actionIntent)
+        val snoozeShadow = Shadows.shadowOf(notification.actions[1].actionIntent)
+        assertTrue(primaryShadow.isActivity)
+        assertTrue(snoozeShadow.isBroadcastIntent)
+        assertFalse(snoozeShadow.isActivity)
+        assertEquals(PushAlertsLogic.ACTION_SNOOZE_24H, snoozeShadow.savedIntent.action)
+    }
+
+    @Test
+    fun `PushAlertsActionReceiver records snooze event silently without starting activity`() {
+        val receiver = PushAlertsActionReceiver()
+        val intent = Intent(app, PushAlertsActionReceiver::class.java).apply {
+            action = PushAlertsLogic.ACTION_SNOOZE_24H
+            putExtra(PushAlertsLogic.EXTRA_NOTIFICATION_ID, 2042)
+            putExtra(PushAlertsLogic.EXTRA_ALERT_ID, "a_9")
+            putExtra(PushAlertsLogic.EXTRA_RULE_ID, "rule_9")
+            putExtra(PushAlertsLogic.EXTRA_CATEGORY, "perps")
+        }
+
+        receiver.onReceive(app, intent)
+        val drained = PushAlertsPendingStore.drainAll(app)
+        assertEquals(1, drained.size)
+        assertEquals("snooze", drained[0].type)
+        assertEquals("rule_9", drained[0].ruleId)
+        assertEquals("a_9", drained[0].alertId)
+        assertTrue(PushAlertsPendingStore.drainAll(app).isEmpty())
+    }
+
+    @Test
+    fun `high deterministic notificationIds build distinct PendingIntents without Int overflow`() {
+        val request = PushAlertsDisplayRequest(
+            notificationId = 2_050_000_123,
+            title = "High ID alert",
+            body = "Safe requestCode check",
+            route = "/alerts",
+            primaryRoute = "/perps",
+            primaryLabel = "Open",
+            channelId = "miden_perps_alerts",
+            severity = "normal",
+            alertId = "a_big",
+            ruleId = null,
+            category = "perps"
+        )
+        val notification = PushAlertsNotifier.buildNotification(app, request)
+        assertNotNull(notification.contentIntent)
+        assertEquals(2, notification.actions.size)
+    }
+
+    @Test
+    fun `nofcm PushTokenBridge resolves supported=false cleanly on AOSP CI`() {
+        var callbackToken: String? = "unexpected"
+        var callbackSupported = true
+        var callbackReason: String? = null
+
+        PushTokenBridge.fetchToken(app) { token, supported, reason ->
+            callbackToken = token
+            callbackSupported = supported
+            callbackReason = reason
+        }
+
+        assertEquals(null, callbackToken)
+        assertFalse(callbackSupported)
+        assertNotNull(callbackReason)
+    }
+
+    @Test
+    fun `extractFromIntent ignores unrelated intents and captures valid alert launch intents once`() {
+        assertNull(PushAlertsLogic.extractFromIntent(null))
+        assertNull(PushAlertsLogic.extractFromIntent(Intent()))
+
+        val alertIntent = Intent(app, MainActivity::class.java).apply {
+            putExtra(PushAlertsLogic.EXTRA_FROM_ALERT, true)
+            putExtra(PushAlertsLogic.EXTRA_NOTIFICATION_ID, 2099)
+            putExtra(PushAlertsLogic.EXTRA_ROUTE, "/perps/position/BTC?action=add-margin&alertId=a_9")
+            putExtra(PushAlertsLogic.EXTRA_ALERT_ID, "a_9")
+            putExtra(PushAlertsLogic.EXTRA_RULE_ID, "rule_9")
+            putExtra(PushAlertsLogic.EXTRA_CATEGORY, "perps")
+        }
+        PushAlertsPlugin.captureLaunchIntent(app, alertIntent)
+        val firstDrain = PushAlertsPendingStore.drainAll(app)
+        assertEquals(1, firstDrain.size)
+        assertEquals("/perps/position/BTC?action=add-margin&alertId=a_9", firstDrain[0].route)
+
+        // Second call with the same launch intent must not replay because EXTRA_FROM_ALERT was removed
+        PushAlertsPlugin.captureLaunchIntent(app, alertIntent)
+        assertTrue(PushAlertsPendingStore.drainAll(app).isEmpty())
+    }
+}

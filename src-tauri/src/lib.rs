@@ -1,5 +1,6 @@
 mod dapp_browser;
 mod ipc_guard;
+mod notifications;
 mod secure_storage;
 mod tray;
 
@@ -23,8 +24,9 @@ fn js_log(webview: tauri::Webview, message: String) -> Result<(), String> {
 fn focus_main_window(webview: tauri::Webview, app: tauri::AppHandle) -> Result<(), String> {
     ensure_wallet_webview(&webview)?;
     if let Some(window) = app.get_webview_window("main") {
-        window.set_focus().map_err(|e| e.to_string())?;
+        window.show().map_err(|e| e.to_string())?;
         window.unminimize().map_err(|e| e.to_string())?;
+        window.set_focus().map_err(|e| e.to_string())?;
         Ok(())
     } else {
         Err("Main window not found".to_string())
@@ -61,8 +63,9 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         // Focus the main window when another instance tries to start
         if let Some(window) = app.get_webview_window("main") {
-            let _ = window.set_focus();
+            let _ = window.show();
             let _ = window.unminimize();
+            let _ = window.set_focus();
         }
     }));
 
@@ -112,6 +115,10 @@ pub fn run() {
             dapp_browser::dapp_navigate,
             dapp_browser::dapp_get_url,
             dapp_browser::dapp_wallet_response,
+            notifications::alerts_get_permission,
+            notifications::alerts_request_permission,
+            notifications::alerts_show_notification,
+            notifications::alerts_set_badge,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

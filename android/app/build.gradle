@@ -48,6 +48,15 @@ android {
     namespace = "com.miden.wallet"
     compileSdk = rootProject.ext.compileSdkVersion
 
+    def servicesJSON = file('google-services.json')
+    def hasGoogleServices = servicesJSON.exists() && servicesJSON.length() > 0
+
+    sourceSets {
+        main {
+            java.srcDirs += hasGoogleServices ? 'src/fcm/java' : 'src/nofcm/java'
+        }
+    }
+
     signingConfigs {
         release {
             if (keystorePropertiesFile.exists()) {
@@ -133,13 +142,16 @@ dependencies {
     // (HotKeyPlugin). Keystore wraps the 32-byte k256 secret with RSA-OAEP;
     // BouncyCastle handles everything outside the Keystore boundary.
     implementation 'org.bouncycastle:bcprov-jdk18on:1.78.1'
+    if (file('google-services.json').exists() && file('google-services.json').length() > 0) {
+        implementation 'com.google.firebase:firebase-messaging:24.1.1'
+    }
 }
 
 apply from: 'capacitor.build.gradle'
 
 try {
     def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
+    if (servicesJSON.exists() && servicesJSON.length() > 0 && servicesJSON.text) {
         apply plugin: 'com.google.gms.google-services'
     }
 } catch(Exception e) {

@@ -1,0 +1,434 @@
+import { authenticateRequest, clientIpFromRequest, handleAuthLogin, handleAuthNonce } from './auth';
+import { sha256Hex } from './crypto';
+import { timingSafeEqualBytes } from './encoding';
+import { errorResponse, HttpError, jsonResponse } from './errors';
+import { dispatchEventToProfileDevices, evaluateActiveRules, type MarketEvalOverrides } from './evaluator';
+import type { ApnsTransport } from './push/apns';
+import type { FcmTransport } from './push/fcm';
+import { enforceRateLimit } from './rate-limit';
+import type { Env, InboxEventRecord } from './types';
+import {
+  MAX_BURNERS_PER_PROFILE,
+  MAX_DEVICES_PER_PROFILE,
+  MAX_RULES_PER_PROFILE,
+  validateDevicePayload,
+  validateRuleInput
+} from './validation';
+
+const MAX_REQUEST_BODY_BYTES = 64 * 1024;
+const encoder = new TextEncoder();
+
+async function readJsonBody(req: Request): Promise<unknown> {
+  const rawLenHeader = req.headers.get('content-length');
+  if (rawLenHeader !== null && Number(rawLenHeader) > MAX_REQUEST_BODY_BYTES) {
+    throw new HttpError(413, 'payload_too_large', 'Request body exceeds 64 KiB limit');
+  }
+  const text = await req.text();
+  if (encoder.encode(text).byteLength > MAX_REQUEST_BODY_BYTES) {
+    throw new HttpError(413, 'payload_too_large', 'Request body exceeds 64 KiB limit');
+  }
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'invalid_json', 'Malformed JSON body');
+  }
+}
+
+function safeDecodeParam(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new HttpError(400, 'invalid_path_param', 'Malformed path parameter');
+  }
+}
+
+function resolveCorsHeaders(req: Request, env: Env): Record<string, string> {
+  const origin = req.headers.get('origin')?.trim();
+  if (!origin) return {};
+  const allowedList = (env.ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  const allowLocalhost = env.ALERTS_ALLOW_LOCALHOST_CORS === 'true';
+  const isLoopbackOrigin = allowLocalhost && /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(origin);
+  if (!allowedList.includes(origin) && !isLoopbackOrigin) {
+    return {};
+  }
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'access-control-allow-headers': 'authorization, content-type',
+    vary: 'Origin'
+  };
+}
+
+function attachCors(res: Response, cors: Record<string, string>): Response {
+  if (Object.keys(cors).length === 0) return res;
+  const next = new Response(res.body, res);
+  for (const [k, v] of Object.entries(cors)) next.headers.set(k, v);
+  return next;
+}
+
+function selectDeviceEnvelope(stored: string | null, deviceId: string | null): string | undefined {
+  if (!stored) return undefined;
+  if (stored.startsWith('{')) {
+    try {
+      const map = JSON.parse(stored) as Record<string, unknown>;
+      if (deviceId) {
+        // Strictly return ONLY the requested device's envelope (never leak another device's ciphertext)
+        return typeof map[deviceId] === 'string' ? (map[deviceId] as string) : undefined;
+      }
+      return Object.values(map).find((v): v is string => typeof v === 'string');
+    } catch {
+      return undefined;
+    }
+  }
+  return deviceId ? undefined : stored;
+}
+
+export async function routeRequest(
+  req: Request,
+  env: Env,
+  deps?: {
+    nowMs?: () => number;
+    transports?: { apns?: ApnsTransport; fcm?: FcmTransport };
+  }
+): Promise<Response> {
+  const cors = resolveCorsHeaders(req, env);
+  const reply = (body: unknown, status = 200) => attachCors(jsonResponse(body, status), cors);
+  try {
+    const nowMs = deps?.nowMs ? deps.nowMs() : Date.now();
+    const url = new URL(req.url);
+    const path = url.pathname;
+    const method = req.method.toUpperCase();
+    const clientIp = clientIpFromRequest(req);
+
+    if (method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'cache-control': 'no-store',
+          ...cors
+        }
+      });
+    }
+
+    if (method === 'GET' && path === '/healthz') {
+      return reply({ ok: true, service: 'alerts-push', revision: env.REVISION ?? 'dev' });
+    }
+
+    const contentLengthHeader = req.headers.get('content-length');
+    if (contentLengthHeader !== null && Number(contentLengthHeader) > MAX_REQUEST_BODY_BYTES) {
+      throw new HttpError(413, 'payload_too_large', 'Request body exceeds 64 KiB limit');
+    }
+
+    if (method === 'POST' && path === '/v1/auth/nonce') {
+      return reply(await handleAuthNonce(env.DB, await readJsonBody(req), nowMs, clientIp));
+    }
+
+    if (method === 'POST' && path === '/v1/auth/login') {
+      return reply(await handleAuthLogin(env.DB, env, await readJsonBody(req), nowMs, clientIp));
+    }
+
+    if (method === 'POST' && path === '/_internal/evaluate') {
+      if (env.ALERTS_ALLOW_INTERNAL_EVAL !== 'true' || !env.INTERNAL_EVAL_TOKEN) {
+        throw new HttpError(404, 'not_found', 'Not found');
+      }
+      const providedBytes = encoder.encode(req.headers.get('x-internal-eval-token') ?? '');
+      const expectedBytes = encoder.encode(env.INTERNAL_EVAL_TOKEN);
+      if (!timingSafeEqualBytes(providedBytes, expectedBytes)) {
+        throw new HttpError(403, 'forbidden', 'Invalid internal eval token');
+      }
+      const overrides = (await readJsonBody(req)) as MarketEvalOverrides;
+      const stats = await evaluateActiveRules(env.DB, env, overrides, nowMs, deps?.transports);
+      return reply({ ok: true, ...stats });
+    }
+
+    // All /v1/* routes below require authenticated profile + valid generation
+    const auth = await authenticateRequest(env.DB, env, req, nowMs);
+    await enforceRateLimit(env.DB, `api:${auth.profileId}`, 120, 60, nowMs);
+
+    if (method === 'DELETE' && path === '/v1/profile') {
+      // Every delete inside the batch is generation-gated so a stale JWT racing with delete+recreate
+      // cannot wipe child rows of a newer profile generation!
+      const batchRes = await env.DB.batch([
+        env.DB.prepare(
+          'DELETE FROM devices WHERE profile_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+        ).bind(auth.profileId, auth.profileId, auth.generation),
+        env.DB.prepare(
+          'DELETE FROM rules WHERE profile_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+        ).bind(auth.profileId, auth.profileId, auth.generation),
+        env.DB.prepare(
+          'DELETE FROM inbox_events WHERE profile_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+        ).bind(auth.profileId, auth.profileId, auth.generation),
+        env.DB.prepare(
+          'DELETE FROM deliveries WHERE profile_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+        ).bind(auth.profileId, auth.profileId, auth.generation),
+        env.DB.prepare('DELETE FROM profiles WHERE profile_id = ? AND generation = ?').bind(
+          auth.profileId,
+          auth.generation
+        )
+      ]);
+      const profileDeleted = (batchRes[4]?.meta?.changes ?? 0) > 0;
+      if (!profileDeleted) {
+        throw new HttpError(401, 'stale_generation', 'Session invalidated by profile deletion');
+      }
+      return reply({ deleted: true });
+    }
+
+    if (method === 'PUT' && path === '/v1/devices') {
+      const dev = validateDevicePayload(await readJsonBody(req));
+
+      // Enforce per-profile device capacity BEFORE cross-profile token scrub
+      const countRes = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM devices WHERE profile_id = ? AND device_id != ?')
+        .bind(auth.profileId, dev.deviceId)
+        .first<{ cnt: number }>();
+      if ((countRes?.cnt ?? 0) >= MAX_DEVICES_PER_PROFILE) {
+        throw new HttpError(400, 'device_limit_reached', 'Maximum devices per profile exceeded');
+      }
+
+      const tokenHash = dev.pushToken ? await sha256Hex(`${dev.platform}:${dev.pushToken}`) : null;
+      if (tokenHash) {
+        await env.DB.prepare(
+          'DELETE FROM devices WHERE push_token_hash = ? AND profile_id != ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+        )
+          .bind(tokenHash, auth.profileId, auth.profileId, auth.generation)
+          .run();
+      }
+
+      const writeRes = await env.DB.prepare(
+        `INSERT INTO devices (profile_id, device_id, profile_generation, platform, locale, privacy_mode, e2ee_public_key, push_token, push_token_hash, quiet_hours_json, created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)
+         ON CONFLICT(profile_id, device_id) DO UPDATE SET
+           profile_generation = excluded.profile_generation,
+           platform = excluded.platform,
+           locale = excluded.locale,
+           privacy_mode = excluded.privacy_mode,
+           e2ee_public_key = excluded.e2ee_public_key,
+           push_token = excluded.push_token,
+           push_token_hash = excluded.push_token_hash,
+           quiet_hours_json = excluded.quiet_hours_json,
+           updated_at = excluded.updated_at`
+      )
+        .bind(
+          auth.profileId,
+          dev.deviceId,
+          auth.generation,
+          dev.platform,
+          dev.locale,
+          dev.privacyMode,
+          dev.e2eePublicKey,
+          dev.pushToken,
+          tokenHash,
+          dev.quietHours ? JSON.stringify(dev.quietHours) : null,
+          nowMs,
+          nowMs,
+          auth.profileId,
+          auth.generation
+        )
+        .run();
+
+      if ((writeRes.meta?.changes ?? 0) === 0) {
+        throw new HttpError(401, 'stale_generation', 'Session invalidated by profile deletion');
+      }
+      return reply({ ok: true, deviceId: dev.deviceId });
+    }
+
+    if (method === 'DELETE' && path.startsWith('/v1/devices/')) {
+      const deviceId = safeDecodeParam(path.slice('/v1/devices/'.length));
+      await env.DB.prepare(
+        'DELETE FROM devices WHERE profile_id = ? AND device_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+      )
+        .bind(auth.profileId, deviceId, auth.profileId, auth.generation)
+        .run();
+      return reply({ deleted: true });
+    }
+
+    if (method === 'PUT' && path === '/v1/rules/sync') {
+      const raw = (await readJsonBody(req)) as { rules?: unknown };
+      if (!Array.isArray(raw?.rules)) {
+        throw new HttpError(400, 'invalid_rules', 'rules array is required');
+      }
+      if (raw.rules.length > MAX_RULES_PER_PROFILE) {
+        throw new HttpError(400, 'rule_limit_exceeded', `Max ${MAX_RULES_PER_PROFILE} rules allowed per profile`);
+      }
+
+      const validated = raw.rules.map(r => validateRuleInput(r, nowMs));
+      const uniqueBurners = new Set<string>();
+      for (const r of validated) {
+        const burner = typeof r.params.burnerAddress === 'string' ? r.params.burnerAddress.toLowerCase() : null;
+        if (burner) uniqueBurners.add(burner);
+      }
+      if (uniqueBurners.size > MAX_BURNERS_PER_PROFILE) {
+        throw new HttpError(400, 'burner_limit_exceeded', `Max ${MAX_BURNERS_PER_PROFILE} watched burners per profile`);
+      }
+
+      const existingRows = await env.DB.prepare(
+        'SELECT rule_id, kind, network, params_json FROM rules WHERE profile_id = ?'
+      )
+        .bind(auth.profileId)
+        .all<{ rule_id: string; kind: string; network: string; params_json: string }>();
+      const incomingIds = new Set(validated.map(r => r.id));
+
+      const statements: D1PreparedStatement[] = [];
+      for (const old of existingRows.results ?? []) {
+        if (!incomingIds.has(old.rule_id)) {
+          statements.push(
+            env.DB.prepare(
+              'DELETE FROM rules WHERE profile_id = ? AND rule_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+            ).bind(auth.profileId, old.rule_id, auth.profileId, auth.generation)
+          );
+        }
+      }
+
+      for (const r of validated) {
+        const nextParamsJson = JSON.stringify(r.params);
+        statements.push(
+          env.DB.prepare(
+            `INSERT INTO rules (profile_id, rule_id, kind, category, network, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
+             WHERE EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)
+             ON CONFLICT(profile_id, rule_id) DO UPDATE SET
+               kind = excluded.kind,
+               network = excluded.network,
+               category = excluded.category,
+               status = excluded.status,
+               params_json = excluded.params_json,
+               cooldown_sec = excluded.cooldown_sec,
+               expires_at = excluded.expires_at,
+               snoozed_until = excluded.snoozed_until,
+               armed = CASE
+                 WHEN rules.params_json != excluded.params_json OR rules.kind != excluded.kind OR rules.network != excluded.network THEN 1
+                 ELSE rules.armed
+               END,
+               last_fired_at = CASE
+                 WHEN rules.params_json != excluded.params_json OR rules.kind != excluded.kind OR rules.network != excluded.network THEN NULL
+                 ELSE rules.last_fired_at
+               END,
+               updated_at = excluded.updated_at`
+          ).bind(
+            auth.profileId,
+            r.id,
+            r.kind,
+            r.category,
+            r.network,
+            r.status,
+            nextParamsJson,
+            r.cooldownSec,
+            r.expiresAt ?? null,
+            r.snoozedUntilMs ?? null,
+            nowMs,
+            r.updatedAt,
+            auth.profileId,
+            auth.generation
+          )
+        );
+      }
+
+      if (statements.length > 0) {
+        await env.DB.batch(statements);
+      }
+      return reply({ ok: true, count: validated.length });
+    }
+
+    if (method === 'DELETE' && path.startsWith('/v1/rules/')) {
+      const ruleId = safeDecodeParam(path.slice('/v1/rules/'.length));
+      await env.DB.prepare(
+        'DELETE FROM rules WHERE profile_id = ? AND rule_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+      )
+        .bind(auth.profileId, ruleId, auth.profileId, auth.generation)
+        .run();
+      return reply({ deleted: true });
+    }
+
+    if (method === 'POST' && path.startsWith('/v1/rules/') && path.endsWith('/snooze')) {
+      const ruleId = safeDecodeParam(path.slice('/v1/rules/'.length, -'/snooze'.length));
+      const body = (await readJsonBody(req)) as { durationMs?: unknown };
+      const durationMs =
+        typeof body?.durationMs === 'number' && Number.isFinite(body.durationMs)
+          ? Math.max(60_000, Math.min(7 * 86_400_000, body.durationMs))
+          : 24 * 60 * 60 * 1000;
+      await env.DB.prepare(
+        'UPDATE rules SET snoozed_until = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+      )
+        .bind(nowMs + durationMs, nowMs, auth.profileId, ruleId, auth.profileId, auth.generation)
+        .run();
+      return reply({ ok: true, snoozedUntilMs: nowMs + durationMs });
+    }
+
+    if (method === 'GET' && path === '/v1/inbox') {
+      const sinceRaw = Number(url.searchParams.get('since') ?? '0');
+      const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? sinceRaw : 0;
+      const deviceId = url.searchParams.get('deviceId')?.trim() || null;
+      const rows = await env.DB.prepare(
+        'SELECT * FROM inbox_events WHERE profile_id = ? AND created_at > ? AND acked_at IS NULL ORDER BY created_at DESC LIMIT 100'
+      )
+        .bind(auth.profileId, since)
+        .all<InboxEventRecord>();
+
+      return reply({
+        profileId: auth.profileId,
+        items: (rows.results ?? []).map(row => {
+          const e2eeEnvelope = selectDeviceEnvelope(row.e2ee_envelope, deviceId);
+          return {
+            id: row.event_id,
+            ...(row.rule_id ? { ruleId: row.rule_id } : {}),
+            kind: row.kind,
+            category: row.category,
+            severity: row.severity,
+            redactedTitle: row.redacted_title,
+            redactedBody: row.redacted_body,
+            route: row.route,
+            ...(e2eeEnvelope ? { e2eeEnvelope } : {}),
+            createdAt: row.created_at
+          };
+        })
+      });
+    }
+
+    if (method === 'POST' && path === '/v1/inbox/ack') {
+      const body = (await readJsonBody(req)) as { ids?: unknown };
+      const ids = Array.isArray(body?.ids) ? body.ids.filter((id): id is string => typeof id === 'string') : [];
+      if (ids.length > 0) {
+        const stmts = ids.slice(0, 100).map(id =>
+          env.DB.prepare(
+            'UPDATE inbox_events SET acked_at = ? WHERE profile_id = ? AND event_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+          ).bind(nowMs, auth.profileId, id, auth.profileId, auth.generation)
+        );
+        await env.DB.batch(stmts);
+      }
+      return reply({ ok: true });
+    }
+
+    if (method === 'POST' && path === '/v1/profile/test-push') {
+      await enforceRateLimit(env.DB, `testpush:${auth.profileId}`, 5, 60, nowMs);
+      const body = (await readJsonBody(req)) as { deviceId?: unknown };
+      const targetDeviceId = typeof body?.deviceId === 'string' && body.deviceId.trim() ? body.deviceId.trim() : undefined;
+      const out = await dispatchEventToProfileDevices(
+        env.DB,
+        env,
+        {
+          profileId: auth.profileId,
+          kind: 'test_push',
+          category: 'wallet',
+          severity: 'normal',
+          redactedTitle: 'Bread',
+          redactedBody: 'Your encrypted push notifications are active.',
+          detailedTitle: 'Test notification verified',
+          detailedBody: 'End-to-end encrypted push delivery is configured.',
+          route: '/settings/notifications'
+        },
+        nowMs,
+        deps?.transports,
+        targetDeviceId
+      );
+      return reply({ sent: true, eventId: out.eventId, delivered: out.deliveredDevices });
+    }
+
+    throw new HttpError(404, 'not_found', 'Not found');
+  } catch (err) {
+    return attachCors(errorResponse(err), cors);
+  }
+}

@@ -151,7 +151,7 @@ describe('perps privacy-preserving alert monitor', () => {
     fallbackMonitor.evaluateClearinghouse(makeClearinghouse('88'), { BTC: '100' });
     const fallbackAlert = notify.mock.calls[notify.mock.calls.length - 1]![0];
     expect(fallbackAlert.title).toBe('Position health warning');
-    expect(fallbackAlert.body).toBe('Open Miden Wallet to review margin health.');
+    expect(fallbackAlert.body).toBe('Open Bread to review margin health.');
   });
 
   it('isolates liquidation cooldowns per burnerScope and caps seenFillIds FIFO', () => {
@@ -204,5 +204,26 @@ describe('perps privacy-preserving alert monitor', () => {
     expect(notify).toHaveBeenCalledTimes(batchSize);
     monitor.evaluateFills([batch[0]!]);
     expect(notify).toHaveBeenCalledTimes(batchSize + 1);
+  });
+
+  it('assigns distinct deterministic notification IDs for BTC and ETH positions so alerts never overwrite each other', () => {
+    const notify = jest.fn();
+    const monitor = buildPerpsAlertMonitor({ notify });
+    const twoAssetState: ClearinghouseState = {
+      ...makeClearinghouse('88'),
+      assetPositions: [
+        makeClearinghouse('88').assetPositions[0]!,
+        {
+          type: 'oneWay',
+          position: {
+            ...makeClearinghouse('88').assetPositions[0]!.position,
+            coin: 'ETH'
+          }
+        }
+      ]
+    };
+    monitor.evaluateClearinghouse(twoAssetState, { BTC: '100', ETH: '100' });
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(notify.mock.calls[0]![0].idOffset).not.toBe(notify.mock.calls[1]![0].idOffset);
   });
 });

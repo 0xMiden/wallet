@@ -18,12 +18,19 @@ import {
   Skeleton
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { parseAlertDeepLink } from 'lib/alerts/deep-link';
+import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { computeImpliedScalarValue } from 'lib/predictions/math';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { CandleInterval, L2BookSnapshot, PredictionSideIndex } from 'lib/predictions/types';
+import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
+import { AlertBellButton } from 'screens/alerts/AlertBellButton';
+import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
+import { useAlertLocation } from 'screens/alerts/useAlertLocation';
 
 import { getPredictionCategoryLabel } from './category-label';
 import {
@@ -91,7 +98,15 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   const [interval, setInterval] = useState<'1h' | '4h' | '1d'>('1h');
   const [detailTab, setDetailTab] = useState<DetailTab>('book');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
   const pendingTradeRouteRef = useRef<string | null>(null);
+  const handledDeepLinkRef = useRef<string | null>(null);
+  const location = useAlertLocation();
+
+  const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
+  const alertScope = buildAlertScopeKey(accountPublicKey, getEffectiveNetworkName());
+  const rulesByScope = useAlertsStore(s => s.rulesByScope);
+  const markInboxRead = useAlertsStore(s => s.markInboxRead);
 
   useEffect(() => {
     setSelectedOutcomeId(eventId);
@@ -214,6 +229,67 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   const noPriceStr = outcome?.noPx ?? '0.5';
   const displayedPxStr = activeSide === 0 ? yesPriceStr : noPriceStr;
 
+  const activeOutcomeRules = useMemo(
+    () =>
+      (rulesByScope[alertScope] ?? []).filter(
+        r =>
+          r.status === 'active' &&
+          r.kind === 'prediction_odds_target' &&
+          r.params.outcomeId === currentOutcomeId &&
+          r.params.side === activeSide
+      ),
+    [activeSide, alertScope, currentOutcomeId, rulesByScope]
+  );
+
+  const predictionAlertLines = useMemo(
+    () =>
+      activeOutcomeRules.flatMap(r => {
+        if (r.kind !== 'prediction_odds_target') return [];
+        const price = Number(r.params.targetProbability);
+        if (!Number.isFinite(price) || price <= 0 || price >= 1) return [];
+        const arrow = r.params.direction === 'above' ? '↑' : '↓';
+        return [{ id: r.id, price, label: `${arrow} ${Math.round(price * 100)}%` }];
+      }),
+    [activeOutcomeRules]
+  );
+
+  useEffect(() => {
+    const rawRoute = `${location.pathname}${location.search ?? ''}`;
+    const parsed = parseAlertDeepLink(rawRoute);
+    if (parsed.alertId) {
+      markInboxRead(alertScope, parsed.alertId);
+    }
+    if (!outcome || handledDeepLinkRef.current === rawRoute) return;
+    if (!parsed.action && !parsed.side) return;
+    handledDeepLinkRef.current = rawRoute;
+
+    const resolvedSide: PredictionSideIndex = parsed.side === '1' ? 1 : parsed.side === '0' ? 0 : activeSide;
+    if (parsed.side === '0' || parsed.side === '1') {
+      setActiveSide(resolvedSide);
+    }
+
+    if (parsed.action === 'trade' && !closeOnly && !outcome.settled) {
+      const query = new URLSearchParams({ side: String(resolvedSide), action: 'buy' });
+      const route = `/predictions/trade/${outcome.outcomeId}?${query.toString()}`;
+      if (needsOnboarding && termsVersion) {
+        pendingTradeRouteRef.current = route;
+        setOnboardingOpen(true);
+      } else {
+        navigate(route);
+      }
+    }
+  }, [
+    activeSide,
+    alertScope,
+    closeOnly,
+    location.pathname,
+    location.search,
+    markInboxRead,
+    needsOnboarding,
+    outcome,
+    termsVersion
+  ]);
+
   const impliedScalar = outcome?.scalarBounds?.isScalar
     ? computeImpliedScalarValue(Number(outcome.yesPx), outcome.scalarBounds.low, outcome.scalarBounds.high)
     : null;
@@ -240,16 +316,23 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   );
 
   const headerWatchAction = (
-    <button
-      type="button"
-      aria-label={isStarred ? t('predictionsUnwatchAria') : t('predictionsWatchAria')}
-      aria-pressed={isStarred}
-      data-testid="predictions-detail-watchlist-btn"
-      onClick={() => toggleWatchlist(currentOutcomeId)}
-      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-fill transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
-    >
-      <WatchlistStarIcon filled={isStarred} />
-    </button>
+    <div className="flex items-center gap-1.5 shrink-0">
+      <AlertBellButton
+        activeRuleCount={activeOutcomeRules.length}
+        onClick={() => setAlertDrawerOpen(true)}
+        testId="predictions-detail-alert-bell"
+      />
+      <button
+        type="button"
+        aria-label={isStarred ? t('predictionsUnwatchAria') : t('predictionsWatchAria')}
+        aria-pressed={isStarred}
+        data-testid="predictions-detail-watchlist-btn"
+        onClick={() => toggleWatchlist(currentOutcomeId)}
+        className="flex size-8 shrink-0 items-center justify-center rounded-full bg-fill transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+      >
+        <WatchlistStarIcon filled={isStarred} />
+      </button>
+    </div>
   );
 
   if (!outcome) {
@@ -492,6 +575,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
           <CandlestickChart
             candles={candles}
             height={command ? 210 : outcome.scalarBounds?.isScalar ? 148 : 184}
+            alertLines={predictionAlertLines}
             priceFormat={CANDLE_PRICE_FORMAT}
             emptyLabel={t('predictionsChartEmpty')}
             emptyMessage={t('predictionsChartInsufficientHistory')}
@@ -589,6 +673,23 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
           }}
         />
       )}
+
+      <QuickAlertDrawer
+        open={alertDrawerOpen}
+        onOpenChange={setAlertDrawerOpen}
+        target={{
+          kind: 'prediction',
+          outcomeId: outcome.outcomeId,
+          eventId: outcome.outcomeId,
+          title: outcome.title,
+          side: activeSide,
+          sideLabel:
+            activeSide === 0
+              ? outcome.sideSpecs[0]?.shortLabel || t('predictionsYes')
+              : outcome.sideSpecs[1]?.shortLabel || t('predictionsNo'),
+          currentProbability: Number.isFinite(Number(displayedPxStr)) ? Number(displayedPxStr) : undefined
+        }}
+      />
     </SubPageLayout>
   );
 };

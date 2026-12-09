@@ -91,7 +91,11 @@ import {
   swapHotKey,
   importHotKeyPair,
   refreshBackup,
-  deleteBackup
+  deleteBackup,
+  getAlertsPublicKey,
+  signAlertsLogin,
+  getAlertsE2eePublicKey,
+  decryptAlertEnvelope
 } from './actions';
 import packageJson from '../../../../package.json';
 
@@ -175,7 +179,11 @@ const mockVault = {
   importHotKeyPair: jest.fn(),
   signRelayDigest: jest.fn(),
   retire: jest.fn(),
-  insertKeySink: jest.fn()
+  insertKeySink: jest.fn(),
+  alertsPublicKey: jest.fn(),
+  signWithAlertsKey: jest.fn(),
+  alertsE2eePublicKey: jest.fn(),
+  decryptAlertEnvelope: jest.fn()
 };
 
 // A spawned vault whose first read fails, so the action never publishes it.
@@ -1917,6 +1925,30 @@ describe('actions', () => {
       await expect(deleteBackup()).resolves.toBe('disabled');
       expect(mockDeleteBackupProfile).toHaveBeenCalledTimes(1);
       expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+    });
+
+    it('getAlertsPublicKey and signAlertsLogin delegate to vault and enforce strict login grammar & pubkey match', async () => {
+      const pub66 = `02${'a'.repeat(64)}`;
+      mockVault.alertsPublicKey.mockResolvedValue(pub66);
+      await expect(getAlertsPublicKey()).resolves.toBe(pub66);
+
+      const validChallenge = `miden-alerts:login:nonce_abcdef123456:${pub66}`;
+      mockVault.signWithAlertsKey.mockResolvedValueOnce('deadbeef');
+      await expect(signAlertsLogin(validChallenge)).resolves.toBe('deadbeef');
+      expect(mockVault.signWithAlertsKey).toHaveBeenCalledWith(validChallenge);
+
+      expect(() => signAlertsLogin('arbitrary-non-login-payload')).toThrow('Invalid alerts login challenge');
+      await expect(signAlertsLogin(`miden-alerts:login:nonce_abcdef123456:02${'b'.repeat(64)}`)).rejects.toThrow(
+        'Alerts login challenge public key mismatch'
+      );
+
+      mockVault.alertsE2eePublicKey.mockResolvedValueOnce('e2ee_pub_b64url');
+      await expect(getAlertsE2eePublicKey()).resolves.toBe('e2ee_pub_b64url');
+
+      mockVault.decryptAlertEnvelope.mockResolvedValueOnce({ detailedTitle: 'Margin urgent' });
+      const ctx = { profileId: 'p1', deviceId: 'd1', eventId: 'e1' };
+      await expect(decryptAlertEnvelope('env_b64url', ctx)).resolves.toEqual({ detailedTitle: 'Margin urgent' });
+      expect(mockVault.decryptAlertEnvelope).toHaveBeenCalledWith('env_b64url', ctx);
     });
   });
 

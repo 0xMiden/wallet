@@ -1,3 +1,4 @@
+import { deterministicNotificationId } from 'lib/alerts/engine';
 import { getMessage } from 'lib/i18n/core';
 import { computeDistanceToLiqPct } from 'lib/perps/margin';
 import type { ClearinghouseState, PerpsUserFill } from 'lib/perps/types';
@@ -66,13 +67,13 @@ export function buildPerpsAlertMonitor(deps: {
         lastAlertByKey.set(key, { tier, at: now });
         // Privacy lockscreen redaction: ZERO dollar amounts, percentages, or addresses.
         deps.notify({
-          idOffset: tier === 'urgent' ? 1 : 2,
+          idOffset: deterministicNotificationId(`perps:${tier}:${burnerScope}:${pos.coin}`) % 1_000_000_000,
           kind: tier === 'urgent' ? 'liquidation-urgent' : 'liquidation-caution',
           title:
             tier === 'urgent'
               ? resolveAlertCopy(translate, 'perpsAlertUrgentTitle', 'Urgent position alert')
               : resolveAlertCopy(translate, 'perpsAlertCautionTitle', 'Position health warning'),
-          body: resolveAlertCopy(translate, 'perpsAlertMarginBody', 'Open Miden Wallet to review margin health.'),
+          body: resolveAlertCopy(translate, 'perpsAlertMarginBody', 'Open Bread to review margin health.'),
           route: `/perps/position/${pos.coin}`
         });
       }
@@ -89,10 +90,10 @@ export function buildPerpsAlertMonitor(deps: {
           }
         }
         deps.notify({
-          idOffset: 10 + (Math.abs(fill.tid) % 100),
+          idOffset: deterministicNotificationId(`perps:fill:${fill.tid}:${fill.coin}`) % 1_000_000_000,
           kind: 'fill',
           title: resolveAlertCopy(translate, 'perpsAlertFillTitle', 'Order executed'),
-          body: resolveAlertCopy(translate, 'perpsAlertFillBody', 'Open Miden Wallet to view updated activity.'),
+          body: resolveAlertCopy(translate, 'perpsAlertFillBody', 'Open Bread to view updated activity.'),
           route: `/perps/market/${fill.coin}`
         });
       }

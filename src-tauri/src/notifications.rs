@@ -1,0 +1,511 @@
+use crate::ipc_guard::ensure_wallet_webview;
+use crate::tray::update_tray_badge;
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tauri::{Emitter, Manager};
+
+const FALLBACK_ROUTE: &str = "/alerts";
+const MAX_ROUTE_LEN: usize = 512;
+const MAX_TITLE_CHARS: usize = 120;
+const MAX_BODY_CHARS: usize = 240;
+const MAX_ACTIVE_NOTIFICATION_WAITERS: usize = 16;
+
+static ACTIVE_WAITERS: AtomicUsize = AtomicUsize::new(0);
+
+struct WaiterGuard;
+
+impl WaiterGuard {
+    fn try_acquire() -> Option<Self> {
+        let mut current = ACTIVE_WAITERS.load(Ordering::Relaxed);
+        while current < MAX_ACTIVE_NOTIFICATION_WAITERS {
+            match ACTIVE_WAITERS.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(Self),
+                Err(actual) => current = actual,
+            }
+        }
+        None
+    }
+}
+
+impl Drop for WaiterGuard {
+    fn drop(&mut self) {
+        ACTIVE_WAITERS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopNotificationPayload {
+    pub notification_id: Option<u32>,
+    pub title: String,
+    pub body: String,
+    pub route: Option<String>,
+    pub primary_route: Option<String>,
+    pub primary_label: Option<String>,
+    pub alert_id: Option<String>,
+    pub rule_id: Option<String>,
+    pub category: Option<String>,
+    pub severity: Option<String>,
+    pub silent: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopNavigateEvent {
+    pub route: String,
+    pub alert_id: Option<String>,
+    pub rule_id: Option<String>,
+    pub category: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopSnoozeEvent {
+    pub alert_id: Option<String>,
+    pub rule_id: Option<String>,
+    pub category: Option<String>,
+}
+
+pub fn truncate_utf8(input: &str, max_chars: usize) -> String {
+    let trimmed = input.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    if max_chars <= 1 {
+        return trimmed.chars().take(max_chars).collect();
+    }
+    let mut out: String = trimmed.chars().take(max_chars - 1).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+pub fn format_badge_text(count: u32) -> String {
+    crate::tray::format_tray_badge(count)
+}
+
+fn is_safe_segment(seg: &str, max_len: usize, allow_dot: bool, allow_colon: bool) -> bool {
+    !seg.is_empty()
+        && seg.len() <= max_len
+        && seg.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || c == '-'
+                || c == '_'
+                || (allow_dot && c == '.')
+                || (allow_colon && c == ':')
+        })
+}
+
+fn is_allowed_path(path: &str) -> bool {
+    match path {
+        "/"
+        | "/me"
+        | "/receive"
+        | "/settings"
+        | "/settings/notifications"
+        | "/markets"
+        | "/markets/spot"
+        | "/markets/perps"
+        | "/markets/predictions"
+        | "/alerts"
+        | "/history"
+        | "/swap"
+        | "/perps"
+        | "/predictions" => true,
+        _ => {
+            if let Some(seg) = path.strip_prefix("/receive/near-intents/") {
+                is_safe_segment(seg, 80, true, false)
+            } else if let Some(seg) = path.strip_prefix("/history-details/") {
+                is_safe_segment(seg, 96, true, true)
+            } else if let Some(seg) = path.strip_prefix("/token-detail/") {
+                is_safe_segment(seg, 80, true, false)
+            } else if let Some(seg) = path.strip_prefix("/perps/market/") {
+                is_safe_segment(seg, 32, false, false)
+            } else if let Some(seg) = path.strip_prefix("/perps/position/") {
+                is_safe_segment(seg, 32, false, false)
+            } else if let Some(seg) = path.strip_prefix("/predictions/event/") {
+                is_safe_segment(seg, 64, false, false)
+            } else if let Some(seg) = path.strip_prefix("/predictions/position/") {
+                is_safe_segment(seg, 64, false, false)
+            } else {
+                false
+            }
+        }
+    }
+}
+
+fn is_allowed_query_param(key: &str, value: &str) -> bool {
+    match key {
+        "tab" => matches!(value, "inbox" | "rules" | "settings"),
+        "filter" => matches!(
+            value,
+            "all" | "unread" | "urgent" | "pending" | "price" | "prices" | "perps" | "predictions" | "wallet"
+        ),
+        "view" => value == "list",
+        "action" => matches!(value, "add-margin" | "close" | "tpsl" | "trade"),
+        "side" => matches!(value, "long" | "short" | "yes" | "no" | "0" | "1"),
+        "alertId" => is_safe_segment(value, 80, false, false),
+        "to" => is_safe_segment(value, 64, true, false),
+        _ => false,
+    }
+}
+
+pub fn sanitize_desktop_route(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_ROUTE_LEN
+        || !trimmed.starts_with('/')
+        || trimmed.starts_with("//")
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || trimmed.contains('%')
+        || trimmed.contains('#')
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return FALLBACK_ROUTE.to_string();
+    }
+
+    let (path, query) = match trimmed.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (trimmed, None),
+    };
+
+    if !is_allowed_path(path) {
+        return FALLBACK_ROUTE.to_string();
+    }
+
+    let Some(query_str) = query.filter(|q| !q.is_empty()) else {
+        return path.to_string();
+    };
+
+    let safe_params: Vec<String> = query_str
+        .split('&')
+        .filter_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            if v.is_empty() || !is_allowed_query_param(k, v) {
+                return None;
+            }
+            Some(format!("{k}={v}"))
+        })
+        .collect();
+
+    if safe_params.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{}", safe_params.join("&"))
+    }
+}
+
+pub fn reveal_main_window(app: &tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        Ok(())
+    } else {
+        Err("Main window not found".to_string())
+    }
+}
+
+fn handle_notification_action(
+    app: &tauri::AppHandle,
+    action: &str,
+    default_route: String,
+    primary_route: String,
+    primary_label: &str,
+    alert_id: Option<String>,
+    rule_id: Option<String>,
+    category: Option<String>,
+) {
+    if action == "__closed" {
+        return;
+    }
+    if action == "snooze24h" || action == "Snooze 24h" {
+        let _ = app.emit_to(
+            "main",
+            "alerts:snooze",
+            DesktopSnoozeEvent {
+                alert_id,
+                rule_id,
+                category,
+            },
+        );
+        return;
+    }
+    let route = if action == "open" || action == primary_label {
+        primary_route
+    } else {
+        default_route
+    };
+    let _ = reveal_main_window(app);
+    let _ = app.emit_to(
+        "main",
+        "alerts:navigate",
+        DesktopNavigateEvent {
+            route,
+            alert_id,
+            rule_id,
+            category,
+        },
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn ensure_macos_app_id() {
+    use std::sync::OnceLock;
+    static MACOS_APP_INIT: OnceLock<()> = OnceLock::new();
+    MACOS_APP_INIT.get_or_init(|| {
+        let _ = notify_rust::set_application("com.miden.wallet");
+    });
+}
+
+#[tauri::command]
+pub fn alerts_get_permission(webview: tauri::Webview) -> Result<String, String> {
+    ensure_wallet_webview(&webview)?;
+    Ok("granted".to_string())
+}
+
+#[tauri::command]
+pub fn alerts_request_permission(webview: tauri::Webview) -> Result<String, String> {
+    ensure_wallet_webview(&webview)?;
+    Ok("granted".to_string())
+}
+
+#[tauri::command]
+pub fn alerts_show_notification(
+    webview: tauri::Webview,
+    app: tauri::AppHandle,
+    payload: DesktopNotificationPayload,
+) -> Result<(), String> {
+    ensure_wallet_webview(&webview)?;
+    if payload.silent.unwrap_or(false) {
+        return Ok(());
+    }
+
+    let title = truncate_utf8(&payload.title, MAX_TITLE_CHARS);
+    let body = truncate_utf8(&payload.body, MAX_BODY_CHARS);
+    let default_route = sanitize_desktop_route(payload.route.as_deref().unwrap_or(FALLBACK_ROUTE));
+    let primary_route = payload
+        .primary_route
+        .as_deref()
+        .map(sanitize_desktop_route)
+        .unwrap_or_else(|| default_route.clone());
+    let primary_label = truncate_utf8(
+        payload.primary_label.as_deref().unwrap_or("Open"),
+        32,
+    );
+    let alert_id = payload.alert_id;
+    let rule_id = payload.rule_id;
+    let category = payload.category;
+    let _notification_id = payload.notification_id;
+    let _severity = payload.severity;
+
+    #[cfg(target_os = "macos")]
+    {
+        ensure_macos_app_id();
+        let app_handle = app.clone();
+        if let Some(guard) = WaiterGuard::try_acquire() {
+            std::thread::spawn(move || {
+                let _guard = guard;
+                let mut notification = notify_rust::Notification::new();
+                notification
+                    .summary(&title)
+                    .body(&body)
+                    .action("open", &primary_label)
+                    .action("snooze24h", "Snooze 24h");
+                if let Ok(handle) = notification.show() {
+                    handle.wait_for_action(|action| {
+                        handle_notification_action(
+                            &app_handle,
+                            action,
+                            default_route,
+                            primary_route,
+                            &primary_label,
+                            alert_id,
+                            rule_id,
+                            category,
+                        );
+                    });
+                }
+            });
+        } else {
+            let mut notification = notify_rust::Notification::new();
+            notification.summary(&title).body(&body);
+            let _ = notification.show();
+        }
+        return Ok(());
+    }
+
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+    {
+        let app_handle = app.clone();
+        let severity = _severity.clone();
+        let notification_id = _notification_id;
+        if let Some(guard) = WaiterGuard::try_acquire() {
+            tauri::async_runtime::spawn_blocking(move || {
+                let _guard = guard;
+                let mut notification = notify_rust::Notification::new();
+                notification
+                    .appname("Bread")
+                    .summary(&title)
+                    .body(&body)
+                    .timeout(notify_rust::Timeout::Milliseconds(300_000))
+                    .action("default", &primary_label)
+                    .action("open", &primary_label)
+                    .action("snooze24h", "Snooze 24h");
+                if let Some(id) = notification_id {
+                    notification.id(id);
+                }
+                if severity.as_deref() == Some("urgent") {
+                    notification.urgency(notify_rust::Urgency::Critical);
+                } else {
+                    notification.urgency(notify_rust::Urgency::Normal);
+                }
+                if let Ok(handle) = notification.show() {
+                    handle.wait_for_action(|action| {
+                        handle_notification_action(
+                            &app_handle,
+                            action,
+                            default_route,
+                            primary_route,
+                            &primary_label,
+                            alert_id,
+                            rule_id,
+                            category,
+                        );
+                    });
+                }
+            });
+        } else {
+            let mut notification = notify_rust::Notification::new();
+            notification.appname("Bread").summary(&title).body(&body);
+            let _ = notification.show();
+        }
+        return Ok(());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut notification = notify_rust::Notification::new();
+        notification.appname("Bread").summary(&title).body(&body);
+        if let Err(err) = notification.show() {
+            log::warn!("Windows notification dispatch failed: {}", err);
+        }
+        return Ok(());
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (&app, &title, &body, &default_route, &primary_route, &primary_label, &alert_id, &rule_id, &category);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub fn alerts_set_badge(
+    webview: tauri::Webview,
+    app: tauri::AppHandle,
+    count: u32,
+) -> Result<(), String> {
+    ensure_wallet_webview(&webview)?;
+    update_tray_badge(&app, count);
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if let Some(window) = app.get_webview_window("main") {
+        let badge = if count == 0 { None } else { Some(i64::from(count.min(999))) };
+        let _ = window.set_badge_count(badge);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_badge_text, sanitize_desktop_route, truncate_utf8};
+
+    #[test]
+    fn sanitize_desktop_route_permits_valid_routes_and_rejects_unsafe() {
+        assert_eq!(sanitize_desktop_route("/alerts"), "/alerts");
+        assert_eq!(sanitize_desktop_route("/markets"), "/markets");
+        assert_eq!(sanitize_desktop_route("/settings"), "/settings");
+        assert_eq!(
+            sanitize_desktop_route("/alerts?tab=inbox&filter=prices"),
+            "/alerts?tab=inbox&filter=prices"
+        );
+        assert_eq!(
+            sanitize_desktop_route("/alerts?tab=inbox&filter=wallet"),
+            "/alerts?tab=inbox&filter=wallet"
+        );
+        assert_eq!(
+            sanitize_desktop_route("/token-detail/MIDEN?action=trade&alertId=a_1"),
+            "/token-detail/MIDEN?action=trade&alertId=a_1"
+        );
+        assert_eq!(
+            sanitize_desktop_route("/perps/position/BTC?action=add-margin&alertId=r4"),
+            "/perps/position/BTC?action=add-margin&alertId=r4"
+        );
+        assert_eq!(
+            sanitize_desktop_route("/predictions/event/42?action=trade&side=1"),
+            "/predictions/event/42?action=trade&side=1"
+        );
+        assert_eq!(
+            sanitize_desktop_route("/perps/position/ETH?action=close&evil=https://bad.test"),
+            "/perps/position/ETH?action=close"
+        );
+
+        for invalid in [
+            "",
+            "https://evil.example",
+            "//evil.example/perps",
+            "/perps/position/../send",
+            "/perps/position/%2e%2e",
+            "/send?amount=100",
+            "/reset-wallet",
+            "/alerts#fragment",
+            "/alerts\nnewline",
+        ] {
+            assert_eq!(sanitize_desktop_route(invalid), "/alerts", "for {invalid}");
+        }
+    }
+
+    #[test]
+    fn format_badge_text_caps_at_99_plus() {
+        assert_eq!(format_badge_text(0), "");
+        assert_eq!(format_badge_text(1), "1");
+        assert_eq!(format_badge_text(99), "99");
+        assert_eq!(format_badge_text(100), "99+");
+    }
+
+    #[test]
+    fn truncate_utf8_respects_unicode_boundaries() {
+        assert_eq!(truncate_utf8("  BTC Alert  ", 20), "BTC Alert");
+        assert_eq!(truncate_utf8("🚀🔔🚀🔔", 3), "🚀🔔…");
+        assert_eq!(truncate_utf8("abcdef", 4), "abc…");
+    }
+
+    #[test]
+    fn alerts_commands_are_wired_in_lib_and_acl_manifest() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let lib_rs = std::fs::read_to_string(root.join("src/lib.rs")).expect("read lib.rs");
+        let app_toml =
+            std::fs::read_to_string(root.join("permissions/app.toml")).expect("read app.toml");
+        for cmd in [
+            "alerts_get_permission",
+            "alerts_request_permission",
+            "alerts_show_notification",
+            "alerts_set_badge",
+        ] {
+            assert!(
+                lib_rs.contains(cmd),
+                "{cmd} missing from lib.rs generate_handler!"
+            );
+            assert!(
+                app_toml.contains(cmd),
+                "{cmd} missing from permissions/app.toml"
+            );
+        }
+    }
+}

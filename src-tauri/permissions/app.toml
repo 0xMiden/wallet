@@ -38,4 +38,8 @@ commands.allow = [
   "dapp_navigate",
   "dapp_get_url",
   "dapp_wallet_response",
+  "alerts_get_permission",
+  "alerts_request_permission",
+  "alerts_show_notification",
+  "alerts_set_badge",
 ]

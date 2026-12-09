@@ -24,6 +24,19 @@ import type { PrivateKeyAccount } from 'viem/accounts';
 
 import { generateMnemonic, validateMnemonic } from '@miden/hd-key';
 import { MidenDAppErrorType } from 'lib/adapter/types';
+import {
+  alertsPublicKeyHex,
+  deriveAlertsSecretKey,
+  generateRandomAlertsSecretKey,
+  isValidAlertsSecretKey,
+  signAlertsMessage
+} from 'lib/alerts/alert-key';
+import {
+  alertsE2eePublicKeyFromSecret,
+  decryptAlertPayloadEnvelope,
+  generateAlertsE2eeSecretKey,
+  isValidAlertsE2eeSecretKey
+} from 'lib/alerts/crypto';
 import { type AuthPurpose, authPromptReason } from 'lib/auth/auth-purpose';
 import type { BackupMergeRecords } from 'lib/backup/state';
 import { deriveSyncSecretKey, isValidSyncSecretKey, signSyncMessage, syncPublicKeyHex } from 'lib/backup/sync-key';
@@ -285,7 +298,9 @@ enum StorageEntity {
   PerpsNonceHwm = 'perpsnoncehwm',
   PredictionsBurners = 'predictionsburners',
   PredictionsAgentSecretKey = 'predictionsagentsecretkey',
-  PredictionsNonceHwm = 'predictionsnoncehwm'
+  PredictionsNonceHwm = 'predictionsnoncehwm',
+  AlertsSecretKey = 'alertssecretkey',
+  AlertsE2eeSecretKey = 'alertse2eesecretkey'
 }
 
 const checkStrgKey = createStorageKey(StorageEntity.Check);
@@ -313,6 +328,8 @@ const ownMnemonicStrgKey = createStorageKey(StorageEntity.OwnMnemonic);
 // The encrypted-backup sync key (lib/backup/sync-key.ts), derived from the phrase on first use and kept under the
 // vault key, so the backup goes on after the phrase is removed from the device.
 const syncSecretKeyStrgKey = createStorageKey(StorageEntity.SyncSecretKey);
+const alertsSecretKeyStrgKey = createStorageKey(StorageEntity.AlertsSecretKey);
+const alertsE2eeSecretKeyStrgKey = createStorageKey(StorageEntity.AlertsE2eeSecretKey);
 // The backup's plaintext merge records (lib/backup/state.ts): account names and the contacts base. They
 // name the user's contacts, so they live under the vault key like the settings they describe.
 const backupMergeStrgKey = createStorageKey(StorageEntity.BackupMerge);
@@ -491,6 +508,9 @@ async function undoRejectedSpawn(spawned: Vault | undefined, protectorInstalled:
 }
 
 export class Vault {
+  private alertsKeyInitPromise: Promise<string | null> | null = null;
+  private alertsE2eeKeyInitPromise: Promise<string | null> | null = null;
+
   // Where the SDK hands this vault's new account secrets. Three transitions move
   // the realm's slot: the constructor installs this sink (a spawn inserts before
   // the store adopts it); lock retires it by identity (`retire`, so a newer vault's
@@ -599,6 +619,7 @@ export class Vault {
         // The backup sync key is derived from the phrase. Store it before the phrase
         // leaves this device, so the backup continues to work after the removal.
         await this.withSyncSecretKey(() => undefined);
+        await this.withAlertsSecretKey(() => undefined);
         record = { status: 'removing', recoveryPublicKeys };
         await encryptAndSaveMany([[seedRemovalStrgKey, record]], this.vaultKey);
         onStarted?.();
@@ -3230,6 +3251,35 @@ export class Vault {
     return this.withSyncSecretKey(secret => signSyncMessage(secret, message));
   }
 
+  /**
+   * Compressed secp256k1 public key hex of the alerts push identity key.
+   * Available both for phrase-backed wallets (SLIP-0010 `'miden alerts'`) and seedless hot-key wallets.
+   */
+  async alertsPublicKey(): Promise<string | null> {
+    return this.withAlertsSecretKey(alertsPublicKeyHex);
+  }
+
+  /**
+   * Sign a challenge string with the dedicated alerts identity key (compact secp256k1 over SHA-256).
+   * Returns lowercase hex string or null when unavailable.
+   */
+  async signWithAlertsKey(message: string): Promise<string | null> {
+    return this.withAlertsSecretKey(secret => bytesToHex(signAlertsMessage(secret, message)));
+  }
+
+  /** Base64url X25519 device encryption public key; private scalar stays encrypted under vaultKey. */
+  async alertsE2eePublicKey(): Promise<string | null> {
+    return this.withAlertsE2eeSecretKey(alertsE2eePublicKeyFromSecret);
+  }
+
+  /** Decrypts a server push E2EE envelope inside Vault without exposing the X25519 private scalar. */
+  async decryptAlertEnvelope(
+    envelopeB64Url: string,
+    context: { profileId: string; deviceId: string; eventId: string }
+  ): Promise<Record<string, unknown> | null> {
+    return this.withAlertsE2eeSecretKey(secret => decryptAlertPayloadEnvelope(envelopeB64Url, secret, context));
+  }
+
   /** The stored backup merge records, as stored (the caller parses them), or undefined when there are none. */
   async fetchBackupMergeRecords(): Promise<unknown> {
     return withError('Failed to fetch the backup merge records', async () => {
@@ -4014,6 +4064,72 @@ export class Vault {
     const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
     try {
       return isValidSyncSecretKey(secret) ? use(secret) : null;
+    } finally {
+      secret.fill(0);
+    }
+  }
+
+  private async ensureAlertsSecretHex(): Promise<string | null> {
+    if (this.alertsKeyInitPromise) return this.alertsKeyInitPromise;
+    const run = (async () => {
+      if (await isStored(alertsSecretKeyStrgKey)) {
+        return fetchAndDecryptOne<string>(alertsSecretKeyStrgKey, this.vaultKey);
+      }
+      let hex: string;
+      if ((await this.fetchSeedPhraseStatus()) === 'stored') {
+        const mnemonic = await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey);
+        const derived = deriveAlertsSecretKey(mnemonic);
+        hex = bytesToHex(derived);
+        derived.fill(0);
+      } else {
+        const generated = generateRandomAlertsSecretKey();
+        hex = bytesToHex(generated);
+        generated.fill(0);
+      }
+      await encryptAndSaveMany([[alertsSecretKeyStrgKey, hex]], this.vaultKey);
+      return hex;
+    })().finally(() => {
+      this.alertsKeyInitPromise = null;
+    });
+    this.alertsKeyInitPromise = run;
+    return run;
+  }
+
+  private async withAlertsSecretKey<T>(use: (secret: Uint8Array) => T): Promise<T | null> {
+    const secretHex = await this.ensureAlertsSecretHex();
+    if (secretHex === null || !/^[0-9a-f]{64}$/.test(secretHex)) return null;
+    const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
+    try {
+      return isValidAlertsSecretKey(secret) ? use(secret) : null;
+    } finally {
+      secret.fill(0);
+    }
+  }
+
+  private async ensureAlertsE2eeSecretHex(): Promise<string | null> {
+    if (this.alertsE2eeKeyInitPromise) return this.alertsE2eeKeyInitPromise;
+    const run = (async () => {
+      if (await isStored(alertsE2eeSecretKeyStrgKey)) {
+        return fetchAndDecryptOne<string>(alertsE2eeSecretKeyStrgKey, this.vaultKey);
+      }
+      const generated = generateAlertsE2eeSecretKey();
+      const hex = bytesToHex(generated);
+      generated.fill(0);
+      await encryptAndSaveMany([[alertsE2eeSecretKeyStrgKey, hex]], this.vaultKey);
+      return hex;
+    })().finally(() => {
+      this.alertsE2eeKeyInitPromise = null;
+    });
+    this.alertsE2eeKeyInitPromise = run;
+    return run;
+  }
+
+  private async withAlertsE2eeSecretKey<T>(use: (secret: Uint8Array) => T): Promise<T | null> {
+    const secretHex = await this.ensureAlertsE2eeSecretHex();
+    if (secretHex === null || !/^[0-9a-f]{64}$/.test(secretHex)) return null;
+    const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
+    try {
+      return isValidAlertsE2eeSecretKey(secret) ? use(secret) : null;
     } finally {
       secret.fill(0);
     }

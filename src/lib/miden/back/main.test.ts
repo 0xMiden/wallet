@@ -262,7 +262,11 @@ jest.mock('lib/miden/back/actions', () => ({
   predictionsMarkAgentApproved: jest.fn(),
   predictionsSignL1Action: jest.fn(),
   predictionsSignUserAction: jest.fn(),
-  predictionsSignBurnerEvmOp: jest.fn()
+  predictionsSignBurnerEvmOp: jest.fn(),
+  getAlertsPublicKey: jest.fn(),
+  signAlertsLogin: jest.fn(),
+  getAlertsE2eePublicKey: jest.fn(),
+  decryptAlertEnvelope: jest.fn()
 }));
 const Actions: any = jest.requireMock('lib/miden/back/actions');
 
@@ -1616,6 +1620,40 @@ describe('processRequest', () => {
     expect(Actions.deleteBackup).toHaveBeenCalledTimes(1);
     expect(Actions.refreshBackup).not.toHaveBeenCalled();
     expect(res).toEqual({ type: WalletMessageType.BackupDeleteProfileResponse, outcome: 'disabled' });
+  });
+
+  it('GetAlertsPublicKeyRequest returns the alerts identity public key', async () => {
+    Actions.getAlertsPublicKey.mockResolvedValueOnce('02deadbeef');
+    const res = await dispatch({ type: WalletMessageType.GetAlertsPublicKeyRequest });
+    expect(Actions.getAlertsPublicKey).toHaveBeenCalledTimes(1);
+    expect(res).toEqual({ type: WalletMessageType.GetAlertsPublicKeyResponse, publicKey: '02deadbeef' });
+  });
+
+  it('SignAlertsLoginRequest forwards challenge message to signAlertsLogin', async () => {
+    Actions.signAlertsLogin.mockResolvedValueOnce('sig_hex');
+    const res = await dispatch({
+      type: WalletMessageType.SignAlertsLoginRequest,
+      message: 'miden-alerts:login:n1:pk1'
+    });
+    expect(Actions.signAlertsLogin).toHaveBeenCalledWith('miden-alerts:login:n1:pk1');
+    expect(res).toEqual({ type: WalletMessageType.SignAlertsLoginResponse, signatureHex: 'sig_hex' });
+  });
+
+  it('routes GetAlertsE2eePublicKeyRequest and DecryptAlertEnvelopeRequest through Actions', async () => {
+    Actions.getAlertsE2eePublicKey.mockResolvedValueOnce('e2ee_pub_1');
+    expect(await dispatch({ type: WalletMessageType.GetAlertsE2eePublicKeyRequest })).toEqual({
+      type: WalletMessageType.GetAlertsE2eePublicKeyResponse,
+      publicKeyB64Url: 'e2ee_pub_1'
+    });
+
+    Actions.decryptAlertEnvelope.mockResolvedValueOnce({ route: '/perps/position/BTC?action=add-margin' });
+    const ctx = { profileId: 'p1', deviceId: 'd1', eventId: 'e1' };
+    expect(
+      await dispatch({ type: WalletMessageType.DecryptAlertEnvelopeRequest, envelopeB64Url: 'env', context: ctx })
+    ).toEqual({
+      type: WalletMessageType.DecryptAlertEnvelopeResponse,
+      payload: { route: '/perps/position/BTC?action=add-margin' }
+    });
   });
 
   it('DAppGetAllSessionsRequest returns the sessions map', async () => {

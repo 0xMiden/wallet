@@ -1,0 +1,389 @@
+import browser from 'webextension-polyfill';
+
+import { decryptRemoteAlertPayload, isRemoteAlertsEligible, sharedAlertsApiClient } from 'lib/alerts/api-client';
+import { ALERTS_EXTENSION_POLLER_STATE_KEY, ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
+import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
+import {
+  ingestRemoteInboxItem,
+  notifyIngestedAlertEvent,
+  registerPlatformNotificationSink,
+  registerUnreadBadgeUpdater,
+  type PlatformNotificationPayload
+} from 'lib/alerts/dispatcher';
+import { setPendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
+import {
+  buildAlertScopeKey,
+  flushAlertsPersistence,
+  selectUnreadAlertCount,
+  selectUrgentUnreadCount,
+  useAlertsStore
+} from 'lib/alerts/store';
+import { registerAlertsLockListener } from 'lib/miden/back/actions';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { detectPerpsPlatform } from 'lib/remote-config/availability';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+
+export const EXTENSION_ALERTS_ALARM_NAME = 'miden-alerts-poll';
+const MAX_STORED_TARGETS = 50;
+
+export interface StoredNotificationTarget {
+  notificationId: string;
+  route: string;
+  primaryActionRoute?: string;
+  ruleId?: string;
+  alertId?: string;
+  accountPublicKey?: string;
+  network: string;
+  createdAt: number;
+}
+
+const memoryTargets = new Map<string, StoredNotificationTarget>();
+let bridgeRegistered = false;
+let targetWriteChain: Promise<void> = Promise.resolve();
+
+export function buildExtensionNotificationId(
+  payload: Pick<PlatformNotificationPayload, 'alertId' | 'notificationId'>
+): string {
+  return `miden-alert-${payload.alertId || payload.notificationId}`;
+}
+
+async function readPersistedTargets(): Promise<StoredNotificationTarget[]> {
+  try {
+    const res = await getStorageProvider().get([ALERTS_EXTENSION_POLLER_STATE_KEY]);
+    const raw = res?.[ALERTS_EXTENSION_POLLER_STATE_KEY] as { targets?: StoredNotificationTarget[] } | undefined;
+    return Array.isArray(raw?.targets) ? raw.targets : [];
+  } catch {
+    return [];
+  }
+}
+
+async function mutatePersistedTargets(
+  mutator: (current: StoredNotificationTarget[]) => StoredNotificationTarget[]
+): Promise<void> {
+  const run = targetWriteChain.then(async () => {
+    const existing = await readPersistedTargets();
+    const next = mutator(existing).slice(-MAX_STORED_TARGETS);
+    memoryTargets.clear();
+    for (const item of next) {
+      memoryTargets.set(item.notificationId, item);
+    }
+    try {
+      await getStorageProvider().set({ [ALERTS_EXTENSION_POLLER_STATE_KEY]: { targets: next } });
+    } catch {
+      // Non-fatal persistence failure
+    }
+  });
+  targetWriteChain = run.catch(() => {});
+  return run;
+}
+
+export async function saveNotificationTarget(target: StoredNotificationTarget): Promise<void> {
+  memoryTargets.set(target.notificationId, target);
+  await mutatePersistedTargets(existing => {
+    const filtered = existing.filter(item => item.notificationId !== target.notificationId);
+    filtered.push(target);
+    return filtered;
+  });
+}
+
+export async function loadNotificationTarget(notificationId: string): Promise<StoredNotificationTarget | null> {
+  const inMem = memoryTargets.get(notificationId);
+  if (inMem) return inMem;
+  const persisted = await readPersistedTargets();
+  for (const entry of persisted) {
+    memoryTargets.set(entry.notificationId, entry);
+  }
+  return persisted.find(item => item.notificationId === notificationId) ?? null;
+}
+
+export function getSyncMemoryNotificationTarget(notificationId: string): StoredNotificationTarget | null {
+  return memoryTargets.get(notificationId) ?? null;
+}
+
+export async function clearNotificationTarget(notificationId: string): Promise<void> {
+  memoryTargets.delete(notificationId);
+  await mutatePersistedTargets(existing => existing.filter(item => item.notificationId !== notificationId));
+}
+
+export function updateExtensionToolbarBadge(unreadCount: number, hasUrgent: boolean): void {
+  const badgeApi = (
+    globalThis as {
+      chrome?: {
+        action?: {
+          setBadgeText?: (d: { text: string }) => Promise<void> | void;
+          setBadgeBackgroundColor?: (d: { color: string }) => Promise<void> | void;
+          setBadgeTextColor?: (d: { color: string }) => Promise<void> | void;
+        };
+        browserAction?: {
+          setBadgeText?: (d: { text: string }) => void;
+          setBadgeBackgroundColor?: (d: { color: string }) => void;
+        };
+      };
+    }
+  ).chrome;
+  const action = badgeApi?.action ?? badgeApi?.browserAction;
+  if (!action?.setBadgeText) return;
+  const text = unreadCount > 0 ? (unreadCount > 99 ? '99+' : String(unreadCount)) : '';
+  try {
+    void action.setBadgeText({ text });
+    void action.setBadgeBackgroundColor?.({ color: hasUrgent ? '#DC2626' : '#F59E0B' });
+    if (badgeApi?.action?.setBadgeTextColor) {
+      void badgeApi.action.setBadgeTextColor({ color: '#FFFFFF' });
+    }
+  } catch {
+    // Ignore unsupported badge calls in tests/older runtimes
+  }
+}
+
+export async function syncExtensionBadgeFromStore(): Promise<void> {
+  const store = useAlertsStore.getState();
+  if (!store.hydrated) {
+    await store.hydrate();
+  }
+  const latest = useAlertsStore.getState();
+  const network = getEffectiveNetworkName();
+  const accountPublicKey = latest.remoteSyncState.registeredAccountPublicKey;
+  const scope = buildAlertScopeKey(accountPublicKey, network);
+  updateExtensionToolbarBadge(selectUnreadAlertCount(latest, scope), selectUrgentUnreadCount(latest, scope) > 0);
+}
+
+async function createChromeOrBrowserNotification(
+  api: { chrome?: typeof chrome },
+  notificationId: string,
+  options: chrome.notifications.NotificationCreateOptions
+): Promise<void> {
+  const chromeNotif = api.chrome?.notifications;
+  if (chromeNotif?.create) {
+    await new Promise<void>((resolve, reject) => {
+      chromeNotif.create(notificationId, options, () => {
+        const lastError = (globalThis as { chrome?: { runtime?: { lastError?: { message?: string } } } }).chrome
+          ?.runtime?.lastError;
+        if (lastError) {
+          reject(new Error(lastError.message || 'chrome.notifications.create failed'));
+          return;
+        }
+        resolve();
+      });
+    });
+    return;
+  }
+
+  const browserNotif = browser.notifications as unknown as
+    | { create?: (id: string, opts: unknown) => Promise<string> }
+    | undefined;
+  if (browserNotif?.create) {
+    await browserNotif.create(notificationId, options);
+  }
+}
+
+export async function showExtensionRichAlertNotification(payload: PlatformNotificationPayload): Promise<string | null> {
+  const notificationId = buildExtensionNotificationId(payload);
+  await saveNotificationTarget({
+    notificationId,
+    route: sanitizeAlertRoute(payload.route),
+    ...(payload.primaryAction?.route ? { primaryActionRoute: sanitizeAlertRoute(payload.primaryAction.route) } : {}),
+    ...(payload.ruleId ? { ruleId: payload.ruleId } : {}),
+    alertId: payload.alertId,
+    accountPublicKey: payload.accountPublicKey,
+    network: payload.network,
+    createdAt: Date.now()
+  });
+
+  const api = globalThis as { chrome?: typeof chrome };
+  const iconUrl =
+    typeof browser.runtime?.getURL === 'function'
+      ? browser.runtime.getURL('misc/logo-white-bg-128.png')
+      : 'misc/logo-white-bg-128.png';
+
+  const buttons =
+    process.env.TARGET_BROWSER !== 'firefox' && process.env.TARGET_BROWSER !== 'safari'
+      ? [{ title: payload.primaryAction?.fallbackLabel || 'Open' }, { title: 'Snooze 24h' }]
+      : undefined;
+
+  const options: chrome.notifications.NotificationCreateOptions = {
+    type: 'basic',
+    iconUrl,
+    title: payload.title,
+    message: payload.body,
+    priority: payload.severity === 'urgent' ? 2 : 1,
+    requireInteraction: payload.severity === 'urgent',
+    ...(buttons ? { buttons } : {})
+  };
+
+  try {
+    await createChromeOrBrowserNotification(api, notificationId, options);
+  } catch {
+    const minimal: chrome.notifications.NotificationCreateOptions = {
+      type: 'basic',
+      iconUrl,
+      title: payload.title,
+      message: payload.body
+    };
+    try {
+      await createChromeOrBrowserNotification(api, notificationId, minimal);
+    } catch {
+      // Non-fatal browser notification error
+    }
+  }
+  return notificationId;
+}
+
+export function registerExtensionAlertsBridge(): void {
+  if (bridgeRegistered) return;
+  bridgeRegistered = true;
+  registerAlertsLockListener(() => sharedAlertsApiClient.clearSession());
+  registerUnreadBadgeUpdater((count, urgent) => updateExtensionToolbarBadge(count, urgent));
+  registerPlatformNotificationSink(async payload => {
+    await showExtensionRichAlertNotification(payload);
+  });
+}
+
+export async function setupExtensionAlertsPoller(): Promise<void> {
+  registerExtensionAlertsBridge();
+  await syncExtensionBadgeFromStore();
+  try {
+    const existing = await browser.alarms?.get?.(EXTENSION_ALERTS_ALARM_NAME);
+    if (!existing && browser.alarms?.create) {
+      browser.alarms.create(EXTENSION_ALERTS_ALARM_NAME, { periodInMinutes: 1 });
+    }
+  } catch {
+    // Alarms unavailable in stripped test environments
+  }
+}
+
+function refreshBadgeForScope(scope: string): void {
+  const latest = useAlertsStore.getState();
+  updateExtensionToolbarBadge(selectUnreadAlertCount(latest, scope), selectUrgentUnreadCount(latest, scope) > 0);
+}
+
+export async function resolveExtensionAlertClickRoute(notificationId: string): Promise<string> {
+  const target = await loadNotificationTarget(notificationId);
+  await clearNotificationTarget(notificationId);
+  if (target) {
+    const store = useAlertsStore.getState();
+    if (!store.hydrated) {
+      await store.hydrate();
+    }
+    const safeRoute = sanitizeAlertRoute(target.route);
+    const scope = buildAlertScopeKey(target.accountPublicKey, target.network);
+    if (target.alertId) {
+      useAlertsStore.getState().markInboxRead(scope, target.alertId);
+      await flushAlertsPersistence();
+      refreshBadgeForScope(scope);
+    }
+    if (safeRoute !== '/') {
+      await setPendingAlertDeepLink({
+        route: safeRoute,
+        accountPublicKey: target.accountPublicKey,
+        alertId: target.alertId
+      });
+    }
+    return safeRoute;
+  }
+  return '/alerts';
+}
+
+export async function handleExtensionNotificationButtonClick(
+  notificationId: string,
+  buttonIndex: number
+): Promise<string | null> {
+  const target = await loadNotificationTarget(notificationId);
+  try {
+    await browser.notifications?.clear?.(notificationId);
+  } catch {
+    // Ignore clear error
+  }
+  await clearNotificationTarget(notificationId);
+  if (!target) return null;
+
+  const store = useAlertsStore.getState();
+  if (!store.hydrated) {
+    await store.hydrate();
+  }
+  const scope = buildAlertScopeKey(target.accountPublicKey, target.network);
+
+  if (buttonIndex === 1) {
+    const matchedRuleId =
+      target.ruleId ?? useAlertsStore.getState().inboxByScope[scope]?.find(item => item.id === target.alertId)?.ruleId;
+    if (matchedRuleId) {
+      useAlertsStore.getState().snoozeRule(scope, matchedRuleId, ALERT_DEFAULT_SNOOZE_MS);
+    }
+    if (target.alertId) {
+      useAlertsStore.getState().markInboxRead(scope, target.alertId);
+    }
+    await flushAlertsPersistence();
+    refreshBadgeForScope(scope);
+    return null;
+  }
+
+  if (target.alertId) {
+    useAlertsStore.getState().markInboxRead(scope, target.alertId);
+    await flushAlertsPersistence();
+    refreshBadgeForScope(scope);
+  }
+  const safeRoute = sanitizeAlertRoute(target.primaryActionRoute ?? target.route);
+  if (safeRoute !== '/') {
+    await setPendingAlertDeepLink({
+      route: safeRoute,
+      accountPublicKey: target.accountPublicKey,
+      alertId: target.alertId
+    });
+  }
+  return safeRoute;
+}
+
+export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }> {
+  registerExtensionAlertsBridge();
+  const store = useAlertsStore.getState();
+  if (!store.hydrated) {
+    await store.hydrate();
+  }
+  const latestStore = useAlertsStore.getState();
+  const snapshot = getBridgeConfigSnapshot();
+  const platform = detectPerpsPlatform();
+  const context = { remoteConfig: snapshot, preferences: latestStore.preferences, platform };
+  if (!isRemoteAlertsEligible(context)) {
+    return { fetched: 0 };
+  }
+
+  try {
+    const network = getEffectiveNetworkName();
+    const accountPublicKey = latestStore.remoteSyncState.registeredAccountPublicKey;
+    const res = await sharedAlertsApiClient.fetchInbox(context);
+    if (res.items.length === 0) return { fetched: 0 };
+    const deviceId = latestStore.remoteSyncState.deviceId;
+    const profileId = res.profileId ?? sharedAlertsApiClient.getProfileId();
+    const ackIds: string[] = [];
+
+    for (const rawItem of res.items) {
+      let decrypted: Record<string, unknown> | null = null;
+      if (rawItem.e2eeEnvelope && profileId && deviceId) {
+        decrypted = await decryptRemoteAlertPayload(rawItem.e2eeEnvelope, {
+          profileId,
+          deviceId,
+          eventId: rawItem.id
+        });
+      }
+      const item = ingestRemoteInboxItem(rawItem, decrypted, { accountPublicKey, network });
+      await notifyIngestedAlertEvent(item, {
+        bypassQuietHours: true,
+        isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds'
+      });
+      ackIds.push(rawItem.id);
+    }
+
+    if (ackIds.length > 0) {
+      await flushAlertsPersistence();
+      await sharedAlertsApiClient.ackInbox(context, ackIds);
+    }
+    return { fetched: ackIds.length };
+  } catch {
+    return { fetched: 0 };
+  }
+}
+
+export function resetExtensionAlertsForTests(): void {
+  memoryTargets.clear();
+  bridgeRegistered = false;
+}

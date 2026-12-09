@@ -26,6 +26,9 @@ import { ReactComponent as BadgeReceive } from './badge-receive.svg';
 import { ReactComponent as BadgeRecovery } from './badge-recovery.svg';
 import { ReactComponent as BadgeSend } from './badge-send.svg';
 import { ReactComponent as BadgeSwap } from './badge-swap.svg';
+import { ReactComponent as BellOff } from './bell-off.svg';
+import { ReactComponent as BellRing } from './bell-ring.svg';
+import { ReactComponent as Bell } from './bell.svg';
 import { ReactComponent as Bin } from './bin.svg';
 import { ReactComponent as Bolt } from './bolt.svg';
 import { ReactComponent as BridgeIn } from './bridge-in.svg';
@@ -151,6 +154,9 @@ export enum IconName {
   ArrowUp = 'arrow-up',
   BackArrow = 'back-arrow',
   Backspace = 'backspace',
+  Bell = 'bell',
+  BellOff = 'bell-off',
+  BellRing = 'bell-ring',
   Calendar = 'calendar',
   Bin = 'bin',
   CheckboxCircleFill = 'checkbox-circle-fill',
@@ -304,6 +310,12 @@ const IconSwitch = (props: IconProps) => {
       return <BackArrow {...props} />;
     case IconName.Backspace:
       return <Backspace {...props} />;
+    case IconName.Bell:
+      return <Bell {...props} />;
+    case IconName.BellOff:
+      return <BellOff {...props} />;
+    case IconName.BellRing:
+      return <BellRing {...props} />;
     case IconName.Calendar:
       return <Calendar {...props} />;
     case IconName.Bin:

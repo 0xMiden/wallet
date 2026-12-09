@@ -1,4 +1,4 @@
-import React, { FC, useMemo, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -6,11 +6,19 @@ import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, MetricCard, Notice, Pill, PositionHealthBar } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { parseAlertDeepLink } from 'lib/alerts/deep-link';
+import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { classifyPositionHealth, computeDistanceToLiqPct } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
+import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
-import { goBack } from 'lib/woozie';
+import { goBack, navigate } from 'lib/woozie';
+import { AlertBellButton } from 'screens/alerts/AlertBellButton';
+import { CrossMarginRescueDrawer } from 'screens/alerts/CrossMarginRescueDrawer';
+import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
+import { useAlertLocation } from 'screens/alerts/useAlertLocation';
 
 import { AddRemoveMarginDrawer } from './AddRemoveMarginDrawer';
 import { ClosePositionDrawer } from './ClosePositionDrawer';
@@ -47,6 +55,26 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const [marginOpen, setMarginOpen] = useState(false);
   const [tpSlOpen, setTpSlOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
+  const [rescueOpen, setRescueOpen] = useState(false);
+
+  const location = useAlertLocation();
+  const walletAccountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
+  const alertScope = buildAlertScopeKey(walletAccountPublicKey, getEffectiveNetworkName());
+  const rulesByScope = useAlertsStore(s => s.rulesByScope);
+  const markInboxRead = useAlertsStore(s => s.markInboxRead);
+  const handledActionRef = useRef<string | null>(null);
+
+  const activeCoinRules = useMemo(
+    () =>
+      (rulesByScope[alertScope] ?? []).filter(
+        r =>
+          r.status === 'active' &&
+          ((r.kind === 'perps_price_target' && r.params.coin.toUpperCase() === coin.toUpperCase()) ||
+            (r.kind === 'perps_pct_move_24h' && r.params.coin.toUpperCase() === coin.toUpperCase()))
+      ),
+    [alertScope, coin, rulesByScope]
+  );
 
   const market = useMemo(() => markets.find(m => m.coin === coin), [coin, markets]);
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
@@ -57,6 +85,29 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   );
 
   useRefreshBurnerSnapshot(activeBurner?.index, refreshSnapshot);
+
+  useEffect(() => {
+    const rawRoute = `${location.pathname}${location.search ?? ''}`;
+    const parsed = parseAlertDeepLink(rawRoute);
+    if (parsed.alertId) {
+      markInboxRead(alertScope, parsed.alertId);
+    }
+    if (!position || !market || !activeBurner) return;
+    if (!parsed.action || handledActionRef.current === rawRoute) return;
+    handledActionRef.current = rawRoute;
+
+    if (parsed.action === 'close') {
+      setCloseOpen(true);
+    } else if (parsed.action === 'tpsl') {
+      setTpSlOpen(true);
+    } else if (parsed.action === 'add-margin') {
+      if (position.leverage.type === 'isolated') {
+        setMarginOpen(true);
+      } else {
+        setRescueOpen(true);
+      }
+    }
+  }, [activeBurner, alertScope, location.pathname, location.search, market, markInboxRead, position]);
 
   if (!position || !market || !activeBurner) {
     return (
@@ -87,6 +138,14 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const fundingSinceOpen = formatSignedUsd(position.cumFunding?.sinceOpen ?? 0);
   const absSizeDisplay = String(Math.abs(sziNum));
 
+  const alertBell = (
+    <AlertBellButton
+      activeRuleCount={activeCoinRules.length}
+      onClick={() => setAlertDrawerOpen(true)}
+      testId="perps-position-alert-bell"
+    />
+  );
+
   const shareButton = (
     <Button
       size="sm"
@@ -104,7 +163,14 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
       data-coin={coin}
       title={t('perpsPositionTitle', { coin })}
       onBack={goBack}
-      headerActions={command ? undefined : shareButton}
+      headerActions={
+        command ? undefined : (
+          <div className="flex items-center gap-2">
+            {alertBell}
+            {shareButton}
+          </div>
+        )
+      }
     >
       {closeOnly && (
         <Notice
@@ -123,7 +189,12 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
           </Pill>
           <div className="flex items-center gap-2">
             <span className="text-caption text-muted">{`${t('perpsShareRoiLabel')}: ${roeText}`}</span>
-            {command && shareButton}
+            {command && (
+              <>
+                {alertBell}
+                {shareButton}
+              </>
+            )}
           </div>
         </div>
 
@@ -252,6 +323,25 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         markPx={markPx}
         roePct={roePct}
         unrealizedPnlUsd={position.unrealizedPnl}
+      />
+
+      <CrossMarginRescueDrawer
+        open={rescueOpen}
+        onOpenChange={setRescueOpen}
+        coin={coin}
+        onDepositPerps={() => navigate('/perps/deposit')}
+        onClosePosition={() => setCloseOpen(true)}
+        onEditTpSl={() => setTpSlOpen(true)}
+      />
+
+      <QuickAlertDrawer
+        open={alertDrawerOpen}
+        onOpenChange={setAlertDrawerOpen}
+        target={{
+          kind: 'perps',
+          coin,
+          currentPrice: Number.isFinite(Number(markPx)) && Number(markPx) > 0 ? Number(markPx) : undefined
+        }}
       />
     </SubPageLayout>
   );

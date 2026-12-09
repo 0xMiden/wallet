@@ -1,6 +1,12 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
 
 import { InAppBrowser } from '@miden/dapp-browser';
+import {
+  dispatchAlertEvent,
+  registerPlatformNotificationSink,
+  registerUnreadBadgeUpdater
+} from 'lib/alerts/dispatcher';
+import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { hapticSuccess } from 'lib/mobile/haptics';
 import { isMobile, isAndroid } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
@@ -14,8 +20,39 @@ import {
   clearNoteReceivedNotification,
   setupNotificationTapListener,
   initNativeNotifications,
-  registerIncomingNoteTapHandler
+  registerIncomingNoteTapHandler,
+  markMobileNavigationReady,
+  resetMobileNavigationReadyForTests,
+  registerForMobilePushToken,
+  handlePushAlertsActionEvent
 } from './native-notifications';
+
+const mockPushCheckPermissions = jest.fn(async () => ({ display: 'granted' }));
+const mockPushRequestPermissions = jest.fn(async () => ({ display: 'granted' }));
+const mockPushRegisterForPush = jest.fn(async () => ({ token: 'apns_tok_123', supported: true }));
+const mockPushShowLocalAlert = jest.fn(async () => ({ shown: true, identifier: 'miden-alert-1' }));
+const mockPushSetBadgeCount = jest.fn(async ({ count }: { count: number }) => ({ count }));
+const mockPushConsumePendingAction = jest.fn(async () => ({ actions: [] as any[] }));
+const mockPushAddListener = jest.fn(async () => ({ remove: jest.fn(async () => {}) }));
+let mockPushAlertsAvailable = false;
+
+jest.mock('@capacitor/core', () => ({
+  ...jest.requireActual('@capacitor/core'),
+  Capacitor: {
+    ...jest.requireActual('@capacitor/core').Capacitor,
+    isPluginAvailable: (name: string) => (name === 'PushAlerts' ? mockPushAlertsAvailable : false)
+  },
+  registerPlugin: () => ({
+    checkPermissions: (...args: unknown[]) => (mockPushCheckPermissions as (...a: unknown[]) => unknown)(...args),
+    requestPermissions: (...args: unknown[]) => (mockPushRequestPermissions as (...a: unknown[]) => unknown)(...args),
+    registerForPush: (...args: unknown[]) => (mockPushRegisterForPush as (...a: unknown[]) => unknown)(...args),
+    showLocalAlert: (...args: unknown[]) => (mockPushShowLocalAlert as (...a: unknown[]) => unknown)(...args),
+    setBadgeCount: (...args: unknown[]) => (mockPushSetBadgeCount as (...a: unknown[]) => unknown)(...args),
+    consumePendingAction: (...args: unknown[]) =>
+      (mockPushConsumePendingAction as (...a: unknown[]) => unknown)(...args),
+    addListener: (...args: unknown[]) => (mockPushAddListener as (...a: unknown[]) => unknown)(...args)
+  })
+}));
 
 jest.mock('@capacitor/local-notifications', () => ({
   LocalNotifications: {
@@ -42,6 +79,7 @@ jest.mock('lib/mobile/haptics', () => ({
 }));
 
 jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
   isMobile: jest.fn(),
   isAndroid: jest.fn()
 }));
@@ -67,6 +105,11 @@ const mockIsAndroid = isAndroid as jest.MockedFunction<typeof isAndroid>;
 describe('native-notifications', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPushAlertsAvailable = false;
+    resetMobileNavigationReadyForTests();
+    registerPlatformNotificationSink(null);
+    registerUnreadBadgeUpdater(null);
+    useAlertsStore.getState().reset();
     mockIsMobile.mockReturnValue(true);
     mockIsAndroid.mockReturnValue(true);
     mockGetMessage.mockImplementation((key: string) => key);
@@ -361,14 +404,22 @@ describe('native-notifications', () => {
       expect(LocalNotifications.checkPermissions).not.toHaveBeenCalled();
     });
 
-    it('requests permission, creates channel, and sets up listener', async () => {
-      (LocalNotifications.checkPermissions as jest.Mock).mockResolvedValue({ display: 'granted' });
-
+    it('creates all 5 private channels and sets up listener without eager boot permission prompt', async () => {
       await initNativeNotifications();
 
-      expect(LocalNotifications.checkPermissions).toHaveBeenCalled();
+      expect(LocalNotifications.checkPermissions).not.toHaveBeenCalled();
+      expect(LocalNotifications.requestPermissions).not.toHaveBeenCalled();
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'miden_notes', visibility: 0 })
+      );
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'miden_price_alerts', visibility: 0 })
+      );
       expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'miden_perps_alerts', visibility: 0 })
+      );
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'miden_perps_urgent', visibility: 0 })
       );
       expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'miden_predictions_alerts', visibility: 0 })
@@ -477,6 +528,83 @@ describe('native-notifications', () => {
           description: 'Privacy-preserving outcome settlement and order alerts'
         })
       );
+    });
+
+    it('navigates immediately once readiness gate is marked ready and sanitizes unsafe routes', async () => {
+      let capturedCallback: ((action: any) => Promise<void>) | null = null;
+      (LocalNotifications.addListener as jest.Mock).mockImplementation((_event, callback) => {
+        capturedCallback = callback;
+        return Promise.resolve();
+      });
+      await setupNotificationTapListener();
+      markMobileNavigationReady();
+
+      await capturedCallback!({ notification: { extra: { navigateTo: '/alerts?tab=rules' } } });
+      expect(navigate).toHaveBeenCalledWith('/alerts?tab=rules');
+
+      (navigate as jest.Mock).mockClear();
+      await capturedCallback!({ notification: { extra: { navigateTo: 'https://evil.example/steal' } } });
+      expect(navigate).toHaveBeenCalledWith('/');
+    });
+
+    it('wires first-party PushAlerts plugin for dispatch, push token, badge count, and snooze action', async () => {
+      mockPushAlertsAvailable = true;
+      mockPushConsumePendingAction.mockResolvedValueOnce({
+        actions: [{ type: 'navigate', route: '/perps/position/BTC?action=add-margin', alertId: 'cold_1' }]
+      });
+      const rule = useAlertsStore.getState().addRule({
+        id: 'mob_rule_1',
+        kind: 'perps_margin_health',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_mob',
+        params: { burnerAddress: '0x1111111111111111111111111111111111111111' }
+      });
+      expect(rule.id).toBe('mob_rule_1');
+
+      markMobileNavigationReady();
+      await initNativeNotifications();
+
+      expect(mockPushConsumePendingAction).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin');
+
+      const tokenRes = await registerForMobilePushToken();
+      expect(tokenRes).toEqual({ token: 'apns_tok_123', supported: true });
+
+      const dispatchRes = await dispatchAlertEvent({
+        entityKey: 'mob_rule_1',
+        dedupKey: 'mob:test:1',
+        ruleId: 'mob_rule_1',
+        kind: 'liquidation_urgent',
+        category: 'perps',
+        severity: 'urgent',
+        accountPublicKey: 'pk_mob',
+        network: 'mainnet',
+        redactedTitle: 'Urgent position alert',
+        redactedBody: 'Open Bread to inspect your position.',
+        detailedTitle: 'Margin warning',
+        detailedBody: 'Buffer low',
+        route: '/perps/position/BTC?action=add-margin'
+      });
+      expect(dispatchRes.status).toBe('dispatched');
+      expect(mockPushShowLocalAlert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channelId: 'miden_perps_urgent',
+          route: '/perps/position/BTC?action=add-margin',
+          ruleId: 'mob_rule_1'
+        })
+      );
+      expect(mockPushSetBadgeCount).toHaveBeenCalledWith({ count: 1 });
+
+      await handlePushAlertsActionEvent({
+        type: 'snooze',
+        route: '/alerts',
+        alertId: dispatchRes.item?.id,
+        ruleId: 'mob_rule_1'
+      });
+      const scope = buildAlertScopeKey('pk_mob', 'mainnet');
+      const updated = useAlertsStore.getState().rulesByScope[scope]?.find(r => r.id === 'mob_rule_1');
+      expect((updated?.snoozedUntilMs ?? 0) > Date.now()).toBe(true);
     });
   });
 });

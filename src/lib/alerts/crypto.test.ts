@@ -1,0 +1,73 @@
+import { ALERTS_STORE_STORAGE_KEY } from './constants';
+import {
+  decryptAlertPayloadEnvelope,
+  encryptAlertPayloadEnvelope,
+  fromBase64Url,
+  generateAlertsE2eeKeyPair,
+  toBase64Url
+} from './crypto';
+
+function decodeB64(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+describe('alerts E2EE X25519-HKDF-AES-256-GCM envelope', () => {
+  const ctx = {
+    profileId: 'prof_123',
+    deviceId: 'dev_456',
+    eventId: 'evt_789'
+  };
+
+  it('encrypts and decrypts payloads cleanly using ephemeral X25519 + HKDF-SHA256 + AES-256-GCM', () => {
+    const kp = generateAlertsE2eeKeyPair();
+    const pub = decodeB64(kp.publicKeyB64);
+    const priv = decodeB64(kp.privateKeyB64);
+    const payload = {
+      detailedTitle: 'BTC liquidation caution (11.2% away)',
+      detailedBody: 'Tap to add margin.',
+      route: '/perps/position/BTC?action=add-margin'
+    };
+
+    const envelope = encryptAlertPayloadEnvelope(payload, pub, ctx);
+    expect(envelope).not.toContain('BTC');
+    expect(envelope).not.toContain('liquidation');
+
+    const decrypted = decryptAlertPayloadEnvelope(envelope, priv, ctx);
+    expect(decrypted).toEqual(payload);
+    expect(ALERTS_STORE_STORAGE_KEY).toBeTruthy();
+  });
+
+  it('fails closed on tampered ciphertext, wrong context AAD, wrong key, malformed envelope, or degenerate keys', () => {
+    const alice = generateAlertsE2eeKeyPair();
+    const mallory = generateAlertsE2eeKeyPair();
+    const envelope = encryptAlertPayloadEnvelope({ ok: true }, decodeB64(alice.publicKeyB64), ctx);
+
+    expect(() => decryptAlertPayloadEnvelope(envelope, decodeB64(mallory.privateKeyB64), ctx)).toThrow();
+    expect(() =>
+      decryptAlertPayloadEnvelope(envelope, decodeB64(alice.privateKeyB64), { ...ctx, eventId: 'evt_other' })
+    ).toThrow();
+
+    const raw = fromBase64Url(envelope);
+    const lastIdx = raw.length - 1;
+    raw[lastIdx] = (raw[lastIdx] ?? 0) ^ 0xff;
+    expect(() => decryptAlertPayloadEnvelope(toBase64Url(raw), decodeB64(alice.privateKeyB64), ctx)).toThrow();
+
+    expect(() => encryptAlertPayloadEnvelope({ a: 1 }, new Uint8Array(32), ctx)).toThrow(
+      'Invalid recipient X25519 public key'
+    );
+    expect(() => decryptAlertPayloadEnvelope('AA', decodeB64(alice.privateKeyB64), ctx)).toThrow(
+      'Unsupported alerts E2EE envelope'
+    );
+    expect(() => decryptAlertPayloadEnvelope(envelope, new Uint8Array(32), ctx)).toThrow(
+      'Invalid recipient X25519 private key'
+    );
+
+    const eph = new Uint8Array(32).fill(7);
+    expect(() => {
+      encryptAlertPayloadEnvelope({ x: 1 }, new Uint8Array(31), ctx, eph);
+    }).toThrow();
+  });
+});
