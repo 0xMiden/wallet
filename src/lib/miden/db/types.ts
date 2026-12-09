@@ -2536,6 +2536,7 @@ export interface IPerpsTransfer {
   depositAddress?: string;
   txHash?: string;
   errorMessage?: string;
+  quoteDeadline?: number;
   createdAt: number;
   updatedAt: number;
   restoredFromBackup?: boolean;
