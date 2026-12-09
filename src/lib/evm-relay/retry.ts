@@ -22,7 +22,7 @@ const MAX_CAUSE_LINKS = 16;
  * (`RelayUnknownOutcomeError`, `RelayStillPendingError`): its cause tells nothing about a new try. It also stops after
  * 16 links and at a link that it already read.
  */
-function relayServiceErrorOf(error: unknown): RelayApiError | RelayUnavailableError | undefined {
+export function relayServiceErrorOf(error: unknown): RelayApiError | RelayUnavailableError | undefined {
   const seen = new Set<unknown>();
   let link: unknown = error;
   while (link !== null && typeof link === 'object' && !seen.has(link) && seen.size < MAX_CAUSE_LINKS) {

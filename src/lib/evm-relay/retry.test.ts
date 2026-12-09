@@ -19,7 +19,8 @@ import {
   RELAY_RETRY_ATTEMPTS,
   RELAY_RETRY_MAX_RETRY_AFTER_MS,
   relayBackoffMs,
-  relayRetryDelayMs
+  relayRetryDelayMs,
+  relayServiceErrorOf
 } from './retry';
 
 const JOB = { chainId: 8453, id: zeroHash, deadline: 0 };
@@ -30,6 +31,24 @@ describe('relayBackoffMs', () => {
     const delays = Array.from({ length: RELAY_RETRY_ATTEMPTS - 1 }, (_, index) => relayBackoffMs(index + 1));
     expect(delays).toEqual([5_000, 10_000, 20_000, 40_000, 60_000, 60_000, 60_000, 60_000, 60_000]);
     expect(delays.reduce((sum, delay) => sum + delay, 0)).toBe(375_000);
+  });
+});
+
+describe('relayServiceErrorOf', () => {
+  it('finds a relay service error in a cause chain, whether or not it can pass with time', () => {
+    const refused = new RelayApiError('target_not_allowed', 400, 'no');
+    expect(relayServiceErrorOf(refused)).toBe(refused);
+    expect(relayServiceErrorOf(new Error('the quote failed', { cause: new Error('viem', { cause: unfunded }) }))).toBe(
+      unfunded
+    );
+    const down = new RelayUnavailableError('not_configured', 'no base URL');
+    expect(relayServiceErrorOf(new Error('the quote failed', { cause: down }))).toBe(down);
+  });
+
+  it('finds none in an error that is not of the relay service, and behind a job that can still execute', () => {
+    expect(relayServiceErrorOf(new Error('the RPC read failed'))).toBeUndefined();
+    expect(relayServiceErrorOf(undefined)).toBeUndefined();
+    expect(relayServiceErrorOf(new RelayUnknownOutcomeError(JOB, unfunded))).toBeUndefined();
   });
 });
 

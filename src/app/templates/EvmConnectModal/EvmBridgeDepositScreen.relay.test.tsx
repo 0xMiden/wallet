@@ -1362,6 +1362,23 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
     expect(mockPending.map(entry => entry.id)).toEqual(['stored-1']);
   });
 
+  it('asks the pricing once when the relay asks for a wait that its retry policy refuses', async () => {
+    relayAnswers(async () => MINED);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    // A `retryAfter` above five minutes ends the retry series of the relay: no one-second retry takes its place.
+    mockQuoteRelayFee.mockRejectedValue(new RelayApiError('rate_limited', 429, 'too many requests', 600));
+    mockPending = [storedDeductEthDeposit()];
+    await renderRelay('stored-1');
+    await setRelayBalance(ETH_DEPOSIT);
+    await waitForPricingRetries();
+
+    expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('deposit-address-failed')).toHaveTextContent('too many requests');
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+    expect(mockPending.map(entry => entry.id)).toEqual(['stored-1']);
+  });
+
   it('says why when the relay takes no fee in the token', async () => {
     relayAnswers(async () => MINED);
     jest.spyOn(console, 'error').mockImplementation(() => undefined);

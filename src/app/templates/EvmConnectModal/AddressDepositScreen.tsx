@@ -14,7 +14,7 @@ import {
   removePendingRelayDeposit,
   savePendingRelayDeposit
 } from 'lib/evm-relay/pending-deposit';
-import { createRelayRetrySeries } from 'lib/evm-relay/retry';
+import { createRelayRetrySeries, relayServiceErrorOf } from 'lib/evm-relay/retry';
 import type { RelaySource } from 'lib/evm-relay/source';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
@@ -567,8 +567,9 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   // The exact relay fee of a pending deposit whose funds are at the address (`priceRelayArrival`, `deduct` gas mode).
   // The pricing reads and quotes only: nothing is sent and no fee is paid before the deposit starts. A failure shows
   // on the address step, and nothing starts. The answer goes to `arrivalPricing`, and the start continues from `idle`.
-  // A refusal is final (`isFinalPricingError`). A relay failure that can pass with time gets the backoff series of a
-  // relay submit; any other read or transport failure is tried again (`ARRIVAL_PRICING_MAX_ATTEMPTS` tries).
+  // A refusal is final (`isFinalPricingError`). A failure of the relay service follows the backoff series of a relay
+  // submit alone: one that cannot pass with time, or a wait that the series refuses, shows at once. Any other read or
+  // transport failure is tried again (`ARRIVAL_PRICING_MAX_ATTEMPTS` tries).
   const priceArrival = useCallback(
     async (deposit: PendingRelayDeposit, source: RelaySource) => {
       // The pricing sends nothing, so a failure that can pass with time gets the backoff series of a relay submit
@@ -597,9 +598,10 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
           setArrivalPricing({ depositId: deposit.id, fees, pricedAt: Date.now() });
           priced = true;
         } catch (err) {
-          const wait = isFinalPricingError(err)
-            ? null
-            : (series.next(err) ?? (attempt < ARRIVAL_PRICING_MAX_ATTEMPTS ? ARRIVAL_PRICING_RETRY_MS : null));
+          let wait: number | null;
+          if (isFinalPricingError(err)) wait = null;
+          else if (relayServiceErrorOf(err) !== undefined) wait = series.next(err);
+          else wait = attempt < ARRIVAL_PRICING_MAX_ATTEMPTS ? ARRIVAL_PRICING_RETRY_MS : null;
           if (wait === null) {
             console.error('[EvmBridgeDepositScreen] the relay fees of the deposit cannot be fixed', err);
             // An address that holds too little is not a fee problem: the step says what is true about the funds.
