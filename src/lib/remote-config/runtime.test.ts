@@ -1789,6 +1789,69 @@ describe('startup eligibility', () => {
     expect(mockLookup).not.toHaveBeenCalled();
   });
 
+  it('recovers startup eligibility when an offline boot without config reconnects', async () => {
+    const online = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      failFetch('offline');
+      expect(await initFeatureEligibility()).toMatchObject({ state: 'failed' });
+      expect(mockLookup).not.toHaveBeenCalled();
+
+      serve(13);
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+      await flush();
+
+      expect(getBridgeConfigSnapshot().geo).toEqual({
+        state: 'ready',
+        network: 'testnet',
+        version: 13,
+        allowed: { wallet: true, earn: false, swap: true }
+      });
+      expect(mockLookup).toHaveBeenCalledTimes(1);
+    } finally {
+      online.mockRestore();
+    }
+  });
+
+  it('runs one recovery lookup after a transport failure despite overlapping reconnect and visibility signals', async () => {
+    seed(13);
+    failFetch('offline');
+    const recovery = gate();
+    mockLookup
+      .mockImplementationOnce(async (_network, _version, options) => {
+        options?.onFailure?.('request_failed', 'transport_error');
+        return null;
+      })
+      .mockImplementationOnce(async (network, version) => {
+        await recovery.opened;
+        return { network, version, allowed: { wallet: true, earn: true, swap: false } };
+      });
+    expect(await initFeatureEligibility()).toMatchObject({ state: 'failed' });
+    expect(mockLookup).toHaveBeenCalledTimes(1);
+
+    setVisibility('hidden');
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    setVisibility('visible');
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(getBridgeConfigSnapshot().geo).toMatchObject({ state: 'failed' });
+
+    recovery.release();
+    await flush();
+    expect(getBridgeConfigSnapshot().geo).toEqual({
+      state: 'ready',
+      network: 'testnet',
+      version: 13,
+      allowed: { wallet: true, earn: true, swap: false }
+    });
+    setVisibility('hidden');
+    setVisibility('visible');
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(mockLookup).toHaveBeenCalledTimes(2);
+  });
+
   it('settles a rejected startup lookup as unavailable once', async () => {
     seed(13);
     mockLookup.mockRejectedValueOnce(new Error('network unavailable'));
