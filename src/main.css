@@ -955,10 +955,15 @@ body[data-home-band]::before {
     /* A raised, clicky bubble (tab bars' active pill): white, a hairline ring so it holds on white,
      * and a soft drop. Pressed sinks it: a tighter, lighter shadow. */
     --ds-raised: #ffffff;
-    --ds-well: #f3f0ec;
+    --ds-well: #ebe6e0;
     --ds-lens-raised: #ffffff;
+    --ds-lens-muted: #5a5652;
     --ds-shadow-raised: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.08);
     --ds-shadow-raised-pressed: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 1px rgba(0, 0, 0, 0.05);
+    --ds-shadow-well: inset 0 1px 2px rgba(63, 63, 63, 0.09), inset 0 0 0 1px rgba(63, 63, 63, 0.06);
+    --ds-shadow-lens:
+      0 1px 3px rgba(63, 63, 63, 0.12), 0 1px 1px rgba(63, 63, 63, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --ds-shadow-lens-pressed: 0 0.5px 1px rgba(63, 63, 63, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.7);
     /* Status badge tones, drawn from the activity icon family (sage #99ac94 for received): opaque
      * fills and their own inks, so a badge holds 4.5:1 on `page` and on `fill` alike. The inks
      * also color signed amounts. `--ds-*-ink` stay as they are for errors and destructive text. */
@@ -1089,11 +1094,15 @@ body[data-home-band]::before {
     /* A drop shadow barely reads on #191919, so dark raises the bubble with the lighter fill, a
      * lit top edge and a faint ring. */
     --ds-raised: #262422;
-    --ds-well: #121110;
+    --ds-well: #11100f;
     --ds-lens-raised: #2c2926;
+    --ds-lens-muted: #a8a29c;
     --ds-shadow-raised:
       inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.5);
     --ds-shadow-raised-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --ds-shadow-well: inset 0 1.5px 3px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --ds-shadow-lens: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.11);
+    --ds-shadow-lens-pressed: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
     --ds-ink: #ffffff;
     --ds-back-glyph: var(--ds-ink);
     --ds-muted: #a8a29c;
@@ -1704,4 +1713,29 @@ body[data-home-band]::before {
     animation: none;
     opacity: 0;
   }
+}
+
+.lens-sheen-pulse {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.8), transparent);
+}
+.dark .lens-sheen-pulse {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.08), transparent);
+}
+.lens-sheen-spot {
+  background: radial-gradient(85% 120% at 50% 0%, rgba(231, 117, 55, 0.13), transparent 72%);
+}
+.dark .lens-sheen-spot {
+  background: radial-gradient(85% 120% at 50% 0%, rgba(231, 117, 55, 0.2), transparent 72%);
+}
+.lens-sheen-perps {
+  background: radial-gradient(85% 120% at 50% 0%, rgba(68, 176, 184, 0.13), transparent 72%);
+}
+.dark .lens-sheen-perps {
+  background: radial-gradient(85% 120% at 50% 0%, rgba(143, 193, 197, 0.2), transparent 72%);
+}
+.lens-sheen-predictions {
+  background: radial-gradient(85% 120% at 50% 0%, rgba(110, 115, 214, 0.14), transparent 72%);
+}
+.dark .lens-sheen-predictions {
+  background: radial-gradient(85% 120% at 50% 0%, rgba(167, 171, 242, 0.2), transparent 72%);
 }

@@ -39,6 +39,7 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
       maxShiftPxAcrossLenses?: number;
     }
   ) => {
+    await page.mouse.move(0, 0);
     const report = await collectScreenAudit(page, meta);
     if (meta.maxShiftPxAcrossLenses !== undefined) {
       report.lensRailAudit.maxShiftPxAcrossLenses = meta.maxShiftPxAcrossLenses;
@@ -46,6 +47,8 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     reports.push(report);
 
     expect(report.horizontalOverflowPx, `${filename} horizontal overflow`).toBeLessThanOrEqual(1);
+    expect(report.touchTargetViolations, `${filename} touch target violations`).toEqual([]);
+    expect(report.compositedContrastFailures, `${filename} composited contrast failures`).toEqual([]);
     expect(report.untranslatedKeyViolations, `${filename} untranslated keys`).toEqual([]);
     expect(report.cardShadowViolations, `${filename} flat card shadows`).toBe(0);
 
@@ -108,42 +111,65 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     theme: 'dark'
   });
 
-  // Switch Pulse -> Spot and verify <= 0.5px shift on rail & header rule
+  const measureRailShift = (
+    origRuleY: number,
+    origBounds: Array<{ testId: string; left: number; width: number; height: number }>
+  ) =>
+    page.evaluate(
+      ([baseY, bounds]) => {
+        const rule = document.querySelector('[data-testid="header-rule"]');
+        const nextRuleY = rule ? rule.getBoundingClientRect().y : -1;
+        let maxDelta = baseY >= 0 && nextRuleY >= 0 ? Math.abs(nextRuleY - baseY) : 0;
+        const nextTabs = Array.from(document.querySelectorAll('[data-testid="markets-lens-rail"] [role="radio"]'));
+        nextTabs.forEach((el, idx) => {
+          const b = el.getBoundingClientRect();
+          const o = bounds[idx];
+          if (o) {
+            maxDelta = Math.max(
+              maxDelta,
+              Math.abs(b.left - o.left),
+              Math.abs(b.width - o.width),
+              Math.abs(b.height - o.height)
+            );
+          }
+        });
+        return Math.round(maxDelta * 100) / 100;
+      },
+      [origRuleY, origBounds] as const
+    );
+
+  // Switch Pulse -> Spot and verify <= 0.5px shift across ALL 4 lenses (Pulse -> Spot -> Perps -> Predict)
   const interactionStart = await markClsPhase(page);
   await page.getByTestId('markets-lens-spot').click();
   await expect(page.getByTestId('markets-spot-view')).toBeVisible();
   await page.waitForTimeout(220);
 
-  const spotShift = await page.evaluate(
-    ([origRuleY, origBounds]) => {
-      const rule = document.querySelector('[data-testid="header-rule"]');
-      const nextRuleY = rule ? rule.getBoundingClientRect().y : -1;
-      let maxDelta = origRuleY >= 0 && nextRuleY >= 0 ? Math.abs(nextRuleY - origRuleY) : 0;
-      const nextTabs = Array.from(document.querySelectorAll('[data-testid="markets-lens-rail"] [role="radio"]'));
-      nextTabs.forEach((el, idx) => {
-        const b = el.getBoundingClientRect();
-        const o = origBounds[idx];
-        if (o) {
-          maxDelta = Math.max(
-            maxDelta,
-            Math.abs(b.left - o.left),
-            Math.abs(b.width - o.width),
-            Math.abs(b.height - o.height)
-          );
-        }
-      });
-      return Math.round(maxDelta * 100) / 100;
-    },
-    [baseHeaderRuleY, basePillBounds] as const
-  );
+  const spotShift = await measureRailShift(baseHeaderRuleY, basePillBounds);
   expect(spotShift, 'lens rail pill shift Pulse->Spot').toBeLessThanOrEqual(0.5);
+
+  await page.getByTestId('markets-lens-perps').click();
+  await expect(page.getByTestId('perps-root')).toBeVisible();
+  await page.waitForTimeout(220);
+  const perpsShift = await measureRailShift(baseHeaderRuleY, basePillBounds);
+  expect(perpsShift, 'lens rail pill shift Spot->Perps').toBeLessThanOrEqual(0.5);
+
+  await page.getByTestId('markets-lens-predictions').click();
+  await expect(page.getByTestId('predictions-root')).toBeVisible();
+  await page.waitForTimeout(220);
+  const predShift = await measureRailShift(baseHeaderRuleY, basePillBounds);
+  expect(predShift, 'lens rail pill shift Perps->Predictions').toBeLessThanOrEqual(0.5);
+
+  await page.getByTestId('markets-lens-spot').click();
+  await expect(page.getByTestId('markets-spot-view')).toBeVisible();
+  await page.waitForTimeout(220);
+  const maxFourLensShift = Math.max(spotShift, perpsShift, predShift);
 
   await captureWithRail('03-markets-spot-375-dark.png', {
     screen: 'markets-spot-375-dark',
     viewport: { width: 375, height: 812 },
     theme: 'dark',
     interactionStartMs: interactionStart,
-    maxShiftPxAcrossLenses: spotShift
+    maxShiftPxAcrossLenses: maxFourLensShift
   });
 
   // 04: 375x812 Perps browse-first (onboarding state)
@@ -345,6 +371,36 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await expect(page.getByTestId('markets-spot-view')).toBeVisible();
   const spotHiddenText = (await page.getByTestId('markets-spot-view').textContent()) ?? '';
   expect(spotHiddenText).toContain('••');
+
+  // Mechanical check: Predictions loading & browse-first onboarding state (real loaded=false + prefsHydrated=true)
+  await page.goto('/?screen=predictions-loading&state=predictions-loading&surface=mobile&dark=1');
+  await expect(page.getByTestId('predictions-root')).toBeVisible();
+  await expect(page.getByTestId('predictions-cash-skeleton')).toBeVisible();
+  expect(await page.getByTestId('predictions-root').textContent()).not.toContain('$0.00');
+
+  await page.goto('/?screen=markets-mobile&lens=predictions&state=onboarding&surface=mobile&dark=1');
+  await expect(page.getByTestId('predictions-enable-banner')).toBeVisible();
+
+  // Mechanical check: Geo perps-only hides Predictions & close-only disables trading CTAs
+  await page.goto('/?screen=markets-mobile&lens=pulse&geo=perps-only&surface=mobile&dark=1');
+  await expect(page.getByTestId('markets-lens-perps')).toBeVisible();
+  await expect(page.getByTestId('markets-lens-predictions')).toHaveCount(0);
+
+  await page.goto('/?screen=markets-mobile&lens=perps&state=closeOnly&surface=mobile&dark=1');
+  await expect(page.getByTestId('perps-close-only-banner')).toBeVisible();
+
+  // Mechanical check: +30% i18n expanded labels must fit 375px MarketsLensRail with zero clipping or overflow
+  await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&dark=1&i18n=expanded');
+  await expect(page.getByTestId('markets-lens-rail')).toBeVisible();
+  const i18nReport = await collectScreenAudit(page, {
+    screen: 'markets-i18n-expanded-375-dark',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+  reports.push(i18nReport);
+  expect(i18nReport.horizontalOverflowPx, 'i18n-expanded horizontal overflow').toBeLessThanOrEqual(1);
+  expect(i18nReport.touchTargetViolations, 'i18n-expanded touch targets').toEqual([]);
+  expect(i18nReport.compositedContrastFailures, 'i18n-expanded contrast').toEqual([]);
 
   mkdirSync(OUTPUT_DIR, { recursive: true });
   const summary = {

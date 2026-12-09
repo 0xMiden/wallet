@@ -309,8 +309,8 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   return (
     <SubPageLayout
       data-testid="predictions-event-detail"
-      title={t('predictionsEventDetailTitle')}
-      commandTitle={t('predictionsEventDetailTitle')}
+      title={outcome.shortLabel || outcome.title}
+      commandTitle={outcome.shortLabel || outcome.title}
       onBack={handleBack}
       headerActions={!command ? headerWatchAction : undefined}
       footer={footer}
@@ -419,7 +419,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
                 <div className="min-w-0">
                   <div className="text-row-title font-semibold text-accent-predictions-ink">
                     {t('predictionsHoldingBannerTitle', {
-                      shares: formatSharesCount(h.shares),
+                      shares: formatPrivateAmount(formatSharesCount(h.shares), hideBalances),
                       side: h.side === 0 ? outcome.sideSpecs[0]?.shortLabel : outcome.sideSpecs[1]?.shortLabel
                     })}
                   </div>
@@ -438,30 +438,34 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
         <div className="flex min-w-0 flex-col gap-4">
           {/* Probability Chart */}
           <Card surface="fill" padding="none" className="flex flex-col gap-2 border border-hairline p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <Pill
-                  size="sm"
-                  tone={activeSide === 0 ? 'selected' : 'page'}
-                  accent="predictions"
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-pressed={activeSide === 0}
                   onClick={() => setActiveSide(0)}
+                  className="-my-1.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
                 >
-                  {outcome.sideSpecs[0]?.shortLabel || t('predictionsYes')}
-                </Pill>
-                <Pill
-                  size="sm"
-                  tone={activeSide === 1 ? 'selected' : 'page'}
-                  accent="predictions"
+                  <Pill size="sm" tone={activeSide === 0 ? 'selected' : 'page'} accent="predictions">
+                    {outcome.sideSpecs[0]?.shortLabel || t('predictionsYes')}
+                  </Pill>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={activeSide === 1}
                   onClick={() => setActiveSide(1)}
+                  className="-my-1.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
                 >
-                  {outcome.sideSpecs[1]?.shortLabel || t('predictionsNo')}
-                </Pill>
+                  <Pill size="sm" tone={activeSide === 1 ? 'selected' : 'page'} accent="predictions">
+                    {outcome.sideSpecs[1]?.shortLabel || t('predictionsNo')}
+                  </Pill>
+                </button>
               </div>
               <SegmentedControl
                 items={intervalItems}
                 value={interval}
                 onChange={setInterval}
-                size="sm"
+                size="lg"
                 accent="predictions"
                 layout="scroll"
               />
@@ -539,7 +543,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
             value={detailTab}
             onChange={setDetailTab}
             layout="fill"
-            size="sm"
+            size="lg"
             accent="predictions"
           />
 
@@ -547,7 +551,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
             <OrderBook
               book={l2Snapshot}
               szDecimals={0}
-              levelsCount={command ? 6 : outcome.scalarBounds?.isScalar ? 3 : 4}
+              levelsCount={command ? 5 : 3}
               priceLabel={t('predictionsBookPrice')}
               sizeLabel={t('predictionsBookShares')}
               spreadLabel={t('predictionsBookSpread')}

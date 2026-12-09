@@ -16,6 +16,15 @@ import { navigate } from 'lib/woozie';
 
 import type { CommandRoute } from './command-routes';
 
+const ROOT_MARKETS_PATHS = new Set([
+  '/markets',
+  '/markets/spot',
+  '/markets/perps',
+  '/markets/predictions',
+  '/perps',
+  '/predictions'
+]);
+
 export { useCommandWorkbenchSlots };
 
 export function CommandWorkbench({
@@ -29,6 +38,7 @@ export function CommandWorkbench({
 }): React.ReactElement {
   const { t } = useTranslation();
   const fallbackBack = useBackWithFallback();
+  const pathname = typeof window !== 'undefined' ? window.location.hash.replace(/^#/, '').split('?')[0] || '/' : '/';
   const flowContext = useCommandFlowBack();
   const activeBack = flowContext?.activeBack;
   const activeTitle = flowContext?.activeTitle;
@@ -44,6 +54,7 @@ export function CommandWorkbench({
   } = useCommandWorkbenchSlotsState();
   const isMarketsSurface =
     route.kind === 'flow' && (route.action === 'markets' || route.action === 'perps' || route.action === 'predictions');
+  const isMarketsRootRoute = ROOT_MARKETS_PATHS.has(pathname) || (isMarketsSurface && pathname === '/');
   const defaultTitle =
     route.kind === 'flow'
       ? t(route.action === 'bridge' ? 'commandBridge' : route.action)
@@ -69,7 +80,11 @@ export function CommandWorkbench({
           }}
           onInteractOutside={event => event.preventDefault()}
           onEscapeKeyDown={event => {
-            if (event.target instanceof HTMLElement && event.target.closest('[data-command-popover]')) {
+            if (
+              (event.target instanceof HTMLElement &&
+                event.target.closest('[data-command-popover], [data-command-escape-handled]')) ||
+              document.querySelector('[data-markets-search-active="true"]')
+            ) {
               event.preventDefault();
             }
           }}
@@ -87,7 +102,7 @@ export function CommandWorkbench({
             <CommandWorkbenchSlotsProvider value={slotContextValue}>
               <WorkbenchLayout
                 title={title}
-                onBack={activeBack ?? fallbackBack}
+                onBack={isMarketsRootRoute && !activeBack ? undefined : (activeBack ?? fallbackBack)}
                 onMinimize={() => navigate('/')}
                 footerOutlet={owner?.footer ? setFooterHost : undefined}
                 summaryOutlet={owner?.summary ? setSummaryHost : undefined}

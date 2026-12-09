@@ -3,8 +3,9 @@ import React, { FC, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { CardButton, SectionHeader } from 'components/ui';
-import { useMarketsCatalog } from 'lib/markets/hooks';
+import { useEnsurePublicMarketQuotes, usePublicMarketsCatalog } from 'lib/markets/hooks';
 import { selectRelatedMarkets } from 'lib/markets/selectors';
+import { deltaTextToneClass, formatSignedDeltaPct, venueDotClass } from 'lib/markets/sparkline';
 import type { MarketKind, SpotMarketRow } from 'lib/markets/types';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
@@ -86,13 +87,20 @@ const RelatedMarketsView: FC<RelatedMarketsViewProps> = ({
       <SectionHeader size="md">{t('marketsRelatedTitle')}</SectionHeader>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {related.map(item => {
-          const dotClass =
-            item.kind === 'spot'
-              ? 'bg-accent-primary'
-              : item.kind === 'perps'
-                ? 'bg-accent-perps'
-                : 'bg-accent-predictions';
+          const dotClass = venueDotClass(item.kind);
           const deltaValid = typeof item.deltaPct === 'number' && Number.isFinite(item.deltaPct);
+          const deltaText = deltaValid ? formatSignedDeltaPct(item.deltaPct, 2) : '';
+          const titleText = item.kind === 'perps' ? t('marketsPerpTicker', { coin: item.id }) : item.title;
+          const subtitleText =
+            item.subtitleKind === 'spot-swap'
+              ? t('marketsRelatedSpotSwap')
+              : item.subtitleKind === 'spot'
+                ? t('marketsVenueSpot')
+                : item.subtitleKind === 'perps'
+                  ? t('marketsRelatedUpToLev', { leverage: item.maxLeverage ?? 40 })
+                  : item.subtitleKind === 'predictions'
+                    ? t('marketsVenuePredict')
+                    : item.subtitle;
           return (
             <CardButton
               key={item.key}
@@ -103,23 +111,16 @@ const RelatedMarketsView: FC<RelatedMarketsViewProps> = ({
               className="flex min-h-11 items-center justify-between gap-3 p-3"
             >
               <div className="min-w-0">
-                <div className="truncate text-row-title font-semibold text-ink">{item.title}</div>
+                <div className="truncate text-row-title font-semibold text-ink">{titleText}</div>
                 <div className="flex items-center gap-1.5 text-caption text-muted">
                   <span className={cn('size-1.5 rounded-full shrink-0', dotClass)} />
-                  <span>{item.subtitle}</span>
+                  <span>{subtitleText}</span>
                 </div>
               </div>
               <div className="shrink-0 text-right tabular-nums">
                 {item.metricLabel && <div className="text-value font-semibold text-ink">{item.metricLabel}</div>}
                 {deltaValid && (
-                  <div
-                    className={cn(
-                      'text-caption font-semibold',
-                      item.deltaPct! >= 0 ? 'text-positive-ink' : 'text-negative-ink'
-                    )}
-                  >
-                    {`${item.deltaPct! > 0 ? '+' : ''}${item.deltaPct!.toFixed(2)}%`}
-                  </div>
+                  <div className={cn('text-caption font-semibold', deltaTextToneClass(item.deltaPct))}>{deltaText}</div>
                 )}
               </div>
             </CardButton>
@@ -138,6 +139,7 @@ const RelatedMarketsFromSpot: FC<RelatedMarketsSectionProps & { spotRows: SpotMa
   const { canOpenPredictions } = usePredictionsAvailability({ load: false });
   const perpsMarkets = usePerpsStore(s => s.markets);
   const predictionMarkets = usePredictionsStore(s => s.markets);
+  useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true });
 
   return (
     <RelatedMarketsView
@@ -152,7 +154,8 @@ const RelatedMarketsFromSpot: FC<RelatedMarketsSectionProps & { spotRows: SpotMa
 };
 
 const RelatedMarketsFromCatalog: FC<RelatedMarketsSectionProps> = props => {
-  const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable } = useMarketsCatalog();
+  const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable } = usePublicMarketsCatalog();
+  useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true });
 
   return (
     <RelatedMarketsView

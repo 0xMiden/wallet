@@ -1,3 +1,4 @@
+import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import type { PerpsMarket } from 'lib/perps/types';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 
@@ -313,10 +314,8 @@ export function selectRelatedMarkets(
         id: row.tokenId,
         title: row.title,
         subtitle: row.swappable ? 'Spot • Swap' : 'Spot',
-        metricLabel:
-          typeof row.priceUsd === 'number'
-            ? `$${row.priceUsd < 1 ? row.priceUsd.toFixed(4) : row.priceUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
-            : undefined,
+        subtitleKind: row.swappable ? 'spot-swap' : 'spot',
+        metricLabel: typeof row.priceUsd === 'number' ? formatUsdDisplay(row.priceUsd) : undefined,
         deltaPct: row.change24hPct,
         route: `/token-detail/${encodeURIComponent(row.tokenId)}?from=markets`
       });
@@ -334,10 +333,9 @@ export function selectRelatedMarkets(
         id: market.coin,
         title: `${market.coin}-PERP`,
         subtitle: `Up to ${market.maxLeverage}x`,
-        metricLabel:
-          Number.isFinite(px) && px > 0
-            ? `$${px < 1 ? px.toFixed(4) : px.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
-            : undefined,
+        subtitleKind: 'perps',
+        maxLeverage: market.maxLeverage,
+        metricLabel: Number.isFinite(px) && px > 0 ? formatUsdDisplay(px) : undefined,
         deltaPct: resolvePerpsChange24hPct(market),
         route: `/perps/market/${encodeURIComponent(market.coin)}`
       });
@@ -355,6 +353,7 @@ export function selectRelatedMarkets(
         id: String(market.outcomeId),
         title: market.shortLabel || market.title,
         subtitle: 'Predict',
+        subtitleKind: 'predictions',
         metricLabel: Number.isFinite(yesCents) ? `${yesCents}¢` : undefined,
         deltaPct: Number.isFinite(market.change24hPct) ? market.change24hPct : undefined,
         route: `/predictions/event/${market.outcomeId}`

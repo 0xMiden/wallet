@@ -112,22 +112,8 @@ export const OrderBook: FC<OrderBookProps> = ({
 
   const renderRow = (level: L2BookLevel, side: 'ask' | 'bid', index: number) => {
     const displayPx = formatPrice ? formatPrice(level.px) : level.px;
-    return (
-      <button
-        key={`${side}-${index}-${level.px}`}
-        type="button"
-        onClick={() => {
-          if (!onSelectPrice) return;
-          void hapticSelection();
-          onSelectPrice(level.px);
-        }}
-        aria-label={`${displayPx} ${formatLevelSize(level.sz, szDecimals)}`}
-        className={cn(
-          'relative flex w-full items-center justify-between overflow-hidden rounded-lg px-2 py-1 text-left outline-none',
-          'transition-colors hover:bg-fill-pressed focus-visible:ring-2 focus-visible:ring-accent-primary',
-          !onSelectPrice && 'cursor-default'
-        )}
-      >
+    const rowContent = (
+      <>
         <span
           aria-hidden="true"
           className={cn(
@@ -145,6 +131,33 @@ export const OrderBook: FC<OrderBookProps> = ({
           {displayPx}
         </span>
         <span className="relative z-10 text-badge text-ink tabular-nums">{formatLevelSize(level.sz, szDecimals)}</span>
+      </>
+    );
+
+    if (!onSelectPrice) {
+      return (
+        <div
+          key={`${side}-${index}-${level.px}`}
+          aria-label={`${displayPx} ${formatLevelSize(level.sz, szDecimals)}`}
+          className="relative flex w-full items-center justify-between overflow-hidden rounded-lg px-2 py-1 text-left cursor-default"
+        >
+          {rowContent}
+        </div>
+      );
+    }
+
+    return (
+      <button
+        key={`${side}-${index}-${level.px}`}
+        type="button"
+        onClick={() => {
+          void hapticSelection();
+          onSelectPrice(level.px);
+        }}
+        aria-label={`${displayPx} ${formatLevelSize(level.sz, szDecimals)}`}
+        className="relative flex min-h-11 w-full items-center justify-between overflow-hidden rounded-lg px-2 py-1 text-left outline-none transition-colors hover:bg-fill-pressed focus-visible:ring-2 focus-visible:ring-accent-primary"
+      >
+        {rowContent}
       </button>
     );
   };

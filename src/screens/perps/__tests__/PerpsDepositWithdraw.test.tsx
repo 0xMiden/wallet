@@ -135,6 +135,8 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     });
 
     usePerpsStore.setState({
+      prefsHydrated: true,
+      acceptedTermsVersion: 'v1',
       slippageBps: 50,
       activeBurnerIndex: 0,
       burners: [
@@ -168,6 +170,14 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
         }
       }
     });
+  });
+
+  it('blocks deposit quoting and renders onboarding when terms are not accepted', () => {
+    usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+    render(<PerpsDeposit />);
+
+    expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
+    expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();
   });
 
   it('PerpsDeposit shows burner activation badges, -$1.00 warning on unactivated burner, and submits deposit', async () => {

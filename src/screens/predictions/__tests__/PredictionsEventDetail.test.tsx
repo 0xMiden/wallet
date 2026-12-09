@@ -3,6 +3,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import { navigate } from 'lib/woozie';
@@ -139,6 +140,7 @@ describe('PredictionsEventDetail', () => {
         watchlist: [],
         burnerSnapshots: {}
       });
+      useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
     });
   });
 
@@ -226,7 +228,7 @@ describe('PredictionsEventDetail', () => {
 
     fireEvent.click(screen.getByText('50bps'));
     fireEvent.click(screen.getByTestId('predictions-detail-watchlist-btn'));
-    expect(usePredictionsStore.getState().watchlist).toContain(105);
+    expect(useMarketsWatchlistStore.getState().isWatchlisted('predictions', '105')).toBe(true);
 
     fireEvent.click(screen.getByTestId('predictions-detail-buy-no'));
     expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();

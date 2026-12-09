@@ -90,17 +90,35 @@ export async function collectScreenAudit(
       return rect.width > 0.5 && rect.height > 0.5;
     };
 
+    const colorCache = new Map<string, [number, number, number, number]>();
+    const colorCanvas = document.createElement('canvas');
+    colorCanvas.width = 1;
+    colorCanvas.height = 1;
+    const colorCtx = colorCanvas.getContext('2d', { willReadFrequently: true });
+
     const parseRgba = (str: string): [number, number, number, number] => {
       const m = str.match(/rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i);
-      if (!m) return [0, 0, 0, 0];
-      const r = Number(m[1]);
-      const g = Number(m[2]);
-      const b = Number(m[3]);
-      let a = 1;
-      if (m[4] !== undefined) {
-        a = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+      if (m) {
+        const r = Number(m[1]);
+        const g = Number(m[2]);
+        const b = Number(m[3]);
+        let a = 1;
+        if (m[4] !== undefined) {
+          a = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+        }
+        return [r, g, b, Number.isFinite(a) ? a : 1];
       }
-      return [r, g, b, Number.isFinite(a) ? a : 1];
+      if (!str || str === 'transparent' || !colorCtx) return [0, 0, 0, 0];
+      const cached = colorCache.get(str);
+      if (cached) return cached;
+      colorCtx.clearRect(0, 0, 1, 1);
+      colorCtx.fillStyle = '#000000';
+      colorCtx.fillStyle = str;
+      colorCtx.fillRect(0, 0, 1, 1);
+      const data = colorCtx.getImageData(0, 0, 1, 1).data;
+      const rgba: [number, number, number, number] = [data[0] ?? 0, data[1] ?? 0, data[2] ?? 0, (data[3] ?? 0) / 255];
+      colorCache.set(str, rgba);
+      return rgba;
     };
 
     const blendOver = (

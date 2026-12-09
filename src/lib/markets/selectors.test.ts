@@ -137,6 +137,25 @@ describe('markets selectors', () => {
       { spot: SPOT, perps: PERPS, predictions: PREDICTIONS, perpsAvailable: true, predictionsAvailable: true }
     );
     expect(related.map(r => r.kind)).toEqual(['perps', 'predictions']);
+    expect(related[0]).toMatchObject({
+      subtitleKind: 'perps',
+      maxLeverage: 50,
+      metricLabel: '$3,500.00'
+    });
+    expect(related[1]).toMatchObject({
+      subtitleKind: 'predictions',
+      metricLabel: '62¢'
+    });
+
+    const relatedFromPerp = selectRelatedMarkets(
+      { kind: 'perps', id: 'ETH', symbol: 'ETH' },
+      { spot: SPOT, perps: PERPS, predictions: PREDICTIONS, perpsAvailable: true, predictionsAvailable: true }
+    );
+    expect(relatedFromPerp[0]).toMatchObject({
+      kind: 'spot',
+      subtitleKind: 'spot-swap',
+      metricLabel: '$3,500.00'
+    });
 
     const movers = selectPulseMovers(SPOT, PERPS, { perpsAvailable: true, limit: 4 });
     expect(movers[0]?.symbol).toBe('MIDEN');

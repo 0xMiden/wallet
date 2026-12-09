@@ -108,6 +108,8 @@ describe('PerpsOrderEntry', () => {
       statuses: [{ filled: { totalSz: '0.01', avgPx: '100000', oid: 77 } }]
     });
     usePerpsStore.setState({
+      prefsHydrated: true,
+      acceptedTermsVersion: 'v1',
       proMode: false,
       slippageBps: 50,
       feedStale: false,
@@ -137,6 +139,14 @@ describe('PerpsOrderEntry', () => {
         }
       }
     });
+  });
+
+  it('fails closed with PerpsOnboarding before allowing order entry when terms are unaccepted', () => {
+    usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-order-swipe')).not.toBeInTheDocument();
   });
 
   it('caps leverage slider, computes One-Way net preview, validates SL vs Liq, and places order via SwipeToConfirm', async () => {

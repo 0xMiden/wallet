@@ -63,6 +63,8 @@ export interface PredictionsPrefsScope {
   networkScope?: string | null;
 }
 
+let lastPrefsScope: PredictionsPrefsScope | undefined;
+
 export function buildPredictionsPrefsStorageKey(
   accountPublicKey?: string | null,
   networkScope?: string | null
@@ -271,6 +273,9 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     exposureChecking: true,
 
     async hydratePrefs(scope) {
+      if (scope !== undefined) {
+        lastPrefsScope = scope;
+      }
       const scopeKey = buildPredictionsPrefsStorageKey(scope?.accountPublicKey, scope?.networkScope);
       const state = get();
       if (state.prefsHydratedScopeKey === scopeKey) return;
@@ -511,6 +516,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     },
 
     resetOnLock() {
+      lastPrefsScope = undefined;
       for (const hook of activeWsResetHooks) {
         try {
           hook();
@@ -583,7 +589,7 @@ if (isExtension()) {
         const currentKey = usePredictionsStore.getState().prefsScopeKey;
         if (currentKey && currentKey in changes) {
           usePredictionsStore.setState({ prefsHydratedScopeKey: null });
-          void usePredictionsStore.getState().hydratePrefs();
+          void usePredictionsStore.getState().hydratePrefs(lastPrefsScope);
         }
       });
     })

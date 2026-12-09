@@ -5,6 +5,7 @@ import { useReducedMotion } from 'framer-motion';
 import { PageActiveContext, usePageActive } from 'app/layouts/page-active';
 import { cancelSpring, durations, playKeyframes } from 'lib/animation';
 import type { MarketLensId } from 'lib/markets/types';
+import { cn } from 'lib/ui/util';
 
 export interface MarketLensPaneDescriptor {
   id: MarketLensId;
@@ -61,7 +62,8 @@ export const MarketLensPanes: FC<{
   panes: readonly MarketLensPaneDescriptor[];
   activeLens: MarketLensId;
   searchActive: boolean;
-}> = ({ panes, activeLens, searchActive }) => {
+  className?: string;
+}> = ({ panes, activeLens, searchActive, className }) => {
   const parentActive = usePageActive();
   const reduceMotion = useReducedMotion();
   const visitedRef = useRef(new Set<MarketLensId>([activeLens]));
@@ -115,7 +117,7 @@ export const MarketLensPanes: FC<{
   }, [activeLens, panes, reduceMotion, searchActive]);
 
   return (
-    <div ref={containerRef} className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={containerRef} className={cn('relative flex min-h-0 flex-1 flex-col', className)}>
       {panes.map(pane => {
         if (!visitedRef.current.has(pane.id)) return null;
         const isCurrent = pane.id === activeLens && !searchActive;

@@ -3,7 +3,14 @@ import React, { KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, 
 import { useReducedMotion } from 'framer-motion';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { cancelSpring, playSpring, tabBarMotion, useCompositorPress, useCompositorTabIconPop } from 'lib/animation';
+import {
+  cancelSpring,
+  isPrimaryPress,
+  playSpring,
+  tabBarMotion,
+  useCompositorPress,
+  useCompositorTabIconPop
+} from 'lib/animation';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
@@ -32,32 +39,46 @@ export interface MarketsLensRailProps {
   'data-testid'?: string;
 }
 
-const BUBBLE_INSET_X = 2;
+const BUBBLE_INSET_X = 0;
 const BUBBLE_INSET_Y = 4;
 const SIZE_TOLERANCE_PX = 1;
+const LENS_PRESS_SCALE = 0.96;
 
-const LENS_SHEENS: ReadonlyArray<{ id: MarketLensId; sheenClass: string; barClass: string }> = [
+const LENS_OPTICS: ReadonlyArray<{
+  id: MarketLensId;
+  sheenClass: string;
+  rimClass: string;
+  activeInkClass: string;
+}> = [
   {
     id: 'pulse',
-    sheenClass: 'bg-gradient-to-b from-black/[0.03] to-transparent dark:from-white/[0.06]',
-    barClass: 'bg-ink/70'
+    sheenClass: 'lens-sheen-pulse',
+    rimClass: 'ring-hairline',
+    activeInkClass: 'text-ink'
   },
   {
     id: 'spot',
-    sheenClass: 'bg-accent-primary/[0.11] dark:bg-accent-primary/[0.17]',
-    barClass: 'bg-accent-primary'
+    sheenClass: 'lens-sheen-spot',
+    rimClass: 'ring-accent-primary/25 dark:ring-accent-primary/30',
+    activeInkClass: 'text-accent-tint-ink'
   },
   {
     id: 'perps',
-    sheenClass: 'bg-accent-perps/[0.12] dark:bg-accent-perps/[0.18]',
-    barClass: 'bg-accent-perps'
+    sheenClass: 'lens-sheen-perps',
+    rimClass: 'ring-accent-perps/25 dark:ring-accent-perps/30',
+    activeInkClass: 'text-accent-perps-ink'
   },
   {
     id: 'predictions',
-    sheenClass: 'bg-accent-predictions/[0.13] dark:bg-accent-predictions/[0.18]',
-    barClass: 'bg-accent-predictions'
+    sheenClass: 'lens-sheen-predictions',
+    rimClass: 'ring-accent-predictions/25 dark:ring-accent-predictions/30',
+    activeInkClass: 'text-accent-predictions-ink'
   }
 ];
+
+const ACTIVE_INK_BY_ID: Readonly<Record<MarketLensId, string>> = Object.fromEntries(
+  LENS_OPTICS.map(entry => [entry.id, entry.activeInkClass])
+) as Record<MarketLensId, string>;
 
 function slideFrame(first: DOMRect, last: { x: number; y: number; width: number; height: number }) {
   const dx = first.left + first.width / 2 - (last.x + last.width / 2);
@@ -105,9 +126,9 @@ const LensButton: React.FC<LensButtonProps> = ({
   const iconRef = useRef<HTMLSpanElement>(null);
 
   const buttonPress = useCompositorPress(btnRef, {
-    scale: tabBarMotion.pressScale,
+    scale: LENS_PRESS_SCALE,
     transition: tabBarMotion.press,
-    enabled: !reduceMotion && !active && !option.disabled
+    enabled: !reduceMotion && !option.disabled
   });
 
   useCompositorTabIconPop(iconRef, active && !searchMode && Boolean(option.icon));
@@ -119,9 +140,11 @@ const LensButton: React.FC<LensButtonProps> = ({
   };
 
   const handlePointerEnd = () => {
+    buttonPress.onPointerUp();
     if (active) onPressEnd();
-    else buttonPress.onPointerUp();
   };
+
+  const accessibleLabel = option.badge !== undefined ? `${option.label}, ${option.badge}` : undefined;
 
   return (
     <button
@@ -132,25 +155,33 @@ const LensButton: React.FC<LensButtonProps> = ({
       type="button"
       role="radio"
       aria-checked={active}
+      aria-label={accessibleLabel}
       tabIndex={active ? 0 : -1}
       disabled={option.disabled}
       data-testid={option['data-testid'] ?? `markets-lens-${option.id}`}
       onClick={handleClick}
-      onPointerDown={() => {
-        if (option.disabled) return;
+      onKeyDown={e => {
+        if ((e.key === 'Enter' || e.key === ' ') && !option.disabled) {
+          e.preventDefault();
+          handleClick();
+        }
+      }}
+      onPointerDown={e => {
+        if (option.disabled || !isPrimaryPress(e)) return;
+        buttonPress.onPointerDown(e);
         if (active) onPressStart();
-        else buttonPress.onPointerDown();
       }}
       onPointerUp={handlePointerEnd}
       onPointerCancel={handlePointerEnd}
       onPointerLeave={handlePointerEnd}
+      onBlur={handlePointerEnd}
       className={cn(
-        'relative z-10 flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full whitespace-nowrap',
-        variant === 'compact' ? 'grow shrink-0 basis-auto px-2.5' : 'px-3.5',
+        'relative z-10 flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full whitespace-nowrap',
+        variant === 'compact' ? 'grow shrink-0 basis-auto gap-1 px-2.5' : 'gap-1.5 px-3.5',
         'motion-safe:transition-colors motion-safe:duration-200',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-primary/40',
         'disabled:cursor-default disabled:opacity-45',
-        active ? 'text-ink' : 'text-muted hover:text-ink'
+        active ? ACTIVE_INK_BY_ID[option.id] : 'text-lens-muted [@media(hover:hover)]:hover:text-ink'
       )}
     >
       {option.icon && variant === 'command' && (
@@ -160,8 +191,12 @@ const LensButton: React.FC<LensButtonProps> = ({
       )}
       <span className="text-pill font-semibold whitespace-nowrap">{option.label}</span>
       {option.badge !== undefined && (
-        <span className={cn('text-badge font-medium tabular-nums', active ? 'text-ink/80' : 'text-muted')}>
-          ({option.badge})
+        <span
+          aria-hidden="true"
+          data-testid={`markets-lens-count-${option.id}`}
+          className={cn('text-badge font-medium tabular-nums', active ? 'opacity-90' : 'text-lens-muted')}
+        >
+          {option.badge}
         </span>
       )}
     </button>
@@ -187,6 +222,8 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
   const shownAt = useRef<MarketLensId | null>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
 
+  const [pressed, setPressed] = useState(false);
+
   const optionsKey = options.map(o => `${o.id}:${o.label}:${o.badge ?? ''}`).join('\n');
 
   const registerRef = useCallback((id: MarketLensId, el: HTMLButtonElement | null) => {
@@ -195,10 +232,20 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
   }, []);
 
   const slotPress = useCompositorPress(slotRef, {
-    scale: tabBarMotion.pressScale,
+    scale: LENS_PRESS_SCALE,
     transition: tabBarMotion.press,
     enabled: !reduceMotion
   });
+
+  const handleSlotPressStart = useCallback(() => {
+    setPressed(true);
+    slotPress.onPointerDown();
+  }, [slotPress]);
+
+  const handleSlotPressEnd = useCallback(() => {
+    setPressed(false);
+    slotPress.onPointerUp();
+  }, [slotPress]);
 
   const syncScrollEdges = useCallback(() => {
     const el = scrollRef.current;
@@ -213,14 +260,15 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
     setEdges(prev => (prev.left === left && prev.right === right ? prev : { left, right }));
   }, []);
 
-  useMouseDragScroll(scrollRef, edges.left || edges.right);
+  const mouseDrag = useMouseDragScroll(scrollRef, edges.left || edges.right);
 
   const placeSlot = useCallback(
     (animateSlide: boolean) => {
       const slot = slotRef.current;
       const el = bubbleRef.current;
+      const track = trackRef.current;
       const tab = tabsRef.current.get(value);
-      if (!slot || !el || !tab) {
+      if (!slot || !el || !tab || !track) {
         if (slot) slot.hidden = true;
         shownAt.current = null;
         if (el) cancelSpring(el);
@@ -234,10 +282,13 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
         slot.style.removeProperty('transform');
       }
 
+      const trackRect = track.getBoundingClientRect();
+      const target = tab.getBoundingClientRect();
+      const relativeLeft = trackRect.width > 0 ? target.left - trackRect.left : tab.offsetLeft;
       const width = Math.max(0, tab.offsetWidth - 2 * BUBBLE_INSET_X);
       const height = Math.max(0, tab.offsetHeight - 2 * BUBBLE_INSET_Y);
       slot.hidden = false;
-      slot.style.left = `${tab.offsetLeft + BUBBLE_INSET_X}px`;
+      slot.style.left = `${relativeLeft + BUBBLE_INSET_X}px`;
       slot.style.top = `${tab.offsetTop + BUBBLE_INSET_Y}px`;
       slot.style.width = `${width}px`;
       slot.style.height = `${height}px`;
@@ -248,10 +299,9 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
         return;
       }
 
-      const target = tab.getBoundingClientRect();
       const last = {
-        x: target.left + target.width / 2 - width / 2,
-        y: target.top + target.height / 2 - height / 2,
+        x: target.left + BUBBLE_INSET_X,
+        y: target.top + BUBBLE_INSET_Y,
         width,
         height
       };
@@ -267,7 +317,21 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
     const activeTab = tabsRef.current.get(value);
     const scroller = scrollRef.current;
     if (activeTab && scroller && scroller.scrollWidth > scroller.clientWidth + 2) {
-      activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+      const sRect = scroller.getBoundingClientRect();
+      const tRect = activeTab.getBoundingClientRect();
+      let nextScrollLeft = scroller.scrollLeft;
+      if (tRect.left < sRect.left + 8) {
+        nextScrollLeft -= sRect.left + 8 - tRect.left;
+      } else if (tRect.right > sRect.right - 8) {
+        nextScrollLeft += tRect.right - (sRect.right - 8);
+      }
+      if (nextScrollLeft !== scroller.scrollLeft) {
+        if (typeof scroller.scrollTo === 'function') {
+          scroller.scrollTo({ left: nextScrollLeft, behavior: reduceMotion ? 'auto' : 'smooth' });
+        } else {
+          scroller.scrollLeft = nextScrollLeft;
+        }
+      }
     }
   }, [value, optionsKey, reduceMotion, placeSlot, syncScrollEdges]);
 
@@ -294,16 +358,19 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const enabledIndices = options.flatMap((o, idx) => (o.disabled ? [] : [idx]));
-    const activeIndex = options.findIndex(o => o.id === value);
-    const currentEnabledPos = Math.max(0, enabledIndices.indexOf(activeIndex));
+    const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
+    const focusedIndex = options.findIndex(o => tabsRef.current.get(o.id) === activeElement);
+    const originIndex = focusedIndex >= 0 ? focusedIndex : options.findIndex(o => o.id === value);
+    const currentEnabledPos = Math.max(0, enabledIndices.indexOf(originIndex));
     const targetEnabledPos = radioGroupKeyTarget(e.key, enabledIndices.length, currentEnabledPos);
     if (targetEnabledPos === null) return;
     e.preventDefault();
     const nextOption = options[enabledIndices[targetEnabledPos]!];
-    if (!nextOption || nextOption.id === value) return;
+    if (!nextOption) return;
+    tabsRef.current.get(nextOption.id)?.focus();
+    if (nextOption.id === value) return;
     hapticSelection();
     onChange(nextOption.id);
-    tabsRef.current.get(nextOption.id)?.focus();
   };
 
   return (
@@ -313,7 +380,7 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
       data-variant={variant}
       data-search-mode={searchMode ? 'true' : 'false'}
       className={cn(
-        'relative rounded-full bg-well ring-1 ring-inset ring-hairline',
+        'relative rounded-full bg-well shadow-well',
         variant === 'compact' ? 'w-full' : 'w-fit max-w-full',
         className
       )}
@@ -321,10 +388,12 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
       <div
         ref={scrollRef}
         role="radiogroup"
+        aria-orientation="horizontal"
         aria-label={ariaLabel}
         onKeyDown={handleKeyDown}
         onScroll={syncScrollEdges}
-        className="overflow-x-auto no-scrollbar rounded-full"
+        {...mouseDrag}
+        className="overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x overscroll-x-contain rounded-full"
       >
         <div
           ref={trackRef}
@@ -333,14 +402,14 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
           <span ref={slotRef} hidden aria-hidden="true" className="pointer-events-none absolute z-0">
             <span
               ref={bubbleRef}
+              data-pressed={pressed ? 'true' : 'false'}
               className={cn(
                 'relative block size-full overflow-hidden rounded-full bg-lens-raised',
-                'shadow-[0_1px_2px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.05),inset_0_1px_0_rgba(255,255,255,0.72)]',
-                'dark:shadow-[0_1px_2px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)]',
-                'ring-1 ring-black/[0.06] dark:ring-white/[0.08]'
+                pressed ? 'shadow-lens-pressed' : 'shadow-lens',
+                'motion-safe:transition-shadow motion-safe:duration-150'
               )}
             >
-              {LENS_SHEENS.map(entry => {
+              {LENS_OPTICS.map(entry => {
                 const isCurrent = entry.id === value;
                 return (
                   <React.Fragment key={entry.id}>
@@ -355,9 +424,9 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
                     />
                     <span
                       className={cn(
-                        'pointer-events-none absolute bottom-[3px] left-1/2 h-[2px] w-4 -translate-x-1/2 rounded-full',
+                        'pointer-events-none absolute inset-0 rounded-full ring-1 ring-inset',
                         'motion-safe:transition-opacity motion-safe:duration-200',
-                        entry.barClass,
+                        entry.rimClass,
                         isCurrent ? 'opacity-100' : 'opacity-0'
                       )}
                     />
@@ -375,8 +444,8 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
               variant={variant}
               searchMode={searchMode}
               onSelect={onChange}
-              onPressStart={slotPress.onPointerDown}
-              onPressEnd={slotPress.onPointerUp}
+              onPressStart={handleSlotPressStart}
+              onPressEnd={handleSlotPressEnd}
               registerRef={registerRef}
             />
           ))}

@@ -1,0 +1,163 @@
+import React from 'react';
+
+import { fireEvent, render, screen } from '@testing-library/react';
+
+import type { MarketSearchResult } from 'lib/markets/types';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { navigate } from 'lib/woozie';
+
+import { MarketsSearchOverlay } from './MarketsSearchOverlay';
+
+jest.mock('lib/woozie', () => ({
+  navigate: jest.fn()
+}));
+
+const RESULTS: MarketSearchResult[] = [
+  {
+    kind: 'spot',
+    key: 'spot:faucet-btc',
+    score: 10,
+    spot: {
+      kind: 'spot',
+      tokenId: 'faucet-btc',
+      canonicalTokenId: 'faucet-btc',
+      symbol: 'BTC',
+      title: 'Bitcoin',
+      decimals: 8,
+      priceSymbol: 'BTC',
+      priceUsd: 98420,
+      change24hPct: 2.15,
+      balance: 0,
+      balanceUsd: 0,
+      verified: true,
+      swappable: true
+    }
+  },
+  {
+    kind: 'perps',
+    key: 'perps:BTC',
+    score: 9,
+    perp: {
+      assetIndex: 0,
+      coin: 'BTC',
+      szDecimals: 4,
+      maxLeverage: 40,
+      onlyIsolated: false,
+      markPx: '98420',
+      oraclePx: '98420',
+      midPx: '98420',
+      prevDayPx: '96200',
+      change24hPct: 2.31,
+      dayNtlVlm: '1000000',
+      openInterest: '10',
+      fundingRate: '0.0001',
+      nextFundingTime: 0
+    }
+  },
+  {
+    kind: 'predictions',
+    key: 'predictions:101',
+    score: 8,
+    prediction: {
+      venue: 'hyperliquid-hip4',
+      outcomeId: 101,
+      title: 'Will BTC close above $100,000?',
+      shortLabel: 'BTC > $100k',
+      description: 'Resolves Yes if BTC exceeds $100k.',
+      category: 'crypto',
+      sideSpecs: [
+        { side: 0, label: 'Yes', shortLabel: 'Yes', encoding: 0, coin: '#101Y', balanceCoin: '#101Y', assetId: 1 },
+        { side: 1, label: 'No', shortLabel: 'No', encoding: 1, coin: '#101N', balanceCoin: '#101N', assetId: 2 }
+      ],
+      yesPx: '0.64',
+      noPx: '0.36',
+      prevYesPx: '0.58',
+      change24hPct: 6.7,
+      dayNtlVlm: '500000',
+      midPx: '0.64',
+      markPx: '0.64',
+      settled: false
+    }
+  }
+];
+
+describe('MarketsSearchOverlay', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    useMarketsWatchlistStore.setState({
+      hydrated: true,
+      items: [],
+      recentSearches: ['SOL'],
+      activeLens: 'pulse'
+    });
+  });
+
+  it('shows trending & recent chips when query is empty and supports clearing recents', () => {
+    const onPickRecent = jest.fn();
+    render(
+      <MarketsSearchOverlay
+        query=""
+        activeLens="pulse"
+        results={RESULTS}
+        onPickRecent={onPickRecent}
+        onClearSearch={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('markets-trending-chip-BTC')).toBeInTheDocument();
+    expect(screen.getByTestId('markets-trending-chip-MIDEN')).toBeInTheDocument();
+    expect(screen.getByTestId('markets-recent-chip-SOL')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('markets-trending-chip-BTC'));
+    expect(onPickRecent).toHaveBeenCalledWith('BTC');
+
+    fireEvent.click(screen.getByRole('button', { name: 'clear' }));
+    expect(useMarketsWatchlistStore.getState().recentSearches).toEqual([]);
+  });
+
+  it('displays 24h deltas, localized perp ticker, and supports ArrowDown/ArrowUp/Enter keyboard nav', () => {
+    render(
+      <MarketsSearchOverlay
+        query="btc"
+        activeLens="pulse"
+        results={RESULTS}
+        onPickRecent={jest.fn()}
+        onClearSearch={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText('+2.15%')).toBeInTheDocument();
+    expect(screen.getByTestId('search-result-perps-BTC')).toHaveTextContent('marketsPerpTicker');
+    expect(screen.getByText('+2.31%')).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(screen.getByTestId('search-result-spot-BTC')).toHaveAttribute('data-highlighted', 'true');
+
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(screen.getByTestId('search-result-perps-BTC')).toHaveAttribute('data-highlighted', 'true');
+
+    fireEvent.keyDown(window, { key: 'ArrowUp' });
+    expect(screen.getByTestId('search-result-spot-BTC')).toHaveAttribute('data-highlighted', 'true');
+
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/perps/market/BTC');
+  });
+
+  it('renders empty-match state with Clear Search CTA', () => {
+    const onClearSearch = jest.fn();
+    render(
+      <MarketsSearchOverlay
+        query="nonexistent"
+        activeLens="pulse"
+        results={[]}
+        onPickRecent={jest.fn()}
+        onClearSearch={onClearSearch}
+      />
+    );
+
+    expect(screen.getByTestId('markets-search-empty')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'marketsClearSearch' }));
+    expect(onClearSearch).toHaveBeenCalled();
+  });
+});

@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_PUB,
   ACTIVE_PREDICTIONS_SNAPSHOT,
   buildBookForMid,
   buildCandlesForMid,
@@ -7,7 +8,6 @@ import {
   FIXTURE_GROUPS,
   FIXTURE_MARKETS,
   FIXTURE_PERPS_ACTIVE_SNAPSHOT,
-  FIXTURE_PERPS_EMPTY_SNAPSHOT,
   FIXTURE_PERPS_MARKETS,
   FIXTURE_PERPS_MIDS,
   getVisualFixtureMode,
@@ -15,17 +15,20 @@ import {
   SPOT_FAUCET_MIDEN,
   type VisualFixtureMode
 } from './stubs';
-import { useMarketsWatchlistStore } from '../../../src/lib/markets/watchlist-store';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from '../../../src/lib/markets/watchlist-store';
 import { usePerpsStore } from '../../../src/lib/perps/store';
-import { usePredictionsStore } from '../../../src/lib/predictions/store';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from '../../../src/lib/predictions/store';
 
 export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixtureMode()): void {
   const onboarding = mode === 'onboarding';
   const loading = mode === 'loading';
+  const predictionsLoading = mode === 'predictions-loading';
   const closeOnly = mode === 'closeOnly';
+  const predPrefsKey = buildPredictionsPrefsStorageKey(ACCOUNT_PUB, 'testnet');
 
   useMarketsWatchlistStore.setState({
     hydrated: true,
+    storageKey: buildWatchlistStorageKey(ACCOUNT_PUB),
     items: [
       { key: `spot:${SPOT_FAUCET_MIDEN}`, kind: 'spot', id: SPOT_FAUCET_MIDEN, addedAt: NOW_MS - DAY_MS },
       { key: 'perps:BTC', kind: 'perps', id: 'BTC', addedAt: NOW_MS - DAY_MS + 1 },
@@ -36,13 +39,15 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
   });
 
   usePerpsStore.setState({
-    loaded: !loading,
+    loaded: !loading && !onboarding,
+    prefsHydrated: !loading,
     burnerLoadError: null,
     closeOnly,
     acceptedTermsVersion: onboarding || loading ? undefined : '1',
-    burners: [{ index: 0, address: BURNER_0, alias: 'Perps 1', createdAt: NOW_MS - 7 * DAY_MS }],
+    burners:
+      onboarding || loading ? [] : [{ index: 0, address: BURNER_0, alias: 'Perps 1', createdAt: NOW_MS - 7 * DAY_MS }],
     activeBurnerIndex: 0,
-    burnerSnapshots: loading ? {} : { 0: onboarding ? FIXTURE_PERPS_EMPTY_SNAPSHOT : FIXTURE_PERPS_ACTIVE_SNAPSHOT },
+    burnerSnapshots: onboarding || loading ? {} : { 0: FIXTURE_PERPS_ACTIVE_SNAPSHOT },
     hasAnyExposure: !onboarding && !loading,
     totalExposureUsd: onboarding || loading ? 0 : 1485.4,
     markets: FIXTURE_PERPS_MARKETS,
@@ -51,14 +56,18 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
   });
 
   usePredictionsStore.setState({
-    loaded: true,
+    loaded: !predictionsLoading && !onboarding,
+    prefsScopeKey: predPrefsKey,
+    prefsHydratedScopeKey: predictionsLoading ? null : predPrefsKey,
     exposureChecking: false,
     burnerLoadError: null,
     closeOnly,
     acceptedTermsVersion: onboarding ? undefined : '1',
-    burners: [{ index: 0, address: BURNER_0, alias: 'Predictions 1', createdAt: NOW_MS - 7 * DAY_MS }],
+    burners: onboarding
+      ? []
+      : [{ index: 0, address: BURNER_0, alias: 'Predictions 1', createdAt: NOW_MS - 7 * DAY_MS }],
     activeBurnerIndex: 0,
-    burnerSnapshots: { 0: ACTIVE_PREDICTIONS_SNAPSHOT },
+    burnerSnapshots: onboarding || predictionsLoading ? {} : { 0: ACTIVE_PREDICTIONS_SNAPSHOT },
     markets: FIXTURE_MARKETS,
     questionGroups: FIXTURE_GROUPS,
     settledOutcomes: {},
@@ -72,8 +81,9 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
     },
     watchlist: [101],
     hasActiveTransfers: false,
-    hasAnyExposure: true,
-    totalExposureUsd: 247,
+    hasAnyExposure: !onboarding && !predictionsLoading,
+    hasRestoredBurners: false,
+    totalExposureUsd: onboarding || predictionsLoading ? 0 : 247,
     wsStatus: 'connected',
     lastMidUpdateAt: NOW_MS,
     feedStale: false

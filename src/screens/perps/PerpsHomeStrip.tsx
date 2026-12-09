@@ -3,10 +3,13 @@ import React, { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { usePerpsStore } from 'lib/perps/store';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
+
+import { formatSignedUsd } from './formatters';
 
 export interface PerpsHomeStripProps {
   reveal?: boolean;
@@ -41,7 +44,7 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
   }
 
   const pnlPositive = totalUnrealizedPnl >= 0;
-  const pnlText = `${pnlPositive ? '+' : '-'}$${Math.abs(totalUnrealizedPnl).toFixed(2)}`;
+  const pnlText = formatSignedUsd(totalUnrealizedPnl);
 
   return (
     <div data-home-reveal={reveal ? '' : undefined}>
@@ -62,7 +65,7 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
           <span className="text-value text-ink">
-            {formatPrivateAmount(`$${totalExposureUsd.toFixed(2)}`, hideBalances)}
+            {formatPrivateAmount(formatUsdDisplay(totalExposureUsd), hideBalances)}
           </span>
           <span
             className={cn(

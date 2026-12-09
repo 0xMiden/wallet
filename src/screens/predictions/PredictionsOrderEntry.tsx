@@ -94,6 +94,8 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const burners = usePredictionsStore(s => s.burners);
   const burnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
+  const prefsScopeKey = usePredictionsStore(s => s.prefsScopeKey);
+  const prefsHydratedScopeKey = usePredictionsStore(s => s.prefsHydratedScopeKey);
 
   const [action, setAction] = useState<OrderAction>(initialAction);
   const [side, setSide] = useState<PredictionSideIndex>(initialSide);
@@ -269,9 +271,16 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const insufficientShares = action === 'sell' && sharesInt > availableShares;
   const belowMinNotional = action === 'buy' && sharesInt > 0 && estNotionalUsd < minNotionalUsd;
 
-  const termsVersion = predictionsConfig?.termsVersion ?? null;
-  const needsOnboarding =
-    action === 'buy' && !closeOnly && Boolean(termsVersion) && acceptedTermsVersion !== termsVersion;
+  const termsVersion = predictionsConfig?.termsVersion || 'v1';
+  const prefsHydrating = prefsScopeKey === null || prefsHydratedScopeKey !== prefsScopeKey;
+  const needsOnboarding = action === 'buy' && !closeOnly && acceptedTermsVersion !== termsVersion;
+
+  useEffect(() => {
+    if (prefsHydrating) return;
+    if (needsOnboarding) {
+      setOnboardingOpen(true);
+    }
+  }, [needsOnboarding, prefsHydrating]);
 
   const emptyMarketBook = orderType === 'market' && mergedBook !== undefined && relevantLevels.length === 0;
   const canSubmit =
@@ -306,8 +315,10 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   };
 
   const handleSubmit = async () => {
-    if (needsOnboarding && termsVersion) {
-      setOnboardingOpen(true);
+    if (needsOnboarding) {
+      if (!prefsHydrating) {
+        setOnboardingOpen(true);
+      }
       return;
     }
     if (!canSubmit || !venueClient || !activeBurner || !outcome || !accountPublicKey || submittingRef.current) return;

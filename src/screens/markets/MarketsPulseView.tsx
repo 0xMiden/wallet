@@ -1,4 +1,4 @@
-import React, { FC, useMemo } from 'react';
+import React, { FC, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -6,9 +6,15 @@ import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, CardButton, Pill, SectionHeader, Sparkline } from 'components/ui';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
 import { buildStarterWatchlistItems, resolvePerpsChange24hPct, selectPulseMovers } from 'lib/markets/selectors';
+import {
+  formatCentsOrDash,
+  formatPriceOrDash,
+  formatSignedDeltaPct,
+  resolveSparklineSeries,
+  venueDotClass
+} from 'lib/markets/sparkline';
 import type { MarketKind, MarketLensId, SpotMarketRow } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import type { PerpsMarket } from 'lib/perps/types';
@@ -41,6 +47,8 @@ interface ResolvedWatchlistEntry {
   tokenId?: string;
 }
 
+const DEFAULT_WATCHLIST_PREVIEW_COUNT = 4;
+
 export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
   spotRows,
   perpsMarkets,
@@ -52,19 +60,9 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
 }) => {
   const { t } = useTranslation();
   const isCommand = useFlowPresentation() === 'command';
+  const [showAllWatchlist, setShowAllWatchlist] = useState(false);
   const watchlistItems = useMarketsWatchlistStore(s => s.items);
   const seedStarterWatchlist = useMarketsWatchlistStore(s => s.seedStarterWatchlist);
-
-  const movers = useMemo(
-    () => selectPulseMovers(spotRows, perpsMarkets, { perpsAvailable, limit: 6 }),
-    [perpsAvailable, perpsMarkets, spotRows]
-  );
-
-  const sparklineSymbols = useMemo(
-    () => movers.map(m => m.sparklineSymbol).filter((s): s is string => Boolean(s)),
-    [movers]
-  );
-  const sparklines = useCachedSpotSparklines(sparklineSymbols, displayPrices);
 
   const resolvedWatchlist = useMemo(() => {
     const spotMap = new Map(spotRows.map(r => [r.canonicalTokenId, r] as const));
@@ -83,7 +81,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
           id: item.id,
           title: s.title,
           subtitle: s.title.trim().toUpperCase() === s.symbol.trim().toUpperCase() ? t('marketsVenueSpot') : s.symbol,
-          priceLabel: s.priceUsd !== undefined ? formatUsdDisplay(s.priceUsd) : '—',
+          priceLabel: formatPriceOrDash(s.priceUsd),
           deltaPct: s.change24hPct,
           route: `/token-detail/${encodeURIComponent(s.tokenId)}?from=markets`,
           tokenId: s.tokenId
@@ -95,23 +93,22 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
           kind: 'perps',
           key: item.key,
           id: item.id,
-          title: `${p.coin}-PERP`,
-          subtitle: `${p.maxLeverage}x`,
-          priceLabel: formatUsdDisplay(p.markPx),
+          title: t('marketsPerpTicker', { coin: p.coin }),
+          subtitle: t('marketsMaxLeverageBadge', { leverage: p.maxLeverage }),
+          priceLabel: formatPriceOrDash(p.markPx),
           deltaPct: resolvePerpsChange24hPct(p),
           route: `/perps/market/${encodeURIComponent(p.coin)}`
         });
       } else if (item.kind === 'predictions' && predictionsAvailable) {
         const pr = predMap.get(item.id);
         if (!pr) continue;
-        const yesCents = Math.round(Number(pr.yesPx) * 100);
         out.push({
           kind: 'predictions',
           key: item.key,
           id: item.id,
           title: pr.shortLabel || pr.title,
           subtitle: t('marketsVenuePredict'),
-          priceLabel: Number.isFinite(yesCents) ? `${yesCents}¢` : '—',
+          priceLabel: formatCentsOrDash(pr.yesPx),
           deltaPct: Number.isFinite(pr.change24hPct) ? pr.change24hPct : undefined,
           route: `/predictions/event/${pr.outcomeId}`
         });
@@ -119,6 +116,24 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
     }
     return out;
   }, [perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, spotRows, t, watchlistItems]);
+
+  const allMovers = useMemo(
+    () => selectPulseMovers(spotRows, perpsMarkets, { perpsAvailable, limit: 12 }),
+    [perpsAvailable, perpsMarkets, spotRows]
+  );
+
+  // Deduplicate Top Movers against visible Watchlist rows when enough distinct movers exist
+  const movers = useMemo(() => {
+    const watchedKeys = new Set(resolvedWatchlist.map(w => w.key));
+    const distinct = allMovers.filter(m => !watchedKeys.has(m.key));
+    return (distinct.length >= 3 ? distinct : allMovers).slice(0, 6);
+  }, [allMovers, resolvedWatchlist]);
+
+  const sparklineSymbols = useMemo(
+    () => movers.map(m => m.sparklineSymbol).filter((s): s is string => Boolean(s)),
+    [movers]
+  );
+  const sparklines = useCachedSpotSparklines(sparklineSymbols, displayPrices);
 
   const featuredPrediction = useMemo(() => {
     if (!predictionsAvailable) return undefined;
@@ -137,20 +152,45 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
     [perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, spotRows]
   );
 
-  const venueDotClass = (kind: MarketKind) =>
-    kind === 'spot' ? 'bg-accent-primary' : kind === 'perps' ? 'bg-accent-perps' : 'bg-accent-predictions';
+  const outerPadding = isCommand ? 'px-0 pt-0 pb-6' : 'px-4 pt-1 pb-28';
+  const visibleWatchlist = showAllWatchlist
+    ? resolvedWatchlist
+    : resolvedWatchlist.slice(0, DEFAULT_WATCHLIST_PREVIEW_COUNT);
+  const canToggleWatchlist = resolvedWatchlist.length > DEFAULT_WATCHLIST_PREVIEW_COUNT;
+  const watchlistToggleLabel = showAllWatchlist
+    ? t('marketsShowLess')
+    : t('marketsShowAll', { count: resolvedWatchlist.length });
+  const liveLabel = t('marketsLiveStatus');
+
+  const featuredDeltaPct = featuredPrediction?.change24hPct ?? 0;
+  const featuredPillTone = featuredDeltaPct >= 0 ? 'positive' : 'negative';
+  const featuredDeltaText = formatSignedDeltaPct(featuredDeltaPct, 1);
+  const featuredYesLabel = featuredPrediction?.sideSpecs[0]?.shortLabel || t('predictionsYes');
+  const featuredNoLabel = featuredPrediction?.sideSpecs[1]?.shortLabel || t('predictionsNo');
+  const featuredYesCents = featuredPrediction ? Math.round(Number(featuredPrediction.yesPx) * 100) : 50;
+  const featuredNoCents = featuredPrediction ? Math.round(Number(featuredPrediction.noPx) * 100) : 50;
+  const featuredYesText = t('predictionsYesCents', { label: featuredYesLabel, cents: featuredYesCents });
+  const featuredNoText = t('predictionsNoCents', { label: featuredNoLabel, cents: featuredNoCents });
 
   return (
-    <div
-      data-testid="markets-pulse-view"
-      className={cn(isCommand ? 'px-6 py-4' : 'px-4 pt-1 pb-28', 'grid grid-cols-1 gap-4 lg:grid-cols-12')}
-    >
+    <div data-testid="markets-pulse-view" className={cn(outerPadding, 'grid grid-cols-1 gap-4 lg:grid-cols-12')}>
       <div className="space-y-4 lg:col-span-8">
         <section aria-label={t('marketsWatchlistTitle')} className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <SectionHeader size="md">{t('marketsWatchlistTitle')}</SectionHeader>
-            {resolvedWatchlist.length > 0 && (
-              <span className="text-badge font-medium text-muted tabular-nums">{resolvedWatchlist.length}</span>
+            {canToggleWatchlist ? (
+              <button
+                type="button"
+                data-testid="pulse-watchlist-show-all"
+                onClick={() => setShowAllWatchlist(prev => !prev)}
+                className="inline-flex h-11 items-center rounded-lg px-2 text-pill font-semibold text-accent-tint-ink hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40 dark:text-accent-primary"
+              >
+                {watchlistToggleLabel}
+              </button>
+            ) : (
+              resolvedWatchlist.length > 0 && (
+                <span className="text-badge font-medium text-muted tabular-nums">{resolvedWatchlist.length}</span>
+              )
             )}
           </div>
 
@@ -170,16 +210,11 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
               </Button>
             </Card>
           ) : (
-            <div className="overflow-hidden rounded-2xl bg-fill divide-y divide-hairline">
-              {resolvedWatchlist.slice(0, 5).map(entry => {
-                const deltaValid = typeof entry.deltaPct === 'number' && Number.isFinite(entry.deltaPct);
-                const deltaTone = !deltaValid
-                  ? 'text-muted'
-                  : entry.deltaPct! > 0
-                    ? 'text-positive-ink'
-                    : entry.deltaPct! < 0
-                      ? 'text-negative-ink'
-                      : 'text-muted';
+            <div className="divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">
+              {visibleWatchlist.map(entry => {
+                const spark = resolveSparklineSeries(undefined, entry.deltaPct);
+                const deltaText = formatSignedDeltaPct(entry.deltaPct, 2);
+                const dotClass = venueDotClass(entry.kind);
                 return (
                   <div
                     key={entry.key}
@@ -194,22 +229,20 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                       {entry.kind === 'spot' ? (
                         <TokenLogo faucetId={entry.tokenId} size="md" />
                       ) : (
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-fill-pressed">
-                          <span className={cn('size-2.5 rounded-full', venueDotClass(entry.kind))} />
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-fill-pressed text-tag font-semibold text-ink">
+                          {entry.kind === 'perps' ? entry.id.slice(0, 4) : t('marketsVenuePredict').slice(0, 1)}
                         </span>
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-row-title font-semibold text-ink">{entry.title}</div>
                         <div className="flex items-center gap-1.5 text-caption text-muted">
-                          <span className={cn('size-1.5 shrink-0 rounded-full', venueDotClass(entry.kind))} />
+                          <span className={cn('size-1.5 shrink-0 rounded-full', dotClass)} />
                           <span className="truncate">{entry.subtitle}</span>
                         </div>
                       </div>
                       <div className="shrink-0 text-right tabular-nums">
                         <div className="text-value font-semibold text-ink">{entry.priceLabel}</div>
-                        <div className={cn('text-caption font-semibold', deltaTone)}>
-                          {deltaValid ? `${entry.deltaPct! > 0 ? '+' : ''}${entry.deltaPct!.toFixed(2)}%` : '—'}
-                        </div>
+                        <div className={cn('text-caption font-semibold', spark.deltaTone)}>{deltaText}</div>
                       </div>
                     </button>
                     <WatchlistStarButton kind={entry.kind} id={entry.id} label={entry.title} />
@@ -227,7 +260,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
               type="button"
               data-testid="pulse-see-all-spot"
               onClick={() => onSelectLens('spot')}
-              className="inline-flex h-11 items-center px-2 text-pill font-semibold text-accent-tint-ink dark:text-accent-primary hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40 rounded-lg"
+              className="inline-flex h-11 items-center rounded-lg px-2 text-pill font-semibold text-accent-tint-ink hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40 dark:text-accent-primary"
             >
               {t('marketsSeeAll')}
             </button>
@@ -238,13 +271,22 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
               {t('marketsNoMoversYet')}
             </Card>
           ) : (
-            <div className="overflow-hidden rounded-2xl bg-fill divide-y divide-hairline">
+            <div className="divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">
               {movers.map(mover => {
-                const pts = mover.sparklineSymbol
+                const rawPts = mover.sparklineSymbol
                   ? sparklines?.get(mover.sparklineSymbol)?.points.map(p => p.value)
                   : undefined;
-                const up = mover.change24hPct >= 0;
-                const strokeVar = up ? 'var(--ds-positive-ink)' : 'var(--ds-negative-ink)';
+                const spark = resolveSparklineSeries(rawPts, mover.change24hPct);
+                const dotClass = venueDotClass(mover.kind);
+                const venueLabel = mover.kind === 'perps' ? t('marketsVenuePerp') : t('marketsVenueSpot');
+                const leverageSuffix = mover.maxLeverage
+                  ? ` · ${t('marketsMaxLeverageBadge', { leverage: mover.maxLeverage })}`
+                  : '';
+                const subtitleText = `${venueLabel}${leverageSuffix}`;
+                const priceText = formatPriceOrDash(mover.priceUsd);
+                const deltaText = formatSignedDeltaPct(mover.change24hPct, 2);
+                const titleText = mover.kind === 'perps' ? t('marketsPerpTicker', { coin: mover.symbol }) : mover.title;
+
                 return (
                   <div
                     key={mover.key}
@@ -259,43 +301,39 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                       {mover.kind === 'spot' ? (
                         <TokenLogo faucetId={mover.tokenId} size="md" />
                       ) : (
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-fill-pressed text-badge font-semibold text-ink">
-                          {mover.symbol.slice(0, 3)}
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-perps-tint text-tag font-semibold text-accent-perps-ink">
+                          {mover.symbol.slice(0, 4)}
                         </span>
                       )}
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-row-title font-semibold text-ink">{mover.title}</div>
+                        <div className="truncate text-row-title font-semibold text-ink">{titleText}</div>
                         <div className="flex items-center gap-1.5 whitespace-nowrap text-caption text-muted">
-                          <span className={cn('size-1.5 shrink-0 rounded-full', venueDotClass(mover.kind))} />
-                          <span className="whitespace-nowrap">
-                            {mover.kind === 'perps' ? t('marketsVenuePerp') : t('marketsVenueSpot')}
-                            {mover.maxLeverage ? ` • ${mover.maxLeverage}x` : ''}
-                          </span>
+                          <span className={cn('size-1.5 shrink-0 rounded-full', dotClass)} />
+                          <span className="whitespace-nowrap">{subtitleText}</span>
                         </div>
                       </div>
-                      {pts && pts.length >= 2 && (
-                        <div className="hidden min-[360px]:block shrink-0" aria-hidden="true">
+                      <div className="hidden min-[360px]:block shrink-0" aria-hidden="true">
+                        {spark.hasRealPoints ? (
                           <Sparkline
-                            points={pts}
-                            width={46}
+                            points={spark.points}
+                            minRange={spark.minRange}
+                            width={48}
                             height={22}
                             strokeWidth={1.6}
-                            areaOpacity={0.1}
+                            areaOpacity={spark.direction === 'neutral' ? 0 : 0.1}
                             smooth
-                            color={strokeVar}
+                            color={spark.color}
                           />
-                        </div>
-                      )}
+                        ) : (
+                          <span className="inline-block h-[22px] w-12" />
+                        )}
+                      </div>
                       <div className="shrink-0 text-right tabular-nums">
-                        <div className="text-value font-semibold text-ink">{formatUsdDisplay(mover.priceUsd)}</div>
-                        <div
-                          className={cn('text-caption font-semibold', up ? 'text-positive-ink' : 'text-negative-ink')}
-                        >
-                          {`${up ? '+' : ''}${mover.change24hPct.toFixed(2)}%`}
-                        </div>
+                        <div className="text-value font-semibold text-ink">{priceText}</div>
+                        <div className={cn('text-caption font-semibold', spark.deltaTone)}>{deltaText}</div>
                       </div>
                     </button>
-                    <WatchlistStarButton kind={mover.kind} id={mover.id} label={mover.title} />
+                    <WatchlistStarButton kind={mover.kind} id={mover.id} label={titleText} />
                   </div>
                 );
               })}
@@ -312,41 +350,54 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectLens('predictions')}
-                className="inline-flex h-11 items-center px-2 text-pill font-semibold text-accent-tint-ink dark:text-accent-primary hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40 rounded-lg"
+                className="inline-flex h-11 items-center rounded-lg px-2 text-pill font-semibold text-accent-tint-ink hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40 dark:text-accent-primary"
               >
                 {t('marketsSeeAll')}
               </button>
             </div>
-            <CardButton
+            <Card
               surface="fill"
               padding="none"
-              onClick={() => navigate(`/predictions/event/${featuredPrediction.outcomeId}`)}
               data-testid="pulse-featured-prediction"
-              className="w-full p-3.5 space-y-2.5"
+              className="w-full space-y-2.5 p-3.5"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-muted">
-                  <span className="size-1.5 rounded-full bg-accent-predictions" />
-                  {t('marketsVenuePredict')}
-                </span>
-                <Pill
-                  size="sm"
-                  tone={featuredPrediction.change24hPct >= 0 ? 'positive' : 'negative'}
-                  className="tabular-nums"
+              <button
+                type="button"
+                data-testid="pulse-featured-prediction-open"
+                onClick={() => navigate(`/predictions/event/${featuredPrediction.outcomeId}`)}
+                className="w-full space-y-1.5 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-muted">
+                    <span className="size-1.5 rounded-full bg-accent-predictions" />
+                    {t('marketsVenuePredict')}
+                  </span>
+                  <Pill size="sm" tone={featuredPillTone} className="tabular-nums">
+                    {featuredDeltaText}
+                  </Pill>
+                </div>
+                <p className="line-clamp-2 text-row-title font-semibold text-ink">{featuredPrediction.title}</p>
+              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="pulse-featured-quick-yes"
+                  onClick={() => navigate(`/predictions/trade/${featuredPrediction.outcomeId}?side=0&action=buy`)}
+                  className="flex min-h-11 items-center justify-center rounded-xl bg-predictions-yes-bg px-3 text-body-sm font-semibold text-predictions-yes-on tabular-nums transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
                 >
-                  {`${featuredPrediction.change24hPct >= 0 ? '+' : ''}${featuredPrediction.change24hPct.toFixed(1)}%`}
-                </Pill>
+                  {featuredYesText}
+                </button>
+                <button
+                  type="button"
+                  data-testid="pulse-featured-quick-no"
+                  onClick={() => navigate(`/predictions/trade/${featuredPrediction.outcomeId}?side=1&action=buy`)}
+                  className="flex min-h-11 items-center justify-center rounded-xl bg-predictions-no-bg px-3 text-body-sm font-semibold text-predictions-no-on tabular-nums transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+                >
+                  {featuredNoText}
+                </button>
               </div>
-              <p className="text-row-title font-semibold text-ink line-clamp-2">{featuredPrediction.title}</p>
-              <div className="flex items-center justify-between gap-2 tabular-nums text-value font-semibold">
-                <span className="text-positive-ink">
-                  {t('predictionsYes')} {Math.round(Number(featuredPrediction.yesPx) * 100)}¢
-                </span>
-                <span className="text-negative-ink">
-                  {t('predictionsNo')} {Math.round(Number(featuredPrediction.noPx) * 100)}¢
-                </span>
-              </div>
-            </CardButton>
+            </Card>
           </section>
         )}
 
@@ -360,11 +411,14 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
               onClick={() => onSelectLens('spot')}
               className="flex min-h-11 w-full items-center justify-between gap-3 p-3"
             >
-              <div className="min-w-0">
-                <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-muted">
-                  <span className="size-1.5 shrink-0 rounded-full bg-accent-primary" />
-                  {t('marketsVenueSpot')}
-                </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2 text-caption font-semibold text-muted">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-1.5 shrink-0 rounded-full bg-accent-primary" />
+                    {t('marketsVenueSpot')}
+                  </span>
+                  <span className="tabular-nums">{t('marketsTelemetryCount', { count: spotRows.length })}</span>
+                </div>
                 <div className="truncate text-row-title font-semibold text-ink">{t('marketsJumpSpotSubtitle')}</div>
               </div>
               <Icon name={IconName.ChevronRight} size="xs" className="shrink-0 text-muted" />
@@ -378,11 +432,16 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                 onClick={() => onSelectLens('perps')}
                 className="flex min-h-11 w-full items-center justify-between gap-3 p-3"
               >
-                <div className="min-w-0">
-                  <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-muted">
-                    <span className="size-1.5 shrink-0 rounded-full bg-accent-perps" />
-                    {t('perps')}
-                  </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2 text-caption font-semibold text-muted">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-1.5 shrink-0 rounded-full bg-accent-perps" />
+                      {t('perps')}
+                    </span>
+                    <span className="tabular-nums">
+                      {perpsMarkets.length > 0 ? t('marketsTelemetryCount', { count: perpsMarkets.length }) : liveLabel}
+                    </span>
+                  </div>
                   <div className="truncate text-row-title font-semibold text-ink">{t('marketsJumpPerpsSubtitle')}</div>
                 </div>
                 <Icon name={IconName.ChevronRight} size="xs" className="shrink-0 text-muted" />
@@ -397,11 +456,18 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                 onClick={() => onSelectLens('predictions')}
                 className="flex min-h-11 w-full items-center justify-between gap-3 p-3"
               >
-                <div className="min-w-0">
-                  <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-muted">
-                    <span className="size-1.5 shrink-0 rounded-full bg-accent-predictions" />
-                    {t('marketsVenuePredict')}
-                  </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2 text-caption font-semibold text-muted">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-1.5 shrink-0 rounded-full bg-accent-predictions" />
+                      {t('marketsVenuePredict')}
+                    </span>
+                    <span className="tabular-nums">
+                      {predictionMarkets.length > 0
+                        ? t('marketsTelemetryCount', { count: predictionMarkets.length })
+                        : liveLabel}
+                    </span>
+                  </div>
                   <div className="truncate text-row-title font-semibold text-ink">
                     {t('marketsJumpPredictionsSubtitle')}
                   </div>

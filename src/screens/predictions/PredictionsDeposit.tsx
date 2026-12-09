@@ -118,9 +118,9 @@ export const PredictionsDeposit: FC = () => {
   const selectedSnap = selectedBurner ? burnerSnapshots[selectedBurner.index] : undefined;
   const activated = selectedSnap?.activated ?? false;
 
-  const termsVersion = predictionsConfig?.termsVersion ?? null;
+  const termsVersion = predictionsConfig?.termsVersion || 'v1';
   const prefsHydrating = prefsScopeKey === null || prefsHydratedScopeKey !== prefsScopeKey;
-  const needsOnboarding = !closeOnly && Boolean(termsVersion) && acceptedTermsVersion !== termsVersion;
+  const needsOnboarding = !closeOnly && acceptedTermsVersion !== termsVersion;
   const [onboardingOpen, setOnboardingOpen] = useState(!prefsHydrating && needsOnboarding);
 
   useEffect(() => {
@@ -234,8 +234,10 @@ export const PredictionsDeposit: FC = () => {
   );
 
   const handleSubmit = async () => {
-    if (needsOnboarding && termsVersion) {
-      setOnboardingOpen(true);
+    if (needsOnboarding) {
+      if (!prefsHydrating) {
+        setOnboardingOpen(true);
+      }
       return;
     }
     if (

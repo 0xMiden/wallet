@@ -77,4 +77,53 @@ describe('spot catalog', () => {
     expect(filterSpotCatalog(rows, 'losers', () => false).map(r => r.symbol)).toEqual(['ETH']);
     expect(filterSpotCatalog(rows, 'watchlist', id => id === 'faucet-eth').map(r => r.symbol)).toEqual(['ETH']);
   });
+
+  it('tracks unknown scaleKnown and computes basket 24h change without fabricating USD holdings', () => {
+    const rows = buildSpotCatalog({
+      balances: [
+        {
+          tokenId: 'faucet-unk',
+          tokenSlug: 'unk',
+          metadata: { symbol: 'UNK', name: 'Unknown Scale', decimals: 0, scaleIsUnknown: true },
+          balance: 50,
+          fiatPrice: 2,
+          change24h: 0
+        },
+        {
+          tokenId: 'faucet-bsk',
+          tokenSlug: 'bsk',
+          metadata: { symbol: 'BSK', name: 'Basket Token', decimals: 6 },
+          balance: 10,
+          fiatPrice: 1.5,
+          change24h: 0
+        }
+      ],
+      allTokensMetadata: {
+        'faucet-unk': { symbol: 'UNK', name: 'Unknown Scale', decimals: 0, scaleIsUnknown: true },
+        'faucet-bsk': { symbol: 'BSK', name: 'Basket Token', decimals: 6 }
+      },
+      swapTokens: [],
+      tokenPrices: {
+        ETH: { price: 3000, change24h: 150, percentageChange24h: 5, kind: 'market', provider: 'binance' },
+        BSK: {
+          price: 1.5,
+          change24h: 0,
+          percentageChange24h: 0,
+          observedAt: 1_000_000,
+          kind: 'basket',
+          composition: [{ faucetId: 'faucet-eth', symbol: 'ETH', priceSymbol: 'ETH', weight: 1 }]
+        }
+      },
+      bridgeConfig: BRIDGE_CONFIG,
+      network: 'mainnet',
+      now: 1_000_000
+    });
+
+    const unk = rows.find(r => r.symbol === 'UNK');
+    expect(unk).toMatchObject({ scaleKnown: false, balanceUsd: null, verified: false });
+
+    const bsk = rows.find(r => r.symbol === 'BSK');
+    expect(bsk).toMatchObject({ isBasket: true, scaleKnown: true, balanceUsd: 15 });
+    expect(bsk?.change24hPct).toBeCloseTo(5, 5);
+  });
 });

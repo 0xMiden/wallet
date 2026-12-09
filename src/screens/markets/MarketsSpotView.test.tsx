@@ -2,6 +2,7 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
 import type { SpotMarketRow } from 'lib/markets/types';
 import { navigate } from 'lib/woozie';
 
@@ -69,6 +70,99 @@ describe('MarketsSpotView', () => {
 
   it('redacts balance when hideBalances is enabled', () => {
     render(<MarketsSpotView rows={ROWS} hideBalances />);
-    expect(screen.getByText(/••••••/)).toBeInTheDocument();
+    expect(screen.getAllByText(/••••••/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('supports desktop sorting, Unverified/NAV badges, unknown-scale dash, honest sparklines, and quick Swap pill', () => {
+    (useCachedSpotSparklines as jest.Mock).mockReturnValue(
+      new Map([
+        [
+          'MIDEN',
+          {
+            points: [
+              { time: 1, value: 1.3 },
+              { time: 2, value: 1.5 }
+            ],
+            stepMs: 3600000
+          }
+        ],
+        [
+          'USDC',
+          {
+            points: [
+              { time: 1, value: 1.0 },
+              { time: 2, value: 1.0001 }
+            ],
+            stepMs: 3600000
+          }
+        ]
+      ])
+    );
+
+    const extraRows: SpotMarketRow[] = [
+      ...ROWS,
+      {
+        kind: 'spot',
+        tokenId: 'faucet-usdc',
+        canonicalTokenId: 'faucet-usdc',
+        symbol: 'USDCx',
+        title: 'USD Basket',
+        decimals: 6,
+        priceSymbol: 'USDC',
+        priceUsd: 1.0,
+        change24hPct: 0.01,
+        balance: 5,
+        balanceUsd: 5,
+        verified: true,
+        swappable: false,
+        isBasket: true
+      },
+      {
+        kind: 'spot',
+        tokenId: 'faucet-unk',
+        canonicalTokenId: 'faucet-unk',
+        symbol: 'UNK',
+        title: 'Unknown Token',
+        decimals: 0,
+        priceSymbol: undefined,
+        priceUsd: undefined,
+        change24hPct: undefined,
+        balance: 123,
+        balanceUsd: null,
+        verified: false,
+        swappable: false,
+        scaleKnown: false
+      }
+    ];
+
+    render(<MarketsSpotView rows={extraRows} />);
+
+    // Badges & unknown-scale dash (global jest i18n mock returns key strings)
+    const unkRow = screen.getByTestId('markets-spot-row-UNK');
+    expect(unkRow).toHaveTextContent('unverifiedToken');
+    expect(unkRow).toHaveTextContent('—');
+
+    const usdcRow = screen.getByTestId('markets-spot-row-USDCx');
+    expect(usdcRow).toHaveTextContent('marketsSpotNavBadge');
+    // USDC has cached kline points -> renders svg sparkline
+    expect(usdcRow.querySelectorAll('svg').length).toBeGreaterThan(0);
+
+    // ETH has no cached klines -> only 1 verified shield icon svg; USDCx has shield + sparkline svgs
+    const ethRow = screen.getByTestId('markets-spot-row-ETH');
+    expect(ethRow.querySelectorAll('svg').length).toBe(1);
+    expect(usdcRow.querySelectorAll('svg').length).toBeGreaterThan(ethRow.querySelectorAll('svg').length);
+
+    // Quick Swap pill navigates cleanly
+    fireEvent.click(screen.getByTestId('markets-spot-swap-MIDEN'));
+    expect(navigate).toHaveBeenCalledWith('/swap?to=faucet-miden');
+
+    // Desktop sorting reorders rows (sort by change24h descending puts MIDEN +8.4% first)
+    fireEvent.click(screen.getByTestId('markets-spot-sort-change'));
+    const rowButtons = screen.getAllByTestId(/^markets-spot-row-/);
+    expect(rowButtons[0]).toHaveAttribute('data-testid', 'markets-spot-row-MIDEN');
+
+    fireEvent.click(screen.getByTestId('markets-spot-sort-price'));
+    const byPriceDesc = screen.getAllByTestId(/^markets-spot-row-/);
+    expect(byPriceDesc[0]).toHaveAttribute('data-testid', 'markets-spot-row-ETH');
   });
 });

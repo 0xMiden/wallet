@@ -526,12 +526,18 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             <div className="-mt-3 flex flex-col items-center gap-1 text-caption text-muted">
               {toClaim && (
                 <p data-testid="token-detail-pending-claim">
-                  {t('tokenDetailToClaim', { amount: toClaim.amount, symbol: toClaim.symbol })}
+                  {t('tokenDetailToClaim', {
+                    amount: formatPrivateAmount(toClaim.amount, hideBalances),
+                    symbol: toClaim.symbol
+                  })}
                 </p>
               )}
               {claiming && (
                 <p data-testid="token-detail-pending-claiming">
-                  {t('tokenDetailClaiming', { amount: claiming.amount, symbol: claiming.symbol })}
+                  {t('tokenDetailClaiming', {
+                    amount: formatPrivateAmount(claiming.amount, hideBalances),
+                    symbol: claiming.symbol
+                  })}
                 </p>
               )}
               {balanceState && (
@@ -567,7 +573,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             </div>
           )}
 
-          {quoteContext && (
+          {quoteContext && !fromMarkets && (
             <Notice
               variant="inline"
               tone={quoteContext.tone}
@@ -640,11 +646,16 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
           <SectionDivider />
 
           {(() => {
-            const primarySections = (
+            const chartNode = (
               <>
                 {quoteVisible && quote?.kind === 'market' && priceSymbol && (
                   <>
-                    <PriceChart key={`${scopeKey}:${priceSymbol}`} symbol={priceSymbol} priceInfo={quote} />
+                    <PriceChart
+                      key={`${scopeKey}:${priceSymbol}`}
+                      symbol={priceSymbol}
+                      priceInfo={quote}
+                      hideHeader={fromMarkets}
+                    />
                     <SectionDivider />
                   </>
                 )}
@@ -657,6 +668,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                       key={`${scopeKey}:${priceSymbol}`}
                       symbol={priceSymbol}
                       priceInfo={quote}
+                      hideHeader={fromMarkets}
                       basket={{
                         composition: quote.composition,
                         prices: showingLastKnown ? displayPrices : tokenPrices,
@@ -668,63 +680,104 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                     <SectionDivider />
                   </>
                 )}
+              </>
+            );
 
-                {positionHeld !== undefined && metadata && (
-                  <>
-                    <TokenDetailPosition
-                      key={scopeKey}
-                      accountId={account.publicKey}
-                      network={effectiveNetwork}
-                      faucetId={canonicalTokenId}
-                      held={positionHeld}
-                      decimals={metadata.decimals}
-                      symbol={metadata.symbol}
-                      quote={liveQuote?.kind === 'nominal' ? undefined : liveQuote}
-                    />
-                    <SectionDivider />
-                  </>
-                )}
+            const positionNode =
+              positionHeld !== undefined && metadata ? (
+                <>
+                  <TokenDetailPosition
+                    key={scopeKey}
+                    accountId={account.publicKey}
+                    network={effectiveNetwork}
+                    faucetId={canonicalTokenId}
+                    held={positionHeld}
+                    decimals={metadata.decimals}
+                    symbol={metadata.symbol}
+                    quote={liveQuote?.kind === 'nominal' ? undefined : liveQuote}
+                    hideBalances={hideBalances}
+                  />
+                  <SectionDivider />
+                </>
+              ) : null;
 
-                <TokenInfo key={scopeKey} tokenId={tokenId} address={account.publicKey} metadata={metadata} />
+            const infoNode = (
+              <TokenInfo
+                key={scopeKey}
+                tokenId={tokenId}
+                address={account.publicKey}
+                metadata={metadata}
+                quoteSource={fromMarkets ? quoteContext : undefined}
+              />
+            );
+
+            const relatedNode = (
+              <RelatedMarketsSection
+                kind="spot"
+                id={tokenId}
+                symbol={symbol}
+                priceSymbol={priceSymbol}
+                spotRows={spotRows}
+              />
+            );
+
+            const activityNode = (
+              <section data-testid="token-detail-activity">
+                <SectionHeader
+                  size="2xl"
+                  tone="muted"
+                  className="px-0 pb-3"
+                  action={
+                    <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
+                      {t('seeAll')}
+                    </TextAction>
+                  }
+                >
+                  {t('recentActivity')}
+                </SectionHeader>
+                <History
+                  address={account.publicKey}
+                  tokenId={tokenId}
+                  fullHistory={true}
+                  numItems={RECENT_ACTIVITY_COUNT}
+                  // The section's heading names the list; each day is a quiet caption under it.
+                  dateStyle="caption"
+                  scrollParentRef={scrollParentRef}
+                  pendingItems={representedItems}
+                  drawnPendingItems={drawnTokenPendingItems}
+                  renderPendingItem={renderPendingItem}
+                  externalLoading={isLoadingNotes}
+                />
+              </section>
+            );
+
+            if (command && fromMarkets) {
+              return (
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] lg:items-start">
+                  <div className="flex min-w-0 flex-col gap-5">
+                    {chartNode}
+                    {relatedNode}
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-5">
+                    {positionNode}
+                    {infoNode}
+                    {activityNode}
+                  </div>
+                </div>
+              );
+            }
+
+            const primarySections = (
+              <>
+                {chartNode}
+                {positionNode}
+                {infoNode}
               </>
             );
             const secondarySections = (
               <>
-                <RelatedMarketsSection
-                  kind="spot"
-                  id={tokenId}
-                  symbol={symbol}
-                  priceSymbol={priceSymbol}
-                  spotRows={spotRows}
-                />
-
-                <section data-testid="token-detail-activity">
-                  <SectionHeader
-                    size="2xl"
-                    tone="muted"
-                    className="px-0 pb-3"
-                    action={
-                      <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
-                        {t('seeAll')}
-                      </TextAction>
-                    }
-                  >
-                    {t('recentActivity')}
-                  </SectionHeader>
-                  <History
-                    address={account.publicKey}
-                    tokenId={tokenId}
-                    fullHistory={true}
-                    numItems={RECENT_ACTIVITY_COUNT}
-                    // The section's heading names the list; each day is a quiet caption under it.
-                    dateStyle="caption"
-                    scrollParentRef={scrollParentRef}
-                    pendingItems={representedItems}
-                    drawnPendingItems={drawnTokenPendingItems}
-                    renderPendingItem={renderPendingItem}
-                    externalLoading={isLoadingNotes}
-                  />
-                </section>
+                {relatedNode}
+                {activityNode}
               </>
             );
 
@@ -766,8 +819,9 @@ function priceChange(percentageChange24h: number): { tone: PillTone; label: stri
 const PriceChart: FC<{
   symbol: string;
   priceInfo: TokenPriceInfo;
+  hideHeader?: boolean;
   basket?: { composition: BasketComponent[]; prices: TokenPrices; lastKnown: boolean };
-}> = ({ symbol, priceInfo, basket }) => {
+}> = ({ symbol, priceInfo, hideHeader = false, basket }) => {
   const { t } = useTranslation();
   const [timeframe, setTimeframe] = useState<Timeframe>('1D');
 
@@ -803,29 +857,33 @@ const PriceChart: FC<{
   // card, and a neutral `Pill` on a `fill` card would not show at all.
   return (
     <section data-testid="token-detail-price">
-      <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
-        {t('tokenPrice')}
-      </SectionHeader>
-      <div className="flex items-center justify-between gap-3 px-1">
-        <UsdAmount
-          className="min-w-0 truncate text-hero-value text-ink"
-          amount={priceInfo.price}
-          minimumFractionDigits={minimumFormatDecimals}
-          grouping={false}
-          animated
-        />
-        {/* The tone is the SHOWN change's, read once from the destination, so the pill does not
-            change colour on its way there; the label follows each frame. */}
-        {change && percentage !== undefined && (
-          <Pill size="md" tone={change.tone} data-testid="token-detail-price-change">
-            <AnimatedNumber
-              value={percentage}
-              format={value => t('tokenDetailChange24h', { change: priceChange(value).label })}
+      {!hideHeader && (
+        <>
+          <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
+            {t('tokenPrice')}
+          </SectionHeader>
+          <div className="flex items-center justify-between gap-3 px-1">
+            <UsdAmount
+              className="min-w-0 truncate text-hero-value text-ink"
+              amount={priceInfo.price}
+              minimumFractionDigits={minimumFormatDecimals}
+              grouping={false}
+              animated
             />
-          </Pill>
-        )}
-      </div>
-      <div className="mt-4 h-28">
+            {/* The tone is the SHOWN change's, read once from the destination, so the pill does not
+                change colour on its way there; the label follows each frame. */}
+            {change && percentage !== undefined && (
+              <Pill size="md" tone={change.tone} data-testid="token-detail-price-change">
+                <AnimatedNumber
+                  value={percentage}
+                  format={value => t('tokenDetailChange24h', { change: priceChange(value).label })}
+                />
+              </Pill>
+            )}
+          </div>
+        </>
+      )}
+      <div className={hideHeader ? 'h-32' : 'mt-4 h-28'}>
         {loading ? (
           <Skeleton className="h-full w-full rounded-2xl" />
         ) : !hasChartData ? (
@@ -872,6 +930,7 @@ const PriceChart: FC<{
                 strokeWidth={2}
                 fill="url(#token-price-fill)"
                 dot={false}
+                isAnimationActive={false}
                 activeDot={{ r: 4, stroke: CHART_STROKE, fill: 'var(--ds-page)', strokeWidth: 2 }}
               />
             </AreaChart>
@@ -882,7 +941,8 @@ const PriceChart: FC<{
         items={TIMEFRAME_ITEMS}
         value={timeframe}
         onChange={setTimeframe}
-        size="md"
+        size={hideHeader ? 'lg' : 'md'}
+        bubble={hideHeader ? 'tint' : 'solid'}
         layout="fill"
         aria-label={t('chartTimeframe')}
         className="mt-2"
@@ -896,6 +956,8 @@ type TokenInfoProps = {
   address: string;
   /** The metadata the page shows: the faucet's, with the user's override applied. The page resolves it once. */
   metadata?: AssetMetadata;
+  /** Optional market quote attribution rendered quietly inside the Info card on Market Discovery views. */
+  quoteSource?: { title?: string; body: string } | null;
 };
 
 /** The decimals are the user's to set while the faucet's scale is unknown: no known scale, or one the user stated. */
@@ -912,7 +974,7 @@ function tokenDetailsValues(metadata: AssetMetadata | undefined): TokenDetailsVa
   };
 }
 
-const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata }) => {
+const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata, quoteSource }) => {
   const { t } = useTranslation();
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   // Testnet iETH is a test asset, not ETH: the wallet says so itself instead of trusting its faucet's words.
@@ -1017,6 +1079,11 @@ const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata }) => {
           {/* The effective network, not the legacy selection, which never names mainnet. */}
           <NetworkChip kind="miden" label={t(getEffectiveNetworkName())} />
         </DetailRow>
+        {quoteSource && (
+          <DetailRow label={quoteSource.title ?? t('marketsColPrice')} stacked data-testid="token-detail-quote-context">
+            <span className="text-caption text-muted">{quoteSource.body}</span>
+          </DetailRow>
+        )}
         {explorerUrl && (
           // An `accent-tint-ink` text action, not a nested `ListRow`: a `ListRow` draws its own
           // hairline via a `before:` pseudo-element, which would double up with `DetailCard`'s

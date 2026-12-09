@@ -56,6 +56,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     void hydrate({ accountPublicKey: account.publicKey });
@@ -145,7 +146,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
       predictions: t('marketsVenuePredict')
     };
     const iconMap: Record<MarketLensId, IconName> = {
-      pulse: IconName.Markets,
+      pulse: IconName.Activity,
       spot: IconName.Convert,
       perps: IconName.Perps,
       predictions: IconName.Predictions
@@ -164,7 +165,16 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
     }));
   }, [availableIds, searchActive, searchOutput.counts, t]);
 
-  // Desktop keyboard shortcuts: 1-4 switch available lenses, / focuses search, Escape clears search
+  const handleSearchEscape = useCallback(() => {
+    if (searchQuery.trim().length > 0) {
+      setSearchQuery('');
+      return;
+    }
+    setSearchOpen(false);
+    searchInputRef.current?.blur();
+  }, [searchQuery]);
+
+  // Desktop keyboard shortcuts: 1-4 switch available lenses, / focuses search, Escape clears search in 2 steps
   useEffect(() => {
     if (!isCommand) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -176,16 +186,17 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
 
       if (e.key === 'Escape' && searchActive) {
         e.preventDefault();
-        setSearchQuery('');
-        setSearchOpen(false);
+        handleSearchEscape();
         return;
       }
       if (inInput) return;
       if (e.key === '/') {
         e.preventDefault();
         setSearchOpen(true);
+        searchInputRef.current?.focus();
         return;
       }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const index = Number(e.key) - 1;
       if (Number.isInteger(index) && index >= 0 && index < availableIds.length) {
         e.preventDefault();
@@ -194,7 +205,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [availableIds, isCommand, searchActive, selectLens]);
+  }, [availableIds, handleSearchEscape, isCommand, searchActive, selectLens]);
 
   const panes = useMemo<MarketLensPaneDescriptor[]>(() => {
     const list: MarketLensPaneDescriptor[] = [
@@ -249,6 +260,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
     isCommand ? (
       <div className="flex items-center gap-2">
         <SearchInput
+          inputRef={searchInputRef}
           size="sm"
           className="w-44 lg:w-56"
           value={searchQuery}
@@ -256,10 +268,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
             setSearchQuery(v);
             if (v && !searchOpen) setSearchOpen(true);
           }}
-          onEscape={() => {
-            setSearchQuery('');
-            setSearchOpen(false);
-          }}
+          onEscape={handleSearchEscape}
           placeholder={t('marketsSearchPlaceholder')}
           data-testid="markets-search-input"
         />
@@ -274,6 +283,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
       data-testid="markets-root"
       data-markets-hydrated={hydratedFlag}
       data-active-lens={activeLens}
+      data-markets-search-active={searchActive ? 'true' : undefined}
       className={cn('flex min-h-0 flex-1 flex-col', !isCommand && 'h-full bg-app-bg')}
     >
       {isCommand ? (
@@ -284,9 +294,9 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
             title={t('markets')}
             actions={
               <TabHeaderAction
-                icon={searchOpen ? IconName.Close : IconName.Search}
-                label={searchOpen ? t('close') : t('marketsSearchPlaceholder')}
-                active={false}
+                icon={IconName.Search}
+                label={t('marketsSearchPlaceholder')}
+                active={searchOpen}
                 data-testid="markets-search-toggle"
                 onClick={() => {
                   if (searchOpen) {
@@ -302,10 +312,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
               open: searchOpen,
               value: searchQuery,
               onChange: setSearchQuery,
-              onEscape: () => {
-                setSearchQuery('');
-                setSearchOpen(false);
-              },
+              onEscape: handleSearchEscape,
               placeholder: t('marketsSearchPlaceholder'),
               'data-testid': 'markets-search-input'
             }}
@@ -326,7 +333,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
         </div>
       )}
 
-      {searchActive ? (
+      {searchActive && (
         <MarketsSearchOverlay
           query={searchQuery}
           activeLens={activeLens}
@@ -340,9 +347,13 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
             setSearchOpen(false);
           }}
         />
-      ) : (
-        <MarketLensPanes panes={panes} activeLens={activeLens} searchActive={searchActive} />
       )}
+      <MarketLensPanes
+        panes={panes}
+        activeLens={activeLens}
+        searchActive={searchActive}
+        className={searchActive ? 'hidden' : undefined}
+      />
     </div>
   );
 };

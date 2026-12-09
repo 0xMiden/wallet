@@ -1,0 +1,125 @@
+import React from 'react';
+
+import { fireEvent, render, screen } from '@testing-library/react';
+
+import { useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
+import { usePerpsStore } from 'lib/perps/store';
+import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
+import { usePredictionsStore } from 'lib/predictions/store';
+import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
+import { navigate } from 'lib/woozie';
+
+import { RelatedMarketsSection } from './RelatedMarketsSection';
+
+jest.mock('lib/woozie', () => ({
+  navigate: jest.fn()
+}));
+
+jest.mock('lib/perps/use-perps-availability', () => ({
+  usePerpsAvailability: jest.fn(() => ({ canOpenPerps: true }))
+}));
+
+jest.mock('lib/predictions/use-predictions-availability', () => ({
+  usePredictionsAvailability: jest.fn(() => ({ canOpenPredictions: true }))
+}));
+
+jest.mock('lib/markets/hooks', () => ({
+  useMarketsCatalog: jest.fn(),
+  usePublicMarketsCatalog: jest.fn(),
+  useEnsurePublicMarketQuotes: jest.fn()
+}));
+
+const SPOT_ROWS = [
+  {
+    kind: 'spot' as const,
+    tokenId: 'faucet-eth',
+    canonicalTokenId: 'faucet-eth',
+    symbol: 'ETH',
+    title: 'Ethereum',
+    decimals: 8,
+    priceSymbol: 'ETH',
+    priceUsd: 3520,
+    change24hPct: 4.85,
+    balance: 0,
+    balanceUsd: 0,
+    verified: true,
+    swappable: true
+  }
+];
+
+describe('RelatedMarketsSection', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (usePerpsAvailability as jest.Mock).mockReturnValue({ canOpenPerps: true });
+    (usePredictionsAvailability as jest.Mock).mockReturnValue({ canOpenPredictions: true });
+    usePerpsStore.setState({
+      markets: [
+        {
+          assetIndex: 0,
+          coin: 'ETH',
+          szDecimals: 3,
+          maxLeverage: 40,
+          onlyIsolated: false,
+          markPx: '3520',
+          oraclePx: '3520',
+          midPx: '3520',
+          prevDayPx: '3357',
+          change24hPct: 4.86,
+          dayNtlVlm: '1000000',
+          openInterest: '50',
+          fundingRate: '0.0001',
+          nextFundingTime: 0
+        }
+      ]
+    });
+    usePredictionsStore.setState({
+      markets: [
+        {
+          venue: 'hyperliquid-hip4',
+          outcomeId: 77,
+          title: 'Will ETH hit $4,200 this month?',
+          shortLabel: 'ETH > $4.2k',
+          description: 'Resolves Yes if ETH exceeds $4,200.',
+          category: 'crypto',
+          sideSpecs: [
+            { side: 0, label: 'Yes', shortLabel: 'Yes', encoding: 0, coin: '#77Y', balanceCoin: '#77Y', assetId: 1 },
+            { side: 1, label: 'No', shortLabel: 'No', encoding: 1, coin: '#77N', balanceCoin: '#77N', assetId: 2 }
+          ],
+          yesPx: '0.46',
+          noPx: '0.54',
+          prevYesPx: '0.44',
+          change24hPct: 2.0,
+          dayNtlVlm: '620000',
+          midPx: '0.46',
+          markPx: '0.46',
+          settled: false
+        }
+      ]
+    });
+  });
+
+  it('renders localized related markets from spot context, calls public REST quotes, and navigates cross-venue', () => {
+    render(<RelatedMarketsSection kind="spot" id="faucet-eth" symbol="ETH" priceSymbol="ETH" spotRows={SPOT_ROWS} />);
+
+    expect(useEnsurePublicMarketQuotes).toHaveBeenCalledWith({ needsPerps: true, needsPredictions: true });
+    const perpCard = screen.getByTestId('related-market-perps:ETH');
+    expect(perpCard).toHaveTextContent('marketsPerpTicker');
+    expect(perpCard).toHaveTextContent('marketsRelatedUpToLev');
+
+    const predCard = screen.getByTestId('related-market-predictions:77');
+    expect(predCard).toHaveTextContent('marketsVenuePredict');
+
+    fireEvent.click(perpCard);
+    expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
+  });
+
+  it('respects geo availability gating and hides restricted venues', () => {
+    (usePerpsAvailability as jest.Mock).mockReturnValue({ canOpenPerps: false });
+    (usePredictionsAvailability as jest.Mock).mockReturnValue({ canOpenPredictions: false });
+
+    const { container } = render(
+      <RelatedMarketsSection kind="spot" id="faucet-eth" symbol="ETH" priceSymbol="ETH" spotRows={SPOT_ROWS} />
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+});

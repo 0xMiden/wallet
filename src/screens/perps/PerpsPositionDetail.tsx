@@ -7,6 +7,7 @@ import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, MetricCard, Notice, Pill, PositionHealthBar } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { classifyPositionHealth, computeDistanceToLiqPct } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
 import { cn } from 'lib/ui/util';
@@ -33,6 +34,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const { t } = useTranslation();
   const { closeOnly, accountPublicKey, exchangeClient, refreshSnapshot } = usePerpsRuntime();
   const command = useFlowPresentation() === 'command';
+  const hideBalances = useHideBalances();
 
   const markets = usePerpsStore(state => state.markets);
   const mids = usePerpsStore(state => state.mids);
@@ -122,15 +124,18 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
             {sideLevText}
           </Pill>
           <div className="flex items-center gap-2">
-            <span className="text-caption text-muted">{`${t('perpsShareRoiLabel')}: ${roeText}`}</span>
+            <span className="text-caption text-muted">{`${t('perpsShareRoiLabel')}: ${formatPrivateAmount(roeText, hideBalances)}`}</span>
             {command && shareButton}
           </div>
         </div>
 
         <div
-          className={cn('text-display tabular-nums', pnl >= 0 ? 'text-positive-tint-ink' : 'text-negative-tint-ink')}
+          className={cn(
+            'text-display tabular-nums',
+            hideBalances ? 'text-muted' : pnl >= 0 ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
+          )}
         >
-          {pnlText}
+          {formatPrivateAmount(pnlText, hideBalances)}
         </div>
 
         <PositionHealthBar
@@ -141,15 +146,18 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         />
 
         <div className="grid grid-cols-2 gap-2">
-          <MetricCard label={t('perpsPositionSizeLabel')} value={absSizeDisplay} />
-          <MetricCard label={t('perpsMarginLabel')} value={formatUsdDisplay(position.marginUsed)} />
+          <MetricCard label={t('perpsPositionSizeLabel')} value={formatPrivateAmount(absSizeDisplay, hideBalances)} />
+          <MetricCard
+            label={t('perpsMarginLabel')}
+            value={formatPrivateAmount(formatUsdDisplay(position.marginUsed), hideBalances)}
+          />
           <MetricCard label={t('perpsEntryPriceLabel')} value={formatUsdDisplay(position.entryPx)} />
           <MetricCard label={t('perpsMarkPrice')} value={formatUsdDisplay(markPx)} />
           <MetricCard
             label={t('perpsEstLiqPrice')}
             value={position.liquidationPx ? formatUsdDisplay(position.liquidationPx) : t('perpsNoLiqRisk')}
           />
-          <MetricCard label={t('perpsFundingSinceOpen')} value={fundingSinceOpen} />
+          <MetricCard label={t('perpsFundingSinceOpen')} value={formatPrivateAmount(fundingSinceOpen, hideBalances)} />
         </div>
       </Card>
 

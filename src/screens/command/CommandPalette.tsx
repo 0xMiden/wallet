@@ -6,7 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { IconButton } from 'components/ui/IconButton';
 import { useMarketsCatalog } from 'lib/markets/hooks';
-import { selectUnifiedSearchResults } from 'lib/markets/selectors';
+import { resolvePerpsChange24hPct, selectUnifiedSearchResults } from 'lib/markets/selectors';
+import { formatCentsOrDash, formatPriceOrDash, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { navigate } from 'lib/woozie';
 
@@ -65,18 +66,24 @@ export function CommandPalette({
       });
       for (const hit of search.results.slice(0, 6)) {
         if (hit.kind === 'spot') {
+          const priceStr = formatPriceOrDash(hit.spot.priceUsd);
+          const deltaStr =
+            typeof hit.spot.change24hPct === 'number' ? formatSignedDeltaPct(hit.spot.change24hPct) : undefined;
           items.push({
             id: hit.key,
             label: hit.spot.title,
-            subtitle: t('marketsVenueSpot'),
+            subtitle: deltaStr ? `${priceStr} · ${deltaStr}` : `${t('marketsVenueSpot')} · ${priceStr}`,
             icon: IconName.Convert,
             route: `/token-detail/${encodeURIComponent(hit.spot.tokenId)}?from=markets`
           });
         } else if (hit.kind === 'perps') {
+          const priceStr = formatPriceOrDash(hit.perp.markPx);
+          const delta = resolvePerpsChange24hPct(hit.perp);
+          const deltaStr = typeof delta === 'number' ? formatSignedDeltaPct(delta) : undefined;
           items.push({
             id: hit.key,
-            label: `${hit.perp.coin}-PERP`,
-            subtitle: t('perps'),
+            label: t('marketsPerpTicker', { coin: hit.perp.coin }),
+            subtitle: deltaStr ? `${priceStr} · ${deltaStr}` : `${t('perps')} · ${priceStr}`,
             icon: IconName.Perps,
             route: `/perps/market/${encodeURIComponent(hit.perp.coin)}`
           });
@@ -84,7 +91,7 @@ export function CommandPalette({
           items.push({
             id: hit.key,
             label: hit.prediction.shortLabel || hit.prediction.title,
-            subtitle: t('marketsVenuePredict'),
+            subtitle: `${t('marketsVenuePredict')} · ${formatCentsOrDash(hit.prediction.yesPx)}`,
             icon: IconName.Predictions,
             route: `/predictions/event/${hit.prediction.outcomeId}`
           });

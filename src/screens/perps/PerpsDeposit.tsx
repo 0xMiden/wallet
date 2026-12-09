@@ -3,7 +3,7 @@ import React, { FC, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ErrorLine, Notice, Pill } from 'components/ui';
+import { Button, ErrorLine, Notice, Pill, Skeleton } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
@@ -26,9 +26,11 @@ export const PerpsDeposit: FC = () => {
   const { t } = useTranslation();
   const { closeOnly, snapshot, accountPublicKey, exchangeClient, infoClient, refreshSnapshot } = usePerpsRuntime();
 
+  const prefsHydrated = usePerpsStore(state => state.prefsHydrated);
   const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
   const perpsConfig = selectPerpsConfig(snapshot);
-  const requiredTerms = perpsConfig?.termsVersion ?? 'v1';
+  const requiredTerms = perpsConfig?.termsVersion || 'v1';
+  const termsAccepted = closeOnly || acceptedTermsVersion === requiredTerms;
 
   const burners = usePerpsStore(state => state.burners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
@@ -51,7 +53,7 @@ export const PerpsDeposit: FC = () => {
   const selectedSnap = selectedBurner ? burnerSnapshots[selectedBurner.index] : undefined;
   const activated = selectedSnap?.activated ?? false;
 
-  useRefreshBurnerSnapshot(selectedBurner?.index, refreshSnapshot);
+  useRefreshBurnerSnapshot(termsAccepted ? selectedBurner?.index : undefined, refreshSnapshot);
 
   const adapters = useMemo(
     () => (exchangeClient && infoClient ? buildDefaultPerpsFundingAdapters({ exchangeClient, infoClient }) : []),
@@ -64,7 +66,7 @@ export const PerpsDeposit: FC = () => {
     quote,
     error: quoteError
   } = usePerpsFundingQuote<'perpsFundingQuoteFailed'>({
-    adapter,
+    adapter: termsAccepted ? adapter : null,
     accountPublicKey,
     burner: selectedBurner
       ? {
@@ -99,7 +101,7 @@ export const PerpsDeposit: FC = () => {
   const errorMsg = activeSubmitError?.message ?? quoteError?.message ?? null;
 
   const handleSubmit = async () => {
-    if (!adapter || !selectedBurner || !quote || submitting || closeOnly) return;
+    if (!termsAccepted || !adapter || !selectedBurner || !quote || submitting || closeOnly) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -134,10 +136,14 @@ export const PerpsDeposit: FC = () => {
         ? t('perpsFundingRailCctp')
         : t('perpsFundingRailUnavailable');
 
-  if (!closeOnly && acceptedTermsVersion !== requiredTerms) {
+  if (!termsAccepted) {
     return (
       <SubPageLayout data-testid="perps-deposit" title={t('perpsDepositTitle')} onBack={goBack}>
-        <PerpsOnboarding termsVersion={requiredTerms} maxLeverage={perpsConfig?.maxLeverage ?? 40} />
+        {!prefsHydrated ? (
+          <Skeleton className="h-32 w-full rounded-2xl" />
+        ) : (
+          <PerpsOnboarding termsVersion={requiredTerms} maxLeverage={perpsConfig?.maxLeverage ?? 40} />
+        )}
       </SubPageLayout>
     );
   }

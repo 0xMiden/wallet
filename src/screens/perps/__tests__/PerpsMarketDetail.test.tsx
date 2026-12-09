@@ -153,6 +153,7 @@ describe('PerpsMarketDetail', () => {
     mockFetchL2Book.mockResolvedValue(L2_BOOK);
     usePerpsStore.setState({
       proMode: false,
+      acceptedTermsVersion: 'v1',
       markets: [BTC_MARKET],
       mids: { BTC: '95123' },
       burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],

@@ -9,6 +9,7 @@ import {
   ButtonVariant,
   CandlestickChart,
   Card,
+  CardButton,
   MetricCard,
   Notice,
   OrderBook,
@@ -226,7 +227,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           items={intervalItems}
           value={interval}
           onChange={setInterval}
-          size="sm"
+          size="lg"
           accent="perps"
           aria-label={t('perpsIntervalLabel')}
         />
@@ -296,6 +297,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
     <OrderBook
       book={book}
       szDecimals={market?.szDecimals ?? 4}
+      levelsCount={wideSplit ? 5 : 3}
       priceLabel={t('perpsPriceColumn')}
       sizeLabel={t('perpsSizeColumn')}
       spreadLabel={t('perpsSpreadLabel')}
@@ -303,6 +305,69 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
       onSelectPrice={handleSelectBookPrice}
       data-testid="perps-order-book"
     />
+  );
+
+  const positionBanner = position ? (
+    <CardButton
+      surface="fill"
+      padding="none"
+      data-testid="perps-market-open-position-card"
+      onClick={() => navigate(`/perps/position/${encodeURIComponent(coin)}`)}
+      className="flex min-h-11 w-full items-center justify-between gap-2 px-3.5 py-2.5 text-caption tabular-nums"
+    >
+      <span className="text-muted">{t('perpsOpenPositions')}</span>
+      <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
+        <span>{formatPrivateAmount(formatUsdDisplay(position.positionValue), hideBalances)}</span>
+        <Icon name={IconName.ChevronRight} size="xs" className="text-muted" />
+      </span>
+    </CardButton>
+  ) : null;
+
+  const summaryCard = (
+    <Card surface="fill" padding="tile" className="flex flex-col gap-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <div className="text-display text-ink tabular-nums" data-testid="perps-market-price">
+          {priceDisplay}
+        </div>
+        <Pill
+          size="sm"
+          tone={
+            change24hPct === undefined || change24hPct === 0 ? 'neutral' : change24hPct > 0 ? 'positive' : 'negative'
+          }
+          className="tabular-nums"
+        >
+          {change24hText}
+        </Pill>
+      </div>
+
+      <div className="grid grid-cols-3 gap-1.5">
+        <MetricCard
+          className="px-1.5 py-2"
+          valueClassName="text-body-sm font-semibold"
+          label={t('perpsMarkPrice')}
+          value={formatUsdDisplay(market?.markPx ?? livePrice)}
+        />
+        <MetricCard
+          className="px-1.5 py-2"
+          valueClassName={cn(
+            'text-body-sm font-semibold',
+            fundingDisplay.tone === 'positive'
+              ? 'text-positive-ink'
+              : fundingDisplay.tone === 'negative'
+                ? 'text-negative-ink'
+                : undefined
+          )}
+          label={t('perpsFundingRate')}
+          value={fundingDisplay.label}
+        />
+        <MetricCard
+          className="px-1.5 py-2"
+          valueClassName="text-body-sm font-semibold"
+          label={t('perpsOpenInterest')}
+          value={openInterestUsd}
+        />
+      </div>
+    </Card>
   );
 
   return (
@@ -327,86 +392,50 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
         </Notice>
       )}
 
-      {position && (
-        <Card
-          surface="fill"
-          className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-caption tabular-nums"
-        >
-          <span className="text-muted">{t('perpsOpenPositions')}</span>
-          <span className="font-semibold text-ink">
-            {formatPrivateAmount(formatUsdDisplay(position.positionValue), hideBalances)}
-          </span>
-        </Card>
-      )}
-
-      <Card surface="fill" padding="tile" className="flex flex-col gap-3">
-        <div className="flex items-baseline justify-between gap-2">
-          <div className="text-display text-ink tabular-nums" data-testid="perps-market-price">
-            {priceDisplay}
-          </div>
-          <Pill
-            size="sm"
-            tone={
-              change24hPct === undefined || change24hPct === 0 ? 'neutral' : change24hPct > 0 ? 'positive' : 'negative'
-            }
-            className="tabular-nums"
-          >
-            {change24hText}
-          </Pill>
-        </div>
-
-        <div className="grid grid-cols-3 gap-1.5">
-          <MetricCard
-            className="px-1.5 py-2"
-            valueClassName="text-body-sm font-semibold"
-            label={t('perpsMarkPrice')}
-            value={formatUsdDisplay(market?.markPx ?? livePrice)}
-          />
-          <MetricCard
-            className="px-1.5 py-2"
-            valueClassName={cn(
-              'text-body-sm font-semibold',
-              fundingDisplay.tone === 'positive'
-                ? 'text-positive-ink'
-                : fundingDisplay.tone === 'negative'
-                  ? 'text-negative-ink'
-                  : undefined
-            )}
-            label={t('perpsFundingRate')}
-            value={fundingDisplay.label}
-          />
-          <MetricCard
-            className="px-1.5 py-2"
-            valueClassName="text-body-sm font-semibold"
-            label={t('perpsOpenInterest')}
-            value={openInterestUsd}
-          />
-        </div>
-      </Card>
-
       {!proMode ? (
-        chartControl
-      ) : wideSplit ? (
-        <div data-testid="perps-pro-split" className={cn('grid grid-cols-[minmax(0,62fr)_minmax(0,38fr)] gap-3')}>
-          <div>{chartControl}</div>
-          <div>{bookView}</div>
-        </div>
+        wideSplit ? (
+          <div className="grid grid-cols-[minmax(0,62fr)_minmax(0,38fr)] items-start gap-4">
+            <div className="min-w-0">{chartControl}</div>
+            <div className="flex min-w-0 flex-col gap-3">
+              {positionBanner}
+              {summaryCard}
+              <RelatedMarketsSection kind="perps" id={coin} symbol={coin} className="pt-1" />
+            </div>
+          </div>
+        ) : (
+          <>
+            {positionBanner}
+            {summaryCard}
+            {chartControl}
+            <RelatedMarketsSection kind="perps" id={coin} symbol={coin} className="pt-1" />
+          </>
+        )
       ) : (
-        <div data-testid="perps-pro-tabs" className="flex flex-col gap-3">
-          <SegmentedControl
-            items={proTabItems}
-            value={proTab}
-            onChange={setProTab}
-            layout="fill"
-            size="sm"
-            accent="perps"
-            aria-label={t('perpsChartTab')}
-          />
-          {proTab === 'chart' ? chartControl : bookView}
-        </div>
+        <>
+          {positionBanner}
+          {summaryCard}
+          {wideSplit ? (
+            <div data-testid="perps-pro-split" className="grid grid-cols-[minmax(0,62fr)_minmax(0,38fr)] gap-3">
+              <div>{chartControl}</div>
+              <div>{bookView}</div>
+            </div>
+          ) : (
+            <div data-testid="perps-pro-tabs" className="flex flex-col gap-3">
+              <SegmentedControl
+                items={proTabItems}
+                value={proTab}
+                onChange={setProTab}
+                layout="fill"
+                size="lg"
+                accent="perps"
+                aria-label={t('perpsChartTab')}
+              />
+              {proTab === 'chart' ? chartControl : bookView}
+            </div>
+          )}
+          <RelatedMarketsSection kind="perps" id={coin} symbol={coin} className="pt-1" />
+        </>
       )}
-
-      <RelatedMarketsSection kind="perps" id={coin} symbol={coin} className="pt-1" />
 
       <Drawer open={onboardingOpen} onOpenChange={setOnboardingOpen} screenKey="perps-onboarding">
         <DrawerContent data-testid="perps-onboarding-drawer">

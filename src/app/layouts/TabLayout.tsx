@@ -174,6 +174,9 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
           return;
         }
 
+        if (target.scrollWidth > target.clientWidth && target.scrollHeight <= target.clientHeight + 2) {
+          return;
+        }
         const max = target.scrollHeight - target.clientHeight;
         if (max <= 0 && scroll.current?.target !== target) return;
         const top = Math.max(0, Math.min(max, target.scrollTop));

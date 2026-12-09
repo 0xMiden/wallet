@@ -1,8 +1,10 @@
 import type { TokenBalanceData } from 'lib/miden/front/balance';
+import { hasKnownScale } from 'lib/miden/metadata/scale';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { getSwapPartners, priceSymbolFor, type SwapToken } from 'lib/miden/swap/tokens';
 import { quotedPrice } from 'lib/prices';
+import { basketChange24h } from 'lib/prices/basket';
 import type { TokenPrices } from 'lib/prices/binance';
 import { selectDisplayQuotes } from 'lib/prices/display-cache';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -96,23 +98,28 @@ export function buildSpotCatalog({
     const symbol = meta?.symbol ?? entry.swapToken?.symbol ?? listSymbols?.get(entry.tokenId);
     if (!symbol) continue;
 
+    const scaleKnown = meta ? hasKnownScale(meta) : Boolean(entry.swapToken || listDecimal !== undefined);
     const decimals = meta?.decimals ?? entry.swapToken?.decimals ?? listDecimal ?? 6;
     const priceSymbol = entry.swapToken?.priceSymbol ?? priceSymbolFor(entry.tokenId, symbol);
     const quote = priceSymbol ? quotedPrice(displayPrices, priceSymbol) : undefined;
+    const isBasket = quote?.kind === 'basket';
     const validQuote = quote && quote.kind !== 'nominal' ? quote : undefined;
     const priceUsd =
       validQuote && typeof validQuote.price === 'number' && Number.isFinite(validQuote.price) && validQuote.price > 0
         ? validQuote.price
         : undefined;
-    const change24hPct =
-      validQuote &&
-      typeof validQuote.percentageChange24h === 'number' &&
-      Number.isFinite(validQuote.percentageChange24h)
-        ? validQuote.percentageChange24h
-        : undefined;
+    const basketDelta = isBasket && quote?.composition ? basketChange24h(quote.composition, displayPrices) : undefined;
+    const rawChange = basketDelta !== undefined ? basketDelta : validQuote?.percentageChange24h;
+    const change24hPct = typeof rawChange === 'number' && Number.isFinite(rawChange) ? rawChange : undefined;
 
     const balance = entry.balanceRow ? entry.balanceRow.balance : balances ? 0 : null;
-    const balanceUsd = balance !== null && priceUsd !== undefined ? balance * priceUsd : balance === 0 ? 0 : null;
+    const balanceUsd = !scaleKnown
+      ? null
+      : balance !== null && priceUsd !== undefined
+        ? balance * priceUsd
+        : balance === 0
+          ? 0
+          : null;
     const swappable = entry.swapToken !== undefined || getSwapPartners(entry.tokenId).length > 0;
     const verified =
       canonicalVerified.size > 0
@@ -131,6 +138,8 @@ export function buildSpotCatalog({
       ...(change24hPct !== undefined ? { change24hPct } : {}),
       balance,
       balanceUsd,
+      scaleKnown,
+      isBasket,
       verified,
       swappable,
       ...(findLogo(entry.tokenId, canonicalTokenId) ? { logoUrl: findLogo(entry.tokenId, canonicalTokenId) } : {})

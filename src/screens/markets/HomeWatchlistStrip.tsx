@@ -5,8 +5,10 @@ import { useTranslation } from 'react-i18next';
 import { TokenLogo } from 'components/TokenLogo';
 import { CardButton, SectionHeader } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useMarketsCatalog } from 'lib/markets/hooks';
+import { formatPrivateAmount, useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
 import { resolvePerpsChange24hPct } from 'lib/markets/selectors';
+import { deltaTextToneClass, EMPTY_METRIC_DASH, formatSignedDeltaPct, venueDotClass } from 'lib/markets/sparkline';
+import type { WatchlistSnapshot } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
@@ -22,75 +24,134 @@ interface HomeWatchlistCard {
   route: string;
 }
 
-export const HomeWatchlistStrip: FC<{ className?: string }> = ({ className }) => {
+export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = ({ className, reveal }) => {
   const { t } = useTranslation();
   const { account, spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable, hideBalances } =
     useMarketsCatalog();
-  const hydrated = useMarketsWatchlistStore(s => s.hydrated);
   const items = useMarketsWatchlistStore(s => s.items);
   const hydrate = useMarketsWatchlistStore(s => s.hydrate);
+  const updateSnapshots = useMarketsWatchlistStore(s => s.updateSnapshots);
 
   useEffect(() => {
-    if (!hydrated) {
-      void hydrate({ accountPublicKey: account.publicKey });
-    }
-  }, [account.publicKey, hydrate, hydrated]);
+    void hydrate({ accountPublicKey: account.publicKey });
+  }, [account.publicKey, hydrate]);
 
-  const cards = useMemo<HomeWatchlistCard[]>(() => {
+  const needsPerpsQuotes = items.some(item => item.kind === 'perps');
+  const needsPredictionsQuotes = items.some(item => item.kind === 'predictions');
+  useEnsurePublicMarketQuotes({ needsPerps: needsPerpsQuotes, needsPredictions: needsPredictionsQuotes });
+
+  const { cards, liveSnapshots } = useMemo(() => {
     const spotMap = new Map(spotRows.map(s => [s.canonicalTokenId, s] as const));
     const spotRawMap = new Map(spotRows.map(s => [s.tokenId, s] as const));
     const perpsMap = new Map(perpsMarkets.map(m => [m.coin, m] as const));
     const predMap = new Map(predictionMarkets.map(m => [String(m.outcomeId), m] as const));
 
     const list: HomeWatchlistCard[] = [];
+    const snapUpdates: Record<string, WatchlistSnapshot> = {};
     for (const item of items) {
       if (item.kind === 'spot') {
         const s = spotRawMap.get(item.id) ?? spotMap.get(item.id);
-        if (!s) continue;
-        const heldLabel =
-          typeof s.balanceUsd === 'number' && s.balanceUsd > 0
-            ? formatPrivateAmount(formatUsdDisplay(s.balanceUsd), hideBalances)
-            : undefined;
-        list.push({
-          key: item.key,
-          title: s.symbol,
-          subtitle: heldLabel ?? t('marketsVenueSpot'),
-          tokenId: s.tokenId,
-          kind: 'spot',
-          priceLabel: s.priceUsd !== undefined ? formatUsdDisplay(s.priceUsd) : '—',
-          deltaPct: s.change24hPct,
-          route: `/token-detail/${encodeURIComponent(s.tokenId)}?from=markets`
-        });
+        if (s) {
+          const heldLabel =
+            typeof s.balanceUsd === 'number' && s.balanceUsd > 0
+              ? formatPrivateAmount(formatUsdDisplay(s.balanceUsd), hideBalances)
+              : undefined;
+          const priceLabel = s.priceUsd !== undefined ? formatUsdDisplay(s.priceUsd) : EMPTY_METRIC_DASH;
+          snapUpdates[item.key] = {
+            title: s.symbol,
+            subtitle: t('marketsVenueSpot'),
+            priceText: priceLabel,
+            changePct: s.change24hPct
+          };
+          list.push({
+            key: item.key,
+            title: s.symbol,
+            subtitle: heldLabel ?? t('marketsVenueSpot'),
+            tokenId: s.tokenId,
+            kind: 'spot',
+            priceLabel,
+            deltaPct: s.change24hPct,
+            route: `/token-detail/${encodeURIComponent(s.tokenId)}?from=markets`
+          });
+        } else if (item.snapshot) {
+          list.push({
+            key: item.key,
+            title: item.snapshot.title,
+            subtitle: item.snapshot.subtitle ?? t('marketsVenueSpot'),
+            tokenId: item.id,
+            kind: 'spot',
+            priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
+            deltaPct: item.snapshot.changePct,
+            route: `/token-detail/${encodeURIComponent(item.id)}?from=markets`
+          });
+        }
       } else if (item.kind === 'perps' && perpsAvailable) {
         const p = perpsMap.get(item.id);
-        if (!p) continue;
-        list.push({
-          key: item.key,
-          title: `${p.coin}-PERP`,
-          subtitle: `${p.maxLeverage}x ${t('marketsVenuePerp')}`,
-          kind: 'perps',
-          priceLabel: formatUsdDisplay(p.markPx),
-          deltaPct: resolvePerpsChange24hPct(p),
-          route: `/perps/market/${encodeURIComponent(p.coin)}`
-        });
+        if (p) {
+          const priceLabel = formatUsdDisplay(p.markPx);
+          const changePct = resolvePerpsChange24hPct(p);
+          const title = t('marketsPerpTicker', { coin: p.coin });
+          const subtitle = `${p.maxLeverage}x ${t('marketsVenuePerp')}`;
+          snapUpdates[item.key] = { title, subtitle, priceText: priceLabel, changePct };
+          list.push({
+            key: item.key,
+            title,
+            subtitle,
+            kind: 'perps',
+            priceLabel,
+            deltaPct: changePct,
+            route: `/perps/market/${encodeURIComponent(p.coin)}`
+          });
+        } else if (item.snapshot) {
+          list.push({
+            key: item.key,
+            title: item.snapshot.title,
+            subtitle: item.snapshot.subtitle ?? t('marketsVenuePerp'),
+            kind: 'perps',
+            priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
+            deltaPct: item.snapshot.changePct,
+            route: `/perps/market/${encodeURIComponent(item.id)}`
+          });
+        }
       } else if (item.kind === 'predictions' && predictionsAvailable) {
         const pr = predMap.get(item.id);
-        if (!pr) continue;
-        const yesCents = Math.round(Number(pr.yesPx) * 100);
-        list.push({
-          key: item.key,
-          title: pr.shortLabel || pr.title,
-          subtitle: t('marketsVenuePredict'),
-          kind: 'predictions',
-          priceLabel: Number.isFinite(yesCents) ? `${yesCents}¢` : '—',
-          deltaPct: Number.isFinite(pr.change24hPct) ? pr.change24hPct : undefined,
-          route: `/predictions/event/${pr.outcomeId}`
-        });
+        if (pr) {
+          const yesCents = Math.round(Number(pr.yesPx) * 100);
+          const priceLabel = Number.isFinite(yesCents) ? `${yesCents}¢` : EMPTY_METRIC_DASH;
+          const changePct = Number.isFinite(pr.change24hPct) ? pr.change24hPct : undefined;
+          const title = pr.shortLabel || pr.title;
+          snapUpdates[item.key] = { title, subtitle: t('marketsVenuePredict'), priceText: priceLabel, changePct };
+          list.push({
+            key: item.key,
+            title,
+            subtitle: t('marketsVenuePredict'),
+            kind: 'predictions',
+            priceLabel,
+            deltaPct: changePct,
+            route: `/predictions/event/${pr.outcomeId}`
+          });
+        } else if (item.snapshot) {
+          list.push({
+            key: item.key,
+            title: item.snapshot.title,
+            subtitle: item.snapshot.subtitle ?? t('marketsVenuePredict'),
+            kind: 'predictions',
+            priceLabel: item.snapshot.priceText ?? EMPTY_METRIC_DASH,
+            deltaPct: item.snapshot.changePct,
+            route: `/predictions/event/${encodeURIComponent(item.id)}`
+          });
+        }
       }
       if (list.length >= 4) break;
     }
-    return list;
+    return { cards: list, liveSnapshots: snapUpdates };
   }, [hideBalances, items, perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, spotRows, t]);
+
+  useEffect(() => {
+    if (Object.keys(liveSnapshots).length > 0) {
+      void updateSnapshots(liveSnapshots);
+    }
+  }, [liveSnapshots, updateSnapshots]);
 
   if (cards.length === 0) return null;
 
@@ -98,6 +159,7 @@ export const HomeWatchlistStrip: FC<{ className?: string }> = ({ className }) =>
     <section
       aria-label={t('marketsWatchlistTitle')}
       data-testid="home-watchlist-strip"
+      data-home-reveal={reveal ? '' : undefined}
       className={cn('space-y-2', className)}
     >
       <div className="flex items-center justify-between gap-2">
@@ -118,6 +180,8 @@ export const HomeWatchlistStrip: FC<{ className?: string }> = ({ className }) =>
       >
         {cards.map(c => {
           const deltaValid = typeof c.deltaPct === 'number' && Number.isFinite(c.deltaPct);
+          const dotClass = venueDotClass(c.kind);
+          const deltaText = deltaValid ? formatSignedDeltaPct(c.deltaPct, 1) : '';
           return (
             <CardButton
               key={c.key}
@@ -131,26 +195,14 @@ export const HomeWatchlistStrip: FC<{ className?: string }> = ({ className }) =>
                 {c.kind === 'spot' ? (
                   <TokenLogo faucetId={c.tokenId} size="sm" />
                 ) : (
-                  <span
-                    className={cn(
-                      'size-2 shrink-0 rounded-full',
-                      c.kind === 'perps' ? 'bg-accent-perps' : 'bg-accent-predictions'
-                    )}
-                  />
+                  <span className={cn('size-2 shrink-0 rounded-full', dotClass)} />
                 )}
                 <span className="truncate text-row-title font-semibold text-ink">{c.title}</span>
               </div>
               <div className="flex items-baseline justify-between gap-2 tabular-nums">
                 <span className="text-value font-semibold text-ink">{c.priceLabel}</span>
                 {deltaValid && (
-                  <span
-                    className={cn(
-                      'text-caption font-semibold',
-                      c.deltaPct! >= 0 ? 'text-positive-ink' : 'text-negative-ink'
-                    )}
-                  >
-                    {`${c.deltaPct! > 0 ? '+' : ''}${c.deltaPct!.toFixed(1)}%`}
-                  </span>
+                  <span className={cn('text-caption font-semibold', deltaTextToneClass(c.deltaPct))}>{deltaText}</span>
                 )}
               </div>
               <div className="truncate text-caption text-muted tabular-nums">{c.subtitle}</div>

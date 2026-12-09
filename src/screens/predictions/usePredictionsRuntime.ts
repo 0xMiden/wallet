@@ -152,6 +152,7 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
 
 export interface UsePredictionsRuntimeOptions {
   active?: boolean;
+  publicOnly?: boolean;
   skipAlerts?: boolean;
 }
 
@@ -195,7 +196,8 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
   const hasAnyExposure = usePredictionsStore(s => s.hasAnyExposure);
   const hasRestoredBurners = usePredictionsStore(s => s.hasRestoredBurners);
-  const shouldListBurners = Boolean(acceptedTermsVersion || hasAnyExposure || hasRestoredBurners);
+  const shouldListBurners =
+    !options.publicOnly || Boolean(acceptedTermsVersion || hasAnyExposure || hasRestoredBurners);
   const activeBurnerIndex = usePredictionsStore(s => s.activeBurnerIndex);
   const markets = usePredictionsStore(s => s.markets);
   const burnersKey = useMemo(() => burners.map(b => `${b.index}:${b.address.toLowerCase()}`).join(','), [burners]);

@@ -50,6 +50,13 @@ import { usePredictionsRuntime } from './usePredictionsRuntime';
 type CategoryFilter = 'all' | PredictionCategory | 'watchlist';
 type MarketSort = 'volume' | 'ending';
 
+const USD_ROUNDING_DOWN = { rounding: 'down' } as const;
+const PREDICTIONS_YES_PILL_CLASS = 'bg-predictions-yes-bg text-predictions-yes-on';
+const PREDICTIONS_NO_PILL_CLASS = 'bg-predictions-no-bg text-predictions-no-on';
+const PNL_POSITIVE_CLASS = 'text-positive-tint-ink';
+const PNL_NEGATIVE_CLASS = 'text-negative-tint-ink';
+const PNL_MUTED_CLASS = 'text-muted';
+
 export interface PredictionsRootProps {
   embedded?: boolean;
 }
@@ -79,6 +86,10 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
   } = runtime;
 
   const loaded = usePredictionsStore(s => s.loaded);
+  const prefsScopeKey = usePredictionsStore(s => s.prefsScopeKey);
+  const prefsHydratedScopeKey = usePredictionsStore(s => s.prefsHydratedScopeKey);
+  const hasAnyExposure = usePredictionsStore(s => s.hasAnyExposure);
+  const hasRestoredBurners = usePredictionsStore(s => s.hasRestoredBurners);
   const burnerLoadError = usePredictionsStore(s => s.burnerLoadError);
   const burners = usePredictionsStore(s => s.burners);
   const activeBurnerIndex = usePredictionsStore(s => s.activeBurnerIndex);
@@ -148,8 +159,11 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
     return () => window.removeEventListener('predictions-tab-reset', onReset);
   }, []);
 
-  const termsVersion = predictionsConfig?.termsVersion ?? null;
-  const needsOnboarding = !closeOnly && Boolean(termsVersion) && acceptedTermsVersion !== termsVersion;
+  const prefsHydrated = prefsScopeKey !== null && prefsHydratedScopeKey === prefsScopeKey;
+  const termsVersion = predictionsConfig?.termsVersion || 'v1';
+  const needsOnboarding = !closeOnly && acceptedTermsVersion !== termsVersion;
+  const showEnableBanner =
+    (prefsHydrated || loaded) && needsOnboarding && burners.length === 0 && !hasAnyExposure && !hasRestoredBurners;
 
   const openGatedRoute = (path: string) => {
     if (needsOnboarding && termsVersion) {
@@ -162,6 +176,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
 
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
+  const snapshotReady = loaded && (burners.length === 0 || snapshot !== undefined);
   const holdings = snapshot?.holdings ?? [];
   const openOrders = snapshot?.openOrders ?? [];
   const spotUsdcAvailableUsd = snapshot ? Number(snapshot.spotUsdcAvailableUsd ?? snapshot.spotUsdcUsd) : 0;
@@ -490,6 +505,17 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
     );
   };
 
+  const portfolioEquityDisplay = formatPrivateAmount(
+    formatUsdDisplay(Number.isFinite(totalEquityUsd) ? totalEquityUsd : 0, USD_ROUNDING_DOWN),
+    hideBalances
+  );
+  const cashAvailableDisplay = t('predictionsCashAvailableWithAmount', {
+    amount: formatPrivateAmount(
+      formatUsdDisplay(Number.isFinite(spotUsdcAvailableUsd) ? spotUsdcAvailableUsd : 0, USD_ROUNDING_DOWN),
+      hideBalances
+    )
+  });
+
   const bodyContent = (
     <>
       {burnerLoadError && (
@@ -524,251 +550,260 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
         </Notice>
       )}
 
-      {/* Portfolio Hero */}
-      <Card
-        surface="fill"
-        padding="none"
-        className="flex flex-col gap-2.5 border border-hairline p-4 sm:gap-2 sm:p-3.5"
-      >
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-caption text-muted">{t('predictionsPortfolioValue')}</span>
-            {!loaded ? (
-              <Skeleton className="mt-1 h-7 w-28 rounded-lg" />
-            ) : (
-              <span
-                data-testid="predictions-portfolio-equity"
-                className="text-title-tab font-bold text-ink tabular-nums"
-              >
-                {formatPrivateAmount(
-                  formatUsdDisplay(Number.isFinite(totalEquityUsd) ? totalEquityUsd : 0, { rounding: 'down' }),
-                  hideBalances
-                )}
-              </span>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {activeBurner && (
-              <button
-                type="button"
-                data-testid="predictions-burner-address"
-                data-address={activeBurner.address}
-                onClick={() => setSwitcherOpen(true)}
-                className="group -my-2 inline-flex min-h-11 items-center focus-visible:outline-none"
-              >
-                <span className="flex items-center gap-1 rounded-full bg-page px-2.5 py-1 text-badge text-muted transition-colors group-hover:text-ink group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions">
-                  <span>{truncateAddress(activeBurner.address, false, 4)}</span>
-                  <Icon name={IconName.ChevronDown} size="xs" fill="currentColor" />
-                </span>
-              </button>
-            )}
-            {(command || embedded) && toolbarActions}
-          </div>
+      <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
+        <div className="flex flex-col gap-3 lg:sticky lg:top-0 lg:col-span-4">
+          {/* Portfolio Hero / Browse-first Enable Banner */}
+          {showEnableBanner ? (
+            <Card
+              surface="fill"
+              data-testid="predictions-enable-banner"
+              className="flex flex-col gap-2.5 border border-hairline p-3.5 sm:flex-row sm:items-center sm:justify-between lg:flex-col lg:items-stretch"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="size-2 shrink-0 rounded-full bg-accent-predictions" />
+                  <span className="text-row-title font-semibold text-ink">{t('predictionsOnboardingTitle')}</span>
+                </div>
+                <p className="mt-0.5 text-caption text-muted">{t('predictionsOnboardingSubtitle')}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  size="sm"
+                  accent="predictions"
+                  title={t('predictionsOnboardingTitle')}
+                  data-testid="predictions-enable-trigger"
+                  className="min-h-11 w-full sm:w-auto sm:px-4 lg:w-full"
+                  onClick={() => setOnboardingOpen(true)}
+                />
+              </div>
+            </Card>
+          ) : (
+            <Card surface="fill" padding="none" className="flex flex-col gap-2 border border-hairline p-3 sm:p-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-caption text-muted">{t('predictionsPortfolioValue')}</span>
+                  {!snapshotReady ? (
+                    <Skeleton className="mt-1 h-7 w-28 rounded-lg" />
+                  ) : (
+                    <span
+                      data-testid="predictions-portfolio-equity"
+                      className="text-title-tab font-bold text-ink tabular-nums"
+                    >
+                      {portfolioEquityDisplay}
+                    </span>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {activeBurner && (
+                    <button
+                      type="button"
+                      data-testid="predictions-burner-address"
+                      data-address={activeBurner.address}
+                      onClick={() => setSwitcherOpen(true)}
+                      className="group -my-2 inline-flex min-h-11 items-center focus-visible:outline-none"
+                    >
+                      <span className="flex items-center gap-1 rounded-full bg-page px-2.5 py-1 text-badge text-muted transition-colors group-hover:text-ink group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions">
+                        <span>{truncateAddress(activeBurner.address, false, 4)}</span>
+                        <Icon name={IconName.ChevronDown} size="xs" fill="currentColor" />
+                      </span>
+                    </button>
+                  )}
+                  {(command || embedded) && toolbarActions}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-muted tabular-nums">
+                  {!snapshotReady ? (
+                    <Skeleton data-testid="predictions-cash-skeleton" className="h-4 w-28 rounded" />
+                  ) : (
+                    <>
+                      <span>{cashAvailableDisplay}</span>
+                      <span>
+                        {holdings.length === 1
+                          ? t('predictionsPositionsCountOne')
+                          : t('predictionsPositionsCount', { count: holdings.length })}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <div className={cn('grid gap-2', closeOnly ? 'grid-cols-1' : 'grid-cols-2')}>
+                  {!closeOnly && (
+                    <Button
+                      accent="predictions"
+                      size="sm"
+                      className="min-h-11"
+                      data-testid="predictions-deposit-btn"
+                      title={t('predictionsDeposit')}
+                      onClick={() => openGatedRoute('/predictions/deposit')}
+                    />
+                  )}
+                  <Button
+                    variant={ButtonVariant.Secondary}
+                    size="sm"
+                    className="min-h-11 border border-hairline bg-page text-ink hover:bg-fill-pressed"
+                    data-testid="predictions-withdraw-btn"
+                    title={t('predictionsWithdraw')}
+                    onClick={() => navigate('/predictions/withdraw')}
+                  />
+                </div>
+              </div>
+            </Card>
+          )}
+
+          {/* Active & Settled Positions */}
+          {holdings.length > 0 && (
+            <section className="flex flex-col gap-2" data-testid="predictions-positions-section">
+              <div className="text-title-section font-bold text-ink">{t('predictionsYourPositions')}</div>
+              <div className="flex flex-col gap-2">
+                {holdings.map(h => {
+                  const market = marketById.get(h.outcomeId);
+                  const settled = h.settled ?? settledOutcomes[h.outcomeId];
+                  const sideLabel =
+                    market?.sideSpecs[h.side]?.shortLabel || (h.side === 0 ? t('predictionsYes') : t('predictionsNo'));
+                  const markPxStr = settled
+                    ? settled.settledPxBySide[h.side]
+                    : market
+                      ? h.side === 0
+                        ? market.yesPx
+                        : market.noPx
+                      : h.markPx;
+                  const computedVal = Number(h.shares) * Number(markPxStr);
+                  const valNum = Number.isFinite(computedVal) ? computedVal : Number(h.marketValueUsd);
+                  const valDisplay = formatPrivateAmount(formatUsdDisplay(valNum, USD_ROUNDING_DOWN), hideBalances);
+                  const entryNum = h.entryNtlUsd !== undefined ? Number(h.entryNtlUsd) : NaN;
+                  const hasPnl = Number.isFinite(valNum) && Number.isFinite(entryNum) && entryNum > 0;
+                  const pnl = hasPnl ? valNum - entryNum : 0;
+                  const sidePillClass = h.side === 0 ? PREDICTIONS_YES_PILL_CLASS : PREDICTIONS_NO_PILL_CLASS;
+                  const pnlClass = hideBalances
+                    ? PNL_MUTED_CLASS
+                    : pnl > 0
+                      ? PNL_POSITIVE_CLASS
+                      : pnl < 0
+                        ? PNL_NEGATIVE_CLASS
+                        : PNL_MUTED_CLASS;
+
+                  return (
+                    <button
+                      key={h.encoding}
+                      type="button"
+                      data-testid={`predictions-position-row-${h.encoding}`}
+                      onClick={() => navigate(`/predictions/position/${h.encoding}`)}
+                      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-fill p-3.5 text-left transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className={cn('rounded-full px-2 py-0.5 text-badge font-semibold', sidePillClass)}>
+                            {sideLabel}
+                          </span>
+                          {settled && (
+                            <Pill size="tag" tone="warning">
+                              {t('predictionsSettledBadge')}
+                            </Pill>
+                          )}
+                        </div>
+                        <div className="mt-1 truncate text-row-title font-semibold text-ink">
+                          {market?.title ?? t('predictionsOutcomeFallbackTitle', { id: h.outcomeId })}
+                        </div>
+                        <div className="mt-0.5 text-caption text-muted tabular-nums">
+                          {`${formatPrivateAmount(formatSharesCount(h.shares), hideBalances)} ${t('predictionsSharesUnit')} · ${formatOutcomeCents(markPxStr, locale)}`}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
+                        <span className="text-value font-bold text-ink">{valDisplay}</span>
+                        {hasPnl && (
+                          <span className={cn('text-badge font-semibold', pnlClass)}>
+                            {formatPrivateAmount(formatSignedUsd(pnl), hideBalances)}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
 
-        <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-muted tabular-nums">
-            <span>
-              {t('predictionsCashAvailableWithAmount', {
-                amount: formatPrivateAmount(
-                  formatUsdDisplay(Number.isFinite(spotUsdcAvailableUsd) ? spotUsdcAvailableUsd : 0, {
-                    rounding: 'down'
-                  }),
-                  hideBalances
-                )
-              })}
-            </span>
-            <span>
-              {holdings.length === 1
-                ? t('predictionsPositionsCountOne')
-                : t('predictionsPositionsCount', { count: holdings.length })}
-            </span>
-          </div>
-
-          <div className={cn('grid gap-2 md:flex md:items-center', closeOnly ? 'grid-cols-1' : 'grid-cols-2')}>
-            {!closeOnly && (
-              <Button
-                accent="predictions"
-                size="sm"
-                className="min-h-11 md:min-w-[128px]"
-                data-testid="predictions-deposit-btn"
-                title={t('predictionsDeposit')}
-                onClick={() => openGatedRoute('/predictions/deposit')}
-              />
-            )}
-            <Button
-              variant={ButtonVariant.Secondary}
-              size="sm"
-              className="min-h-11 border border-hairline bg-page text-ink hover:bg-fill-pressed md:min-w-[128px]"
-              data-testid="predictions-withdraw-btn"
-              title={t('predictionsWithdraw')}
-              onClick={() => navigate('/predictions/withdraw')}
+        {/* Discovery Search, Consolidated Open Category Strip & Inline Sort */}
+        <section className="flex min-w-0 flex-col gap-2.5 lg:col-span-8">
+          {!embedded && (
+            <SearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t('predictionsSearchMarkets')}
+              data-testid="predictions-search-input"
             />
-          </div>
-        </div>
-      </Card>
+          )}
 
-      {/* Active & Settled Positions */}
-      {holdings.length > 0 && (
-        <section className="flex flex-col gap-2" data-testid="predictions-positions-section">
-          <div className="text-title-section font-bold text-ink">{t('predictionsYourPositions')}</div>
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-            {holdings.map(h => {
-              const market = marketById.get(h.outcomeId);
-              const settled = h.settled ?? settledOutcomes[h.outcomeId];
-              const sideLabel =
-                market?.sideSpecs[h.side]?.shortLabel || (h.side === 0 ? t('predictionsYes') : t('predictionsNo'));
-              const markPxStr = settled
-                ? settled.settledPxBySide[h.side]
-                : market
-                  ? h.side === 0
-                    ? market.yesPx
-                    : market.noPx
-                  : h.markPx;
-              const computedVal = Number(h.shares) * Number(markPxStr);
-              const valNum = Number.isFinite(computedVal) ? computedVal : Number(h.marketValueUsd);
-              const entryNum = h.entryNtlUsd !== undefined ? Number(h.entryNtlUsd) : NaN;
-              const hasPnl = Number.isFinite(valNum) && Number.isFinite(entryNum) && entryNum > 0;
-              const pnl = hasPnl ? valNum - entryNum : 0;
-
+          <div
+            role="tablist"
+            aria-label={t('predictionsCategoriesAria')}
+            className="-mx-1 flex items-center gap-0.5 overflow-x-auto px-1 no-scrollbar"
+          >
+            {categoryItems.map(chip => {
+              const active = category === chip.id;
               return (
                 <button
-                  key={h.encoding}
+                  key={chip.id}
                   type="button"
-                  data-testid={`predictions-position-row-${h.encoding}`}
-                  onClick={() => navigate(`/predictions/position/${h.encoding}`)}
-                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-fill p-3.5 text-left transition-[background-color] hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={chip['data-testid']}
+                  onClick={() => setCategory(chip.id)}
+                  className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={cn(
-                          'rounded-full px-2 py-0.5 text-badge font-semibold',
-                          h.side === 0
-                            ? 'bg-predictions-yes-bg text-predictions-yes-on'
-                            : 'bg-predictions-no-bg text-predictions-no-on'
-                        )}
-                      >
-                        {sideLabel}
-                      </span>
-                      {settled && (
-                        <Pill size="tag" tone="warning">
-                          {t('predictionsSettledBadge')}
-                        </Pill>
-                      )}
-                    </div>
-                    <div className="mt-1 truncate text-row-title font-semibold text-ink">
-                      {market?.title ?? t('predictionsOutcomeFallbackTitle', { id: h.outcomeId })}
-                    </div>
-                    <div className="mt-0.5 text-caption text-muted tabular-nums">
-                      {`${formatSharesCount(h.shares)} ${t('predictionsSharesUnit')} · ${formatOutcomeCents(markPxStr, locale)}`}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-                    <span className="text-value font-bold text-ink">
-                      {formatPrivateAmount(formatUsdDisplay(valNum, { rounding: 'down' }), hideBalances)}
-                    </span>
-                    {hasPnl && (
-                      <span
-                        className={cn(
-                          'text-badge font-semibold',
-                          hideBalances
-                            ? 'text-muted'
-                            : pnl > 0
-                              ? 'text-positive-tint-ink'
-                              : pnl < 0
-                                ? 'text-negative-tint-ink'
-                                : 'text-muted'
-                        )}
-                      >
-                        {formatPrivateAmount(formatSignedUsd(pnl), hideBalances)}
-                      </span>
+                  <span
+                    className={cn(
+                      'inline-flex h-7 items-center rounded-full px-3 text-pill font-semibold motion-safe:transition-colors',
+                      active
+                        ? 'bg-accent-predictions-tint text-accent-predictions-ink'
+                        : 'bg-transparent text-muted hover:bg-fill hover:text-ink'
                     )}
-                  </div>
+                  >
+                    {chip.label}
+                  </span>
                 </button>
               );
             })}
           </div>
-        </section>
-      )}
 
-      {/* Discovery Search, Consolidated Open Category Strip & Inline Sort */}
-      <section className="flex min-w-0 flex-col gap-2.5">
-        {!embedded && (
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder={t('predictionsSearchMarkets')}
-            data-testid="predictions-search-input"
-          />
-        )}
-
-        <div
-          role="tablist"
-          aria-label={t('predictionsCategoriesAria')}
-          className="-mx-1 flex items-center gap-0.5 overflow-x-auto px-1 no-scrollbar"
-        >
-          {categoryItems.map(chip => {
-            const active = category === chip.id;
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={chip['data-testid']}
-                onClick={() => setCategory(chip.id)}
-                className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
-              >
-                <span
-                  className={cn(
-                    'inline-flex h-7 items-center rounded-full px-3 text-pill font-semibold motion-safe:transition-colors',
-                    active
-                      ? 'bg-accent-predictions-tint text-accent-predictions-ink'
-                      : 'bg-transparent text-muted hover:bg-fill hover:text-ink'
-                  )}
-                >
-                  {chip.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-title-section font-bold text-ink">
-            {t('predictionsMarketsHeading', { count: filteredGroups.length })}
-          </span>
-          <button
-            type="button"
-            data-testid="predictions-sort-toggle"
-            onClick={() => setSortBy(cur => (cur === 'volume' ? 'ending' : 'volume'))}
-            className="inline-flex h-11 min-w-11 items-center gap-1 rounded-full px-2 text-pill font-semibold text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
-          >
-            <span>{sortBy === 'volume' ? t('predictionsSortVolume') : t('predictionsSortEndingSoon')}</span>
-            <Icon name={IconName.ArrowUpDown} size="xs" />
-          </button>
-        </div>
-
-        {marketsError ? (
-          <Card surface="fill" className="flex flex-col items-center gap-2 p-5 text-center">
-            <div className="text-row-title font-semibold text-ink">{t('predictionsMarketsLoadErrorTitle')}</div>
-            <div className="text-caption text-muted">{t('predictionsMarketsLoadErrorBody')}</div>
-            <Button size="sm" accent="predictions" title={t('retry')} onClick={() => void refreshMarkets()} />
-          </Card>
-        ) : marketsLoading && filteredGroups.length === 0 ? (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <Skeleton className="h-32 w-full rounded-2xl" />
-            <Skeleton className="h-32 w-full rounded-2xl" />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-title-section font-bold text-ink">
+              {t('predictionsMarketsHeading', { count: filteredGroups.length })}
+            </span>
+            <button
+              type="button"
+              data-testid="predictions-sort-toggle"
+              onClick={() => setSortBy(cur => (cur === 'volume' ? 'ending' : 'volume'))}
+              className="inline-flex h-11 min-w-11 items-center gap-1 rounded-full px-2 text-pill font-semibold text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+            >
+              <span>{sortBy === 'volume' ? t('predictionsSortVolume') : t('predictionsSortEndingSoon')}</span>
+              <Icon name={IconName.ArrowUpDown} size="xs" />
+            </button>
           </div>
-        ) : filteredGroups.length === 0 ? (
-          <Card surface="fill" className="p-6 text-center text-body-sm text-muted">
-            {category === 'watchlist' ? t('predictionsWatchlistEmpty') : t('predictionsMarketsEmpty')}
-          </Card>
-        ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{filteredGroups.map(renderGroupCard)}</div>
-        )}
-      </section>
+
+          {marketsError ? (
+            <Card surface="fill" className="flex flex-col items-center gap-2 p-5 text-center">
+              <div className="text-row-title font-semibold text-ink">{t('predictionsMarketsLoadErrorTitle')}</div>
+              <div className="text-caption text-muted">{t('predictionsMarketsLoadErrorBody')}</div>
+              <Button size="sm" accent="predictions" title={t('retry')} onClick={() => void refreshMarkets()} />
+            </Card>
+          ) : marketsLoading && filteredGroups.length === 0 ? (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <Skeleton className="h-32 w-full rounded-2xl" />
+              <Skeleton className="h-32 w-full rounded-2xl" />
+            </div>
+          ) : filteredGroups.length === 0 ? (
+            <Card surface="fill" className="p-6 text-center text-body-sm text-muted">
+              {category === 'watchlist' ? t('predictionsWatchlistEmpty') : t('predictionsMarketsEmpty')}
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{filteredGroups.map(renderGroupCard)}</div>
+          )}
+        </section>
+      </div>
 
       {activeBurner && (
         <PredictionsTradingAddressSwitcher
@@ -856,7 +891,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
       <div
         data-testid="predictions-root"
         data-address={activeBurner?.address}
-        className={cn('flex min-h-0 flex-1 flex-col gap-4', command ? 'px-6 py-4' : 'px-4 pt-1 pb-28')}
+        className={cn('flex min-h-0 flex-1 flex-col gap-4', command ? 'px-0 pt-0 pb-4' : 'px-4 pt-1 pb-28')}
       >
         {bodyContent}
       </div>

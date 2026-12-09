@@ -7,7 +7,8 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef
+  useRef,
+  useState
 } from 'react';
 
 import { showPerpsAlertNotification } from 'lib/mobile/native-notifications';
@@ -87,11 +88,14 @@ export interface PerpsRuntimeState {
   accountPublicKey: string;
   infoClient: PerpsInfoClient | null;
   exchangeClient: PerpsExchangeClient | null;
+  marketsError: boolean;
   refreshSnapshot: (burnerIndex?: number) => Promise<void>;
+  refreshMarkets: () => Promise<void>;
 }
 
 export interface UsePerpsRuntimeOptions {
   active?: boolean;
+  publicOnly?: boolean;
   skipTransferReconcile?: boolean;
 }
 
@@ -103,6 +107,7 @@ const PerpsRuntimeContext = createContext<PerpsRuntimeState | null>(null);
 
 function usePerpsRuntimeInternal({
   active = true,
+  publicOnly = false,
   skipTransferReconcile = false
 }: UsePerpsRuntimeOptions = {}): PerpsRuntimeState {
   const accountPublicKey = useWalletStore(state => state.currentAccount?.publicKey ?? '');
@@ -118,12 +123,14 @@ function usePerpsRuntimeInternal({
   const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
   const hasAnyExposure = usePerpsStore(state => state.hasAnyExposure);
   const hasRestoredBurners = usePerpsStore(state => state.hasRestoredBurners);
-  const shouldListBurners = Boolean(acceptedTermsVersion || hasAnyExposure || hasRestoredBurners);
+  const shouldListBurners = !publicOnly || Boolean(acceptedTermsVersion || hasAnyExposure || hasRestoredBurners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
   const burnersKey = useMemo(() => burners.map(b => `${b.index}:${b.address.toLowerCase()}`).join(','), [burners]);
 
   const apiUrl = perpsConfig?.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL;
   const wsUrl = perpsConfig?.wsBaseUrl ?? PERPS_DEFAULT_MAINNET_WS_URL;
+
+  const [marketsError, setMarketsError] = useState(false);
 
   const infoClient = useMemo(
     () => (active && hasPerpsConfig ? buildPerpsInfoClient({ apiUrl }) : null),
@@ -208,18 +215,42 @@ function usePerpsRuntimeInternal({
     };
   }, [accountPublicKey, active, shouldListBurners]);
 
+  const refreshMarkets = useCallback(async () => {
+    if (!infoClient || !accountPublicKey) return;
+    const capturedAccount = accountPublicKey;
+    setMarketsError(false);
+    try {
+      const { markets } = await infoClient.fetchMetaAndAssetCtxs();
+      if (accountPublicKeyRef.current !== capturedAccount) return;
+      usePerpsStore.getState().applyMarkets(markets);
+      setMarketsError(false);
+    } catch {
+      if (accountPublicKeyRef.current !== capturedAccount) return;
+      setMarketsError(usePerpsStore.getState().markets.length === 0);
+    }
+  }, [accountPublicKey, infoClient]);
+
   useEffect(() => {
-    if (!infoClient || !accountPublicKey) return undefined;
+    if (!infoClient || !accountPublicKey) {
+      setMarketsError(false);
+      return undefined;
+    }
     let cancelled = false;
+    setMarketsError(false);
 
     void infoClient
       .fetchMetaAndAssetCtxs()
       .then(({ markets }) => {
         if (!cancelled) {
           usePerpsStore.getState().applyMarkets(markets);
+          setMarketsError(false);
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) {
+          setMarketsError(usePerpsStore.getState().markets.length === 0);
+        }
+      });
 
     const ws = buildPerpsWsManager({
       wsUrl,
@@ -412,9 +443,21 @@ function usePerpsRuntimeInternal({
       accountPublicKey,
       infoClient,
       exchangeClient,
-      refreshSnapshot
+      marketsError,
+      refreshSnapshot,
+      refreshMarkets
     }),
-    [accountPublicKey, closeOnly, exchangeClient, infoClient, perpsConfig, refreshSnapshot, snapshot]
+    [
+      accountPublicKey,
+      closeOnly,
+      exchangeClient,
+      infoClient,
+      marketsError,
+      perpsConfig,
+      refreshMarkets,
+      refreshSnapshot,
+      snapshot
+    ]
   );
 }
 
@@ -424,10 +467,11 @@ function usePerpsRuntimeInternal({
  */
 export const PerpsRuntimeProvider: FC<PerpsRuntimeProviderProps> = ({
   active = true,
+  publicOnly = false,
   skipTransferReconcile = false,
   children
 }) => {
-  const runtime = usePerpsRuntimeInternal({ active, skipTransferReconcile });
+  const runtime = usePerpsRuntimeInternal({ active, publicOnly, skipTransferReconcile });
   return createElement(PerpsRuntimeContext.Provider, { value: runtime }, children);
 };
 
@@ -439,6 +483,7 @@ export function usePerpsRuntime(options?: UsePerpsRuntimeOptions): PerpsRuntimeS
   const shared = useContext(PerpsRuntimeContext);
   const local = usePerpsRuntimeInternal({
     active: shared === null && (options?.active ?? true),
+    publicOnly: options?.publicOnly,
     skipTransferReconcile: options?.skipTransferReconcile
   });
   return shared ?? local;

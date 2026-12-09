@@ -2,9 +2,21 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 
 import { MarketsRoot } from './MarketsRoot';
+
+class StubDOMMatrixReadOnly {
+  a = 1;
+  b = 0;
+  c = 0;
+  d = 1;
+  e = 0;
+  f = 0;
+  m41 = 0;
+  m42 = 0;
+}
 
 const mockCatalog = {
   account: { publicKey: 'acct-1' },
@@ -46,7 +58,6 @@ const mockCatalog = {
       nextFundingTime: 0
     }
   ],
-  perpsMids: {},
   predictionMarkets: [],
   perpsAvailable: true,
   predictionsAvailable: true,
@@ -76,6 +87,23 @@ jest.mock('screens/predictions/PredictionsRoot', () => ({
 }));
 
 describe('MarketsRoot', () => {
+  const prevDOMMatrix = (globalThis as Record<string, unknown>).DOMMatrixReadOnly;
+
+  beforeAll(() => {
+    if (!prevDOMMatrix) {
+      Object.defineProperty(globalThis, 'DOMMatrixReadOnly', {
+        configurable: true,
+        value: StubDOMMatrixReadOnly
+      });
+    }
+  });
+
+  afterAll(() => {
+    if (!prevDOMMatrix) {
+      Reflect.deleteProperty(globalThis, 'DOMMatrixReadOnly');
+    }
+  });
+
   beforeEach(() => {
     useMarketsWatchlistStore.setState({ hydrated: true, items: [], recentSearches: [], activeLens: 'pulse' });
   });
@@ -120,5 +148,45 @@ describe('MarketsRoot', () => {
     expect(screen.getByTestId('mock-perps-root')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('markets-lens-spot'));
     expect(screen.getByTestId('markets-spot-view')).toBeInTheDocument();
+  });
+
+  it('keeps MarketLensPanes mounted during search and supports desktop /, 1-4 (ignoring modifiers), and 2-step Esc', () => {
+    mockCatalog.perpsAvailable = true;
+    mockCatalog.predictionsAvailable = true;
+    render(
+      <FlowPresentationProvider value="command">
+        <MarketsRoot />
+      </FlowPresentationProvider>
+    );
+
+    const pulseView = screen.getByTestId('markets-pulse-view');
+    expect(pulseView).toBeInTheDocument();
+
+    // Modified number keys must be ignored so Cmd+2 / Ctrl+3 browser shortcuts still work
+    fireEvent.keyDown(window, { key: '2', metaKey: true });
+    fireEvent.keyDown(window, { key: '2', ctrlKey: true });
+    fireEvent.keyDown(window, { key: '2', altKey: true });
+    expect(useMarketsWatchlistStore.getState().activeLens).toBe('pulse');
+
+    // Unmodified '2' switches to Spot
+    fireEvent.keyDown(window, { key: '2' });
+    expect(screen.getByTestId('markets-spot-view')).toBeInTheDocument();
+
+    // '/' focuses Search while keeping panes mounted (hidden, not unmounted)
+    fireEvent.keyDown(window, { key: '/' });
+    const searchInput = screen.getByTestId('markets-search-input') as HTMLInputElement;
+    expect(searchInput).toHaveFocus();
+    expect(screen.getByTestId('markets-spot-view')).toBeInTheDocument();
+
+    // 2-step Escape: first clears query, second closes search
+    fireEvent.change(searchInput, { target: { value: 'btc' } });
+    expect(screen.getByTestId('markets-search-overlay')).toBeInTheDocument();
+
+    fireEvent.keyDown(searchInput, { key: 'Escape' });
+    expect(searchInput.value).toBe('');
+    expect(screen.getByTestId('markets-search-overlay')).toBeInTheDocument();
+
+    fireEvent.keyDown(searchInput, { key: 'Escape' });
+    expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
   });
 });

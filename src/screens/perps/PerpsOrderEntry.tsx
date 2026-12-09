@@ -14,6 +14,7 @@ import {
   Pill,
   PositionHealthBar,
   SegmentedControl,
+  Skeleton,
   Slider,
   SwipeToConfirm,
   Toggle
@@ -114,7 +115,10 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     refreshSnapshot
   } = runtime;
 
+  const prefsHydrated = usePerpsStore(state => state.prefsHydrated);
   const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
+  const requiredTerms = perpsConfig?.termsVersion || 'v1';
+  const termsAccepted = closeOnly || acceptedTermsVersion === requiredTerms;
   const proMode = usePerpsStore(state => state.proMode);
   const slippageBps = usePerpsStore(state => state.slippageBps);
   const builderFeeConsentedBps = usePerpsStore(state => state.builderFeeConsentedBps);
@@ -300,6 +304,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const limitMissing = usesLimitPrice && parsedLimitPrice === null;
 
   const canSubmit =
+    termsAccepted &&
     !closeOnly &&
     !staleBlocked &&
     !submitting &&
@@ -360,7 +365,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   };
 
   const handleSubmit = async () => {
-    if (!canSubmit || !market || !exchangeClient || !activeBurner || !accountPublicKey) return;
+    if (!termsAccepted || !canSubmit || !market || !exchangeClient || !activeBurner || !accountPublicKey) return;
     setSubmitting(true);
     setSubmitError(null);
     const startedAt = performance.now();
@@ -578,11 +583,14 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     </Pill>
   );
 
-  const requiredTerms = perpsConfig?.termsVersion ?? 'v1';
-  if (!closeOnly && acceptedTermsVersion !== requiredTerms) {
+  if (!termsAccepted) {
     return (
       <SubPageLayout data-testid="perps-trade" data-coin={coin} title={t('perpsTradeTitle', { coin })} onBack={goBack}>
-        <PerpsOnboarding termsVersion={requiredTerms} maxLeverage={perpsConfig?.maxLeverage ?? 40} />
+        {!prefsHydrated ? (
+          <Skeleton className="h-32 w-full rounded-2xl" />
+        ) : (
+          <PerpsOnboarding termsVersion={requiredTerms} maxLeverage={perpsConfig?.maxLeverage ?? 40} />
+        )}
       </SubPageLayout>
     );
   }

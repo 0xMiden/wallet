@@ -1,10 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { IconName } from 'app/icons/v2';
 
-import { MarketLensOption, MarketsLensRail } from './MarketsLensRail';
+import { MarketLensId, MarketLensOption, MarketsLensRail } from './MarketsLensRail';
 
 const BASE_OPTIONS: readonly MarketLensOption[] = [
   { id: 'pulse', label: 'Pulse', icon: IconName.Markets },
@@ -34,20 +34,37 @@ describe('MarketsLensRail', () => {
 
   it('supports keyboard ArrowRight / ArrowLeft / Home / End roving selection', () => {
     const onChange = jest.fn();
-    render(<MarketsLensRail options={BASE_OPTIONS} value="pulse" onChange={onChange} ariaLabel="Markets views" />);
+    const ControlledRail = () => {
+      const [val, setVal] = useState<MarketLensId>('pulse');
+      return (
+        <MarketsLensRail
+          options={BASE_OPTIONS}
+          value={val}
+          onChange={next => {
+            onChange(next);
+            setVal(next);
+          }}
+          ariaLabel="Markets views"
+        />
+      );
+    };
+    render(<ControlledRail />);
 
     const group = screen.getByRole('radiogroup', { name: 'Markets views' });
-    fireEvent.keyDown(group, { key: 'ArrowRight' });
-    expect(onChange).toHaveBeenLastCalledWith('spot');
+    fireEvent.keyDown(group, { key: 'ArrowLeft' });
+    expect(onChange).toHaveBeenLastCalledWith('predictions');
+
+    fireEvent.keyDown(group, { key: 'ArrowLeft' });
+    expect(onChange).toHaveBeenLastCalledWith('perps');
+
+    fireEvent.keyDown(group, { key: 'Home' });
+    expect(onChange).toHaveBeenLastCalledWith('pulse');
 
     fireEvent.keyDown(group, { key: 'End' });
     expect(onChange).toHaveBeenLastCalledWith('predictions');
 
-    fireEvent.keyDown(group, { key: 'ArrowLeft' });
-    expect(onChange).toHaveBeenLastCalledWith('predictions');
-
-    fireEvent.keyDown(group, { key: 'Home' });
-    expect(onChange).toHaveBeenCalledTimes(3);
+    fireEvent.keyDown(group, { key: 'ArrowRight' });
+    expect(onChange).toHaveBeenLastCalledWith('pulse');
   });
 
   it('renders searchMode count badges and command variant icons without clipping', () => {
@@ -72,8 +89,9 @@ describe('MarketsLensRail', () => {
     expect(rail).toHaveAttribute('data-variant', 'command');
     expect(rail).toHaveAttribute('data-search-mode', 'true');
     expect(rail).toHaveAttribute('data-active-lens', 'spot');
-    expect(screen.getByText('(24)')).toBeInTheDocument();
-    expect(screen.getByText('(12)')).toBeInTheDocument();
+    expect(screen.getByTestId('markets-lens-count-pulse')).toHaveTextContent('24');
+    expect(screen.getByTestId('markets-lens-count-spot')).toHaveTextContent('12');
+    expect(screen.getByRole('radio', { name: 'All, 24' })).toBeInTheDocument();
   });
 
   it('activates only the matching persistent venue sheen', () => {

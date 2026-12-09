@@ -1,4 +1,3 @@
-import '../../../src/i18n';
 import '../../../src/main.css';
 
 import React, { useEffect, useState } from 'react';
@@ -14,6 +13,7 @@ import { Icon, IconName } from '../../../src/app/icons/v2';
 import TokenDetail from '../../../src/app/pages/TokenDetail';
 import { FlowPresentationProvider } from '../../../src/components/flow/FlowPresentation';
 import { BottomNav, type BottomNavItem } from '../../../src/components/ui';
+import i18n from '../../../src/i18n';
 import type { MarketLensId } from '../../../src/lib/markets/types';
 import type { AccountScope } from '../../../src/lib/miden-chain/account-scope';
 import { CommandShell } from '../../../src/screens/command/CommandShell';
@@ -24,10 +24,28 @@ import { PerpsMarketDetail } from '../../../src/screens/perps/PerpsMarketDetail'
 import { PerpsRoot } from '../../../src/screens/perps/PerpsRoot';
 import { PredictionsEventDetail } from '../../../src/screens/predictions/PredictionsEventDetail';
 import { PredictionsHomeStrip } from '../../../src/screens/predictions/PredictionsHomeStrip';
+import { PredictionsRoot } from '../../../src/screens/predictions/PredictionsRoot';
 
 const params = new URLSearchParams(window.location.search);
 if (params.has('dark')) {
   document.documentElement.classList.add('dark');
+}
+if (params.get('i18n') === 'expanded') {
+  i18n.addResourceBundle(
+    'en',
+    'translation',
+    {
+      marketsLensPulse: 'Pulse Overview',
+      marketsVenueSpot: 'Spot Tokens',
+      perps: 'Perpetuals',
+      marketsVenuePredict: 'Predictions',
+      marketsWatchlistTitle: 'Saved Watchlist',
+      marketsTopMoversTitle: 'Market Top Movers',
+      marketsSeeAll: 'View all'
+    },
+    true,
+    true
+  );
 }
 seedMarketsFixtureStores(getVisualFixtureMode());
 
@@ -170,6 +188,15 @@ function VisualApp() {
       <FlowPresentationProvider value="mobile">
         <div className="flex h-full min-h-0 w-full flex-col bg-page text-ink">
           <PerpsRoot />
+        </div>
+      </FlowPresentationProvider>
+    );
+  }
+  if (screen === 'predictions-loading') {
+    return (
+      <FlowPresentationProvider value="mobile">
+        <div className="flex h-full min-h-0 w-full flex-col bg-page text-ink">
+          <PredictionsRoot />
         </div>
       </FlowPresentationProvider>
     );

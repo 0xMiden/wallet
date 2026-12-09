@@ -24,6 +24,7 @@ import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH, sidebarVaultKey } from 'lib/ex
 import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import {
   initiateConsumeNotesTransaction,
   initiateConsumeTransaction,
@@ -559,6 +560,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
 }) => {
   const [accountsOpen, setAccountsOpen] = useState(false);
   const { t } = useTranslation();
+  const hideBalances = useHideBalances();
   // The pieces of the load-in, in order: each element marked `data-home-reveal` in this column.
   const firstPieceRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -610,7 +612,9 @@ const HomeOverview: FC<HomeOverviewProps> = ({
                 // hands null). Once any live price lands (stale-but-real via keepPreviousData
                 // counts), the total shows.
                 amount={
-                  balance !== null && totalReady ? (
+                  hideBalances ? (
+                    <span className="text-muted">{formatPrivateAmount('', true)}</span>
+                  ) : balance !== null && totalReady ? (
                     // Keyed by the account: a switch lands on the new account's total instead of
                     // counting from the old one's (AnimatedNumber counts only within one subject).
                     <TokenAmount
@@ -632,6 +636,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
                 currency="USD"
                 // The total's 24h move from the same quotes the asset rows show theirs with.
                 delta={
+                  !hideBalances &&
                   change &&
                   totalReady &&
                   !awaitingQuote &&
@@ -704,6 +709,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
               asset={asset}
               tokenPrices={displayQuotes}
               liveTokenPrices={tokenPrices}
+              hideBalances={hideBalances}
               onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
             />
           ))
@@ -716,13 +722,12 @@ const HomeOverview: FC<HomeOverviewProps> = ({
           tokens={hiddenTokens}
           tokenPrices={displayQuotes}
           liveTokenPrices={tokenPrices}
+          hideBalances={hideBalances}
           onUnhide={onUnhide}
           assetListRef={assetListRef}
         />
       )}
-      <div data-home-reveal="" className="empty:hidden">
-        <HomeWatchlistStrip />
-      </div>
+      <HomeWatchlistStrip reveal={reveal} />
       <WalletPostQuantumBadge account={account} />
     </>
   );
@@ -732,12 +737,20 @@ interface HiddenAssetsProps {
   tokens: TokenBalanceData[];
   tokenPrices: TokenPrices;
   liveTokenPrices: TokenPrices;
+  hideBalances?: boolean;
   onUnhide: (tokenId: string) => Promise<boolean>;
   assetListRef: RefObject<HTMLDivElement>;
 }
 
 /** The held tokens the user hid (#813), folded under the asset list: each opens its page or comes back. */
-const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, liveTokenPrices, onUnhide, assetListRef }) => {
+const HiddenAssets: FC<HiddenAssetsProps> = ({
+  tokens,
+  tokenPrices,
+  liveTokenPrices,
+  hideBalances = false,
+  onUnhide,
+  assetListRef
+}) => {
   const { t } = useTranslation();
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const [open, setOpen] = useState(false);
@@ -809,6 +822,7 @@ const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, liveTokenPri
                       asset={asset}
                       tokenPrices={tokenPrices}
                       liveTokenPrices={liveTokenPrices}
+                      hideBalances={hideBalances}
                       sparkline={false}
                       onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
                     />

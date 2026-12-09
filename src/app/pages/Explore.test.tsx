@@ -343,6 +343,7 @@ let mockStoredHiddenTokens: string[] | null = null;
 jest.mock('lib/miden/front/storage', () => ({
   fetchFromStorage: jest.fn(),
   putToStorage: jest.fn(),
+  useNonSuspendingStorage: jest.fn((_key: string, fallback: unknown) => fallback),
   inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn,
   onStorageChanged: jest.fn(() => () => {}),
   registerStorageReread: jest.fn()

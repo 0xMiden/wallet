@@ -27,7 +27,13 @@ import type {
 } from '../../../src/lib/predictions/types';
 import type { KlineSeries, TokenPriceInfo, TokenPrices } from '../../../src/lib/prices/binance';
 
-export type VisualFixtureMode = 'active' | 'onboarding' | 'loading' | 'closeOnly' | 'hidden-balances';
+export type VisualFixtureMode =
+  | 'active'
+  | 'onboarding'
+  | 'loading'
+  | 'predictions-loading'
+  | 'closeOnly'
+  | 'hidden-balances';
 export type VisualGeoMode = 'full' | 'spot-only' | 'perps-only';
 
 export const NOW_MS = Date.now() - 30_000;
@@ -40,6 +46,7 @@ export function getVisualFixtureMode(): VisualFixtureMode {
   if (
     mode === 'onboarding' ||
     mode === 'loading' ||
+    mode === 'predictions-loading' ||
     mode === 'closeOnly' ||
     mode === 'hidden-balances' ||
     mode === 'active'
@@ -168,14 +175,22 @@ export const FIXTURE_TOKEN_PRICES: TokenPrices = {
   SUI: makePriceInfo(4.18, 8.9)
 };
 
-function makeSparkPoints(base: number, pct: number, count = 24): Array<{ time: number; value: number }> {
+function makeSparkPoints(
+  base: number,
+  pct: number,
+  symbol = 'MIDEN',
+  count = 24
+): Array<{ time: number; value: number }> {
+  const seed = Array.from(symbol).reduce((acc, ch, idx) => acc + ch.charCodeAt(0) * (idx + 3), 0);
   const dir = pct >= 0 ? 1 : -1;
-  const amp = Math.max(base * 0.018, 0.001);
+  const amp = Math.max(base * (0.014 + (seed % 5) * 0.003), 0.001);
+  const phase = (seed % 11) * 0.55;
+  const freq = 0.65 + (seed % 4) * 0.25;
   const start = NOW_MS - count * 3_600_000;
   return Array.from({ length: count }, (_, i) => {
     const progress = i / Math.max(1, count - 1);
-    const wave = Math.sin(i * 0.75) * amp * 0.65;
-    const trend = dir * amp * 1.4 * (progress - 0.5);
+    const wave = Math.sin(i * freq + phase) * amp * 0.72 + Math.cos(i * 1.35 + phase * 0.5) * amp * 0.3;
+    const trend = dir * amp * 1.45 * (progress - 0.5);
     return {
       time: start + i * 3_600_000,
       value: Math.max(0.0001, base * (1 - pct / 200) + trend + wave)
@@ -946,7 +961,7 @@ const LOGO_BY_FAUCET: Record<string, string> = {
   [SPOT_FAUCET_ETH]: svgBadgeDataUri('#627EEA', '#FFFFFF', 'E'),
   [SPOT_FAUCET_BTC]: svgBadgeDataUri('#F7931A', '#FFFFFF', 'B'),
   [SPOT_FAUCET_SOL]: svgBadgeDataUri('#14F195', '#0B0B0F', 'S'),
-  [SPOT_FAUCET_SUI]: svgBadgeDataUri('#4DA2FF', '#FFFFFF', 'U')
+  [SPOT_FAUCET_SUI]: svgBadgeDataUri('#4DA2FF', '#FFFFFF', 'S')
 };
 export const useTokenLogoUri = (faucetId?: string) =>
   faucetId ? LOGO_BY_FAUCET[normalizedFaucetId(faucetId)] : undefined;
@@ -954,13 +969,18 @@ export const useTokenLogoUri = (faucetId?: string) =>
 export const selectDisplayQuotes = (live: TokenPrices) => live;
 export const useCachedDisplayQuotes = () => FIXTURE_TOKEN_PRICES;
 export const useQuoteClock = () => undefined;
+const FIXTURE_KLINE_RATES: Record<string, { price: number; percentageChange24h: number }> = {
+  HYPE: { price: 28.4, percentageChange24h: 15.45 },
+  ARB: { price: 1.14, percentageChange24h: -4.2 }
+};
+
 export const readCachedDisplayKlines = async (symbols: readonly string[]): Promise<Map<string, KlineSeries>> => {
   const map = new Map<string, KlineSeries>();
   for (const sym of symbols) {
-    const info = FIXTURE_TOKEN_PRICES[sym];
+    const info = FIXTURE_TOKEN_PRICES[sym] ?? FIXTURE_KLINE_RATES[sym];
     if (!info) continue;
     map.set(sym, {
-      points: makeSparkPoints(info.price, info.percentageChange24h),
+      points: makeSparkPoints(info.price, info.percentageChange24h, sym),
       stepMs: 3_600_000
     });
   }
@@ -970,9 +990,9 @@ export const useDisplayKlines = (symbols: readonly string[] | undefined) =>
   useMemo(() => {
     const out = new Map<string, KlineSeries>();
     for (const sym of symbols ?? []) {
-      const info = FIXTURE_TOKEN_PRICES[sym] ?? FIXTURE_TOKEN_PRICES.SOL!;
+      const info = FIXTURE_TOKEN_PRICES[sym] ?? FIXTURE_KLINE_RATES[sym] ?? FIXTURE_TOKEN_PRICES.SOL!;
       out.set(sym, {
-        points: makeSparkPoints(info.price, info.percentageChange24h),
+        points: makeSparkPoints(info.price, info.percentageChange24h, sym),
         stepMs: 3_600_000
       });
     }

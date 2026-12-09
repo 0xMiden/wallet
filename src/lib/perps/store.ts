@@ -119,12 +119,12 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
       const onChanged = browser?.storage?.onChanged;
       if (onChanged && typeof onChanged.addListener === 'function' && !extensionStorageListenerAttached) {
         onChanged.addListener((changes, areaName) => {
-          if (
-            areaName === 'local' &&
-            PERPS_PREFS_STORAGE_KEY in changes &&
-            changes[PERPS_PREFS_STORAGE_KEY]?.newValue === undefined
-          ) {
-            usePerpsStore.getState().resetPrefs();
+          if (areaName === 'local' && PERPS_PREFS_STORAGE_KEY in changes) {
+            if (changes[PERPS_PREFS_STORAGE_KEY]?.newValue === undefined) {
+              usePerpsStore.getState().resetPrefs();
+            } else {
+              void usePerpsStore.getState().hydratePrefs();
+            }
           }
         });
         extensionStorageListenerAttached = true;
@@ -265,6 +265,7 @@ export type PerpsBurnerLoadError = 'no-evm-key' | 'load-failed';
 
 export interface PerpsStoreState {
   loaded: boolean;
+  prefsHydrated: boolean;
   burnerLoadError: PerpsBurnerLoadError | null;
   exposureHydrated: boolean;
   hydratedAccountPublicKey: string | null;
@@ -318,6 +319,7 @@ export interface PerpsStoreState {
 export const usePerpsStore = create<PerpsStoreState>()(
   subscribeWithSelector((set, get) => ({
     loaded: false,
+    prefsHydrated: false,
     burnerLoadError: null,
     exposureHydrated: false,
     hydratedAccountPublicKey: null,
@@ -364,10 +366,8 @@ export const usePerpsStore = create<PerpsStoreState>()(
           if (!hasStoredPrefs && !prefsHydrated && lastMutatedSeq[key] > 0) continue;
           assignPrefField(patch, normalized, key);
         }
-        if (Object.keys(patch).length > 0) {
-          set(patch);
-        }
         prefsHydrated = true;
+        set({ ...patch, prefsHydrated: true });
         if (pendingPrefsWrites > 0) {
           await prefsWriteChain;
         }
@@ -387,7 +387,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
         delete pendingPrefPatch[key];
         lastMutatedSeq[key] = 0;
       }
-      set({ ...DEFAULT_PERPS_PREFS });
+      set({ ...DEFAULT_PERPS_PREFS, prefsHydrated: false });
     },
 
     setHydratedAccountPublicKey(hydratedAccountPublicKey, hydratedApiUrl) {

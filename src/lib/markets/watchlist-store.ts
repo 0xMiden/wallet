@@ -15,10 +15,15 @@ import { onStorageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 import { isRecord } from 'lib/update/guards';
 
-import type { MarketKind, MarketLensId, WatchlistItem } from './types';
+import type { MarketKind, MarketLensId, WatchlistItem, WatchlistSnapshot } from './types';
 
 export const MARKETS_WATCHLIST_STORAGE_KEY = 'markets_watchlist_v1';
 export const MAX_RECENT_MARKET_SEARCHES = 5;
+
+export function buildWatchlistStorageKey(accountPublicKey?: string | null): string {
+  const acct = accountPublicKey?.trim().toLowerCase();
+  return acct ? `${MARKETS_WATCHLIST_STORAGE_KEY}:${acct}` : MARKETS_WATCHLIST_STORAGE_KEY;
+}
 
 export interface PersistedWatchlistData {
   version: 1;
@@ -38,6 +43,16 @@ export function makeWatchlistKey(kind: MarketKind, id: string): string {
   return `${kind}:${normalizeWatchlistId(kind, id)}`;
 }
 
+function sanitizeWatchlistSnapshot(raw: unknown): WatchlistSnapshot | undefined {
+  if (!isRecord(raw) || typeof raw.title !== 'string' || !raw.title.trim()) return undefined;
+  return {
+    title: raw.title.trim(),
+    ...(typeof raw.subtitle === 'string' && raw.subtitle.trim() ? { subtitle: raw.subtitle.trim() } : {}),
+    ...(typeof raw.priceText === 'string' && raw.priceText.trim() ? { priceText: raw.priceText.trim() } : {}),
+    ...(typeof raw.changePct === 'number' && Number.isFinite(raw.changePct) ? { changePct: raw.changePct } : {})
+  };
+}
+
 function sanitizeWatchlistItem(raw: unknown): WatchlistItem | undefined {
   if (!isRecord(raw)) return undefined;
   const kind = raw.kind;
@@ -46,11 +61,13 @@ function sanitizeWatchlistItem(raw: unknown): WatchlistItem | undefined {
   if (typeof id !== 'string' || !id.trim()) return undefined;
   const normalizedId = normalizeWatchlistId(kind, id);
   const addedAt = typeof raw.addedAt === 'number' && Number.isFinite(raw.addedAt) ? raw.addedAt : 0;
+  const snapshot = sanitizeWatchlistSnapshot(raw.snapshot);
   return {
     key: makeWatchlistKey(kind, normalizedId),
     kind,
     id: normalizedId,
-    addedAt
+    addedAt,
+    ...(snapshot ? { snapshot } : {})
   };
 }
 
@@ -97,14 +114,16 @@ function extractLegacyPredictionWatchlist(raw: unknown): number[] {
 
 export interface MarketsWatchlistState {
   hydrated: boolean;
+  storageKey: string;
   items: WatchlistItem[];
   recentSearches: string[];
   activeLens: MarketLensId;
   setActiveLens: (lens: MarketLensId) => void;
   isWatchlisted: (kind: MarketKind, id: string) => boolean;
-  toggleWatchlist: (kind: MarketKind, id: string) => Promise<boolean>;
+  toggleWatchlist: (kind: MarketKind, id: string, snapshot?: WatchlistSnapshot) => Promise<boolean>;
   removeMany: (kind: MarketKind, ids: readonly string[]) => Promise<void>;
   seedStarterWatchlist: (entries: ReadonlyArray<{ kind: MarketKind; id: string }>) => Promise<void>;
+  updateSnapshots: (snapshots: Readonly<Record<string, WatchlistSnapshot>>) => Promise<void>;
   addRecentSearch: (query: string) => Promise<void>;
   clearRecentSearches: () => Promise<void>;
   hydrate: (scope?: { accountPublicKey?: string | null; networkScope?: string | null }) => Promise<void>;
@@ -112,9 +131,36 @@ export interface MarketsWatchlistState {
   resetPrefs: () => void;
 }
 
-async function persistSnapshot(data: PersistedWatchlistData): Promise<void> {
-  await inStorageTurn(MARKETS_WATCHLIST_STORAGE_KEY, async () => {
-    await putToStorage(MARKETS_WATCHLIST_STORAGE_KEY, data);
+let lastWatchlistScope: { accountPublicKey?: string | null; networkScope?: string | null } | undefined;
+let unsubScopedWatchlistStorage: (() => void) | null = null;
+let subscribedStorageKey: string | null = null;
+
+function ensureWatchlistStorageListener(storageKey: string): void {
+  if (subscribedStorageKey === storageKey) return;
+  if (unsubScopedWatchlistStorage) {
+    unsubScopedWatchlistStorage();
+    unsubScopedWatchlistStorage = null;
+  }
+  subscribedStorageKey = storageKey;
+  if (storageKey === MARKETS_WATCHLIST_STORAGE_KEY) return;
+  unsubScopedWatchlistStorage = onStorageChanged<unknown>(storageKey, nextValue => {
+    if (useMarketsWatchlistStore.getState().storageKey !== storageKey) return;
+    const parsed = parsePersistedWatchlist(nextValue);
+    if (!parsed) {
+      useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
+      return;
+    }
+    useMarketsWatchlistStore.setState({
+      items: parsed.items,
+      recentSearches: parsed.recentSearches,
+      hydrated: true
+    });
+  });
+}
+
+async function persistSnapshot(storageKey: string, data: PersistedWatchlistData): Promise<void> {
+  await inStorageTurn(storageKey, async () => {
+    await putToStorage(storageKey, data);
   });
 }
 
@@ -133,6 +179,7 @@ function toPersisted(
 export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
   subscribeWithSelector((set, get) => ({
     hydrated: false,
+    storageKey: MARKETS_WATCHLIST_STORAGE_KEY,
     items: [],
     recentSearches: [],
     activeLens: 'pulse',
@@ -146,7 +193,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       return get().items.some(item => item.key === targetKey);
     },
 
-    async toggleWatchlist(kind, id) {
+    async toggleWatchlist(kind, id, snapshot) {
       const normalizedId = normalizeWatchlistId(kind, id);
       if (!normalizedId) return false;
       const targetKey = makeWatchlistKey(kind, normalizedId);
@@ -154,10 +201,13 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       const exists = current.some(item => item.key === targetKey);
       const nextItems = exists
         ? current.filter(item => item.key !== targetKey)
-        : [{ key: targetKey, kind, id: normalizedId, addedAt: Date.now() }, ...current];
+        : [
+            { key: targetKey, kind, id: normalizedId, addedAt: Date.now(), ...(snapshot ? { snapshot } : {}) },
+            ...current
+          ];
 
       set({ items: nextItems, hydrated: true });
-      await persistSnapshot({
+      await persistSnapshot(get().storageKey, {
         version: 1,
         items: nextItems,
         recentSearches: get().recentSearches,
@@ -177,7 +227,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       const nextItems = get().items.filter(item => !dropKeys.has(item.key));
       if (nextItems.length === get().items.length) return;
       set({ items: nextItems, hydrated: true });
-      await persistSnapshot({
+      await persistSnapshot(get().storageKey, {
         version: 1,
         items: nextItems,
         recentSearches: get().recentSearches,
@@ -201,12 +251,38 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       if (appended.length === 0) return;
       const nextItems = [...current, ...appended];
       set({ items: nextItems, hydrated: true });
-      await persistSnapshot({
+      await persistSnapshot(get().storageKey, {
         version: 1,
         items: nextItems,
         recentSearches: get().recentSearches,
         migratedPredictions: true
       }).catch(() => undefined);
+    },
+
+    async updateSnapshots(snapshots) {
+      let dirty = false;
+      const nextItems = get().items.map(item => {
+        const nextSnap = snapshots[item.key];
+        if (!nextSnap) return item;
+        const prevSnap = item.snapshot;
+        if (
+          prevSnap &&
+          prevSnap.title === nextSnap.title &&
+          prevSnap.subtitle === nextSnap.subtitle &&
+          prevSnap.priceText === nextSnap.priceText &&
+          prevSnap.changePct === nextSnap.changePct
+        ) {
+          return item;
+        }
+        dirty = true;
+        return { ...item, snapshot: nextSnap };
+      });
+      if (!dirty) return;
+      set({ items: nextItems });
+      await persistSnapshot(
+        get().storageKey,
+        toPersisted({ items: nextItems, recentSearches: get().recentSearches })
+      ).catch(() => undefined);
     },
 
     async addRecentSearch(query) {
@@ -217,27 +293,57 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         ...get().recentSearches.filter(q => q.toLowerCase() !== trimmed.toLowerCase())
       ].slice(0, MAX_RECENT_MARKET_SEARCHES);
       set({ recentSearches: nextSearches });
-      await persistSnapshot(toPersisted({ items: get().items, recentSearches: nextSearches })).catch(() => undefined);
+      await persistSnapshot(get().storageKey, toPersisted({ items: get().items, recentSearches: nextSearches })).catch(
+        () => undefined
+      );
     },
 
     async clearRecentSearches() {
       if (get().recentSearches.length === 0) return;
       set({ recentSearches: [] });
-      await persistSnapshot(toPersisted({ items: get().items, recentSearches: [] })).catch(() => undefined);
+      await persistSnapshot(get().storageKey, toPersisted({ items: get().items, recentSearches: [] })).catch(
+        () => undefined
+      );
     },
 
     async hydrate(scope) {
-      if (get().hydrated) return;
-      const storedRaw = await fetchFromStorage<unknown>(MARKETS_WATCHLIST_STORAGE_KEY).catch(() => null);
-      const parsed = parsePersistedWatchlist(storedRaw);
+      if (scope !== undefined) {
+        lastWatchlistScope = scope;
+      }
+      const nextStorageKey = buildWatchlistStorageKey(scope?.accountPublicKey ?? lastWatchlistScope?.accountPublicKey);
+      if (get().hydrated && get().storageKey === nextStorageKey) return;
+      if (get().storageKey !== nextStorageKey) {
+        set({
+          storageKey: nextStorageKey,
+          hydrated: false,
+          items: [],
+          recentSearches: []
+        });
+      }
+      ensureWatchlistStorageListener(nextStorageKey);
+
+      const storedRaw = await fetchFromStorage<unknown>(nextStorageKey).catch(() => null);
+      let parsed = parsePersistedWatchlist(storedRaw);
+      let shouldPersistMigrated = !parsed?.migratedPredictions;
+
+      if (!parsed && nextStorageKey !== MARKETS_WATCHLIST_STORAGE_KEY) {
+        const legacyRaw = await fetchFromStorage<unknown>(MARKETS_WATCHLIST_STORAGE_KEY).catch(() => null);
+        const legacyParsed = parsePersistedWatchlist(legacyRaw);
+        if (legacyParsed) {
+          parsed = legacyParsed;
+          shouldPersistMigrated = true;
+        }
+      }
+
       let items = parsed?.items ?? [];
       const recentSearches = parsed?.recentSearches ?? [];
-      let shouldPersistMigrated = !parsed?.migratedPredictions;
 
       if (!parsed?.migratedPredictions) {
         const legacyKeys = new Set<string>([PREDICTIONS_PREFS_STORAGE_KEY]);
-        if (scope?.accountPublicKey) {
-          legacyKeys.add(buildPredictionsPrefsStorageKey(scope.accountPublicKey, scope.networkScope));
+        const acct = scope?.accountPublicKey ?? lastWatchlistScope?.accountPublicKey;
+        const net = scope?.networkScope ?? lastWatchlistScope?.networkScope;
+        if (acct) {
+          legacyKeys.add(buildPredictionsPrefsStorageKey(acct, net));
         }
         const legacyReads = await Promise.all(
           Array.from(legacyKeys, key => fetchFromStorage<unknown>(key).catch(() => null))
@@ -265,10 +371,11 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         }
       }
 
+      if (get().storageKey !== nextStorageKey) return;
       set({ items, recentSearches, hydrated: true });
 
       if (shouldPersistMigrated && (items.length > 0 || recentSearches.length > 0 || parsed)) {
-        await persistSnapshot({
+        await persistSnapshot(nextStorageKey, {
           version: 1,
           items,
           recentSearches,
@@ -278,8 +385,10 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
     },
 
     resetOnLock() {
+      lastWatchlistScope = undefined;
       set({
         hydrated: false,
+        storageKey: MARKETS_WATCHLIST_STORAGE_KEY,
         items: [],
         recentSearches: [],
         activeLens: 'pulse'
@@ -287,8 +396,10 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
     },
 
     resetPrefs() {
+      lastWatchlistScope = undefined;
       set({
         hydrated: false,
+        storageKey: MARKETS_WATCHLIST_STORAGE_KEY,
         items: [],
         recentSearches: [],
         activeLens: 'pulse'
@@ -319,10 +430,12 @@ onStorageCleared(() => {
 });
 
 registerStorageReread(async () => {
-  await useMarketsWatchlistStore.getState().hydrate();
+  useMarketsWatchlistStore.setState({ hydrated: false });
+  await useMarketsWatchlistStore.getState().hydrate(lastWatchlistScope);
 });
 
 onStorageChanged<unknown>(MARKETS_WATCHLIST_STORAGE_KEY, nextValue => {
+  if (useMarketsWatchlistStore.getState().storageKey !== MARKETS_WATCHLIST_STORAGE_KEY) return;
   const parsed = parsePersistedWatchlist(nextValue);
   if (!parsed) {
     useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });

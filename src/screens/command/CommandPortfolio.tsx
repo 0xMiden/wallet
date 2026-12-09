@@ -308,6 +308,7 @@ export function CommandPortfolio({
             <Button
               size="sm"
               variant={ButtonVariant.Secondary}
+              className="min-h-11"
               onClick={() => {
                 void setHidden(!hidden).catch(() => console.warn('[portfolio] privacy preference unavailable'));
               }}
@@ -377,7 +378,8 @@ export function CommandPortfolio({
             </div>
             <SegmentedControl<HistoryRange>
               aria-label={t('commandHistoryRange')}
-              size="sm"
+              size="lg"
+              bubble="tint"
               layout="scroll"
               className="min-w-0 max-w-full px-1"
               value={range}

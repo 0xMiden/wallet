@@ -1,11 +1,12 @@
-import React, { FC, useMemo } from 'react';
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, SectionHeader } from 'components/ui';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { resolvePerpsChange24hPct } from 'lib/markets/selectors';
+import { deltaTextToneClass, formatCentsOrDash, formatPriceOrDash, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import type { MarketSearchResult, MarketLensId } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { cn } from 'lib/ui/util';
@@ -21,6 +22,8 @@ export interface MarketsSearchOverlayProps {
   onClearSearch: () => void;
 }
 
+const DEFAULT_TRENDING_TERMS: readonly string[] = ['BTC', 'ETH', 'MIDEN', 'SOL'];
+
 export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
   query,
   activeLens,
@@ -33,6 +36,8 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
   const recentSearches = useMarketsWatchlistStore(s => s.recentSearches);
   const addRecentSearch = useMarketsWatchlistStore(s => s.addRecentSearch);
   const clearRecentSearches = useMarketsWatchlistStore(s => s.clearRecentSearches);
+  const [selectedIndex, setSelectedIndex] = useState(-1);
+  const itemRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const visibleResults = useMemo(() => {
     if (activeLens === 'pulse') return results;
@@ -47,24 +52,76 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
     (r): r is Extract<MarketSearchResult, { kind: 'predictions' }> => r.kind === 'predictions'
   );
 
-  const openRoute = (route: string) => {
-    if (query.trim()) void addRecentSearch(query);
-    navigate(route);
-  };
+  // Maintain flat keyboard order matching visual grouped sections
+  const flatItems = useMemo(() => {
+    const list: Array<{ key: string; route: string }> = [];
+    for (const r of spotGroup) {
+      list.push({ key: r.key, route: `/token-detail/${encodeURIComponent(r.spot.tokenId)}?from=markets` });
+    }
+    for (const r of perpsGroup) {
+      list.push({ key: r.key, route: `/perps/market/${encodeURIComponent(r.perp.coin)}` });
+    }
+    for (const r of predGroup) {
+      list.push({ key: r.key, route: `/predictions/event/${r.prediction.outcomeId}` });
+    }
+    return list;
+  }, [perpsGroup, predGroup, spotGroup]);
+
+  const openRoute = useCallback(
+    (route: string) => {
+      if (query.trim()) void addRecentSearch(query);
+      navigate(route);
+    },
+    [addRecentSearch, query]
+  );
+
+  useEffect(() => {
+    setSelectedIndex(-1);
+  }, [activeLens, query]);
+
+  useEffect(() => {
+    if (flatItems.length === 0) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex(prev => (prev + 1) % flatItems.length);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex(prev => (prev <= 0 ? flatItems.length - 1 : prev - 1));
+      } else if (e.key === 'Enter') {
+        const chosen = flatItems[Math.max(0, selectedIndex)];
+        if (!chosen) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.tagName === 'INPUT' || selectedIndex >= 0) {
+          e.preventDefault();
+          openRoute(chosen.route);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [flatItems, openRoute, selectedIndex]);
+
+  useEffect(() => {
+    const active = flatItems[selectedIndex];
+    if (!active) return;
+    itemRefs.current.get(active.key)?.scrollIntoView?.({ block: 'nearest' });
+  }, [flatItems, selectedIndex]);
+
+  const activeKey = flatItems[selectedIndex]?.key;
+  const outerPadding = isCommand ? 'px-0 pt-0 pb-6' : 'px-4 pt-2 pb-28';
+  const showEmptyTips = !query.trim();
 
   return (
-    <div
-      data-testid="markets-search-overlay"
-      className={cn('space-y-4 overflow-y-auto flex-1 min-h-0', isCommand ? 'px-6 py-4' : 'px-4 pt-2 pb-28')}
-    >
-      {!query.trim() && recentSearches.length > 0 && (
+    <div data-testid="markets-search-overlay" className={cn('flex-1 min-h-0 space-y-4 overflow-y-auto', outerPadding)}>
+      {showEmptyTips && recentSearches.length > 0 && (
         <section className="space-y-2">
           <div className="flex items-center justify-between">
             <SectionHeader size="md">{t('marketsRecentSearches')}</SectionHeader>
             <button
               type="button"
               onClick={() => void clearRecentSearches()}
-              className="inline-flex h-11 items-center px-2 text-pill font-semibold text-muted hover:text-ink rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+              className="inline-flex h-11 items-center rounded-lg px-2 text-pill font-semibold text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
             >
               {t('clear')}
             </button>
@@ -76,7 +133,28 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
                 type="button"
                 data-testid={`markets-recent-chip-${term}`}
                 onClick={() => onPickRecent(term)}
-                className="inline-flex h-11 items-center px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40 rounded-full"
+                className="inline-flex h-11 items-center rounded-full px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+              >
+                <span className="inline-flex h-8 items-center rounded-full bg-fill px-3.5 text-pill font-semibold text-ink hover:bg-fill-pressed">
+                  {term}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {showEmptyTips && (
+        <section aria-label={t('marketsTrendingHeading')} className="space-y-2">
+          <SectionHeader size="md">{t('marketsTrendingHeading')}</SectionHeader>
+          <div className="flex flex-wrap gap-1.5">
+            {DEFAULT_TRENDING_TERMS.map(term => (
+              <button
+                key={term}
+                type="button"
+                data-testid={`markets-trending-chip-${term}`}
+                onClick={() => onPickRecent(term)}
+                className="inline-flex h-11 items-center rounded-full px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
               >
                 <span className="inline-flex h-8 items-center rounded-full bg-fill px-3.5 text-pill font-semibold text-ink hover:bg-fill-pressed">
                   {term}
@@ -88,7 +166,7 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
       )}
 
       {visibleResults.length === 0 ? (
-        <Card surface="fill" className="p-6 text-center space-y-3" data-testid="markets-search-empty">
+        <Card surface="fill" className="space-y-3 p-6 text-center" data-testid="markets-search-empty">
           <p className="text-row-title font-semibold text-ink">{t('marketsSearchNoResultsTitle')}</p>
           <p className="text-body-sm text-muted">{t('marketsSearchNoResultsSubtitle')}</p>
           <div className="flex justify-center">
@@ -102,34 +180,52 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
           {spotGroup.length > 0 && (
             <section className="space-y-1.5">
               <SectionHeader size="md">{t('marketsVenueSpot')}</SectionHeader>
-              <div className="overflow-hidden rounded-2xl bg-fill divide-y divide-hairline">
-                {spotGroup.map(({ spot }) => (
-                  <div key={spot.canonicalTokenId} className="flex items-center gap-1.5 px-3 py-1">
-                    <button
-                      type="button"
-                      data-testid={`search-result-spot-${spot.symbol}`}
-                      onClick={() => openRoute(`/token-detail/${encodeURIComponent(spot.tokenId)}?from=markets`)}
-                      className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+              <div className="divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">
+                {spotGroup.map(({ key, spot }) => {
+                  const subText =
+                    spot.title.trim().toUpperCase() === spot.symbol.trim().toUpperCase()
+                      ? t('marketsVenueSpot')
+                      : spot.symbol;
+                  const priceText = formatPriceOrDash(spot.priceUsd);
+                  const deltaText = formatSignedDeltaPct(spot.change24hPct, 2);
+                  const deltaClass = deltaTextToneClass(spot.change24hPct);
+                  const isHighlighted = activeKey === key;
+
+                  return (
+                    <div
+                      key={spot.canonicalTokenId}
+                      className={cn('flex items-center gap-1.5 px-3 py-1', isHighlighted && 'bg-fill-pressed/70')}
                     >
-                      <TokenLogo faucetId={spot.tokenId} size="md" />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-row-title font-semibold text-ink">{spot.title}</div>
-                        <div className="flex items-center gap-1.5 text-caption text-muted">
-                          <span className="size-1.5 shrink-0 rounded-full bg-accent-primary" />
-                          <span>
-                            {spot.title.trim().toUpperCase() === spot.symbol.trim().toUpperCase()
-                              ? t('marketsVenueSpot')
-                              : spot.symbol}
-                          </span>
+                      <button
+                        ref={el => {
+                          if (el) itemRefs.current.set(key, el);
+                          else itemRefs.current.delete(key);
+                        }}
+                        type="button"
+                        data-highlighted={isHighlighted ? 'true' : undefined}
+                        data-testid={`search-result-spot-${spot.symbol}`}
+                        onClick={() => openRoute(`/token-detail/${encodeURIComponent(spot.tokenId)}?from=markets`)}
+                        className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+                      >
+                        <TokenLogo faucetId={spot.tokenId} size="md" />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-row-title font-semibold text-ink">{spot.title}</div>
+                          <div className="flex items-center gap-1.5 text-caption text-muted">
+                            <span className="size-1.5 shrink-0 rounded-full bg-accent-primary" />
+                            <span>{subText}</span>
+                          </div>
                         </div>
-                      </div>
-                      <div className="shrink-0 text-right tabular-nums text-value font-semibold text-ink">
-                        {spot.priceUsd !== undefined ? formatUsdDisplay(spot.priceUsd) : '—'}
-                      </div>
-                    </button>
-                    <WatchlistStarButton kind="spot" id={spot.tokenId} label={spot.title} />
-                  </div>
-                ))}
+                        <div className="shrink-0 text-right tabular-nums">
+                          <div className="text-value font-semibold text-ink">{priceText}</div>
+                          {typeof spot.change24hPct === 'number' && (
+                            <div className={cn('text-caption font-semibold', deltaClass)}>{deltaText}</div>
+                          )}
+                        </div>
+                      </button>
+                      <WatchlistStarButton kind="spot" id={spot.tokenId} label={spot.title} />
+                    </div>
+                  );
+                })}
               </div>
             </section>
           )}
@@ -137,32 +233,53 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
           {perpsGroup.length > 0 && (
             <section className="space-y-1.5">
               <SectionHeader size="md">{t('perps')}</SectionHeader>
-              <div className="overflow-hidden rounded-2xl bg-fill divide-y divide-hairline">
-                {perpsGroup.map(({ perp }) => (
-                  <div key={perp.coin} className="flex items-center gap-1.5 px-3 py-1">
-                    <button
-                      type="button"
-                      data-testid={`search-result-perps-${perp.coin}`}
-                      onClick={() => openRoute(`/perps/market/${encodeURIComponent(perp.coin)}`)}
-                      className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+              <div className="divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">
+                {perpsGroup.map(({ key, perp }) => {
+                  const ticker = t('marketsPerpTicker', { coin: perp.coin });
+                  const leverageLabel = t('marketsMaxLeverageBadge', { leverage: perp.maxLeverage });
+                  const priceText = formatPriceOrDash(perp.markPx);
+                  const changePct = resolvePerpsChange24hPct(perp);
+                  const deltaText = formatSignedDeltaPct(changePct, 2);
+                  const deltaClass = deltaTextToneClass(changePct);
+                  const isHighlighted = activeKey === key;
+
+                  return (
+                    <div
+                      key={perp.coin}
+                      className={cn('flex items-center gap-1.5 px-3 py-1', isHighlighted && 'bg-fill-pressed/70')}
                     >
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-fill-pressed text-badge font-semibold text-ink">
-                        {perp.coin.slice(0, 3)}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-row-title font-semibold text-ink">{perp.coin}-PERP</div>
-                        <div className="flex items-center gap-1.5 text-caption text-muted">
-                          <span className="size-1.5 rounded-full bg-accent-perps" />
-                          <span>{perp.maxLeverage}x</span>
+                      <button
+                        ref={el => {
+                          if (el) itemRefs.current.set(key, el);
+                          else itemRefs.current.delete(key);
+                        }}
+                        type="button"
+                        data-highlighted={isHighlighted ? 'true' : undefined}
+                        data-testid={`search-result-perps-${perp.coin}`}
+                        onClick={() => openRoute(`/perps/market/${encodeURIComponent(perp.coin)}`)}
+                        className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
+                      >
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-perps-tint text-tag font-semibold text-accent-perps-ink">
+                          {perp.coin.slice(0, 4)}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-row-title font-semibold text-ink">{ticker}</div>
+                          <div className="flex items-center gap-1.5 text-caption text-muted">
+                            <span className="size-1.5 rounded-full bg-accent-perps" />
+                            <span>{leverageLabel}</span>
+                          </div>
                         </div>
-                      </div>
-                      <div className="shrink-0 text-right tabular-nums text-value font-semibold text-ink">
-                        {formatUsdDisplay(perp.markPx)}
-                      </div>
-                    </button>
-                    <WatchlistStarButton kind="perps" id={perp.coin} label={`${perp.coin}-PERP`} />
-                  </div>
-                ))}
+                        <div className="shrink-0 text-right tabular-nums">
+                          <div className="text-value font-semibold text-ink">{priceText}</div>
+                          {changePct !== undefined && (
+                            <div className={cn('text-caption font-semibold', deltaClass)}>{deltaText}</div>
+                          )}
+                        </div>
+                      </button>
+                      <WatchlistStarButton kind="perps" id={perp.coin} label={ticker} />
+                    </div>
+                  );
+                })}
               </div>
             </section>
           )}
@@ -170,13 +287,23 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
           {predGroup.length > 0 && (
             <section className="space-y-1.5">
               <SectionHeader size="md">{t('marketsVenuePredict')}</SectionHeader>
-              <div className="overflow-hidden rounded-2xl bg-fill divide-y divide-hairline">
-                {predGroup.map(({ prediction }) => {
-                  const yesCents = Math.round(Number(prediction.yesPx) * 100);
+              <div className="divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">
+                {predGroup.map(({ key, prediction }) => {
+                  const centsText = formatCentsOrDash(prediction.yesPx);
+                  const isHighlighted = activeKey === key;
+
                   return (
-                    <div key={prediction.outcomeId} className="flex items-center gap-1.5 px-3 py-1">
+                    <div
+                      key={prediction.outcomeId}
+                      className={cn('flex items-center gap-1.5 px-3 py-1', isHighlighted && 'bg-fill-pressed/70')}
+                    >
                       <button
+                        ref={el => {
+                          if (el) itemRefs.current.set(key, el);
+                          else itemRefs.current.delete(key);
+                        }}
                         type="button"
+                        data-highlighted={isHighlighted ? 'true' : undefined}
                         data-testid={`search-result-predictions-${prediction.outcomeId}`}
                         onClick={() => openRoute(`/predictions/event/${prediction.outcomeId}`)}
                         className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40"
@@ -188,8 +315,8 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
                           <div className="truncate text-row-title font-semibold text-ink">{prediction.title}</div>
                           <div className="text-caption text-muted">{prediction.shortLabel}</div>
                         </div>
-                        <div className="shrink-0 text-right tabular-nums text-value font-semibold text-positive-ink">
-                          {Number.isFinite(yesCents) ? `${yesCents}¢` : '—'}
+                        <div className="shrink-0 text-right text-value font-semibold text-positive-ink tabular-nums">
+                          {centsText}
                         </div>
                       </button>
                       <WatchlistStarButton

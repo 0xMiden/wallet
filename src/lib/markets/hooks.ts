@@ -1,15 +1,21 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { useNonSuspendingStorage } from 'lib/miden/front/storage';
 import { useSwapTokens } from 'lib/miden/swap/use-swap-tokens';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { PERPS_DEFAULT_MAINNET_API_URL } from 'lib/perps/config';
+import { buildPerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
+import { PREDICTIONS_DEFAULT_MAINNET_API_URL, PREDICTIONS_DEFAULT_MAINNET_WS_URL } from 'lib/predictions/config';
+import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
+import { createPredictionVenueClient } from 'lib/predictions/venues/hyperliquid-hip4/venue-client';
 import { useCachedDisplayQuotes } from 'lib/prices/display-cache';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectPerpsConfig, selectPredictionsConfig } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
 import { usePerpsRuntime } from 'screens/perps/usePerpsRuntime';
 import { usePredictionsRuntime } from 'screens/predictions/usePredictionsRuntime';
@@ -51,8 +57,124 @@ export function useMarketsPublicFeeds({
   const needsPredictionsPublic =
     predictionsAvailable && (activeLens === 'pulse' || searchOpen) && activeLens !== 'predictions';
 
-  usePerpsRuntime({ active: needsPerpsPublic, skipTransferReconcile: true });
-  usePredictionsRuntime({ active: needsPredictionsPublic, skipAlerts: true });
+  usePerpsRuntime({ active: needsPerpsPublic, publicOnly: true, skipTransferReconcile: true });
+  usePredictionsRuntime({ active: needsPredictionsPublic, publicOnly: true, skipAlerts: true });
+}
+
+const inFlightPublicPerpsKeys = new Set<string>();
+const inFlightPublicPredictionsKeys = new Set<string>();
+
+/**
+ * Performs lightweight one-shot public REST quotes refresh (without WebSockets or Vault IPC)
+ * when lightweight surfaces like Home Watchlist or Related Markets need cold-start Perp/Predict quotes.
+ */
+export function useEnsurePublicMarketQuotes({
+  needsPerps,
+  needsPredictions
+}: {
+  needsPerps: boolean;
+  needsPredictions: boolean;
+}): void {
+  const bridgeConfig = useBridgeConfigSnapshot({ load: false });
+  const { canOpenPerps } = usePerpsAvailability();
+  const { canOpenPredictions } = usePredictionsAvailability({ load: false });
+  const hasPerpsMarkets = usePerpsStore(s => s.markets.length > 0);
+  const hasPredictionsMarkets = usePredictionsStore(s => s.markets.length > 0);
+
+  useEffect(() => {
+    if (!needsPerps || !canOpenPerps || hasPerpsMarkets) return undefined;
+    const apiUrl = selectPerpsConfig(bridgeConfig)?.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL;
+    if (inFlightPublicPerpsKeys.has(apiUrl)) return undefined;
+    let cancelled = false;
+    inFlightPublicPerpsKeys.add(apiUrl);
+    const infoClient = buildPerpsInfoClient({ apiUrl });
+    void infoClient
+      .fetchMetaAndAssetCtxs()
+      .then(({ markets }) => {
+        if (!cancelled && markets.length > 0) {
+          usePerpsStore.getState().applyMarkets(markets);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        inFlightPublicPerpsKeys.delete(apiUrl);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bridgeConfig, canOpenPerps, hasPerpsMarkets, needsPerps]);
+
+  useEffect(() => {
+    if (!needsPredictions || !canOpenPredictions || hasPredictionsMarkets) return undefined;
+    const cfg = selectPredictionsConfig(bridgeConfig);
+    if (!cfg) return undefined;
+    const venueId = cfg.venue ?? 'hyperliquid-hip4';
+    const apiUrl = cfg.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL;
+    const wsUrl = cfg.wsBaseUrl ?? PREDICTIONS_DEFAULT_MAINNET_WS_URL;
+    const key = `${venueId}|${apiUrl}`;
+    if (inFlightPublicPredictionsKeys.has(key)) return undefined;
+    let cancelled = false;
+    inFlightPublicPredictionsKeys.add(key);
+    const venueClient = createPredictionVenueClient(venueId, {
+      apiUrl,
+      wsUrl,
+      signer: buildWalletPredictionsSigner()
+    });
+    void venueClient
+      .fetchMarkets()
+      .then(snap => {
+        if (!cancelled && snap.outcomes.length > 0) {
+          usePredictionsStore.getState().applyMarkets(snap.outcomes, snap.groups);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        venueClient.dispose?.();
+        inFlightPublicPredictionsKeys.delete(key);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bridgeConfig, canOpenPredictions, hasPredictionsMarkets, needsPredictions]);
+}
+
+/**
+ * Public catalog reader safe for detail surfaces rendered without an active unlocked account.
+ */
+export function usePublicMarketsCatalog() {
+  const allTokensMetadata = useAllTokensBaseMetadata();
+  const swapTokens = useSwapTokens();
+  const tokenPrices = useWalletStore(s => s.tokenPrices);
+  const cachedQuotes = useCachedDisplayQuotes();
+  const bridgeConfig = useBridgeConfigSnapshot({ load: false });
+  const network = bridgeConfig.network || getEffectiveNetworkName();
+
+  const { canOpenPerps } = usePerpsAvailability();
+  const { canOpenPredictions } = usePredictionsAvailability({ load: false });
+  const perpsMarkets = usePerpsStore(s => s.markets);
+  const predictionMarkets = usePredictionsStore(s => s.markets);
+
+  const spotRows = useMemo(
+    () =>
+      buildSpotCatalog({
+        balances: undefined,
+        allTokensMetadata,
+        swapTokens,
+        tokenPrices,
+        cachedQuotes,
+        bridgeConfig,
+        network
+      }),
+    [allTokensMetadata, bridgeConfig, cachedQuotes, network, swapTokens, tokenPrices]
+  );
+
+  return {
+    spotRows,
+    perpsMarkets,
+    predictionMarkets,
+    perpsAvailable: canOpenPerps,
+    predictionsAvailable: canOpenPredictions
+  };
 }
 
 /**
@@ -71,7 +193,6 @@ export function useMarketsCatalog() {
   const { canOpenPerps } = usePerpsAvailability();
   const { canOpenPredictions } = usePredictionsAvailability({ load: false });
   const perpsMarkets = usePerpsStore(s => s.markets);
-  const perpsMids = usePerpsStore(s => s.mids);
   const predictionMarkets = usePredictionsStore(s => s.markets);
   const hideBalances = useHideBalances();
 
@@ -96,7 +217,6 @@ export function useMarketsCatalog() {
     tokenPrices,
     cachedQuotes,
     perpsMarkets,
-    perpsMids,
     predictionMarkets,
     perpsAvailable: canOpenPerps,
     predictionsAvailable: canOpenPredictions,

@@ -1,4 +1,4 @@
-import React, { FC, ChangeEvent, KeyboardEvent, useRef } from 'react';
+import React, { FC, ChangeEvent, KeyboardEvent, MutableRefObject, RefObject, useRef } from 'react';
 
 import classNames from 'clsx';
 
@@ -22,6 +22,8 @@ export interface SearchInputProps {
   size?: 'md' | 'sm';
   /** The accent ring while typing. Off for a tab header's field, whose search button already shows it is open. */
   focusRing?: boolean;
+  /** Optional external ref forwarded to the underlying input element. */
+  inputRef?: MutableRefObject<HTMLInputElement | null> | RefObject<HTMLInputElement | null>;
   'data-testid'?: string;
 }
 
@@ -36,9 +38,17 @@ export const SearchInput: FC<SearchInputProps> = ({
   inputMode,
   size = 'md',
   focusRing = true,
+  inputRef: externalInputRef,
   'data-testid': dataTestId
 }) => {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const internalRef = useRef<HTMLInputElement | null>(null);
+
+  const setMergedInputRef = (node: HTMLInputElement | null) => {
+    internalRef.current = node;
+    if (externalInputRef && 'current' in externalInputRef) {
+      (externalInputRef as MutableRefObject<HTMLInputElement | null>).current = node;
+    }
+  };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && onSubmit) {
@@ -46,13 +56,14 @@ export const SearchInput: FC<SearchInputProps> = ({
       onSubmit();
     } else if (e.key === 'Escape' && onEscape) {
       e.preventDefault();
+      e.stopPropagation();
       onEscape();
     }
   };
 
   const handleClear = () => {
     onChange('');
-    inputRef.current?.focus();
+    internalRef.current?.focus();
   };
 
   return (
@@ -73,9 +84,10 @@ export const SearchInput: FC<SearchInputProps> = ({
         className={classNames('pointer-events-none absolute shrink-0 text-muted', size === 'sm' ? 'left-3' : 'left-4')}
       />
       <input
-        ref={inputRef}
+        ref={setMergedInputRef}
         type="text"
         data-testid={dataTestId}
+        data-command-escape-handled={onEscape ? 'true' : undefined}
         value={value}
         onChange={(e: ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
         onKeyDown={onSubmit || onEscape ? handleKeyDown : undefined}

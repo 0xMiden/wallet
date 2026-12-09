@@ -1033,7 +1033,7 @@ function isEnabledPerpsRoute(pathname: string, perps: PerpsAvailabilityState): b
   }
   if (
     pathname === '/markets' ||
-    pathname.startsWith('/markets/') ||
+    pathname === '/markets/perps' ||
     pathname === '/perps' ||
     pathname.startsWith('/perps/')
   ) {

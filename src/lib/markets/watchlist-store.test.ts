@@ -1,8 +1,10 @@
+import { rereadStorageCache } from 'lib/miden/front/storage';
 import { clearStorage } from 'lib/miden/reset';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { PREDICTIONS_PREFS_STORAGE_KEY } from 'lib/predictions/config';
 
 import {
+  buildWatchlistStorageKey,
   MARKETS_WATCHLIST_STORAGE_KEY,
   MAX_RECENT_MARKET_SEARCHES,
   makeWatchlistKey,
@@ -111,5 +113,59 @@ describe('markets watchlist store', () => {
     await clearStorage(false);
     expect(useMarketsWatchlistStore.getState().items).toEqual([]);
     expect(useMarketsWatchlistStore.getState().recentSearches).toEqual([]);
+  });
+
+  it('scopes storage key per account, migrates legacy list, persists snapshots, and resets hydrated on reread', async () => {
+    expect(buildWatchlistStorageKey()).toBe(MARKETS_WATCHLIST_STORAGE_KEY);
+    expect(buildWatchlistStorageKey('acct-alpha')).toBe(`${MARKETS_WATCHLIST_STORAGE_KEY}:acct-alpha`);
+
+    // Seed legacy unscoped watchlist + migrate on scoped hydrate
+    await getStorageProvider().set({
+      [MARKETS_WATCHLIST_STORAGE_KEY]: {
+        version: 1,
+        items: [{ key: 'perps:BTC', kind: 'perps', id: 'BTC', addedAt: 100 }],
+        recentSearches: ['BTC'],
+        migratedPredictions: true
+      }
+    });
+
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-alpha' });
+    expect(useMarketsWatchlistStore.getState().storageKey).toBe('markets_watchlist_v1:acct-alpha');
+    expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toContain('perps:BTC');
+
+    // Persists & updates snapshot metadata
+    await useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'SOL', {
+      title: 'SOL-PERP',
+      subtitle: '20x Perp',
+      priceText: '$214.60',
+      changePct: -3.4
+    });
+    expect(useMarketsWatchlistStore.getState().items.find(i => i.key === 'perps:SOL')?.snapshot).toEqual({
+      title: 'SOL-PERP',
+      subtitle: '20x Perp',
+      priceText: '$214.60',
+      changePct: -3.4
+    });
+
+    await useMarketsWatchlistStore.getState().updateSnapshots({
+      'perps:SOL': { title: 'SOL-PERP', subtitle: '20x Perp', priceText: '$220.00', changePct: 1.5 }
+    });
+    expect(useMarketsWatchlistStore.getState().items.find(i => i.key === 'perps:SOL')?.snapshot?.priceText).toBe(
+      '$220.00'
+    );
+
+    // Trigger reread handler registered via lib/miden/front/storage
+    await getStorageProvider().set({
+      'markets_watchlist_v1:acct-alpha': {
+        version: 1,
+        items: [{ key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 200 }],
+        recentSearches: ['ETH'],
+        migratedPredictions: true
+      }
+    });
+    useMarketsWatchlistStore.setState({ hydrated: true });
+    await rereadStorageCache();
+    await useMarketsWatchlistStore.getState().hydrate();
+    expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['spot:faucet-eth']);
   });
 });
