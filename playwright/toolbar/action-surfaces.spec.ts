@@ -179,7 +179,7 @@ for (const theme of ['light', 'dark'] as const) {
       throw new Error('The mounted sidebar did not republish Home after the configuration refresh');
     };
 
-    const sidebarSnapshot = async (beforeSnapshot?: () => Promise<void>) => {
+    const sidebarSnapshot = async (beforeSnapshot?: () => Promise<void>, includeNativeTiming = false) => {
       const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
       const response = await fetch(`http://127.0.0.1:${port}/json/list`);
       const targets: unknown = await response.json();
@@ -187,16 +187,32 @@ for (const theme of ['light', 'dark'] as const) {
       const target = targets.find(item => typeof item?.url === 'string' && item.url.includes('/sidepanel.html'));
       if (!target) return { present: false };
       if (typeof target.webSocketDebuggerUrl !== 'string') throw new Error('Sidebar debugging endpoint unavailable');
-      const summary = await new Promise<SidebarSummary | undefined>((resolveSnapshot, reject) => {
+      const readProbe = 'window.__sidebarReopenProbe?.read()';
+      const readNativeTiming = `({
+        timeOrigin: performance.timeOrigin,
+        navigation: performance.getEntriesByType('navigation').map(
+          ({ responseEnd, domContentLoadedEventEnd, loadEventEnd }) =>
+            ({ responseEnd, domContentLoadedEventEnd, loadEventEnd })
+        )[0],
+        paints: performance.getEntriesByType('paint').map(({ name, startTime }) => ({ name, startTime }))
+      })`;
+      const readSnapshot = `({ summary: ${readProbe}, nativeTiming: ${includeNativeTiming ? readNativeTiming : 'undefined'} })`;
+      const snapshot = await new Promise<{
+        summary?: SidebarSummary;
+        nativeTiming?: Pick<SidebarTiming, 'navigation' | 'paints'> & { timeOrigin: number };
+      }>((resolveSnapshot, reject) => {
         const connection = new WebSocket(target.webSocketDebuggerUrl);
         const close = () => {
           clearTimeout(timeout);
           connection.close();
         };
-        const timeout = setTimeout(() => {
-          close();
-          reject(new Error('Sidebar snapshot timed out'));
-        }, beforeSnapshot ? 7500 : 5000);
+        const timeout = setTimeout(
+          () => {
+            close();
+            reject(new Error('Sidebar snapshot timed out'));
+          },
+          beforeSnapshot ? 7500 : 5000
+        );
         connection.addEventListener('open', () =>
           connection.send(
             JSON.stringify({
@@ -204,8 +220,8 @@ for (const theme of ['light', 'dark'] as const) {
               method: 'Runtime.evaluate',
               params: {
                 expression: beforeSnapshot
-                  ? `(${beforeSnapshot.toString()})().then(() => window.__sidebarReopenProbe?.read() ?? null)`
-                  : 'window.__sidebarReopenProbe?.read() ?? null',
+                  ? `(${beforeSnapshot.toString()})().then(() => ${readSnapshot})`
+                  : readSnapshot,
                 awaitPromise: Boolean(beforeSnapshot),
                 returnByValue: true
               }
@@ -220,14 +236,14 @@ for (const theme of ['light', 'dark'] as const) {
             reject(new Error('Sidebar evaluation failed'));
             return;
           }
-          resolveSnapshot(message.result?.result?.value ?? undefined);
+          resolveSnapshot(message.result?.result?.value ?? {});
         });
         connection.addEventListener('error', () => {
           close();
           reject(new Error('Sidebar debugging connection failed'));
         });
       });
-      return { present: true, targetId: target.id, summary };
+      return { present: true, targetId: target.id, ...snapshot };
     };
     const persistDiagnostic = async (name: string, value: unknown) => {
       const path = testInfo.outputPath(`${theme}-${name}.json`);
@@ -527,11 +543,13 @@ for (const theme of ['light', 'dark'] as const) {
           await expect.poll(panelCount).toBe(0);
           await persistDiagnostic('warm-sidebar-closed', await sidebarSnapshot());
           await new Promise(resolve => setTimeout(resolve, 500));
-          activate();
+          const clickedAt = activate();
           await new Promise(resolve => setTimeout(resolve, 1200));
-          const { present, summary } = await sidebarSnapshot();
+          const { present, summary, nativeTiming } = await sidebarSnapshot(undefined, true);
           expect(present, 'the toolbar opened the packaged sidebar').toBe(true);
           expect(summary, 'the measured sidebar did not load the DOM probe').toBeUndefined();
+          await persistDiagnostic('warm-native-timing', { clickedAt, ...nativeTiming });
+          expect.soft(nativeTiming?.paints.some(paint => paint.name === 'first-contentful-paint')).toBe(true);
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {
             await new Promise(resolve => setTimeout(resolve, 1000));
