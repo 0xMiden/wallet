@@ -177,7 +177,7 @@ export async function buildCreateRedPacketRequest(
 
     const reconstructed = await reconstructPacketSlotFromPayload(slotPayload, mode === 'individual' ? 0 : i, {
       script: slotScript,
-      senderAccount
+      senderAccount: senderAccount ?? undefined
     });
     slots.push({ ...reconstructed, slotIndex: i });
   }

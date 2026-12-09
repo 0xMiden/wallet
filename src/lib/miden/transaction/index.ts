@@ -14,6 +14,7 @@ import { getMessage } from 'lib/i18n/core';
 import { deleteEphemeralClaimSecret, peekEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import { ClaimPacketDelegationForbiddenError } from 'lib/miden/claim-links/errors';
 import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import {
   clearGuardianServiceFor,
@@ -2008,13 +2009,16 @@ const requireClaimPacketRecordedRequest = (transaction: ITransaction): Uint8Arra
   return transaction.requestBytes;
 };
 
-const claimPacketConsumeSlotsOf = (transaction: ITransaction) => {
+const claimPacketConsumeSlotsOf = (transaction: ITransaction): IConsumeClaimPacketLink[] | undefined => {
   if (transaction.type !== 'consume') return undefined;
-  if (transaction.extraInputs?.claimPacketReclaimSlots?.length) {
-    return transaction.extraInputs.claimPacketReclaimSlots;
+  const extra = transaction.extraInputs as
+    | { claimPacketReclaimSlots?: IConsumeClaimPacketLink[]; claimPacketClaim?: IConsumeClaimPacketLink }
+    | undefined;
+  if (extra?.claimPacketReclaimSlots?.length) {
+    return extra.claimPacketReclaimSlots;
   }
-  if (transaction.extraInputs?.claimPacketClaim) {
-    return [transaction.extraInputs.claimPacketClaim];
+  if (extra?.claimPacketClaim) {
+    return [extra.claimPacketClaim];
   }
   return undefined;
 };

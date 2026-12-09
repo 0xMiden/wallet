@@ -10,6 +10,7 @@ import {
   type ExpectedEarnWithdrawIntent
 } from 'lib/epoch/intent-key';
 import { getMessage } from 'lib/i18n/core';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { clearGuardianServiceFor, type GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
 import { MultisigService } from 'lib/miden/guardian';
 import {
@@ -292,10 +293,12 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
   const midenNameClaims = midenNameClaimLinksOf(nameClaimInputs);
   let displayMessage = reclaimed ? 'Reclaimed' : 'Received';
   if (midenNameClaims.length > 0) displayMessage = 'Name received';
-  const claimPacketSlots =
+  const claimPacketSlots: IConsumeClaimPacketLink[] | undefined =
     dbTransaction?.type === 'consume'
-      ? (dbTransaction.extraInputs?.claimPacketReclaimSlots ??
-        (dbTransaction.extraInputs?.claimPacketClaim ? [dbTransaction.extraInputs.claimPacketClaim] : undefined))
+      ? ((dbTransaction.extraInputs?.claimPacketReclaimSlots as IConsumeClaimPacketLink[] | undefined) ??
+        (dbTransaction.extraInputs?.claimPacketClaim
+          ? [dbTransaction.extraInputs.claimPacketClaim as IConsumeClaimPacketLink]
+          : undefined))
       : undefined;
   if (claimPacketSlots && claimPacketSlots.length > 0) {
     const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);

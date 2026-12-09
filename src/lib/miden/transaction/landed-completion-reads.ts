@@ -188,7 +188,7 @@ const readSend = (tx: SendTransaction, result: TransactionResult): LandedRead<Se
         const landed = readLandedResultFields(result, tx.id);
         return {
           executedTx,
-          note: userNotes[0],
+          note: undefined,
           noteId: outputNoteIds[0],
           outputNoteIds,
           isPrivateSend: false,

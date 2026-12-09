@@ -207,7 +207,7 @@ export async function queueClaimRedPacketTransaction(params: {
       amount: built.amount.toString(),
       senderAddress: params.payload.senderAccountIdHex,
       isBeingClaimed: true,
-      type: 'private'
+      type: NoteTypeEnum.Private
     },
     false
   );
@@ -325,7 +325,7 @@ export async function queueReclaimRedPacketTransaction(params: {
       amount: slot.amount,
       senderAddress: packet.senderAccountId,
       isBeingClaimed: true,
-      type: 'private'
+      type: NoteTypeEnum.Private
     })),
     params.delegateTransaction ?? true
   );

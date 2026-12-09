@@ -24,17 +24,19 @@ const SENDER = '0x112233445566778899001122334455';
 const FAUCET = '0x998877665544332211009988776655';
 const DUST_FAUCET = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
-const mockBuilderChain = {
-  withOwnOutputNotes: jest.fn(function (this: typeof mockBuilderChain) {
-    return this;
-  }),
-  withInputNotes: jest.fn(function (this: typeof mockBuilderChain) {
-    return this;
-  }),
+interface MockBuilderChain {
+  withOwnOutputNotes: jest.Mock<MockBuilderChain>;
+  withInputNotes: jest.Mock<MockBuilderChain>;
+  build: jest.Mock<{ serialize: () => Uint8Array }>;
+}
+
+const mockBuilderChain: MockBuilderChain = {
+  withOwnOutputNotes: jest.fn(() => mockBuilderChain),
+  withInputNotes: jest.fn(() => mockBuilderChain),
   build: jest.fn(() => ({ serialize: () => Uint8Array.of(9, 8, 7, 6) }))
 };
 
-const mockFeeAwareRequestBuilder = jest.fn(async () => mockBuilderChain);
+const mockFeeAwareRequestBuilder = jest.fn(async (..._args: unknown[]) => mockBuilderChain);
 
 jest.mock('@miden-sdk/miden-sdk/lazy', () => {
   class FakeFelt {
@@ -417,7 +419,9 @@ describe('claim-links lifecycle & transport', () => {
     expect(offline.get(slot0.noteId.toLowerCase())?.isSpent).toBe(false);
 
     const mockRpc = {
-      getNullifierCommitHeights: jest.fn(async () => [{ nullifier: { toHex: () => slot0.nullifier }, blockNum: 25 }]),
+      getNullifierCommitHeights: jest.fn(async () => [
+        { nullifier: () => ({ toHex: () => slot0.nullifier }), blockNum: () => 25 }
+      ]),
       getNotesById: jest.fn(async () => [{ noteId: { toString: () => slot1.noteId }, inclusionProof: { ok: true } }])
     } as unknown as RpcClient;
 

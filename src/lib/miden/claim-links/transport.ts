@@ -231,9 +231,15 @@ export async function checkPacketSlotStatuses(params: {
 
   const spentByNullifier = new Map<string, number>();
   for (const update of nullifierUpdates) {
-    const u = update as { nullifier?: Word; blockNum?: number; block_num?: number };
-    const hex = u.nullifier ? u.nullifier.toHex().toLowerCase() : undefined;
-    const height = typeof u.blockNum === 'number' ? u.blockNum : u.block_num;
+    const u = update as unknown as {
+      nullifier?: Word | (() => Word);
+      blockNum?: number | (() => number);
+      block_num?: number;
+    };
+    const nullifierWord = typeof u.nullifier === 'function' ? u.nullifier() : u.nullifier;
+    const hex = nullifierWord ? nullifierWord.toHex().toLowerCase() : undefined;
+    const height =
+      typeof u.blockNum === 'function' ? u.blockNum() : typeof u.blockNum === 'number' ? u.blockNum : u.block_num;
     if (hex && typeof height === 'number') {
       spentByNullifier.set(hex, height);
     }
