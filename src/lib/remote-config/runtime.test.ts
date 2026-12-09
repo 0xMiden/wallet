@@ -1938,23 +1938,26 @@ describe('startup eligibility', () => {
     expect(mockLookup).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['response_invalid', 'network_mismatch'])('keeps a lookup failure classified as %s after reconnect', async reason => {
-    seed(13);
-    serve(13);
-    mockLookup.mockImplementationOnce(async (_network, _version, options) => {
-      options?.onFailure?.(reason);
-      return null;
-    });
-    const failed = await initFeatureEligibility();
-    expect(failed).toMatchObject({ state: 'failed' });
+  it.each(['response_invalid', 'network_mismatch'])(
+    'keeps a lookup failure classified as %s after reconnect',
+    async reason => {
+      seed(13);
+      serve(13);
+      mockLookup.mockImplementationOnce(async (_network, _version, options) => {
+        options?.onFailure?.(reason);
+        return null;
+      });
+      const failed = await initFeatureEligibility();
+      expect(failed).toMatchObject({ state: 'failed' });
 
-    window.dispatchEvent(new Event('online'));
-    setVisibility('hidden');
-    setVisibility('visible');
-    await flush();
-    expect(mockLookup).toHaveBeenCalledTimes(1);
-    expect(getBridgeConfigSnapshot().geo).toBe(failed);
-  });
+      window.dispatchEvent(new Event('online'));
+      setVisibility('hidden');
+      setVisibility('visible');
+      await flush();
+      expect(mockLookup).toHaveBeenCalledTimes(1);
+      expect(getBridgeConfigSnapshot().geo).toBe(failed);
+    }
+  );
 
   it('settles a rejected startup lookup as unavailable once', async () => {
     seed(13);

@@ -5,7 +5,11 @@ import {
   type StorageChangeSubscription
 } from 'lib/miden/front/storage';
 import { setMidenNameDeployment } from 'lib/miden/name/deployment';
-import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import {
+  getEffectiveNetworkName,
+  getEffectiveRpcUrl,
+  subscribeEffectiveEndpoints
+} from 'lib/miden-chain/effective-endpoints';
 import { setDocumentGuardians } from 'lib/miden-chain/guardian-registry';
 import type { BoundedJsonFailure } from 'lib/remote-json';
 import { backoffDelay, foregroundThreshold, isCheckDue } from 'lib/versioned-document';
@@ -572,7 +576,8 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
     };
     const onFailure = (reason: StartupEligibilityReason, requestFailure?: BoundedJsonFailure) => {
       diagnostics.startupEligibilityReason = reason;
-      canRecover = reason === 'request_failed' && (requestFailure === 'transport_error' || requestFailure === 'timeout');
+      canRecover =
+        reason === 'request_failed' && (requestFailure === 'transport_error' || requestFailure === 'timeout');
       const startupEligibilityRequestFailure = retainedStartupRequestFailure(reason, requestFailure);
       if (startupEligibilityRequestFailure)
         diagnostics.startupEligibilityRequestFailure = startupEligibilityRequestFailure;
@@ -631,12 +636,17 @@ async function recoverStartupEligibility(
   network: string,
   failed: Extract<GeoLookup, { state: 'failed' }>
 ): Promise<GeoLookup> {
+  let networkChanged = false;
+  const stopWatchingNetwork = subscribeEffectiveEndpoints(() => {
+    if (getEffectiveNetworkName() !== network) networkChanged = true;
+  });
+  const isCurrent = () => !networkChanged && getEffectiveNetworkName() === network && startupGeo === failed;
+
   try {
     const snapshot = await ensureBridgeConfig();
-    if (snapshot.network !== network || !snapshot.config || getEffectiveNetworkName() !== network || startupGeo !== failed)
-      return failed;
+    if (snapshot.network !== network || !snapshot.config || !isCurrent()) return failed;
     const decision = await lookupFeatureEligibility(network, snapshot.config.version);
-    if (!decision || getEffectiveNetworkName() !== network || startupGeo !== failed) return failed;
+    if (!decision || !isCurrent()) return failed;
 
     const geo: GeoLookup = { state: 'ready', ...decision };
     startupGeo = geo;
@@ -644,6 +654,8 @@ async function recoverStartupEligibility(
     return geo;
   } catch {
     return failed;
+  } finally {
+    stopWatchingNetwork();
   }
 }
 
