@@ -1,8 +1,12 @@
-import { hkdf } from '@noble/hashes/hkdf';
-import { sha256 } from '@noble/hashes/sha256';
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import type { Address, Hex } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+import { utf8ToBytes } from '@noble/hashes/utils';
+import type { Hex } from 'viem';
+
+import {
+  deriveHyperCoreBurnerKey,
+  type DerivedHyperCoreBurnerKey,
+  type HyperCoreBurnerDeriveSpec,
+  type HyperCoreBurnerMetadata
+} from 'lib/miden/perps-key/derive';
 
 /**
  * Frozen HKDF-SHA256 domain separation salt for Predictions burner addresses.
@@ -13,29 +17,17 @@ export const PREDICTIONS_BURNER_HKDF_SALT = 'Bread predictions burner v1';
 export const PREDICTIONS_BURNER_GAP_LIMIT = 5;
 export const MAX_PREDICTIONS_BURNER_INDEX = 19;
 
-const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-const SALT_BYTES = new TextEncoder().encode(PREDICTIONS_BURNER_HKDF_SALT);
+const MAX_PREDICTIONS_RETRY_ATTEMPTS = 3;
 
-export interface DerivedPredictionsBurner {
-  index: number;
-  privateKey: Hex;
-  address: Address;
-}
+export type DerivedPredictionsBurner = DerivedHyperCoreBurnerKey;
+export type PredictionsBurnerMetadata = HyperCoreBurnerMetadata;
 
-export interface PredictionsBurnerMetadata {
-  index: number;
-  address: Address;
-  alias: string;
-  createdAt: number;
-  /** Set once confirmed on HyperCore so cold restores can mark empty activated burners. */
-  activatedOnHyperCore?: boolean;
-}
-
-function isValidSecp256k1Scalar(bytes: Uint8Array): boolean {
-  if (bytes.length !== 32) return false;
-  const scalar = BigInt(`0x${bytesToHex(bytes)}`);
-  return scalar > 0n && scalar < SECP256K1_ORDER;
-}
+const PREDICTIONS_BURNER_DERIVE_SPEC: HyperCoreBurnerDeriveSpec = {
+  domainLabel: 'Predictions',
+  saltBytes: utf8ToBytes(PREDICTIONS_BURNER_HKDF_SALT),
+  maxIndex: MAX_PREDICTIONS_BURNER_INDEX,
+  maxRetryAttempts: MAX_PREDICTIONS_RETRY_ATTEMPTS
+};
 
 /**
  * Deterministically derives Predictions burner `index` from a root EVM private key
@@ -46,36 +38,5 @@ export function derivePredictionsBurnerKey(
   index: number,
   expandOverride?: (info: Uint8Array) => Uint8Array
 ): DerivedPredictionsBurner {
-  if (!Number.isSafeInteger(index) || index < 0 || index > MAX_PREDICTIONS_BURNER_INDEX) {
-    throw new RangeError(`Predictions burner index out of bounds: ${index}`);
-  }
-  const cleanHex = rootEvmPrivateKey.startsWith('0x') ? rootEvmPrivateKey.slice(2) : rootEvmPrivateKey;
-  if (!/^[0-9a-fA-F]{64}$/.test(cleanHex)) {
-    throw new Error('Root EVM private key must be a 32-byte hex string');
-  }
-  const rootBytes = hexToBytes(cleanHex);
-  const expand = expandOverride ?? ((info: Uint8Array) => hkdf(sha256, rootBytes, SALT_BYTES, info, 32));
-
-  try {
-    const encoder = new TextEncoder();
-    for (let retry = 0; retry < 4; retry += 1) {
-      const info = encoder.encode(retry === 0 ? `burner:${index}` : `burner:${index}:retry:${retry}`);
-      const okm = expand(info);
-      try {
-        if (!isValidSecp256k1Scalar(okm)) continue;
-        const privateKey: Hex = `0x${bytesToHex(okm)}`;
-        const account = privateKeyToAccount(privateKey);
-        return {
-          index,
-          privateKey,
-          address: account.address
-        };
-      } finally {
-        okm.fill(0);
-      }
-    }
-    throw new Error('Failed to derive valid secp256k1 Predictions burner scalar');
-  } finally {
-    rootBytes.fill(0);
-  }
+  return deriveHyperCoreBurnerKey(rootEvmPrivateKey, index, PREDICTIONS_BURNER_DERIVE_SPEC, expandOverride);
 }

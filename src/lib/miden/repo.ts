@@ -1055,20 +1055,20 @@ const importedExtraInputs = (extraInputs: unknown, recovered: boolean): unknown 
   return Object.fromEntries(Object.entries(extraInputs).filter(([key]) => !dropped.has(key)));
 };
 
-const IN_FLIGHT_PERPS_STATUSES = new Set(['pending', 'submitted', 'settling']);
-const TERMINAL_PREDICTIONS_IMPORT_STATUSES = new Set(['completed', 'failed', 'refunded', 'restored']);
+const TERMINAL_HYPERCORE_TRANSFER_STATUSES = new Set(['completed', 'failed', 'refunded', 'restored']);
 
-function neutralizeImportedPerpsTransfer(row: Record<string, unknown>): IPerpsTransfer {
-  const mapped = mapValues(row, fromSerializable) as unknown as IPerpsTransfer;
-  const status = IN_FLIGHT_PERPS_STATUSES.has(mapped.status) ? 'restored' : mapped.status;
-  return { ...mapped, status, restoredFromBackup: true };
-}
-
-function neutralizeImportedPredictionsTransfer(row: Record<string, unknown>): IPredictionsTransfer {
-  const mapped = mapValues(row, fromSerializable) as unknown as IPredictionsTransfer;
-  const status = TERMINAL_PREDICTIONS_IMPORT_STATUSES.has(mapped.status) ? mapped.status : 'restored';
-  const { substage: _substage, sweepPendingSince: _sweepPendingSince, ...rest } = mapped;
-  return { ...rest, status, restoredFromBackup: true };
+function neutralizeImportedHyperCoreTransfer<T extends IPerpsTransfer | IPredictionsTransfer>(
+  row: Record<string, unknown>
+): T {
+  const {
+    substage: _substage,
+    sweepPendingSince: _sweepPendingSince,
+    status: rawStatus,
+    ...rest
+  } = mapValues(row, fromSerializable);
+  const status =
+    typeof rawStatus === 'string' && TERMINAL_HYPERCORE_TRANSFER_STATUSES.has(rawStatus) ? rawStatus : 'restored';
+  return { ...rest, status, restoredFromBackup: true } as unknown as T;
 }
 
 export async function importDb(dump: string): Promise<void> {
@@ -1099,10 +1099,12 @@ export async function importDb(dump: string): Promise<void> {
     : null;
 
   const perpsToImport = Array.isArray(rawPerps)
-    ? rawPerps.map((row: Record<string, unknown>) => neutralizeImportedPerpsTransfer(row))
+    ? rawPerps.map((row: Record<string, unknown>) => neutralizeImportedHyperCoreTransfer<IPerpsTransfer>(row))
     : null;
   const predictionsToImport = Array.isArray(rawPredictions)
-    ? rawPredictions.map((row: Record<string, unknown>) => neutralizeImportedPredictionsTransfer(row))
+    ? rawPredictions.map((row: Record<string, unknown>) =>
+        neutralizeImportedHyperCoreTransfer<IPredictionsTransfer>(row)
+      )
     : null;
 
   if (transactionsToImport) {

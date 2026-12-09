@@ -9,7 +9,8 @@ import {
   HYPERLIQUID_L1_DOMAIN,
   HYPERLIQUID_L1_TYPES,
   hashPerpsL1Action,
-  hashPerpsUserAction
+  hashPerpsUserAction,
+  type HyperliquidUserActionPayload
 } from 'lib/miden/perps-key/hyperliquid-digest';
 import * as Repo from 'lib/miden/repo';
 import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
@@ -282,6 +283,175 @@ describe('Vault Perps key management and structured signing', () => {
       { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
     );
     expect(mockVerifyProtector).toHaveBeenCalledWith(TEST_PASSWORD, 'perps-spot-send');
+  });
+
+  it('derives burner first, overwrites spoofed chain fields, and validates opts.authPurpose strictly before protector or nonce allocation', async () => {
+    const vault = await createSeededVault();
+    const burner0 = derivePerpsBurnerKey(TEST_ROOT_EVM_KEY, 0).address;
+    const mainnetNonceKey = `vault_perpsnoncehwm_${TEST_ACC_PUB.toLowerCase()}:0:mainnet`;
+    expect(await isStored(mainnetNonceKey)).toBe(false);
+
+    // Out-of-bounds burner index fails during burner-first derivation before protector prompt.
+    await expect(
+      vault.signPerpsUserAction(
+        TEST_ACC_PUB,
+        1000,
+        'mainnet',
+        {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: FORWARDER,
+          amount: '25',
+          time: 1
+        },
+        { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
+      )
+    ).rejects.toThrow(PublicError);
+    expect(mockVerifyProtector).not.toHaveBeenCalled();
+
+    // Mismatched or extraneous opts.authPurpose rejects without touching verifyProtector or allocating nonce HWM.
+    const badPurposeCases: Array<{
+      action: HyperliquidUserActionPayload;
+      authPurpose: Parameters<Vault['signPerpsUserAction']>[4]['authPurpose'];
+    }> = [
+      {
+        action: {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: FORWARDER,
+          amount: '25',
+          time: 1
+        },
+        authPurpose: 'perps-spot-send'
+      },
+      {
+        action: {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: FORWARDER,
+          amount: '25',
+          time: 1
+        },
+        authPurpose: 'predictions-withdraw'
+      },
+      {
+        action: {
+          type: 'withdraw3',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: FORWARDER,
+          amount: '25',
+          time: 1
+        },
+        authPurpose: 'unlock'
+      },
+      {
+        action: {
+          type: 'spotSend',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          destination: FORWARDER,
+          token: 'USDC:0x6d1e7cde53ba9467b783cb7c530ce054',
+          amount: '15',
+          time: 1
+        },
+        authPurpose: 'perps-withdraw'
+      },
+      {
+        action: {
+          type: 'usdClassTransfer',
+          hyperliquidChain: 'Mainnet',
+          signatureChainId: '0x66eee',
+          amount: '5',
+          toPerp: true,
+          nonce: 1
+        },
+        authPurpose: 'perps-withdraw'
+      }
+    ];
+
+    for (const { action, authPurpose } of badPurposeCases) {
+      await expect(
+        vault.signPerpsUserAction(TEST_ACC_PUB, 0, 'mainnet', action, {
+          closeOnly: false,
+          maxBuilderFeeBps: 0,
+          credential: TEST_PASSWORD,
+          authPurpose
+        })
+      ).rejects.toThrow(PublicError);
+    }
+    expect(mockVerifyProtector).not.toHaveBeenCalled();
+    expect(await isStored(mainnetNonceKey)).toBe(false);
+
+    // Spoofed hyperliquidChain and signatureChainId are overwritten unconditionally and matching authPurpose works.
+    const withdrawSigned = await vault.signPerpsUserAction(
+      TEST_ACC_PUB,
+      0,
+      'testnet',
+      {
+        type: 'withdraw3',
+        hyperliquidChain: 'Mainnet',
+        signatureChainId: '0x1',
+        destination: FORWARDER,
+        amount: '25',
+        time: 123
+      } as HyperliquidUserActionPayload,
+      { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD, authPurpose: 'perps-withdraw' }
+    );
+    expect(mockVerifyProtector).toHaveBeenCalledTimes(1);
+    expect(mockVerifyProtector).toHaveBeenLastCalledWith(TEST_PASSWORD, 'perps-withdraw');
+    expect(withdrawSigned.action.hyperliquidChain).toBe('Testnet');
+    expect(withdrawSigned.action.signatureChainId).toBe('0x66eee');
+    if (withdrawSigned.action.type !== 'withdraw3') throw new Error('Expected withdraw3');
+    expect(withdrawSigned.action.time).toBe(withdrawSigned.nonce);
+    const wTyped = hashPerpsUserAction('testnet', withdrawSigned.action).typedData;
+    const wRecovered = await recoverTypedDataAddress({ ...wTyped, signature: withdrawSigned.rawHex });
+    expect(wRecovered.toLowerCase()).toBe(burner0.toLowerCase());
+
+    const transferSigned = await vault.signPerpsUserAction(
+      TEST_ACC_PUB,
+      0,
+      'mainnet',
+      {
+        type: 'usdClassTransfer',
+        hyperliquidChain: 'Testnet',
+        signatureChainId: '0x1',
+        amount: '5',
+        toPerp: true,
+        nonce: 9
+      } as HyperliquidUserActionPayload,
+      { closeOnly: false, maxBuilderFeeBps: 0 }
+    );
+    expect(transferSigned.action.hyperliquidChain).toBe('Mainnet');
+    expect(transferSigned.action.signatureChainId).toBe('0x66eee');
+    if (transferSigned.action.type !== 'usdClassTransfer') throw new Error('Expected usdClassTransfer');
+    expect(transferSigned.action.nonce).toBe(transferSigned.nonce);
+    const tTyped = hashPerpsUserAction('mainnet', transferSigned.action).typedData;
+    const tRecovered = await recoverTypedDataAddress({ ...tTyped, signature: transferSigned.rawHex });
+    expect(tRecovered.toLowerCase()).toBe(burner0.toLowerCase());
+    expect(mockVerifyProtector).toHaveBeenCalledTimes(1);
+
+    const spotSigned = await vault.signPerpsUserAction(
+      TEST_ACC_PUB,
+      0,
+      'mainnet',
+      {
+        type: 'spotSend',
+        hyperliquidChain: 'Mainnet',
+        signatureChainId: '0x66eee',
+        destination: FORWARDER,
+        token: 'USDC:0x6d1e7cde53ba9467b783cb7c530ce054',
+        amount: '15',
+        time: 1
+      },
+      { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD, authPurpose: 'perps-spot-send' }
+    );
+    expect(mockVerifyProtector).toHaveBeenCalledTimes(2);
+    expect(mockVerifyProtector).toHaveBeenLastCalledWith(TEST_PASSWORD, 'perps-spot-send');
+    expect(spotSigned.burnerAddress).toBe(burner0);
   });
 
   it('signs validated Arbitrum Calibur CCTP batch under burner key', async () => {

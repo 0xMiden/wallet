@@ -18,7 +18,7 @@ import { encodeHookFrame } from 'lib/usdcx/executor';
 import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
 
 import { PublicError } from './defaults';
-import { encryptAndSaveMany, isStored, savePlain } from './safe-storage';
+import { encryptAndSaveMany, fetchAndDecryptOne, isStored, savePlain } from './safe-storage';
 import { Vault } from './vault';
 
 const memoryStore: Record<string, unknown> = {};
@@ -114,7 +114,7 @@ const CCTP: PerpsCctpFundingConfig = {
   relay: RELAY
 };
 
-async function createSeededVault(): Promise<Vault> {
+async function createSeededVaultWithKey(): Promise<{ vault: Vault; vaultKey: CryptoKey }> {
   for (const key of Object.keys(memoryStore)) delete memoryStore[key];
   const vaultKeyBytes = Passworder.generateVaultKey();
   const vaultKey = await Passworder.importVaultKey(vaultKeyBytes);
@@ -135,7 +135,15 @@ async function createSeededVault(): Promise<Vault> {
   );
   await savePlain('vault_curraccpubkey', TEST_ACC_PUB);
   await savePlain('vault_ownmnemonic', false);
-  return new (Vault as unknown as new (key: CryptoKey) => Vault)(vaultKey);
+  return {
+    vault: new (Vault as unknown as new (key: CryptoKey) => Vault)(vaultKey),
+    vaultKey
+  };
+}
+
+async function createSeededVault(): Promise<Vault> {
+  const { vault } = await createSeededVaultWithKey();
+  return vault;
 }
 
 describe('Vault Predictions key management and hardened HIP-4 signing', () => {
@@ -184,7 +192,7 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
   });
 
   it('prepares agent with agentName="Bread", enforces HIP-4 & Close-Only rules before incrementing nonce HWM', async () => {
-    const vault = await createSeededVault();
+    const { vault, vaultKey } = await createSeededVaultWithKey();
     const ensured = await vault.ensurePredictionsAgent(TEST_ACC_PUB, 0, 'mainnet');
     expect(ensured.approveAgentAction.agentName).toBe('Bread');
     expect(ensured.alreadyApproved).toBe(false);
@@ -199,6 +207,8 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
 
     const nonceKey = `vault_predictionsnoncehwm_${TEST_ACC_PUB.toLowerCase()}:0:mainnet`;
     expect(await isStored(nonceKey)).toBe(true);
+    const hwmBefore = await fetchAndDecryptOne<number>(nonceKey, vaultKey);
+    expect(typeof hwmBefore).toBe('number');
 
     // Failed L1 validation (buy in closeOnly) or vaultAddress must reject before bumping nonce HWM.
     await expect(
@@ -214,6 +224,7 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
         { closeOnly: true }
       )
     ).rejects.toThrow(PublicError);
+    expect(await fetchAndDecryptOne<number>(nonceKey, vaultKey)).toBe(hwmBefore);
 
     await expect(
       vault.signPredictionsL1Action(
@@ -228,6 +239,7 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
         { closeOnly: true, vaultAddress: FORWARDER }
       )
     ).rejects.toThrow(PublicError);
+    expect(await fetchAndDecryptOne<number>(nonceKey, vaultKey)).toBe(hwmBefore);
 
     const sellAction = {
       type: 'order',
@@ -236,7 +248,9 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
     };
     const r1 = await vault.signPredictionsL1Action(TEST_ACC_PUB, 0, 'mainnet', sellAction, { closeOnly: true });
     const r2 = await vault.signPredictionsL1Action(TEST_ACC_PUB, 0, 'mainnet', sellAction, { closeOnly: true });
+    expect(r1.nonce).toBeGreaterThan(hwmBefore);
     expect(r2.nonce).toBeGreaterThan(r1.nonce);
+    expect(await fetchAndDecryptOne<number>(nonceKey, vaultKey)).toBe(r2.nonce);
 
     const l1Typed = hashPerpsL1Action('mainnet', sellAction, r1.nonce).typedData;
     const recovered = await recoverTypedDataAddress({
@@ -253,6 +267,8 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
   it('derives burner first, hardcodes AuthPurpose, overrides chain fields unconditionally, and checks protector on user actions', async () => {
     const vault = await createSeededVault();
     const burner0 = derivePredictionsBurnerKey(TEST_ROOT_EVM_KEY, 0).address;
+    const mainnetNonceKey = `vault_predictionsnoncehwm_${TEST_ACC_PUB.toLowerCase()}:0:mainnet`;
+    expect(await isStored(mainnetNonceKey)).toBe(false);
 
     // Non-self withdraw3 fails BEFORE verifyProtector is called!
     await expect(
@@ -272,6 +288,7 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
       )
     ).rejects.toThrow(PublicError);
     expect(mockVerifyProtector).not.toHaveBeenCalled();
+    expect(await isStored(mainnetNonceKey)).toBe(false);
 
     // Valid self-withdraw with spoofed caller chain fields gets overwritten to Testnet + 0x66eee and uses 'predictions-withdraw'.
     const withdrawSigned = await vault.signPredictionsUserAction(
@@ -288,12 +305,14 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
       } as HyperliquidUserActionPayload,
       { closeOnly: true, spotUsdcTokenId: SPOT_USDC_ID, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
     );
+    expect(mockVerifyProtector).toHaveBeenCalledTimes(1);
     expect(mockVerifyProtector).toHaveBeenLastCalledWith(TEST_PASSWORD, 'predictions-withdraw');
+    expect(await isStored(mainnetNonceKey)).toBe(false);
     expect(withdrawSigned.burnerAddress).toBe(burner0);
     expect(withdrawSigned.action.hyperliquidChain).toBe('Testnet');
     expect(withdrawSigned.action.signatureChainId).toBe('0x66eee');
 
-    // SpotSend checks protector with hardcoded 'predictions-spot-send' and fails closed if spotUsdcTokenId missing.
+    // SpotSend checks protector with hardcoded 'predictions-spot-send' and fails closed before verifyProtector if spotUsdcTokenId missing.
     await expect(
       vault.signPredictionsUserAction(
         TEST_ACC_PUB,
@@ -311,6 +330,8 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
         { closeOnly: true, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
       )
     ).rejects.toThrow(PublicError);
+    expect(mockVerifyProtector).toHaveBeenCalledTimes(1);
+    expect(await isStored(mainnetNonceKey)).toBe(false);
 
     // Failed protector does not allocate nonce HWM.
     mockVerifyProtector.mockRejectedValueOnce(new PublicError('Invalid password'));
@@ -331,6 +352,9 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
         { closeOnly: true, spotUsdcTokenId: SPOT_USDC_ID, maxBuilderFeeBps: 0, credential: 'bad' }
       )
     ).rejects.toThrow('Invalid password');
+    expect(mockVerifyProtector).toHaveBeenCalledTimes(2);
+    expect(mockVerifyProtector).toHaveBeenLastCalledWith('bad', 'predictions-spot-send');
+    expect(await isStored(mainnetNonceKey)).toBe(false);
 
     await vault.signPredictionsUserAction(
       TEST_ACC_PUB,
@@ -347,7 +371,9 @@ describe('Vault Predictions key management and hardened HIP-4 signing', () => {
       },
       { closeOnly: true, spotUsdcTokenId: SPOT_USDC_ID, maxBuilderFeeBps: 0, credential: TEST_PASSWORD }
     );
+    expect(mockVerifyProtector).toHaveBeenCalledTimes(3);
     expect(mockVerifyProtector).toHaveBeenLastCalledWith(TEST_PASSWORD, 'predictions-spot-send');
+    expect(await isStored(mainnetNonceKey)).toBe(true);
   });
 
   it('signs validated Arbitrum Calibur CCTP batch under Predictions burner key and blocks batch in Close-Only', async () => {

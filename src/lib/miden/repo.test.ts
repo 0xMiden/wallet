@@ -910,16 +910,24 @@ describe('miden repo export/import', () => {
       createdAt: 1_700_000_000,
       updatedAt: 1_700_000_000
     };
+    const perpsUnknown = {
+      ...perpsRow,
+      id: 'perps-unknown',
+      status: 'bogus-status'
+    };
     const perpsDone = {
       ...perpsRow,
       id: 'perps-2',
       status: 'completed' as const
     };
-    await importDb(JSON.stringify({ [Table.Transactions]: [], [Table.PerpsTransfers]: [perpsRow, perpsDone] }));
+    await importDb(
+      JSON.stringify({ [Table.Transactions]: [], [Table.PerpsTransfers]: [perpsRow, perpsUnknown, perpsDone] })
+    );
 
     const rows = await db.table(Table.PerpsTransfers).toArray();
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     expect(rows.find(r => r.id === 'perps-1')).toMatchObject({ status: 'restored', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'perps-unknown')).toMatchObject({ status: 'restored', restoredFromBackup: true });
     expect(rows.find(r => r.id === 'perps-2')).toMatchObject({ status: 'completed', restoredFromBackup: true });
 
     const populatedDump = JSON.parse(await exportDb()) as Record<string, unknown>;
@@ -962,8 +970,11 @@ describe('miden repo export/import', () => {
     expect(rows).toHaveLength(3);
     expect(rows.find(r => r.id === 'pred-1')).toMatchObject({ status: 'restored', restoredFromBackup: true });
     expect(rows.find(r => r.id === 'pred-1')).not.toHaveProperty('substage');
+    expect(rows.find(r => r.id === 'pred-1')).not.toHaveProperty('sweepPendingSince');
     expect(rows.find(r => r.id === 'pred-2')).toMatchObject({ status: 'restored', restoredFromBackup: true });
     expect(rows.find(r => r.id === 'pred-3')).toMatchObject({ status: 'completed', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'pred-3')).not.toHaveProperty('substage');
+    expect(rows.find(r => r.id === 'pred-3')).not.toHaveProperty('sweepPendingSince');
 
     await importDb(JSON.stringify({ [Table.Transactions]: [] }));
     await expect(db.table(Table.PredictionsTransfers).toArray()).resolves.toEqual([]);

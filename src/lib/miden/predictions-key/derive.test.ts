@@ -43,25 +43,30 @@ describe('HKDF Predictions burner derivation', () => {
     expect(burner0.privateKey).not.toBe(TEST_EVM_ROOT);
   });
 
-  it('retries deterministically when an HKDF candidate exceeds secp256k1 order', () => {
-    const expand = jest
-      .fn<Uint8Array, [Uint8Array]>()
-      .mockReturnValueOnce(hexToBytes(SECP256K1_ORDER))
-      .mockReturnValueOnce(hexToBytes('1772fe91fd5a0e606a5fed77763cffebdf7d0a44f86be481c60319286db10e6f'));
+  it('retries deterministically when an HKDF candidate exceeds secp256k1 order and zeroes candidate buffers', () => {
+    const candidate0 = hexToBytes(SECP256K1_ORDER);
+    const candidate1 = hexToBytes('1772fe91fd5a0e606a5fed77763cffebdf7d0a44f86be481c60319286db10e6f');
+    const expand = jest.fn<Uint8Array, [Uint8Array]>().mockReturnValueOnce(candidate0).mockReturnValueOnce(candidate1);
 
     const derived = derivePredictionsBurnerKey(TEST_EVM_ROOT, 5, expand);
     expect(derived.privateKey).toBe('0x1772fe91fd5a0e606a5fed77763cffebdf7d0a44f86be481c60319286db10e6f');
     expect(expand).toHaveBeenCalledTimes(2);
     expect(Buffer.from(expand.mock.calls[0]![0]).toString('utf8')).toBe('burner:5');
     expect(Buffer.from(expand.mock.calls[1]![0]).toString('utf8')).toBe('burner:5:retry:1');
+    expect(candidate0.every(b => b === 0)).toBe(true);
+    expect(candidate1.every(b => b === 0)).toBe(true);
   });
 
-  it('rejects out-of-range indices and malformed root keys', () => {
+  it('rejects out-of-range indices, malformed root keys, and caps retries at 3', () => {
+    expect(derivePredictionsBurnerKey(TEST_EVM_ROOT, MAX_PREDICTIONS_BURNER_INDEX).index).toBe(
+      MAX_PREDICTIONS_BURNER_INDEX
+    );
     expect(() => derivePredictionsBurnerKey(TEST_EVM_ROOT, -1)).toThrow(RangeError);
     expect(() => derivePredictionsBurnerKey(TEST_EVM_ROOT, 1.5)).toThrow(RangeError);
     expect(() => derivePredictionsBurnerKey(TEST_EVM_ROOT, MAX_PREDICTIONS_BURNER_INDEX + 1)).toThrow(RangeError);
     expect(() => derivePredictionsBurnerKey('0x1234', 0)).toThrow();
     const zeroExpand = jest.fn(() => hexToBytes(bytesToHex(new Uint8Array(32))));
     expect(() => derivePredictionsBurnerKey(TEST_EVM_ROOT, 0, zeroExpand)).toThrow();
+    expect(zeroExpand).toHaveBeenCalledTimes(4);
   });
 });

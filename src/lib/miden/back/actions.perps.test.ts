@@ -1,11 +1,13 @@
 import type { Address, Hex } from 'viem';
 
+import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
 import { PublicError } from 'lib/miden/back/defaults';
 import { accountsUpdated } from 'lib/miden/back/store';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
-import type { RelaySignRequest } from 'lib/shared/types';
+import type { RelaySignRequest, WalletAccount } from 'lib/shared/types';
+import { WalletType } from 'screens/onboarding/types';
 
 import * as Actions from './actions';
 
@@ -66,7 +68,25 @@ jest.mock('lib/miden/back/guardian-recovery', () => ({
   releaseGuardianRecoveriesOnLock: jest.fn()
 }));
 
-const mockVault = {
+const mockVault: {
+  listPerpsBurners: jest.Mock<Promise<PerpsBurnerMetadata[]>, [string]>;
+  createPerpsBurner: jest.Mock<Promise<PerpsBurnerMetadata>, [string, string?]>;
+  renamePerpsBurner: jest.Mock<Promise<PerpsBurnerMetadata[]>, [string, number, string]>;
+  restorePerpsBurners: jest.Mock<
+    Promise<PerpsBurnerMetadata[]>,
+    [string, Array<{ index: number; activatedOnHyperCore?: boolean }>]
+  >;
+  previewPerpsBurnerAddresses: jest.Mock;
+  ensurePerpsAgent: jest.Mock;
+  markPerpsAgentApproved: jest.Mock<Promise<void>, [string, number, 'mainnet' | 'testnet', Address]>;
+  signPerpsL1Action: jest.Mock;
+  signPerpsUserAction: jest.Mock;
+  signPerpsBurnerEvmOp: jest.Mock;
+  consumePerpsAccountsUpdate: jest.Mock;
+  retire: jest.Mock;
+  fetchAccounts?: jest.Mock<Promise<WalletAccount[]>, []>;
+  getCurrentAccount?: jest.Mock<Promise<WalletAccount>, []>;
+} = {
   listPerpsBurners: jest.fn<Promise<PerpsBurnerMetadata[]>, [string]>(),
   createPerpsBurner: jest.fn<Promise<PerpsBurnerMetadata>, [string, string?]>(),
   renamePerpsBurner: jest.fn<Promise<PerpsBurnerMetadata[]>, [string, number, string]>(),
@@ -84,6 +104,7 @@ const mockVault = {
   retire: jest.fn()
 };
 
+let currentStoreVault: unknown = mockVault;
 jest.mock('lib/miden/back/store', () => ({
   toFront: jest.fn(),
   inited: jest.fn(),
@@ -94,7 +115,7 @@ jest.mock('lib/miden/back/store', () => ({
   accountsUpdated: jest.fn(),
   currentAccountUpdated: jest.fn(),
   store: {
-    getState: () => ({ vault: mockVault })
+    getState: () => ({ vault: currentStoreVault })
   },
   withInited: async <T>(fn: () => Promise<T> | T) => fn(),
   withUnlocked: async <T>(fn: (s: { vault: typeof mockVault }) => Promise<T> | T) => fn({ vault: mockVault })
@@ -229,6 +250,9 @@ function makeSnapshot(
 describe('Actions Perps backend handlers', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    delete mockVault.fetchAccounts;
+    delete mockVault.getCurrentAccount;
+    currentStoreVault = mockVault;
     mockPlatform = 'extension';
     mockSnapshot = makeSnapshot();
     mockEligibilityResult = { allowed: true };
@@ -465,26 +489,33 @@ describe('Actions Perps backend handlers', () => {
 
   it('invokes registered lock listeners synchronously inside lockForResetInTurn without awaiting external promises', async () => {
     const syncSpy = jest.fn();
-    let resolveUnawaited!: () => void;
+    let resolveUnawaited: (() => void) | undefined;
+    let listenerSettled = false;
     const asyncSpy = jest.fn(
       () =>
         new Promise<void>(resolve => {
-          resolveUnawaited = resolve;
+          resolveUnawaited = () => {
+            listenerSettled = true;
+            resolve();
+          };
         })
     );
     const unsub1 = Actions.registerPerpsLockListener(syncSpy);
-    const unsub2 = Actions.registerPerpsLockListener(() => {
-      void asyncSpy();
-    });
-
-    await Actions.lockForResetInTurn();
-
-    expect(syncSpy).toHaveBeenCalledTimes(1);
-    expect(asyncSpy).toHaveBeenCalledTimes(1);
-    // lockForResetInTurn resolved without waiting for asyncSpy!
-    resolveUnawaited();
-    unsub1();
-    unsub2();
+    const unsub2 = Actions.registerPerpsLockListener(asyncSpy);
+    try {
+      const outcome = await Promise.race([
+        Actions.lockForResetInTurn().then(() => 'locked' as const),
+        new Promise<'timed-out'>(resolve => setTimeout(() => resolve('timed-out'), 200))
+      ]);
+      expect(outcome).toBe('locked');
+      expect(syncSpy).toHaveBeenCalledTimes(1);
+      expect(asyncSpy).toHaveBeenCalledTimes(1);
+      expect(listenerSettled).toBe(false);
+    } finally {
+      resolveUnawaited?.();
+      unsub1();
+      unsub2();
+    }
   });
 
   it('broadcasts accountsUpdated when a Vault Perps call backfills HD EVM metadata, even if a later Vault step fails', async () => {
@@ -576,5 +607,227 @@ describe('Actions Perps backend handlers', () => {
     ).rejects.toThrow('L1 signing failed');
     expect(accountsUpdatedMock).toHaveBeenCalledTimes(1);
     expect(accountsUpdatedMock).toHaveBeenCalledWith(backfilledUpdate);
+  });
+
+  it('suppresses accountsUpdated if the store locks or replaces the vault while a Perps call is in flight', async () => {
+    const accountsUpdatedMock = jest.mocked(accountsUpdated);
+    const staleUpdate = {
+      accounts: [{ publicKey: TEST_ACC_PUB, evmAddress: TEST_BURNER_ADDR, hdIndex: 0 }],
+      currentAccount: { publicKey: TEST_ACC_PUB, evmAddress: TEST_BURNER_ADDR, hdIndex: 0 }
+    };
+    const burner: PerpsBurnerMetadata = { index: 0, address: TEST_BURNER_ADDR, alias: 'Main', createdAt: 1 };
+
+    let releaseLocked!: (value: PerpsBurnerMetadata[]) => void;
+    mockVault.listPerpsBurners.mockReturnValueOnce(
+      new Promise<PerpsBurnerMetadata[]>(resolve => {
+        releaseLocked = resolve;
+      })
+    );
+    mockVault.consumePerpsAccountsUpdate.mockReturnValueOnce(staleUpdate);
+
+    const lockedPending = Actions.perpsListBurners(TEST_ACC_PUB);
+    currentStoreVault = null;
+    releaseLocked([burner]);
+    await lockedPending;
+
+    expect(mockVault.consumePerpsAccountsUpdate).toHaveBeenCalledTimes(1);
+    expect(accountsUpdatedMock).not.toHaveBeenCalled();
+
+    let rejectReplaced!: (reason?: unknown) => void;
+    mockVault.listPerpsBurners.mockReturnValueOnce(
+      new Promise<PerpsBurnerMetadata[]>((_, reject) => {
+        rejectReplaced = reject;
+      })
+    );
+    mockVault.consumePerpsAccountsUpdate.mockReturnValueOnce(staleUpdate);
+
+    const replacedPending = Actions.perpsListBurners(TEST_ACC_PUB);
+    currentStoreVault = { otherVault: true };
+    rejectReplaced(new Error('vault call failed after re-unlock'));
+    await expect(replacedPending).rejects.toThrow('vault call failed after re-unlock');
+
+    expect(mockVault.consumePerpsAccountsUpdate).toHaveBeenCalledTimes(2);
+    expect(accountsUpdatedMock).not.toHaveBeenCalled();
+  });
+
+  it('serializes withPerpsVault backfill accountsUpdated under getAccountsWriteQueue so concurrent account writes are preserved', async () => {
+    const accountsUpdatedMock = jest.mocked(accountsUpdated);
+    const burner: PerpsBurnerMetadata = { index: 0, address: TEST_BURNER_ADDR, alias: 'Main', createdAt: 1 };
+    const staleBackfilledAcc: WalletAccount = {
+      publicKey: TEST_ACC_PUB,
+      name: 'Account 1',
+      isPublic: true,
+      type: WalletType.OnChain,
+      hdIndex: 0,
+      authScheme: 'ecdsa'
+    };
+    const concurrentAcc: WalletAccount = {
+      ...staleBackfilledAcc,
+      name: 'Renamed During Call',
+      evmAddress: TEST_BURNER_ADDR
+    };
+    let storedAccounts: WalletAccount[] = [staleBackfilledAcc];
+    let storedCurrent: WalletAccount = staleBackfilledAcc;
+
+    let releaseBurners!: (value: PerpsBurnerMetadata[]) => void;
+    let releaseQueueWrite!: () => void;
+    mockVault.listPerpsBurners.mockReturnValueOnce(
+      new Promise<PerpsBurnerMetadata[]>(resolve => {
+        releaseBurners = resolve;
+      })
+    );
+    mockVault.consumePerpsAccountsUpdate.mockReturnValueOnce({
+      accounts: [staleBackfilledAcc],
+      currentAccount: staleBackfilledAcc
+    });
+    mockVault.fetchAccounts = jest.fn(async () => [...storedAccounts]);
+    mockVault.getCurrentAccount = jest.fn(async () => storedCurrent);
+
+    try {
+      const pendingPerps = Actions.perpsListBurners(TEST_ACC_PUB);
+      const concurrentWrite = getAccountsWriteQueue().add(async () => {
+        await new Promise<void>(resolve => {
+          releaseQueueWrite = resolve;
+        });
+        storedAccounts = [concurrentAcc];
+        storedCurrent = concurrentAcc;
+        accountsUpdated({ accounts: [concurrentAcc], currentAccount: concurrentAcc });
+      });
+
+      releaseBurners([burner]);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(mockVault.fetchAccounts).not.toHaveBeenCalled();
+
+      releaseQueueWrite();
+      await Promise.all([concurrentWrite, pendingPerps]);
+
+      expect(mockVault.fetchAccounts).toHaveBeenCalledTimes(1);
+      expect(mockVault.getCurrentAccount).toHaveBeenCalledTimes(1);
+      expect(accountsUpdatedMock).toHaveBeenLastCalledWith({
+        accounts: [concurrentAcc],
+        currentAccount: concurrentAcc
+      });
+    } finally {
+      delete mockVault.fetchAccounts;
+      delete mockVault.getCurrentAccount;
+    }
+  });
+
+  it('suppresses queued and mid-await backfill accountsUpdated when the store locks or replaces the vault', async () => {
+    const accountsUpdatedMock = jest.mocked(accountsUpdated);
+    const burner: PerpsBurnerMetadata = { index: 0, address: TEST_BURNER_ADDR, alias: 'Main', createdAt: 1 };
+    const staleAcc: WalletAccount = {
+      publicKey: TEST_ACC_PUB,
+      name: 'Account 1',
+      isPublic: true,
+      type: WalletType.OnChain,
+      hdIndex: 0,
+      authScheme: 'ecdsa'
+    };
+    const backfillUpdate = { accounts: [staleAcc], currentAccount: staleAcc };
+
+    const scenarios: Array<{ label: string; nextVault: unknown }> = [
+      { label: 'locked', nextVault: null },
+      { label: 'replaced', nextVault: { otherVault: true } }
+    ];
+
+    try {
+      for (const scenario of scenarios) {
+        jest.clearAllMocks();
+        currentStoreVault = mockVault;
+
+        // 1. Store state changes while waiting in getAccountsWriteQueue().
+        let releaseBlocker!: () => void;
+        const blocker = getAccountsWriteQueue().add(
+          () =>
+            new Promise<void>(resolve => {
+              releaseBlocker = resolve;
+            })
+        );
+        mockVault.listPerpsBurners.mockResolvedValueOnce([burner]);
+        mockVault.consumePerpsAccountsUpdate.mockReturnValueOnce(backfillUpdate);
+        mockVault.fetchAccounts = jest.fn(async () => [staleAcc]);
+        mockVault.getCurrentAccount = jest.fn(async () => staleAcc);
+
+        const queuedCall = Actions.perpsListBurners(TEST_ACC_PUB);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        currentStoreVault = scenario.nextVault;
+        releaseBlocker();
+        await Promise.all([blocker, queuedCall]);
+
+        expect(mockVault.fetchAccounts).not.toHaveBeenCalled();
+        expect(accountsUpdatedMock).not.toHaveBeenCalled();
+
+        // 2. Store state changes mid-await during fetchAccounts().
+        jest.clearAllMocks();
+        currentStoreVault = mockVault;
+        let releaseFetch!: (accounts: WalletAccount[]) => void;
+        mockVault.listPerpsBurners.mockResolvedValueOnce([burner]);
+        mockVault.consumePerpsAccountsUpdate.mockReturnValueOnce(backfillUpdate);
+        mockVault.fetchAccounts = jest.fn(
+          () =>
+            new Promise<WalletAccount[]>(resolve => {
+              releaseFetch = resolve;
+            })
+        );
+        mockVault.getCurrentAccount = jest.fn(async () => staleAcc);
+
+        const midAwaitCall = Actions.perpsListBurners(TEST_ACC_PUB);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        currentStoreVault = scenario.nextVault;
+        releaseFetch([staleAcc]);
+        await midAwaitCall;
+
+        expect(mockVault.fetchAccounts).toHaveBeenCalledTimes(1);
+        expect(accountsUpdatedMock).not.toHaveBeenCalled();
+      }
+    } finally {
+      delete mockVault.fetchAccounts;
+      delete mockVault.getCurrentAccount;
+    }
+  });
+
+  it('preserves fn(vault) resolution and original error when fetchAccounts fails in withPerpsVault finally', async () => {
+    const accountsUpdatedMock = jest.mocked(accountsUpdated);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const burner: PerpsBurnerMetadata = { index: 0, address: TEST_BURNER_ADDR, alias: 'Main', createdAt: 1 };
+    const staleAcc: WalletAccount = {
+      publicKey: TEST_ACC_PUB,
+      name: 'Account 1',
+      isPublic: true,
+      type: WalletType.OnChain,
+      hdIndex: 0,
+      authScheme: 'ecdsa'
+    };
+    const backfillUpdate = { accounts: [staleAcc], currentAccount: staleAcc };
+
+    try {
+      mockVault.listPerpsBurners.mockResolvedValueOnce([burner]);
+      mockVault.consumePerpsAccountsUpdate.mockReturnValueOnce(backfillUpdate);
+      mockVault.fetchAccounts = jest.fn(async () => {
+        throw new Error('storage read failed');
+      });
+      mockVault.getCurrentAccount = jest.fn(async () => staleAcc);
+
+      await expect(Actions.perpsListBurners(TEST_ACC_PUB)).resolves.toEqual([burner]);
+      expect(accountsUpdatedMock).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+
+      mockVault.signPerpsL1Action.mockRejectedValueOnce(new Error('original L1 rejection'));
+      mockVault.consumePerpsAccountsUpdate.mockReturnValueOnce(backfillUpdate);
+      mockVault.fetchAccounts = jest.fn(async () => {
+        throw new Error('finally storage read failed');
+      });
+
+      await expect(
+        Actions.perpsSignL1Action(TEST_ACC_PUB, 0, { type: 'usdClassTransfer', amount: '1', toPerp: true, nonce: 1 })
+      ).rejects.toThrow('original L1 rejection');
+      expect(accountsUpdatedMock).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      warnSpy.mockRestore();
+      delete mockVault.fetchAccounts;
+      delete mockVault.getCurrentAccount;
+    }
   });
 });
