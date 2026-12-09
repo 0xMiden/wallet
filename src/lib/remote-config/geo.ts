@@ -9,7 +9,7 @@ import type { NearIntentsConfig } from '../one-click/types';
  */
 
 /** Features a place rule can turn off. A document may name others; this build ignores those. */
-export const GEO_FEATURES = ['wallet', 'earn', 'swap'] as const;
+export const GEO_FEATURES = ['wallet', 'earn', 'swap', 'perps'] as const;
 export type GeoFeature = (typeof GEO_FEATURES)[number];
 
 /** A place a rule blocks. `region` is the ISO 3166-2 subdivision, such as NY, and only set for a state rule. */
@@ -82,9 +82,10 @@ export type GeoLookup =
 export function geoFeatureEnabled(
   feature: GeoFeature,
   config: {
-    features: { earn: boolean; nearIntents?: unknown };
+    features: { earn: boolean; nearIntents?: unknown; perps?: unknown };
     swap?: { etaUrl?: string };
     nearIntents?: NearIntentsConfig;
+    perps?: { apiUrl?: string; wsBaseUrl?: string };
   }
 ): boolean {
   switch (feature) {
@@ -97,6 +98,8 @@ export function geoFeatureEnabled(
         Boolean(config.swap?.etaUrl) ||
         (config.features.nearIntents === true && (config.nearIntents?.chains.length ?? 0) > 0)
       );
+    case 'perps':
+      return config.features.perps === true && Boolean(config.perps?.apiUrl && config.perps?.wsBaseUrl);
   }
 }
 

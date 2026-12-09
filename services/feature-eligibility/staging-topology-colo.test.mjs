@@ -20,7 +20,11 @@ function harness({ sharedCache = false } = {}) {
           counts[colo]++;
           counts.reservations++;
         }
-        return Response.json({ network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: true } });
+        return Response.json({
+          network: 'testnet',
+          version: 13,
+          allowed: { wallet: true, earn: true, swap: true, perps: true }
+        });
       }
     }
   };

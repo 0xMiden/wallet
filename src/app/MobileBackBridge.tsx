@@ -40,7 +40,10 @@ export const MobileBackBridge: FC = () => {
   const inHome = pathname === '/';
   const isProfileSubpage = pathname === '/settings' || pathname === '/me/badges';
   const isSettingsSubpage = pathname.startsWith('/settings/') && !isProfileSubpage;
-  const isTabPage = pathname === '/me' || TAB_PAGES.some(tab => pathname === tab || pathname.startsWith(tab + '/'));
+  const isTabPage =
+    pathname === '/me' ||
+    pathname === '/perps' ||
+    TAB_PAGES.some(tab => pathname === tab || pathname.startsWith(tab + '/'));
 
   useMobileBackHandler(() => {
     if (isIOS() && selectIsLocked(useWalletStore.getState())) return true;

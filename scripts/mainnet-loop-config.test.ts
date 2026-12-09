@@ -1,5 +1,12 @@
 /** @jest-environment node */
-import { canonicalMainnetLoopFaucet, qualifyMainnetLoopConfig } from '../playwright/e2e/helpers/mainnet-loop-config';
+import {
+  canonicalMainnetLoopFaucet,
+  HYPERCORE_SPOT_USDC_ASSET_ID,
+  HYPERCORE_SPOT_USDC_TOKEN_ID,
+  HYPERLIQUID_MAINNET_API_URL,
+  HYPERLIQUID_MAINNET_WS_URL,
+  qualifyMainnetLoopConfig
+} from '../playwright/e2e/helpers/mainnet-loop-config';
 import { parseBridgeConfig } from '../src/lib/remote-config/schema';
 
 const native = 'mm1arnfum9xuwwlrvgvrefejwvlavn3vk24';
@@ -198,6 +205,88 @@ describe('nightly-only mainnet NEAR configuration', () => {
     ).toThrow();
     expect(() =>
       qualifyMainnetLoopConfig(document(), [catalog()[0], { ...catalog()[1], decimals: 18 }], tokens())
+    ).toThrow();
+  });
+  it('enables production-parseable Perps + direct HyperCore NEAR Intents overlay when catalog lists HyperCore USDC', () => {
+    const original = document();
+    const before = structuredClone(original);
+    const liveWithHypercore = [
+      ...catalog(),
+      {
+        assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
+        blockchain: 'hypercore',
+        symbol: 'USDC',
+        decimals: 8,
+        contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID
+      }
+    ];
+    const snapshot = qualifyMainnetLoopConfig(original, liveWithHypercore, tokens());
+    expect(original).toEqual(before);
+    const parsed = parseBridgeConfig(snapshot, 'mainnet');
+    expect(parsed?.features.perps).toBe(true);
+    expect(parsed?.perps).toMatchObject({
+      apiUrl: HYPERLIQUID_MAINNET_API_URL,
+      wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL,
+      isTestnet: false,
+      maxBuilderFeeBps: 0,
+      maxLeverage: 40,
+      termsVersion: '1',
+      funding: {
+        nearIntents: {
+          serviceUrl: 'https://1click.chaindefuser.com',
+          spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
+          midenAssets: [{ id: 'usdcx', assetId: nativeAsset, faucetId: hex, decimals: 6 }],
+          chains: [
+            {
+              id: 'hypercore',
+              name: 'HyperCore',
+              addressKind: 'evm',
+              tokens: [
+                {
+                  symbol: 'USDC',
+                  assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
+                  decimals: 8,
+                  contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID,
+                  miden: ['usdcx']
+                }
+              ]
+            }
+          ]
+        }
+      }
+    });
+  });
+  it('rejects mismatched HyperCore catalog metadata or insecure published perps URLs', () => {
+    const goodHypercore = {
+      assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
+      blockchain: 'hypercore',
+      symbol: 'USDC',
+      decimals: 8,
+      contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID
+    };
+    expect(() =>
+      qualifyMainnetLoopConfig(document(), [...catalog(), { ...goodHypercore, decimals: 6 }], tokens())
+    ).toThrow();
+    expect(() =>
+      qualifyMainnetLoopConfig(
+        document(),
+        [...catalog(), { ...goodHypercore, contractAddress: `0x${'2'.repeat(40)}` }],
+        tokens()
+      )
+    ).toThrow();
+    expect(() =>
+      qualifyMainnetLoopConfig(
+        { ...document(), perps: { apiUrl: 'http://insecure.example', wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL } },
+        [...catalog(), goodHypercore],
+        tokens()
+      )
+    ).toThrow();
+    expect(() =>
+      qualifyMainnetLoopConfig(
+        { ...document(), perps: { apiUrl: HYPERLIQUID_MAINNET_API_URL, wsBaseUrl: 'ws://insecure.example' } },
+        [...catalog(), goodHypercore],
+        tokens()
+      )
     ).toThrow();
   });
 });

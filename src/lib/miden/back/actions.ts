@@ -1,6 +1,6 @@
 import { Buffer } from 'buffer';
 import PQueue from 'p-queue';
-import { parseSignature } from 'viem';
+import { parseSignature, type Address, type Hex } from 'viem';
 import type { Runtime } from 'webextension-polyfill';
 
 import { ACCOUNT_NAME_PATTERN } from 'app/defaults';
@@ -36,6 +36,9 @@ import {
   currentAccountUpdated
 } from 'lib/miden/back/store';
 import { Vault, type GuardianBindingPatch } from 'lib/miden/back/vault';
+import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
+import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
+import type { PerpsBurnerEvmWithdrawTarget } from 'lib/miden/perps-key/sign-rules';
 import { planRelaySignature, RelaySignRuleError, relaySignChainId } from 'lib/miden/relay-key/sign-rules';
 import { PENDING_ADMISSION_STORAGE_KEY } from 'lib/miden/reset';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
@@ -70,8 +73,14 @@ import {
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import type { PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
-import { initBridgeConfig } from 'lib/remote-config/runtime';
-import { getRelayChain } from 'lib/remote-config/values';
+import { detectPerpsPlatform } from 'lib/remote-config/availability';
+import {
+  ensurePerpsBackendEligibility,
+  getBridgeConfigSnapshot,
+  initBridgeConfig,
+  type BridgeConfigSnapshot
+} from 'lib/remote-config/runtime';
+import { getRelayChain, selectPerpsConfig, selectPerpsRelayConfig } from 'lib/remote-config/values';
 import {
   BackupRefreshOutcome,
   BackupRefreshReason,
@@ -81,6 +90,10 @@ import {
   EstimateUsdcxBurnFeeRequest,
   EstimateUsdcxBurnFeeResponse,
   ImportedAccountBackup,
+  PerpsDiscoveredBurnerInput,
+  PerpsEnsureAgentResult,
+  PerpsSignL1ActionResult,
+  PerpsSignUserActionResult,
   ReportTelemetryEventRequest,
   ReportTelemetryEventResponse,
   RelaySignRequest,
@@ -94,8 +107,11 @@ import {
 } from 'lib/shared/types';
 import { resolveTelemetryContext } from 'lib/telemetry/context';
 import { sendEvent } from 'lib/telemetry/sink';
+import { isRecord } from 'lib/update/guards';
 import { estimateUsdcxBurnFeeReserve } from 'lib/usdcx/burn-fee';
 import { burnFeeFailureOf } from 'lib/usdcx/burn-fee-failure';
+import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
+import { midenAccountHexToXReserveRecipient } from 'lib/usdcx/recipient';
 import { WalletType } from 'screens/onboarding/types';
 
 import { clearRecoveryAuthorization, clearRecoveryAuthorizations } from './recovery-authorization';
@@ -575,6 +591,29 @@ export function registerImportedWallet(
   );
 }
 
+const perpsLockListeners = new Set<() => void>();
+
+/**
+ * Registers a synchronous lock listener (e.g., Perps WS teardown and memory cache wipe)
+ * fired without awaiting inside `lockForResetInTurn`.
+ */
+export function registerPerpsLockListener(listener: () => void): () => void {
+  perpsLockListeners.add(listener);
+  return () => {
+    perpsLockListeners.delete(listener);
+  };
+}
+
+function onPerpsLock(): void {
+  for (const listener of perpsLockListeners) {
+    try {
+      listener();
+    } catch (error) {
+      console.warn('[lock] Perps lock listener failed:', error);
+    }
+  }
+}
+
 export function lock() {
   return withInited(lockForResetInTurn);
 }
@@ -596,6 +635,8 @@ export async function lockForResetInTurn() {
       .catch(error => console.warn('[lock] could not drop reveal approvals:', error));
     // The backup's storage key and AES key live for one unlock only.
     onBackupLock();
+    // Synchronous fire-and-forget Perps teardown; never await inside WASM lock.
+    onPerpsLock();
     locked();
     // Only the vault being locked gives up its insert-key sink; one an unlock in
     // flight just installed stays (#878).
@@ -998,6 +1039,191 @@ export async function signRelay(accountPublicKey: string, request: RelaySignRequ
     if (error instanceof RelaySignRuleError) throw new PublicError(error.message);
     throw error;
   }
+}
+
+async function resolvePerpsBackendPolicy() {
+  await initBridgeConfig();
+  const snapshot = getBridgeConfigSnapshot();
+  const perpsConfig = selectPerpsConfig(snapshot);
+  if (!perpsConfig) {
+    throw new PublicError('PERPS_NOT_CONFIGURED');
+  }
+  const eligibility = await ensurePerpsBackendEligibility();
+  const platform = detectPerpsPlatform();
+  const tradeAllowed =
+    snapshot.config?.features.perps === true &&
+    perpsConfig.platforms[platform] === true &&
+    eligibility.allowed === true;
+  const network: HyperliquidNetwork = perpsConfig.isTestnet ? 'testnet' : 'mainnet';
+  return {
+    snapshot,
+    perpsConfig,
+    closeOnly: !tradeAllowed,
+    network
+  };
+}
+
+async function resolvePerpsWithdrawTarget(
+  snapshot: BridgeConfigSnapshot,
+  accountPublicKey: string,
+  arbitrumChainId: number
+): Promise<PerpsBurnerEvmWithdrawTarget | undefined> {
+  const cfg = snapshot.config;
+  if (!cfg) return undefined;
+  const midenDomain = cfg['bridge-providers'].usdcx.midenDomain;
+  if (typeof midenDomain !== 'number') return undefined;
+  const arbEntry = Object.values(cfg.supportedEvmChains).find(c => c.chainId === arbitrumChainId);
+  const deposit = arbEntry?.bridges.usdcx?.deposit;
+  if (deposit?.route !== 'executor') return undefined;
+  const execUsdcx = cfg.supportedEvmChains[deposit.executorChain]?.bridges.usdcx;
+  const executorCfg = execUsdcx?.executor;
+  if (!executorCfg) return undefined;
+  const xReserve = execUsdcx.deposit?.route === 'xreserve' ? execUsdcx.deposit.xReserve : undefined;
+  const usdc = execUsdcx.tokens.USDC?.contractAddress;
+  if (!xReserve || !usdc) return undefined;
+  let expectedMidenRecipient: Hex;
+  if (/^0x[0-9a-fA-F]{30}$/.test(accountPublicKey)) {
+    expectedMidenRecipient = midenAccountHexToXReserveRecipient(accountPublicKey);
+  } else {
+    await ensureSdkWasmReady();
+    expectedMidenRecipient = usdcxRemoteRecipientFor(accountPublicKey);
+  }
+  return {
+    executorDomain: execUsdcx.domain,
+    midenDomain,
+    executor: executorCfg.address,
+    handler: executorCfg.handler,
+    xReserve,
+    usdc,
+    expectedMidenRecipient
+  };
+}
+
+function withPerpsVault<T>(fn: (vault: Vault) => Promise<T>): Promise<T> {
+  return withUnlocked(async ({ vault }) => {
+    try {
+      return await fn(vault);
+    } finally {
+      const updated = vault.consumePerpsAccountsUpdate?.();
+      if (updated) accountsUpdated(updated);
+    }
+  });
+}
+
+export function perpsListBurners(accountPublicKey: string): Promise<PerpsBurnerMetadata[]> {
+  return withPerpsVault(vault => vault.listPerpsBurners(accountPublicKey));
+}
+
+export async function perpsCreateBurner(accountPublicKey: string, alias?: string): Promise<PerpsBurnerMetadata> {
+  const policy = await resolvePerpsBackendPolicy();
+  if (policy.closeOnly) {
+    throw new PublicError('PERPS_CLOSE_ONLY');
+  }
+  return withPerpsVault(vault => vault.createPerpsBurner(accountPublicKey, alias));
+}
+
+export function perpsRenameBurner(
+  accountPublicKey: string,
+  burnerIndex: number,
+  alias: string
+): Promise<PerpsBurnerMetadata[]> {
+  return withPerpsVault(vault => vault.renamePerpsBurner(accountPublicKey, burnerIndex, alias));
+}
+
+export function perpsRestoreBurners(
+  accountPublicKey: string,
+  discovered: PerpsDiscoveredBurnerInput[]
+): Promise<PerpsBurnerMetadata[]> {
+  return withPerpsVault(vault => vault.restorePerpsBurners(accountPublicKey, discovered));
+}
+
+export function perpsPreviewBurnerAddresses(
+  accountPublicKey: string,
+  startIndex: number,
+  count: number
+): Promise<Array<{ index: number; address: Address }>> {
+  return withPerpsVault(vault => vault.previewPerpsBurnerAddresses(accountPublicKey, startIndex, count));
+}
+
+export async function perpsEnsureAgent(
+  accountPublicKey: string,
+  burnerIndex: number,
+  opts?: { forceRotate?: boolean }
+): Promise<PerpsEnsureAgentResult> {
+  const policy = await resolvePerpsBackendPolicy();
+  return withPerpsVault(vault => vault.ensurePerpsAgent(accountPublicKey, burnerIndex, policy.network, opts));
+}
+
+export async function perpsMarkAgentApproved(
+  accountPublicKey: string,
+  burnerIndex: number,
+  agentAddress: Address
+): Promise<void> {
+  const policy = await resolvePerpsBackendPolicy();
+  return withPerpsVault(vault =>
+    vault.markPerpsAgentApproved(accountPublicKey, burnerIndex, policy.network, agentAddress)
+  );
+}
+
+export async function perpsSignL1Action(
+  accountPublicKey: string,
+  burnerIndex: number,
+  action: unknown,
+  opts?: { vaultAddress?: Address; expiresAfter?: number }
+): Promise<PerpsSignL1ActionResult> {
+  const policy = await resolvePerpsBackendPolicy();
+  return withPerpsVault(vault =>
+    vault.signPerpsL1Action(accountPublicKey, burnerIndex, policy.network, action, {
+      closeOnly: policy.closeOnly,
+      allowedBuilder: policy.perpsConfig.builderAddress,
+      maxBuilderFeeBps: policy.perpsConfig.maxBuilderFeeBps,
+      vaultAddress: opts?.vaultAddress,
+      expiresAfter: opts?.expiresAfter
+    })
+  );
+}
+
+export async function perpsSignUserAction(
+  accountPublicKey: string,
+  burnerIndex: number,
+  action: HyperliquidUserActionPayload,
+  opts?: { credential?: string; authPurpose?: AuthPurpose }
+): Promise<PerpsSignUserActionResult> {
+  const policy = await resolvePerpsBackendPolicy();
+  return withPerpsVault(vault =>
+    vault.signPerpsUserAction(accountPublicKey, burnerIndex, policy.network, action, {
+      closeOnly: policy.closeOnly,
+      allowedBuilder: policy.perpsConfig.builderAddress,
+      maxBuilderFeeBps: policy.perpsConfig.maxBuilderFeeBps,
+      credential: opts?.credential,
+      authPurpose: opts?.authPurpose
+    })
+  );
+}
+
+export async function perpsSignBurnerEvmOp(
+  accountPublicKey: string,
+  burnerIndex: number,
+  request: RelaySignRequest
+): Promise<RelaySignResult> {
+  const policy = await resolvePerpsBackendPolicy();
+  const cctpConfig = policy.perpsConfig.funding?.cctp;
+  const relayConfig = selectPerpsRelayConfig(policy.snapshot);
+  if (!cctpConfig || !relayConfig) {
+    throw new PublicError('PERPS_CCTP_NOT_CONFIGURED');
+  }
+  const withdrawTarget =
+    isRecord(request) && request.op === 'batch'
+      ? await resolvePerpsWithdrawTarget(policy.snapshot, accountPublicKey, cctpConfig.chainId)
+      : undefined;
+  return withPerpsVault(vault =>
+    vault.signPerpsBurnerEvmOp(accountPublicKey, burnerIndex, request, {
+      cctpConfig,
+      relayConfig,
+      closeOnly: policy.closeOnly,
+      withdrawTarget
+    })
+  );
 }
 
 export function persistNewHotKey(newHotPubKey: string, newHotCiphertext: string) {

@@ -19,7 +19,10 @@ function harness({ cacheWorks = true, writesOnHit = false, status = 200 } = {}) 
         reservations++;
         cached = true;
       } else if (writesOnHit) writes++;
-      return Response.json({ network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: true } }, { status });
+      return Response.json(
+        { network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: true, perps: true } },
+        { status }
+      );
     }
   };
   return { service, calls, counters: async () => ({ lookups, writes, reservations }) };

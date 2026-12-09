@@ -9,6 +9,7 @@ import type { FeatureAvailability } from './availability';
 import type { DerivedBridgeConfig } from './derive';
 import {
   _resetBridgeConfigRuntimeForTest,
+  ensurePerpsBackendEligibility,
   getBridgeConfigSnapshot,
   HEALTHY_POLL_MS,
   holdFastPoll,
@@ -189,5 +190,19 @@ it('never requests eligibility from backend initialization, elapsed time or rese
   await initBridgeConfig();
   expect(mockLookup).not.toHaveBeenCalled();
   expect(getBridgeConfigSnapshot().geo).toBeUndefined();
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+it('fails closed on lazy SW backend eligibility when lookup fails or perps is denied, while allowing when valid', async () => {
+  seed(13);
+  mockLookup.mockResolvedValueOnce(null);
+  await expect(ensurePerpsBackendEligibility()).resolves.toMatchObject({ allowed: false });
+
+  mockLookup.mockResolvedValueOnce({
+    network: 'testnet',
+    version: 13,
+    allowed: { wallet: true, earn: true, swap: true, perps: true }
+  });
+  await expect(ensurePerpsBackendEligibility({ forceRefresh: true })).resolves.toMatchObject({ allowed: true });
   expect(jest.getTimerCount()).toBe(0);
 });

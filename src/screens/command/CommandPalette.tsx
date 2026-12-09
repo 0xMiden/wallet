@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { IconButton } from 'components/ui/IconButton';
 import { hapticSelection } from 'lib/mobile/haptics';
+import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { navigate } from 'lib/woozie';
 
 import type { CommandAction } from './command-routes';
@@ -23,11 +24,15 @@ export function CommandPalette({
   container: HTMLElement | null;
 }): React.ReactElement {
   const { t } = useTranslation();
+  const { canOpenPerps } = usePerpsAvailability();
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
   const activeOption = useRef<HTMLButtonElement>(null);
-  const matches = ACTIONS.filter(([action]) =>
+  const availableActions: readonly (readonly [CommandAction | 'explore', IconName])[] = canOpenPerps
+    ? [...COMMAND_ACTION_ICONS, ['perps', IconName.Perps], ['explore', IconName.Explore]]
+    : ACTIONS;
+  const matches = availableActions.filter(([action]) =>
     t(action === 'bridge' ? 'commandBridge' : action)
       .toLowerCase()
       .includes(query.toLowerCase())

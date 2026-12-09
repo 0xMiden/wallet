@@ -2544,6 +2544,39 @@ export class UpdateProcedureThresholdTransaction implements ITransaction {
   }
 }
 
+export type PerpsTransferDirection = 'deposit' | 'withdraw';
+export type PerpsTransferRail = 'near-intents' | 'usdcx-cctp';
+export type PerpsTransferStatus =
+  | 'pending'
+  | 'submitted'
+  | 'settling'
+  | 'completed'
+  | 'failed'
+  | 'refunded'
+  | 'restored';
+
+export interface IPerpsTransfer {
+  id: string;
+  accountId: string;
+  burnerIndex: number;
+  burnerAddress: string;
+  direction: PerpsTransferDirection;
+  rail: PerpsTransferRail;
+  status: PerpsTransferStatus;
+  amountUsd: string;
+  feeUsd?: string;
+  expectedNetUsd?: string;
+  midenTxId?: string;
+  externalId?: string;
+  depositAddress?: string;
+  txHash?: string;
+  errorMessage?: string;
+  quoteDeadline?: number;
+  createdAt: number;
+  updatedAt: number;
+  restoredFromBackup?: boolean;
+}
+
 export function formatTransactionStatus(status: ITransactionStatus): string {
   const words = ITransactionStatus[status].split(/(?=[A-Z])/);
   return words.join(' ');

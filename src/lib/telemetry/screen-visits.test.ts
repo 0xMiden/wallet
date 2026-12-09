@@ -21,6 +21,8 @@ describe('screenForPath', () => {
     ['/receive', 'receive'],
     ['/swap', 'swap'],
     ['/earn/vaults/abc/deposit', 'earn'],
+    ['/perps', 'perps'],
+    ['/perps/market/BTC', 'perps'],
     ['/me', 'me'],
     ['/me/badges', 'me'],
     ['/browser', 'explore'],

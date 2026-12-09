@@ -55,6 +55,10 @@ export type RelayFetch = (url: string, init: RelayRequestInit) => Promise<RelayR
 export interface RelayClientOptions {
   /** Tests pass a stub. The default is the global `fetch`. */
   fetch?: RelayFetch;
+  /** Optional explicit relay base URL (e.g. Perps Close-Only bypass of `features.relayDeposit`). */
+  baseUrl?: string;
+  /** Optional caller abort signal (linked without `AbortSignal.any` for iOS < 17.4 compatibility). */
+  signal?: AbortSignal;
 }
 
 const defaultFetch: RelayFetch = (url, init) => fetch(url, init);
@@ -78,36 +82,58 @@ async function send(path: string, method: 'GET' | 'POST', body: string | undefin
   } catch (error) {
     console.warn('[evm-relay] the bridge config could not hydrate', error);
   }
-  const base = getRelayBaseUrl();
+  const base = options.baseUrl ? options.baseUrl.replace(/\/+$/, '') : getRelayBaseUrl();
   if (base === null) throw new RelayUnavailableError('not_configured', 'relay: the service is not configured');
   const fetchFn = options.fetch ?? defaultFetch;
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  return withRequestTimeout(RELAY_TIMEOUT_MS, async (signal): Promise<RawResponse> => {
+  return withRequestTimeout(RELAY_TIMEOUT_MS, async (timeoutSignal): Promise<RawResponse> => {
+    const callerSignal = options.signal;
+    if (callerSignal?.aborted) {
+      throw new RelayUnavailableError('timeout', `relay ${path}: the request failed (timeout)`, callerSignal.reason);
+    }
+    const requestController = new AbortController();
+    const onCallerAbort = () => requestController.abort(callerSignal?.reason);
+    const onTimeoutAbort = () => requestController.abort(timeoutSignal.reason);
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+    if (timeoutSignal.aborted) {
+      requestController.abort(timeoutSignal.reason);
+    } else {
+      timeoutSignal.addEventListener('abort', onTimeoutAbort, { once: true });
+    }
+
     let text: string | null;
     let response: RelayResponse;
     try {
-      response = await fetchFn(`${base}${path}`, {
-        method,
-        headers,
-        body,
-        cache: 'no-store',
-        credentials: 'omit',
-        signal
-      });
-      if (Number(response.headers.get('content-length') ?? '0') > MAX_RELAY_RESPONSE_BYTES) {
-        throw new ResponseTooLargeError();
+      try {
+        response = await fetchFn(`${base}${path}`, {
+          method,
+          headers,
+          body,
+          cache: 'no-store',
+          credentials: 'omit',
+          signal: requestController.signal
+        });
+        if (Number(response.headers.get('content-length') ?? '0') > MAX_RELAY_RESPONSE_BYTES) {
+          throw new ResponseTooLargeError();
+        }
+        text = await readCappedText(response, MAX_RELAY_RESPONSE_BYTES);
+      } catch (error) {
+        const reason = readFailureReason(error, requestController.signal);
+        throw new RelayUnavailableError(reason, `relay ${path}: the request failed (${reason})`, error);
       }
-      text = await readCappedText(response, MAX_RELAY_RESPONSE_BYTES);
-    } catch (error) {
-      const reason = readFailureReason(error, signal);
-      throw new RelayUnavailableError(reason, `relay ${path}: the request failed (${reason})`, error);
-    }
-    try {
-      const parsed: unknown = text === null ? await response.json() : JSON.parse(text);
-      return { status: response.status, body: parsed, retryAfter: response.headers.get('Retry-After') };
-    } catch (error) {
-      throw new RelayUnavailableError('bad_response', `relay ${path}: the body is not JSON`, error);
+      try {
+        const parsed: unknown = text === null ? await response.json() : JSON.parse(text);
+        return { status: response.status, body: parsed, retryAfter: response.headers.get('Retry-After') };
+      } catch (error) {
+        if (requestController.signal.aborted) {
+          throw new RelayUnavailableError('timeout', `relay ${path}: the request failed (timeout)`, error);
+        }
+        throw new RelayUnavailableError('bad_response', `relay ${path}: the body is not JSON`, error);
+      }
+    } finally {
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+      timeoutSignal.removeEventListener('abort', onTimeoutAbort);
     }
   });
 }

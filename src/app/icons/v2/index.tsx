@@ -92,6 +92,7 @@ import { ReactComponent as MidenLogoWhite } from './miden-logo-white.svg';
 import { ReactComponent as MidenLogo } from './miden-logo.svg';
 import { ReactComponent as More } from './more.svg';
 import { ReactComponent as PendingNotes } from './pending-notes.svg';
+import { ReactComponent as Perps } from './perps.svg';
 import { ReactComponent as PhoneRestore } from './phone-restore.svg';
 import { ReactComponent as ProfileApps } from './profile-apps.svg';
 import { ReactComponent as ProfileBadge } from './profile-badge.svg';
@@ -215,6 +216,7 @@ export enum IconName {
   ShieldCheck = 'shield-check',
   More = 'more',
   PendingNotes = 'pending-notes',
+  Perps = 'perps',
   QrScan = 'qr-scan',
   PhoneRestore = 'phone-restore',
   Refresh = 'refresh',
@@ -432,6 +434,8 @@ const IconSwitch = (props: IconProps) => {
       return <ShieldCheck {...props} />;
     case IconName.More:
       return <More {...props} />;
+    case IconName.Perps:
+      return <Perps {...props} />;
     case IconName.QrScan:
       return <QrScan {...props} />;
     case IconName.PhoneRestore:

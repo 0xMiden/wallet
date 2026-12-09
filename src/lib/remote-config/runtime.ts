@@ -100,6 +100,26 @@ let startupGeo: GeoLookup | undefined;
 let startupEligibility: Promise<GeoLookup> | undefined;
 let stopStartupRecovery: (() => void) | undefined;
 
+const PERPS_BACKEND_ELIGIBILITY_TTL_MS = 5 * 60_000;
+export interface PerpsBackendEligibilityResult {
+  allowed: boolean;
+  decision?: FeatureEligibility;
+  reason?: string;
+}
+let perpsBackendCache: {
+  network: string;
+  version: number;
+  fetchedAt: number;
+  result: PerpsBackendEligibilityResult;
+} | null = null;
+let perpsBackendInFlight: {
+  network: string;
+  token: number;
+  promise: Promise<PerpsBackendEligibilityResult>;
+} | null = null;
+let perpsBackendRequestToken = 0;
+let perpsBackendLatestToken = 0;
+
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function stateFor(network: string): NetworkState {
@@ -707,4 +727,93 @@ export function _resetBridgeConfigRuntimeForTest(): void {
   stopStartupRecovery?.();
   startupGeo = undefined;
   startupEligibility = undefined;
+  perpsBackendCache = null;
+  perpsBackendInFlight = null;
+}
+
+/**
+ * Lazy fail-closed Service Worker eligibility check for Perps backend signing calls.
+ * Retries once on `version_mismatch` when a config refresh advances the version, and caches positive/resolved
+ * decisions for 5 minutes without adding any eligibility request to SW startup (`initBridgeConfig`).
+ */
+export function ensurePerpsBackendEligibility(
+  options: { forceRefresh?: boolean } = {}
+): Promise<PerpsBackendEligibilityResult> {
+  const now = Date.now();
+  const effectiveNetwork = getEffectiveNetworkName();
+  const currentVersion = states.get(effectiveNetwork)?.snapshot.config?.version;
+  if (
+    !options.forceRefresh &&
+    perpsBackendCache &&
+    perpsBackendCache.network === effectiveNetwork &&
+    perpsBackendCache.version === currentVersion &&
+    now - perpsBackendCache.fetchedAt < PERPS_BACKEND_ELIGIBILITY_TTL_MS
+  ) {
+    return Promise.resolve(perpsBackendCache.result);
+  }
+  if (!options.forceRefresh && perpsBackendInFlight && perpsBackendInFlight.network === effectiveNetwork) {
+    return perpsBackendInFlight.promise;
+  }
+
+  const token = ++perpsBackendRequestToken;
+  perpsBackendLatestToken = token;
+
+  const run = (async (): Promise<PerpsBackendEligibilityResult> => {
+    try {
+      const snapshot = await ensureBridgeConfig();
+      if (!snapshot.config) {
+        return { allowed: false, reason: 'config_unavailable' };
+      }
+      let activeVersion = snapshot.config.version;
+      let failureReason: StartupEligibilityReason | undefined;
+      let decision = await lookupFeatureEligibility(snapshot.network, activeVersion, {
+        onFailure: reason => {
+          failureReason = reason;
+        }
+      });
+      if (!decision && failureReason === 'version_mismatch') {
+        const state = states.get(snapshot.network);
+        if (state) {
+          await startRefresh(state);
+          const refreshed = state.snapshot;
+          if (refreshed.config && refreshed.config.version > activeVersion) {
+            activeVersion = refreshed.config.version;
+            failureReason = undefined;
+            decision = await lookupFeatureEligibility(refreshed.network, activeVersion, {
+              onFailure: reason => {
+                failureReason = reason;
+              }
+            });
+          }
+        }
+      }
+      if (!decision) {
+        return { allowed: false, reason: failureReason ?? 'eligibility_unavailable' };
+      }
+      const allowed = decision.allowed.wallet === true && decision.allowed.perps === true;
+      const result: PerpsBackendEligibilityResult = {
+        allowed,
+        decision,
+        ...(allowed ? {} : { reason: 'restricted' })
+      };
+      if (token >= perpsBackendLatestToken && getEffectiveNetworkName() === snapshot.network) {
+        perpsBackendCache = {
+          network: snapshot.network,
+          version: activeVersion,
+          fetchedAt: Date.now(),
+          result
+        };
+      }
+      return result;
+    } catch {
+      return { allowed: false, reason: 'unexpected' };
+    } finally {
+      if (perpsBackendInFlight?.token === token) {
+        perpsBackendInFlight = null;
+      }
+    }
+  })();
+
+  perpsBackendInFlight = { network: effectiveNetwork, token, promise: run };
+  return run;
 }

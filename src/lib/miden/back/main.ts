@@ -978,6 +978,64 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         type: WalletMessageType.SignRelayResponse,
         result: relaySignResult
       };
+    case WalletMessageType.PerpsListBurnersRequest:
+      return {
+        type: WalletMessageType.PerpsListBurnersResponse,
+        burners: await Actions.perpsListBurners(req.accountPublicKey)
+      };
+    case WalletMessageType.PerpsCreateBurnerRequest:
+      return {
+        type: WalletMessageType.PerpsCreateBurnerResponse,
+        burner: await Actions.perpsCreateBurner(req.accountPublicKey, req.alias)
+      };
+    case WalletMessageType.PerpsRenameBurnerRequest:
+      return {
+        type: WalletMessageType.PerpsRenameBurnerResponse,
+        burners: await Actions.perpsRenameBurner(req.accountPublicKey, req.burnerIndex, req.alias)
+      };
+    case WalletMessageType.PerpsRestoreBurnersRequest:
+      return {
+        type: WalletMessageType.PerpsRestoreBurnersResponse,
+        burners: await Actions.perpsRestoreBurners(req.accountPublicKey, req.discovered)
+      };
+    case WalletMessageType.PerpsPreviewBurnerAddressesRequest:
+      return {
+        type: WalletMessageType.PerpsPreviewBurnerAddressesResponse,
+        addresses: await Actions.perpsPreviewBurnerAddresses(req.accountPublicKey, req.startIndex, req.count)
+      };
+    case WalletMessageType.PerpsEnsureAgentRequest:
+      return {
+        type: WalletMessageType.PerpsEnsureAgentResponse,
+        result: await Actions.perpsEnsureAgent(req.accountPublicKey, req.burnerIndex, {
+          forceRotate: req.forceRotate
+        })
+      };
+    case WalletMessageType.PerpsMarkAgentApprovedRequest:
+      await Actions.perpsMarkAgentApproved(req.accountPublicKey, req.burnerIndex, req.agentAddress);
+      return {
+        type: WalletMessageType.PerpsMarkAgentApprovedResponse
+      };
+    case WalletMessageType.PerpsSignL1ActionRequest:
+      return {
+        type: WalletMessageType.PerpsSignL1ActionResponse,
+        result: await Actions.perpsSignL1Action(req.accountPublicKey, req.burnerIndex, req.action, {
+          vaultAddress: req.vaultAddress,
+          expiresAfter: req.expiresAfter
+        })
+      };
+    case WalletMessageType.PerpsSignUserActionRequest:
+      return {
+        type: WalletMessageType.PerpsSignUserActionResponse,
+        result: await Actions.perpsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
+          credential: req.credential,
+          authPurpose: req.authPurpose
+        })
+      };
+    case WalletMessageType.PerpsSignBurnerEvmOpRequest:
+      return {
+        type: WalletMessageType.PerpsSignBurnerEvmOpResponse,
+        result: await Actions.perpsSignBurnerEvmOp(req.accountPublicKey, req.burnerIndex, req.request)
+      };
     case WalletMessageType.PersistNewHotKeyRequest:
       await Actions.persistNewHotKey(req.newHotPubKey, req.newHotCiphertext);
       return {

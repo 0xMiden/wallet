@@ -127,7 +127,8 @@ const CHOICE_FOCUS: Record<FlowAccent, string> = {
   send: 'focus-visible:ring-accent-send',
   receive: 'focus-visible:ring-accent-receive',
   earn: 'focus-visible:ring-accent-earn',
-  swap: 'focus-visible:ring-accent-swap'
+  swap: 'focus-visible:ring-accent-swap',
+  perps: 'focus-visible:ring-accent-perps'
 };
 
 /**

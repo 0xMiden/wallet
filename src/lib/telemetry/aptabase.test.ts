@@ -65,6 +65,7 @@ const EVERY_FLOW: Record<TelemetryFlow, TelemetryFlow> = {
   send: 'send',
   swap: 'swap',
   earn: 'earn',
+  perps: 'perps',
   dapp_connect: 'dapp_connect',
   dapp_tx: 'dapp_tx',
   guardian_rotate: 'guardian_rotate',

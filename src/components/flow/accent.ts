@@ -5,7 +5,7 @@ import type { ITransactionType } from 'lib/miden/db/types';
  * its own flow (tokens in src/main.css); `brand` is the orange for everything else.
  * A flow owns its CTA too, so every page of a flow reads as one colour.
  */
-export type FlowAccent = 'brand' | 'send' | 'receive' | 'earn' | 'swap';
+export type FlowAccent = 'brand' | 'send' | 'receive' | 'earn' | 'swap' | 'perps';
 
 interface AccentClasses {
   /** The brand action colour, for glyphs (the spinner, a chevron): 3:1 is all a glyph needs. */
@@ -101,6 +101,18 @@ export const ACCENT_CLASSES: Record<FlowAccent, AccentClasses> = {
     stroke: 'stroke-accent-swap',
     rule: 'before:bg-accent-swap/25',
     cta: 'text-accent-swap-on bg-accent-swap hover:bg-accent-swap/90 disabled:bg-accent-swap/40'
+  },
+  perps: {
+    text: 'text-accent-perps',
+    ink: 'text-accent-perps-ink',
+    bg: 'bg-accent-perps',
+    on: 'text-accent-perps-on',
+    onFill: 'fill-accent-perps-on',
+    border: 'border-accent-perps',
+    tint: 'bg-accent-perps-tint',
+    stroke: 'stroke-accent-perps',
+    rule: 'before:bg-accent-perps/25',
+    cta: 'text-accent-perps-on bg-accent-perps hover:bg-accent-perps/90 disabled:bg-accent-perps/40'
   }
 };
 

@@ -10,11 +10,16 @@ export function eligibilityFixtureUrl(): string {
   return url.origin;
 }
 
-export async function setEligibilityFixtureState(state: EligibilityFixtureState): Promise<void> {
+export type EligibilityFeature = 'wallet' | 'earn' | 'swap' | 'perps';
+
+export async function setEligibilityFixtureState(
+  state: EligibilityFixtureState,
+  allowed?: Partial<Record<EligibilityFeature, boolean>>
+): Promise<void> {
   const response = await fetch(`${eligibilityFixtureUrl()}/_fixture/response`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ state })
+    body: JSON.stringify(allowed === undefined ? { state } : { state, allowed })
   });
   if (!response.ok) throw new Error(`Eligibility fixture state failed: ${response.status}`);
 }

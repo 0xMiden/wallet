@@ -95,6 +95,33 @@ function hasSwapCapability(document) {
   return hasDexSolver || hasNearIntents(document);
 }
 
+function hasPerpsCapability(document) {
+  if (document.features?.perps !== true) return false;
+  const perps = document.perps;
+  if (!record(perps) || typeof perps.apiUrl !== 'string' || typeof perps.wsBaseUrl !== 'string') return false;
+  try {
+    const api = new URL(perps.apiUrl);
+    const ws = new URL(perps.wsBaseUrl);
+    const localHost = value => ['localhost', '127.0.0.1', '[::1]'].includes(value.hostname);
+    const apiOk = api.protocol === 'https:' || (api.protocol === 'http:' && localHost(api));
+    const wsOk = ws.protocol === 'wss:' || (ws.protocol === 'ws:' && localHost(ws));
+    return (
+      apiOk &&
+      wsOk &&
+      !api.username &&
+      !api.password &&
+      !api.search &&
+      !api.hash &&
+      !ws.username &&
+      !ws.password &&
+      !ws.search &&
+      !ws.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Real HTTP decisions for explicitly compiled E2E builds, shared by page and background realms. */
 export async function createEligibilityFixture({
   networks = ['mainnet', 'testnet', 'devnet'],
@@ -120,6 +147,7 @@ export async function createEligibilityFixture({
   const waiting = new Set();
   let lastEligibilityOrigin;
   let mode = 'allowed';
+  let allowedOverrides;
   const readSource = async network => {
     const response = await fetchImpl(`${source.replace(/\/$/, '')}/${network}.json`, {
       signal: AbortSignal.timeout(10_000)
@@ -161,15 +189,17 @@ export async function createEligibilityFixture({
     if (mode === 'unavailable') return send(response, 503, { error: 'eligibility_unavailable' });
     try {
       const document = await read(network);
-      const wallet = mode === 'allowed';
+      const wallet = allowedOverrides?.wallet ?? mode === 'allowed';
+      const baseAllowed = {
+        wallet,
+        earn: wallet && (allowedOverrides?.earn ?? document.features?.earn === true),
+        swap: wallet && (allowedOverrides?.swap ?? hasSwapCapability(document)),
+        perps: wallet && (allowedOverrides?.perps ?? hasPerpsCapability(document))
+      };
       send(response, 200, {
         network,
         version: document.version,
-        allowed: {
-          wallet,
-          earn: wallet && document.features?.earn === true,
-          swap: wallet && hasSwapCapability(document)
-        }
+        allowed: wallet ? baseAllowed : { wallet: false, earn: false, swap: false, perps: false }
       });
     } catch {
       send(response, 503, { error: 'eligibility_unavailable' });
@@ -191,10 +221,22 @@ export async function createEligibilityFixture({
         return send(response, 200, { reset: true });
       }
       if (request.method === 'POST' && url.pathname === '/_fixture/response') {
-        const { state } = await readBody(request);
+        const { state, allowed } = await readBody(request);
         if (!MODES.has(state)) return send(response, 400, { error: 'invalid_state' });
+        if (allowed !== undefined) {
+          if (!record(allowed)) return send(response, 400, { error: 'invalid_allowed' });
+          const validKeys = new Set(['wallet', 'earn', 'swap', 'perps']);
+          for (const [key, value] of Object.entries(allowed)) {
+            if (!validKeys.has(key) || typeof value !== 'boolean') {
+              return send(response, 400, { error: 'invalid_allowed' });
+            }
+          }
+          allowedOverrides = { ...allowed };
+        } else {
+          allowedOverrides = undefined;
+        }
         mode = state;
-        send(response, 200, { state });
+        send(response, 200, { state, ...(allowedOverrides ? { allowed: allowedOverrides } : {}) });
         const pending = [...waiting];
         waiting.clear();
         pending.forEach(({ response, network }) => void answer(response, network));

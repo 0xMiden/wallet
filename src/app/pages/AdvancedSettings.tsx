@@ -98,6 +98,12 @@ const AdvancedSettings: FC = () => {
             chevron
             data-testid="advanced-recover-locked-funds"
           />
+          <ListRow
+            title={t('perpsRecoveryLinkTitle')}
+            onClick={() => navigate('/perps/recovery')}
+            chevron
+            data-testid="advanced-perps-recovery"
+          />
         </ListGroup>
       </SubPageSection>
 

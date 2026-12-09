@@ -181,6 +181,33 @@ describe('MobileBackBridge', () => {
     expect(navigateMock).toHaveBeenCalledWith('/', HistoryAction.Replace);
   });
 
+  it('takes the Perps tab root home regardless of its tab history', () => {
+    const { handler } = renderAt('/perps', 2);
+    expect(handler()).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith('/', HistoryAction.Replace);
+    expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('pops pushed Perps child routes instead of treating /perps/* as a tab root', () => {
+    for (const childPath of [
+      '/perps/market/BTC',
+      '/perps/trade/BTC',
+      '/perps/position/BTC',
+      '/perps/deposit',
+      '/perps/withdraw',
+      '/perps/history',
+      '/perps/recovery'
+    ]) {
+      navigateMock.mockClear();
+      goBackMock.mockClear();
+      const { handler, unmount } = renderAt(childPath, 1);
+      expect(handler()).toBe(true);
+      expect(goBackMock).toHaveBeenCalledTimes(1);
+      expect(navigateMock).not.toHaveBeenCalled();
+      unmount();
+    }
+  });
+
   it('returns a cold-opened badge collection to Me', () => {
     const { handler } = renderAt('/me/badges', 0);
     expect(handler()).toBe(true);
