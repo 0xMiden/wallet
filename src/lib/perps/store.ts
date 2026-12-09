@@ -19,6 +19,13 @@ export interface PerpsPersistedPrefs {
   hasRestoredBurners?: boolean;
 }
 
+let perpsLockEpoch = 0;
+
+/** Returns a monotonic epoch incremented whenever Perps store resets on lock or account switch. */
+export function getPerpsLockEpoch(): number {
+  return perpsLockEpoch;
+}
+
 const activeWsResetHooks = new Set<() => void>();
 
 export function registerPerpsWsResetHook(fn: () => void): () => void {
@@ -513,6 +520,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
     },
 
     resetOnLock() {
+      perpsLockEpoch += 1;
       for (const hook of activeWsResetHooks) {
         try {
           hook();

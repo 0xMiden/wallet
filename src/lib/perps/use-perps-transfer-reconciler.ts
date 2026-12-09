@@ -11,9 +11,10 @@ import { buildDefaultPerpsFundingAdapters } from './funding/default-adapters';
 import { reconcilePerpsTransfers } from './funding/reconciler';
 import { buildPerpsInfoClient, type PerpsInfoClient } from './info-client';
 import { buildWalletPerpsSigner } from './signing';
-import { usePerpsStore } from './store';
+import { getPerpsLockEpoch, usePerpsStore } from './store';
 import {
   applyActivePerpsTransfers,
+  isPerpsAccountScopeActive,
   queryActivePerpsTransfers,
   refreshPerpsBurnerSnapshots,
   syncActivePerpsTransfers
@@ -53,14 +54,15 @@ async function refreshReconciledAccountSnapshots(opts: {
   accountId: string;
   infoClient: PerpsInfoClient;
   snapshot?: BridgeConfigSnapshot;
+  lockEpoch: number;
 }): Promise<boolean> {
   if (typeof opts.infoClient.fetchClearinghouseState !== 'function') {
     return true;
   }
-  const initialStore = usePerpsStore.getState();
-  if (initialStore.hydratedAccountPublicKey && initialStore.hydratedAccountPublicKey !== opts.accountId) {
+  if (!isPerpsAccountScopeActive(opts.accountId, opts.lockEpoch)) {
     return true;
   }
+  const initialStore = usePerpsStore.getState();
   const apiUrl = selectPerpsConfig(opts.snapshot)?.apiUrl ?? null;
   if (apiUrl && initialStore.hydratedApiUrl && initialStore.hydratedApiUrl !== apiUrl) {
     return true;
@@ -75,7 +77,7 @@ async function refreshReconciledAccountSnapshots(opts: {
       const list = await signer.perpsListBurners(opts.accountId);
       const latest = usePerpsStore.getState();
       if (
-        (latest.hydratedAccountPublicKey && latest.hydratedAccountPublicKey !== opts.accountId) ||
+        !isPerpsAccountScopeActive(opts.accountId, opts.lockEpoch) ||
         (apiUrl && latest.hydratedApiUrl && latest.hydratedApiUrl !== apiUrl)
       ) {
         return true;
@@ -100,6 +102,46 @@ async function refreshReconciledAccountSnapshots(opts: {
   });
 }
 
+async function finalizeSharedPerpsTransferReconcile(opts: {
+  accountId: string;
+  infoClient: PerpsInfoClient;
+  snapshot?: BridgeConfigSnapshot;
+  lockEpoch: number;
+  reconciledUpdated: number;
+  hadActiveTransfers: boolean;
+}): Promise<void> {
+  if (!isPerpsAccountScopeActive(opts.accountId, opts.lockEpoch)) {
+    return;
+  }
+  if (!opts.reconciledUpdated && !opts.hadActiveTransfers && !pendingSnapshotRefreshAccounts.has(opts.accountId)) {
+    await syncActivePerpsTransfers(opts.accountId, opts.lockEpoch);
+    return;
+  }
+  const nextActive = await queryActivePerpsTransfers(opts.accountId);
+  if (!isPerpsAccountScopeActive(opts.accountId, opts.lockEpoch)) {
+    return;
+  }
+  const clearedActive = opts.hadActiveTransfers && nextActive === false;
+  if (opts.reconciledUpdated > 0 || clearedActive || pendingSnapshotRefreshAccounts.has(opts.accountId)) {
+    pendingSnapshotRefreshAccounts.add(opts.accountId);
+    // Refresh settled HyperCore balances before clearing hasActiveTransfers so hasAnyExposure/canOpenPerps never drop to false.
+    const refreshOk = await refreshReconciledAccountSnapshots({
+      accountId: opts.accountId,
+      infoClient: opts.infoClient,
+      snapshot: opts.snapshot,
+      lockEpoch: opts.lockEpoch
+    });
+    if (isPerpsAccountScopeActive(opts.accountId, opts.lockEpoch)) {
+      if (refreshOk) {
+        pendingSnapshotRefreshAccounts.delete(opts.accountId);
+      } else {
+        usePerpsStore.getState().setExposureHydrated(false);
+      }
+    }
+  }
+  applyActivePerpsTransfers(opts.accountId, nextActive, opts.lockEpoch);
+}
+
 /**
  * Serializes per-account Perps transfer reconciliation across router root and `/perps*`
  * screens and refreshes `hasActiveTransfers` after each pass.
@@ -107,9 +149,13 @@ async function refreshReconciledAccountSnapshots(opts: {
 export function runSharedPerpsTransferReconcile(
   input: SharedPerpsTransferReconcileInput
 ): Promise<{ checked: number; updated: number }> {
+  const lockEpoch = getPerpsLockEpoch();
+  if (!isPerpsAccountScopeActive(input.accountId, lockEpoch)) {
+    return Promise.resolve({ checked: 0, updated: 0 });
+  }
   const effectiveCloseOnly = input.closeOnly || shouldEnforceCloseOnlyFromSnapshot(input.snapshot);
-  const key = `${input.accountId}:${effectiveCloseOnly ? 'closeOnly' : 'open'}`;
-  const oppositeKey = `${input.accountId}:${effectiveCloseOnly ? 'open' : 'closeOnly'}`;
+  const key = `${lockEpoch}:${input.accountId}:${effectiveCloseOnly ? 'closeOnly' : 'open'}`;
+  const oppositeKey = `${lockEpoch}:${input.accountId}:${effectiveCloseOnly ? 'open' : 'closeOnly'}`;
   const existing = inFlightReconcileByAccount.get(key);
   if (existing) return existing;
 
@@ -124,35 +170,22 @@ export function runSharedPerpsTransferReconcile(
       if (oppositeInFlight) {
         await oppositeInFlight.catch(() => undefined);
       }
+      if (!isPerpsAccountScopeActive(input.accountId, lockEpoch)) {
+        return { checked: 0, updated: 0 };
+      }
       const result = await reconcilePerpsTransfers(effectiveInput);
       reconciledUpdated = result.updated;
       return result;
     } finally {
       try {
-        if (reconciledUpdated > 0 || hadActiveTransfers || pendingSnapshotRefreshAccounts.has(input.accountId)) {
-          const nextActive = await queryActivePerpsTransfers(input.accountId);
-          const clearedActive = hadActiveTransfers && nextActive === false;
-          if (reconciledUpdated > 0 || clearedActive || pendingSnapshotRefreshAccounts.has(input.accountId)) {
-            pendingSnapshotRefreshAccounts.add(input.accountId);
-            // Refresh settled HyperCore balances before clearing hasActiveTransfers so hasAnyExposure/canOpenPerps never drop to false.
-            const refreshOk = await refreshReconciledAccountSnapshots({
-              accountId: input.accountId,
-              infoClient: input.infoClient,
-              snapshot: input.snapshot
-            });
-            if (refreshOk) {
-              pendingSnapshotRefreshAccounts.delete(input.accountId);
-            } else {
-              const latest = usePerpsStore.getState();
-              if (!latest.hydratedAccountPublicKey || latest.hydratedAccountPublicKey === input.accountId) {
-                latest.setExposureHydrated(false);
-              }
-            }
-          }
-          applyActivePerpsTransfers(input.accountId, nextActive);
-        } else {
-          await syncActivePerpsTransfers(input.accountId);
-        }
+        await finalizeSharedPerpsTransferReconcile({
+          accountId: input.accountId,
+          infoClient: input.infoClient,
+          snapshot: input.snapshot,
+          lockEpoch,
+          reconciledUpdated,
+          hadActiveTransfers
+        });
       } finally {
         if (inFlightReconcileByAccount.get(key) === task) {
           inFlightReconcileByAccount.delete(key);
@@ -211,27 +244,29 @@ export function usePerpsTransferReconciler(
     }
 
     let cancelled = false;
+    const lockEpoch = getPerpsLockEpoch();
     const network: HyperliquidNetwork = isTestnet ? 'testnet' : 'mainnet';
+    const isScopeActive = () => isPerpsAccountScopeActive(accountPublicKey, lockEpoch, () => cancelled);
 
     const runPass = async () => {
-      if (cancelled) return;
+      if (!isScopeActive()) return;
       let hasAcceptedTerms = Boolean(usePerpsStore.getState().acceptedTermsVersion);
       if (!hasAcceptedTerms) {
         await usePerpsStore.getState().hydratePrefs();
-        if (cancelled) return;
+        if (!isScopeActive()) return;
         hasAcceptedTerms = Boolean(usePerpsStore.getState().acceptedTermsVersion);
       }
 
       const hadActiveTransfers = usePerpsStore.getState().hasActiveTransfers;
       const activeTransfers = await queryActivePerpsTransfers(accountPublicKey);
-      if (cancelled) return;
+      if (!isScopeActive()) return;
       if (
         !hasAcceptedTerms &&
         !activeTransfers &&
         !hadActiveTransfers &&
         !pendingSnapshotRefreshAccounts.has(accountPublicKey)
       ) {
-        await syncActivePerpsTransfers(accountPublicKey);
+        await syncActivePerpsTransfers(accountPublicKey, lockEpoch, () => cancelled);
         return;
       }
 
