@@ -435,7 +435,13 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     expectedNetUnits: bigint,
     signal?: AbortSignal
   ): Promise<bigint> {
+    throwIfAborted(signal);
+    if (!resolveArbitrumWithdrawExecutorSource(snapshot, cctp)) {
+      throw new Error('Missing Arbitrum xReserve executor config for withdrawal');
+    }
+    getRemoteRecipient(accountPublicKey);
     const fallbackFeeUnits = parseUnits(ARBITRUM_RELAY_ESTIMATE_FEE_USD, 6);
+    let circleFeeUnits: bigint | undefined;
     try {
       const calls = await buildWithdrawHop2Calls(
         snapshot,
@@ -445,6 +451,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         expectedNetUnits,
         signal
       );
+      circleFeeUnits = calls.feeTotalAmount;
       const account = await readRelayAccount(relayChain, burnerAddr, [cctp.usdc], relay, signal);
       let relayFee = 0n;
       if (account.mode === 'deduct') {
@@ -464,7 +471,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       if (expectedNetUnits < SMALL_BURN_QUOTE_THRESHOLD_UNITS) {
         throw err;
       }
-      return fallbackFeeUnits;
+      return (circleFeeUnits ?? 0n) + fallbackFeeUnits;
     }
   }
 
@@ -852,11 +859,11 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
 
     isAvailable(snapshot, direction) {
       try {
-        assertValidPerpsCctpConfig(snapshot);
+        const { cctp } = assertValidPerpsCctpConfig(snapshot);
         if (direction === 'deposit') {
           return perpsTradeAvailability(snapshot).state === 'available';
         }
-        return true; // Close-Only safe exits bypass features.relayDeposit
+        return resolveArbitrumWithdrawExecutorSource(snapshot, cctp) !== null; // Close-Only safe exits bypass features.relayDeposit
       } catch {
         return false;
       }

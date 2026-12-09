@@ -2896,4 +2896,119 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     expect(settledFailed).toMatchObject({ status: 'failed', externalId: expiredJobId, txHash: txHashOld });
     expect(submitRelayFn).toHaveBeenCalledTimes(3);
   });
+
+  it('rejects >= $6 withdrawals when xReserve executor config is missing and preserves Circle quote fees if relay quote fails (C-64 / F-69)', async () => {
+    const snap = makeSnapshot();
+    const missingExecSnap: BridgeConfigSnapshot = {
+      ...snap,
+      config: {
+        ...snap.config!,
+        supportedEvmChains: {}
+      }
+    };
+    const rows: IPerpsTransfer[] = [];
+    const withdraw3 = jest.fn(async () => ({ status: 'ok' }));
+    const fetchCctpQuote = jest.fn(async () => ({
+      signedQuote: '0x1234' as Hex,
+      feeTotalAmount: 8_500_000n
+    }));
+    const fetchRelayQuote = jest.fn(async () => {
+      throw new Error('relay quote unavailable');
+    });
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: { withdraw3 } as unknown as PerpsExchangeClient,
+      signer: {} as PerpsSignerPort,
+      fetchCctpQuote,
+      fetchRelayAccount: jest.fn(async () => ({
+        chainId: 42161,
+        address: BURNER,
+        mode: 'deduct' as const,
+        executor: EXECUTOR,
+        feeRecipient: EXECUTOR,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: [ARB_USDC],
+        allowedTargets: null,
+        balances: [{ token: ARB_USDC, balance: 0n }]
+      })),
+      fetchRelayQuote,
+      transferStore: {
+        add: async r => {
+          rows.push({ ...r });
+        },
+        update: async () => {},
+        listNonTerminalByBurner: async () => []
+      }
+    });
+
+    // 1. Missing xReserve executor config fails availability, quoteWithdraw, and executeWithdraw even for >= $6,
+    //    while complete config keeps withdrawal availability enabled.
+    expect(adapter.isAvailable(snap, 'withdraw')).toBe(true);
+    expect(adapter.isAvailable(missingExecSnap, 'withdraw')).toBe(false);
+    await expect(
+      adapter.quoteWithdraw({
+        snapshot: missingExecSnap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/Missing Arbitrum xReserve executor config/i);
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: missingExecSnap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/Missing Arbitrum xReserve executor config/i);
+    expect(fetchCctpQuote).not.toHaveBeenCalled();
+    expect(withdraw3).not.toHaveBeenCalled();
+    expect(rows).toHaveLength(0);
+
+    // 2. Invalid Miden recipient on >= $6 also rejects deterministically before any external quote or withdraw3.
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: 'not-a-valid-miden-account',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow();
+    expect(fetchCctpQuote).not.toHaveBeenCalled();
+    expect(withdraw3).not.toHaveBeenCalled();
+
+    // 3. When Circle quote resolves 8_500_000n and relay quote fails transiently on $10, Circle fee is preserved.
+    const partialQuote = await adapter.quoteWithdraw({
+      snapshot: snap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '10',
+      slippageBps: 50
+    });
+    expect(partialQuote.feeUsd).toBe('9.525');
+    expect(partialQuote.estimatedNetUsd).toBe('0.475');
+
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: snap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/1 USDC|minimum/i);
+    expect(withdraw3).not.toHaveBeenCalled();
+    expect(rows).toHaveLength(0);
+  });
 });
