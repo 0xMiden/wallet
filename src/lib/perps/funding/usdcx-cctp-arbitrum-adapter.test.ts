@@ -2562,4 +2562,221 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     await expect(stalledRelayPoll).rejects.toThrow();
     releaseCctpAbort?.();
   });
+
+  it('aborts stalled deposit fetchCctp, signBurnerOp, and listNonTerminalByBurner awaits inside withPerpsMutex without wedging perps-relay', async () => {
+    const snap = makeSnapshot();
+    let releaseDepositCctp!: () => void;
+    let releaseSignBurner!: () => void;
+    let releaseListNonTerminal!: () => void;
+    let blockList = false;
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: {
+        withdraw3: jest.fn(async () => undefined)
+      } as unknown as PerpsExchangeClient,
+      signer: {
+        perpsSignBurnerEvmOp: jest.fn(
+          () =>
+            new Promise(resolve => {
+              releaseSignBurner = () => resolve({ op: 'batch', signature: `0x${'77'.repeat(65)}` as Hex });
+            })
+        )
+      } as unknown as PerpsSignerPort,
+      estimateBurnFee: jest.fn(async () => ({
+        outcome: 'measured' as const,
+        reserve: 0n,
+        faucetId: FAUCET_ID,
+        scope: 'mainnet'
+      })),
+      initiateBurn: jest.fn(async () => 'miden-tx-unused'),
+      getUsdcxFaucetId: () => FAUCET_ID,
+      fetchCctpQuote: jest.fn(
+        () =>
+          new Promise(resolve => {
+            releaseDepositCctp = () => resolve({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n });
+          })
+      ),
+      fetchRelayAccount: jest.fn(async () => ({
+        chainId: 42161,
+        address: BURNER,
+        mode: 'sponsor' as const,
+        executor: EXECUTOR,
+        feeRecipient: null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
+      })),
+      transferStore: {
+        add: jest.fn(async () => undefined),
+        update: jest.fn(async () => undefined),
+        listNonTerminalByBurner: jest.fn(() =>
+          blockList
+            ? new Promise<IPerpsTransfer[]>(resolve => {
+                releaseListNonTerminal = () => resolve([]);
+              })
+            : Promise.resolve([])
+        )
+      }
+    });
+
+    const depositRow: IPerpsTransfer = {
+      id: 'dep-cctp-abort',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '50',
+      createdAt: 1,
+      updatedAt: 1
+    };
+
+    try {
+      // 1. Stalled fetchCctp inside deposit burnBaseCalls rejects immediately on AbortSignal and frees perps-relay mutex.
+      const abortCctp = new AbortController();
+      const stalledDepositPoll = adapter.pollTransferStatus(depositRow, snap, { signal: abortCctp.signal });
+      await new Promise(resolve => setTimeout(resolve, 10));
+      abortCctp.abort(new Error('cancel deposit cctp'));
+      await expect(withPerpsMutex(`perps-relay:${BURNER.toLowerCase()}`, async () => 'mutex-free-1', 50)).resolves.toBe(
+        'mutex-free-1'
+      );
+      await expect(stalledDepositPoll).rejects.toThrow(/abort|cancel/i);
+      releaseDepositCctp?.();
+
+      // 1b. Pre-aborted signal entering deposit burnBaseCalls never invokes fetchCctpQuote.
+      const fetchCctpPreAbort = jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n }));
+      const abortBeforeCctp = new AbortController();
+      const preAbortAdapter = buildUsdcxCctpArbitrumAdapter({
+        exchangeClient: {} as PerpsExchangeClient,
+        signer: {} as PerpsSignerPort,
+        fetchCctpQuote: fetchCctpPreAbort,
+        fetchRelayAccount: jest.fn(async () => {
+          abortBeforeCctp.abort(new Error('abort right before burnBaseCalls'));
+          return {
+            chainId: 42161,
+            address: BURNER,
+            mode: 'sponsor' as const,
+            executor: EXECUTOR,
+            feeRecipient: null,
+            needsAuthorization: false,
+            authorizationNonce: 0,
+            salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+            sequence: 0n,
+            feeTokens: [],
+            allowedTargets: null,
+            balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
+          };
+        }),
+        transferStore: {
+          add: async () => undefined,
+          update: async () => undefined,
+          listNonTerminalByBurner: async () => []
+        }
+      });
+      await expect(
+        preAbortAdapter.pollTransferStatus(depositRow, snap, { signal: abortBeforeCctp.signal })
+      ).rejects.toThrow(/abort right before burnBaseCalls/i);
+      expect(fetchCctpPreAbort).not.toHaveBeenCalled();
+
+      // 2. Stalled perpsSignBurnerEvmOp inside signBurnerOp rejects immediately on AbortSignal and frees perps-relay mutex.
+      const abortSign = new AbortController();
+      const immediateCctpAdapter = buildUsdcxCctpArbitrumAdapter({
+        exchangeClient: {} as PerpsExchangeClient,
+        signer: {
+          perpsSignBurnerEvmOp: jest.fn(
+            () =>
+              new Promise(resolve => {
+                releaseSignBurner = () => resolve({ op: 'batch', signature: `0x${'77'.repeat(65)}` as Hex });
+              })
+          )
+        } as unknown as PerpsSignerPort,
+        fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n })),
+        fetchRelayAccount: jest.fn(async () => ({
+          chainId: 42161,
+          address: BURNER,
+          mode: 'sponsor' as const,
+          executor: EXECUTOR,
+          feeRecipient: null,
+          needsAuthorization: false,
+          authorizationNonce: 0,
+          salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+          sequence: 0n,
+          feeTokens: [],
+          allowedTargets: null,
+          balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
+        })),
+        transferStore: {
+          add: async () => undefined,
+          update: async () => undefined,
+          listNonTerminalByBurner: async () => []
+        }
+      });
+      const stalledSignPoll = immediateCctpAdapter.pollTransferStatus(depositRow, snap, { signal: abortSign.signal });
+      await new Promise(resolve => setTimeout(resolve, 10));
+      abortSign.abort(new Error('cancel burner sign'));
+      await expect(withPerpsMutex(`perps-relay:${BURNER.toLowerCase()}`, async () => 'mutex-free-2', 50)).resolves.toBe(
+        'mutex-free-2'
+      );
+      await expect(stalledSignPoll).rejects.toThrow(/abort|cancel/i);
+      releaseSignBurner?.();
+
+      // 3. Stalled listNonTerminalByBurner inside relayArbitrumBatch, executeDeposit, and executeWithdraw releases mutex on abort/timeout.
+      blockList = true;
+      const abortList = new AbortController();
+      const stalledListPoll = adapter.pollTransferStatus(depositRow, snap, { signal: abortList.signal });
+      await new Promise(resolve => setTimeout(resolve, 10));
+      abortList.abort(new Error('cancel list poll'));
+      await expect(withPerpsMutex(`perps-relay:${BURNER.toLowerCase()}`, async () => 'mutex-free-3', 50)).resolves.toBe(
+        'mutex-free-3'
+      );
+      await expect(stalledListPoll).rejects.toThrow(/abort|cancel/i);
+      releaseListNonTerminal?.();
+
+      jest.useFakeTimers();
+      try {
+        const execDeposit = adapter.executeDeposit({
+          snapshot: snap,
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          burnerActivated: true,
+          amountUsd: '50',
+          slippageBps: 50
+        });
+        await Promise.all([expect(execDeposit).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+        const depLockProbe = withPerpsMutex(`perps-relay:${BURNER.toLowerCase()}`, async () => 'free-after-dep', 50);
+        await expect(Promise.all([depLockProbe, jest.advanceTimersByTimeAsync(50)]).then(([v]) => v)).resolves.toBe(
+          'free-after-dep'
+        );
+        releaseListNonTerminal?.();
+
+        const execWithdraw = adapter.executeWithdraw({
+          snapshot: snap,
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          amountUsd: '50',
+          slippageBps: 50,
+          credential: 'pw'
+        });
+        await Promise.all([expect(execWithdraw).rejects.toThrow(/timed out/i), jest.advanceTimersByTimeAsync(15_050)]);
+        const wdLockProbe = withPerpsMutex(`perps-relay:${BURNER.toLowerCase()}`, async () => 'free-after-wd', 50);
+        await expect(Promise.all([wdLockProbe, jest.advanceTimersByTimeAsync(50)]).then(([v]) => v)).resolves.toBe(
+          'free-after-wd'
+        );
+        releaseListNonTerminal?.();
+      } finally {
+        jest.useRealTimers();
+      }
+    } finally {
+      releaseDepositCctp?.();
+      releaseSignBurner?.();
+      releaseListNonTerminal?.();
+    }
+  });
 });

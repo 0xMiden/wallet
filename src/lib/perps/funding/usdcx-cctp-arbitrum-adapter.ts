@@ -351,7 +351,26 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
   };
   const signBurnerOp = (accountId: string, burnerIndex: number, req: RelaySignRequest, signal?: AbortSignal) => {
     throwIfAborted(signal);
-    return deps.signer.perpsSignBurnerEvmOp(accountId, burnerIndex, req);
+    const signPromise = deps.signer.perpsSignBurnerEvmOp(accountId, burnerIndex, req);
+    return signal ? awaitWithAbort(signPromise, signal) : signPromise;
+  };
+  const quoteCctpBurn = (params: Parameters<typeof fetchCctp>[0], signal?: AbortSignal) => {
+    throwIfAborted(signal);
+    const quotePromise = fetchCctp(params);
+    return signal ? awaitWithAbort(quotePromise, signal) : quotePromise;
+  };
+  const listNonTerminalWithAbort = async (
+    accountId: string,
+    burnerAddress: string,
+    signal?: AbortSignal
+  ): Promise<IPerpsTransfer[]> => {
+    throwIfAborted(signal);
+    const rows = await awaitWithAbort(
+      Promise.resolve(transferStore.listNonTerminalByBurner?.(accountId, burnerAddress) ?? []),
+      signal
+    );
+    throwIfAborted(signal);
+    return rows;
   };
   const readRelayJob = (query: Parameters<typeof fetchRelayJob>[0], relay: RelayConfig, signal?: AbortSignal) => {
     throwIfAborted(signal);
@@ -482,7 +501,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       return { status: 'failed', errorMessage: 'Missing Arbitrum xReserve executor config for withdrawal' };
     }
     const burnerAddr = row.burnerAddress.toLowerCase() as Address;
-    const siblings = (await transferStore.listNonTerminalByBurner?.(row.accountId, burnerAddr)) ?? [];
+    const siblings = await listNonTerminalWithAbort(row.accountId, burnerAddr, signal);
     const blockingSibling = siblings.find(
       other =>
         other.id !== row.id &&
@@ -597,15 +616,18 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       if (mode === 'deposit') {
         const forwarderBytes32 = padHex(cctp.cctpForwarder.toLowerCase() as Address, { size: 32 }).toLowerCase() as Hex;
         const hookData = encodeHookFrame('hypercore-deposit', encodeAbiParameters([{ type: 'address' }], [burnerAddr]));
-        const quote = await fetchCctp({
-          sourceDomain: ARBITRUM_CIRCLE_DOMAIN,
-          destinationDomain: cctp.hyperEvmDomain,
-          baseUrl: irisUrl,
-          amount: burnAmount,
-          feeToken: cctp.usdc,
-          destinationCaller: forwarderBytes32,
-          hookData
-        });
+        const quote = await quoteCctpBurn(
+          {
+            sourceDomain: ARBITRUM_CIRCLE_DOMAIN,
+            destinationDomain: cctp.hyperEvmDomain,
+            baseUrl: irisUrl,
+            amount: burnAmount,
+            feeToken: cctp.usdc,
+            destinationCaller: forwarderBytes32,
+            hookData
+          },
+          signal
+        );
         const approveData = encodeFunctionData({
           abi: ERC20_APPROVE_ABI,
           functionName: 'approve',
@@ -877,8 +899,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         throw new RangeError(`Minimum Arbitrum deposit is $${PERPS_CCTP_MIN_DEPOSIT_USD}`);
       }
       return withPerpsMutex(`perps-relay:${input.burnerAddress.toLowerCase()}`, async signal => {
-        const active =
-          (await transferStore.listNonTerminalByBurner?.(input.accountPublicKey, input.burnerAddress)) ?? [];
+        const active = await listNonTerminalWithAbort(input.accountPublicKey, input.burnerAddress, signal);
         if (active.length > 0) {
           throw new Error('Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish');
         }
@@ -990,8 +1011,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       return withPerpsMutex(
         `perps-relay:${input.burnerAddress.toLowerCase()}`,
         async signal => {
-          const active =
-            (await transferStore.listNonTerminalByBurner?.(input.accountPublicKey, input.burnerAddress)) ?? [];
+          const active = await listNonTerminalWithAbort(input.accountPublicKey, input.burnerAddress, signal);
           if (active.length > 0) {
             throw new Error('Another Arbitrum CCTP transfer is already active on this burner; wait for it to finish');
           }
