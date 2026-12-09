@@ -22,6 +22,7 @@ import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { setActivityView, useActivityView } from 'lib/settings/activity-view';
 import type { ActivityView } from 'lib/settings/constants';
+import { selectIsLocked, useWalletStore } from 'lib/store';
 import { beginFlow, FlowHandle } from 'lib/telemetry';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
 
@@ -49,7 +50,7 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   const command = useFlowPresentation() === 'command';
   const handleBack = useBackWithFallback('/');
   const [searchOpen, setSearchOpen] = useState(false);
-  useEdgeSwipeBack(handleBack, !searchOpen && !command);
+  useEdgeSwipeBack(() => handleBack('edge_swipe'), !searchOpen && !command);
   const account = useAccount();
   const [search, setSearch] = useState('');
   const { search: locationSearch } = useLocation();
@@ -171,12 +172,21 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
     });
   };
 
-  useMobileBackHandler(() => {
-    if (!searchOpen) return false;
-    setSearch('');
-    setSearchOpen(false);
-    return true;
-  }, [searchOpen]);
+  useMobileBackHandler(
+    source => {
+      if (searchOpen) {
+        setSearch('');
+        setSearchOpen(false);
+        return true;
+      }
+      if (source === 'edge_swipe' && !command && !selectIsLocked(useWalletStore.getState())) {
+        handleBack(source);
+        return true;
+      }
+      return false;
+    },
+    [searchOpen, command, handleBack]
+  );
 
   const closeSearch = () => {
     setSearch('');

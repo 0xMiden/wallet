@@ -753,129 +753,55 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ],
   [
     '/predictions/recovery',
-    onlyReady((_params, ctx) => {
-      if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
-      if (!ctx.predictions.recoveryAvailable) return <Woozie.Redirect to="/" />;
-      return ctx.command ? (
-        <PredictionsRecovery />
-      ) : (
-        <FullScreenPage entrance="slide">
-          <PredictionsRecovery />
-        </FullScreenPage>
-      );
-    })
+    onlyPredictions((_params, ctx) => commandOrSlide(ctx, <PredictionsRecovery />), { recovery: true })
   ],
   [
     '/predictions/deposit',
-    onlyReady((_params, ctx) => {
-      if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
-      if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/" />;
+    onlyPredictions((_params, ctx) => {
       if (ctx.predictions.closeOnly) return <Woozie.Redirect to="/predictions" />;
-      return ctx.command ? (
-        <PredictionsDeposit />
-      ) : (
-        <FullScreenPage entrance="slide">
-          <PredictionsDeposit />
-        </FullScreenPage>
-      );
+      return commandOrSlide(ctx, <PredictionsDeposit />);
     })
   ],
-  [
-    '/predictions/withdraw',
-    onlyReady((_params, ctx) => {
-      if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
-      if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/" />;
-      return ctx.command ? (
-        <PredictionsWithdraw />
-      ) : (
-        <FullScreenPage entrance="slide">
-          <PredictionsWithdraw />
-        </FullScreenPage>
-      );
-    })
-  ],
-  [
-    '/predictions/history',
-    onlyReady((_params, ctx) => {
-      if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
-      if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/" />;
-      return ctx.command ? (
-        <PredictionsHistory />
-      ) : (
-        <FullScreenPage entrance="slide">
-          <PredictionsHistory />
-        </FullScreenPage>
-      );
-    })
-  ],
+  ['/predictions/withdraw', onlyPredictions((_params, ctx) => commandOrSlide(ctx, <PredictionsWithdraw />))],
+  ['/predictions/history', onlyPredictions((_params, ctx) => commandOrSlide(ctx, <PredictionsHistory />))],
   [
     '/predictions/event/:eventId',
-    onlyReady(({ eventId }, ctx) => {
-      if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
-      if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/" />;
+    onlyPredictions(({ eventId }, ctx) => {
       const id = decodeNonNegativeInt(eventId);
       if (id === undefined) return <Woozie.Redirect to="/predictions" />;
-      return ctx.command ? (
-        <PredictionsEventDetail key={`predictions-event-${id}`} eventId={id} />
-      ) : (
-        <FullScreenPage key={`predictions-event-${id}`} entrance="slide">
-          <PredictionsEventDetail eventId={id} />
-        </FullScreenPage>
-      );
+      return commandOrSlide(ctx, <PredictionsEventDetail eventId={id} />, `predictions-event-${id}`);
     })
   ],
   [
     '/predictions/trade/:outcomeId',
-    onlyReady(({ outcomeId }, ctx) => {
-      if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
-      if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/" />;
-      if (ctx.predictions.closeOnly) {
-        const searchStr = ctx.search.startsWith('?') ? ctx.search.slice(1) : ctx.search;
-        const params = new URLSearchParams(searchStr);
-        if (params.get('action') !== 'sell') {
-          return <Woozie.Redirect to="/predictions" />;
-        }
+    onlyPredictions(({ outcomeId }, ctx) => {
+      if (ctx.predictions.closeOnly && new URLSearchParams(ctx.search).get('action') !== 'sell') {
+        return <Woozie.Redirect to="/predictions" />;
       }
       const id = decodeNonNegativeInt(outcomeId);
       if (id === undefined) return <Woozie.Redirect to="/predictions" />;
-      return ctx.command ? (
-        <PredictionsOrderEntry key={`predictions-trade-${id}`} outcomeId={id} />
-      ) : (
-        <FullScreenPage key={`predictions-trade-${id}`} entrance="slide">
-          <PredictionsOrderEntry outcomeId={id} />
-        </FullScreenPage>
-      );
+      return commandOrSlide(ctx, <PredictionsOrderEntry outcomeId={id} />, `predictions-trade-${id}`);
     })
   ],
   [
     '/predictions/position/:encoding',
-    onlyReady(({ encoding }, ctx) => {
-      if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
-      if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/" />;
+    onlyPredictions(({ encoding }, ctx) => {
       const enc = decodeNonNegativeInt(encoding);
       if (enc === undefined) return <Woozie.Redirect to="/predictions" />;
-      return ctx.command ? (
-        <PredictionsPositionDetail key={`predictions-position-${enc}`} encoding={enc} />
-      ) : (
-        <FullScreenPage key={`predictions-position-${enc}`} entrance="slide">
-          <PredictionsPositionDetail encoding={enc} />
-        </FullScreenPage>
-      );
+      return commandOrSlide(ctx, <PredictionsPositionDetail encoding={enc} />, `predictions-position-${enc}`);
     })
   ],
   [
     '/predictions',
-    onlyReady((_params, ctx) => {
-      if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
-      if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/" />;
-      return ctx.command ? (
+    onlyPredictions((_params, ctx) =>
+      ctx.command ? (
         <PredictionsRoot />
       ) : (
         <TabLayout>
           <PredictionsRoot />
         </TabLayout>
-      );
-    })
+      )
+    )
   ],
   // Miden Name: the status page first, so that `/miden-name` does not take its path.
   // The claim form navigates here with Replace, so Back from the status page skips the form.
@@ -938,6 +864,9 @@ const PageRouter: FC = () => {
       ? { accountId, network: getEffectiveNetworkName(), rpcUrl: getEffectiveRpcUrl() }
       : null;
 
+  const tradeSearch =
+    pathname.startsWith('/predictions/trade/') && predictions.closeOnly ? (location.search ?? '') : '';
+
   const ctx = useMemo<RouteContext>(
     () => ({
       popup: appEnv.popup,
@@ -948,7 +877,7 @@ const PageRouter: FC = () => {
       hydrated: miden.hydrated,
       finishingOnboarding,
       command: commandEnabled,
-      search: location.search ?? '',
+      search: tradeSearch,
       perps,
       predictions
     }),
@@ -959,7 +888,7 @@ const PageRouter: FC = () => {
       miden,
       finishingOnboarding,
       commandEnabled,
-      location.search,
+      tradeSearch,
       perps,
       predictions
     ]
@@ -1055,4 +984,26 @@ function isEnabledPerpsRoute(pathname: string, perps: PerpsAvailabilityState): b
 
 function onlyReady(factory: RouteFactory): RouteFactory {
   return (params, ctx) => (ctx.ready ? factory(params, ctx) : Woozie.Router.SKIP);
+}
+
+function onlyPredictions(factory: RouteFactory, { recovery = false }: { recovery?: boolean } = {}): RouteFactory {
+  return onlyReady((params, ctx) => {
+    if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
+    const allowed = recovery ? ctx.predictions.recoveryAvailable : ctx.predictions.canOpenPredictions;
+    if (!allowed) return <Woozie.Redirect to="/" />;
+    return factory(params, ctx);
+  });
+}
+
+function commandOrSlide(ctx: RouteContext, content: React.ReactElement, key?: string): React.ReactElement {
+  if (ctx.command) {
+    return key ? React.cloneElement(content, { key }) : content;
+  }
+  return key ? (
+    <FullScreenPage key={key} entrance="slide">
+      {content}
+    </FullScreenPage>
+  ) : (
+    <FullScreenPage entrance="slide">{content}</FullScreenPage>
+  );
 }

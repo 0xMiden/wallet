@@ -2627,7 +2627,7 @@ describe('HistoryDetails', () => {
       fireEvent.click(backButton);
       expect(mockNavigate).toHaveBeenCalledTimes(1);
       expect(mockGoBack).not.toHaveBeenCalled();
-      expect(mockNavigate).toHaveBeenCalledWith('/', 'replacestate', 'edge_swipe');
+      expect(mockNavigate).toHaveBeenCalledWith('/history', 'replacestate', 'edge_swipe');
     });
   });
 
@@ -2660,7 +2660,7 @@ describe('HistoryDetails', () => {
 
     it.each([
       { historyPosition: 1, backCalls: [['edge_swipe']], navigateCalls: [] },
-      { historyPosition: 0, backCalls: [], navigateCalls: [['/', 'replacestate', 'edge_swipe']] }
+      { historyPosition: 0, backCalls: [], navigateCalls: [['/history', 'replacestate', 'edge_swipe']] }
     ])(
       'attributes a native swipe exactly once at history position $historyPosition',
       async ({ historyPosition, backCalls, navigateCalls }) => {

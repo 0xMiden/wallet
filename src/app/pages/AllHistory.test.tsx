@@ -6,7 +6,7 @@ import { PageActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { hapticLight, hapticSelection } from 'lib/mobile/haptics';
 import type { BackupRefreshOutcome, BackupRefreshReason } from 'lib/shared/types';
-import { navigate } from 'lib/woozie';
+import { goBack, navigate } from 'lib/woozie';
 
 import AllHistory from './AllHistory';
 
@@ -198,25 +198,36 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticSelection: jest.fn()
 }));
 
-const mockBackHandler = { fn: undefined as (() => boolean | void) | undefined };
+const mockWalletLocked = { value: false };
+jest.mock('lib/store', () => ({
+  selectIsLocked: () => mockWalletLocked.value,
+  useWalletStore: { getState: () => ({}) }
+}));
+
+const mockBackHandler = { fn: undefined as ((source?: 'edge_swipe') => boolean | void) | undefined };
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
-  useMobileBackHandler: (handler: () => boolean | void, _deps: unknown[], options?: { overlay?: boolean }) => {
+  useMobileBackHandler: (
+    handler: (source?: 'edge_swipe') => boolean | void,
+    _deps: unknown[],
+    options?: { overlay?: boolean }
+  ) => {
     if (!options?.overlay) mockBackHandler.fn = handler;
   }
 }));
 
-const mockEdgeSwipeBack = jest.fn();
+const mockEdgeSwipeBack = jest.fn<void, [() => void, boolean?]>();
 jest.mock('lib/mobile/useEdgeSwipeBack', () => ({
-  useEdgeSwipeBack: (...args: unknown[]) => mockEdgeSwipeBack(...args)
+  useEdgeSwipeBack: (...args: [() => void, boolean?]) => mockEdgeSwipeBack(...args)
 }));
 
+const mockHistoryPosition = { value: 0 };
 const mockLocationSearch = { value: '' };
 // A replace through a location updater lands its search, like the real history would.
 jest.mock('lib/woozie', () => ({
   HistoryAction: { Push: 'pushstate', Replace: 'replacestate' },
   goBack: jest.fn(),
   listen: () => () => undefined,
-  createLocationState: () => ({ historyPosition: 0, href: '/history' }),
+  createLocationState: () => ({ historyPosition: mockHistoryPosition.value, href: '/history' }),
   navigate: jest.fn((to: unknown) => {
     if (typeof to === 'function') {
       mockLocationSearch.value = to({
@@ -281,6 +292,8 @@ describe('AllHistory', () => {
     mockPendingFilterRenders.length = 0;
     mockFilterRowRenders.length = 0;
     mockReducedMotion.value = false;
+    mockWalletLocked.value = false;
+    mockHistoryPosition.value = 0;
     mockLocationSearch.value = '';
     mockRefreshBackup.mockReset().mockResolvedValue('disabled');
     HTMLElement.prototype.scrollIntoView = jest.fn();
@@ -1088,5 +1101,66 @@ describe('AllHistory — opened at a filter', () => {
     expect(getHistory()).toHaveAttribute('data-search-query', 'MIDEN');
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
+  });
+
+  it('attributes JS and native edge-swipe back with edge_swipe while preserving search, lock, and Command guards', () => {
+    const { unmount: unmountCold } = render(<AllHistory />);
+
+    const [onEdgeSwipe] = mockEdgeSwipeBack.mock.calls.at(-1)!;
+    onEdgeSwipe();
+    expect(navigate).toHaveBeenCalledWith('/', 'replacestate', 'edge_swipe');
+    expect(goBack).not.toHaveBeenCalled();
+    unmountCold();
+
+    jest.clearAllMocks();
+    mockHistoryPosition.value = 2;
+    const { unmount: unmountPushedSwipe } = render(<AllHistory />);
+    const [onPushedEdgeSwipe] = mockEdgeSwipeBack.mock.calls.at(-1)!;
+    onPushedEdgeSwipe();
+    expect(goBack).toHaveBeenCalledWith('edge_swipe');
+    expect(navigate).not.toHaveBeenCalled();
+    unmountPushedSwipe();
+
+    jest.clearAllMocks();
+    mockHistoryPosition.value = 0;
+    const { unmount: unmountNativeCold } = render(<AllHistory />);
+    expect(mockBackHandler.fn?.()).toBe(false);
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(true);
+    expect(navigate).toHaveBeenCalledWith('/', 'replacestate', 'edge_swipe');
+    unmountNativeCold();
+
+    jest.clearAllMocks();
+    mockHistoryPosition.value = 1;
+    const { unmount: unmountNativePushed } = render(<AllHistory />);
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(true);
+    expect(goBack).toHaveBeenCalledWith('edge_swipe');
+
+    jest.clearAllMocks();
+    mockWalletLocked.value = true;
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
+    expect(goBack).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+
+    mockWalletLocked.value = false;
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    let handled: boolean | void = undefined;
+    act(() => {
+      handled = mockBackHandler.fn?.('edge_swipe');
+    });
+    expect(handled).toBe(true);
+    expect(goBack).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
+    unmountNativePushed();
+
+    jest.clearAllMocks();
+    render(
+      <FlowPresentationProvider value="command">
+        <AllHistory />
+      </FlowPresentationProvider>
+    );
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
+    expect(goBack).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

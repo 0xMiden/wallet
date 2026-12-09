@@ -1225,6 +1225,37 @@ describe('TabLayout — mount fade and tab panes', () => {
     expect(paneOf('explore')).toHaveStyle({ visibility: 'hidden' });
   });
 
+  it('prunes retained perps and predictions panes when their feature availability turns false off-tab', () => {
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockLocation.pathname = '/predictions';
+    const { rerender } = renderLayout(<div data-testid="predictions-pane" />);
+    expect(screen.getByTestId('predictions-pane')).toBeInTheDocument();
+    expect(paneOf('predictions')).not.toBeNull();
+
+    mockLocation.pathname = '/perps';
+    rerender(<TabLayout>{<div data-testid="perps-pane" />}</TabLayout>);
+    expect(screen.getByTestId('perps-pane')).toBeInTheDocument();
+    expect(paneOf('perps')).not.toBeNull();
+    expect(paneOf('predictions')).not.toBeNull();
+
+    mockLocation.pathname = '/';
+    rerender(<TabLayout>{<div data-testid="home-child" />}</TabLayout>);
+    expect(paneOf('perps')).not.toBeNull();
+    expect(paneOf('predictions')).not.toBeNull();
+
+    mockPredictionsAvailability.canOpenPredictions = false;
+    rerender(<TabLayout>{<div data-testid="home-child" />}</TabLayout>);
+    expect(paneOf('predictions')).toBeNull();
+    expect(screen.queryByTestId('predictions-pane')).not.toBeInTheDocument();
+    expect(paneOf('perps')).not.toBeNull();
+
+    mockPerpsAvailability.canOpenPerps = false;
+    rerender(<TabLayout>{<div data-testid="home-child" />}</TabLayout>);
+    expect(paneOf('perps')).toBeNull();
+    expect(screen.queryByTestId('perps-pane')).not.toBeInTheDocument();
+  });
+
   // Every route PageRouter wraps in TabLayout. A tab that lights up in the nav without a pane shows a
   // blank page, which is how Settings once shipped.
   it.each([

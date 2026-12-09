@@ -81,7 +81,7 @@ jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) =>
 
 jest.mock('lib/woozie', () => ({
   __esModule: true,
-  Router: jest.requireActual('lib/woozie/router'),
+  Router: { ...jest.requireActual('lib/woozie/router') },
   useLocation: () => mockLocation,
   listen: () => () => {},
   createLocationState: () => ({ historyPosition: 0, href: mockLocation.pathname }),
@@ -1488,6 +1488,8 @@ describe('app/PageRouter — Perps routes and compliance guards', () => {
 
 describe('app/PageRouter — Predictions routes and compliance guards', () => {
   afterEach(() => {
+    mockExtension.value = false;
+    mockLocation.search = '';
     mockPredictionsAvailability.canOpenPredictions = false;
     mockPredictionsAvailability.closeOnly = false;
     mockPredictionsAvailability.tradeAvailable = false;
@@ -1561,5 +1563,102 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     mockPredictionsAvailability.canOpenPredictions = true;
     renderAt('/predictions', ready);
     expect(mockUsePredictionsTransferReconciler).toHaveBeenCalledWith(true, 'account-a', expect.anything(), false);
+  });
+
+  it('shows suspense fallback across /predictions routes while remote config is unresolved', () => {
+    mockPredictionsAvailability.configResolved = false;
+    mockPredictionsAvailability.canOpenPredictions = false;
+    mockPredictionsAvailability.recoveryAvailable = false;
+
+    for (const path of ['/predictions', '/predictions/recovery', '/predictions/history', '/predictions/trade/101']) {
+      const { unmount } = renderAt(path, ready);
+      expect(screen.getByTestId('root-suspense-fallback')).toBeInTheDocument();
+      expect(screen.queryByTestId('redirect')).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('renders /predictions routes directly in Command without TabLayout or FullScreenPage', () => {
+    mockExtension.value = true;
+    mockPredictionsAvailability.configResolved = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockPredictionsAvailability.recoveryAvailable = true;
+
+    const commandReady = { ...ready, fullPage: true };
+    const { unmount: unmountRoot } = renderAt('/predictions', commandReady);
+    expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-root')).toBeInTheDocument();
+    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
+    unmountRoot();
+
+    for (const [path, testId] of [
+      ['/predictions/history', 'predictions-history'],
+      ['/predictions/recovery', 'predictions-recovery'],
+      ['/predictions/event/101', 'predictions-event'],
+      ['/predictions/trade/101', 'predictions-trade'],
+      ['/predictions/position/1010', 'predictions-position']
+    ] as const) {
+      const { unmount } = renderAt(path, commandReady);
+      expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
+      expect(screen.getByTestId(testId)).toBeInTheDocument();
+      expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('renders /predictions/history in FullScreenPage when enabled and rejects invalid integer params', () => {
+    mockPredictionsAvailability.configResolved = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+
+    const { unmount: unmountHistory } = renderAt('/predictions/history', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-history'));
+    unmountHistory();
+
+    for (const invalidPath of [
+      '/predictions/event/not-a-number',
+      '/predictions/trade/-1',
+      '/predictions/position/1.5'
+    ]) {
+      const { unmount } = renderAt(invalidPath, ready);
+      expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/predictions');
+      unmount();
+    }
+  });
+
+  it('re-evaluates closeOnly trade action when query string changes in place on /predictions/trade/:outcomeId', () => {
+    mockPredictionsAvailability.configResolved = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockPredictionsAvailability.closeOnly = true;
+    mockPredictionsAvailability.tradeAvailable = false;
+    mockPredictionsAvailability.recoveryAvailable = true;
+
+    const { rerender } = renderAt('/predictions/trade/101?action=buy', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/predictions');
+    expect(screen.queryByTestId('predictions-trade')).not.toBeInTheDocument();
+
+    mockLocation.search = '?action=sell';
+    rerender(<PageRouter />);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-trade'));
+    expect(screen.getByTestId('predictions-trade')).toHaveAttribute('data-outcome-id', '101');
+
+    mockLocation.search = '?action=buy';
+    rerender(<PageRouter />);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/predictions');
+    expect(screen.queryByTestId('predictions-trade')).not.toBeInTheDocument();
+  });
+
+  it('does not re-resolve non-trade routes when only the query string changes', () => {
+    const resolveSpy = jest.spyOn(Woozie.Router, 'resolve');
+    try {
+      const { rerender } = renderAt('/history?filter=all', ready);
+      expect(screen.getByTestId('all-history')).toBeInTheDocument();
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+
+      mockLocation.search = '?filter=swap';
+      rerender(<PageRouter />);
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      resolveSpy.mockRestore();
+    }
   });
 });

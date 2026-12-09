@@ -101,7 +101,7 @@ describe('MobileBackBridge', () => {
     renderAt('/settings/security', 3);
 
     expect(typeof mockBack.handler).toBe('function');
-    expect(mockBack.deps).toEqual(['/settings/security', 3, false, true, false]);
+    expect(mockBack.deps).toEqual(['/settings/security', 3, false, '/me', false]);
   });
 
   it('on a settings subpage with history: pops one level, like the header chevron', () => {
@@ -175,6 +175,22 @@ describe('MobileBackBridge', () => {
     expect(handler()).toBe(true);
     expect(navigateMock).toHaveBeenCalledWith('/predictions', HistoryAction.Replace);
     expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('on a cold-opened /predictions/recovery: replaces to /settings/advanced', () => {
+    const { handler } = renderAt('/predictions/recovery', 0);
+
+    expect(handler()).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith('/settings/advanced', HistoryAction.Replace);
+    expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('on a pushed /predictions/recovery with history: calls goBack', () => {
+    const { handler } = renderAt('/predictions/recovery', 2);
+
+    expect(handler()).toBe(true);
+    expect(goBackMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it.each(['/activity/group-1', '/history-details/tx-1'])(
