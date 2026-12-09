@@ -1,8 +1,11 @@
 import type { Address } from 'viem';
 
+import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { type WalletAccount, WalletStatus } from 'lib/shared/types';
+import { storageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 
+import { PERPS_PREFS_STORAGE_KEY, PERPS_SLIPPAGE_DEFAULT_BPS } from './config';
 import { usePerpsStore } from './store';
 import type { PerpsBurnerAccountSnapshot } from './types';
 
@@ -217,5 +220,233 @@ describe('usePerpsStore', () => {
     await usePerpsStore.getState().hydratePrefs();
     expect(usePerpsStore.getState().proMode).toBe(true);
     expect(usePerpsStore.getState().hasRestoredBurners).toBe(true);
+  });
+
+  it('resets persisted prefs on empty/partial hydratePrefs, storageCleared, and serializes hydratePrefs/setter races (C-67 / F-72)', async () => {
+    const store = usePerpsStore.getState();
+    const provider = getStorageProvider();
+    const backing = new Map<string, unknown>();
+    const getSpy = jest.spyOn(provider, 'get').mockImplementation(async keys => {
+      const list = Array.isArray(keys) ? keys : [keys];
+      const out: Record<string, unknown> = {};
+      for (const k of list) {
+        if (backing.has(k)) out[k] = backing.get(k);
+      }
+      return out;
+    });
+    const setSpy = jest.spyOn(provider, 'set').mockImplementation(async items => {
+      for (const [k, v] of Object.entries(items)) backing.set(k, v);
+    });
+
+    try {
+      store.setSlippageBps(75);
+      store.setBuilderFeeConsent(5);
+      store.acceptTerms('v2');
+      store.setHasRestoredBurners(true);
+      store.setProMode(true);
+      await usePerpsStore.getState().hydratePrefs();
+
+      // 1. Empty storage on hydratePrefs() after non-reloading wipe must reset all 5 persisted fields to defaults.
+      backing.delete(PERPS_PREFS_STORAGE_KEY);
+      await usePerpsStore.getState().hydratePrefs();
+      expect(usePerpsStore.getState()).toMatchObject({
+        proMode: false,
+        slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
+        builderFeeConsentedBps: 0,
+        acceptedTermsVersion: undefined,
+        hasRestoredBurners: false
+      });
+
+      // 2. Partial stored prefs normalize omitted fields to defaults.
+      store.setSlippageBps(90);
+      store.setBuilderFeeConsent(3);
+      store.acceptTerms('v2');
+      store.setHasRestoredBurners(true);
+      await usePerpsStore.getState().hydratePrefs();
+      backing.set(PERPS_PREFS_STORAGE_KEY, { proMode: true });
+      await usePerpsStore.getState().hydratePrefs();
+      expect(usePerpsStore.getState()).toMatchObject({
+        proMode: true,
+        slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
+        builderFeeConsentedBps: 0,
+        acceptedTermsVersion: undefined,
+        hasRestoredBurners: false
+      });
+
+      // 3. storageCleared() (Mobile/Desktop/clearClientStorage) immediately clears all 5 fields in memory.
+      store.setSlippageBps(75);
+      store.setBuilderFeeConsent(5);
+      store.acceptTerms('v2');
+      store.setHasRestoredBurners(true);
+      store.setProMode(true);
+      await usePerpsStore.getState().hydratePrefs();
+      storageCleared();
+      expect(usePerpsStore.getState()).toMatchObject({
+        proMode: false,
+        slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
+        builderFeeConsentedBps: 0,
+        acceptedTermsVersion: undefined,
+        hasRestoredBurners: false
+      });
+
+      // Direct resetPrefs() call clears all 5 persisted fields while leaving non-pref state intact.
+      store.setProMode(true);
+      store.acceptTerms('v4');
+      usePerpsStore.getState().resetPrefs();
+      expect(usePerpsStore.getState()).toMatchObject({
+        proMode: false,
+        slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
+        builderFeeConsentedBps: 0,
+        acceptedTermsVersion: undefined,
+        hasRestoredBurners: false
+      });
+
+      // 4. Setter called before initial hydration preserves existing unmodified keys stored on disk.
+      backing.set(PERPS_PREFS_STORAGE_KEY, {
+        proMode: true,
+        slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
+        builderFeeConsentedBps: 4,
+        acceptedTermsVersion: 'v9',
+        hasRestoredBurners: true
+      });
+      store.setSlippageBps(120);
+      await usePerpsStore.getState().hydratePrefs();
+      expect(backing.get(PERPS_PREFS_STORAGE_KEY)).toEqual({
+        proMode: true,
+        slippageBps: 120,
+        builderFeeConsentedBps: 4,
+        acceptedTermsVersion: 'v9',
+        hasRestoredBurners: true
+      });
+
+      // 5. Synchronous setters during in-flight hydratePrefs() win over stale storage snapshot, while unmodified fields hydrate.
+      storageCleared();
+      let releaseRead!: (value: Record<string, unknown>) => void;
+      getSpy.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            releaseRead = resolve;
+          })
+      );
+      const pendingHydrate = usePerpsStore.getState().hydratePrefs();
+      await Promise.resolve();
+      store.acceptTerms('v3');
+      store.setHasRestoredBurners(true);
+      releaseRead({
+        [PERPS_PREFS_STORAGE_KEY]: {
+          proMode: true,
+          slippageBps: 65,
+          builderFeeConsentedBps: 2,
+          acceptedTermsVersion: 'v1',
+          hasRestoredBurners: false
+        }
+      });
+      await pendingHydrate;
+      expect(usePerpsStore.getState()).toMatchObject({
+        proMode: true,
+        slippageBps: 65,
+        builderFeeConsentedBps: 2,
+        acceptedTermsVersion: 'v3',
+        hasRestoredBurners: true
+      });
+
+      // 6. storageCleared() mid-flight cancels pending stale hydratePrefs() and pre-wipe writes.
+      getSpy.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            releaseRead = resolve;
+          })
+      );
+      const staleHydrate = usePerpsStore.getState().hydratePrefs();
+      await Promise.resolve();
+      storageCleared();
+      backing.delete(PERPS_PREFS_STORAGE_KEY);
+      releaseRead({
+        [PERPS_PREFS_STORAGE_KEY]: {
+          proMode: true,
+          slippageBps: 99,
+          builderFeeConsentedBps: 8,
+          acceptedTermsVersion: 'leaked',
+          hasRestoredBurners: true
+        }
+      });
+      await staleHydrate;
+      expect(usePerpsStore.getState()).toMatchObject({
+        proMode: false,
+        slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
+        builderFeeConsentedBps: 0,
+        acceptedTermsVersion: undefined,
+        hasRestoredBurners: false
+      });
+    } finally {
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+    }
+  });
+
+  it('resets persisted prefs on Extension browser.storage.onChanged local key removal (C-67 / F-72)', async () => {
+    let listener:
+      | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+      | null = null;
+    const mockStorage = {
+      local: {
+        get: jest.fn(async () => ({})),
+        set: jest.fn(async () => {}),
+        remove: jest.fn(async () => {})
+      },
+      onChanged: {
+        addListener: jest.fn(
+          (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+            listener = fn;
+          }
+        ),
+        removeListener: jest.fn()
+      }
+    };
+
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => mockStorage.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: mockStorage,
+          runtime: {
+            id: 'test-ext',
+            onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
+          }
+        }
+      }));
+
+      const { usePerpsStore: isolatedStore } = await import('./store');
+      const s = isolatedStore.getState();
+      s.setProMode(true);
+      s.acceptTerms('v4');
+      s.setHasRestoredBurners(true);
+      await isolatedStore.getState().hydratePrefs();
+
+      expect(mockStorage.onChanged.addListener).toHaveBeenCalled();
+      expect(listener).not.toBeNull();
+
+      // Non-local area or non-removal changes must NOT wipe prefs.
+      listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: undefined } }, 'sync');
+      listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: {}, newValue: { proMode: true } } }, 'local');
+      expect(isolatedStore.getState().acceptedTermsVersion).toBe('v4');
+
+      // Local removal (newValue === undefined) resets all 5 persisted prefs immediately.
+      listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: { proMode: true }, newValue: undefined } }, 'local');
+      expect(isolatedStore.getState()).toMatchObject({
+        proMode: false,
+        slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
+        builderFeeConsentedBps: 0,
+        acceptedTermsVersion: undefined,
+        hasRestoredBurners: false
+      });
+    });
   });
 });
