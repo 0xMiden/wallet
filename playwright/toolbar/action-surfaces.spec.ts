@@ -8,7 +8,7 @@ import { acknowledgeNetworkNotice } from '../e2e/helpers/network-notice';
 import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
 import { dismissTelemetryConsent } from '../e2e/helpers/telemetry-consent';
 
-for (const [sample, theme] of ['light', 'dark', 'dark', 'dark', 'dark'].entries()) {
+for (const [sample, theme] of (['light', 'dark', 'dark', 'dark', 'dark'] as const).entries()) {
   test(`native toolbar click toggles sidebar after full-page onboarding (${theme} sample ${sample + 1})`, async ({}, testInfo) => {
     const root = mkdtempSync(join(tmpdir(), 'bread-toolbar-'));
     const extension = join(root, 'extension');
