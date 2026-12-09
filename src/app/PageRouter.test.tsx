@@ -206,6 +206,10 @@ jest.mock('screens/command/CommandHomePrompts', () => ({
 jest.mock('app/pages/Earn', () => ({ __esModule: true, default: () => <div data-testid="earn-page" /> }));
 jest.mock('app/pages/Me', () => ({ __esModule: true, default: () => <div data-testid="me" /> }));
 jest.mock('app/pages/MyBadges', () => ({ __esModule: true, default: () => <div data-testid="my-badges" /> }));
+jest.mock('app/pages/Rewards', () => ({
+  __esModule: true,
+  default: ({ tab }: { tab?: string }) => <div data-testid="rewards-page" data-tab={tab ?? 'overview'} />
+}));
 jest.mock('app/pages/OpenSidePanel', () => ({
   __esModule: true,
   default: () => <div data-testid="open-side-panel" />
@@ -503,7 +507,9 @@ describe('Command routing', () => {
     ['/earn/vaults/v1/deposit', 'earn-deposit-amount'],
     ['/earn/positions/p1/withdraw/review', 'earn-withdraw-review'],
     ['/bridge/deposit', 'command-bridge'],
-    ['/history', 'all-history']
+    ['/history', 'all-history'],
+    ['/rewards', 'rewards-page'],
+    ['/rewards/quests', 'rewards-page']
   ])('renders only the active %s controller in the Command workbench', (path, id) => {
     mockExtension.value = true;
     renderAt(path, { ...ready, fullPage: true });
@@ -957,6 +963,17 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     renderAt('/me/badges', ready);
     expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('my-badges'));
     expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
+  });
+
+  it('/rewards pushes Seasonal Rewards overview in a slide FullScreenPage', () => {
+    renderAt('/rewards', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('rewards-page'));
+    expect(screen.getByTestId('rewards-page')).toHaveAttribute('data-tab', 'overview');
+  });
+
+  it('/rewards/:tab forwards the active tab to Seasonal Rewards', () => {
+    renderAt('/rewards/quests', ready);
+    expect(screen.getByTestId('rewards-page')).toHaveAttribute('data-tab', 'quests');
   });
 
   it('/settings redirects to Profile without a standalone Settings page', () => {

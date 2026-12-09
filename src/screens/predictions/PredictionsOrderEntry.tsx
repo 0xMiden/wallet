@@ -31,6 +31,10 @@ import {
 import { quantizeOutcomePrice } from 'lib/predictions/precision';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOrderTif, PredictionSideIndex } from 'lib/predictions/types';
+import { selectRewardsConfig } from 'lib/remote-config/values';
+import { computeEffectiveBuilderFee } from 'lib/rewards/fee-tier';
+import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
+import { formatRewardsTierLabel } from 'lib/rewards/tiers';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { cn } from 'lib/ui/util';
 import { navigate, useLocation } from 'lib/woozie';
@@ -66,7 +70,14 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const locale = i18n.resolvedLanguage ?? 'en';
   const handleBack = useBackWithFallback(`/predictions/event/${outcomeId}`);
   const pageActive = usePageActive();
-  const { closeOnly, predictionsConfig, accountPublicKey, venueClient, refreshSnapshot } = usePredictionsRuntime();
+  const {
+    closeOnly,
+    snapshot: configSnapshot,
+    predictionsConfig,
+    accountPublicKey,
+    venueClient,
+    refreshSnapshot
+  } = usePredictionsRuntime();
 
   const location = useLocation();
   const initialQuery = useMemo(() => {
@@ -94,6 +105,8 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const burners = usePredictionsStore(s => s.burners);
   const burnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
+  const feeTierId = useRewardsStore(selectEffectiveFeeTierId);
+  const rewardsConfig = selectRewardsConfig(configSnapshot);
 
   const [action, setAction] = useState<OrderAction>(initialAction);
   const [side, setSide] = useState<PredictionSideIndex>(initialSide);
@@ -230,8 +243,16 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     return computeOutcomeMarketLimitCap(marketBestRef, action === 'buy', slippageBps);
   }, [action, marketBestRef, orderType, parsedLimitPx, slippageBps]);
 
-  const activeBuilderFeeBps =
+  const ceilingBuilderFeeBps =
     action === 'sell' || closeOnly ? 0 : Math.max(0, predictionsConfig?.maxBuilderFeeBps ?? 0);
+  const feeSummary = useMemo(
+    () =>
+      computeEffectiveBuilderFee('predictions', feeTierId, ceilingBuilderFeeBps, {
+        obsidianOmitsBuilder: rewardsConfig?.obsidianOmitsBuilder === true
+      }),
+    [ceilingBuilderFeeBps, feeTierId, rewardsConfig?.obsidianOmitsBuilder]
+  );
+  const activeBuilderFeeBps = feeSummary.builderEnabled ? feeSummary.effectiveFeeBps : 0;
 
   const sharesInt = Math.floor(Number(sharesInput) || 0);
   const depth = useMemo(
@@ -318,9 +339,13 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     setErrorId(null);
     setErrorMsg(null);
     try {
-      const builderConfig =
-        activeBuilderFeeBps > 0 && predictionsConfig?.builderAddress
-          ? { address: predictionsConfig.builderAddress, feeBps: activeBuilderFeeBps }
+      const approvalConfig =
+        ceilingBuilderFeeBps > 0 && predictionsConfig?.builderAddress
+          ? { address: predictionsConfig.builderAddress, feeBps: ceilingBuilderFeeBps }
+          : null;
+      const orderBuilder =
+        feeSummary.builderEnabled && action === 'buy' && !closeOnly && predictionsConfig?.builderAddress
+          ? { address: predictionsConfig.builderAddress, feeBps: feeSummary.effectiveFeeBps }
           : null;
 
       const addressKey = activeBurner.address.toLowerCase();
@@ -333,17 +358,17 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
             ? builderFeeConsentedBps
             : 0;
 
-      if (builderConfig && consentedForBurner < builderConfig.feeBps && predictionsConfig) {
+      if (approvalConfig && consentedForBurner < approvalConfig.feeBps && predictionsConfig) {
         await venueClient.approveBuilderFee(
           predictionsConfig.isTestnet ? 'testnet' : 'mainnet',
           capturedAccountKey,
           activeBurner.index,
           activeBurner.address,
-          builderConfig.address,
-          builderConfig.feeBps
+          approvalConfig.address,
+          approvalConfig.feeBps
         );
         if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
-        setBuilderFeeConsent(builderConfig.feeBps, activeBurner.address);
+        setBuilderFeeConsent(approvalConfig.feeBps, activeBurner.address);
       }
 
       const tif: PredictionOrderTif = orderType === 'market' ? 'Ioc' : 'Gtc';
@@ -358,7 +383,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
         shares: String(sharesInt),
         tif,
         closeOnly,
-        builder: action === 'buy' && !closeOnly ? builderConfig : null
+        builder: orderBuilder
       });
       if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
 
@@ -695,11 +720,18 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
 
         <div className="flex items-center justify-between">
           <span className="text-muted">{action === 'buy' ? t('predictionsEstCost') : t('predictionsEstProceeds')}</span>
-          <UsdAmount
-            amount={payoutSummary.costUsd}
-            rounding={action === 'buy' ? 'up' : 'down'}
-            className="font-semibold text-ink"
-          />
+          <div className="flex items-center gap-2">
+            {feeSummary.maxTenths > 0 && feeSummary.discountActive && action === 'buy' && !closeOnly && (
+              <Pill size="sm" tone="positive" data-testid="predictions-fee-tier-pill">
+                {`${formatRewardsTierLabel(feeTierId, t)} · -${Math.round(feeSummary.discountBps / 100)}%`}
+              </Pill>
+            )}
+            <UsdAmount
+              amount={payoutSummary.costUsd}
+              rounding={action === 'buy' ? 'up' : 'down'}
+              className="font-semibold text-ink"
+            />
+          </div>
         </div>
 
         {action === 'buy' && (

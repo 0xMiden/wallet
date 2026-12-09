@@ -15,6 +15,7 @@ import Me from 'app/pages/Me';
 import MyBadges from 'app/pages/MyBadges';
 import OpenSidePanel from 'app/pages/OpenSidePanel';
 import { Receive } from 'app/pages/Receive';
+import Rewards from 'app/pages/Rewards';
 import Settings from 'app/pages/Settings';
 import Unlock, { useRetireLockoutOnReady } from 'app/pages/Unlock';
 import Welcome from 'app/pages/Welcome';
@@ -325,6 +326,8 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       </FullScreenPage>
     ))
   ],
+  ['/rewards/:tab', onlyReady(({ tab }, ctx) => commandOrSlide(ctx, <Rewards tab={tab ?? undefined} />, 'rewards'))],
+  ['/rewards', onlyReady((_params, ctx) => commandOrSlide(ctx, <Rewards />, 'rewards'))],
   [
     '/me',
     onlyReady(() => (
@@ -932,6 +935,7 @@ const PageRouter: FC = () => {
   useScreenVisitTelemetry(appView, pathname, trigger, navigationSource);
   // The full cover is `BackgroundLockCover` in App. Dropping the pages here unmounts them, which parks the foreground
   // dApp and hides its native window, which a DOM cover cannot do.
+  const slidePageKey = pathname === '/rewards' || pathname.startsWith('/rewards/') ? '/rewards' : pathname;
   const layered =
     lockPending && ctx.ready ? (
       <RootSuspenseFallback data-testid="wallet-pages-parked" />
@@ -946,7 +950,7 @@ const PageRouter: FC = () => {
         {page}
       </CommandShell>
     ) : (
-      <MobilePageLayers pageKey={tabPage ? 'tabs' : pathname} slide={slide} location={location}>
+      <MobilePageLayers pageKey={tabPage ? 'tabs' : slidePageKey} slide={slide} location={location}>
         {page}
       </MobilePageLayers>
     );

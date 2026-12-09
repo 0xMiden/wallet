@@ -29,8 +29,14 @@ export function badgesFromHistory(
             !row.dappOrigins?.length &&
             !accounts.some(account => compareAccountIds(account, row.secondaryAccountId ?? ''))
           );
-        case 'first-deposit':
-          return row.type === 'bridged-receive' && row.extraInputs?.phase === 'received';
+        case 'first-deposit': {
+          const provider = row.extraInputs?.provider;
+          return (
+            row.type === 'bridged-receive' &&
+            row.extraInputs?.phase === 'received' &&
+            (provider === undefined || ['epoch', 'agglayer', 'usdcx'].includes(String(provider)))
+          );
+        }
         case 'first-swap': {
           if (row.type !== 'swap' || row.extraInputs?.reclaimedAt != null) return false;
           const requested = row.extraInputs?.requestedAmount;

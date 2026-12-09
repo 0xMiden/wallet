@@ -98,14 +98,19 @@ function validateOrderBuilder(
   if (!isRecord(builder) || typeof builder.b !== 'string' || !EVM_ADDRESS.test(builder.b)) {
     return { ok: false, reason: 'Malformed order builder payload' };
   }
-  if (typeof builder.f !== 'number' || !Number.isSafeInteger(builder.f) || builder.f < 0) {
+  if (typeof builder.f !== 'number' || !Number.isSafeInteger(builder.f) || builder.f <= 0) {
     return { ok: false, reason: 'Malformed order builder fee' };
   }
   if (!opts.allowedBuilder || lower(builder.b) !== lower(opts.allowedBuilder)) {
     return { ok: false, reason: 'Order builder address does not match remote config' };
   }
   const maxBps = opts.maxBuilderFeeBps ?? 0;
-  if (!Number.isSafeInteger(maxBps) || maxBps < 0 || BigInt(builder.f) > BigInt(maxBps) * 10n) {
+  if (
+    typeof maxBps !== 'number' ||
+    !Number.isFinite(maxBps) ||
+    maxBps < 0 ||
+    BigInt(builder.f) > BigInt(Math.floor(maxBps * 10))
+  ) {
     return { ok: false, reason: 'Order builder fee exceeds configured maxBuilderFeeBps' };
   }
   return { ok: true };

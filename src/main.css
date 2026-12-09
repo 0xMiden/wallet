@@ -971,6 +971,25 @@ body[data-home-band]::before {
      * notification mark means on every platform the wallet ships on; 3.3:1 on `page`, which is
      * the bar for a non-text mark. */
     --ds-notification: #ff3b30;
+
+    /* Seasonal Rewards tiers & streak tokens — all inks pass >= 4.5:1 on tint, page, and fill. */
+    --tier-starter-tint: #eef0f3;
+    --tier-starter-ink: #3c4654;
+    --tier-starter-accent: #526072;
+    --tier-bronze-tint: #fae9df;
+    --tier-bronze-ink: #8a3813;
+    --tier-bronze-accent: #a8481c;
+    --tier-silver-tint: #e8eef6;
+    --tier-silver-ink: #2c4a6e;
+    --tier-silver-accent: #446896;
+    --tier-gold-tint: #fbf1d8;
+    --tier-gold-ink: #6f4c08;
+    --tier-gold-accent: #825505;
+    --tier-obsidian-tint: #eceaf5;
+    --tier-obsidian-ink: #34296b;
+    --tier-obsidian-accent: #4c3b96;
+    --rewards-streak-tint: #fdeee5;
+    --rewards-streak-ink: #9c4010;
   }
 
   .dark {
@@ -1106,6 +1125,25 @@ body[data-home-band]::before {
     --ds-negative-tint-ink: #e7a193;
     /* Lifted on #191919, where the light red sits at 2.9:1. */
     --ds-notification: #ff453a;
+
+    /* Seasonal Rewards tiers & streak tokens (dark) — >= 4.5:1 on tint, page, and fill. */
+    --tier-starter-tint: #282c33;
+    --tier-starter-ink: #c8d2e0;
+    --tier-starter-accent: #9aa8bc;
+    --tier-bronze-tint: #3b2418;
+    --tier-bronze-ink: #f4ad84;
+    --tier-bronze-accent: #e78a56;
+    --tier-silver-tint: #222c3a;
+    --tier-silver-ink: #b2ccf0;
+    --tier-silver-accent: #82a9df;
+    --tier-gold-tint: #392e15;
+    --tier-gold-ink: #f3c864;
+    --tier-gold-accent: #eab338;
+    --tier-obsidian-tint: #28243a;
+    --tier-obsidian-ink: #cec4f9;
+    --tier-obsidian-accent: #a696f2;
+    --rewards-streak-tint: #3a2418;
+    --rewards-streak-ink: #f5a67a;
   }
 
   /* Testnet turns the primary accent from the brand orange to blue, and the strip above every page

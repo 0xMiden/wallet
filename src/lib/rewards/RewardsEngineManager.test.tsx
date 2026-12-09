@@ -1,0 +1,113 @@
+import React from 'react';
+
+import { render, waitFor } from '@testing-library/react';
+import { liveQuery } from 'dexie';
+
+import { useMidenContext } from 'lib/miden/front/client';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import { onStorageCleared } from 'lib/storage-cleared';
+
+import { rewardsEngine } from './engine';
+import { RewardsEngineManager } from './RewardsEngineManager';
+import { useRewardsStore } from './store';
+
+jest.mock('dexie', () => {
+  const actual = jest.requireActual('dexie');
+  return {
+    ...actual,
+    liveQuery: jest.fn(() => ({
+      subscribe: jest.fn((observer: any) => {
+        observer?.next?.([]);
+        return { unsubscribe: jest.fn() };
+      })
+    }))
+  };
+});
+jest.mock('lib/miden/front/client', () => ({
+  useMidenContext: jest.fn(() => ({ accounts: [{ publicKey: 'acc1' }] }))
+}));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getActiveOverride: jest.fn(() => null),
+  getEffectiveNetworkName: jest.fn(() => 'mainnet'),
+  hasCustomEndpointOverride: jest.fn(() => false)
+}));
+jest.mock('lib/miden/repo', () => ({
+  transactions: {
+    where: jest.fn(() => ({
+      anyOf: jest.fn(() => ({
+        primaryKeys: jest.fn(async () => [])
+      }))
+    }))
+  }
+}));
+jest.mock('lib/remote-config/runtime', () => ({
+  subscribeBridgeConfig: jest.fn(() => jest.fn())
+}));
+jest.mock('lib/storage-cleared', () => ({
+  onStorageCleared: jest.fn(() => jest.fn())
+}));
+jest.mock('./engine', () => ({
+  rewardsEngine: {
+    start: jest.fn(),
+    stop: jest.fn(),
+    setRuntimeBridge: jest.fn(),
+    refresh: jest.fn(async () => {}),
+    ingestPerpsSnapshot: jest.fn(),
+    ingestPredictionsSnapshot: jest.fn(),
+    claimQuest: jest.fn(),
+    resetMemory: jest.fn()
+  }
+}));
+
+describe('rewards/RewardsEngineManager', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(getEffectiveNetworkName).mockReturnValue('mainnet' as any);
+    jest.spyOn(useRewardsStore.getState(), 'hydrate').mockResolvedValue(undefined);
+    jest.spyOn(useRewardsStore.getState(), 'resetMemory').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('starts engine, hydrates store on Mainnet, subscribes cleanly, and resets RAM on clear without stopping engine', async () => {
+    const unsubConfig = jest.fn();
+    const clearCbs: Array<() => void> = [];
+    jest.mocked(subscribeBridgeConfig).mockReturnValue(unsubConfig);
+    jest.mocked(onStorageCleared).mockImplementation(cb => {
+      clearCbs.push(cb);
+      return jest.fn();
+    });
+
+    const { unmount } = render(<RewardsEngineManager />);
+    expect(rewardsEngine.start).toHaveBeenCalledTimes(1);
+    expect(liveQuery).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(rewardsEngine.refresh).toHaveBeenCalled());
+
+    jest.mocked(rewardsEngine.stop).mockClear();
+    clearCbs.forEach(fn => fn());
+    expect(rewardsEngine.resetMemory).toHaveBeenCalledTimes(1);
+    expect(useRewardsStore.getState().resetMemory).toHaveBeenCalled();
+    expect(rewardsEngine.stop).not.toHaveBeenCalled();
+
+    unmount();
+    expect(unsubConfig).toHaveBeenCalledTimes(1);
+    expect(rewardsEngine.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets memory instead of hydrating on non-mainnet', async () => {
+    jest.mocked(getEffectiveNetworkName).mockReturnValue('testnet' as any);
+    render(<RewardsEngineManager />);
+    await waitFor(() => expect(useRewardsStore.getState().resetMemory).toHaveBeenCalled());
+    expect(useRewardsStore.getState().hydrate).not.toHaveBeenCalled();
+  });
+
+  it('stops engine and resets memory when accounts list is empty', () => {
+    jest.mocked(useMidenContext).mockReturnValueOnce({ accounts: [] } as any);
+    render(<RewardsEngineManager />);
+    expect(rewardsEngine.stop).toHaveBeenCalledTimes(1);
+    expect(useRewardsStore.getState().resetMemory).toHaveBeenCalledTimes(1);
+  });
+});

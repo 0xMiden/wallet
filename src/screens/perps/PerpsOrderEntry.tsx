@@ -40,6 +40,10 @@ import {
 } from 'lib/perps/precision';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsOrderType, PerpsTif } from 'lib/perps/types';
+import { selectRewardsConfig } from 'lib/remote-config/values';
+import { computeEffectiveBuilderFee } from 'lib/rewards/fee-tier';
+import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
+import { formatRewardsTierLabel } from 'lib/rewards/tiers';
 import { classifyError } from 'lib/telemetry';
 import { reportOperation } from 'lib/telemetry/report-operation';
 import { cn } from 'lib/ui/util';
@@ -116,6 +120,10 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const proMode = usePerpsStore(state => state.proMode);
   const slippageBps = usePerpsStore(state => state.slippageBps);
   const builderFeeConsentedBps = usePerpsStore(state => state.builderFeeConsentedBps);
+  const builderFeeConsentedByAddress = usePerpsStore(state => state.builderFeeConsentedByAddress);
+  const setBuilderFeeConsent = usePerpsStore(state => state.setBuilderFeeConsent);
+  const feeTierId = useRewardsStore(selectEffectiveFeeTierId);
+  const rewardsConfig = selectRewardsConfig(configSnapshot);
   const feedStale = usePerpsStore(state => state.feedStale);
   const markets = usePerpsStore(state => state.markets);
   const mids = usePerpsStore(state => state.mids);
@@ -128,6 +136,23 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
   const market = useMemo(() => markets.find(m => m.coin === coin), [coin, markets]);
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
+  const ceilingBuilderFeeBps = Math.max(0, perpsConfig?.maxBuilderFeeBps ?? 0);
+  const feeSummary = useMemo(
+    () =>
+      computeEffectiveBuilderFee('perps', feeTierId, ceilingBuilderFeeBps, {
+        obsidianOmitsBuilder: rewardsConfig?.obsidianOmitsBuilder === true
+      }),
+    [ceilingBuilderFeeBps, feeTierId, rewardsConfig?.obsidianOmitsBuilder]
+  );
+  const addressKey = activeBurner?.address?.toLowerCase() ?? '';
+  const addrConsent = addressKey ? builderFeeConsentedByAddress?.[addressKey] : undefined;
+  const hasPerAddressConsents = Object.keys(builderFeeConsentedByAddress ?? {}).length > 0;
+  const consentedForBurner =
+    addrConsent !== undefined
+      ? addrConsent
+      : !hasPerAddressConsents && burners.length <= 1
+        ? builderFeeConsentedBps
+        : 0;
   const burnerSnapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
   const existingPosition = useMemo(
     () => burnerSnapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin)?.position ?? null,
@@ -215,12 +240,22 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     return estimateInitialMargin(notional, leverage);
   }, [effectivePriceNum, leverage, reduceOnly, sizeNum]);
 
+  const hasTpslInput = !reduceOnly && (tpStr.trim() !== '' || slStr.trim() !== '');
+  const builderEligible =
+    feeSummary.builderEnabled &&
+    !reduceOnly &&
+    !hasTpslInput &&
+    !closeOnly &&
+    ceilingBuilderFeeBps > 0 &&
+    Boolean(perpsConfig?.builderAddress);
+
   const estFeeBn = useMemo(() => {
     if (!Number.isFinite(sizeNum) || sizeNum <= 0 || !Number.isFinite(effectivePriceNum) || effectivePriceNum <= 0) {
       return new BigNumber(0);
     }
-    return new BigNumber(sizeNum).times(effectivePriceNum).times(0.00035);
-  }, [effectivePriceNum, sizeNum]);
+    const builderRate = builderEligible ? feeSummary.effectiveFeeBps / 10_000 : 0;
+    return new BigNumber(sizeNum).times(effectivePriceNum).times(0.00035 + builderRate);
+  }, [builderEligible, effectivePriceNum, feeSummary.effectiveFeeBps, sizeNum]);
 
   const estLiqBn = useMemo(() => {
     if (
@@ -441,12 +476,33 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       }
 
       const grouping: HyperliquidOrderGrouping = hasTpsl ? 'normalTpsl' : 'na';
+      const needsBuilderApproval =
+        ceilingBuilderFeeBps > 0 &&
+        Boolean(perpsConfig?.builderAddress) &&
+        !reduceOnly &&
+        !hasTpsl &&
+        !closeOnly &&
+        consentedForBurner < ceilingBuilderFeeBps;
+      if (needsBuilderApproval && perpsConfig?.builderAddress) {
+        await exchangeClient.approveBuilderFee(
+          perpsConfig.isTestnet ? 'testnet' : 'mainnet',
+          accountPublicKey,
+          activeBurner.index,
+          activeBurner.address,
+          perpsConfig.builderAddress as Address,
+          ceilingBuilderFeeBps
+        );
+        setBuilderFeeConsent(ceilingBuilderFeeBps, activeBurner.address);
+      }
+
       const builder =
-        perpsConfig?.maxBuilderFeeBps &&
-        perpsConfig.maxBuilderFeeBps > 0 &&
-        perpsConfig.builderAddress &&
-        builderFeeConsentedBps >= perpsConfig.maxBuilderFeeBps
-          ? { address: perpsConfig.builderAddress as Address, feeBps: perpsConfig.maxBuilderFeeBps }
+        feeSummary.builderEnabled &&
+        !reduceOnly &&
+        !hasTpsl &&
+        !closeOnly &&
+        ceilingBuilderFeeBps > 0 &&
+        perpsConfig?.builderAddress
+          ? { address: perpsConfig.builderAddress as Address, feeBps: feeSummary.effectiveFeeBps }
           : null;
 
       const res = await exchangeClient.placeOrder({
@@ -556,6 +612,19 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           </div>
         </div>
       )}
+
+      {feeSummary.maxTenths > 0 &&
+        feeSummary.discountActive &&
+        Boolean(perpsConfig?.builderAddress) &&
+        !reduceOnly &&
+        !hasTpslInput &&
+        !closeOnly && (
+          <div className="flex justify-end">
+            <Pill size="sm" tone="positive" data-testid="perps-fee-tier-pill">
+              {`${formatRewardsTierLabel(feeTierId, t)} · -${Math.round(feeSummary.discountBps / 100)}%`}
+            </Pill>
+          </div>
+        )}
 
       <ErrorLine errorId="perpsOrderSubmitFailed">{submitError}</ErrorLine>
 

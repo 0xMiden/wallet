@@ -29,15 +29,17 @@ export function CommandPalette({
   const [selected, setSelected] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
   const activeOption = useRef<HTMLButtonElement>(null);
-  const availableActions: readonly (readonly [CommandAction | 'explore', IconName])[] = [
+  const availableActions: readonly (readonly [CommandAction | 'rewards' | 'explore', IconName])[] = [
     ...COMMAND_ACTION_ICONS,
     ...(canOpenPerps ? [['perps', IconName.Perps] as const] : []),
     ...(canOpenPredictions ? [['predictions', IconName.Predictions] as const] : []),
+    ['rewards', IconName.ProfileBadge],
     ['explore', IconName.Explore]
   ];
-  const labelForAction = (action: CommandAction | 'explore') => {
+  const labelForAction = (action: CommandAction | 'rewards' | 'explore') => {
     if (action === 'bridge') return t('commandBridge');
     if (action === 'predictions') return t('commandPredictions');
+    if (action === 'rewards') return t('rewardsTitle');
     return t(action);
   };
   const matches = availableActions.filter(([action]) => {
@@ -55,10 +57,16 @@ export function CommandPalette({
       setSelected(-1);
     }
   }, [open]);
-  const choose = (action: CommandAction | 'explore') => {
+  const choose = (action: CommandAction | 'rewards' | 'explore') => {
     hapticSelection();
     onOpenChange(false);
-    navigate(action === 'explore' ? '/browser' : COMMAND_DESTINATIONS[action]);
+    if (action === 'explore') {
+      navigate('/browser');
+    } else if (action === 'rewards') {
+      navigate('/rewards');
+    } else {
+      navigate(COMMAND_DESTINATIONS[action]);
+    }
   };
   return (
     <Dialog.Portal container={container ?? undefined}>

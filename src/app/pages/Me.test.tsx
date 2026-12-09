@@ -2,6 +2,7 @@ import React from 'react';
 
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
+import { useRewardsStore } from 'lib/rewards/store';
 import { navigate } from 'lib/woozie';
 
 import Me from './Me';
@@ -21,9 +22,13 @@ jest.mock('react-i18next', () => ({
 let mockEarned: string[] = [];
 let mockUnreadBadges = false;
 let mockPublicKey = '0x1234567890123456789012345678901234567890';
+let mockPrivacyHidden = false;
 jest.mock('lib/badges/useWalletBadges', () => ({
   useWalletBadges: () => mockEarned,
   useHasUnreadBadges: () => mockUnreadBadges
+}));
+jest.mock('screens/rewards/useRewardsPrivacyHidden', () => ({
+  useRewardsPrivacyHidden: () => mockPrivacyHidden
 }));
 jest.mock('./Settings', () => ({
   __esModule: true,
@@ -47,7 +52,9 @@ jest.mock('lib/woozie', () => ({
 afterEach(() => {
   mockEarned = [];
   mockUnreadBadges = false;
+  mockPrivacyHidden = false;
   mockPublicKey = '0x1234567890123456789012345678901234567890';
+  useRewardsStore.setState({ isHydrated: false, state: null, quests: [] });
   jest.clearAllMocks();
 });
 
@@ -57,6 +64,35 @@ it('shows a standard Profile tab header and keeps the account identity without a
   expect(screen.getByRole('heading', { name: 'Account 1' })).toBeInTheDocument();
   expect(screen.getByText('Testnet')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'close' })).not.toBeInTheDocument();
+});
+
+it('hides Seasonal Rewards while unhydrated, puts it before My badges when hydrated, and masks privacy', () => {
+  const { rerender } = render(<Me />);
+  expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
+
+  useRewardsStore.setState({
+    isHydrated: true,
+    state: { totalPoints: 750, tierId: 'bronze' } as any,
+    quests: []
+  });
+  rerender(<Me />);
+  const rewards = screen.getByTestId('me-rewards-preview');
+  const badges = screen.getByTestId('my-badges-preview');
+  const settings = screen.getByTestId('original-settings');
+  expect(rewards).toHaveTextContent('rewardsTitle');
+  expect(screen.getByTestId('me-rewards-points')).toHaveTextContent('rewardsReceiptPtsCount(pts=750)');
+  expect(screen.getByRole('progressbar', { name: 'rewardsTitle' })).toHaveAttribute('aria-valuenow', '250');
+  expect(screen.getByRole('progressbar', { name: 'rewardsTitle' })).toHaveAttribute('aria-valuemax', '2000');
+
+  fireEvent.click(rewards);
+  expect(navigate).toHaveBeenCalledWith('/rewards');
+  expect(rewards.compareDocumentPosition(badges) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(badges.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  mockPrivacyHidden = true;
+  rerender(<Me />);
+  expect(screen.getByTestId('me-rewards-points')).toHaveTextContent('••••');
+  expect(screen.getByRole('progressbar', { name: 'rewardsTitle' })).toHaveAttribute('aria-valuenow', '0');
 });
 
 it('puts My badges before the original embedded settings menu', () => {

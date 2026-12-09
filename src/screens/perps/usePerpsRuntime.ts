@@ -26,6 +26,7 @@ import { buildPerpsWsManager } from 'lib/perps/ws-manager';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsConfig } from 'lib/remote-config/schema';
 import { selectPerpsConfig } from 'lib/remote-config/values';
+import { rewardsEngine } from 'lib/rewards/engine';
 import { useWalletStore } from 'lib/store';
 
 const PERPS_RECONCILE_INTERVAL_MS = 15_000;
@@ -351,6 +352,12 @@ function usePerpsRuntimeInternal({
           const nextSince = Math.max(prevSince, maxFillTime >= 0 ? maxFillTime + 1 : prevSince, pollStartedAt - 5_000);
           session.sinceByBurner.set(burnerKey, nextSince);
           session.monitor.evaluateFills(fills);
+          rewardsEngine.ingestPerpsSnapshot({
+            accountId: accountPublicKey,
+            burnerAddress: snap.address,
+            fills,
+            isTestnet: perpsConfig?.isTestnet !== false
+          });
         } catch {
           // Ignore transient fill polling failures; next interval will retry.
         } finally {
@@ -398,7 +405,7 @@ function usePerpsRuntimeInternal({
       unsubSnapshots();
       unsubMids();
     };
-  }, [accountPublicKey, active, infoClient]);
+  }, [accountPublicKey, active, infoClient, perpsConfig?.isTestnet]);
 
   return useMemo(
     () => ({

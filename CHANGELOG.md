@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FEAT][all] Add local-first Seasonal Points, Quests, Weekly Streaks, Streak Shields, Seasonal Tiers, offline Canvas2D share card, and remote-config-aware fee-tier integration across mobile, Chrome extension, and desktop Command.
 - [FEAT][all] Add native Hyperliquid perpetual futures trading with deterministic multi-burner addresses, Simple/Pro charts, funding rails, and Close-Only Safe Mode.
 - [FIX][all] Retry the startup eligibility check once after reconnecting so Swap and Earn can recover from an offline launch.
 - [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.

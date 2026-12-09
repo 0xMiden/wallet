@@ -36,6 +36,7 @@ import {
   storedSendRecipientAddress
 } from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
+import { type IRewardsReceipt, REWARDS_KV_PURGE_KEYS } from '../rewards/types';
 
 export enum Table {
   Transactions = 'transactions',
@@ -44,7 +45,8 @@ export enum Table {
   PositionEvents = 'positionEvents',
   RecipientHistory = 'recipientHistory',
   PerpsTransfers = 'perpsTransfers',
-  PredictionsTransfers = 'predictionsTransfers'
+  PredictionsTransfers = 'predictionsTransfers',
+  RewardsReceipts = 'rewardsReceipts'
 }
 
 /**
@@ -98,6 +100,8 @@ export const POSITION_EVENTS_V3_5_STORE = '++seq,&key,txId,[accountId+network+fa
 export const POSITION_EVENTS_V3_6_STORE = `${POSITION_EVENTS_V3_5_STORE},[accountId+network+eventAt]`;
 export const PERPS_TRANSFERS_V3_8_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
 export const PREDICTIONS_TRANSFERS_V3_9_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
+export const REWARDS_RECEIPTS_V4_STORE =
+  'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
 export const SPENDING_LIMITS_V19_STORE = indexes('accountId', 'revision');
@@ -516,6 +520,11 @@ function defineSchema(target: Dexie): void {
     [Table.PredictionsTransfers]: PREDICTIONS_TRANSFERS_V3_9_STORE
   });
 
+  // v4 - add local-only seasonal rewardsReceipts table (never exported, always cleared on import/reset).
+  target.version(4).stores({
+    [Table.RewardsReceipts]: REWARDS_RECEIPTS_V4_STORE
+  });
+
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
   // every put, so every `.modify()` and `.update()`, through a read of the rows it replaces.
@@ -890,6 +899,7 @@ export const portfolioObservations = db.table(Table.PortfolioObservations);
 export const positionEvents = db.table(Table.PositionEvents);
 export const perpsTransfers = db.table<IPerpsTransfer, string>(Table.PerpsTransfers);
 export const predictionsTransfers = db.table<IPredictionsTransfer, string>(Table.PredictionsTransfers);
+export const rewardsReceipts = db.table<IRewardsReceipt, string>(Table.RewardsReceipts);
 
 /**
  * Builds an independent, uniquely-named database running the exact same version chain as the
@@ -1276,21 +1286,43 @@ export async function importDb(dump: string): Promise<void> {
     await clearGuardianHistoryCheckpoints();
   }
 
-  if (transactionsToImport || perpsToImport || predictionsToImport) {
-    await db.transaction('rw', [transactions, recipientHistory, perpsTransfers, predictionsTransfers], async () => {
+  await db.transaction(
+    'rw',
+    [transactions, recipientHistory, perpsTransfers, predictionsTransfers, rewardsReceipts],
+    async () => {
       if (transactionsToImport) {
         await transactions.clear();
         await recipientHistory.put(finishedRecipientHistory);
         if (transactionsToImport.length) await transactions.bulkAdd(transactionsToImport);
       }
-      await perpsTransfers.clear();
-      if (perpsToImport && perpsToImport.length > 0) {
-        await perpsTransfers.bulkAdd(perpsToImport);
+      if (transactionsToImport || perpsToImport || predictionsToImport) {
+        await perpsTransfers.clear();
+        if (perpsToImport && perpsToImport.length > 0) {
+          await perpsTransfers.bulkAdd(perpsToImport);
+        }
+        await predictionsTransfers.clear();
+        if (predictionsToImport && predictionsToImport.length > 0) {
+          await predictionsTransfers.bulkAdd(predictionsToImport);
+        }
       }
-      await predictionsTransfers.clear();
-      if (predictionsToImport && predictionsToImport.length > 0) {
-        await predictionsTransfers.bulkAdd(predictionsToImport);
-      }
-    });
-  }
+      // Always wipe local-only seasonal rewards receipts on any backup import, including empty dumps.
+      await rewardsReceipts.clear();
+    }
+  );
+
+  // Run KV purge sequentially after IndexedDB transaction closes (never await Web Locks inside a Dexie transaction).
+  const [{ BADGE_STORAGE_KEY }, storageMod, { getStorageProvider }, { isExtension }, { storageCleared }] =
+    await Promise.all([
+      import('lib/badges/types'),
+      import('lib/miden/front/storage'),
+      import('lib/platform/storage-adapter'),
+      import('lib/platform'),
+      import('lib/storage-cleared')
+    ]);
+  const purgeRewardsKv = async () => {
+    await getStorageProvider().remove([...REWARDS_KV_PURGE_KEYS]);
+    await storageMod.rereadStorageCache?.();
+    if (!isExtension()) storageCleared();
+  };
+  await (storageMod.inStorageTurn ? storageMod.inStorageTurn(BADGE_STORAGE_KEY, purgeRewardsKv) : purgeRewardsKv());
 }

@@ -1,6 +1,7 @@
 import { getAddress } from 'viem';
 
 import type { EarnVaultInfo } from 'lib/epoch/pools-read';
+import type { RewardsRemoteConfig } from 'lib/rewards/types';
 import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
 
 import type { AgglayerDepositToken, BridgeToken, DerivedChainConfig, Probe, TokenMetadata } from './derive';
@@ -247,6 +248,10 @@ export function selectPerpsConfig(s: BridgeConfigSnapshot | null | undefined): P
 
 export function selectPredictionsConfig(s: BridgeConfigSnapshot | null | undefined): PredictionsConfig | null {
   return s?.config?.predictions ?? null;
+}
+
+export function selectRewardsConfig(s: BridgeConfigSnapshot | null | undefined): RewardsRemoteConfig | null {
+  return s?.config?.rewards ?? null;
 }
 
 function selectHyperCoreRelayConfig(

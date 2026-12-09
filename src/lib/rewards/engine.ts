@@ -1,0 +1,832 @@
+import { readEarnedBadges, BADGE_STORAGE_KEY } from 'lib/badges/types';
+import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
+import { isStored } from 'lib/miden/back/safe-storage';
+import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
+import { isSyncFused, noteProbeFailure, noteSyncSuccess } from 'lib/miden/front/sync-fuse';
+import * as Repo from 'lib/miden/repo';
+import { withWasmClientLock } from 'lib/miden/sdk/miden-client';
+import { WASM_LOCK_SYNC_WATCHDOG_MS } from 'lib/miden/sdk/wasm-client-poison';
+import {
+  getActiveOverride,
+  getEffectiveNetworkName,
+  hasCustomEndpointOverride
+} from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
+import { buildPerpsInfoClient } from 'lib/perps/info-client';
+import type { PerpsUserFill } from 'lib/perps/types';
+import type { PredictionHoldingPosition, PredictionSettledOutcome } from 'lib/predictions/types';
+import { buildHip4InfoClient } from 'lib/predictions/venues/hyperliquid-hip4/info-client';
+import type { TokenPrices } from 'lib/prices/binance';
+import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { selectPerpsConfig, selectPredictionsConfig, selectRewardsConfig } from 'lib/remote-config/values';
+
+import { computeSeasonalRewards, type ComputeRewardsResult, type RewardsCandidateEvent } from './calculator';
+import { resolveRewardsEligibility } from './eligibility';
+import { normalizeHyperCoreFills, readPendingMidenActivity, readSettledMidenTransactions } from './evidence';
+import { dispatchRewardsNotifications, evaluatePendingRewardsNotifications } from './notifications';
+import { evaluateQuests, questClaimKey } from './quests';
+import { resolveActiveSeason, SEASON_1_START_MS } from './seasons';
+import {
+  registerRewardsResetHook,
+  sanitizeRewardsPrefs,
+  sanitizeRewardsState,
+  sanitizeSeasonArchives,
+  useRewardsStore
+} from './store';
+import { tierForPoints } from './tiers';
+import {
+  REWARDS_ARCHIVES_STORAGE_KEY,
+  REWARDS_CURSORS_STORAGE_KEY,
+  REWARDS_PREFS_STORAGE_KEY,
+  REWARDS_STATE_STORAGE_KEY,
+  type BurnerFillCursor,
+  type IRewardsReceipt,
+  type PendingRewardsActivity,
+  type RewardsCursorsMap,
+  type RewardsPersistedState,
+  type SeasonArchive
+} from './types';
+
+const SECONDARY_POLL_MIN_INTERVAL_MS = 60_000;
+const HYPERLIQUID_FILL_PAGE_LIMIT = 2_000;
+const MAX_FILL_PAGES_PER_BURNER = 5;
+
+const walletStillStored = () => isStored('vault_check');
+const isChainTxId = (value: unknown): value is string =>
+  typeof value === 'string' && /^(0x)?[0-9a-f]{64}$/i.test(value);
+
+function defaultIsMainnetActive(): boolean {
+  return getEffectiveNetworkName() === MIDEN_NETWORK_NAME.MAINNET && !hasCustomEndpointOverride(getActiveOverride());
+}
+
+function defaultJitterWait(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function randomSecondaryJitterMs(): number {
+  return 1_500 + Math.floor(Math.random() * 2_500);
+}
+
+/**
+ * Reconstructs previously persisted HyperCore candidate events (`perps-fill`, `pred-fill`, `pred-outcome`)
+ * from Dexie `Repo.rewardsReceipts` so lock/popup/extension restarts NEVER lose earned HyperCore receipts
+ * when `REWARDS_CURSORS_STORAGE_KEY` only queries delta fills (`lastFillTimeMs + 1`).
+ */
+export function reconstructHyperCoreEvents(receipts: readonly IRewardsReceipt[]): RewardsCandidateEvent[] {
+  const out: RewardsCandidateEvent[] = [];
+  for (const r of receipts) {
+    const meta = r.meta;
+    if (!meta) continue;
+    if (r.vertical === 'perps' && typeof meta.coin === 'string' && typeof meta.oid === 'number') {
+      out.push({
+        kind: 'perps-fill',
+        id: r.id,
+        accountId: r.accountId,
+        burnerLower: typeof meta.burnerLower === 'string' ? meta.burnerLower : '0x',
+        oid: meta.oid,
+        coin: meta.coin,
+        side: meta.side === 'A' ? 'A' : 'B',
+        dir: typeof meta.dir === 'string' ? meta.dir : '',
+        notionalUsd: r.notionalUsd,
+        feeUsd: typeof meta.feeUsd === 'number' && Number.isFinite(meta.feeUsd) ? meta.feeUsd : 0,
+        settledAt: r.settledAt
+      });
+    } else if (r.vertical === 'predictions' && typeof meta.outcomeId === 'number' && typeof meta.oid === 'number') {
+      out.push({
+        kind: 'pred-fill',
+        id: r.id,
+        accountId: r.accountId,
+        burnerLower: typeof meta.burnerLower === 'string' ? meta.burnerLower : '0x',
+        oid: meta.oid,
+        outcomeId: meta.outcomeId,
+        outcomeSide: meta.outcomeSide === 1 ? 1 : 0,
+        action: meta.action === 'sell' ? 'sell' : 'buy',
+        notionalUsd: r.notionalUsd,
+        settledAt: r.settledAt
+      });
+    } else if (
+      r.vertical === 'pred-win' &&
+      typeof meta.outcomeId === 'number' &&
+      typeof meta.totalCostUsd === 'number' &&
+      typeof meta.netProfitUsd === 'number'
+    ) {
+      out.push({
+        kind: 'pred-outcome',
+        id: r.id,
+        accountId: r.accountId,
+        burnerLower: 'wallet',
+        outcomeId: meta.outcomeId,
+        totalCostUsd: meta.totalCostUsd,
+        netProfitUsd: meta.netProfitUsd,
+        settledAt: r.settledAt
+      });
+    }
+  }
+  return out;
+}
+
+export interface PerpsSnapshotIngestInput {
+  accountId: string;
+  burnerAddress: string;
+  fills: readonly PerpsUserFill[];
+  isTestnet: boolean;
+}
+
+export interface PredictionsSnapshotIngestInput {
+  accountId: string;
+  burnerAddress: string;
+  fills: readonly PerpsUserFill[];
+  holdings?: readonly PredictionHoldingPosition[];
+  settledOutcomes?: Readonly<Record<number, PredictionSettledOutcome>>;
+  isTestnet: boolean;
+  minOrderNotionalUsd?: number;
+}
+
+export interface SecondaryBurnerDescriptor {
+  venue: 'perps' | 'predictions';
+  accountId: string;
+  address: string;
+  apiUrl: string;
+  activated: boolean;
+  isTestnet: boolean;
+  hasEvmKey: boolean;
+  isActiveBurner?: boolean;
+  minOrderNotionalUsd?: number;
+}
+
+export interface RewardsAccountMeta {
+  publicKey: string;
+  evmAddress?: string;
+}
+
+export interface RewardsVenueSnapshotMeta {
+  hydratedAccountPublicKey: string | null;
+  burnerLoadError: string | null;
+  activeBurnerIndex: number;
+  hasAnyExposure: boolean;
+  burnerSnapshots: Record<number, { address?: string; activated?: boolean }>;
+}
+
+export interface RewardsRuntimeBridge {
+  getWalletAccounts: () => readonly RewardsAccountMeta[];
+  getPerpsState: () => RewardsVenueSnapshotMeta | null;
+  getPredictionsState: () => RewardsVenueSnapshotMeta | null;
+}
+
+const EMPTY_RUNTIME_BRIDGE: RewardsRuntimeBridge = {
+  getWalletAccounts: () => [],
+  getPerpsState: () => null,
+  getPredictionsState: () => null
+};
+
+export interface RewardsEngineDeps {
+  now: () => number;
+  isMainnet: () => boolean;
+  getAccounts: () => string[];
+  getAccountMetas: () => readonly RewardsAccountMeta[];
+  getExposureFlags: () => { hasPerpsExposure: boolean; hasPredictionsExposure: boolean };
+  getBridgeSnapshot: () => BridgeConfigSnapshot;
+  getPrices: () => TokenPrices | undefined;
+  readMidenEvents: (accounts: readonly string[], prices?: TokenPrices) => Promise<RewardsCandidateEvent[]>;
+  readPendingActivity: (accounts: readonly string[]) => Promise<PendingRewardsActivity[]>;
+  readPersistedSeasonReceipts: (seasonId: string) => Promise<IRewardsReceipt[]>;
+  getSecondaryBurners: () => SecondaryBurnerDescriptor[];
+  fetchBurnerFills: (
+    venue: 'perps' | 'predictions',
+    apiUrl: string,
+    address: string,
+    startTimeMs: number
+  ) => Promise<PerpsUserFill[]>;
+  canVerifyWasm: () => boolean;
+  verifyChainTxCommitted: (txId: string, checkable: () => boolean) => Promise<boolean | null>;
+  reportWasmVerified: () => void;
+  fetchStorage: (key: string) => Promise<unknown>;
+  putStorage: (key: string, value: unknown) => Promise<void>;
+  inTurn: <T>(name: string, op: () => Promise<T>) => Promise<T>;
+  isWalletStored: () => Promise<boolean>;
+  replaceSeasonReceipts: (seasonId: string, receipts: ComputeRewardsResult['receipts']) => Promise<void>;
+  notify: typeof dispatchRewardsNotifications;
+  randomJitterMs: () => number;
+  waitMs: (ms: number) => Promise<void>;
+}
+
+function createDefaultDeps(getBridge: () => RewardsRuntimeBridge): RewardsEngineDeps {
+  return {
+    now: () => Date.now(),
+    isMainnet: defaultIsMainnetActive,
+    getAccounts: () =>
+      getBridge()
+        .getWalletAccounts()
+        .map(a => a.publicKey),
+    getAccountMetas: () => getBridge().getWalletAccounts(),
+    getExposureFlags: () => ({
+      hasPerpsExposure: Boolean(getBridge().getPerpsState()?.hasAnyExposure),
+      hasPredictionsExposure: Boolean(getBridge().getPredictionsState()?.hasAnyExposure)
+    }),
+    getBridgeSnapshot: () => getBridgeConfigSnapshot(),
+    getPrices: () => undefined,
+    readMidenEvents: (accounts, prices) => readSettledMidenTransactions(accounts, prices),
+    readPendingActivity: accounts => readPendingMidenActivity(accounts),
+    readPersistedSeasonReceipts: seasonId =>
+      Repo.rewardsReceipts
+        .where('seasonId')
+        .equals(seasonId)
+        .toArray()
+        .catch(() => []),
+    getSecondaryBurners: () => {
+      const out: SecondaryBurnerDescriptor[] = [];
+      const bridge = getBridge();
+      const accountsByKey = new Map(bridge.getWalletAccounts().map(a => [a.publicKey, a]));
+      const snap = getBridgeConfigSnapshot();
+      const perpsCfg = selectPerpsConfig(snap);
+      const predCfg = selectPredictionsConfig(snap);
+
+      const perpsState = bridge.getPerpsState();
+      if (perpsState?.hydratedAccountPublicKey && perpsCfg?.apiUrl) {
+        const acct = accountsByKey.get(perpsState.hydratedAccountPublicKey);
+        const hasEvmKey = Boolean(acct?.evmAddress) && perpsState.burnerLoadError !== 'no-evm-key';
+        for (const [idxStr, burnerSnap] of Object.entries(perpsState.burnerSnapshots)) {
+          const idx = Number(idxStr);
+          if (!burnerSnap?.address) continue;
+          out.push({
+            venue: 'perps',
+            accountId: perpsState.hydratedAccountPublicKey,
+            address: burnerSnap.address,
+            apiUrl: perpsCfg.apiUrl,
+            activated: Boolean(burnerSnap.activated),
+            isTestnet: perpsCfg.isTestnet === true,
+            hasEvmKey,
+            isActiveBurner: idx === perpsState.activeBurnerIndex
+          });
+        }
+      }
+
+      const predState = bridge.getPredictionsState();
+      if (predState?.hydratedAccountPublicKey && predCfg?.apiUrl) {
+        const acct = accountsByKey.get(predState.hydratedAccountPublicKey);
+        const hasEvmKey = Boolean(acct?.evmAddress) && predState.burnerLoadError !== 'no-evm-key';
+        for (const [idxStr, burnerSnap] of Object.entries(predState.burnerSnapshots)) {
+          const idx = Number(idxStr);
+          if (!burnerSnap?.address) continue;
+          out.push({
+            venue: 'predictions',
+            accountId: predState.hydratedAccountPublicKey,
+            address: burnerSnap.address,
+            apiUrl: predCfg.apiUrl,
+            activated: Boolean(burnerSnap.activated),
+            isTestnet: predCfg.isTestnet === true,
+            hasEvmKey,
+            isActiveBurner: idx === predState.activeBurnerIndex
+          });
+        }
+      }
+      return out;
+    },
+    fetchBurnerFills: async (venue, apiUrl, address, startTimeMs) => {
+      const hexAddress = (address.startsWith('0x') ? address : `0x${address}`) as `0x${string}`;
+      if (venue === 'perps') {
+        return buildPerpsInfoClient({ apiUrl }).fetchUserFillsByTime(hexAddress, startTimeMs);
+      }
+      return buildHip4InfoClient({ apiUrl }).fetchUserFillsByTime(hexAddress, startTimeMs);
+    },
+    canVerifyWasm: () => defaultIsMainnetActive() && !isSyncFused('rewards-verdict') && !isSyncFused('idle-sync'),
+    verifyChainTxCommitted: (txId, checkable) =>
+      withWasmClientLock<boolean | null>(
+        async () => (checkable() ? (await midenClientProxy.getTransactionCommitState(txId)) === 'committed' : null),
+        { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'rewards-commit-verdict' }
+      ).catch((error: unknown) => {
+        noteProbeFailure('rewards-verdict', error);
+        return null;
+      }),
+    reportWasmVerified: () => noteSyncSuccess('rewards-verdict'),
+    fetchStorage: key => fetchFromStorage(key),
+    putStorage: (key, value) => putToStorage(key, value),
+    inTurn: (name, op) => inStorageTurn(name, op),
+    isWalletStored: () => walletStillStored(),
+    replaceSeasonReceipts: async (seasonId, receipts) => {
+      await Repo.db.transaction('rw', Repo.rewardsReceipts, async () => {
+        await Repo.rewardsReceipts.where('seasonId').equals(seasonId).delete();
+        if (receipts.length > 0) {
+          await Repo.rewardsReceipts.bulkPut(receipts);
+        }
+      });
+    },
+    notify: (candidates, nowMs) => dispatchRewardsNotifications(candidates, nowMs),
+    randomJitterMs: randomSecondaryJitterMs,
+    waitMs: defaultJitterWait
+  };
+}
+
+function buildSeasonArchive(prevState: RewardsPersistedState, archivedAt: number): SeasonArchive | null {
+  const match = /^season-(\d+)$/.exec(prevState.seasonId);
+  const seasonNumber = match ? Number(match[1]) : 1;
+  const season = resolveActiveSeason(SEASON_1_START_MS + Math.max(0, seasonNumber - 1) * 90 * 24 * 60 * 60 * 1000);
+  const peakTierId = tierForPoints(prevState.totalPoints).id;
+  return {
+    seasonId: prevState.seasonId,
+    seasonNumber,
+    startsAt: season.startsAt,
+    endsAt: season.endsAt,
+    totalPoints: prevState.totalPoints,
+    volumePoints: prevState.receiptPoints,
+    questPoints: prevState.questPoints,
+    bonusPoints: Math.max(0, prevState.totalPoints - prevState.receiptPoints - prevState.questPoints),
+    peakTierId,
+    longestStreakWeeks: prevState.streak.longestWeeks,
+    estimatedFeesSavedUsd: prevState.estimatedFeesSavedUsd,
+    archivedAt
+  };
+}
+
+export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {}) {
+  let runtimeBridge: RewardsRuntimeBridge = EMPTY_RUNTIME_BRIDGE;
+  const deps: RewardsEngineDeps = { ...createDefaultDeps(() => runtimeBridge), ...customDeps };
+
+  let stopped = false;
+  let running = false;
+  let dirty = false;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastSecondaryPollAt = 0;
+
+  // In-memory normalized HyperCore delta cache (always merged on top of persisted Repo.rewardsReceipts).
+  const activeIngestedEvents = new Map<string, RewardsCandidateEvent[]>();
+  const polledSecondaryEvents = new Map<string, RewardsCandidateEvent[]>();
+  const committedTxIds = new Set<string>();
+
+  function mergeHyperCoreEvents(persistedReceipts: readonly IRewardsReceipt[]): RewardsCandidateEvent[] {
+    const byId = new Map<string, RewardsCandidateEvent>();
+    for (const ev of reconstructHyperCoreEvents(persistedReceipts)) {
+      byId.set(ev.id, ev);
+    }
+    for (const list of polledSecondaryEvents.values()) {
+      for (const ev of list) byId.set(ev.id, ev);
+    }
+    for (const list of activeIngestedEvents.values()) {
+      for (const ev of list) byId.set(ev.id, ev);
+    }
+    return [...byId.values()];
+  }
+
+  function scheduleRefresh(delayMs = 250): void {
+    if (stopped) return;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      void refresh();
+    }, delayMs);
+  }
+
+  function ingestPerpsSnapshot(input: PerpsSnapshotIngestInput): void {
+    if (stopped || input.isTestnet !== false || !deps.isMainnet()) return;
+    const key = `perps:${input.burnerAddress.trim().toLowerCase()}`;
+    const events = normalizeHyperCoreFills({
+      accountId: input.accountId,
+      burnerAddress: input.burnerAddress,
+      perpsFills: input.fills,
+      perpsIsTestnet: false
+    });
+    activeIngestedEvents.set(key, events);
+    scheduleRefresh();
+  }
+
+  function ingestPredictionsSnapshot(input: PredictionsSnapshotIngestInput): void {
+    if (stopped || input.isTestnet !== false || !deps.isMainnet()) return;
+    const key = `pred:${input.burnerAddress.trim().toLowerCase()}`;
+    const events = normalizeHyperCoreFills({
+      accountId: input.accountId,
+      burnerAddress: input.burnerAddress,
+      predictionsFills: input.fills,
+      predictionsHoldings: input.holdings,
+      settledOutcomes: input.settledOutcomes,
+      predictionsIsTestnet: false,
+      minPredOrderNotionalUsd: input.minOrderNotionalUsd
+    });
+    activeIngestedEvents.set(key, events);
+    scheduleRefresh();
+  }
+
+  async function pollSecondaryBurners(
+    nowMs: number,
+    seasonStartsAt: number,
+    existingCursors: RewardsCursorsMap,
+    force: boolean
+  ): Promise<{ cursors: RewardsCursorsMap; updated: boolean }> {
+    if (!force && nowMs - lastSecondaryPollAt < SECONDARY_POLL_MIN_INTERVAL_MS) {
+      return { cursors: existingCursors, updated: false };
+    }
+    lastSecondaryPollAt = nowMs;
+
+    const descriptors = deps.getSecondaryBurners().filter(b => {
+      if (!b.hasEvmKey || !b.activated || b.isTestnet || b.address.trim().length === 0) return false;
+      const k = `${b.venue === 'predictions' ? 'pred' : 'perps'}:${b.address.trim().toLowerCase()}`;
+      // Avoid duplicate live fetch on the active burner ONLY if live ingestion already populated this session.
+      if (b.isActiveBurner && activeIngestedEvents.has(k)) return false;
+      return true;
+    });
+    if (descriptors.length === 0) return { cursors: existingCursors, updated: false };
+
+    const nextCursors: RewardsCursorsMap = { ...existingCursors };
+    let anyUpdated = false;
+
+    for (let i = 0; i < descriptors.length; i++) {
+      if (stopped) break;
+      const b = descriptors[i]!;
+      const burnerLower = b.address.trim().toLowerCase();
+      const cursorKey = `${b.venue === 'predictions' ? 'pred' : 'perps'}:${burnerLower}`;
+      const existing = nextCursors[cursorKey];
+      let startTime = existing ? existing.lastFillTimeMs + 1 : seasonStartsAt;
+
+      const accumulatedFills: PerpsUserFill[] = [];
+      let page = 0;
+      let maxTime = existing?.lastFillTimeMs ?? 0;
+
+      while (page < MAX_FILL_PAGES_PER_BURNER && !stopped) {
+        if (i > 0 || page > 0) {
+          const jitter = deps.randomJitterMs();
+          if (jitter > 0) await deps.waitMs(jitter);
+        }
+        if (stopped) break;
+        let batch: PerpsUserFill[];
+        try {
+          batch = await deps.fetchBurnerFills(b.venue, b.apiUrl, b.address, startTime);
+        } catch {
+          break;
+        }
+        if (!Array.isArray(batch) || batch.length === 0) break;
+        accumulatedFills.push(...batch);
+        for (const f of batch) {
+          if (typeof f.time === 'number' && Number.isFinite(f.time) && f.time > maxTime) {
+            maxTime = f.time;
+          }
+        }
+        if (batch.length < HYPERLIQUID_FILL_PAGE_LIMIT) break;
+        startTime = maxTime + 1;
+        page += 1;
+      }
+
+      if (accumulatedFills.length > 0) {
+        const events = normalizeHyperCoreFills({
+          accountId: b.accountId,
+          burnerAddress: b.address,
+          ...(b.venue === 'perps' ? { perpsFills: accumulatedFills } : { predictionsFills: accumulatedFills }),
+          perpsIsTestnet: b.isTestnet,
+          predictionsIsTestnet: b.isTestnet,
+          minPredOrderNotionalUsd: b.minOrderNotionalUsd
+        });
+        const prevList = polledSecondaryEvents.get(cursorKey) ?? [];
+        const mergedMap = new Map<string, RewardsCandidateEvent>();
+        for (const ev of prevList) mergedMap.set(ev.id, ev);
+        for (const ev of events) mergedMap.set(ev.id, ev);
+        polledSecondaryEvents.set(cursorKey, [...mergedMap.values()]);
+
+        const cursor: BurnerFillCursor = { lastFillTimeMs: maxTime, updatedAt: nowMs };
+        nextCursors[cursorKey] = cursor;
+        anyUpdated = true;
+      }
+    }
+
+    return { cursors: nextCursors, updated: anyUpdated };
+  }
+
+  async function filterVerifiedMidenEvents(
+    midenEvents: readonly RewardsCandidateEvent[],
+    accountsFingerprint: string,
+    alreadyCommittedReceiptIds: ReadonlySet<string>
+  ): Promise<RewardsCandidateEvent[]> {
+    const verified: RewardsCandidateEvent[] = [];
+    const currentCheck = () =>
+      !stopped && deps.canVerifyWasm() && JSON.stringify([...deps.getAccounts()].sort()) === accountsFingerprint;
+
+    let madeWasmCall = false;
+    let allProbesSucceeded = true;
+
+    for (const ev of midenEvents) {
+      const txIds = 'verifyTxIds' in ev && Array.isArray(ev.verifyTxIds) ? ev.verifyTxIds.filter(isChainTxId) : [];
+      if (txIds.length === 0 || alreadyCommittedReceiptIds.has(ev.id) || txIds.every(id => committedTxIds.has(id))) {
+        txIds.forEach(id => committedTxIds.add(id));
+        verified.push(ev);
+        continue;
+      }
+      if (!deps.canVerifyWasm()) {
+        allProbesSucceeded = false;
+        continue;
+      }
+
+      let allEventTxsCommitted = true;
+      for (const txId of txIds) {
+        if (committedTxIds.has(txId)) continue;
+        madeWasmCall = true;
+        const verdict = await deps.verifyChainTxCommitted(txId, currentCheck);
+        if (verdict === true) {
+          committedTxIds.add(txId);
+        } else {
+          allEventTxsCommitted = false;
+          if (verdict === null) allProbesSucceeded = false;
+        }
+      }
+      if (allEventTxsCommitted) {
+        verified.push(ev);
+      }
+    }
+    if (madeWasmCall && allProbesSucceeded) {
+      deps.reportWasmVerified();
+    }
+    return verified;
+  }
+
+  async function runPass(forceSecondaryPoll = false): Promise<void> {
+    const accounts = deps.getAccounts();
+    if (stopped || accounts.length === 0) return;
+
+    const fingerprint = JSON.stringify([...accounts].sort());
+    const nowMs = deps.now();
+    const snapshot = deps.getBridgeSnapshot();
+    const rewardsCfg = selectRewardsConfig(snapshot);
+    const perpsCfg = selectPerpsConfig(snapshot);
+    const predCfg = selectPredictionsConfig(snapshot);
+    const exposure = deps.getExposureFlags();
+    const accountsByKey = new Map(deps.getAccountMetas().map(a => [a.publicKey, a]));
+    const hasEvmKey = accounts.some(pk => Boolean(accountsByKey.get(pk)?.evmAddress));
+
+    const eligibility = resolveRewardsEligibility(snapshot, {
+      hasEvmKey,
+      hasPerpsExposure: exposure.hasPerpsExposure,
+      hasPredictionsExposure: exposure.hasPredictionsExposure
+    });
+
+    if (!deps.isMainnet() || !eligibility.isMainnet || rewardsCfg?.enabled === false) {
+      // Fail closed off-mainnet / under custom endpoint overrides / remote kill switch: purge in-memory UI exposure.
+      useRewardsStore.getState().resetMemory();
+      useRewardsStore.setState({ eligibility });
+      return;
+    }
+
+    const [rawPrevState, rawArchives, rawPrefs, rawCursors, rawBadges, midenRawEvents, pendingActivity] =
+      await Promise.all([
+        deps.fetchStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null),
+        deps.fetchStorage(REWARDS_ARCHIVES_STORAGE_KEY).catch(() => null),
+        deps.fetchStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => null),
+        deps.fetchStorage(REWARDS_CURSORS_STORAGE_KEY).catch(() => null),
+        deps.fetchStorage(BADGE_STORAGE_KEY).catch(() => null),
+        deps.readMidenEvents(accounts, deps.getPrices()),
+        deps.readPendingActivity(accounts)
+      ]);
+
+    if (stopped) return;
+
+    const prevState = sanitizeRewardsState(rawPrevState);
+    const archives = sanitizeSeasonArchives(rawArchives);
+    const prefs = sanitizeRewardsPrefs(rawPrefs);
+    const existingCursors: RewardsCursorsMap =
+      rawCursors && typeof rawCursors === 'object' ? (rawCursors as RewardsCursorsMap) : {};
+
+    const season = resolveActiveSeason(Math.max(nowMs, prevState?.highWaterNowMs ?? 0), rewardsCfg?.season);
+    const persistedReceipts = await deps.readPersistedSeasonReceipts(season.id);
+    const { cursors: nextCursors, updated: cursorsUpdated } = await pollSecondaryBurners(
+      nowMs,
+      season.startsAt,
+      existingCursors,
+      forceSecondaryPoll
+    );
+
+    const prevReceiptIds = new Set(persistedReceipts.map(r => r.id));
+    const verifiedMidenEvents = await filterVerifiedMidenEvents(midenRawEvents, fingerprint, prevReceiptIds);
+
+    const legacyBadgeEvents: RewardsCandidateEvent[] = [];
+    if (season.id === 'season-1') {
+      const earned = readEarnedBadges(rawBadges);
+      const alreadyCreditedSet = new Set(prevState?.legacyBadgesCredited ?? []);
+      const hasPreS1 = (kind: RewardsCandidateEvent['kind']) =>
+        verifiedMidenEvents.some(ev => ev.kind === kind && ev.settledAt < SEASON_1_START_MS);
+      const hasInS1 = (kind: RewardsCandidateEvent['kind']) =>
+        verifiedMidenEvents.some(ev => ev.kind === kind && ev.settledAt >= SEASON_1_START_MS);
+      for (const badgeId of earned) {
+        const eligibleLegacy =
+          alreadyCreditedSet.has(badgeId) ||
+          (badgeId === 'first-swap'
+            ? hasPreS1('swap') || !hasInS1('swap')
+            : badgeId === 'first-deposit'
+              ? hasPreS1('bridge-in') || !hasInS1('bridge-in')
+              : badgeId === 'first-send'
+                ? hasPreS1('send') || !hasInS1('send')
+                : true);
+        if (eligibleLegacy) {
+          legacyBadgeEvents.push({
+            kind: 'legacy-badge',
+            id: `legacy-badge:${badgeId}`,
+            badgeId,
+            accountId: accounts[0]!,
+            settledAt: season.startsAt
+          });
+        }
+      }
+    }
+
+    const combinedEvents: RewardsCandidateEvent[] = [
+      ...verifiedMidenEvents,
+      ...mergeHyperCoreEvents(persistedReceipts),
+      ...legacyBadgeEvents
+    ];
+
+    let updatedArchives = [...archives];
+    if (
+      prevState &&
+      prevState.seasonId !== season.id &&
+      prevState.totalPoints > 0 &&
+      !updatedArchives.some(a => a.seasonId === prevState.seasonId)
+    ) {
+      const rolled = buildSeasonArchive(prevState, nowMs);
+      if (rolled) updatedArchives.push(rolled);
+    }
+
+    const prevArchive =
+      updatedArchives.filter(a => a.seasonId !== season.id).sort((a, b) => b.seasonNumber - a.seasonNumber)[0] ?? null;
+
+    const claimedQuestKeys = prevState?.claimedQuestKeys ?? {};
+    const commonComputeFields = {
+      events: combinedEvents,
+      nowMs,
+      highWaterNowMs: prevState?.highWaterNowMs ?? 0,
+      claimedQuestKeys,
+      prevSeasonArchive: prevArchive,
+      perpsMaxBuilderFeeBps: perpsCfg?.maxBuilderFeeBps ?? 0,
+      predictionsMaxBuilderFeeBps: predCfg?.maxBuilderFeeBps ?? 0,
+      obsidianOmitsBuilder: rewardsCfg?.obsidianOmitsBuilder === true,
+      remoteSeasonOverride: rewardsCfg?.season
+    };
+
+    let computed = computeSeasonalRewards({
+      ...commonComputeFields,
+      questPointsInSeason: 0
+    });
+    let questEval = evaluateQuests({
+      result: computed,
+      eligibility,
+      nowMs,
+      claimedQuestKeys
+    });
+
+    if (Object.keys(questEval.claimableQuestPointsByKey).length > 0) {
+      computed = computeSeasonalRewards({
+        ...commonComputeFields,
+        questPointsInSeason: 0,
+        claimedQuestPointsByKey: questEval.claimableQuestPointsByKey
+      });
+      questEval = evaluateQuests({
+        result: computed,
+        eligibility,
+        nowMs,
+        claimedQuestKeys
+      });
+    }
+
+    const existingNotified = prevState?.notifiedKeys ?? {};
+    let finalState: RewardsPersistedState = {
+      ...computed.state,
+      notifiedKeys: { ...existingNotified },
+      pendingCount: pendingActivity.length
+    };
+
+    const notifCandidates = evaluatePendingRewardsNotifications({
+      state: finalState,
+      notifiedKeys: existingNotified,
+      prefs,
+      nowMs,
+      remoteSeasonOverride: rewardsCfg?.season
+    });
+    const newlyDispatched = await deps.notify(notifCandidates, nowMs);
+    if (Object.keys(newlyDispatched).length > 0) {
+      finalState = {
+        ...finalState,
+        notifiedKeys: { ...finalState.notifiedKeys, ...newlyDispatched }
+      };
+    }
+
+    await deps.inTurn(BADGE_STORAGE_KEY, async () => {
+      if (stopped || !(await deps.isWalletStored())) return;
+      if (JSON.stringify([...deps.getAccounts()].sort()) !== fingerprint) return;
+
+      await deps.replaceSeasonReceipts(computed.seasonId, computed.receipts);
+      await deps.putStorage(REWARDS_STATE_STORAGE_KEY, finalState);
+      if (updatedArchives.length !== archives.length) {
+        await deps.putStorage(REWARDS_ARCHIVES_STORAGE_KEY, updatedArchives);
+      }
+      if (cursorsUpdated) {
+        await deps.putStorage(REWARDS_CURSORS_STORAGE_KEY, nextCursors);
+      }
+    });
+
+    if (!stopped) {
+      useRewardsStore.getState().applySnapshot({
+        state: finalState,
+        receipts: computed.receipts,
+        quests: questEval.quests,
+        pending: pendingActivity,
+        archives: updatedArchives,
+        eligibility
+      });
+    }
+  }
+
+  async function refresh(options?: { forceSecondaryPoll?: boolean }): Promise<void> {
+    if (stopped) return;
+    dirty = true;
+    if (running) return;
+    running = true;
+    let forceNext = options?.forceSecondaryPoll === true;
+    try {
+      while (dirty && !stopped) {
+        dirty = false;
+        await runPass(forceNext);
+        forceNext = false;
+      }
+    } catch (err) {
+      if (!stopped) {
+        useRewardsStore.getState().setError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      running = false;
+    }
+  }
+
+  async function claimQuest(questIdOrKey: string): Promise<boolean> {
+    let storeState = useRewardsStore.getState();
+    if (storeState.quests.length === 0) {
+      await refresh();
+      storeState = useRewardsStore.getState();
+    }
+    const targetQuest = storeState.quests.find(q => questClaimKey(q) === questIdOrKey || q.id === questIdOrKey);
+    if (!targetQuest || !targetQuest.completed || targetQuest.claimed) return false;
+
+    const claimKey = questClaimKey(targetQuest);
+    let wrote = false;
+
+    await deps.inTurn(BADGE_STORAGE_KEY, async () => {
+      if (stopped || !(await deps.isWalletStored())) return;
+      const rawPrev = await deps.fetchStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null);
+      const prev = sanitizeRewardsState(rawPrev);
+      if (!prev) return;
+      if (prev.claimedQuestKeys[claimKey] !== undefined) return;
+      const nowMs = Math.max(deps.now(), prev.highWaterNowMs);
+      const nextState: RewardsPersistedState = {
+        ...prev,
+        claimedQuestKeys: { ...prev.claimedQuestKeys, [claimKey]: nowMs },
+        updatedAt: nowMs
+      };
+      await deps.putStorage(REWARDS_STATE_STORAGE_KEY, nextState);
+      wrote = true;
+    });
+
+    if (wrote) {
+      await refresh();
+    }
+    return wrote;
+  }
+
+  function resetMemory(): void {
+    activeIngestedEvents.clear();
+    polledSecondaryEvents.clear();
+    committedTxIds.clear();
+    lastSecondaryPollAt = 0;
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+  }
+
+  let unsubResetHook: (() => void) | null = null;
+  if (typeof registerRewardsResetHook === 'function') {
+    unsubResetHook = registerRewardsResetHook(() => resetMemory());
+  }
+
+  function stop(): void {
+    stopped = true;
+    unsubResetHook?.();
+    unsubResetHook = null;
+    resetMemory();
+  }
+
+  function start(): void {
+    stopped = false;
+    if (!unsubResetHook && typeof registerRewardsResetHook === 'function') {
+      unsubResetHook = registerRewardsResetHook(() => resetMemory());
+    }
+  }
+
+  function setRuntimeBridge(bridge: RewardsRuntimeBridge): void {
+    runtimeBridge = bridge;
+  }
+
+  return {
+    ingestPerpsSnapshot,
+    ingestPredictionsSnapshot,
+    refresh,
+    claimQuest,
+    resetMemory,
+    stop,
+    start,
+    setRuntimeBridge
+  };
+}
+
+export const rewardsEngine = createRewardsEngine();

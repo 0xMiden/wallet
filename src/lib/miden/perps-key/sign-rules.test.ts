@@ -175,6 +175,21 @@ describe('validatePerpsL1Action', () => {
         { closeOnly: false, allowedBuilder: FEE_RECIPIENT, maxBuilderFeeBps: 5 }
       ).ok
     ).toBe(false);
+    // Zero builder fee (f: 0) must be omitted rather than submitted as f: 0
+    expect(
+      validatePerpsL1Action(
+        { ...openOrder, builder: { b: USDC, f: 0 } },
+        { closeOnly: false, allowedBuilder: USDC, maxBuilderFeeBps: 5 }
+      ).ok
+    ).toBe(false);
+    // Non-finite maxBuilderFeeBps must fail closed
+    expect(
+      validatePerpsL1Action(openOrder, {
+        closeOnly: false,
+        allowedBuilder: USDC,
+        maxBuilderFeeBps: Number.NaN
+      }).ok
+    ).toBe(false);
     expect(
       validatePerpsL1Action(
         { ...openOrder, builder: { b: FEE_RECIPIENT, f: -1 } },

@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
+import { useRewardsStore } from 'lib/rewards/store';
 import { reportOperation } from 'lib/telemetry/report-operation';
 
 import { PerpsOrderEntry } from '../PerpsOrderEntry';
@@ -42,6 +43,7 @@ jest.mock('../FundingSourceDrawer', () => ({
 
 const mockEnsureAgentApproved = jest.fn().mockResolvedValue('0xagent');
 const mockUpdateLeverage = jest.fn().mockResolvedValue({});
+const mockApproveBuilderFee = jest.fn().mockResolvedValue({ ok: true });
 const mockPlaceOrder = jest.fn();
 const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
 
@@ -62,6 +64,7 @@ const mockRuntime = {
   exchangeClient: {
     ensureAgentApproved: mockEnsureAgentApproved,
     updateLeverage: mockUpdateLeverage,
+    approveBuilderFee: mockApproveBuilderFee,
     placeOrder: mockPlaceOrder
   },
   refreshSnapshot: mockRefreshSnapshot
@@ -274,7 +277,7 @@ describe('PerpsOrderEntry', () => {
     });
   });
 
-  it('forwards builder only when builderFeeConsentedBps meets perpsConfig.maxBuilderFeeBps', async () => {
+  it('approves ceiling builder fee on first non-reduceOnly order, persists consent, and skips re-approval once consented', async () => {
     const builderAddress = '0x3333333333333333333333333333333333333333';
     const prevConfig = mockRuntime.perpsConfig;
     (mockRuntime as { perpsConfig: typeof prevConfig & { builderAddress?: string } }).perpsConfig = {
@@ -284,7 +287,7 @@ describe('PerpsOrderEntry', () => {
     };
 
     try {
-      usePerpsStore.setState({ builderFeeConsentedBps: 0 });
+      usePerpsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
       const { unmount } = render(<PerpsOrderEntry coin="BTC" />);
       fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
       await act(async () => {
@@ -292,13 +295,26 @@ describe('PerpsOrderEntry', () => {
       });
 
       await waitFor(() => {
-        expect(mockPlaceOrder).toHaveBeenCalledWith(expect.objectContaining({ builder: null }));
+        expect(mockApproveBuilderFee).toHaveBeenCalledWith(
+          'mainnet',
+          'mid1acct',
+          0,
+          '0x1111111111111111111111111111111111111111',
+          builderAddress,
+          5
+        );
+        expect(mockPlaceOrder).toHaveBeenCalledWith(
+          expect.objectContaining({ builder: { address: builderAddress, feeBps: 5 } })
+        );
       });
+      expect(usePerpsStore.getState().builderFeeConsentedByAddress['0x1111111111111111111111111111111111111111']).toBe(
+        5
+      );
 
       unmount();
       mockPlaceOrder.mockClear();
+      mockApproveBuilderFee.mockClear();
 
-      usePerpsStore.setState({ builderFeeConsentedBps: 5 });
       render(<PerpsOrderEntry coin="BTC" />);
       fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
       await act(async () => {
@@ -306,12 +322,68 @@ describe('PerpsOrderEntry', () => {
       });
 
       await waitFor(() => {
+        expect(mockApproveBuilderFee).not.toHaveBeenCalled();
         expect(mockPlaceOrder).toHaveBeenCalledWith(
           expect.objectContaining({ builder: { address: builderAddress, feeBps: 5 } })
         );
       });
     } finally {
       mockRuntime.perpsConfig = prevConfig;
+      useRewardsStore.getState().resetMemory();
+    }
+  });
+
+  it('applies seasonal tier builder fee discount, omits pill at maxBuilderFeeBps=0, and omits builder on normalTpsl', async () => {
+    const builderAddress = '0x3333333333333333333333333333333333333333';
+    const prevConfig = mockRuntime.perpsConfig;
+    try {
+      // 1. maxBuilderFeeBps=0 hides fee-tier pill completely even at Gold tier
+      useRewardsStore.setState({
+        state: { feeTierId: 'gold', tierId: 'gold' } as any,
+        eligibility: { isMainnet: true } as any
+      });
+      const zeroView = render(<PerpsOrderEntry coin="BTC" />);
+      expect(screen.queryByTestId('perps-fee-tier-pill')).not.toBeInTheDocument();
+      zeroView.unmount();
+
+      // 2. maxBuilderFeeBps=5 + Gold (-60%) -> feeBps: 2, renders pill, updates estFeeBn
+      (mockRuntime as { perpsConfig: typeof prevConfig & { builderAddress?: string } }).perpsConfig = {
+        ...prevConfig,
+        maxBuilderFeeBps: 5,
+        builderAddress
+      };
+      usePerpsStore.setState({
+        builderFeeConsentedBps: 5,
+        builderFeeConsentedByAddress: { '0x1111111111111111111111111111111111111111': 5 }
+      });
+      mockPlaceOrder.mockClear();
+      const goldView = render(<PerpsOrderEntry coin="BTC" />);
+      expect(screen.getByTestId('perps-fee-tier-pill')).toHaveTextContent('-60%');
+
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+      await waitFor(() => {
+        expect(mockPlaceOrder).toHaveBeenCalledWith(
+          expect.objectContaining({ builder: { address: builderAddress, feeBps: 2 } })
+        );
+      });
+
+      // 3. normalTpsl (TP set) hides pill & omits builder completely
+      mockPlaceOrder.mockClear();
+      fireEvent.change(screen.getByTestId('perps-tp-input'), { target: { value: '105000' } });
+      expect(screen.queryByTestId('perps-fee-tier-pill')).not.toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+      await waitFor(() => {
+        expect(mockPlaceOrder).toHaveBeenCalledWith(expect.objectContaining({ grouping: 'normalTpsl', builder: null }));
+      });
+      goldView.unmount();
+    } finally {
+      mockRuntime.perpsConfig = prevConfig;
+      useRewardsStore.getState().resetMemory();
     }
   });
 

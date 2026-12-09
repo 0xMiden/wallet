@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { PageActiveContext } from 'app/layouts/page-active';
 import { computeMaxBuyShares, computeOrderReservationUsd, computeOutcomeMarketLimitCap } from 'lib/predictions/math';
 import { usePredictionsStore } from 'lib/predictions/store';
+import { useRewardsStore } from 'lib/rewards/store';
 import { navigate } from 'lib/woozie';
 
 import { PredictionsOrderEntry } from '../PredictionsOrderEntry';
@@ -444,5 +445,66 @@ describe('PredictionsOrderEntry', () => {
     await waitFor(() => expect(mockFetchMergedOrderBook).toHaveBeenCalledTimes(2));
     expect(mockSubscribeOutcomeBook).toHaveBeenCalledTimes(2);
     unmount();
+  });
+
+  it('approves ceiling fee while passing seasonal discounted fee on buy, hides pill on sell & maxBuilderFeeBps=0', async () => {
+    const prevConfig = mockRuntime.predictionsConfig;
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    try {
+      // 1. maxBuilderFeeBps = 0 hides fee pill completely
+      mockRuntime = { ...mockRuntime, predictionsConfig: { ...BASE_RUNTIME_CONFIG, maxBuilderFeeBps: 0 } };
+      act(() => {
+        useRewardsStore.setState({
+          state: { feeTierId: 'gold', tierId: 'gold' } as any,
+          eligibility: { isMainnet: true } as any
+        });
+      });
+      const vZero = render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.queryByTestId('predictions-fee-tier-pill')).not.toBeInTheDocument();
+      vZero.unmount();
+
+      // 2. maxBuilderFeeBps = 10 + Gold (-60%) -> approves ceiling 10 bps, submits effective 4 bps, shows pill
+      mockRuntime = { ...mockRuntime, predictionsConfig: { ...BASE_RUNTIME_CONFIG, maxBuilderFeeBps: 10 } };
+      act(() => {
+        usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      });
+      mockApproveBuilderFee.mockClear();
+      mockPlaceOrder.mockClear();
+
+      const vGold = render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.getByTestId('predictions-fee-tier-pill')).toHaveTextContent('-60%');
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+      });
+      await waitFor(() =>
+        expect(mockApproveBuilderFee).toHaveBeenCalledWith(
+          'testnet',
+          'mid1acct',
+          0,
+          expect.any(String),
+          BASE_RUNTIME_CONFIG.builderAddress,
+          10
+        )
+      );
+      await waitFor(() =>
+        expect(mockPlaceOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            isBuy: true,
+            builder: { address: BASE_RUNTIME_CONFIG.builderAddress, feeBps: 4 }
+          })
+        )
+      );
+      vGold.unmount();
+
+      // 3. action === 'sell' hides fee pill and omits builder cleanly
+      mockOrderSearch = '?side=0&action=sell&px=0.60';
+      const vSell = render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.queryByTestId('predictions-fee-tier-pill')).not.toBeInTheDocument();
+      vSell.unmount();
+    } finally {
+      mockRuntime = { ...mockRuntime, predictionsConfig: prevConfig };
+      useRewardsStore.getState().resetMemory();
+    }
   });
 });

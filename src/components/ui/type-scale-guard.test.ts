@@ -35,7 +35,18 @@ const FILES = [
   // under `app/pages/`.
   'screens/onboarding/common/OnboardingStepLayout.tsx',
   'screens/onboarding/common/ChooseGuardian.tsx',
-  'app/pages/RotateGuardianReview.tsx'
+  'app/pages/RotateGuardianReview.tsx',
+  'app/pages/Rewards.tsx',
+  'screens/rewards/RewardsRoot.tsx',
+  'screens/rewards/RewardsOverviewTab.tsx',
+  'screens/rewards/RewardsQuestsTab.tsx',
+  'screens/rewards/RewardsTiersTab.tsx',
+  'screens/rewards/RewardsRulesDrawer.tsx',
+  'screens/rewards/PointsReceiptDrawer.tsx',
+  'screens/rewards/SeasonShareCard.tsx',
+  'screens/rewards/SeasonRecapDrawer.tsx',
+  'screens/rewards/RewardsHomeStrip.tsx',
+  'screens/rewards/ArcadeQuestStrip.tsx'
 ];
 
 describe('type scale guard', () => {

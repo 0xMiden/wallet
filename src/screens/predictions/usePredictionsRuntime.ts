@@ -20,6 +20,7 @@ import { createPredictionVenueClient } from 'lib/predictions/venues/hyperliquid-
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PredictionsConfig } from 'lib/remote-config/schema';
 import { selectPredictionsConfig } from 'lib/remote-config/values';
+import { rewardsEngine } from 'lib/rewards/engine';
 
 const PREDICTIONS_POLL_INTERVAL_MS = 15_000;
 
@@ -436,6 +437,14 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
                   const maxTime = liveFills.reduce((max, item) => Math.max(max, item.time), sinceMs);
                   session.sinceByBurner.set(addrKey, maxTime + 1);
                   session.monitor.evaluateFills(liveFills);
+                  rewardsEngine.ingestPredictionsSnapshot({
+                    accountId: accountPublicKey,
+                    burnerAddress: burner.address,
+                    fills: liveFills,
+                    holdings: result.snapshot.holdings,
+                    settledOutcomes: latestStore.settledOutcomes,
+                    isTestnet: predictionsConfig?.isTestnet !== false
+                  });
                 }
               } catch {
                 // Non-fatal alert poll error
@@ -459,7 +468,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
       venueEntry.snapshotInFlight.set(flightKey, entry);
       await waitWithSignal(entry);
     },
-    [accountPublicKey, venueEntry]
+    [accountPublicKey, predictionsConfig?.isTestnet, venueEntry]
   );
 
   // Hydrate persisted prefs scoped by account and network

@@ -59,6 +59,7 @@ import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
 import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
+import { RewardsHomeStrip } from 'screens/rewards/RewardsHomeStrip';
 import { isHexAddress } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
@@ -670,6 +671,10 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         fundingNotes={fundingNotes}
         tokenPrices={tokenPrices}
       />
+
+      <div data-home-reveal="" className="empty:hidden">
+        <RewardsHomeStrip reveal={reveal} />
+      </div>
 
       <div data-home-reveal="" className="empty:hidden">
         <ArcadeBanner />

@@ -16,6 +16,9 @@ export const PERPS_CHANNEL_ID = 'miden_perps_alerts';
 // Predictions alert notifications occupy 3001+ and use Android VISIBILITY_PRIVATE lockscreen redaction.
 export const PREDICTIONS_NOTIFICATION_ID_BASE = 3001;
 export const PREDICTIONS_CHANNEL_ID = 'miden_predictions_alerts';
+// Seasonal Rewards notifications occupy 4001+ and use Android VISIBILITY_PRIVATE lockscreen redaction.
+export const REWARDS_NOTIFICATION_ID_BASE = 4001;
+export const REWARDS_CHANNEL_ID = 'miden_rewards_alerts';
 
 let incomingNoteTapHandler: (() => boolean) | undefined;
 
@@ -77,6 +80,18 @@ async function createNotificationChannel(): Promise<void> {
       ),
       importance: IMPORTANCE_HIGH,
       visibility: 0, // VISIBILITY_PRIVATE: redact sensitive details on lockscreen
+      vibration: true,
+      sound: 'default'
+    });
+    await LocalNotifications.createChannel({
+      id: REWARDS_CHANNEL_ID,
+      name: resolveNotificationCopy('rewardsNotificationChannelName', 'Seasonal Rewards'),
+      description: resolveNotificationCopy(
+        'rewardsNotificationChannelDescription',
+        'Privacy-preserving seasonal tier, streak, and recap alerts'
+      ),
+      importance: IMPORTANCE_HIGH,
+      visibility: 0, // VISIBILITY_PRIVATE: redact details on lockscreen
       vibration: true,
       sound: 'default'
     });
@@ -220,6 +235,41 @@ export async function showPredictionsAlertNotification(
     });
   } catch (error) {
     console.error('[NativeNotifications] Error showing Predictions alert:', error);
+  }
+}
+
+/**
+ * Schedules a privacy-redacted Seasonal Rewards local notification on iOS/Android.
+ */
+export async function showRewardsAlertNotification(
+  idOffset: number,
+  title: string,
+  body: string,
+  route = '/rewards'
+): Promise<void> {
+  if (!isMobile()) return;
+  const safeRoute = route.startsWith('/rewards') ? route : '/rewards';
+  const clampedOffset = Math.min(999, Math.max(0, Math.trunc(idOffset)));
+  const id = REWARDS_NOTIFICATION_ID_BASE + clampedOffset;
+  try {
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id,
+          title,
+          body,
+          schedule: { at: new Date(Date.now() + 100) },
+          autoCancel: true,
+          channelId: REWARDS_CHANNEL_ID,
+          extra: {
+            type: 'rewards_alert',
+            navigateTo: safeRoute
+          }
+        }
+      ]
+    });
+  } catch (error) {
+    console.error('[NativeNotifications] Error showing Rewards alert:', error);
   }
 }
 

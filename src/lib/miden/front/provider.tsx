@@ -21,6 +21,13 @@ import { isExtension } from 'lib/platform';
 import { PriceProvider } from 'lib/prices';
 import { PropsWithChildren } from 'lib/props-with-children';
 import { followEffectiveNetwork } from 'lib/remote-config/runtime';
+import { RewardsEngineManager } from 'lib/rewards/RewardsEngineManager';
+import {
+  REWARDS_ARCHIVES_STORAGE_KEY,
+  REWARDS_CURSORS_STORAGE_KEY,
+  REWARDS_PREFS_STORAGE_KEY,
+  REWARDS_STATE_STORAGE_KEY
+} from 'lib/rewards/types';
 import { mirrorBackgroundSettings } from 'lib/settings/helpers';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
@@ -57,6 +64,10 @@ const preloadedStorageKeys = () => [
   NETWORK_STORAGE_ID,
   BADGE_STORAGE_KEY,
   BADGE_SEEN_STORAGE_KEY,
+  REWARDS_STATE_STORAGE_KEY,
+  REWARDS_PREFS_STORAGE_KEY,
+  REWARDS_ARCHIVES_STORAGE_KEY,
+  REWARDS_CURSORS_STORAGE_KEY,
   // SeedBackupGate's SEED_BACKUP_REQUIRED_KEY and WALLET_PROMPTS_STORAGE_KEY, read above every local Suspense
   // boundary. Spelled out: the gate's module imports this one through the front barrel.
   'seed_backup_required_v1',
@@ -252,6 +263,7 @@ const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
             <MidenNameWatcher />
             <BridgeIntentWatcher />
             <BadgeIssuanceManager />
+            <RewardsEngineManager />
             {/* Startup recovery for transactions orphaned by an app kill. No-op on
                 the extension, where the service worker's `setupTransactionProcessor`
                 already does this. */}

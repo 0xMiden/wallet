@@ -27,7 +27,13 @@ function coldFallbackParent(pathname: string): string | undefined {
       return parent;
     }
   }
-  if (pathname === '/settings' || pathname.startsWith('/settings/') || pathname === '/me/badges') {
+  if (
+    pathname === '/settings' ||
+    pathname.startsWith('/settings/') ||
+    pathname === '/me/badges' ||
+    pathname === '/rewards' ||
+    pathname.startsWith('/rewards/')
+  ) {
     return '/me';
   }
   return undefined;

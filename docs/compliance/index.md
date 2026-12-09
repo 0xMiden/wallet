@@ -32,6 +32,8 @@ Asset layer. Assets issued on Miden may carry on-chain compliance controls enfor
 
 Legal process. Requests from law enforcement and asset-restriction orders are received and serviced by Miden at ops@miden.team, with the cooperation of relevant service providers. Miden complies with lawful reporting requests in coordination with law enforcement.
 
+Seasonal Rewards eligibility and regional feature gating. Local Seasonal Rewards track settled Miden mainnet activity only and respect the same application-layer and geographic availability gates described above: restricted or disabled features cannot qualify or execute actions for seasonal progress when unavailable in your jurisdiction, and non-mainnet testing networks never unlock live mainnet fee tiers.
+
 ## Part II - Prohibited-User Disclosure
 
 The Miden network's hosted services, Bread Wallet, the Faucet, the Bridge UI, and any Miden-hosted frontend, and compliance-controlled assets such as USDCx may not be used by Prohibited Users, as defined in the Sanctions Compliance Statement. By using these services, you represent that you are not a Prohibited User and are not acting on behalf of one.

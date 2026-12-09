@@ -315,6 +315,7 @@ describe('usePerpsStore', () => {
         proMode: true,
         slippageBps: 120,
         builderFeeConsentedBps: 4,
+        builderFeeConsentedByAddress: {},
         acceptedTermsVersion: 'v9',
         hasRestoredBurners: true
       });
@@ -438,15 +439,20 @@ describe('usePerpsStore', () => {
       listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: {}, newValue: { proMode: true } } }, 'local');
       expect(isolatedStore.getState().acceptedTermsVersion).toBe('v4');
 
-      // Local removal (newValue === undefined) resets all 5 persisted prefs immediately.
+      // Local removal (newValue === undefined) resets all persisted prefs immediately.
       listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: { proMode: true }, newValue: undefined } }, 'local');
       expect(isolatedStore.getState()).toMatchObject({
         proMode: false,
         slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
         builderFeeConsentedBps: 0,
+        builderFeeConsentedByAddress: {},
         acceptedTermsVersion: undefined,
         hasRestoredBurners: false
       });
+
+      // Per-burner builder fee consent isolation
+      isolatedStore.getState().setBuilderFeeConsent(5, B0);
+      expect(isolatedStore.getState().builderFeeConsentedByAddress).toEqual({ [B0.toLowerCase()]: 5 });
     });
   });
 });

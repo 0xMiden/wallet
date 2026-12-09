@@ -124,3 +124,39 @@ it('removes details when the catalog changes and shows loading before an empty s
   expect(screen.getByText('arcadeNoGames')).toBeInTheDocument();
   expect(onOpen).not.toHaveBeenCalled();
 });
+
+it('appends ArcadeQuestStrip after arcade-game-list strictly when an active Arcade quest exists', () => {
+  const { useRewardsStore } = jest.requireActual('lib/rewards/store');
+  useRewardsStore.setState({
+    isHydrated: true,
+    quests: [
+      {
+        id: 'eco-arcade',
+        category: 'ecosystem',
+        periodKey: 'season-1',
+        titleKey: 'rewardsQuestEcosystemArcadeTitle',
+        descriptionKey: 'rewardsQuestEcosystemArcadeDesc',
+        points: 50,
+        current: 0,
+        target: 1,
+        completed: false,
+        claimed: false,
+        actionTarget: 'arcade',
+        actionRoute: '/arcade'
+      }
+    ]
+  });
+
+  try {
+    render(<ArcadeLanding catalog={catalog} pending={false} onOpen={jest.fn()} />);
+    const children = screen.getByTestId('arcade-landing').children;
+    expect(children[0]).toHaveAttribute('data-testid', 'arcade-featured');
+    expect(children[1]).toHaveAttribute('data-testid', 'arcade-quick-actions');
+    expect(children[2]).toHaveAttribute('data-testid', 'arcade-game-list');
+    expect(children[3]).toHaveAttribute('data-testid', 'arcade-quest-strip');
+    fireEvent.click(screen.getByTestId('arcade-quest-strip'));
+    expect(navigate).toHaveBeenCalledWith('/rewards/quests');
+  } finally {
+    useRewardsStore.setState({ isHydrated: false, quests: [] });
+  }
+});

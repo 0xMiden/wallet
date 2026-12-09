@@ -13,6 +13,7 @@ const mockPortfolioObservationsClear = jest.fn();
 const mockPositionEventsClear = jest.fn();
 const mockPerpsTransfersClear = jest.fn();
 const mockPredictionsTransfersClear = jest.fn();
+const mockRewardsReceiptsClear = jest.fn();
 jest.mock('lib/miden/repo', () => ({
   db: {
     delete: () => mockDbDelete(),
@@ -33,6 +34,9 @@ jest.mock('lib/miden/repo', () => ({
   },
   predictionsTransfers: {
     clear: () => mockPredictionsTransfersClear()
+  },
+  rewardsReceipts: {
+    clear: () => mockRewardsReceiptsClear()
   }
 }));
 
@@ -114,6 +118,7 @@ import {
   PLATFORM_RESET_STORAGE_KEY,
   PLATFORM_UNLOCK_STORAGE_KEY
 } from 'lib/platform-auth/types';
+import { REWARDS_ALL_KV_KEYS } from 'lib/rewards/types';
 import { ACTIVITY_READ_STORAGE_KEY } from 'lib/settings/constants';
 import { onStorageCleared } from 'lib/storage-cleared';
 
@@ -148,6 +153,7 @@ beforeEach(() => {
     mockPositionEventsClear,
     mockPerpsTransfersClear,
     mockPredictionsTransfersClear,
+    mockRewardsReceiptsClear,
     mockBrowserStorageRemove,
     mockForgetDeveloperNetworkChoice,
     _g.__resetTest.prefStub.remove
@@ -220,10 +226,12 @@ describe('clearStorage', () => {
     await clearStorage(false);
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     await clearStorage();
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(2);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(2);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(2);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
   });
@@ -538,6 +546,7 @@ describe('resetStorageDestructive', () => {
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
   });
 
   it('still drops the developer network choice, and rejects with the delete error, when the delete rejects', async () => {
@@ -652,6 +661,7 @@ describe('clearClientStorage', () => {
     await clearClientStorage();
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
 
@@ -714,6 +724,9 @@ describe('clearClientStorageAfterRestore', () => {
     localStorage.setItem('miden_wallet_vault_key_password', 'new-pw-key');
     localStorage.setItem('miden_wallet_vault_check', 'new-check');
     localStorage.setItem('miden_wallet_accounts', 'new-accounts');
+    for (const rewardsKey of REWARDS_ALL_KV_KEYS) {
+      localStorage.setItem(`${DESKTOP_STORAGE_PREFIX}${rewardsKey}`, JSON.stringify({ leaked: true }));
+    }
     localStorage.setItem('ui_cache', 'stale-ui');
     sessionStorage.setItem('open-link:taken', '["com.miden.wallet://open?url=https%3A%2F%2Flive.example%2F"]');
     sessionStorage.setItem('open-link:pending', 'https://bread.miden.xyz/open#url=https%3A%2F%2Fheld.example%2F');
@@ -733,6 +746,7 @@ describe('clearClientStorageAfterRestore', () => {
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
 
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(Object.keys(localStorage).sort()).toEqual([
       'miden_wallet_accounts',
@@ -776,6 +790,7 @@ describe('clearClientStorageAfterRestore', () => {
     expect(sessionStorage.getItem('draft')).toBeNull();
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(mockReread).toHaveBeenCalledTimes(1);
     expect(cleared).toHaveBeenCalledTimes(1);

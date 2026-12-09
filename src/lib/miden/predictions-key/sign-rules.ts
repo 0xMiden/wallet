@@ -151,11 +151,17 @@ export function validatePredictionsL1Action(
       if (!opts.allowedBuilder || action.builder.b.toLowerCase() !== opts.allowedBuilder.toLowerCase()) {
         return { ok: false, reason: 'Builder address does not match approved configuration' };
       }
-      const maxTenths = opts.maxBuilderFeeBps !== undefined ? Math.floor(opts.maxBuilderFeeBps * 10) : 0;
+      const maxTenths =
+        opts.maxBuilderFeeBps !== undefined &&
+        typeof opts.maxBuilderFeeBps === 'number' &&
+        Number.isFinite(opts.maxBuilderFeeBps) &&
+        opts.maxBuilderFeeBps >= 0
+          ? Math.floor(opts.maxBuilderFeeBps * 10)
+          : 0;
       if (
         typeof action.builder.f !== 'number' ||
         !Number.isSafeInteger(action.builder.f) ||
-        action.builder.f < 0 ||
+        action.builder.f <= 0 ||
         action.builder.f > maxTenths
       ) {
         return { ok: false, reason: 'Order builder fee exceeds configured cap' };
@@ -254,6 +260,9 @@ export function validatePredictionsUserAction(
       }
       if (typeof action.builder !== 'string' || action.builder.toLowerCase() !== opts.allowedBuilder.toLowerCase()) {
         return { ok: false, reason: 'approveBuilderFee builder does not match configured builder' };
+      }
+      if (!Number.isSafeInteger(opts.maxBuilderFeeBps) || opts.maxBuilderFeeBps < 0) {
+        return { ok: false, reason: 'Invalid approveBuilderFee cap configuration' };
       }
       const feeTenthsBps = parseFeeRateTenthsOfBps(action.maxFeeRate);
       if (feeTenthsBps === null) {

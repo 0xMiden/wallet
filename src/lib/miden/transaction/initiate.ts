@@ -24,7 +24,8 @@ import {
   getActiveOverride,
   getEffectiveNetworkName,
   hasCustomEndpointOverride,
-  isNoteTransportConfigured
+  isNoteTransportConfigured,
+  provenBadgeNetwork
 } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, getNativeAssetId } from 'lib/miden-chain/native-asset';
 import { nearIntentsEvmChainId } from 'lib/one-click/chains';
@@ -1314,36 +1315,37 @@ export const initiateBridgedSendTransaction = async (
     dbTransaction.noteType = NoteTypeEnum.Public;
   }
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
+  const rowWithProvenance = { ...dbTransaction, badgeNetwork: provenBadgeNetwork() };
   try {
     if ((operation && walletScope) || epochReviewedOutput !== undefined) {
       await queueOutgoingTransaction(
-        dbTransaction,
-        spendsOf(dbTransaction),
+        rowWithProvenance,
+        spendsOf(rowWithProvenance),
         spendingLimitAuthorization,
         undefined,
         async () => {
           if (operation && walletScope) {
-            dbTransaction.extraInputs.bridgeOperation = await prepareBridgeOperation(
-              dbTransaction,
+            rowWithProvenance.extraInputs.bridgeOperation = await prepareBridgeOperation(
+              rowWithProvenance,
               operation,
               walletScope
             );
           }
           if (epochReviewedOutput !== undefined) {
-            assertEpochReviewedOutput(dbTransaction.extraInputs.epochReviewedOutput);
-            if (!operation) assertCompactEpochScope(dbTransaction.extraInputs.epochReviewedOutput);
+            assertEpochReviewedOutput(rowWithProvenance.extraInputs.epochReviewedOutput);
+            if (!operation) assertCompactEpochScope(rowWithProvenance.extraInputs.epochReviewedOutput);
           }
         }
       );
     } else {
-      await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
+      await queueOutgoingTransaction(rowWithProvenance, spendsOf(rowWithProvenance), spendingLimitAuthorization);
     }
   } catch (error) {
     if (error instanceof BridgeOperationAlreadyAdmittedError) return error.rowId;
     throw error;
   }
 
-  return dbTransaction.id;
+  return rowWithProvenance.id;
 };
 
 /**
@@ -1386,8 +1388,9 @@ export const initiateEarnDepositTransaction = async (
   );
   dbTransaction.extraInputs.epochAllocatorUrl = epochAllocatorUrl;
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
-  await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
-  return dbTransaction.id;
+  const rowWithProvenance = { ...dbTransaction, badgeNetwork: provenBadgeNetwork() };
+  await queueOutgoingTransaction(rowWithProvenance, spendsOf(rowWithProvenance), spendingLimitAuthorization);
+  return rowWithProvenance.id;
 };
 
 export interface InitiateRegisterNameArgs {
@@ -1568,7 +1571,7 @@ export const initiateEarnWithdrawTransaction = async (
     protocol,
     chainId
   );
-  await Repo.transactions.add(dbTransaction);
+  await Repo.transactions.add({ ...dbTransaction, badgeNetwork: provenBadgeNetwork() });
   return dbTransaction.id;
 };
 

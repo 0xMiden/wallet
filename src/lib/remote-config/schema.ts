@@ -1,4 +1,5 @@
 import type { MidenNameDeployment } from 'lib/miden/name/deployment';
+import type { RewardsRemoteConfig, RewardsRemoteSeasonOverride } from 'lib/rewards/types';
 import { isRecord, isStrictVersion } from 'lib/update/guards';
 import { SUPPORTED_CHAINS } from 'lib/walletconnect/config';
 
@@ -281,6 +282,7 @@ export interface BridgeConfig {
   perps?: PerpsConfig;
   predictions?: PredictionsConfig;
   updates?: UpdatesConfig;
+  rewards?: RewardsRemoteConfig;
 }
 
 export type PerpsPlatform = 'ios' | 'android' | 'extension' | 'desktop';
@@ -1222,6 +1224,43 @@ function readUpdates(value: unknown): UpdatesConfig | undefined {
   return { hardBreakpoints: Array.from(new Set(hardBreakpoints)) };
 }
 
+/** Fail-safe parser for optional Seasonal Rewards config; never throws or invalidates BridgeConfig. */
+export function readRewards(value: unknown): RewardsRemoteConfig | undefined {
+  if (!isRecord(value) || typeof value.enabled !== 'boolean') return undefined;
+  let season: RewardsRemoteSeasonOverride | undefined;
+  if (value.season !== undefined) {
+    if (!isRecord(value.season)) return undefined;
+    const { id, number: num, startsAt, endsAt } = value.season;
+    if (
+      typeof id !== 'string' ||
+      !id.trim() ||
+      typeof num !== 'number' ||
+      !Number.isInteger(num) ||
+      num < 1 ||
+      typeof startsAt !== 'number' ||
+      !Number.isSafeInteger(startsAt) ||
+      typeof endsAt !== 'number' ||
+      !Number.isSafeInteger(endsAt) ||
+      endsAt <= startsAt
+    ) {
+      return undefined;
+    }
+    season = { id: id.trim(), number: num, startsAt, endsAt };
+  }
+  const obsidianOmitsBuilder =
+    value.obsidianOmitsBuilder === undefined
+      ? undefined
+      : typeof value.obsidianOmitsBuilder === 'boolean'
+        ? value.obsidianOmitsBuilder
+        : undefined;
+  if (value.obsidianOmitsBuilder !== undefined && obsidianOmitsBuilder === undefined) return undefined;
+  return {
+    enabled: value.enabled,
+    ...(season === undefined ? {} : { season }),
+    ...(obsidianOmitsBuilder === undefined ? {} : { obsidianOmitsBuilder })
+  };
+}
+
 function readConfig(
   body: unknown,
   network: string,
@@ -1295,6 +1334,7 @@ function readConfig(
     };
   });
   const updates = readUpdates(body.updates);
+  const rewards = readRewards(body.rewards);
   return {
     network,
     version,
@@ -1344,7 +1384,8 @@ function readConfig(
     ...(predictions === undefined ? {} : { predictions }),
     ...(midenName === undefined ? {} : { midenName }),
     ...(geo === undefined ? {} : { geo }),
-    ...(updates === undefined ? {} : { updates })
+    ...(updates === undefined ? {} : { updates }),
+    ...(rewards === undefined ? {} : { rewards })
   };
 }
 

@@ -222,7 +222,7 @@ describe('transactions upgrades', () => {
     expect(byId['restored-spent']).toMatchObject({ relayAttempts: 4, nextRelayAt: now + 1800 });
     expect(byId['undelivered-unspent']).toMatchObject({ relayAttempts: 2, nextRelayAt: now + 1800 });
     for (const row of Object.values(byId)) expect(row).not.toHaveProperty('badgeEvidenceRevision');
-    expect(repo!.db.verno).toBe(3.9);
+    expect(repo!.db.verno).toBe(4);
 
     repo!.db.close();
     await Dexie.delete(DB_NAME);
@@ -269,7 +269,7 @@ describe('transactions upgrades', () => {
     });
 
     await repo!.db.open();
-    expect(repo!.db.verno).toBe(3.9);
+    expect(repo!.db.verno).toBe(4);
     expect(written).toEqual([]);
     expect((await repo!.transactions.get('send-v33'))?.resultBytes).toBeDefined();
     expect(await repo!.spendingLimits.get('acc')).toMatchObject({ limit: '50' });
@@ -359,5 +359,51 @@ describe('transactions upgrades', () => {
       repo!.db.close();
       await Dexie.delete(DB_NAME);
     }
+  });
+
+  it('upgrades a populated 3.9 database to v4 adding rewardsReceipts without rewriting transaction blobs', async () => {
+    await Dexie.delete(DB_NAME);
+    let repo: typeof import('./repo');
+    jest.isolateModules(() => {
+      repo = require('./repo');
+    });
+
+    const legacy = new Dexie(DB_NAME);
+    legacy.version(3.9).stores({
+      transactions:
+        'id,accountId,transactionId,initiatedAt,completedAt,noteId,*noteIds,noteDelivery,extraInputs.destinationAddress,extraInputs.swapOrderTxId,spendingLimitAuthorizationId,type,[badgeNetwork+status+type],[badgeNetwork+status+type+badgeEvidenceRevision],[recoveredBadgeNetwork+status+type+badgeEvidenceRevision],status,[status+type],[status+completedAt],*heldNoteIds,recipientEvidence,recipientEvidencePending',
+      spendingLimits: 'accountId,revision',
+      portfolioObservations:
+        '[accountId+network+rpcUrl+currency+bucket],[accountId+network+rpcUrl+currency+capturedAt]',
+      positionEvents: '++seq,&key,txId,[accountId+network+faucetId+seq],[accountId+network+eventAt]',
+      recipientHistory: 'id',
+      perpsTransfers: repo!.PERPS_TRANSFERS_V3_8_STORE,
+      predictionsTransfers: repo!.PREDICTIONS_TRANSFERS_V3_9_STORE
+    });
+    await legacy.open();
+    await legacy.table('transactions').put({ ...bigRow('v39-row', 'send'), status: 2, badgeNetwork: 'mainnet' });
+    await legacy.table('predictionsTransfers').put({
+      id: 'pred-v39',
+      accountId: 'acc',
+      burnerIndex: 0,
+      status: 'completed',
+      createdAt: 100
+    });
+    legacy.close();
+
+    const written: string[] = [];
+    repo!.transactions.hook('updating', (_mods, primKey) => {
+      written.push(String(primKey));
+    });
+
+    await repo!.db.open();
+    expect(repo!.db.verno).toBe(4);
+    expect(written).toEqual([]);
+    expect((await repo!.transactions.get('v39-row'))?.resultBytes).toEqual(new Uint8Array(1024));
+    expect(await repo!.predictionsTransfers.get('pred-v39')).toMatchObject({ status: 'completed' });
+    await expect(repo!.rewardsReceipts.count()).resolves.toBe(0);
+
+    repo!.db.close();
+    await Dexie.delete(DB_NAME);
   });
 });

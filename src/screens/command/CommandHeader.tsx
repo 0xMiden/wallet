@@ -5,16 +5,21 @@ import { useTranslation } from 'react-i18next';
 
 import { useHasUnreadActivity } from 'app/hooks/useHasUnreadActivity';
 import { ReactComponent as BreadLogo } from 'app/icons/brand/new-bread.svg';
-import { IconName } from 'app/icons/v2';
+import { Icon, IconName } from 'app/icons/v2';
 import { NetworkChip } from 'components/NetworkChip';
 import { IconButton } from 'components/ui/IconButton';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
-import { subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import { getBridgeConfigSnapshot, subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import { selectRewardsConfig } from 'lib/remote-config/values';
+import { useRewardsStore } from 'lib/rewards/store';
+import { formatRewardsTierLabel, tierForPoints } from 'lib/rewards/tiers';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
+import { TIER_VISUAL_STYLES } from 'screens/rewards/tier-styles';
 
 export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactElement {
   const { t } = useTranslation();
@@ -28,6 +33,15 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
   );
   const identityCurrent = ready && account?.publicKey === scope.accountId && scopeCurrent;
   const network = identityCurrent ? networks?.find(item => item.id === scope.network) : undefined;
+  const bridgeSnapshot = useSyncExternalStore(subscribeBridgeConfig, getBridgeConfigSnapshot);
+  const rewardsConfig = selectRewardsConfig(bridgeSnapshot);
+  const showRewardsPill = identityCurrent && rewardsConfig?.enabled !== false;
+  const rewardsState = useRewardsStore(state => state.state);
+  const rewardsQuests = useRewardsStore(state => state.quests);
+  const rewardsPoints = rewardsState?.totalPoints ?? 0;
+  const rewardsTierId = rewardsState?.tierId ?? tierForPoints(rewardsPoints).id;
+  const rewardsTierStyle = TIER_VISUAL_STYLES[rewardsTierId];
+  const hasClaimableRewards = rewardsQuests.some(q => q.completed && !q.claimed);
   return (
     <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-hairline bg-fill/40 px-4 py-3 sm:px-8 lg:px-12 lg:py-5">
       <button
@@ -44,6 +58,28 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
             <span className="max-w-full truncate">{account.name}</span>
             <NetworkChip kind="miden" label={network.name} />
           </div>
+        )}
+        {showRewardsPill && (
+          <button
+            type="button"
+            data-testid="command-rewards-pill"
+            aria-label={t('rewardsCommandAria')}
+            onClick={() => navigate('/rewards')}
+            className="relative inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-page px-3 text-pill text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint-ink dark:focus-visible:ring-accent-primary"
+          >
+            <Icon name={IconName.ProfileBadge} size="sm" className={rewardsTierStyle.inkClass} aria-hidden="true" />
+            <span>{t('rewardsTitle')}</span>
+            <span className={cn('rounded-full px-1.5 py-0.5 text-tag font-bold', rewardsTierStyle.badgeClass)}>
+              {formatRewardsTierLabel(rewardsTierId, t)}
+            </span>
+            <UnreadDot
+              unread={hasClaimableRewards}
+              placement="badge"
+              label={t('rewardsClaimableNotice')}
+              data-testid="command-rewards-unread"
+              className="top-0.5 right-0.5 ring-0"
+            />
+          </button>
         )}
         <div className="relative shrink-0">
           <IconButton
