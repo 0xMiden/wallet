@@ -3,14 +3,18 @@ import {
   encodeAbiParameters,
   encodeFunctionData,
   formatUnits,
+  isAddress,
   padHex,
   parseUnits,
   zeroAddress,
+  zeroHash,
   type Address,
   type Hex
 } from 'viem';
 import { arbitrum, arbitrumSepolia, mainnet, sepolia } from 'viem/chains';
 
+import { field, unsignedDecimal } from 'lib/bridge/providers/xreserve/cctp-schema';
+import { postCircleJson } from 'lib/bridge/providers/xreserve/circle-http';
 import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch';
 import { fetchRelayAccount, fetchRelayJob, fetchRelayQuote, submitRelay } from 'lib/evm-relay/client';
 import type { RelayAuthorization } from 'lib/evm-relay/types';
@@ -54,8 +58,13 @@ export const PERPS_CCTP_MIN_DEPOSIT_USD = 2;
 export const PERPS_CCTP_MIN_WITHDRAW_USD = 2.5;
 
 const ARBITRUM_CIRCLE_DOMAIN = 3;
-const CCTP_FORWARD_MAX_FEE_UNITS = 300_000n;
+const CCTP_FORWARD_MAX_FEE_UNITS = 500_000n;
+const CCTP_ARRIVAL_FEE_TOLERANCE_BPS = 200n;
 const MIN_CCTP_BURN_UNITS = 1_000_000n;
+const SMALL_BURN_QUOTE_THRESHOLD_UNITS = 5_000_000n;
+const SUBMITTED_PARTIAL_ARRIVAL_GRACE_MS = 600_000;
+const SUBMITTED_UNARRIVED_TTL_MS = 3_600_000;
+const ARBITRUM_RELAY_ESTIMATE_FEE_USD = '0.025';
 const DEFAULT_RELAY_DEADLINE_SEC = 10 * 60;
 const RELAY_JOB_ID_REGEX = /^0x[0-9a-fA-F]{64}$/;
 const CLOSE_ONLY_REFUND_NOTE = 'Returning Arbitrum USDC to Miden (Close-Only mode)';
@@ -67,6 +76,97 @@ function isValidRelayJobId(value: string | undefined): value is Hex {
   return typeof value === 'string' && RELAY_JOB_ID_REGEX.test(value);
 }
 
+export interface QuoteXReserveDepositExitParams {
+  amountUnits: bigint;
+  faucetId: string;
+  midenAccount: string;
+  burnerAddress: Address;
+  destinationChainId: number;
+  destinationUsdc: Address;
+  snapshot: BridgeConfigSnapshot;
+}
+
+/**
+ * Pure-TS Miden-to-Arbitrum xReserve withdrawal quote helper using `midenAccountRefToXReserveRecipient`
+ * without requiring SDK WASM initialization on the UI thread.
+ */
+export async function quoteXReserveDepositExit({
+  amountUnits,
+  faucetId,
+  midenAccount,
+  burnerAddress,
+  destinationChainId,
+  destinationUsdc,
+  snapshot
+}: QuoteXReserveDepositExitParams): Promise<{ feeUsd: string; receivedUsd: string } | null> {
+  const cfg = snapshot.config;
+  const usdcxProvider = cfg?.['bridge-providers']?.usdcx;
+  const xReserveEntry = Object.values(cfg?.supportedEvmChains ?? {}).find(
+    entry => entry.bridges.usdcx?.deposit?.route === 'xreserve'
+  );
+  const arbEntry = Object.values(cfg?.supportedEvmChains ?? {}).find(entry => entry.chainId === destinationChainId);
+  const destinationDomain = arbEntry?.bridges.usdcx?.domain ?? ARBITRUM_CIRCLE_DOMAIN;
+  const attestationApi = usdcxProvider?.attestationUrl?.trim();
+  const midenDomain = usdcxProvider?.midenDomain;
+  if (
+    !attestationApi ||
+    typeof midenDomain !== 'number' ||
+    !xReserveEntry?.bridges.usdcx ||
+    !isAddress(burnerAddress)
+  ) {
+    return null;
+  }
+  const recipient = padHex(burnerAddress, { size: 32 }).toLowerCase();
+  const token = padHex(destinationUsdc, { size: 32 }).toLowerCase();
+  const depositor = midenAccountRefToXReserveRecipient(midenAccount).toLowerCase();
+  const remoteToken = midenAccountRefToXReserveRecipient(faucetId).toLowerCase();
+  const body = await postCircleJson(`${attestationApi.replace(/\/+$/, '')}/v1/prepare-withdrawal`, {
+    batches: [
+      {
+        token: 'USDC',
+        remoteDomain: midenDomain,
+        remoteDepositor: depositor,
+        finalDestinationDomain: destinationDomain,
+        finalDestinationRecipient: recipient,
+        valueIncludingFees: formatUnits(amountUnits, 6),
+        useCircleForwarding: true,
+        forwardingOptions: { maxFee: '0.300000', usesFastFinality: true }
+      }
+    ]
+  });
+  const batches = field(body, 'batches');
+  const intents = Array.isArray(batches) && batches.length === 1 ? field(batches[0], 'burnIntents') : undefined;
+  const intent = Array.isArray(intents) && intents.length === 1 ? intents[0] : undefined;
+  const spec = field(intent, 'spec');
+  const hook = field(spec, 'hookData');
+  const fee = field(intent, 'maxFee');
+  const payout = field(spec, 'value');
+  const matches = (candidate: unknown, expected: string) =>
+    typeof candidate === 'string' && candidate.toLowerCase() === expected;
+  if (
+    field(spec, 'version') !== 1 ||
+    field(spec, 'sourceDomain') !== xReserveEntry.bridges.usdcx.domain ||
+    field(spec, 'destinationDomain') !== destinationDomain ||
+    !matches(field(spec, 'destinationRecipient'), recipient) ||
+    !matches(field(spec, 'destinationToken'), token) ||
+    field(hook, 'remoteDomain') !== midenDomain ||
+    !matches(field(hook, 'remoteDepositor'), depositor) ||
+    !matches(field(hook, 'remoteToken'), remoteToken) ||
+    !matches(field(hook, 'forwardingContractAddress'), zeroHash) ||
+    field(hook, 'forwardingCalldata') !== '0x' ||
+    !unsignedDecimal(fee) ||
+    !unsignedDecimal(payout) ||
+    BigInt(payout) <= 0n ||
+    BigInt(payout) + BigInt(fee) !== amountUnits
+  ) {
+    throw new Error('Circle withdrawal quote terms changed');
+  }
+  return {
+    feeUsd: formatUnits(BigInt(fee), 6),
+    receivedUsd: formatUnits(BigInt(payout), 6)
+  };
+}
+
 export interface UsdcxCctpArbitrumAdapterDeps {
   exchangeClient: PerpsExchangeClient;
   infoClient?: PerpsInfoClient;
@@ -74,6 +174,9 @@ export interface UsdcxCctpArbitrumAdapterDeps {
   estimateBurnFee?: typeof estimateUsdcxBurnFeeReserve;
   initiateBurn?: typeof initiateUsdcxBurn;
   getUsdcxFaucetId?: typeof requireUsdcxFaucetId;
+  quoteXReserveExit?: (
+    params: QuoteXReserveDepositExitParams
+  ) => Promise<{ feeUsd: string; receivedUsd: string } | null>;
   fetchCctpQuote?: (params: {
     sourceDomain: number;
     destinationDomain: number;
@@ -309,11 +412,28 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
           6
         )
       : parseUnits(row.amountUsd, 6);
+    const quotedBridgeFeeUsd = isWithdrawRow
+      ? new BigNumber(0)
+      : BigNumber.max(
+          0,
+          new BigNumber(row.feeUsd ?? ARBITRUM_RELAY_ESTIMATE_FEE_USD).minus(ARBITRUM_RELAY_ESTIMATE_FEE_USD)
+        );
+    const quotedBridgeFeeUnits = isWithdrawRow
+      ? 0n
+      : parseUnits(formatPerpsDecimal(quotedBridgeFeeUsd.decimalPlaces(6, BigNumber.ROUND_CEIL)), 6);
+    const expectedArrivalUnits =
+      requestedUnits > quotedBridgeFeeUnits + MIN_CCTP_BURN_UNITS
+        ? requestedUnits - quotedBridgeFeeUnits
+        : MIN_CCTP_BURN_UNITS;
+    const bpsAllowanceUnits = (expectedArrivalUnits * CCTP_ARRIVAL_FEE_TOLERANCE_BPS) / 10_000n;
+    const arrivalAllowanceUnits =
+      bpsAllowanceUnits > CCTP_FORWARD_MAX_FEE_UNITS ? bpsAllowanceUnits : CCTP_FORWARD_MAX_FEE_UNITS;
     const minArrivalUnits = isWithdrawRow
       ? requestedUnits
-      : requestedUnits > CCTP_FORWARD_MAX_FEE_UNITS + MIN_CCTP_BURN_UNITS
-        ? requestedUnits - CCTP_FORWARD_MAX_FEE_UNITS
+      : expectedArrivalUnits > arrivalAllowanceUnits + MIN_CCTP_BURN_UNITS
+        ? expectedArrivalUnits - arrivalAllowanceUnits
         : MIN_CCTP_BURN_UNITS;
+    let partialSubmittedReadyToSweep = false;
     if (balance === 0n || balance < minArrivalUnits) {
       if (row.status === 'pending' && row.restoredFromBackup !== true && !isValidRelayJobId(row.externalId)) {
         const ageMs = getNow() - row.createdAt;
@@ -355,8 +475,22 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         } else if (!row.midenTxId && ageMs >= PENDING_UNCONFIRMED_TTL_MS) {
           return { status: 'failed', errorMessage: 'Pending deposit timed out without Miden burn submission' };
         }
+      } else if (
+        row.status === 'submitted' &&
+        row.direction === 'deposit' &&
+        row.restoredFromBackup !== true &&
+        !isValidRelayJobId(row.externalId)
+      ) {
+        const settleReferenceMs = row.updatedAt || row.createdAt;
+        if (balance >= MIN_CCTP_BURN_UNITS && getNow() - settleReferenceMs >= SUBMITTED_PARTIAL_ARRIVAL_GRACE_MS) {
+          partialSubmittedReadyToSweep = true;
+        } else if (balance < MIN_CCTP_BURN_UNITS && getNow() - row.createdAt >= SUBMITTED_UNARRIVED_TTL_MS) {
+          return { status: 'failed', errorMessage: 'Submitted deposit timed out without Arbitrum settlement' };
+        }
       }
-      return { status: row.status };
+      if (!partialSubmittedReadyToSweep) {
+        return { status: row.status };
+      }
     }
 
     const irisUrl = snapshot.config?.['bridge-providers'].usdcx.irisUrl ?? 'https://iris-api.circle.com';
@@ -589,6 +723,31 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     );
   }
 
+  async function resolveDepositBridgeFeeUsd(
+    input: PerpsFundingDepositInput,
+    cctp: ReturnType<typeof assertValidPerpsCctpConfig>['cctp'],
+    amountUnits: bigint
+  ): Promise<BigNumber> {
+    const quoteXReserve = deps.quoteXReserveExit ?? quoteXReserveDepositExit;
+    try {
+      const quoted = await quoteXReserve({
+        amountUnits,
+        faucetId: getUsdcxFaucetId(),
+        midenAccount: input.accountPublicKey,
+        burnerAddress: input.burnerAddress,
+        destinationChainId: cctp.chainId,
+        destinationUsdc: cctp.usdc,
+        snapshot: input.snapshot
+      });
+      return quoted ? new BigNumber(quoted.feeUsd) : new BigNumber(0);
+    } catch (err) {
+      if (amountUnits < SMALL_BURN_QUOTE_THRESHOLD_UNITS) {
+        throw err;
+      }
+      return new BigNumber(0);
+    }
+  }
+
   return {
     rail: 'usdcx-cctp',
 
@@ -616,15 +775,18 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       if (feeEst.outcome === 'failed') {
         throw new Error(`Unable to estimate Miden USDCx burn fee: ${feeEst.failure ?? 'unknown'}`);
       }
-      // Estimate typical Arbitrum L2 USDC deduct relay fee (~0.025 USDC conservative display)
-      const relayFeeUsd = new BigNumber('0.025');
+      const amountUnits = parseUnits(input.amountUsd, 6);
+      const bridgeFeeUsd = await resolveDepositBridgeFeeUsd(input, cctp, amountUnits);
+      // Estimate typical Arbitrum L2 USDC deduct relay fee (~0.025 USDC conservative display) + Circle bridge fee
+      const relayFeeUsd = new BigNumber(ARBITRUM_RELAY_ESTIMATE_FEE_USD);
+      const totalFeeUsd = bridgeFeeUsd.plus(relayFeeUsd);
       const activationFee = input.burnerActivated ? 0 : PERPS_HYPERCORE_ACTIVATION_FEE_USD;
-      const net = BigNumber.max(0, gross.minus(relayFeeUsd).minus(activationFee));
+      const net = BigNumber.max(0, gross.minus(totalFeeUsd).minus(activationFee));
       return {
         rail: 'usdcx-cctp',
         direction: 'deposit',
         inputAmountUsd: formatPerpsDecimal(gross),
-        feeUsd: formatPerpsDecimal(relayFeeUsd),
+        feeUsd: formatPerpsDecimal(totalFeeUsd),
         activationFeeUsd: formatPerpsDecimal(activationFee),
         estimatedNetUsd: formatPerpsDecimal(net),
         estimatedSeconds: 90
@@ -650,6 +812,9 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
         throwIfAborted(signal);
         const faucetId = getUsdcxFaucetId();
         const amountBase = parseUnits(input.amountUsd, 6);
+        const bridgeFeeUsd = await awaitWithAbort(resolveDepositBridgeFeeUsd(input, cctp, amountBase), signal);
+        throwIfAborted(signal);
+        const totalFeeUsd = bridgeFeeUsd.plus(ARBITRUM_RELAY_ESTIMATE_FEE_USD);
         const now = getNow();
         const activationFee = input.burnerActivated ? 0 : PERPS_HYPERCORE_ACTIVATION_FEE_USD;
         const suffix = Math.random().toString(36).slice(2, 8);
@@ -663,9 +828,9 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
           rail: 'usdcx-cctp',
           status: 'pending',
           amountUsd: formatPerpsDecimal(input.amountUsd),
-          feeUsd: '0.025',
+          feeUsd: formatPerpsDecimal(totalFeeUsd),
           expectedNetUsd: formatPerpsDecimal(
-            BigNumber.max(0, new BigNumber(input.amountUsd).minus(0.025).minus(activationFee))
+            BigNumber.max(0, new BigNumber(input.amountUsd).minus(totalFeeUsd).minus(activationFee))
           ),
           createdAt: now,
           updatedAt: now

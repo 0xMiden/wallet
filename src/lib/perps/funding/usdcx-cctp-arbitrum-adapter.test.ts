@@ -1,4 +1,4 @@
-import { decodeFunctionData, encodeFunctionData, erc20Abi, parseUnits, type Address, type Hex } from 'viem';
+import { padHex, decodeFunctionData, encodeFunctionData, erc20Abi, parseUnits, type Address, type Hex } from 'viem';
 
 import type { IPerpsTransfer } from 'lib/miden/db/types';
 import { planPerpsBurnerEvmSignature } from 'lib/miden/perps-key/sign-rules';
@@ -9,8 +9,9 @@ import { withPerpsMutex } from 'lib/perps/lock';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
+import { midenAccountRefToXReserveRecipient } from 'lib/usdcx/recipient';
 
-import { buildUsdcxCctpArbitrumAdapter } from './usdcx-cctp-arbitrum-adapter';
+import { buildUsdcxCctpArbitrumAdapter, quoteXReserveDepositExit } from './usdcx-cctp-arbitrum-adapter';
 
 const mockFetchRelayJob = jest.fn();
 jest.mock('lib/evm-relay/client', () => {
@@ -2005,5 +2006,210 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       status: 'failed',
       errorMessage: 'Pending deposit timed out without Miden burn submission'
     });
+  });
+
+  it('quotes xReserve bridge fee in pure TS, scales minArrivalUnits above 0.30 USDC fees, and settles/expires stalled submitted deposits (C-57)', async () => {
+    let nowMs = 1_700_000_000_000;
+    let balance = parseUnits('999', 6);
+    const snap = makeSnapshot();
+    const xReserveSnap: BridgeConfigSnapshot = {
+      ...snap,
+      config: {
+        ...snap.config!,
+        'bridge-providers': {
+          ...snap.config!['bridge-providers'],
+          usdcx: {
+            ...snap.config!['bridge-providers'].usdcx,
+            attestationUrl: 'https://iris-api.circle.com'
+          }
+        }
+      }
+    };
+
+    const submitRelayFn = jest.fn(async () => ({
+      id: `0x${'c1'.repeat(32)}` as Hex,
+      state: 'succeeded' as const,
+      txHash: `0x${'d1'.repeat(32)}` as Hex
+    }));
+    const perpsSignBurnerEvmOp = jest.fn(async () => ({
+      op: 'batch' as const,
+      digest: `0x${'e1'.repeat(32)}` as Hex,
+      signature: `0x${'44'.repeat(65)}` as Hex
+    }));
+
+    const rows: IPerpsTransfer[] = [];
+    const quoteXReserveExit = jest.fn(async () => ({ feeUsd: '1', receivedUsd: '999' }));
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: {} as PerpsExchangeClient,
+      signer: { perpsSignBurnerEvmOp } as unknown as PerpsSignerPort,
+      estimateBurnFee: jest.fn(async () => ({
+        outcome: 'measured' as const,
+        reserve: 0n,
+        faucetId: FAUCET_ID,
+        scope: 'mainnet'
+      })),
+      initiateBurn: jest.fn(async () => 'miden-tx-1000'),
+      getUsdcxFaucetId: () => FAUCET_ID,
+      quoteXReserveExit,
+      fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n })),
+      fetchRelayAccount: jest.fn(async () => ({
+        chainId: 42161,
+        address: BURNER,
+        mode: 'sponsor' as const,
+        executor: EXECUTOR,
+        feeRecipient: null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+        sequence: 0n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [{ token: ARB_USDC, balance }]
+      })),
+      submitRelayFn: submitRelayFn as never,
+      getNow: () => nowMs,
+      transferStore: {
+        add: async r => {
+          rows.push({ ...r });
+        },
+        update: async (id, patch) => {
+          const idx = rows.findIndex(r => r.id === id);
+          if (idx >= 0) rows[idx] = { ...rows[idx]!, ...patch };
+        },
+        listNonTerminalByBurner: async () => []
+      }
+    });
+
+    // 1. quoteDeposit & executeDeposit incorporate Circle xReserve fee into feeUsd and expectedNetUsd.
+    const q = await adapter.quoteDeposit({
+      snapshot: xReserveSnap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '1000',
+      slippageBps: 50
+    });
+    expect(quoteXReserveExit).toHaveBeenCalledTimes(1);
+    expect(q.feeUsd).toBe('1.025');
+    expect(q.estimatedNetUsd).toBe('998.975');
+
+    const dep = await adapter.executeDeposit({
+      snapshot: xReserveSnap,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '1000',
+      slippageBps: 50
+    });
+    expect(dep.transfer.feeUsd).toBe('1.025');
+    expect(dep.transfer.expectedNetUsd).toBe('998.975');
+
+    // 2. Both quoted and legacy unquoted 1000 USDC deposits sweep cleanly when 999 USDC lands on Arbitrum.
+    const quotedPoll = await adapter.pollTransferStatus(dep.transfer, snap);
+    expect(quotedPoll.status).toBe('completed');
+    const unquotedLegacyRow: IPerpsTransfer = {
+      ...dep.transfer,
+      id: 'dep-1000-unquoted',
+      feeUsd: '0.025',
+      expectedNetUsd: '999.975'
+    };
+    const unquotedPoll = await adapter.pollTransferStatus(unquotedLegacyRow, snap);
+    expect(unquotedPoll.status).toBe('completed');
+    const closeOnlyRefundPoll = await adapter.pollTransferStatus(unquotedLegacyRow, xReserveSnap, { closeOnly: true });
+    expect(closeOnlyRefundPoll.status).toBe('refunded');
+
+    // 3. Partial arrival (>= 1 USDC yet below dynamic 2% minArrivalUnits) sweeps after 10m grace rather than stranding forever;
+    //    unarrived < 1 USDC submitted deposit fails cleanly after 1h TTL.
+    balance = parseUnits('950', 6);
+    await expect(adapter.pollTransferStatus(unquotedLegacyRow, snap)).resolves.toEqual({ status: 'submitted' });
+    nowMs = unquotedLegacyRow.updatedAt + 605_000;
+    await expect(adapter.pollTransferStatus(unquotedLegacyRow, snap)).resolves.toMatchObject({ status: 'completed' });
+
+    balance = 0n;
+    nowMs = unquotedLegacyRow.createdAt + 3_605_000;
+    await expect(adapter.pollTransferStatus(unquotedLegacyRow, snap)).resolves.toEqual({
+      status: 'failed',
+      errorMessage: 'Submitted deposit timed out without Arbitrum settlement'
+    });
+
+    // 4. quoteXReserveDepositExit resolves Bech32m accounts purely in TS without SDK WASM;
+    //    < $5 quote failures fail closed while >= $5 quote unavailability falls back cleanly.
+    const origFetch = globalThis.fetch;
+    try {
+      const faucetHex = '0x179f749ee2329e317d96fe3ed5aaf9';
+      globalThis.fetch = jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () =>
+          JSON.stringify({
+            batches: [
+              {
+                burnIntents: [
+                  {
+                    maxFee: '1000000',
+                    spec: {
+                      version: 1,
+                      sourceDomain: 0,
+                      destinationDomain: 3,
+                      destinationRecipient: padHex(BURNER, { size: 32 }).toLowerCase(),
+                      destinationToken: padHex(ARB_USDC, { size: 32 }).toLowerCase(),
+                      value: '999000000',
+                      hookData: {
+                        remoteDomain: 100,
+                        remoteDepositor: midenAccountRefToXReserveRecipient(MIDEN_ACC).toLowerCase(),
+                        remoteToken: midenAccountRefToXReserveRecipient(faucetHex).toLowerCase(),
+                        forwardingContractAddress: `0x${'00'.repeat(32)}`,
+                        forwardingCalldata: '0x'
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          })
+      })) as unknown as typeof fetch;
+
+      await expect(
+        quoteXReserveDepositExit({
+          amountUnits: 1_000_000_000n,
+          faucetId: faucetHex,
+          midenAccount: MIDEN_ACC,
+          burnerAddress: BURNER,
+          destinationChainId: 42161,
+          destinationUsdc: ARB_USDC,
+          snapshot: xReserveSnap
+        })
+      ).resolves.toEqual({ feeUsd: '1', receivedUsd: '999' });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    quoteXReserveExit.mockRejectedValueOnce(new Error('circle unavailable'));
+    await expect(
+      adapter.quoteDeposit({
+        snapshot: xReserveSnap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '3',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('circle unavailable');
+    quoteXReserveExit.mockRejectedValueOnce(new Error('circle unavailable'));
+    await expect(
+      adapter.quoteDeposit({
+        snapshot: xReserveSnap,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '100',
+        slippageBps: 50
+      })
+    ).resolves.toMatchObject({ feeUsd: '0.025', estimatedNetUsd: '99.975' });
   });
 });
