@@ -83,6 +83,24 @@ describe('canRelayAgain', () => {
     expect(canRelayAgain({ phase: 'received' })).toBe(false);
     expect(canRelayAgain(undefined)).toBe(false);
   });
+
+  it('is false for a failed row whose funds left the relay address without a deposit hash', () => {
+    // Epoch took the deposit into The Compact and refused the allocation: the row fails with the lock and no hash.
+    const epochLockedDeposit = {
+      sponsorAddress: `0x${'ab'.repeat(20)}`,
+      chainId: 42161,
+      lockId: '7',
+      tokenAddress: `0x${'00'.repeat(20)}`,
+      isNative: true,
+      amount: '1000',
+      taskTypeString: 'task',
+      intentData: {},
+      lockedAt: 1_700_000_000
+    };
+    expect(canRelayAgain({ phase: 'failed', epochLockedDeposit })).toBe(false);
+    // An allocated deposit has its intent nonce: the funds are with Epoch.
+    expect(canRelayAgain({ phase: 'failed', intentNonce: '12' })).toBe(false);
+  });
 });
 
 describe('useOpenRelayJob', () => {
