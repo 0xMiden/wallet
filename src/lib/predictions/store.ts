@@ -1,0 +1,570 @@
+import { create } from 'zustand';
+import { subscribeWithSelector } from 'zustand/middleware';
+
+import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
+
+import {
+  PREDICTIONS_DUST_EXPOSURE_USD,
+  PREDICTIONS_PREFS_STORAGE_KEY,
+  PREDICTIONS_SLIPPAGE_DEFAULT_BPS
+} from './config';
+import type {
+  CandleBar,
+  PredictionBurnerAccountSnapshot,
+  PredictionMergedOrderBook,
+  PredictionOutcomeMarket,
+  PredictionQuestionGroup,
+  PredictionSettledOutcome
+} from './types';
+
+export interface PredictionsPersistedPrefs {
+  proMode: boolean;
+  slippageBps: number;
+  builderFeeConsentedBps: number;
+  builderFeeConsentedByAddress?: Record<string, number>;
+  acceptedTermsVersion?: string;
+  hasRestoredBurners?: boolean;
+  watchlist?: number[];
+}
+
+const activeWsResetHooks = new Set<() => void>();
+
+export function registerPredictionsWsResetHook(fn: () => void): () => void {
+  activeWsResetHooks.add(fn);
+  return () => {
+    activeWsResetHooks.delete(fn);
+  };
+}
+
+function hasExposureInSnapshot(snap: PredictionBurnerAccountSnapshot): boolean {
+  const spotVal = Number(snap.spotUsdcUsd);
+  const perpWithdrawable = Number(snap.perpWithdrawableUsd);
+  const perpEq = Number(snap.perpAccountValueUsd);
+  const sharesVal = Number(snap.outcomeSharesValueUsd);
+  if (
+    (Number.isFinite(spotVal) && spotVal > PREDICTIONS_DUST_EXPOSURE_USD) ||
+    (Number.isFinite(perpWithdrawable) && perpWithdrawable > PREDICTIONS_DUST_EXPOSURE_USD) ||
+    (Number.isFinite(perpEq) && perpEq > PREDICTIONS_DUST_EXPOSURE_USD) ||
+    (Number.isFinite(sharesVal) && sharesVal > PREDICTIONS_DUST_EXPOSURE_USD)
+  ) {
+    return true;
+  }
+  if (snap.openOrders.length > 0) return true;
+  return snap.holdings.some(h => Number(h.shares) > 0);
+}
+
+export interface PredictionsPrefsScope {
+  accountPublicKey?: string | null;
+  networkScope?: string | null;
+}
+
+export function buildPredictionsPrefsStorageKey(
+  accountPublicKey?: string | null,
+  networkScope?: string | null
+): string {
+  const acct = accountPublicKey?.trim().toLowerCase();
+  if (!acct) return PREDICTIONS_PREFS_STORAGE_KEY;
+  const net = networkScope?.trim().toLowerCase() || 'default';
+  return `${PREDICTIONS_PREFS_STORAGE_KEY}:${acct}:${net}`;
+}
+
+export function computePredictionBurnerEquityUsd(
+  snap: Pick<PredictionBurnerAccountSnapshot, 'spotUsdcUsd' | 'perpAccountValueUsd' | 'outcomeSharesValueUsd'>
+): number {
+  const spotUsd = Number(snap.spotUsdcUsd);
+  const perpEq = Number(snap.perpAccountValueUsd);
+  const sharesUsd = Number(snap.outcomeSharesValueUsd);
+  return (
+    (Number.isFinite(spotUsd) ? spotUsd : 0) +
+    (Number.isFinite(perpEq) ? perpEq : 0) +
+    (Number.isFinite(sharesUsd) ? sharesUsd : 0)
+  );
+}
+
+function rollupExposure(snapshots: Record<number, PredictionBurnerAccountSnapshot>): {
+  hasAnyExposure: boolean;
+  totalExposureUsd: number;
+} {
+  let hasAny = false;
+  let total = 0;
+  for (const snap of Object.values(snapshots)) {
+    if (hasExposureInSnapshot(snap)) hasAny = true;
+    total += computePredictionBurnerEquityUsd(snap);
+  }
+  return { hasAnyExposure: hasAny, totalExposureUsd: total };
+}
+
+function remarkBurnerSnapshots(
+  snapshots: Record<number, PredictionBurnerAccountSnapshot>,
+  markets: PredictionOutcomeMarket[],
+  settledOutcomes: Record<number, PredictionSettledOutcome>
+): { nextSnapshots: Record<number, PredictionBurnerAccountSnapshot>; changed: boolean } {
+  const marketByOutcome = new Map(markets.map(m => [m.outcomeId, m]));
+  let changed = false;
+  const nextSnapshots: Record<number, PredictionBurnerAccountSnapshot> = { ...snapshots };
+
+  for (const [idxKey, snap] of Object.entries(snapshots)) {
+    if (snap.holdings.length === 0) continue;
+    let sharesValueUsd = 0;
+    let snapDirty = false;
+    const nextHoldings = snap.holdings.map(h => {
+      const settled = settledOutcomes[h.outcomeId] ?? h.settled;
+      if (settled) {
+        const effPx = settled.settledPxBySide[h.side];
+        const val = Number(h.shares) * Number(effPx);
+        const nextValStr = Number.isFinite(val) ? val.toFixed(4) : h.marketValueUsd;
+        if (Number.isFinite(val)) sharesValueUsd += val;
+        if (effPx !== h.markPx || nextValStr !== h.marketValueUsd || h.settled !== settled) {
+          snapDirty = true;
+          return { ...h, markPx: effPx, marketValueUsd: nextValStr, settled };
+        }
+        return h;
+      }
+      const market = marketByOutcome.get(h.outcomeId);
+      if (!market) {
+        const val = Number(h.marketValueUsd);
+        if (Number.isFinite(val)) sharesValueUsd += val;
+        return h;
+      }
+      const livePx = h.side === 0 ? market.yesPx : market.noPx;
+      const val = Number(h.shares) * Number(livePx);
+      const nextValStr = Number.isFinite(val) ? val.toFixed(4) : h.marketValueUsd;
+      if (Number.isFinite(val)) sharesValueUsd += val;
+      if (livePx !== h.markPx || nextValStr !== h.marketValueUsd) {
+        snapDirty = true;
+        return { ...h, markPx: livePx, marketValueUsd: nextValStr };
+      }
+      return h;
+    });
+    const nextSharesTotalStr = sharesValueUsd.toFixed(4);
+    if (snapDirty || nextSharesTotalStr !== snap.outcomeSharesValueUsd) {
+      changed = true;
+      nextSnapshots[Number(idxKey)] = {
+        ...snap,
+        holdings: nextHoldings,
+        outcomeSharesValueUsd: nextSharesTotalStr
+      };
+    }
+  }
+
+  return { nextSnapshots, changed };
+}
+
+async function persistPrefs(storageKey: string, prefs: PredictionsPersistedPrefs): Promise<void> {
+  try {
+    await getStorageProvider().set({ [storageKey]: prefs });
+  } catch {
+    // Ignore storage failure in restricted environments
+  }
+}
+
+function persistCurrentPrefs(state: PredictionsStoreState): void {
+  const storageKey = state.prefsScopeKey ?? PREDICTIONS_PREFS_STORAGE_KEY;
+  void persistPrefs(storageKey, {
+    proMode: state.proMode,
+    slippageBps: state.slippageBps,
+    builderFeeConsentedBps: state.builderFeeConsentedBps,
+    builderFeeConsentedByAddress: state.builderFeeConsentedByAddress,
+    acceptedTermsVersion: state.acceptedTermsVersion,
+    hasRestoredBurners: state.hasRestoredBurners,
+    watchlist: state.watchlist
+  });
+}
+
+export type PredictionsBurnerLoadError = 'no-evm-key' | 'load-failed';
+
+export interface PredictionsStoreState {
+  loaded: boolean;
+  sessionEpoch: number;
+  burnerLoadError: PredictionsBurnerLoadError | null;
+  exposureHydrated: boolean;
+  hydratedAccountPublicKey: string | null;
+  hydratedApiUrl: string | null;
+  prefsScopeKey: string | null;
+  prefsHydratedScopeKey: string | null;
+  burners: PredictionsBurnerMetadata[];
+  activeBurnerIndex: number;
+  burnerSnapshots: Record<number, PredictionBurnerAccountSnapshot>;
+  hasActiveTransfers: boolean;
+  hasAnyExposure: boolean;
+  totalExposureUsd: number;
+  markets: PredictionOutcomeMarket[];
+  questionGroups: PredictionQuestionGroup[];
+  settledOutcomes: Record<number, PredictionSettledOutcome>;
+  orderBooks: Record<number, PredictionMergedOrderBook>;
+  candles: Record<string, CandleBar[]>;
+  watchlist: number[];
+  proMode: boolean;
+  slippageBps: number;
+  builderFeeConsentedBps: number;
+  builderFeeConsentedByAddress: Record<string, number>;
+  acceptedTermsVersion?: string;
+  hasRestoredBurners: boolean;
+  wsStatus: 'disconnected' | 'connecting' | 'connected';
+  lastMidUpdateAt: number | null;
+  feedStale: boolean;
+  closeOnly: boolean;
+  exposureChecking: boolean;
+
+  hydratePrefs: (scope?: PredictionsPrefsScope) => Promise<void>;
+  setHydratedAccountPublicKey: (publicKey: string | null, apiUrl?: string | null) => void;
+  setExposureHydrated: (hydrated: boolean) => void;
+  hydrateBurners: (burners: PredictionsBurnerMetadata[]) => void;
+  setActiveBurner: (index: number) => void;
+  applyBurnerSnapshot: (snapshot: PredictionBurnerAccountSnapshot) => void;
+  applyMarkets: (outcomes: PredictionOutcomeMarket[], groups?: PredictionQuestionGroup[]) => void;
+  applySettledOutcomes: (settled: Record<number, PredictionSettledOutcome>) => void;
+  applyOrderBook: (book: PredictionMergedOrderBook) => void;
+  applyCandles: (key: string, bars: CandleBar[]) => void;
+  toggleWatchlist: (outcomeId: number) => void;
+  setProMode: (proMode: boolean) => void;
+  setSlippageBps: (slippageBps: number) => void;
+  setBuilderFeeConsent: (bps: number, burnerAddress?: string) => void;
+  acceptTerms: (version: string) => void;
+  setHasRestoredBurners: (hasRestoredBurners: boolean) => void;
+  setWsStatus: (status: 'disconnected' | 'connecting' | 'connected') => void;
+  setFeedStale: (stale: boolean) => void;
+  setCloseOnly: (closeOnly: boolean) => void;
+  setExposureChecking: (checking: boolean) => void;
+  setHasActiveTransfers: (active: boolean) => void;
+  setBurnerLoadError: (err: PredictionsBurnerLoadError | null) => void;
+  resetOnLock: () => void;
+}
+
+export const usePredictionsStore = create<PredictionsStoreState>()(
+  subscribeWithSelector((set, get) => ({
+    loaded: false,
+    sessionEpoch: 0,
+    burnerLoadError: null,
+    exposureHydrated: false,
+    hydratedAccountPublicKey: null,
+    hydratedApiUrl: null,
+    prefsScopeKey: null,
+    prefsHydratedScopeKey: null,
+    burners: [],
+    activeBurnerIndex: 0,
+    burnerSnapshots: {},
+    hasActiveTransfers: false,
+    hasAnyExposure: false,
+    totalExposureUsd: 0,
+    markets: [],
+    questionGroups: [],
+    settledOutcomes: {},
+    orderBooks: {},
+    candles: {},
+    watchlist: [],
+    proMode: false,
+    slippageBps: PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
+    builderFeeConsentedBps: 0,
+    builderFeeConsentedByAddress: {},
+    acceptedTermsVersion: undefined,
+    hasRestoredBurners: false,
+    wsStatus: 'disconnected',
+    lastMidUpdateAt: null,
+    feedStale: false,
+    closeOnly: false,
+    exposureChecking: true,
+
+    async hydratePrefs(scope) {
+      const scopeKey = buildPredictionsPrefsStorageKey(scope?.accountPublicKey, scope?.networkScope);
+      const state = get();
+      if (state.prefsHydratedScopeKey === scopeKey) return;
+      if (state.prefsScopeKey !== null && state.prefsScopeKey !== scopeKey) {
+        set({
+          prefsScopeKey: scopeKey,
+          prefsHydratedScopeKey: null,
+          watchlist: [],
+          proMode: false,
+          slippageBps: PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
+          builderFeeConsentedBps: 0,
+          builderFeeConsentedByAddress: {},
+          acceptedTermsVersion: undefined,
+          hasRestoredBurners: false
+        });
+      } else if (state.prefsScopeKey === null) {
+        set({ prefsScopeKey: scopeKey });
+      }
+      try {
+        const res = await getStorageProvider().get([scopeKey]);
+        if (get().prefsScopeKey !== scopeKey) return;
+        const prefs = res?.[scopeKey] as Partial<PredictionsPersistedPrefs> | undefined;
+        if (!prefs) {
+          set({ prefsHydratedScopeKey: scopeKey });
+          return;
+        }
+        set({
+          prefsHydratedScopeKey: scopeKey,
+          ...(typeof prefs.proMode === 'boolean' ? { proMode: prefs.proMode } : {}),
+          ...(typeof prefs.slippageBps === 'number' ? { slippageBps: prefs.slippageBps } : {}),
+          ...(typeof prefs.builderFeeConsentedBps === 'number'
+            ? { builderFeeConsentedBps: prefs.builderFeeConsentedBps }
+            : {}),
+          ...(prefs.builderFeeConsentedByAddress && typeof prefs.builderFeeConsentedByAddress === 'object'
+            ? { builderFeeConsentedByAddress: prefs.builderFeeConsentedByAddress }
+            : {}),
+          ...(typeof prefs.acceptedTermsVersion === 'string'
+            ? { acceptedTermsVersion: prefs.acceptedTermsVersion }
+            : {}),
+          ...(typeof prefs.hasRestoredBurners === 'boolean' ? { hasRestoredBurners: prefs.hasRestoredBurners } : {}),
+          ...(Array.isArray(prefs.watchlist)
+            ? { watchlist: prefs.watchlist.filter(id => Number.isSafeInteger(id) && id >= 0) }
+            : {})
+        });
+      } catch {
+        // Keep defaults
+      }
+    },
+
+    setHydratedAccountPublicKey(hydratedAccountPublicKey, hydratedApiUrl) {
+      set(state => {
+        const nextApiUrl =
+          hydratedAccountPublicKey === null
+            ? null
+            : hydratedApiUrl !== undefined
+              ? hydratedApiUrl
+              : state.hydratedApiUrl;
+        const accountSwitched =
+          state.hydratedAccountPublicKey !== null && state.hydratedAccountPublicKey !== hydratedAccountPublicKey;
+        const apiUrlSwitched = state.hydratedApiUrl !== null && state.hydratedApiUrl !== nextApiUrl;
+        return {
+          hydratedAccountPublicKey,
+          hydratedApiUrl: nextApiUrl,
+          sessionEpoch: accountSwitched || apiUrlSwitched ? state.sessionEpoch + 1 : state.sessionEpoch
+        };
+      });
+    },
+
+    setExposureHydrated(exposureHydrated) {
+      set({ exposureHydrated });
+    },
+
+    hydrateBurners(burners) {
+      set(state => {
+        const burnerAddressByIndex = new Map(burners.map(b => [b.index, b.address.toLowerCase()]));
+        const nextSnapshots: Record<number, PredictionBurnerAccountSnapshot> = {};
+        for (const [key, snap] of Object.entries(state.burnerSnapshots)) {
+          const idx = Number(key);
+          const expectedAddress = burnerAddressByIndex.get(idx);
+          if (expectedAddress && (!snap.address || snap.address.toLowerCase() === expectedAddress)) {
+            nextSnapshots[idx] = snap;
+          }
+        }
+        const rollup = rollupExposure(nextSnapshots);
+        const activeStillValid = burners.some(b => b.index === state.activeBurnerIndex);
+        return {
+          loaded: true,
+          burnerLoadError: null,
+          burners,
+          burnerSnapshots: nextSnapshots,
+          hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
+          totalExposureUsd: rollup.totalExposureUsd,
+          activeBurnerIndex: activeStillValid ? state.activeBurnerIndex : (burners[0]?.index ?? 0)
+        };
+      });
+    },
+
+    setActiveBurner(index) {
+      set({ activeBurnerIndex: index });
+    },
+
+    applyBurnerSnapshot(snapshot) {
+      set(state => {
+        const { nextSnapshots: remarkedIncoming } = remarkBurnerSnapshots(
+          { [snapshot.burnerIndex]: snapshot },
+          state.markets,
+          state.settledOutcomes
+        );
+        const remarkedSnapshot = remarkedIncoming[snapshot.burnerIndex] ?? snapshot;
+        const nextSnapshots = { ...state.burnerSnapshots, [snapshot.burnerIndex]: remarkedSnapshot };
+        const rollup = rollupExposure(nextSnapshots);
+        return {
+          loaded: true,
+          burnerSnapshots: nextSnapshots,
+          hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
+          totalExposureUsd: rollup.totalExposureUsd
+        };
+      });
+    },
+
+    applyMarkets(markets, questionGroups) {
+      set(state => {
+        const { nextSnapshots, changed } = remarkBurnerSnapshots(state.burnerSnapshots, markets, state.settledOutcomes);
+        if (!changed) {
+          return {
+            markets,
+            questionGroups: questionGroups ?? state.questionGroups
+          };
+        }
+
+        const rollup = rollupExposure(nextSnapshots);
+        return {
+          markets,
+          questionGroups: questionGroups ?? state.questionGroups,
+          burnerSnapshots: nextSnapshots,
+          hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
+          totalExposureUsd: rollup.totalExposureUsd
+        };
+      });
+    },
+
+    applySettledOutcomes(settled) {
+      if (Object.keys(settled).length === 0) return;
+      set(state => {
+        const settledOutcomes = { ...state.settledOutcomes, ...settled };
+        const { nextSnapshots, changed } = remarkBurnerSnapshots(state.burnerSnapshots, state.markets, settledOutcomes);
+        if (!changed) {
+          return { settledOutcomes };
+        }
+        const rollup = rollupExposure(nextSnapshots);
+        return {
+          settledOutcomes,
+          burnerSnapshots: nextSnapshots,
+          hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
+          totalExposureUsd: rollup.totalExposureUsd
+        };
+      });
+    },
+
+    applyOrderBook(book) {
+      set(state => ({
+        orderBooks: { ...state.orderBooks, [book.outcomeId]: book },
+        lastMidUpdateAt: Date.now(),
+        feedStale: false
+      }));
+    },
+
+    applyCandles(key, bars) {
+      set(state => ({
+        candles: { ...state.candles, [key]: bars }
+      }));
+    },
+
+    toggleWatchlist(outcomeId) {
+      set(state => {
+        const exists = state.watchlist.includes(outcomeId);
+        const watchlist = exists ? state.watchlist.filter(id => id !== outcomeId) : [...state.watchlist, outcomeId];
+        return { watchlist };
+      });
+      persistCurrentPrefs(get());
+    },
+
+    setProMode(proMode) {
+      set({ proMode });
+      persistCurrentPrefs(get());
+    },
+
+    setSlippageBps(slippageBps) {
+      set({ slippageBps });
+      persistCurrentPrefs(get());
+    },
+
+    setBuilderFeeConsent(builderFeeConsentedBps, burnerAddress) {
+      set(state => ({
+        builderFeeConsentedBps,
+        builderFeeConsentedByAddress: burnerAddress
+          ? { ...state.builderFeeConsentedByAddress, [burnerAddress.toLowerCase()]: builderFeeConsentedBps }
+          : state.builderFeeConsentedByAddress
+      }));
+      persistCurrentPrefs(get());
+    },
+
+    acceptTerms(acceptedTermsVersion) {
+      set({ acceptedTermsVersion });
+      persistCurrentPrefs(get());
+    },
+
+    setHasRestoredBurners(hasRestoredBurners) {
+      set({ hasRestoredBurners });
+      persistCurrentPrefs(get());
+    },
+
+    setWsStatus(wsStatus) {
+      set({ wsStatus });
+    },
+
+    setFeedStale(feedStale) {
+      set({ feedStale });
+    },
+
+    setCloseOnly(closeOnly) {
+      set({ closeOnly });
+    },
+
+    setExposureChecking(exposureChecking) {
+      set({ exposureChecking });
+    },
+
+    setHasActiveTransfers(hasActiveTransfers) {
+      set(state => ({
+        hasActiveTransfers,
+        hasAnyExposure: rollupExposure(state.burnerSnapshots).hasAnyExposure || hasActiveTransfers
+      }));
+    },
+
+    setBurnerLoadError(burnerLoadError) {
+      set({ burnerLoadError });
+    },
+
+    resetOnLock() {
+      for (const hook of activeWsResetHooks) {
+        try {
+          hook();
+        } catch {
+          // Ignore teardown errors
+        }
+      }
+      set(state => ({
+        loaded: false,
+        sessionEpoch: state.sessionEpoch + 1,
+        burnerLoadError: null,
+        exposureHydrated: false,
+        hydratedAccountPublicKey: null,
+        hydratedApiUrl: null,
+        burners: [],
+        activeBurnerIndex: 0,
+        burnerSnapshots: {},
+        markets: [],
+        questionGroups: [],
+        hasActiveTransfers: false,
+        hasAnyExposure: false,
+        totalExposureUsd: 0,
+        settledOutcomes: {},
+        orderBooks: {},
+        candles: {},
+        watchlist: [],
+        proMode: false,
+        slippageBps: PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
+        builderFeeConsentedBps: 0,
+        builderFeeConsentedByAddress: {},
+        acceptedTermsVersion: undefined,
+        hasRestoredBurners: false,
+        prefsScopeKey: null,
+        prefsHydratedScopeKey: null,
+        wsStatus: 'disconnected',
+        lastMidUpdateAt: null,
+        feedStale: false,
+        exposureChecking: true
+      }));
+    }
+  }))
+);
+
+if (typeof useWalletStore?.subscribe === 'function') {
+  useWalletStore.subscribe(
+    state => state.status,
+    status => {
+      if (status !== WalletStatus.Ready) {
+        usePredictionsStore.getState().resetOnLock();
+      }
+    }
+  );
+  useWalletStore.subscribe(
+    state => state.currentAccount?.publicKey ?? null,
+    () => {
+      usePredictionsStore.getState().resetOnLock();
+    }
+  );
+}

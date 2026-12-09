@@ -228,6 +228,8 @@ export interface BridgeConfig {
     openFullscreen?: boolean;
     /** Hyperliquid Perps trading enable switch; Close-Only Safe Mode ignores when `perps` endpoints exist. */
     perps?: boolean;
+    /** Prediction Markets trading enable switch; Close-Only Safe Mode ignores when `predictions` endpoints exist. */
+    predictions?: boolean;
   };
   /**
    * Places where a feature must not start. Only the "yes" answers are kept. Absent means no place
@@ -277,14 +279,22 @@ export interface BridgeConfig {
    */
   relay?: RelayConfig;
   perps?: PerpsConfig;
+  predictions?: PredictionsConfig;
   updates?: UpdatesConfig;
 }
 
 export type PerpsPlatform = 'ios' | 'android' | 'extension' | 'desktop';
 export const PERPS_PLATFORMS: readonly PerpsPlatform[] = ['ios', 'android', 'extension', 'desktop'];
 
+export const PREDICTION_VENUES = ['hyperliquid-hip4'] as const;
+export type PredictionVenueId = (typeof PREDICTION_VENUES)[number];
+
 export interface PerpsNearIntentsFundingConfig extends NearIntentsConfig {
   spotUsdcTokenId?: string;
+}
+
+export interface PredictionsNearIntentsFundingConfig extends NearIntentsConfig {
+  spotUsdcTokenId: string;
 }
 
 export interface PerpsCctpFundingConfig {
@@ -297,21 +307,32 @@ export interface PerpsCctpFundingConfig {
   relay?: RelayConfig;
 }
 
-export interface PerpsFundingConfig {
-  nearIntents?: PerpsNearIntentsFundingConfig;
+interface HyperCoreFundingConfig<TNearIntents extends PerpsNearIntentsFundingConfig = PerpsNearIntentsFundingConfig> {
+  nearIntents?: TNearIntents;
   cctp?: PerpsCctpFundingConfig;
 }
 
-export interface PerpsConfig {
+export type PerpsFundingConfig = HyperCoreFundingConfig;
+export type PredictionsFundingConfig = HyperCoreFundingConfig<PredictionsNearIntentsFundingConfig>;
+
+interface HyperCoreConfigBase<TFunding = PerpsFundingConfig> {
   apiUrl: string;
   wsBaseUrl: string;
   isTestnet: boolean;
   platforms: Record<PerpsPlatform, boolean>;
   maxBuilderFeeBps: number;
   builderAddress?: EvmAddress;
-  maxLeverage: number;
   termsVersion: string;
-  funding?: PerpsFundingConfig;
+  funding?: TFunding;
+}
+
+export interface PerpsConfig extends HyperCoreConfigBase {
+  maxLeverage: number;
+}
+
+export interface PredictionsConfig extends HyperCoreConfigBase<PredictionsFundingConfig> {
+  venue: PredictionVenueId;
+  minOrderNotionalUsd: number;
 }
 
 export const MAX_HARD_UPDATE_BREAKPOINTS = 64;
@@ -751,11 +772,20 @@ function readPerpsPlatforms(value: unknown): Record<PerpsPlatform, boolean> {
   };
 }
 
-function readPerpsNearIntents(
+const SPOT_USDC_TOKEN_ID = /^0x[0-9a-fA-F]{32}$/;
+
+function spotUsdcTokenIdHex(value: unknown, required: boolean): string | undefined {
+  if (value === undefined) return required ? invalid() : undefined;
+  if (typeof value !== 'string' || !SPOT_USDC_TOKEN_ID.test(value)) return invalid();
+  return value.toLowerCase();
+}
+
+function readHyperCoreNearIntents(
   value: unknown,
   network: string,
   allowLocalHttp: boolean,
-  allowOneClickLocalE2E: boolean
+  allowOneClickLocalE2E: boolean,
+  requireSpotUsdcTokenId: boolean
 ): PerpsNearIntentsFundingConfig | undefined {
   if (value === undefined) return undefined;
   const localE2E = (network === 'localnet' || network === 'testnet') && allowOneClickLocalE2E;
@@ -765,7 +795,7 @@ function readPerpsNearIntents(
   if (localE2E && !LOCAL_HTTP_HOSTS.includes(new URL(serviceUrl).hostname)) return invalid();
   const midenAssets = nearIntentsMidenAssets(config.midenAssets);
   const chains = nearIntentsChains(config.chains, midenAssets);
-  const spotUsdcTokenId = read(config, 'spotUsdcTokenId', token => plainText(token, 128));
+  const spotUsdcTokenId = spotUsdcTokenIdHex(config.spotUsdcTokenId, requireSpotUsdcTokenId);
   return {
     serviceUrl,
     chains,
@@ -790,6 +820,50 @@ function readPerpsCctp(value: unknown): PerpsCctpFundingConfig | undefined {
   };
 }
 
+function readHyperCoreBase(
+  input: Record<string, unknown>,
+  allowLocalHttp: boolean
+): Omit<HyperCoreConfigBase, 'funding'> {
+  const maxBuilderFeeBps = input.maxBuilderFeeBps === undefined ? 0 : input.maxBuilderFeeBps;
+  if (!isSafeIntegerInRange(maxBuilderFeeBps, 0, 100)) return invalid();
+  const builderAddress = read(input, 'builderAddress', nonZeroEvmAddress);
+  if (maxBuilderFeeBps > 0 && builderAddress === undefined) return invalid();
+  const termsVersion = plainText(input.termsVersion, 32);
+  return {
+    apiUrl: baseUrl(input.apiUrl, allowLocalHttp),
+    wsBaseUrl: wsUrl(input.wsBaseUrl, allowLocalHttp),
+    isTestnet: input.isTestnet === undefined ? false : requiredBoolean(input.isTestnet),
+    platforms: readPerpsPlatforms(input.platforms),
+    maxBuilderFeeBps,
+    ...(builderAddress === undefined ? {} : { builderAddress }),
+    termsVersion
+  };
+}
+
+function readHyperCoreFunding(
+  value: ConfigValue,
+  network: string,
+  allowLocalHttp: boolean,
+  allowOneClickLocalE2E: boolean,
+  requireSpotUsdcTokenId: boolean
+): PerpsFundingConfig | undefined {
+  if (value === undefined) return undefined;
+  const fundingInput = record(value);
+  const ni = readHyperCoreNearIntents(
+    fundingInput.nearIntents,
+    network,
+    allowLocalHttp,
+    allowOneClickLocalE2E,
+    requireSpotUsdcTokenId
+  );
+  const cctp = readPerpsCctp(fundingInput.cctp);
+  if (ni === undefined && cctp === undefined) return undefined;
+  return {
+    ...(ni === undefined ? {} : { nearIntents: ni }),
+    ...(cctp === undefined ? {} : { cctp })
+  };
+}
+
 function readPerps(
   value: ConfigValue,
   enabled: boolean,
@@ -799,34 +873,50 @@ function readPerps(
 ): PerpsConfig | undefined {
   if (value === undefined) return enabled ? invalid() : undefined;
   const perps = record(value);
-  const maxBuilderFeeBps = perps.maxBuilderFeeBps === undefined ? 0 : perps.maxBuilderFeeBps;
-  if (!isSafeIntegerInRange(maxBuilderFeeBps, 0, 100)) return invalid();
-  const builderAddress = read(perps, 'builderAddress', nonZeroEvmAddress);
-  if (maxBuilderFeeBps > 0 && builderAddress === undefined) return invalid();
+  const base = readHyperCoreBase(perps, allowLocalHttp);
   const maxLeverage = perps.maxLeverage === undefined ? 40 : perps.maxLeverage;
   if (!isSafeIntegerInRange(maxLeverage, 1, 100)) return invalid();
-  const termsVersion = plainText(perps.termsVersion, 32);
-  let funding: PerpsFundingConfig | undefined;
-  if (perps.funding !== undefined) {
-    const fundingInput = record(perps.funding);
-    const ni = readPerpsNearIntents(fundingInput.nearIntents, network, allowLocalHttp, allowOneClickLocalE2E);
-    const cctp = readPerpsCctp(fundingInput.cctp);
-    if (ni !== undefined || cctp !== undefined) {
-      funding = {
-        ...(ni === undefined ? {} : { nearIntents: ni }),
-        ...(cctp === undefined ? {} : { cctp })
+  const funding = readHyperCoreFunding(perps.funding, network, allowLocalHttp, allowOneClickLocalE2E, false);
+  return {
+    ...base,
+    maxLeverage,
+    ...(funding === undefined ? {} : { funding })
+  };
+}
+
+function readPredictions(
+  value: ConfigValue,
+  enabled: boolean,
+  network: string,
+  allowLocalHttp: boolean,
+  allowOneClickLocalE2E: boolean
+): PredictionsConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  const predictions = record(value);
+  const base = readHyperCoreBase(predictions, allowLocalHttp);
+  const venue = predictions.venue === undefined ? 'hyperliquid-hip4' : oneOf(PREDICTION_VENUES, predictions.venue);
+  const rawMin = predictions.minOrderNotionalUsd === undefined ? 10 : predictions.minOrderNotionalUsd;
+  if (typeof rawMin !== 'number' || !Number.isFinite(rawMin) || rawMin < 1 || rawMin > 1000) return invalid();
+  const rawFunding = readHyperCoreFunding(predictions.funding, network, allowLocalHttp, allowOneClickLocalE2E, true);
+  let funding: PredictionsFundingConfig | undefined;
+  if (rawFunding !== undefined) {
+    let nearIntents: PredictionsNearIntentsFundingConfig | undefined;
+    if (rawFunding.nearIntents !== undefined) {
+      if (rawFunding.nearIntents.spotUsdcTokenId === undefined) return invalid();
+      nearIntents = {
+        ...rawFunding.nearIntents,
+        spotUsdcTokenId: rawFunding.nearIntents.spotUsdcTokenId
       };
     }
+    funding = {
+      ...(nearIntents === undefined ? {} : { nearIntents }),
+      ...(rawFunding.cctp === undefined ? {} : { cctp: rawFunding.cctp })
+    };
   }
   return {
-    apiUrl: baseUrl(perps.apiUrl, allowLocalHttp),
-    wsBaseUrl: wsUrl(perps.wsBaseUrl, allowLocalHttp),
-    isTestnet: perps.isTestnet === undefined ? false : requiredBoolean(perps.isTestnet),
-    platforms: readPerpsPlatforms(perps.platforms),
-    maxBuilderFeeBps,
-    ...(builderAddress === undefined ? {} : { builderAddress }),
-    maxLeverage,
-    termsVersion,
+    ...base,
+    venue,
+    minOrderNotionalUsd: rawMin,
     ...(funding === undefined ? {} : { funding })
   };
 }
@@ -1186,6 +1276,14 @@ function readConfig(
   const relay = readRelay(body.relay, featureSwitch(features, 'relayDeposit'));
   const perpsEnabled = featureSwitch(features, 'perps');
   const perps = readPerps(body.perps, perpsEnabled, network, allowLocalHttp, allowOneClickLocalE2E);
+  const predictionsEnabled = featureSwitch(features, 'predictions');
+  const predictions = readPredictions(
+    body.predictions,
+    predictionsEnabled,
+    network,
+    allowLocalHttp,
+    allowOneClickLocalE2E
+  );
   const midenName = read(body, 'midenName', value => {
     const input = record(value);
     if (!isSafeIntegerInRange(input.registryCreationBlock, 0, 0xffff_ffff)) return invalid();
@@ -1226,7 +1324,8 @@ function readConfig(
           'encryptedBackup',
           'relayDeposit',
           'openFullscreen',
-          'perps'
+          'perps',
+          'predictions'
         ]
           .filter(name => features[name] !== undefined)
           .map(name => [name, featureSwitch(features, name)])
@@ -1242,6 +1341,7 @@ function readConfig(
     ...(backup === undefined ? {} : { backup }),
     ...(relay === undefined ? {} : { relay }),
     ...(perps === undefined ? {} : { perps }),
+    ...(predictions === undefined ? {} : { predictions }),
     ...(midenName === undefined ? {} : { midenName }),
     ...(geo === undefined ? {} : { geo }),
     ...(updates === undefined ? {} : { updates })

@@ -3,10 +3,12 @@ import React, { useSyncExternalStore } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useTranslation } from 'react-i18next';
 
+import { useHasUnreadActivity } from 'app/hooks/useHasUnreadActivity';
 import { ReactComponent as BreadLogo } from 'app/icons/brand/new-bread.svg';
 import { IconName } from 'app/icons/v2';
 import { NetworkChip } from 'components/NetworkChip';
 import { IconButton } from 'components/ui/IconButton';
+import { UnreadDot } from 'components/ui/UnreadDot';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { subscribeBridgeConfig } from 'lib/remote-config/runtime';
@@ -16,6 +18,7 @@ import { navigate } from 'lib/woozie';
 
 export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactElement {
   const { t } = useTranslation();
+  const hasUnreadActivity = useHasUnreadActivity();
   const account = useWalletStore(state => state.currentAccount);
   const ready = useWalletStore(state => state.status === WalletStatus.Ready);
   const networks = useWalletStore(state => state.networks);
@@ -42,11 +45,29 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
             <NetworkChip kind="miden" label={network.name} />
           </div>
         )}
+        <div className="relative shrink-0">
+          <IconButton
+            icon={IconName.Activity}
+            appearance="filled"
+            label={hasUnreadActivity ? `${t('activity')}, ${t('activityUnread')}` : t('activity')}
+            data-testid="command-activity-button"
+            className="ring-1 ring-inset ring-ink/[0.06] focus-visible:ring-2 focus-visible:ring-accent-tint-ink dark:ring-pure-white/[0.08] dark:focus-visible:ring-accent-primary"
+            onClick={() => navigate('/history')}
+          />
+          <UnreadDot
+            unread={hasUnreadActivity}
+            placement="badge"
+            label={t('activityUnread')}
+            data-testid="command-activity-unread"
+            className="top-0.5 right-0.5 ring-0"
+          />
+        </div>
         <Dialog.Trigger asChild>
           <IconButton
             icon={IconName.Search}
+            appearance="filled"
             label={t('commandSearch')}
-            className="focus-visible:ring-accent-tint-ink dark:focus-visible:ring-accent-primary"
+            className="ring-1 ring-inset ring-ink/[0.06] focus-visible:ring-2 focus-visible:ring-accent-tint-ink dark:ring-pure-white/[0.08] dark:focus-visible:ring-accent-primary"
           />
         </Dialog.Trigger>
       </div>

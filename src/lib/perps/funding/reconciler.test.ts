@@ -1074,7 +1074,7 @@ describe('perps funding reconciler', () => {
         state: 'ready',
         network: 'mainnet',
         version: 1,
-        allowed: { wallet: true, earn: true, swap: true, perps: false }
+        allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
       },
       config: {
         network: 'mainnet',

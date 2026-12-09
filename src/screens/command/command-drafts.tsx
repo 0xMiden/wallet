@@ -27,6 +27,7 @@ export interface CommandDrafts {
   earn: { mode: 'deposit' | 'withdraw'; subjectId: string; amount: string };
   bridge: { direction: 'in' | 'out'; route: string; amount: string; externalAccountId: string; autoReview?: boolean };
   perps: PerpsOrderDraft;
+  predictions: { outcomeId?: number; side?: 0 | 1; shares?: string };
 }
 
 interface SendAdmission {

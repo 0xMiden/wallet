@@ -45,25 +45,28 @@ describe('HKDF Perps burner derivation', () => {
     expect(PERPS_BURNER_GAP_LIMIT).toBe(5);
   });
 
-  it('retries deterministically when an HKDF candidate exceeds secp256k1 order', () => {
-    const expand = jest
-      .fn<Uint8Array, [Uint8Array]>()
-      .mockReturnValueOnce(hexToBytes(SECP256K1_ORDER))
-      .mockReturnValueOnce(hexToBytes('1772fe91fd5a0e606a5fed77763cffebdf7d0a44f86be481c60319286db10e6f'));
+  it('retries deterministically when an HKDF candidate exceeds secp256k1 order and zeroes candidate buffers', () => {
+    const candidate0 = hexToBytes(SECP256K1_ORDER);
+    const candidate1 = hexToBytes('1772fe91fd5a0e606a5fed77763cffebdf7d0a44f86be481c60319286db10e6f');
+    const expand = jest.fn<Uint8Array, [Uint8Array]>().mockReturnValueOnce(candidate0).mockReturnValueOnce(candidate1);
 
     const derived = derivePerpsBurnerKey(TEST_EVM_ROOT, 7, expand);
     expect(derived.privateKey).toBe('0x1772fe91fd5a0e606a5fed77763cffebdf7d0a44f86be481c60319286db10e6f');
     expect(expand).toHaveBeenCalledTimes(2);
     expect(Buffer.from(expand.mock.calls[0]![0]).toString('utf8')).toBe('burner:7');
     expect(Buffer.from(expand.mock.calls[1]![0]).toString('utf8')).toBe('burner:7:retry:1');
+    expect(candidate0.every(b => b === 0)).toBe(true);
+    expect(candidate1.every(b => b === 0)).toBe(true);
   });
 
-  it('rejects out-of-range indices and malformed root keys', () => {
-    expect(() => derivePerpsBurnerKey(TEST_EVM_ROOT, -1)).toThrow();
-    expect(() => derivePerpsBurnerKey(TEST_EVM_ROOT, 1.5)).toThrow();
-    expect(() => derivePerpsBurnerKey(TEST_EVM_ROOT, MAX_PERPS_BURNER_INDEX + 1)).toThrow();
+  it('rejects out-of-range indices, malformed root keys, and caps retries at 255', () => {
+    expect(derivePerpsBurnerKey(TEST_EVM_ROOT, MAX_PERPS_BURNER_INDEX).index).toBe(MAX_PERPS_BURNER_INDEX);
+    expect(() => derivePerpsBurnerKey(TEST_EVM_ROOT, -1)).toThrow(RangeError);
+    expect(() => derivePerpsBurnerKey(TEST_EVM_ROOT, 1.5)).toThrow(RangeError);
+    expect(() => derivePerpsBurnerKey(TEST_EVM_ROOT, MAX_PERPS_BURNER_INDEX + 1)).toThrow(RangeError);
     expect(() => derivePerpsBurnerKey('0x1234', 0)).toThrow();
     const zeroExpand = jest.fn(() => hexToBytes(bytesToHex(new Uint8Array(32))));
     expect(() => derivePerpsBurnerKey(TEST_EVM_ROOT, 0, zeroExpand)).toThrow();
+    expect(zeroExpand).toHaveBeenCalledTimes(256);
   });
 });

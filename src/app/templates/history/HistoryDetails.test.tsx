@@ -2579,12 +2579,12 @@ describe('HistoryDetails', () => {
     // `/history-details/:transactionId` is its own route, so a reload or a deep link opens it with
     // no history behind it, and `goBack()` is `history.go(-1)`, which does nothing there. This
     // page draws its own header instead of PageLayout's toolbar, so nothing else covers it.
-    it('falls back to home when the back button is pressed on a cold-opened page', async () => {
+    it('falls back to /history when the back button is pressed on a cold-opened page', async () => {
       mockHistoryPosition = 0;
       setMockRow({ ...baseSendTx });
       await renderAndLoad();
       fireEvent.click(screen.getByTestId('back-button'));
-      expect(mockNavigate).toHaveBeenCalledWith('/', 'replacestate');
+      expect(mockNavigate).toHaveBeenCalledWith('/history', 'replacestate');
       expect(mockGoBack).not.toHaveBeenCalled();
     });
   });
@@ -2627,7 +2627,7 @@ describe('HistoryDetails', () => {
       fireEvent.click(backButton);
       expect(mockNavigate).toHaveBeenCalledTimes(1);
       expect(mockGoBack).not.toHaveBeenCalled();
-      expect(mockNavigate).toHaveBeenCalledWith('/', 'replacestate', 'edge_swipe');
+      expect(mockNavigate).toHaveBeenCalledWith('/history', 'replacestate', 'edge_swipe');
     });
   });
 
@@ -2660,7 +2660,7 @@ describe('HistoryDetails', () => {
 
     it.each([
       { historyPosition: 1, backCalls: [['edge_swipe']], navigateCalls: [] },
-      { historyPosition: 0, backCalls: [], navigateCalls: [['/', 'replacestate', 'edge_swipe']] }
+      { historyPosition: 0, backCalls: [], navigateCalls: [['/history', 'replacestate', 'edge_swipe']] }
     ])(
       'attributes a native swipe exactly once at history position $historyPosition',
       async ({ historyPosition, backCalls, navigateCalls }) => {

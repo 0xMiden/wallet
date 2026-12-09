@@ -13,6 +13,9 @@ const NOTE_RECEIVED_NOTIFICATION_ID = 1001;
 // Perps alert notifications occupy 2001+ and use Android VISIBILITY_PRIVATE lockscreen redaction.
 export const PERPS_NOTIFICATION_ID_BASE = 2001;
 export const PERPS_CHANNEL_ID = 'miden_perps_alerts';
+// Predictions alert notifications occupy 3001+ and use Android VISIBILITY_PRIVATE lockscreen redaction.
+export const PREDICTIONS_NOTIFICATION_ID_BASE = 3001;
+export const PREDICTIONS_CHANNEL_ID = 'miden_predictions_alerts';
 
 let incomingNoteTapHandler: (() => boolean) | undefined;
 
@@ -59,6 +62,18 @@ async function createNotificationChannel(): Promise<void> {
       description: resolveNotificationCopy(
         'perpsNotificationChannelDescription',
         'Privacy-preserving margin and order execution alerts'
+      ),
+      importance: IMPORTANCE_HIGH,
+      visibility: 0, // VISIBILITY_PRIVATE: redact sensitive details on lockscreen
+      vibration: true,
+      sound: 'default'
+    });
+    await LocalNotifications.createChannel({
+      id: PREDICTIONS_CHANNEL_ID,
+      name: resolveNotificationCopy('predictionsNotificationChannelName', 'Prediction Alerts'),
+      description: resolveNotificationCopy(
+        'predictionsNotificationChannelDescription',
+        'Privacy-preserving outcome settlement and order alerts'
       ),
       importance: IMPORTANCE_HIGH,
       visibility: 0, // VISIBILITY_PRIVATE: redact sensitive details on lockscreen
@@ -174,6 +189,37 @@ export async function showPerpsAlertNotification(
     });
   } catch (error) {
     console.error('[NativeNotifications] Error showing Perps alert:', error);
+  }
+}
+
+export async function showPredictionsAlertNotification(
+  idOffset: number,
+  title: string,
+  body: string,
+  route = '/predictions'
+): Promise<void> {
+  if (!isMobile()) return;
+  const safeRoute = route.startsWith('/predictions') ? route : '/predictions';
+  const id = PREDICTIONS_NOTIFICATION_ID_BASE + Math.max(0, Math.trunc(idOffset));
+  try {
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id,
+          title,
+          body,
+          schedule: { at: new Date(Date.now() + 100) },
+          autoCancel: true,
+          channelId: PREDICTIONS_CHANNEL_ID,
+          extra: {
+            type: 'predictions_alert',
+            navigateTo: safeRoute
+          }
+        }
+      ]
+    });
+  } catch (error) {
+    console.error('[NativeNotifications] Error showing Predictions alert:', error);
   }
 }
 

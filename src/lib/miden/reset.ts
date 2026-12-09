@@ -139,6 +139,7 @@ export async function clearStorage(clearDb: boolean = true, keep: readonly strin
     // promises that resetting app data removes both.
     await Repo.spendingLimits.clear();
     await Repo.perpsTransfers.clear();
+    await Repo.predictionsTransfers.clear();
   }
   await resetNativeAssetCache();
   // Rediscover now rather than on first use: the wallet being created or imported reads its
@@ -189,6 +190,7 @@ export async function resetStorageDestructive({
     await Repo.replaceTransactionHistory().catch(() => {});
     await Repo.spendingLimits.clear().catch(() => {});
     await Repo.perpsTransfers.clear().catch(() => {});
+    await Repo.predictionsTransfers.clear().catch(() => {});
     await Repo.portfolioObservations.clear().catch(() => {});
     await Repo.positionEvents.clear().catch(() => {});
     throw err;
@@ -223,6 +225,7 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
 export async function clearClientStorage(): Promise<void> {
   await runClientStorageCleanup(false, false);
   await Repo.perpsTransfers.clear();
+  await Repo.predictionsTransfers.clear();
 }
 
 /**

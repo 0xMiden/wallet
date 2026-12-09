@@ -201,7 +201,7 @@ it('fails closed on lazy SW backend eligibility when lookup fails or perps is de
   mockLookup.mockResolvedValueOnce({
     network: 'testnet',
     version: 13,
-    allowed: { wallet: true, earn: true, swap: true, perps: true }
+    allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true }
   });
   await expect(ensurePerpsBackendEligibility({ forceRefresh: true })).resolves.toMatchObject({ allowed: true });
   expect(jest.getTimerCount()).toBe(0);

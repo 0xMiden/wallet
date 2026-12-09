@@ -56,6 +56,11 @@ jest.mock('lib/woozie', () => ({
   Link: () => null
 }));
 
+let mockPredictionsRecoveryAvailable = false;
+jest.mock('lib/predictions/use-predictions-availability', () => ({
+  usePredictionsAvailability: () => ({ recoveryAvailable: mockPredictionsRecoveryAvailable })
+}));
+
 // The copy action is the shared CopyButton, rendered for real; only the clipboard is stubbed.
 const mockCopy = jest.fn();
 jest.mock('@capacitor/clipboard', () => ({ Clipboard: { write: (...args: unknown[]) => mockCopy(...args) } }));
@@ -83,6 +88,7 @@ const renderWithResolvedKey = async () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPredictionsRecoveryAvailable = false;
   mockUseAccount.mockReturnValue({ publicKey: 'account-id-1', type: 'on-chain' });
 });
 
@@ -94,6 +100,16 @@ describe('AdvancedSettings (page)', () => {
     expect(screen.getByText('editMidenFaucetId')).toBeInTheDocument();
     expect(screen.getByText('exportAccountFile')).toBeInTheDocument();
     expect(screen.getByText('devNominalUnquotedPrice')).toBeInTheDocument();
+  });
+
+  it('shows predictions recovery row when predictionsRecoveryAvailable is true and navigates cleanly', async () => {
+    mockPredictionsRecoveryAvailable = true;
+    await renderWithResolvedKey();
+
+    const row = screen.getByTestId('advanced-predictions-recovery');
+    expect(row).toHaveTextContent('predictionsRecoveryLinkTitle');
+    fireEvent.click(row);
+    expect(mockNavigate).toHaveBeenCalledWith('/predictions/recovery');
   });
 
   // The nominal-price row is a device preference: it persists on the tap, with no save, and the

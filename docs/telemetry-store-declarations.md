@@ -29,8 +29,8 @@ belong to the two flow phases, `operation` to `settled`:
 | Field | Values |
 |---|---|
 | `phase` | `started`, `ended` (flow), `step` (Send/Funding progression), `settled` (wallet operation), `visit` (screen), `discovery` (feature control) |
-| `flow` | One of 17: `open`, `unlock`, `create`, `import`, `recover`, `return`, `fund`, `receive_share`, `send`, `swap`, `earn`, `perps`, `dapp_connect`, `dapp_tx`, `guardian_rotate`, `note_handle`, `activity_view` (`step` uses `send` and `fund`) |
-| `operation` | One of 13, `settled` only: `tx_send`, `tx_receive`, `tx_swap`, `tx_earn`, `tx_bridge`, `tx_guardian`, `tx_dapp`, `tx_other`, `perps_order`, `prove`, `service_prover`, `service_node`, `service_network`. A category of work, never a recipient, amount, market symbol, size, address, dApp, or endpoint |
+| `flow` | One of 18: `open`, `unlock`, `create`, `import`, `recover`, `return`, `fund`, `receive_share`, `send`, `swap`, `earn`, `perps`, `predictions`, `dapp_connect`, `dapp_tx`, `guardian_rotate`, `note_handle`, `activity_view` (`step` uses `send` and `fund`) |
+| `operation` | One of 14, `settled` only: `tx_send`, `tx_receive`, `tx_swap`, `tx_earn`, `tx_bridge`, `tx_guardian`, `tx_dapp`, `tx_other`, `perps_order`, `predictions_order`, `prove`, `service_prover`, `service_node`, `service_network`. A category of work, never a recipient, amount, market symbol, outcome id, size, address, dApp, or endpoint |
 | `flowId` | Ephemeral per-flow random id, in memory only, never persisted or reused. Flow phases only (`started`, `ended`, `step`) |
 | `runId` | Ephemeral per-app-run random id, in memory only, never persisted. Groups the flows of one run so a session describes a visit; rotates after 30 minutes idle, and a relaunch mints a new one |
 | `result` | `completed`, `cancelled`, `errored` (`ended` and `settled` only; an operation is never `cancelled`) |
@@ -40,12 +40,12 @@ belong to the two flow phases, `operation` to `settled`:
 | `stepAction` | `step` only: `continue`, `back`, `close`, `submit`, `retry`, `repeat`, or `leave` |
 | `appVersion` | e.g. `1.15.21` |
 | `platform` | `extension`, `ios`, `android` |
-| `screen` | `visit` events only: one of 11 route-derived names (`overview`, `send`, `receive`, `funding`, `swap`, `earn`, `explore`, `activity`, `me`, `tx_status`, `other`). Never a path, id or address |
+| `screen` | `visit` events only: one of 13 route-derived names (`overview`, `send`, `receive`, `funding`, `swap`, `earn`, `perps`, `predictions`, `explore`, `activity`, `me`, `tx_status`, `other`). Never a path, id or address |
 | `navSource` | `visit` only: `initial`, `push`, `back`, `replace`, `resume`, `bottom_nav`, `home_actions`, `edge_swipe` |
 | `surface` | `visit` and `discovery`: `popup`, `side_panel`, `full_page`, `app` |
 | `order` | `visit` and `step` only: in-memory counter ordering one run's visits or one attempt's step events |
 | `complete` | `visit` and `step` only: false when interrupted by an abrupt close or non-persisted `pagehide` teardown (`true` for normal step exits, retries, and `repeat` events). `durationMs` is then the visible milliseconds |
-| `feature` | `discovery` only: `overview`, `explore`, `activity`, `me`, `send`, `receive`, `earn`, `swap`, `funding` |
+| `feature` | `discovery` only: `overview`, `perps`, `predictions`, `explore`, `activity`, `me`, `send`, `receive`, `earn`, `swap`, `funding` |
 | `entryPoint` | `discovery` only: `bottom_nav`, `home_actions`, `receive_tile`, each restricted to its own features |
 | `discoveryAction` | `discovery` only: `exposed` or `selected` |
 
@@ -135,7 +135,7 @@ Developer Dashboard → the item → **Privacy practices**.
 
 **On Location.** The eligibility service runs on Cloudflare and sends the
 connection's IP address to MaxMind when a place rule needs it. The App receives
-only wallet, Earn, Swap and Perpetuals decisions, network and policy version. There is still no
+only wallet, Earn, Swap, Perpetuals and Prediction Markets decisions, network and policy version. There is still no
 location permission and no GPS. Declare **Yes**. The App stores neither the
 address nor the place. The service stores rotating keyed hashes, request counters
 and decisions that expire after five minutes; it stores no raw address or place.

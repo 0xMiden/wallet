@@ -13412,5 +13412,981 @@
   "perpsBurnerLoadFailed": {
     "message": "无法加载 Perps 交易地址。请重试。",
     "englishSource": "Unable to load Perps trading addresses. Please try again."
+  },
+  "authReasonPredictionsSpotSend": {
+    "message": "确认预测现货划转",
+    "englishSource": "Confirm Predictions spot transfer"
+  },
+  "authReasonPredictionsWithdraw": {
+    "message": "确认提取预测账户资金",
+    "englishSource": "Confirm Predictions withdrawal"
+  },
+  "commandPredictions": {
+    "message": "预测",
+    "englishSource": "Predict"
+  },
+  "predictions": {
+    "message": "预测市场",
+    "englishSource": "Predictions"
+  },
+  "predictionsActivatedBadge": {
+    "message": "已激活",
+    "englishSource": "Active"
+  },
+  "predictionsActivationFeeRow": {
+    "message": "账户激活费",
+    "englishSource": "Account activation fee"
+  },
+  "predictionsActiveAddressBadge": {
+    "message": "Active",
+    "englishSource": "Active"
+  },
+  "predictionsAlertFillBody": {
+    "message": "打开 Miden 钱包查看最新预测动态。",
+    "englishSource": "Open Miden Wallet to review your outcome activity."
+  },
+  "predictionsAlertFillTitle": {
+    "message": "预测订单已更新",
+    "englishSource": "Prediction order updated"
+  },
+  "predictionsAlertSettledBody": {
+    "message": "打开 Miden 钱包查看最终结算结果。",
+    "englishSource": "Open Miden Wallet to check your settled outcome."
+  },
+  "predictionsAlertSettledTitle": {
+    "message": "预测市场已结算",
+    "englishSource": "Prediction market settled"
+  },
+  "predictionsAllOutcomes": {
+    "message": "全部结果",
+    "englishSource": "All outcomes"
+  },
+  "predictionsAvgEntry": {
+    "message": "均价",
+    "englishSource": "Avg entry"
+  },
+  "predictionsAwaitingSweep": {
+    "message": "正在完成结算...",
+    "englishSource": "Finalizing settlement..."
+  },
+  "predictionsBackToMarkets": {
+    "message": "市场",
+    "englishSource": "Markets"
+  },
+  "predictionsBelowMinNotionalError": {
+    "message": "最低下单金额为 $min$。",
+    "englishSource": "Minimum order value is $min$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsBookEmpty": {
+    "message": "暂无订单簿深度",
+    "englishSource": "No order book liquidity yet"
+  },
+  "predictionsBookPrice": {
+    "message": "价格",
+    "englishSource": "Price"
+  },
+  "predictionsBookShares": {
+    "message": "份额",
+    "englishSource": "Shares"
+  },
+  "predictionsBookSpread": {
+    "message": "价差",
+    "englishSource": "Spread"
+  },
+  "predictionsBurnerLoadErrorBody": {
+    "message": "无法派生预测交易账户，请重新解锁钱包。",
+    "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
+  },
+  "predictionsBurnerLoadErrorTitle": {
+    "message": "交易账户不可用",
+    "englishSource": "Trading account unavailable"
+  },
+  "predictionsBuy": {
+    "message": "买入",
+    "englishSource": "Buy"
+  },
+  "predictionsBuyMoreCta": {
+    "message": "加仓",
+    "englishSource": "Buy more"
+  },
+  "predictionsCancelOrder": {
+    "message": "撤单",
+    "englishSource": "Cancel"
+  },
+  "predictionsCancelOrderFailed": {
+    "message": "撤单失败。",
+    "englishSource": "Could not cancel order."
+  },
+  "predictionsCashAvailableLabel": {
+    "message": "可用 USDC 余额",
+    "englishSource": "USDC balance ready to trade"
+  },
+  "predictionsCashAvailableWithAmount": {
+    "message": "可用 $amount$",
+    "englishSource": "Available $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsCategoriesAria": {
+    "message": "市场分类",
+    "englishSource": "Market categories"
+  },
+  "predictionsCategoryAll": {
+    "message": "全部",
+    "englishSource": "All"
+  },
+  "predictionsCategoryCrypto": {
+    "message": "加密",
+    "englishSource": "Crypto"
+  },
+  "predictionsCategoryMacro": {
+    "message": "宏观",
+    "englishSource": "Macro"
+  },
+  "predictionsCategoryOther": {
+    "message": "其他",
+    "englishSource": "Other"
+  },
+  "predictionsCategorySports": {
+    "message": "体育",
+    "englishSource": "Sports"
+  },
+  "predictionsCategoryWatchlist": {
+    "message": "自选",
+    "englishSource": "Saved"
+  },
+  "predictionsChartEmpty": {
+    "message": "暂无价格走势",
+    "englishSource": "No price history yet"
+  },
+  "predictionsChartInsufficientHistory": {
+    "message": "交易数据不足，暂无法绘制K线图",
+    "englishSource": "Not enough trading intervals to plot candlesticks yet"
+  },
+  "predictionsChartLoading": {
+    "message": "图表加载中...",
+    "englishSource": "Loading chart..."
+  },
+  "predictionsCloseOnlyBadge": {
+    "message": "仅平仓",
+    "englishSource": "Close-Only"
+  },
+  "predictionsCloseOnlyBannerBody": {
+    "message": "您所在地区已暂停新入金和买入。您可随时卖出持仓并提取 USDC。",
+    "englishSource": "New deposits and buys are disabled in your region. You can sell positions and withdraw USDC anytime."
+  },
+  "predictionsCloseOnlyBannerTitle": {
+    "message": "仅平仓安全模式",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "predictionsCloseOnlySellOnlyHint": {
+    "message": "当前仅允许卖出已有份额及提取 USDC。",
+    "englishSource": "Only selling existing outcome shares and withdrawing USDC are permitted."
+  },
+  "predictionsCostBasisLabel": {
+    "message": "Cost basis",
+    "englishSource": "Cost basis"
+  },
+  "predictionsCreateAddressButton": {
+    "message": "创建新交易地址",
+    "englishSource": "Create fresh trading address"
+  },
+  "predictionsCreateAddressConfirmBody": {
+    "message": "将从您的钱包派生一个新的隔离预测交易地址。",
+    "englishSource": "Creates a new isolated prediction trading address derived from your wallet. No on-chain fee until funded."
+  },
+  "predictionsCreateAddressConfirmCta": {
+    "message": "创建",
+    "englishSource": "Create"
+  },
+  "predictionsCreateAddressConfirmTitle": {
+    "message": "新建交易地址？",
+    "englishSource": "New trading address?"
+  },
+  "predictionsCurrentValue": {
+    "message": "当前价值",
+    "englishSource": "Current value"
+  },
+  "predictionsDefaultAddressName": {
+    "message": "地址 #$num$",
+    "englishSource": "Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsDefaultResolutionDescription": {
+    "message": "结果份额将依据 Hyperliquid HIP-4 官方结算规则以 USDC 结算。",
+    "englishSource": "Outcome shares settle in USDC based on official event resolution criteria on Hyperliquid HIP-4."
+  },
+  "predictionsDeposit": {
+    "message": "充值",
+    "englishSource": "Deposit"
+  },
+  "predictionsDepositAmountLabel": {
+    "message": "金额 (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "predictionsDepositSpotFirstHint": {
+    "message": "资金直接存入您的现货 USDC 余额，可立即用于交易。",
+    "englishSource": "Funds credit directly to your Spot USDC balance for immediate outcome share trading."
+  },
+  "predictionsDepositTitle": {
+    "message": "充入 USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "predictionsDestinationAddress": {
+    "message": "目标交易地址",
+    "englishSource": "Trading address"
+  },
+  "predictionsEmptyBookBody": {
+    "message": "Switch to Limit or try another outcome while the order book replenishes.",
+    "englishSource": "Switch to Limit or try another outcome while the order book replenishes."
+  },
+  "predictionsEmptyBookTitle": {
+    "message": "No liquidity available",
+    "englishSource": "No liquidity available"
+  },
+  "predictionsEstCost": {
+    "message": "预计成本",
+    "englishSource": "Est. cost"
+  },
+  "predictionsEstFillPrice": {
+    "message": "预计成交均价",
+    "englishSource": "Est. fill price"
+  },
+  "predictionsEstProceeds": {
+    "message": "预计收回",
+    "englishSource": "Est. proceeds"
+  },
+  "predictionsEstUsdValue": {
+    "message": "≈ $amount$",
+    "englishSource": "≈ $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsEstimatedSpotCredit": {
+    "message": "预计到账现货 USDC",
+    "englishSource": "Spot USDC credit"
+  },
+  "predictionsEventDetailTitle": {
+    "message": "市场详情",
+    "englishSource": "Market"
+  },
+  "predictionsExploreBadge": {
+    "message": "HIP-4",
+    "englishSource": "HIP-4"
+  },
+  "predictionsExploreLiveBadge": {
+    "message": "实时",
+    "englishSource": "Live"
+  },
+  "predictionsExploreLiveMarketsSubtitle": {
+    "message": "$count$ 个实时预测市场可交易",
+    "englishSource": "$count$ live outcome markets ready to trade",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreOpenCta": {
+    "message": "进入",
+    "englishSource": "Open"
+  },
+  "predictionsExploreSubtitle": {
+    "message": "事件合约与实时概率",
+    "englishSource": "Event contracts & live probabilities"
+  },
+  "predictionsExploreSubtitleShort": {
+    "message": "交易实时事件赔率",
+    "englishSource": "Trade live event odds"
+  },
+  "predictionsFeedStaleBody": {
+    "message": "实时行情暂断，正在自动重连。",
+    "englishSource": "Live price updates paused. Reconnecting automatically before allowing new trades."
+  },
+  "predictionsFeedStaleTitle": {
+    "message": "正在重连实时赔率",
+    "englishSource": "Reconnecting live odds"
+  },
+  "predictionsFinalSettlementPrice": {
+    "message": "最终结算价格",
+    "englishSource": "Final settlement price"
+  },
+  "predictionsFundingFeeRow": {
+    "message": "预估手续费",
+    "englishSource": "Estimated fee"
+  },
+  "predictionsFundingQuoteFailed": {
+    "message": "无法获取充值报价，请重试。",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "predictionsFundingRailCctp": {
+    "message": "Arbitrum USDC 跨链桥",
+    "englishSource": "Arbitrum USDC Bridge"
+  },
+  "predictionsFundingRailLabel": {
+    "message": "资金通道",
+    "englishSource": "Funding rail"
+  },
+  "predictionsFundingRailNear": {
+    "message": "极速现货 USDC (NEAR)",
+    "englishSource": "Instant Spot USDC (NEAR)"
+  },
+  "predictionsFundingSubmitFailed": {
+    "message": "资金划转提交失败。",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "predictionsHighSlippageBody": {
+    "message": "预计成交价偏离中间价 $pct$%，建议使用限价单。",
+    "englishSource": "Estimated fill deviates by $pct$% from mid price. Consider a limit order.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsHighSlippageTitle": {
+    "message": "价格冲击提醒",
+    "englishSource": "Price impact notice"
+  },
+  "predictionsHistoryEmpty": {
+    "message": "暂无预测记录",
+    "englishSource": "No prediction activity yet"
+  },
+  "predictionsHistoryTabTrades": {
+    "message": "成交",
+    "englishSource": "Trades"
+  },
+  "predictionsHistoryTabTransfers": {
+    "message": "划转",
+    "englishSource": "Transfers"
+  },
+  "predictionsHistoryTitle": {
+    "message": "历史记录",
+    "englishSource": "History"
+  },
+  "predictionsHoldingBannerTitle": {
+    "message": "持有 $shares$ 份 $side$",
+    "englishSource": "You hold $shares$ $side$ shares",
+    "placeholders": {
+      "shares": {
+        "content": "$1"
+      },
+      "side": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsImpliedValue": {
+    "message": "市场隐含估值",
+    "englishSource": "Implied value"
+  },
+  "predictionsInsufficientSharesError": {
+    "message": "超过可用份额。",
+    "englishSource": "Exceeds available shares."
+  },
+  "predictionsInsufficientSpotBody": {
+    "message": "下单需要 $needed$，当前现货 USDC 余额为 $available$。",
+    "englishSource": "Order requires $needed$, Spot USDC balance is $available$.",
+    "placeholders": {
+      "needed": {
+        "content": "$1"
+      },
+      "available": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsInsufficientSpotTitle": {
+    "message": "现货 USDC 余额不足",
+    "englishSource": "Insufficient Spot USDC"
+  },
+  "predictionsInsufficientWalletUsdc": {
+    "message": "Exceeds available wallet USDC balance.",
+    "englishSource": "Exceeds available wallet USDC balance."
+  },
+  "predictionsInvalidLimitPrice": {
+    "message": "请输入 1¢ 至 99¢ 之间的限价。",
+    "englishSource": "Enter a limit price between 1¢ and 99¢."
+  },
+  "predictionsLimitPriceCents": {
+    "message": "限价 (美分)",
+    "englishSource": "Limit price (cents)"
+  },
+  "predictionsLowDepthBody": {
+    "message": "当前盘口深度仅够成交 $filled$ 份。",
+    "englishSource": "Only $filled$ shares visible at top book levels. Remainder may wait or cancel.",
+    "placeholders": {
+      "filled": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsLowDepthTitle": {
+    "message": "盘口深度较薄",
+    "englishSource": "Thin order book depth"
+  },
+  "predictionsManagePosition": {
+    "message": "管理持仓",
+    "englishSource": "Manage position"
+  },
+  "predictionsMarkPrice": {
+    "message": "当前价格",
+    "englishSource": "Mark price"
+  },
+  "predictionsMarketsEmpty": {
+    "message": "暂无匹配市场",
+    "englishSource": "No matching markets"
+  },
+  "predictionsMarketsHeading": {
+    "message": "市场 ($count$)",
+    "englishSource": "Markets ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMarketsLoadErrorBody": {
+    "message": "暂时无法获取预测市场行情。",
+    "englishSource": "Could not reach market quotes right now."
+  },
+  "predictionsMarketsLoadErrorTitle": {
+    "message": "市场加载失败",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsMaxPayout": {
+    "message": "最高赔付",
+    "englishSource": "Max payout"
+  },
+  "predictionsMaxReservation": {
+    "message": "最大占用资金",
+    "englishSource": "Max reservation"
+  },
+  "predictionsMaxReservationHint": {
+    "message": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "englishSource": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMoreOutcomes": {
+    "message": "还有 $count$ 个选项",
+    "englishSource": "+$count$ more outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMoreOutcomesOne": {
+    "message": "另有 1 个结果",
+    "englishSource": "+1 more outcome"
+  },
+  "predictionsNo": {
+    "message": "否",
+    "englishSource": "No"
+  },
+  "predictionsNoActivePosition": {
+    "message": "当前无持仓份额",
+    "englishSource": "No active shares"
+  },
+  "predictionsNoOpenOrders": {
+    "message": "暂无挂单",
+    "englishSource": "No open orders"
+  },
+  "predictionsNotificationChannelDescription": {
+    "message": "保护隐私的订单更新与结算通知",
+    "englishSource": "Privacy-preserving outcome settlement and order alerts"
+  },
+  "predictionsNotificationChannelName": {
+    "message": "预测市场通知",
+    "englishSource": "Prediction Alerts"
+  },
+  "predictionsOnboardingAcceptLabel": {
+    "message": "我已了解预测合约风险及结算规则",
+    "englishSource": "I understand prediction outcome risks and settlement rules"
+  },
+  "predictionsOnboardingContinue": {
+    "message": "同意并继续",
+    "englishSource": "Agree & continue"
+  },
+  "predictionsOnboardingIsolatedBody": {
+    "message": "交易通过独立派生的地址执行，保护您的 Miden 主账户隐私。",
+    "englishSource": "Trades route through a separate, wallet-derived trading address so your main Miden account remains unlinked."
+  },
+  "predictionsOnboardingIsolatedTitle": {
+    "message": "独立隐私交易账户",
+    "englishSource": "Private isolated trading account"
+  },
+  "predictionsOnboardingRequiredBody": {
+    "message": "首次买入前请先确认预测市场风险提示。",
+    "englishSource": "Review and accept the short predictions risk notice once before placing a buy order."
+  },
+  "predictionsOnboardingRequiredTitle": {
+    "message": "需要确认风险提示",
+    "englishSource": "Risk acceptance required"
+  },
+  "predictionsOnboardingRiskBody": {
+    "message": "事件份额在结算时支付 0.00 至 1.00 USDC，您可能损失全部购买金额。",
+    "englishSource": "Event shares pay 0.00 to 1.00 USDC at resolution and you can lose your entire purchase amount."
+  },
+  "predictionsOnboardingRiskTitle": {
+    "message": "结果风险提示",
+    "englishSource": "Outcome risk disclosure"
+  },
+  "predictionsOnboardingSettlementBody": {
+    "message": "市场交易以 0.01 至 0.99 USDC 的整数份额进行，并自动以现货 USDC 结算。",
+    "englishSource": "Markets trade in integer shares from 0.01 to 0.99 USDC and settle automatically in Spot USDC."
+  },
+  "predictionsOnboardingSettlementTitle": {
+    "message": "现货 USDC 直接结算",
+    "englishSource": "Spot USDC settlement"
+  },
+  "predictionsOnboardingSubtitle": {
+    "message": "充值或首次买入前确认一次即可。",
+    "englishSource": "Confirm once before depositing USDC or placing your first buy."
+  },
+  "predictionsOnboardingTitle": {
+    "message": "Enable predictions",
+    "englishSource": "Enable predictions"
+  },
+  "predictionsOpenBurnerCta": {
+    "message": "使用",
+    "englishSource": "Use"
+  },
+  "predictionsOpenOrdersChip": {
+    "message": "$count$ 挂单",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOpenOrdersTitle": {
+    "message": "当前挂单",
+    "englishSource": "Open orders"
+  },
+  "predictionsOrderBookTab": {
+    "message": "盘口深度",
+    "englishSource": "Order book"
+  },
+  "predictionsOrderLimit": {
+    "message": "限价",
+    "englishSource": "Limit"
+  },
+  "predictionsOrderMarket": {
+    "message": "市价",
+    "englishSource": "Market"
+  },
+  "predictionsOrderSubmitFailed": {
+    "message": "下单失败，请检查余额后重试。",
+    "englishSource": "Could not submit order. Check balance and try again."
+  },
+  "predictionsOrderTitle": {
+    "message": "下单",
+    "englishSource": "Place order"
+  },
+  "predictionsOrderValidationError": {
+    "message": "提交前请检查订单参数。",
+    "englishSource": "Check your order details before submitting."
+  },
+  "predictionsOutcomeFallbackTitle": {
+    "message": "合约 #$id$",
+    "englishSource": "Outcome #$id$",
+    "placeholders": {
+      "id": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOutcomeNotFound": {
+    "message": "未找到该预测合约",
+    "englishSource": "Outcome contract not found"
+  },
+  "predictionsOutcomeResolved": {
+    "message": "已结算",
+    "englishSource": "Resolved"
+  },
+  "predictionsOutcomeWon": {
+    "message": "获胜",
+    "englishSource": "Won"
+  },
+  "predictionsOutcomesCount": {
+    "message": "$count$ 个结果",
+    "englishSource": "$count$ outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOutcomesCountOne": {
+    "message": "1 个结果",
+    "englishSource": "1 outcome"
+  },
+  "predictionsPayoutOnWin": {
+    "message": "预测正确赔付",
+    "englishSource": "Payout if right"
+  },
+  "predictionsPendingTransfers": {
+    "message": "进行中的划转",
+    "englishSource": "Active transfers"
+  },
+  "predictionsPortfolioValue": {
+    "message": "预测账户总值",
+    "englishSource": "Predictions balance"
+  },
+  "predictionsPositionActionFailed": {
+    "message": "无法更新持仓，请重试。",
+    "englishSource": "Could not update shares. Try again."
+  },
+  "predictionsPositionDetailTitle": {
+    "message": "持仓详情",
+    "englishSource": "Position"
+  },
+  "predictionsPositionsCount": {
+    "message": "$count$ 笔持仓",
+    "englishSource": "$count$ positions",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsPositionsCountOne": {
+    "message": "1 个持仓",
+    "englishSource": "1 position"
+  },
+  "predictionsRealizedPnlLabel": {
+    "message": "Net P&L",
+    "englishSource": "Net P&L"
+  },
+  "predictionsRecoveryDescription": {
+    "message": "扫描钱包派生的隔离预测地址以找回 USDC 或结果份额。",
+    "englishSource": "Scan wallet-derived isolated prediction addresses for USDC or outcome shares."
+  },
+  "predictionsRecoveryFailed": {
+    "message": "地址扫描失败，请重试。",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "predictionsRecoveryLinkTitle": {
+    "message": "扫描预测账户余额",
+    "englishSource": "Scan predictions balances"
+  },
+  "predictionsRecoveryNoneFound": {
+    "message": "未扫描到有余额的预测地址",
+    "englishSource": "No funded prediction addresses found in this range"
+  },
+  "predictionsRecoveryScanButton": {
+    "message": "扫描地址",
+    "englishSource": "Scan addresses"
+  },
+  "predictionsRecoveryScanMore": {
+    "message": "继续扫描",
+    "englishSource": "Scan next batch"
+  },
+  "predictionsRecoveryScannedRange": {
+    "message": "Scanned addresses #1–$count$",
+    "englishSource": "Scanned addresses #1–$count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsRecoveryTitle": {
+    "message": "找回预测资产",
+    "englishSource": "Predictions recovery"
+  },
+  "predictionsRenameAddressAria": {
+    "message": "重命名交易地址",
+    "englishSource": "Rename trading address"
+  },
+  "predictionsResolutionRulesTitle": {
+    "message": "结算规则",
+    "englishSource": "Resolution rules"
+  },
+  "predictionsReviewTermsCta": {
+    "message": "去确认",
+    "englishSource": "Accept"
+  },
+  "predictionsRulesTab": {
+    "message": "规则",
+    "englishSource": "Rules"
+  },
+  "predictionsScalarBreakeven": {
+    "message": "折算标的值",
+    "englishSource": "Implied scalar level"
+  },
+  "predictionsScalarChartUnitHint": {
+    "message": "0–100¢ · $low$–$high$",
+    "englishSource": "0–100¢ · $low$–$high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarFormulaNote": {
+    "message": "线性标的计算比例为 (终值 - $low$) / ($high$ - $low$)。",
+    "englishSource": "Scalar payout fraction equals clamped (Final - $low$) / ($high$ - $low$).",
+    "placeholders": {
+      "low": {
+        "content": "$3"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeLabel": {
+    "message": "区间范围：$low$ 至 $high$",
+    "englishSource": "Scalar bounds: $low$ to $high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeSubtitle": {
+    "message": "区间 $low$ – $high$ · 处于 $pct$",
+    "englishSource": "Range $low$ – $high$ · $pct$ of range",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "predictionsScalarSettleSplit": {
+    "message": "线性结算系数",
+    "englishSource": "Scalar settlement factor"
+  },
+  "predictionsSearchMarkets": {
+    "message": "搜索预测市场",
+    "englishSource": "Search markets"
+  },
+  "predictionsSell": {
+    "message": "卖出",
+    "englishSource": "Sell"
+  },
+  "predictionsSellCloseCta": {
+    "message": "卖出平仓",
+    "englishSource": "Sell position"
+  },
+  "predictionsSettledAtLabel": {
+    "message": "结算时间",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledAutoUsdcNote": {
+    "message": "获胜份额将自动结算至您的 Spot USDC 余额。",
+    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
+  },
+  "predictionsSettledBadge": {
+    "message": "已结算",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledPayoutLabel": {
+    "message": "Payout credited",
+    "englishSource": "Payout credited"
+  },
+  "predictionsSettledReceiptTitle": {
+    "message": "结算回执",
+    "englishSource": "Settlement receipt"
+  },
+  "predictionsSettledSharesLabel": {
+    "message": "Shares settled",
+    "englishSource": "Shares settled"
+  },
+  "predictionsSharesAvailableLabel": {
+    "message": "可用 $count$ 份",
+    "englishSource": "$count$ shares held",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSharesAvailableLabelOne": {
+    "message": "持有 1 份",
+    "englishSource": "1 share held"
+  },
+  "predictionsSharesLabel": {
+    "message": "份额数量",
+    "englishSource": "Shares"
+  },
+  "predictionsSharesUnit": {
+    "message": "份",
+    "englishSource": "sh"
+  },
+  "predictionsSortEndingSoon": {
+    "message": "即将截止",
+    "englishSource": "Ending soon"
+  },
+  "predictionsSortVolume": {
+    "message": "成交量",
+    "englishSource": "Volume"
+  },
+  "predictionsSweepPerpBody": {
+    "message": "Move $amount$ from linked subaccount into Spot USDC before withdrawing.",
+    "englishSource": "Move $amount$ from linked subaccount into Spot USDC before withdrawing.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSweepPerpCta": {
+    "message": "划转至现货",
+    "englishSource": "Move to Spot"
+  },
+  "predictionsSweepPerpTitle": {
+    "message": "子账户 USDC 余额",
+    "englishSource": "Subaccount USDC balance"
+  },
+  "predictionsSwipeToBuy": {
+    "message": "滑动买入 $side$",
+    "englishSource": "Slide to buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToDeposit": {
+    "message": "滑动充值",
+    "englishSource": "Slide to deposit"
+  },
+  "predictionsSwipeToSell": {
+    "message": "滑动卖出 $side$",
+    "englishSource": "Slide to sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToWithdraw": {
+    "message": "滑动提现",
+    "englishSource": "Slide to withdraw"
+  },
+  "predictionsTradingAddressTitle": {
+    "message": "交易地址",
+    "englishSource": "Trading addresses"
+  },
+  "predictionsUnactivatedBadge": {
+    "message": "未启用",
+    "englishSource": "Unused"
+  },
+  "predictionsUnfundedCapReached": {
+    "message": "请先向现有空地址充值后再创建新地址。",
+    "englishSource": "Fund an existing empty address before creating another."
+  },
+  "predictionsUnrealizedPnl": {
+    "message": "未实现盈亏",
+    "englishSource": "Unrealized P&L"
+  },
+  "predictionsUnwatchAria": {
+    "message": "取消收藏",
+    "englishSource": "Remove from saved markets"
+  },
+  "predictionsVenueDisclosureNote": {
+    "message": "预测市场由 Hyperliquid HIP-4 链上 USDC 合约提供支持。",
+    "englishSource": "Markets run on Hyperliquid HIP-4 outcome contracts settled onchain in USDC."
+  },
+  "predictionsVolume24h": {
+    "message": "成交额",
+    "englishSource": "Vol"
+  },
+  "predictionsWatchAria": {
+    "message": "收藏市场",
+    "englishSource": "Save market"
+  },
+  "predictionsWatchlistEmpty": {
+    "message": "点击星标即可收藏关注的市场",
+    "englishSource": "Star any market to keep track of it here"
+  },
+  "predictionsWithdraw": {
+    "message": "提现",
+    "englishSource": "Withdraw"
+  },
+  "predictionsWithdrawAmountLabel": {
+    "message": "提现金额 (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "predictionsWithdrawFailed": {
+    "message": "提现失败，请重试。",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "predictionsWithdrawFeeNotice": {
+    "message": "最低提现 $min$ USDC，提现时自动归集现货与子账户余额。",
+    "englishSource": "Minimum withdrawal $min$ USDC. Withdrawals reconcile Spot and linked subaccount USDC automatically.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawInFlightBody": {
+    "message": "Wait for the active withdrawal to finish in History before starting another.",
+    "englishSource": "Wait for the active withdrawal to finish in History before starting another."
+  },
+  "predictionsWithdrawInFlightTitle": {
+    "message": "Withdrawal in progress",
+    "englishSource": "Withdrawal in progress"
+  },
+  "predictionsWithdrawMinError": {
+    "message": "最低金额为 $min$ USDC",
+    "englishSource": "Enter at least $min$ USDC",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawNetRow": {
+    "message": "预计到账",
+    "englishSource": "Estimated received"
+  },
+  "predictionsWithdrawTitle": {
+    "message": "提取 USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "predictionsYes": {
+    "message": "是",
+    "englishSource": "Yes"
+  },
+  "predictionsYourPositions": {
+    "message": "我的持仓",
+    "englishSource": "Your positions"
   }
 }

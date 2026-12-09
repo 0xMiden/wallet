@@ -16,6 +16,7 @@ export function screenForPath(pathname: string): TelemetryScreen {
     case 'swap':
     case 'earn':
     case 'perps':
+    case 'predictions':
     case 'me':
       return first;
     case 'bridge':

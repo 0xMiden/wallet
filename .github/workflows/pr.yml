@@ -227,6 +227,8 @@ jobs:
 
       - name: Run TypeScript Check
         uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
+        env:
+          NODE_OPTIONS: '--max-old-space-size=6144'
         with:
           cmd: ts
 
@@ -372,6 +374,15 @@ jobs:
           path: test-results/**/profile-settings-*.png
           retention-days: 7
           if-no-files-found: error
+
+      - name: Upload Predictions visual screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: predictions-visual
+          path: test-results/predictions-visual/
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Upload Home tab switch frames
         if: always()

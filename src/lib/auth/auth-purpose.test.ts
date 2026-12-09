@@ -16,7 +16,9 @@ const PURPOSES: AuthPurpose[] = [
   'switch-guardian',
   'set-up',
   'perps-withdraw',
-  'perps-spot-send'
+  'perps-spot-send',
+  'predictions-withdraw',
+  'predictions-spot-send'
 ];
 
 describe('authPromptReason', () => {

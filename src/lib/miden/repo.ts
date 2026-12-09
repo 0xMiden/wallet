@@ -29,6 +29,7 @@ import {
 import {
   canSupplyRecipientEvidence,
   IPerpsTransfer,
+  IPredictionsTransfer,
   ITransaction,
   ITransactionStatus,
   type ITransactionType,
@@ -42,7 +43,8 @@ export enum Table {
   PortfolioObservations = 'portfolioObservations',
   PositionEvents = 'positionEvents',
   RecipientHistory = 'recipientHistory',
-  PerpsTransfers = 'perpsTransfers'
+  PerpsTransfers = 'perpsTransfers',
+  PredictionsTransfers = 'predictionsTransfers'
 }
 
 /**
@@ -95,6 +97,7 @@ export const PORTFOLIO_OBSERVATIONS_V3_3_STORE =
 export const POSITION_EVENTS_V3_5_STORE = '++seq,&key,txId,[accountId+network+faucetId+seq]';
 export const POSITION_EVENTS_V3_6_STORE = `${POSITION_EVENTS_V3_5_STORE},[accountId+network+eventAt]`;
 export const PERPS_TRANSFERS_V3_8_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
+export const PREDICTIONS_TRANSFERS_V3_9_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
 export const SPENDING_LIMITS_V19_STORE = indexes('accountId', 'revision');
@@ -508,6 +511,11 @@ function defineSchema(target: Dexie): void {
     [Table.PerpsTransfers]: PERPS_TRANSFERS_V3_8_STORE
   });
 
+  // v3.9 - add crash-safe predictionsTransfers table (omitted from exports, neutralized on import).
+  target.version(3.9).stores({
+    [Table.PredictionsTransfers]: PREDICTIONS_TRANSFERS_V3_9_STORE
+  });
+
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
   // every put, so every `.modify()` and `.update()`, through a read of the rows it replaces.
@@ -881,6 +889,7 @@ export const spendingLimits = db.table<PersistedSpendingLimit, string>(Table.Spe
 export const portfolioObservations = db.table(Table.PortfolioObservations);
 export const positionEvents = db.table(Table.PositionEvents);
 export const perpsTransfers = db.table<IPerpsTransfer, string>(Table.PerpsTransfers);
+export const predictionsTransfers = db.table<IPredictionsTransfer, string>(Table.PredictionsTransfers);
 
 /**
  * Builds an independent, uniquely-named database running the exact same version chain as the
@@ -1198,12 +1207,20 @@ const importedExtraInputs = (extraInputs: unknown, recovered: boolean): unknown 
   return Object.fromEntries(Object.entries(extraInputs).filter(([key]) => !dropped.has(key)));
 };
 
-const IN_FLIGHT_PERPS_STATUSES = new Set(['pending', 'submitted', 'settling']);
+const TERMINAL_HYPERCORE_TRANSFER_STATUSES = new Set(['completed', 'failed', 'refunded', 'restored']);
 
-function neutralizeImportedPerpsTransfer(row: Record<string, unknown>): IPerpsTransfer {
-  const mapped = mapValues(row, fromSerializable) as unknown as IPerpsTransfer;
-  const status = IN_FLIGHT_PERPS_STATUSES.has(mapped.status) ? 'restored' : mapped.status;
-  return { ...mapped, status, restoredFromBackup: true };
+function neutralizeImportedHyperCoreTransfer<T extends IPerpsTransfer | IPredictionsTransfer>(
+  row: Record<string, unknown>
+): T {
+  const {
+    substage: _substage,
+    sweepPendingSince: _sweepPendingSince,
+    status: rawStatus,
+    ...rest
+  } = mapValues(row, fromSerializable);
+  const status =
+    typeof rawStatus === 'string' && TERMINAL_HYPERCORE_TRANSFER_STATUSES.has(rawStatus) ? rawStatus : 'restored';
+  return { ...rest, status, restoredFromBackup: true } as unknown as T;
 }
 
 export async function replaceTransactionHistory(rows: readonly ITransaction[] = []): Promise<void> {
@@ -1220,6 +1237,7 @@ export async function importDb(dump: string): Promise<void> {
   const data = JSON.parse(dump);
   const rawTx = data[Table.Transactions];
   const rawPerps = data[Table.PerpsTransfers];
+  const rawPredictions = data[Table.PredictionsTransfers];
 
   const transactionsToImport: ITransaction[] | null = Array.isArray(rawTx)
     ? rawTx.map((tx: object) => {
@@ -1245,7 +1263,12 @@ export async function importDb(dump: string): Promise<void> {
     : null;
 
   const perpsToImport = Array.isArray(rawPerps)
-    ? rawPerps.map((row: Record<string, unknown>) => neutralizeImportedPerpsTransfer(row))
+    ? rawPerps.map((row: Record<string, unknown>) => neutralizeImportedHyperCoreTransfer<IPerpsTransfer>(row))
+    : null;
+  const predictionsToImport = Array.isArray(rawPredictions)
+    ? rawPredictions.map((row: Record<string, unknown>) =>
+        neutralizeImportedHyperCoreTransfer<IPredictionsTransfer>(row)
+      )
     : null;
 
   if (transactionsToImport) {
@@ -1253,8 +1276,8 @@ export async function importDb(dump: string): Promise<void> {
     await clearGuardianHistoryCheckpoints();
   }
 
-  if (transactionsToImport || perpsToImport) {
-    await db.transaction('rw', [transactions, recipientHistory, perpsTransfers], async () => {
+  if (transactionsToImport || perpsToImport || predictionsToImport) {
+    await db.transaction('rw', [transactions, recipientHistory, perpsTransfers, predictionsTransfers], async () => {
       if (transactionsToImport) {
         await transactions.clear();
         await recipientHistory.put(finishedRecipientHistory);
@@ -1263,6 +1286,10 @@ export async function importDb(dump: string): Promise<void> {
       await perpsTransfers.clear();
       if (perpsToImport && perpsToImport.length > 0) {
         await perpsTransfers.bulkAdd(perpsToImport);
+      }
+      await predictionsTransfers.clear();
+      if (predictionsToImport && predictionsToImport.length > 0) {
+        await predictionsTransfers.bulkAdd(predictionsToImport);
       }
     });
   }

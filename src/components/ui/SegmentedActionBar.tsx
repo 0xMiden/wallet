@@ -39,7 +39,7 @@ const Segment: FC<SegmentProps> = ({ item, active, onSelect, motionTokens, swap 
       asChild
       as="span"
       // `min-w-0` lets this row shrink with its button, so a label too long for the bar reaches its ellipsis.
-      className={cn('flex min-w-0 items-center justify-center', active ? 'gap-1.5 max-[359px]:gap-1' : 'gap-0')}
+      className={cn('flex min-w-0 items-center justify-center', active ? 'gap-1.5 max-[389px]:gap-1' : 'gap-0')}
     >
       <motion.button
         type="button"
@@ -58,12 +58,14 @@ const Segment: FC<SegmentProps> = ({ item, active, onSelect, motionTokens, swap 
         style={{ borderRadius: '9999px' }}
         className={cn(
           // `group` drives the raised pill's pressed shadow; no overflow clip, or it would cut the
-          // pill's shadow off at the segment's edge. The active segment takes its label's width, never
-          // less than 112px (96px below 360px), so a longer translation grows it instead of spilling.
+          // pill's shadow off at the segment's edge. Inactive segments always keep a >=44px (`min-w-11`)
+          // tap target; the active floor tapers at 360px (`min-w-22`, 88px) so the bar + Activity button fit in 360px.
           'group flex h-12 items-center justify-center rounded-full',
           'text-text-primary-token transition-colors duration-200',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/30',
-          active ? 'min-w-28 flex-initial px-2.5 max-[359px]:min-w-24 max-[359px]:px-2' : 'min-w-11 flex-1 px-0'
+          active
+            ? 'min-w-28 flex-initial px-2.5 max-[389px]:min-w-22 max-[389px]:px-2 max-[359px]:min-w-18 max-[359px]:px-1.5'
+            : 'min-w-11 flex-1 px-0'
         )}
       >
         <motion.span
@@ -84,7 +86,7 @@ const Segment: FC<SegmentProps> = ({ item, active, onSelect, motionTokens, swap 
             key={`${item.id}-label`}
             layout="position"
             // `leading-5` puts the label on a 20px line, so `truncate`'s hidden overflow keeps its descenders.
-            className="relative truncate font-bold text-pill leading-5 max-[359px]:text-badge"
+            className="relative truncate font-bold text-pill leading-5 max-[374px]:text-badge"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={motionTokens.label}
@@ -113,7 +115,11 @@ export const SegmentedActionBar: FC<SegmentedActionBarProps> = ({ items, activeI
 
   return (
     // The 48px segments and 4px clearance on either side match the height of a TabHeader row.
-    <div role="tablist" className={cn('flex items-center gap-1 overflow-hidden px-3 py-1', className)}>
+    // Omit overflow-hidden so raised pill shadows and focus rings never clip during spring overshoot.
+    <div
+      role="tablist"
+      className={cn('flex items-center gap-1 max-[399px]:gap-0.5 max-[359px]:gap-0 px-3 py-1', className)}
+    >
       {/* The white pill slides between segments on the shared Highlight primitive; its layoutId is
           scoped to this bar, so two mounted bars never trade pills. */}
       <Highlight

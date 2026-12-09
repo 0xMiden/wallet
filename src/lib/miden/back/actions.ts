@@ -39,6 +39,7 @@ import { Vault, type GuardianBindingPatch } from 'lib/miden/back/vault';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsBurnerEvmWithdrawTarget } from 'lib/miden/perps-key/sign-rules';
+import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
 import { planRelaySignature, RelaySignRuleError, relaySignChainId } from 'lib/miden/relay-key/sign-rules';
 import { PENDING_ADMISSION_STORAGE_KEY } from 'lib/miden/reset';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
@@ -76,11 +77,19 @@ import type { PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-a
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import {
   ensurePerpsBackendEligibility,
+  ensurePredictionsBackendEligibility,
   getBridgeConfigSnapshot,
   initBridgeConfig,
   type BridgeConfigSnapshot
 } from 'lib/remote-config/runtime';
-import { getRelayChain, selectPerpsConfig, selectPerpsRelayConfig } from 'lib/remote-config/values';
+import type { PerpsCctpFundingConfig, PerpsPlatform, RelayConfig } from 'lib/remote-config/schema';
+import {
+  getRelayChain,
+  selectPerpsConfig,
+  selectPerpsRelayConfig,
+  selectPredictionsConfig,
+  selectPredictionsRelayConfig
+} from 'lib/remote-config/values';
 import {
   BackupRefreshOutcome,
   BackupRefreshReason,
@@ -94,6 +103,10 @@ import {
   PerpsEnsureAgentResult,
   PerpsSignL1ActionResult,
   PerpsSignUserActionResult,
+  PredictionsDiscoveredBurnerInput,
+  PredictionsEnsureAgentResult,
+  PredictionsSignL1ActionResult,
+  PredictionsSignUserActionResult,
   ReportTelemetryEventRequest,
   ReportTelemetryEventResponse,
   RelaySignRequest,
@@ -1041,23 +1054,195 @@ export async function signRelay(accountPublicKey: string, request: RelaySignRequ
   }
 }
 
-async function resolvePerpsBackendPolicy() {
-  await initBridgeConfig();
-  const snapshot = getBridgeConfigSnapshot();
-  const perpsConfig = selectPerpsConfig(snapshot);
-  if (!perpsConfig) {
-    throw new PublicError('PERPS_NOT_CONFIGURED');
+type HyperCoreDomainKey = 'perps' | 'predictions';
+
+interface HyperCoreDomainPolicyConfig {
+  isTestnet: boolean;
+  platforms: Record<PerpsPlatform, boolean>;
+  builderAddress?: Address;
+  maxBuilderFeeBps: number;
+  funding?: {
+    cctp?: PerpsCctpFundingConfig;
+    nearIntents?: { spotUsdcTokenId?: string };
+  };
+}
+
+interface HyperCoreDomainSpec {
+  featureKey: HyperCoreDomainKey;
+  selectConfig: (snapshot: BridgeConfigSnapshot) => HyperCoreDomainPolicyConfig | null;
+  selectRelayConfig: (snapshot: BridgeConfigSnapshot) => RelayConfig | null;
+  ensureEligibility: () => Promise<{ allowed: boolean }>;
+  notConfiguredError: 'PERPS_NOT_CONFIGURED' | 'PREDICTIONS_NOT_CONFIGURED';
+  closeOnlyError: 'PERPS_CLOSE_ONLY' | 'PREDICTIONS_CLOSE_ONLY';
+  cctpNotConfiguredError: 'PERPS_CCTP_NOT_CONFIGURED' | 'PREDICTIONS_CCTP_NOT_CONFIGURED';
+  listBurners: (vault: Vault, accountPublicKey: string) => Promise<PerpsBurnerMetadata[]>;
+  createBurner: (vault: Vault, accountPublicKey: string, alias?: string) => Promise<PerpsBurnerMetadata>;
+  renameBurner: (
+    vault: Vault,
+    accountPublicKey: string,
+    burnerIndex: number,
+    alias: string
+  ) => Promise<PerpsBurnerMetadata[]>;
+  restoreBurners: (
+    vault: Vault,
+    accountPublicKey: string,
+    discovered: PerpsDiscoveredBurnerInput[]
+  ) => Promise<PerpsBurnerMetadata[]>;
+  previewBurnerAddresses: (
+    vault: Vault,
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ) => Promise<Array<{ index: number; address: Address }>>;
+  ensureAgent: (
+    vault: Vault,
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    opts?: { forceRotate?: boolean }
+  ) => Promise<PerpsEnsureAgentResult>;
+  markAgentApproved: (
+    vault: Vault,
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    agentAddress: Address
+  ) => Promise<void>;
+  signL1Action: (
+    vault: Vault,
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: unknown,
+    opts: { closeOnly: boolean; vaultAddress?: Address; expiresAfter?: number },
+    domainConfig: HyperCoreDomainPolicyConfig
+  ) => Promise<PerpsSignL1ActionResult>;
+  signUserAction: (
+    vault: Vault,
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: HyperliquidUserActionPayload,
+    opts: { closeOnly: boolean; credential?: string; authPurpose?: AuthPurpose },
+    domainConfig: HyperCoreDomainPolicyConfig
+  ) => Promise<PerpsSignUserActionResult>;
+  signBurnerEvmOp: (
+    vault: Vault,
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: RelaySignRequest,
+    opts: {
+      cctpConfig: PerpsCctpFundingConfig;
+      relayConfig: RelayConfig;
+      closeOnly: boolean;
+      withdrawTarget?: PerpsBurnerEvmWithdrawTarget;
+    }
+  ) => Promise<RelaySignResult>;
+}
+
+const HYPERCORE_DOMAINS: Record<HyperCoreDomainKey, HyperCoreDomainSpec> = {
+  perps: {
+    featureKey: 'perps',
+    selectConfig: selectPerpsConfig,
+    selectRelayConfig: selectPerpsRelayConfig,
+    ensureEligibility: () => ensurePerpsBackendEligibility(),
+    notConfiguredError: 'PERPS_NOT_CONFIGURED',
+    closeOnlyError: 'PERPS_CLOSE_ONLY',
+    cctpNotConfiguredError: 'PERPS_CCTP_NOT_CONFIGURED',
+    listBurners: (vault, accountPublicKey) => vault.listPerpsBurners(accountPublicKey),
+    createBurner: (vault, accountPublicKey, alias) => vault.createPerpsBurner(accountPublicKey, alias),
+    renameBurner: (vault, accountPublicKey, burnerIndex, alias) =>
+      vault.renamePerpsBurner(accountPublicKey, burnerIndex, alias),
+    restoreBurners: (vault, accountPublicKey, discovered) => vault.restorePerpsBurners(accountPublicKey, discovered),
+    previewBurnerAddresses: (vault, accountPublicKey, startIndex, count) =>
+      vault.previewPerpsBurnerAddresses(accountPublicKey, startIndex, count),
+    ensureAgent: (vault, accountPublicKey, burnerIndex, network, opts) =>
+      vault.ensurePerpsAgent(accountPublicKey, burnerIndex, network, opts),
+    markAgentApproved: (vault, accountPublicKey, burnerIndex, network, agentAddress) =>
+      vault.markPerpsAgentApproved(accountPublicKey, burnerIndex, network, agentAddress),
+    signL1Action: (vault, accountPublicKey, burnerIndex, network, action, opts, domainConfig) =>
+      vault.signPerpsL1Action(accountPublicKey, burnerIndex, network, action, {
+        closeOnly: opts.closeOnly,
+        allowedBuilder: domainConfig.builderAddress,
+        maxBuilderFeeBps: domainConfig.maxBuilderFeeBps,
+        vaultAddress: opts.vaultAddress,
+        expiresAfter: opts.expiresAfter
+      }),
+    signUserAction: (vault, accountPublicKey, burnerIndex, network, action, opts, domainConfig) =>
+      vault.signPerpsUserAction(accountPublicKey, burnerIndex, network, action, {
+        closeOnly: opts.closeOnly,
+        allowedBuilder: domainConfig.builderAddress,
+        maxBuilderFeeBps: domainConfig.maxBuilderFeeBps,
+        credential: opts.credential,
+        authPurpose: opts.authPurpose
+      }),
+    signBurnerEvmOp: (vault, accountPublicKey, burnerIndex, request, opts) =>
+      vault.signPerpsBurnerEvmOp(accountPublicKey, burnerIndex, request, opts)
+  },
+  predictions: {
+    featureKey: 'predictions',
+    selectConfig: selectPredictionsConfig,
+    selectRelayConfig: selectPredictionsRelayConfig,
+    ensureEligibility: () => ensurePredictionsBackendEligibility(),
+    notConfiguredError: 'PREDICTIONS_NOT_CONFIGURED',
+    closeOnlyError: 'PREDICTIONS_CLOSE_ONLY',
+    cctpNotConfiguredError: 'PREDICTIONS_CCTP_NOT_CONFIGURED',
+    listBurners: (vault, accountPublicKey) => vault.listPredictionsBurners(accountPublicKey),
+    createBurner: (vault, accountPublicKey, alias) => vault.createPredictionsBurner(accountPublicKey, alias),
+    renameBurner: (vault, accountPublicKey, burnerIndex, alias) =>
+      vault.renamePredictionsBurner(accountPublicKey, burnerIndex, alias),
+    restoreBurners: (vault, accountPublicKey, discovered) =>
+      vault.restorePredictionsBurners(accountPublicKey, discovered),
+    previewBurnerAddresses: (vault, accountPublicKey, startIndex, count) =>
+      vault.previewPredictionsBurnerAddresses(accountPublicKey, startIndex, count),
+    ensureAgent: (vault, accountPublicKey, burnerIndex, network, opts) =>
+      vault.ensurePredictionsAgent(accountPublicKey, burnerIndex, network, opts),
+    markAgentApproved: (vault, accountPublicKey, burnerIndex, network, agentAddress) =>
+      vault.markPredictionsAgentApproved(accountPublicKey, burnerIndex, network, agentAddress),
+    signL1Action: (vault, accountPublicKey, burnerIndex, network, action, opts, domainConfig) =>
+      vault.signPredictionsL1Action(accountPublicKey, burnerIndex, network, action, {
+        closeOnly: opts.closeOnly,
+        vaultAddress: opts.vaultAddress,
+        expiresAfter: opts.expiresAfter,
+        allowedBuilder: domainConfig.builderAddress,
+        maxBuilderFeeBps: domainConfig.maxBuilderFeeBps
+      }),
+    signUserAction: (vault, accountPublicKey, burnerIndex, network, action, opts, domainConfig) =>
+      vault.signPredictionsUserAction(accountPublicKey, burnerIndex, network, action, {
+        closeOnly: opts.closeOnly,
+        spotUsdcTokenId: domainConfig.funding?.nearIntents?.spotUsdcTokenId,
+        allowedBuilder: domainConfig.builderAddress,
+        maxBuilderFeeBps: domainConfig.maxBuilderFeeBps,
+        credential: opts.credential
+      }),
+    signBurnerEvmOp: (vault, accountPublicKey, burnerIndex, request, opts) =>
+      vault.signPredictionsBurnerEvmOp(accountPublicKey, burnerIndex, request, opts)
   }
-  const eligibility = await ensurePerpsBackendEligibility();
+};
+
+async function resolveHyperCoreBackendPolicy(domain: HyperCoreDomainKey) {
+  const spec = HYPERCORE_DOMAINS[domain];
+  await initBridgeConfig();
+  const initialSnapshot = getBridgeConfigSnapshot();
+  if (!spec.selectConfig(initialSnapshot)) {
+    throw new PublicError(spec.notConfiguredError);
+  }
+  const eligibility = await spec.ensureEligibility();
+  const snapshot = getBridgeConfigSnapshot();
+  const domainConfig = spec.selectConfig(snapshot);
+  if (!domainConfig) {
+    throw new PublicError(spec.notConfiguredError);
+  }
   const platform = detectPerpsPlatform();
   const tradeAllowed =
-    snapshot.config?.features.perps === true &&
-    perpsConfig.platforms[platform] === true &&
+    snapshot.config?.features[spec.featureKey] === true &&
+    domainConfig.platforms[platform] === true &&
     eligibility.allowed === true;
-  const network: HyperliquidNetwork = perpsConfig.isTestnet ? 'testnet' : 'mainnet';
+  const network: HyperliquidNetwork = domainConfig.isTestnet ? 'testnet' : 'mainnet';
   return {
+    spec,
     snapshot,
-    perpsConfig,
+    domainConfig,
     closeOnly: !tradeAllowed,
     network
   };
@@ -1105,21 +1290,143 @@ function withPerpsVault<T>(fn: (vault: Vault) => Promise<T>): Promise<T> {
       return await fn(vault);
     } finally {
       const updated = vault.consumePerpsAccountsUpdate?.();
-      if (updated) accountsUpdated(updated);
+      if (updated && store.getState().vault === vault) {
+        if (typeof vault.fetchAccounts === 'function' && typeof vault.getCurrentAccount === 'function') {
+          try {
+            await getAccountsWriteQueue().add(async () => {
+              if (store.getState().vault !== vault) return;
+              const [accounts, currentAccount] = await Promise.all([vault.fetchAccounts(), vault.getCurrentAccount()]);
+              if (store.getState().vault === vault) {
+                accountsUpdated({ accounts, currentAccount });
+              }
+            });
+          } catch (error) {
+            console.warn('[withPerpsVault] Failed to refresh accounts after backfill:', error);
+          }
+        } else {
+          accountsUpdated(updated);
+        }
+      }
     }
   });
 }
 
-export function perpsListBurners(accountPublicKey: string): Promise<PerpsBurnerMetadata[]> {
-  return withPerpsVault(vault => vault.listPerpsBurners(accountPublicKey));
+async function hyperCoreCreateBurner(
+  domain: HyperCoreDomainKey,
+  accountPublicKey: string,
+  alias?: string
+): Promise<PerpsBurnerMetadata> {
+  const policy = await resolveHyperCoreBackendPolicy(domain);
+  if (policy.closeOnly) {
+    throw new PublicError(policy.spec.closeOnlyError);
+  }
+  return withPerpsVault(vault => policy.spec.createBurner(vault, accountPublicKey, alias));
 }
 
-export async function perpsCreateBurner(accountPublicKey: string, alias?: string): Promise<PerpsBurnerMetadata> {
-  const policy = await resolvePerpsBackendPolicy();
-  if (policy.closeOnly) {
-    throw new PublicError('PERPS_CLOSE_ONLY');
+async function hyperCoreEnsureAgent(
+  domain: HyperCoreDomainKey,
+  accountPublicKey: string,
+  burnerIndex: number,
+  opts?: { forceRotate?: boolean }
+): Promise<PerpsEnsureAgentResult> {
+  const policy = await resolveHyperCoreBackendPolicy(domain);
+  return withPerpsVault(vault => policy.spec.ensureAgent(vault, accountPublicKey, burnerIndex, policy.network, opts));
+}
+
+async function hyperCoreMarkAgentApproved(
+  domain: HyperCoreDomainKey,
+  accountPublicKey: string,
+  burnerIndex: number,
+  agentAddress: Address
+): Promise<void> {
+  const policy = await resolveHyperCoreBackendPolicy(domain);
+  return withPerpsVault(vault =>
+    policy.spec.markAgentApproved(vault, accountPublicKey, burnerIndex, policy.network, agentAddress)
+  );
+}
+
+async function hyperCoreSignL1Action(
+  domain: HyperCoreDomainKey,
+  accountPublicKey: string,
+  burnerIndex: number,
+  action: unknown,
+  opts?: { vaultAddress?: Address; expiresAfter?: number }
+): Promise<PerpsSignL1ActionResult> {
+  const policy = await resolveHyperCoreBackendPolicy(domain);
+  return withPerpsVault(vault =>
+    policy.spec.signL1Action(
+      vault,
+      accountPublicKey,
+      burnerIndex,
+      policy.network,
+      action,
+      {
+        closeOnly: policy.closeOnly,
+        vaultAddress: opts?.vaultAddress,
+        expiresAfter: opts?.expiresAfter
+      },
+      policy.domainConfig
+    )
+  );
+}
+
+async function hyperCoreSignUserAction(
+  domain: HyperCoreDomainKey,
+  accountPublicKey: string,
+  burnerIndex: number,
+  action: HyperliquidUserActionPayload,
+  opts?: { credential?: string; authPurpose?: AuthPurpose }
+): Promise<PerpsSignUserActionResult> {
+  const policy = await resolveHyperCoreBackendPolicy(domain);
+  return withPerpsVault(vault =>
+    policy.spec.signUserAction(
+      vault,
+      accountPublicKey,
+      burnerIndex,
+      policy.network,
+      action,
+      {
+        closeOnly: policy.closeOnly,
+        credential: opts?.credential,
+        authPurpose: opts?.authPurpose
+      },
+      policy.domainConfig
+    )
+  );
+}
+
+async function hyperCoreSignBurnerEvmOp(
+  domain: HyperCoreDomainKey,
+  accountPublicKey: string,
+  burnerIndex: number,
+  request: RelaySignRequest
+): Promise<RelaySignResult> {
+  const policy = await resolveHyperCoreBackendPolicy(domain);
+  const cctpConfig = policy.domainConfig.funding?.cctp;
+  const relayConfig = policy.spec.selectRelayConfig(policy.snapshot);
+  if (!cctpConfig || !relayConfig) {
+    throw new PublicError(policy.spec.cctpNotConfiguredError);
   }
-  return withPerpsVault(vault => vault.createPerpsBurner(accountPublicKey, alias));
+  const withdrawTarget =
+    isRecord(request) && request.op === 'batch'
+      ? await resolvePerpsWithdrawTarget(policy.snapshot, accountPublicKey, cctpConfig.chainId)
+      : undefined;
+  return withPerpsVault(vault =>
+    policy.spec.signBurnerEvmOp(vault, accountPublicKey, burnerIndex, request, {
+      cctpConfig,
+      relayConfig,
+      closeOnly: policy.closeOnly,
+      withdrawTarget
+    })
+  );
+}
+
+export function perpsListBurners(accountPublicKey: string): Promise<PerpsBurnerMetadata[]> {
+  return withPerpsVault(vault => HYPERCORE_DOMAINS.perps.listBurners(vault, accountPublicKey));
+}
+
+export function perpsCreateBurner(accountPublicKey: string, alias?: string): Promise<PerpsBurnerMetadata> {
+  return hyperCoreCreateBurner('perps', accountPublicKey, alias);
 }
 
 export function perpsRenameBurner(
@@ -1127,14 +1434,14 @@ export function perpsRenameBurner(
   burnerIndex: number,
   alias: string
 ): Promise<PerpsBurnerMetadata[]> {
-  return withPerpsVault(vault => vault.renamePerpsBurner(accountPublicKey, burnerIndex, alias));
+  return withPerpsVault(vault => HYPERCORE_DOMAINS.perps.renameBurner(vault, accountPublicKey, burnerIndex, alias));
 }
 
 export function perpsRestoreBurners(
   accountPublicKey: string,
   discovered: PerpsDiscoveredBurnerInput[]
 ): Promise<PerpsBurnerMetadata[]> {
-  return withPerpsVault(vault => vault.restorePerpsBurners(accountPublicKey, discovered));
+  return withPerpsVault(vault => HYPERCORE_DOMAINS.perps.restoreBurners(vault, accountPublicKey, discovered));
 }
 
 export function perpsPreviewBurnerAddresses(
@@ -1142,88 +1449,128 @@ export function perpsPreviewBurnerAddresses(
   startIndex: number,
   count: number
 ): Promise<Array<{ index: number; address: Address }>> {
-  return withPerpsVault(vault => vault.previewPerpsBurnerAddresses(accountPublicKey, startIndex, count));
+  return withPerpsVault(vault =>
+    HYPERCORE_DOMAINS.perps.previewBurnerAddresses(vault, accountPublicKey, startIndex, count)
+  );
 }
 
-export async function perpsEnsureAgent(
+export function perpsEnsureAgent(
   accountPublicKey: string,
   burnerIndex: number,
   opts?: { forceRotate?: boolean }
 ): Promise<PerpsEnsureAgentResult> {
-  const policy = await resolvePerpsBackendPolicy();
-  return withPerpsVault(vault => vault.ensurePerpsAgent(accountPublicKey, burnerIndex, policy.network, opts));
+  return hyperCoreEnsureAgent('perps', accountPublicKey, burnerIndex, opts);
 }
 
-export async function perpsMarkAgentApproved(
+export function perpsMarkAgentApproved(
   accountPublicKey: string,
   burnerIndex: number,
   agentAddress: Address
 ): Promise<void> {
-  const policy = await resolvePerpsBackendPolicy();
-  return withPerpsVault(vault =>
-    vault.markPerpsAgentApproved(accountPublicKey, burnerIndex, policy.network, agentAddress)
-  );
+  return hyperCoreMarkAgentApproved('perps', accountPublicKey, burnerIndex, agentAddress);
 }
 
-export async function perpsSignL1Action(
+export function perpsSignL1Action(
   accountPublicKey: string,
   burnerIndex: number,
   action: unknown,
   opts?: { vaultAddress?: Address; expiresAfter?: number }
 ): Promise<PerpsSignL1ActionResult> {
-  const policy = await resolvePerpsBackendPolicy();
-  return withPerpsVault(vault =>
-    vault.signPerpsL1Action(accountPublicKey, burnerIndex, policy.network, action, {
-      closeOnly: policy.closeOnly,
-      allowedBuilder: policy.perpsConfig.builderAddress,
-      maxBuilderFeeBps: policy.perpsConfig.maxBuilderFeeBps,
-      vaultAddress: opts?.vaultAddress,
-      expiresAfter: opts?.expiresAfter
-    })
-  );
+  return hyperCoreSignL1Action('perps', accountPublicKey, burnerIndex, action, opts);
 }
 
-export async function perpsSignUserAction(
+export function perpsSignUserAction(
   accountPublicKey: string,
   burnerIndex: number,
   action: HyperliquidUserActionPayload,
   opts?: { credential?: string; authPurpose?: AuthPurpose }
 ): Promise<PerpsSignUserActionResult> {
-  const policy = await resolvePerpsBackendPolicy();
-  return withPerpsVault(vault =>
-    vault.signPerpsUserAction(accountPublicKey, burnerIndex, policy.network, action, {
-      closeOnly: policy.closeOnly,
-      allowedBuilder: policy.perpsConfig.builderAddress,
-      maxBuilderFeeBps: policy.perpsConfig.maxBuilderFeeBps,
-      credential: opts?.credential,
-      authPurpose: opts?.authPurpose
-    })
-  );
+  return hyperCoreSignUserAction('perps', accountPublicKey, burnerIndex, action, opts);
 }
 
-export async function perpsSignBurnerEvmOp(
+export function perpsSignBurnerEvmOp(
   accountPublicKey: string,
   burnerIndex: number,
   request: RelaySignRequest
 ): Promise<RelaySignResult> {
-  const policy = await resolvePerpsBackendPolicy();
-  const cctpConfig = policy.perpsConfig.funding?.cctp;
-  const relayConfig = selectPerpsRelayConfig(policy.snapshot);
-  if (!cctpConfig || !relayConfig) {
-    throw new PublicError('PERPS_CCTP_NOT_CONFIGURED');
-  }
-  const withdrawTarget =
-    isRecord(request) && request.op === 'batch'
-      ? await resolvePerpsWithdrawTarget(policy.snapshot, accountPublicKey, cctpConfig.chainId)
-      : undefined;
+  return hyperCoreSignBurnerEvmOp('perps', accountPublicKey, burnerIndex, request);
+}
+
+export function predictionsListBurners(accountPublicKey: string): Promise<PredictionsBurnerMetadata[]> {
+  return withPerpsVault(vault => HYPERCORE_DOMAINS.predictions.listBurners(vault, accountPublicKey));
+}
+
+export function predictionsCreateBurner(accountPublicKey: string, alias?: string): Promise<PredictionsBurnerMetadata> {
+  return hyperCoreCreateBurner('predictions', accountPublicKey, alias);
+}
+
+export function predictionsRenameBurner(
+  accountPublicKey: string,
+  burnerIndex: number,
+  alias: string
+): Promise<PredictionsBurnerMetadata[]> {
   return withPerpsVault(vault =>
-    vault.signPerpsBurnerEvmOp(accountPublicKey, burnerIndex, request, {
-      cctpConfig,
-      relayConfig,
-      closeOnly: policy.closeOnly,
-      withdrawTarget
-    })
+    HYPERCORE_DOMAINS.predictions.renameBurner(vault, accountPublicKey, burnerIndex, alias)
   );
+}
+
+export function predictionsRestoreBurners(
+  accountPublicKey: string,
+  discovered: PredictionsDiscoveredBurnerInput[]
+): Promise<PredictionsBurnerMetadata[]> {
+  return withPerpsVault(vault => HYPERCORE_DOMAINS.predictions.restoreBurners(vault, accountPublicKey, discovered));
+}
+
+export function predictionsPreviewBurnerAddresses(
+  accountPublicKey: string,
+  startIndex: number,
+  count: number
+): Promise<Array<{ index: number; address: Address }>> {
+  return withPerpsVault(vault =>
+    HYPERCORE_DOMAINS.predictions.previewBurnerAddresses(vault, accountPublicKey, startIndex, count)
+  );
+}
+
+export function predictionsEnsureAgent(
+  accountPublicKey: string,
+  burnerIndex: number,
+  opts?: { forceRotate?: boolean }
+): Promise<PredictionsEnsureAgentResult> {
+  return hyperCoreEnsureAgent('predictions', accountPublicKey, burnerIndex, opts);
+}
+
+export function predictionsMarkAgentApproved(
+  accountPublicKey: string,
+  burnerIndex: number,
+  agentAddress: Address
+): Promise<void> {
+  return hyperCoreMarkAgentApproved('predictions', accountPublicKey, burnerIndex, agentAddress);
+}
+
+export function predictionsSignL1Action(
+  accountPublicKey: string,
+  burnerIndex: number,
+  action: unknown,
+  opts?: { vaultAddress?: Address; expiresAfter?: number }
+): Promise<PredictionsSignL1ActionResult> {
+  return hyperCoreSignL1Action('predictions', accountPublicKey, burnerIndex, action, opts);
+}
+
+export function predictionsSignUserAction(
+  accountPublicKey: string,
+  burnerIndex: number,
+  action: HyperliquidUserActionPayload,
+  opts?: { credential?: string }
+): Promise<PredictionsSignUserActionResult> {
+  return hyperCoreSignUserAction('predictions', accountPublicKey, burnerIndex, action, opts);
+}
+
+export function predictionsSignBurnerEvmOp(
+  accountPublicKey: string,
+  burnerIndex: number,
+  request: RelaySignRequest
+): Promise<RelaySignResult> {
+  return hyperCoreSignBurnerEvmOp('predictions', accountPublicKey, burnerIndex, request);
 }
 
 export function persistNewHotKey(newHotPubKey: string, newHotCiphertext: string) {

@@ -890,6 +890,120 @@ describe('planPerpsBurnerEvmSignature', () => {
     ).toThrow(PerpsSignRuleError);
   });
 
+  it('covers remaining validatePerpsL1Action, validatePerpsUserAction, and planPerpsBurnerEvmSignature edge branches', () => {
+    // L1 validation edges
+    expect(validatePerpsL1Action(null, { closeOnly: false }).ok).toBe(false);
+    expect(validatePerpsL1Action({ type: 'order', orders: [] }, { closeOnly: false }).ok).toBe(false);
+    expect(validatePerpsL1Action({ type: 'modify', order: { r: true } }, { closeOnly: true }).ok).toBe(true);
+    expect(validatePerpsL1Action({ type: 'modify', order: { r: false } }, { closeOnly: true }).ok).toBe(false);
+    expect(validatePerpsL1Action({ type: 'modify', order: null }, { closeOnly: false }).ok).toBe(false);
+    expect(
+      validatePerpsL1Action({ type: 'batchModify', modifies: [{ order: { r: true } }] }, { closeOnly: true }).ok
+    ).toBe(true);
+    expect(
+      validatePerpsL1Action({ type: 'batchModify', modifies: [{ order: { r: false } }] }, { closeOnly: true }).ok
+    ).toBe(false);
+    expect(validatePerpsL1Action({ type: 'batchModify', modifies: [] }, { closeOnly: false }).ok).toBe(false);
+    expect(validatePerpsL1Action({ type: 'updateIsolatedMargin', ntli: 0 }, { closeOnly: false }).ok).toBe(false);
+    expect(validatePerpsL1Action({ type: 'updateLeverage', leverage: 0 }, { closeOnly: false }).ok).toBe(false);
+    expect(validatePerpsL1Action({ type: 'updateLeverage', leverage: 5 }, { closeOnly: false }).ok).toBe(true);
+    expect(validatePerpsL1Action({ type: 'cancel', cancels: [] }, { closeOnly: false }).ok).toBe(false);
+    expect(validatePerpsL1Action({ type: 'cancelByCloid', cancels: [] }, { closeOnly: false }).ok).toBe(false);
+    expect(
+      validatePerpsL1Action({ type: 'cancelByCloid', cancels: [{ asset: 0, cloid: '0x01' }] }, { closeOnly: false }).ok
+    ).toBe(true);
+    expect(validatePerpsL1Action({ type: 'scheduleCancel', time: NOW + 10 }, { closeOnly: true }).ok).toBe(true);
+
+    // User action validation edges
+    const userOpts = {
+      network: 'mainnet' as const,
+      closeOnly: false,
+      allowedBuilder: FEE_RECIPIENT,
+      maxBuilderFeeBps: 5
+    };
+    expect(validatePerpsUserAction(undefined, userOpts).ok).toBe(false);
+    expect(validatePerpsUserAction({ type: 'unknownUserAction' }, userOpts).ok).toBe(false);
+    expect(validatePerpsUserAction({ type: 'usdClassTransfer', toPerp: 'yes', amount: '1' }, userOpts).ok).toBe(false);
+    expect(validatePerpsUserAction({ type: 'withdraw3', destination: 'bad', amount: '1' }, userOpts).ok).toBe(false);
+    expect(
+      validatePerpsUserAction({ type: 'spotSend', destination: BURNER, token: 'USDC', amount: '5' }, userOpts).ok
+    ).toBe(true);
+    expect(
+      validatePerpsUserAction({ type: 'spotSend', destination: BURNER, token: 'ETH', amount: '5' }, userOpts).ok
+    ).toBe(false);
+    expect(
+      validatePerpsUserAction({ type: 'approveBuilderFee', builder: 'bad', maxFeeRate: '0.01%' }, userOpts).ok
+    ).toBe(false);
+    expect(
+      validatePerpsUserAction({ type: 'approveBuilderFee', builder: BURNER, maxFeeRate: '0.01%' }, userOpts).ok
+    ).toBe(false);
+    expect(
+      validatePerpsUserAction({ type: 'approveBuilderFee', builder: FEE_RECIPIENT, maxFeeRate: 'invalid' }, userOpts).ok
+    ).toBe(false);
+
+    // EVM batch planner structural & security edges
+    const ctx = { burnerAddress: BURNER, cctpConfig: CCTP, relayConfig: RELAY, nowSeconds: NOW, closeOnly: false };
+    expect(() => planPerpsBurnerEvmSignature(null, ctx)).toThrow(PerpsSignRuleError);
+    expect(() => planPerpsBurnerEvmSignature({ ...validDepositBatch, chainId: 1 }, ctx)).toThrow(PerpsSignRuleError);
+    expect(() => planPerpsBurnerEvmSignature({ op: 'authorization', chainId: CCTP.chainId, nonce: -1 }, ctx)).toThrow(
+      PerpsSignRuleError
+    );
+    expect(() => planPerpsBurnerEvmSignature({ ...validDepositBatch, op: 'unknownOp' }, ctx)).toThrow(
+      PerpsSignRuleError
+    );
+    expect(() =>
+      planPerpsBurnerEvmSignature({ ...validDepositBatch, calls: [validDepositBatch.calls[0]] }, ctx)
+    ).toThrow(PerpsSignRuleError);
+    expect(() =>
+      planPerpsBurnerEvmSignature(
+        { ...validDepositBatch, calls: [{ to: zeroAddress, value: '0', data: '0x' }, validDepositBatch.calls[1]] },
+        ctx
+      )
+    ).toThrow(PerpsSignRuleError);
+    expect(() =>
+      planPerpsBurnerEvmSignature(
+        { ...validDepositBatch, calls: [{ to: USDC, value: '0', data: '0x123' }, validDepositBatch.calls[1]] },
+        ctx
+      )
+    ).toThrow(PerpsSignRuleError);
+    expect(() =>
+      planPerpsBurnerEvmSignature(
+        {
+          ...validDepositBatch,
+          calls: [{ to: USDC, value: 'not-uint', data: approveData }, validDepositBatch.calls[1]]
+        },
+        ctx
+      )
+    ).toThrow(PerpsSignRuleError);
+    expect(() =>
+      planPerpsBurnerEvmSignature({ ...validDepositBatch, batchNonce: '999999999999999999999999' }, ctx)
+    ).toThrow(PerpsSignRuleError);
+    expect(() => planPerpsBurnerEvmSignature({ ...validDepositBatch, salt: `0x${'00'.repeat(32)}` }, ctx)).toThrow(
+      PerpsSignRuleError
+    );
+    expect(() => planPerpsBurnerEvmSignature({ ...validDepositBatch, deadline: NOW - 1 }, ctx)).toThrow(
+      PerpsSignRuleError
+    );
+    expect(() => planPerpsBurnerEvmSignature({ ...validDepositBatch, deadline: NOW + 999_999 }, ctx)).toThrow(
+      PerpsSignRuleError
+    );
+
+    const badFeeData = encodeFunctionData({
+      abi: erc20Abi,
+      functionName: 'transfer',
+      args: [FEE_RECIPIENT, BigInt(RELAY.maxFee.l2) + 1n]
+    });
+    expect(() =>
+      planPerpsBurnerEvmSignature(
+        {
+          ...validDepositBatch,
+          calls: [validDepositBatch.calls[0], validDepositBatch.calls[1], { to: USDC, value: '0', data: badFeeData }]
+        },
+        ctx
+      )
+    ).toThrow(PerpsSignRuleError);
+  });
+
   it('accepts a valid Calibur EIP-7702 authorization op and rejects zero address or wrong chain', () => {
     const auth = planPerpsBurnerEvmSignature(
       { op: 'authorization', chainId: CCTP.chainId, nonce: 0 },

@@ -4,11 +4,7 @@ import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/two-wallets';
-import {
-  pendingNoteTotal,
-  vaultBalanceByFaucetId,
-  walletDiscoveredNativeFaucetId
-} from '../../helpers/balance-truth';
+import { pendingNoteTotal, vaultBalanceByFaucetId, walletDiscoveredNativeFaucetId } from '../../helpers/balance-truth';
 import {
   eligibilityFixtureUrl,
   forgetFixtureConfig,
@@ -92,7 +88,12 @@ async function goHome(page: Page): Promise<void> {
   const workbench = page.getByTestId('command-workbench');
   if (await workbench.isVisible().catch(() => false)) {
     await workbench.getByRole('button', { name: 'Minimize', exact: true }).click();
-  } else if (!(await page.getByTestId('command-shell').isVisible().catch(() => false))) {
+  } else if (
+    !(await page
+      .getByTestId('command-shell')
+      .isVisible()
+      .catch(() => false))
+  ) {
     await navButton(page, 'Home').click();
   }
   const homeTarget = page
@@ -103,8 +104,16 @@ async function goHome(page: Page): Promise<void> {
 }
 
 async function goActivity(page: Page): Promise<void> {
-  if (await page.getByTestId('command-dashboard').isVisible().catch(() => false)) {
-    await page.getByRole('region', { name: 'Recent actions' }).getByRole('button', { name: 'Activity', exact: true }).click();
+  if (
+    await page
+      .getByTestId('command-dashboard')
+      .isVisible()
+      .catch(() => false)
+  ) {
+    await page
+      .getByRole('region', { name: 'Recent actions' })
+      .getByRole('button', { name: 'Activity', exact: true })
+      .click();
     return;
   }
   await navButton(page, 'Activity').click();
@@ -260,49 +269,73 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           network: string;
           version: number;
           features?: Record<string, boolean>;
+          perps?: {
+            funding?: {
+              nearIntents?: { serviceUrl?: string } & Record<string, unknown>;
+            } & Record<string, unknown>;
+          } & Record<string, unknown>;
         } & Record<string, unknown>;
-        if (baseConfig.features?.perps !== true) {
+        const existingPerps = baseConfig.perps;
+        const existingPerpsNear = existingPerps?.funding?.nearIntents;
+        if (
+          baseConfig.features?.perps !== true ||
+          !existingPerpsNear ||
+          existingPerpsNear.serviceUrl !== ONE_CLICK_URL
+        ) {
           savedFixtureConfig = baseConfig;
-          await setEligibilityFixtureConfig({
-            ...baseConfig,
-            version: baseConfig.version + 100,
-            features: { ...(baseConfig.features ?? {}), perps: true },
-            perps: {
-              apiUrl: 'https://api.hyperliquid.xyz',
-              wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
-              isTestnet: false,
-              platforms: { ios: true, android: true, extension: true, desktop: true },
-              maxBuilderFeeBps: 0,
-              maxLeverage: 40,
-              termsVersion: '1',
-              funding: {
-                nearIntents: {
-                  serviceUrl: ONE_CLICK_URL,
-                  spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
-                  midenAssets: {
-                    usdcx: {
-                      assetId: `1cs_v1:miden:ft:${MIDEN_USDCX_FAUCET_HEX}`,
-                      faucetId: MIDEN_USDCX_FAUCET_HEX,
-                      decimals: 6
+          const nextPerps =
+            baseConfig.features?.perps === true && existingPerps && existingPerpsNear
+              ? {
+                  ...existingPerps,
+                  funding: {
+                    ...existingPerps.funding,
+                    nearIntents: {
+                      ...existingPerpsNear,
+                      serviceUrl: ONE_CLICK_URL
                     }
-                  },
-                  chains: {
-                    hypercore: {
-                      name: 'HyperCore',
-                      addressKind: 'evm',
-                      tokens: {
-                        USDC: {
-                          assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
-                          decimals: 8,
-                          contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID,
-                          miden: ['usdcx']
+                  }
+                }
+              : {
+                  apiUrl: 'https://api.hyperliquid.xyz',
+                  wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+                  isTestnet: false,
+                  platforms: { ios: true, android: true, extension: true, desktop: true },
+                  maxBuilderFeeBps: 0,
+                  maxLeverage: 40,
+                  termsVersion: '1',
+                  funding: {
+                    nearIntents: {
+                      serviceUrl: ONE_CLICK_URL,
+                      spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
+                      midenAssets: {
+                        usdcx: {
+                          assetId: `1cs_v1:miden:ft:${MIDEN_USDCX_FAUCET_HEX}`,
+                          faucetId: MIDEN_USDCX_FAUCET_HEX,
+                          decimals: 6
+                        }
+                      },
+                      chains: {
+                        hypercore: {
+                          name: 'HyperCore',
+                          addressKind: 'evm',
+                          tokens: {
+                            USDC: {
+                              assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
+                              decimals: 8,
+                              contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID,
+                              miden: ['usdcx']
+                            }
+                          }
                         }
                       }
                     }
                   }
-                }
-              }
-            }
+                };
+          await setEligibilityFixtureConfig({
+            ...baseConfig,
+            version: baseConfig.version + 100,
+            features: { ...(baseConfig.features ?? {}), perps: true },
+            perps: nextPerps
           });
         }
       }
@@ -464,102 +497,111 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     expect(fundedHl.perpEquity, 'HyperCore Perp equity before trade').toBeGreaterThanOrEqual(4.5);
 
     // ETH market detail -> Simple chart -> Pro chart + Order Book -> ETH 5x Long -> TP/SL -> Close 100%
-    await observedStage(observeTrade, { key: 'execution', origin: 'wallet_ui', errorCode: 'execution_failed' }, async () => {
-      await page.getByTestId('perps-market-search').fill('ETH');
-      const ethRow = page.getByTestId('perps-market-row-ETH');
-      await expect(ethRow).toBeVisible({ timeout: 15_000 });
-      await ethRow.click();
-      await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
-      if (
-        await page
-          .getByTestId('perps-pro-split')
-          .or(page.getByTestId('perps-pro-tabs'))
-          .first()
-          .isVisible()
-          .catch(() => false)
-      ) {
+    await observedStage(
+      observeTrade,
+      { key: 'execution', origin: 'wallet_ui', errorCode: 'execution_failed' },
+      async () => {
+        await page.getByTestId('perps-market-search').fill('ETH');
+        const ethRow = page.getByTestId('perps-market-row-ETH');
+        await expect(ethRow).toBeVisible({ timeout: 15_000 });
+        await ethRow.click();
+        await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
+        if (
+          await page
+            .getByTestId('perps-pro-split')
+            .or(page.getByTestId('perps-pro-tabs'))
+            .first()
+            .isVisible()
+            .catch(() => false)
+        ) {
+          await page.getByTestId('perps-market-pro-toggle').click();
+        }
+        await expect(page.getByTestId('perps-simple-chart')).toBeVisible({ timeout: 15_000 });
+
         await page.getByTestId('perps-market-pro-toggle').click();
+        await expect(page.getByTestId('perps-pro-split').or(page.getByTestId('perps-pro-tabs')).first()).toBeVisible({
+          timeout: 15_000
+        });
+        await expect(page.getByTestId('perps-candlestick-chart').locator('canvas').first()).toBeVisible({
+          timeout: 15_000
+        });
+        if (
+          await page
+            .getByTestId('perps-pro-tabs')
+            .isVisible()
+            .catch(() => false)
+        ) {
+          await page.getByRole('radio', { name: /book/i }).click();
+        }
+        await expect(page.getByTestId('perps-order-book')).toBeVisible({ timeout: 15_000 });
+
+        await page.getByTestId('perps-open-long-cta').click();
+        const tradePage = page.getByTestId('perps-trade');
+        await expect(tradePage).toBeVisible({ timeout: 10_000 });
+        await page.getByTestId('perps-leverage-slider').getByRole('button', { name: '5x', exact: true }).click();
+
+        const ethMid = await readHyperliquidEthMid();
+        const orderSize = (15.5 / ethMid).toFixed(4);
+        const notional = Number(orderSize) * ethMid;
+        expect(notional).toBeGreaterThanOrEqual(14);
+        expect(notional).toBeLessThan(18);
+        summary.ethOrderSize = orderSize;
+
+        await page.getByTestId('perps-size-input').fill(orderSize);
+        await expect(page.getByTestId('perps-risk-ribbon')).toBeVisible({ timeout: 10_000 });
+
+        const swipe = page.getByTestId('perps-order-swipe');
+        await expect(swipe).toBeEnabled({ timeout: 20_000 });
+        await swipe.focus();
+        await swipe.press('Enter');
+        await expect(tradePage).toBeHidden({ timeout: 30_000 });
+        await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
+
+        await clickHeaderBack(page);
+        await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId('perps-position-row-ETH')).toBeVisible({ timeout: 25_000 });
+
+        const afterOpen = await readHyperliquidBurnerState(burnerAddress);
+        const ethPosition = afterOpen.activePositions.find(entry => entry.position.coin === 'ETH')?.position;
+        expect(ethPosition, 'Live Hyperliquid ETH position after order submit').toBeDefined();
+
+        await page.getByTestId('perps-position-row-ETH').click();
+        await expect(page.getByTestId('perps-position')).toBeVisible({ timeout: 10_000 });
+
+        const latestEthMid = await readHyperliquidEthMid();
+        const entryNum = Number(ethPosition!.entryPx);
+        const tpPrice = String(Math.round(Math.max(entryNum, latestEthMid) * 1.1));
+        const slPrice = String(Math.round(Math.min(entryNum, latestEthMid) * 0.9));
+        await page.getByTestId('perps-position-tpsl-btn').click();
+        await expect(page.getByTestId('perps-edit-tp-input')).toBeVisible({ timeout: 5_000 });
+        await page.getByTestId('perps-edit-tp-input').fill(tpPrice);
+        await page.getByTestId('perps-edit-sl-input').fill(slPrice);
+        await page.getByTestId('perps-tpsl-drawer-submit').click();
+        await expect(page.getByTestId('perps-edit-tp-input')).toBeHidden({ timeout: 25_000 });
+
+        await expect
+          .poll(() => readHyperliquidOpenOrders(burnerAddress).then(orders => orders.length), {
+            timeout: 25_000,
+            message: 'TP/SL trigger orders never appeared on Hyperliquid'
+          })
+          .toBeGreaterThanOrEqual(2);
+
+        await page.getByTestId('perps-position-close-btn').click();
+        const closeSubmit = page.getByTestId('perps-close-drawer-submit');
+        await expect(closeSubmit).toBeVisible({ timeout: 5_000 });
+        await closeSubmit.click();
+        await expect(closeSubmit).toBeHidden({ timeout: 25_000 });
+
+        await clickHeaderBack(page);
+        await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId('perps-position-row-ETH')).toHaveCount(0, { timeout: 25_000 });
+        await expect
+          .poll(() => readHyperliquidBurnerState(burnerAddress).then(state => state.activePositions.length), {
+            timeout: 25_000
+          })
+          .toBe(0);
       }
-      await expect(page.getByTestId('perps-simple-chart')).toBeVisible({ timeout: 15_000 });
-
-      await page.getByTestId('perps-market-pro-toggle').click();
-      await expect(page.getByTestId('perps-pro-split').or(page.getByTestId('perps-pro-tabs')).first()).toBeVisible({
-        timeout: 15_000
-      });
-      await expect(page.getByTestId('perps-candlestick-chart').locator('canvas').first()).toBeVisible({
-        timeout: 15_000
-      });
-      if (await page.getByTestId('perps-pro-tabs').isVisible().catch(() => false)) {
-        await page.getByRole('radio', { name: /book/i }).click();
-      }
-      await expect(page.getByTestId('perps-order-book')).toBeVisible({ timeout: 15_000 });
-
-      await page.getByTestId('perps-open-long-cta').click();
-      const tradePage = page.getByTestId('perps-trade');
-      await expect(tradePage).toBeVisible({ timeout: 10_000 });
-      await page.getByTestId('perps-leverage-slider').getByRole('button', { name: '5x', exact: true }).click();
-
-      const ethMid = await readHyperliquidEthMid();
-      const orderSize = (15.5 / ethMid).toFixed(4);
-      const notional = Number(orderSize) * ethMid;
-      expect(notional).toBeGreaterThanOrEqual(14);
-      expect(notional).toBeLessThan(18);
-      summary.ethOrderSize = orderSize;
-
-      await page.getByTestId('perps-size-input').fill(orderSize);
-      await expect(page.getByTestId('perps-risk-ribbon')).toBeVisible({ timeout: 10_000 });
-
-      const swipe = page.getByTestId('perps-order-swipe');
-      await expect(swipe).toBeEnabled({ timeout: 20_000 });
-      await swipe.focus();
-      await swipe.press('Enter');
-      await expect(tradePage).toBeHidden({ timeout: 30_000 });
-      await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
-
-      await clickHeaderBack(page);
-      await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId('perps-position-row-ETH')).toBeVisible({ timeout: 25_000 });
-
-      const afterOpen = await readHyperliquidBurnerState(burnerAddress);
-      const ethPosition = afterOpen.activePositions.find(entry => entry.position.coin === 'ETH')?.position;
-      expect(ethPosition, 'Live Hyperliquid ETH position after order submit').toBeDefined();
-
-      await page.getByTestId('perps-position-row-ETH').click();
-      await expect(page.getByTestId('perps-position')).toBeVisible({ timeout: 10_000 });
-
-      const latestEthMid = await readHyperliquidEthMid();
-      const entryNum = Number(ethPosition!.entryPx);
-      const tpPrice = String(Math.round(Math.max(entryNum, latestEthMid) * 1.1));
-      const slPrice = String(Math.round(Math.min(entryNum, latestEthMid) * 0.9));
-      await page.getByTestId('perps-position-tpsl-btn').click();
-      await expect(page.getByTestId('perps-edit-tp-input')).toBeVisible({ timeout: 5_000 });
-      await page.getByTestId('perps-edit-tp-input').fill(tpPrice);
-      await page.getByTestId('perps-edit-sl-input').fill(slPrice);
-      await page.getByTestId('perps-tpsl-drawer-submit').click();
-      await expect(page.getByTestId('perps-edit-tp-input')).toBeHidden({ timeout: 25_000 });
-
-      await expect
-        .poll(() => readHyperliquidOpenOrders(burnerAddress).then(orders => orders.length), {
-          timeout: 25_000,
-          message: 'TP/SL trigger orders never appeared on Hyperliquid'
-        })
-        .toBeGreaterThanOrEqual(2);
-
-      await page.getByTestId('perps-position-close-btn').click();
-      const closeSubmit = page.getByTestId('perps-close-drawer-submit');
-      await expect(closeSubmit).toBeVisible({ timeout: 5_000 });
-      await closeSubmit.click();
-      await expect(closeSubmit).toBeHidden({ timeout: 25_000 });
-
-      await clickHeaderBack(page);
-      await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId('perps-position-row-ETH')).toHaveCount(0, { timeout: 25_000 });
-      await expect
-        .poll(() => readHyperliquidBurnerState(burnerAddress).then(state => state.activePositions.length), {
-          timeout: 25_000
-        })
-        .toBe(0);
-    });
+    );
     observeTrade({ outcome: 'executed' });
 
     // Drain any pre-existing pending native notes before withdrawal so the post-withdraw delta is isolated.
@@ -643,7 +685,12 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     await page.getByTestId('perps-action-history').click();
     await expect(page.getByTestId('perps-history')).toBeVisible({ timeout: 10_000 });
     await page.getByRole('radio', { name: /transfers/i }).click();
-    await expect(page.getByTestId('perps-history').getByText(/completed/i).first()).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page
+        .getByTestId('perps-history')
+        .getByText(/completed/i)
+        .first()
+    ).toBeVisible({ timeout: 15_000 });
     await clickHeaderBack(page);
     await expect(perpsRoot).toBeVisible({ timeout: 10_000 });
 
@@ -717,9 +764,17 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
         summary.homeUiVerified = true;
 
         await goActivity(page);
-        const activityPane = page.locator('[data-tab-pane="activity"]');
+        const activityPane = page
+          .getByRole('dialog', { name: 'Activity', exact: true })
+          .or(page.locator('[data-tab-pane="activity"]'))
+          .first();
         await expect(activityPane).toBeVisible({ timeout: 15_000 });
-        if (await activityPane.getByTestId('activity-groups').isVisible().catch(() => false)) {
+        if (
+          await activityPane
+            .getByTestId('activity-groups')
+            .isVisible()
+            .catch(() => false)
+        ) {
           await activityPane.getByTestId('activity-view-button').click();
           await page.getByTestId('activity-view-list').click();
         }

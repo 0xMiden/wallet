@@ -24,7 +24,6 @@ const PERPS_RECONCILE_INTERVAL_MS = 15_000;
 
 const inFlightReconcileByAccount = new Map<string, Promise<{ checked: number; updated: number }>>();
 const pendingSnapshotRefreshAccounts = new Set<string>();
-
 export interface SharedPerpsTransferReconcileInput {
   accountId: string;
   network: HyperliquidNetwork;
@@ -141,7 +140,6 @@ async function finalizeSharedPerpsTransferReconcile(opts: {
   }
   applyActivePerpsTransfers(opts.accountId, nextActive, opts.lockEpoch);
 }
-
 /**
  * Serializes per-account Perps transfer reconciliation across router root and `/perps*`
  * screens and refreshes `hasActiveTransfers` after each pass.

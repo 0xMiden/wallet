@@ -224,6 +224,7 @@ describe('nightly-only mainnet NEAR configuration', () => {
     expect(original).toEqual(before);
     const parsed = parseBridgeConfig(snapshot, 'mainnet');
     expect(parsed?.features.perps).toBe(true);
+    expect(parsed?.features.predictions).toBe(true);
     expect(parsed?.perps).toMatchObject({
       apiUrl: HYPERLIQUID_MAINNET_API_URL,
       wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL,
@@ -255,8 +256,24 @@ describe('nightly-only mainnet NEAR configuration', () => {
         }
       }
     });
+    expect(parsed?.predictions).toMatchObject({
+      venue: 'hyperliquid-hip4',
+      apiUrl: HYPERLIQUID_MAINNET_API_URL,
+      wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL,
+      isTestnet: false,
+      maxBuilderFeeBps: 0,
+      minOrderNotionalUsd: 10,
+      termsVersion: '1',
+      funding: {
+        nearIntents: {
+          serviceUrl: 'https://1click.chaindefuser.com',
+          spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
+          midenAssets: [{ id: 'usdcx', assetId: nativeAsset, faucetId: hex, decimals: 6 }]
+        }
+      }
+    });
   });
-  it('rejects mismatched HyperCore catalog metadata or insecure published perps URLs', () => {
+  it('rejects mismatched HyperCore catalog metadata or insecure published perps or predictions URLs', () => {
     const goodHypercore = {
       assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
       blockchain: 'hypercore',
@@ -284,6 +301,20 @@ describe('nightly-only mainnet NEAR configuration', () => {
     expect(() =>
       qualifyMainnetLoopConfig(
         { ...document(), perps: { apiUrl: HYPERLIQUID_MAINNET_API_URL, wsBaseUrl: 'ws://insecure.example' } },
+        [...catalog(), goodHypercore],
+        tokens()
+      )
+    ).toThrow();
+    expect(() =>
+      qualifyMainnetLoopConfig(
+        { ...document(), predictions: { apiUrl: 'http://insecure.example', wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL } },
+        [...catalog(), goodHypercore],
+        tokens()
+      )
+    ).toThrow();
+    expect(() =>
+      qualifyMainnetLoopConfig(
+        { ...document(), predictions: { apiUrl: HYPERLIQUID_MAINNET_API_URL, wsBaseUrl: 'ws://insecure.example' } },
         [...catalog(), goodHypercore],
         tokens()
       )

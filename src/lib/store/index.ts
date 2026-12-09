@@ -845,6 +845,114 @@ export const useWalletStore = create<WalletStore>()(
       return res.result;
     },
 
+    predictionsListBurners: async accountPublicKey => {
+      const res = await request({
+        type: WalletMessageType.PredictionsListBurnersRequest,
+        accountPublicKey
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsListBurnersResponse);
+      return res.burners;
+    },
+
+    predictionsCreateBurner: async (accountPublicKey, alias) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsCreateBurnerRequest,
+        accountPublicKey,
+        alias
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsCreateBurnerResponse);
+      return res.burner;
+    },
+
+    predictionsRenameBurner: async (accountPublicKey, burnerIndex, alias) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsRenameBurnerRequest,
+        accountPublicKey,
+        burnerIndex,
+        alias
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsRenameBurnerResponse);
+      return res.burners;
+    },
+
+    predictionsRestoreBurners: async (accountPublicKey, discovered) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsRestoreBurnersRequest,
+        accountPublicKey,
+        discovered
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsRestoreBurnersResponse);
+      return res.burners;
+    },
+
+    predictionsPreviewBurnerAddresses: async (accountPublicKey, startIndex, count) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsPreviewBurnerAddressesRequest,
+        accountPublicKey,
+        startIndex,
+        count
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsPreviewBurnerAddressesResponse);
+      return res.addresses;
+    },
+
+    predictionsEnsureAgent: async (accountPublicKey, burnerIndex, opts) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsEnsureAgentRequest,
+        accountPublicKey,
+        burnerIndex,
+        forceRotate: opts?.forceRotate
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsEnsureAgentResponse);
+      return res.result;
+    },
+
+    predictionsMarkAgentApproved: async (accountPublicKey, burnerIndex, agentAddress) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsMarkAgentApprovedRequest,
+        accountPublicKey,
+        burnerIndex,
+        agentAddress
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsMarkAgentApprovedResponse);
+    },
+
+    predictionsSignL1Action: async (accountPublicKey, burnerIndex, action, opts) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsSignL1ActionRequest,
+        accountPublicKey,
+        burnerIndex,
+        action,
+        vaultAddress: opts?.vaultAddress,
+        expiresAfter: opts?.expiresAfter
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsSignL1ActionResponse);
+      return res.result;
+    },
+
+    predictionsSignUserAction: async (accountPublicKey, burnerIndex, action, opts) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsSignUserActionRequest,
+        accountPublicKey,
+        burnerIndex,
+        action,
+        credential: opts?.credential
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsSignUserActionResponse);
+      return res.result;
+    },
+
+    predictionsSignBurnerEvmOp: async (accountPublicKey, burnerIndex, evmRequest) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsSignBurnerEvmOpRequest,
+        accountPublicKey,
+        burnerIndex,
+        request: evmRequest
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsSignBurnerEvmOpResponse);
+      return res.result;
+    },
+
     persistNewHotKey: async (newHotPubKey, newHotCiphertext) => {
       const res = await request({
         type: WalletMessageType.PersistNewHotKeyRequest,

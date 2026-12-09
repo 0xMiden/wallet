@@ -13,10 +13,11 @@ jest.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
+let mockLocationSearch = '';
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn(),
   goBack: jest.fn(),
-  useLocation: () => ({ pathname: '/perps/trade/BTC', search: '' })
+  useLocation: () => ({ pathname: '/perps/trade/BTC', search: mockLocationSearch })
 }));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
@@ -100,6 +101,7 @@ describe('PerpsOrderEntry', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockKeyboardOpen = false;
+    mockLocationSearch = '';
     mockPlaceOrder.mockResolvedValue({
       ok: true,
       reconciled: false,
@@ -628,5 +630,172 @@ describe('PerpsOrderEntry', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '100%' }));
     expect(screen.getByTestId('perps-size-input')).toHaveValue('1.2');
+  });
+
+  it('initializes from URL query params, validates min notional & closeOnly, and computes One-Way preview variants', () => {
+    mockLocationSearch = '?side=short&orderType=limit&price=95000';
+    usePerpsStore.setState({
+      proMode: true,
+      burnerSnapshots: {
+        0: {
+          ...usePerpsStore.getState().burnerSnapshots[0]!,
+          clearinghouse: {
+            marginSummary: { accountValue: '500', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '100' },
+            crossMarginSummary: {
+              accountValue: '500',
+              totalNtlPos: '1000',
+              totalRawUsd: '500',
+              totalMarginUsed: '100'
+            },
+            crossMaintenanceMarginUsed: '10',
+            withdrawable: '500',
+            time: 1,
+            assetPositions: [
+              {
+                type: 'oneWay',
+                position: {
+                  coin: 'BTC',
+                  szi: '0.01',
+                  leverage: { type: 'cross', value: 10 },
+                  entryPx: '98000',
+                  positionValue: '1000',
+                  unrealizedPnl: '20',
+                  returnOnEquity: '0.2',
+                  liquidationPx: '50000',
+                  marginUsed: '100',
+                  maxLeverage: 50
+                }
+              }
+            ]
+          }
+        }
+      }
+    });
+
+    const { rerender } = render(<PerpsOrderEntry coin="BTC" />);
+    expect(screen.getByTestId('perps-limit-price-input')).toHaveValue('95000');
+
+    // Reduce -> Close -> Flip -> Increase One-Way preview strings
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.005' } });
+    expect(screen.getByTestId('perps-one-way-preview')).toHaveTextContent('perpsOneWayEffectReduce');
+
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    expect(screen.getByTestId('perps-one-way-preview')).toHaveTextContent('perpsOneWayEffectClose');
+
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.02' } });
+    expect(screen.getByTestId('perps-one-way-preview')).toHaveTextContent('perpsOneWayEffectFlip');
+
+    fireEvent.click(screen.getByText('perpsLong'));
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.005' } });
+    expect(screen.getByTestId('perps-one-way-preview')).toHaveTextContent('perpsOneWayEffectIncrease');
+
+    // Below min notional error (<$10 -> e.g. 0.0001 * 95000 = $9.50, valid 4-decimal lot step)
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.0001' } });
+    expect(screen.getByText(/perpsMinNotionalError/)).toBeInTheDocument();
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+
+    // Margin presets populate size & closeOnly disables swipe
+    fireEvent.click(screen.getByRole('button', { name: '25%' }));
+    expect((screen.getByTestId('perps-size-input') as HTMLInputElement).value).not.toBe('');
+
+    const prevCloseOnly = mockRuntime.closeOnly;
+    mockRuntime.closeOnly = true;
+    try {
+      rerender(<PerpsOrderEntry coin="BTC" />);
+      expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+    } finally {
+      mockRuntime.closeOnly = prevCloseOnly;
+    }
+  });
+
+  it('submits limit with TIF, stopMarket, stopLimit, and market orders with attached TP/SL legs', async () => {
+    usePerpsStore.setState({ proMode: true });
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    // Market order with both TP & SL attaches grouping normalTpsl + 3 legs
+    fireEvent.click(screen.getByText('perpsMarginIsolated'));
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+    fireEvent.change(screen.getByTestId('perps-tp-input'), { target: { value: '110000' } });
+    fireEvent.change(screen.getByTestId('perps-sl-input'), { target: { value: '95000' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          grouping: 'normalTpsl',
+          orders: expect.arrayContaining([
+            expect.objectContaining({ reduceOnly: false }),
+            expect.objectContaining({
+              reduceOnly: true,
+              orderType: expect.objectContaining({ trigger: expect.objectContaining({ tpsl: 'tp' }) })
+            }),
+            expect.objectContaining({
+              reduceOnly: true,
+              orderType: expect.objectContaining({ trigger: expect.objectContaining({ tpsl: 'sl' }) })
+            })
+          ])
+        })
+      );
+    });
+
+    // Limit with TIF Ioc & cleared TP/SL
+    mockPlaceOrder.mockClear();
+    fireEvent.change(screen.getByTestId('perps-tp-input'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('perps-sl-input'), { target: { value: '' } });
+    fireEvent.click(screen.getByText('perpsOrderTypeLimit'));
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled(); // missing limit price
+    fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: '99500' } });
+    fireEvent.click(screen.getByText('perpsTifIoc'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orders: [expect.objectContaining({ orderType: { limit: { tif: 'Ioc' } } })]
+        })
+      );
+    });
+
+    // Stop Market
+    mockPlaceOrder.mockClear();
+    fireEvent.click(screen.getByText('perpsOrderTypeStopMarket'));
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled(); // missing trigger price
+    fireEvent.change(screen.getByTestId('perps-trigger-price-input'), { target: { value: '97000' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orders: [
+            expect.objectContaining({
+              orderType: expect.objectContaining({ trigger: expect.objectContaining({ isMarket: true }) })
+            })
+          ]
+        })
+      );
+    });
+
+    // Stop Limit
+    mockPlaceOrder.mockClear();
+    fireEvent.click(screen.getByText('perpsOrderTypeStopLimit'));
+    fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: '96500' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => {
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orders: [
+            expect.objectContaining({
+              orderType: expect.objectContaining({ trigger: expect.objectContaining({ isMarket: false }) })
+            })
+          ]
+        })
+      );
+    });
   });
 });
