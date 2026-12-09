@@ -577,7 +577,8 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
     const onFailure = (reason: StartupEligibilityReason, requestFailure?: BoundedJsonFailure) => {
       diagnostics.startupEligibilityReason = reason;
       canRecover =
-        reason === 'request_failed' && (requestFailure === 'transport_error' || requestFailure === 'timeout');
+        reason === 'request_failed' &&
+        (requestFailure === 'transport_error' || requestFailure === 'timeout' || requestFailure === 'body_read_error');
       const startupEligibilityRequestFailure = retainedStartupRequestFailure(reason, requestFailure);
       if (startupEligibilityRequestFailure)
         diagnostics.startupEligibilityRequestFailure = startupEligibilityRequestFailure;
