@@ -10,6 +10,7 @@
 - [FEAT][all] The deposit relay can take its gas cost from the deposit in place of a sponsored relay: in `deduct` mode the relay service quotes the fee of a batch from its simulated gas cost, priced in the fee token, and checks the signed fee again before it relays. The wallet library asks for the quote and signs only the reviewed fee.
 - [FIX][all] Let submitted Guardian sends finish syncing before queued background note refreshes (#2578).
 - [CHANGE][ios] Distinguish transaction-details edge swipes in opt-in screen visit analytics (#1969).
+- [FIX][all] Show the Earn deposit's quoted credit, minimum and route fee on the review, and refuse a deposit that the market would credit below that minimum (#1350).
 - [FIX][ci] Wait for the current workflow attempt’s artifact before deploying GitHub Pages.
 - [FIX][all] Look up Send review recipients without scanning unrelated transaction history (#2567).
 - [FIX][all] Explain the USD value at arrival used in token profit and loss, including when that value is unavailable (#2029).

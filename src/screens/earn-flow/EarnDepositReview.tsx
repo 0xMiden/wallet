@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
 import classNames from 'clsx';
 import { useTranslation } from 'react-i18next';
@@ -17,7 +17,15 @@ import { Notice } from 'components/ui/Notice';
 import { Spinner } from 'components/ui/Spinner';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { confirmSensitiveAction } from 'lib/biometric';
-import { earnCollateralFaucetId, earnMarketForVault, earnVaultTakesDeposits, openEarnPosition } from 'lib/epoch';
+import {
+  type EarnDepositReview as EarnDepositQuote,
+  EarnDepositReviewChangedError,
+  earnCollateralFaucetId,
+  earnMarketForVault,
+  earnVaultTakesDeposits,
+  openEarnPosition,
+  quoteEarnDeposit
+} from 'lib/epoch';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { amountExceedsTokenDecimals, stringToBigInt } from 'lib/i18n/numbers';
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
@@ -45,7 +53,7 @@ import {
   earnSubjectTitle,
   EarnVaultClosedNotice
 } from './components';
-import { placeholderVault } from './earn-mapping';
+import { EARN_PLACEHOLDER, placeholderVault } from './earn-mapping';
 import { EarnCollateralNotice } from './EarnCollateralNotice';
 import { EarnLoadError } from './EarnLoadError';
 import { EarnLoading } from './EarnLoading';
@@ -62,6 +70,103 @@ const projectionPeriods = [
 ];
 
 const parseAmount = (value: string): number => Number(value.replace(/,/g, '')) || 0;
+
+/** A token bridged to Miden ("USDCx") and its source token ("USDC") have the same value. */
+const sameValueToken = (a: string, b: string) =>
+  a.toUpperCase().replace(/X$/, '') === b.toUpperCase().replace(/X$/, '');
+
+/** The quote's route fee in the underlying token's base units, only when the collateral and the credit can be compared. */
+function earnDepositRouteFee(
+  amount: bigint,
+  collateral: { symbol: string; decimals: number },
+  underlyingSymbol: string,
+  quote: EarnDepositQuote
+): bigint | undefined {
+  if (!sameValueToken(collateral.symbol, underlyingSymbol)) return undefined;
+  const shift = quote.outputDecimals - collateral.decimals;
+  const deposited = shift >= 0 ? amount * 10n ** BigInt(shift) : amount / 10n ** BigInt(-shift);
+  const fee = deposited - BigInt(quote.expectedAtomic);
+  return fee > 0n ? fee : 0n;
+}
+
+/** The deposit quote, with its error key. The quote is asked again when it expires or when `refresh` changes. */
+function useEarnDepositQuote(args: {
+  amount: bigint | undefined;
+  collateral: ReturnType<typeof useEarnCollateralState>['collateral'];
+  collateralMatches: boolean;
+  vault: EarnVault | undefined;
+  evmAddress: string | undefined;
+  senderPublicKey: string;
+  refresh: number;
+}) {
+  const { amount, collateral, collateralMatches, vault, evmAddress, senderPublicKey, refresh } = args;
+  const vaultInfo = vault?.info;
+  const [quote, setQuote] = useState<EarnDepositQuote>();
+  const [quoteError, setQuoteError] = useState<UserErrorId>();
+  const [expired, setExpired] = useState(0);
+  const target =
+    amount !== undefined &&
+    amount > 0n &&
+    collateral !== null &&
+    collateralMatches &&
+    vaultInfo !== undefined &&
+    earnVaultTakesDeposits(vaultInfo) &&
+    evmAddress
+      ? {
+          amount,
+          collateral,
+          market: earnMarketForVault(vaultInfo),
+          outputDecimals: vaultInfo.underlying.decimals,
+          evmAddress,
+          senderPublicKey
+        }
+      : undefined;
+  // Every read rebuilds the collateral and the vault, so the quote follows only the values it is asked for.
+  const targetKey =
+    target &&
+    JSON.stringify([
+      target.amount.toString(),
+      target.collateral.faucetId,
+      target.collateral.decimals,
+      target.market,
+      target.outputDecimals,
+      target.evmAddress,
+      target.senderPublicKey
+    ]);
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const canQuote = targetKey !== undefined;
+  const quotedFor = useRef<string>();
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A quote that only expired stays on the screen until its successor lands, so a confirm in progress keeps it.
+    const requestKey = `${targetKey}|${refresh}`;
+    if (quotedFor.current !== requestKey) setQuote(undefined);
+    quotedFor.current = requestKey;
+    setQuoteError(undefined);
+    const current = targetRef.current;
+    if (!current) return;
+    quoteEarnDeposit(current)
+      .then(next => {
+        if (!active) return;
+        setQuote(next);
+        // An old quote is asked again, so the credit on the screen is always a current one.
+        timer = setTimeout(() => setExpired(n => n + 1), Math.max(0, next.expiresAt - Date.now()));
+      })
+      .catch((error: unknown) => {
+        console.warn('[earn] deposit quote failed', error);
+        if (!active) return;
+        setQuote(undefined);
+        setQuoteError('earnDepositQuoteUnavailable');
+      });
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [targetKey, refresh, expired]);
+  return { quote, quoteError, quotePending: canQuote && !quote && !quoteError, canQuote };
+}
 
 interface EarnDepositReviewProps {
   vaultId: string;
@@ -115,6 +220,16 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     }
   }, [amount, collateralDecimals]);
   const faucetId = collateral ? earnCollateralFaucetId(collateral) : '';
+  const [quoteRefresh, setQuoteRefresh] = useState(0);
+  const { quote, quoteError, quotePending, canQuote } = useEarnDepositQuote({
+    amount: amountBaseUnits,
+    collateral,
+    collateralMatches,
+    vault: found,
+    evmAddress: account.evmAddress,
+    senderPublicKey: account.publicKey,
+    refresh: quoteRefresh
+  });
 
   // Reaching review, and owning the terminal outcome. The amount screen began
   // this flow and deliberately does not settle it on handoff, so every exit from
@@ -151,7 +266,8 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       !collateral ||
       !collateralMatches ||
       !vaultInfo ||
-      !earnVaultTakesDeposits(vaultInfo)
+      !earnVaultTakesDeposits(vaultInfo) ||
+      !quote
     ) {
       return;
     }
@@ -187,9 +303,17 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
           settleRouteFlow('earn', flow => flow.complete());
           navigate(`/generating-transaction-full/${encodeURIComponent(txId)}`);
         },
-        spendingLimitAuthorization: authorization
+        spendingLimitAuthorization: authorization,
+        review: quote
       });
     } catch (e) {
+      if (e instanceof EarnDepositReviewChangedError) {
+        // Nothing was submitted. A new quote replaces the one the user reviewed, and they confirm again.
+        settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
+        setSubmitError({ message: t('earnDepositRefresh'), id: 'earnDepositRefresh', origin: 'open_position' });
+        setQuoteRefresh(n => n + 1);
+        return;
+      }
       const assessment = spendingLimitAssessmentFromError(e);
       if (assessment !== undefined) {
         // An assessment for another account can never authorize this deposit. Opening it and
@@ -237,6 +361,8 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       setSubmitError({ message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' });
       return;
     }
+    // The user confirms only a deposit whose credit is on the screen.
+    if (!quote) return;
     setIsSubmitting(true);
     setSubmitError(null);
     try {
@@ -349,12 +475,18 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
                 type="submit"
                 form="earn-deposit-review-form"
                 title={t('earnOpenPosition')}
-                aria-busy={isSubmitting}
-                iconLeft={isSubmitting && <Spinner size="sm" />}
+                aria-busy={isSubmitting || quotePending}
+                iconLeft={(isSubmitting || quotePending) && <Spinner size="sm" />}
                 variant={ButtonVariant.Primary}
                 accent="earn"
                 disabled={
-                  isSubmitting || amountValue <= 0 || !vault.info || vault.canOpen === false || !collateralMatches
+                  isSubmitting ||
+                  amountValue <= 0 ||
+                  !vault.info ||
+                  vault.canOpen === false ||
+                  !collateralMatches ||
+                  // A deposit that cannot be quoted stays tappable, so the tap says why it cannot open.
+                  (canQuote && !quote)
                 }
                 className="w-full max-w-none"
               />
@@ -406,7 +538,33 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
               }
             />
 
-            <DepositProjection vault={vault} amount={amountValue} />
+            {quoteError && (
+              <>
+                <Notice errorId={quoteError} tone="negative" role="alert" data-testid="earn-deposit-quote-error">
+                  {t(quoteError)}
+                </Notice>
+                <Button
+                  title={t('earnWithdrawRefreshQuote')}
+                  variant={ButtonVariant.Secondary}
+                  disabled={isSubmitting}
+                  onClick={() => setQuoteRefresh(n => n + 1)}
+                />
+              </>
+            )}
+
+            <DepositProjection
+              vault={vault}
+              amount={amountValue}
+              receipt={
+                quote && collateral && amountBaseUnits !== undefined && found?.info
+                  ? {
+                      quote,
+                      symbol: found.info.underlying.symbol,
+                      fee: earnDepositRouteFee(amountBaseUnits, collateral, found.info.underlying.symbol, quote)
+                    }
+                  : undefined
+              }
+            />
           </>
         )}
       </EarnPageLayout>
@@ -426,7 +584,19 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   );
 };
 
-const DepositProjection: FC<{ vault: EarnVault; amount: number }> = ({ vault, amount }) => {
+interface DepositReceipt {
+  quote: EarnDepositQuote;
+  /** The market's underlying token, the unit the position is credited in. */
+  symbol: string;
+  /** The route fee in the underlying token's base units, when the collateral and the credit can be compared. */
+  fee: bigint | undefined;
+}
+
+const DepositProjection: FC<{ vault: EarnVault; amount: number; receipt: DepositReceipt | undefined }> = ({
+  vault,
+  amount,
+  receipt
+}) => {
   const { t } = useTranslation();
   const networkFeeDetails = useNetworkFeeEstimateDetails();
   const networkFee = formatNetworkFeeEstimate(networkFeeDetails);
@@ -526,6 +696,45 @@ const DepositProjection: FC<{ vault: EarnVault; amount: number }> = ({ vault, am
 
       {/* The shared detail card on its outline surface, matching the projection above it. */}
       <DetailCard surface="outline">
+        {/* The market credits less than the deposit: Epoch's route fee comes off the amount. */}
+        <DetailRow label={t('earnDepositYouReceive')} data-testid="earn-deposit-receipt">
+          {receipt ? (
+            <TokenAmount
+              amount={BigInt(receipt.quote.expectedAtomic)}
+              decimals={receipt.quote.outputDecimals}
+              symbol={receipt.symbol}
+              rounding="down"
+            />
+          ) : (
+            EARN_PLACEHOLDER
+          )}
+        </DetailRow>
+        <DetailRow label={t('earnWithdrawMinimumReceipt')} data-testid="earn-deposit-minimum">
+          {receipt ? (
+            <TokenAmount
+              amount={BigInt(receipt.quote.minimumAtomic)}
+              decimals={receipt.quote.outputDecimals}
+              symbol={receipt.symbol}
+              rounding="down"
+            />
+          ) : (
+            EARN_PLACEHOLDER
+          )}
+        </DetailRow>
+        <DetailRow label={t('earnDepositRouteFee')} data-testid="earn-deposit-route-fee">
+          {!receipt ? (
+            EARN_PLACEHOLDER
+          ) : receipt.fee === undefined ? (
+            t('earnDepositRouteFeeIncluded')
+          ) : (
+            <TokenAmount
+              amount={receipt.fee}
+              decimals={receipt.quote.outputDecimals}
+              symbol={receipt.symbol}
+              rounding="up"
+            />
+          )}
+        </DetailRow>
         <DetailRow label={t('earnCollateralLabel')}>{t('earnCollateralValue')}</DetailRow>
         <DetailRow label={t('route')}>
           {t('earnDepositRoute', { protocol: vault.protocol, network: vault.network })}

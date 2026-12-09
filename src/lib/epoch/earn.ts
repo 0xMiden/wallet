@@ -5,6 +5,7 @@ import {
   SolveIntentParams,
   TaskType
 } from '@epoch-protocol/epoch-intents-sdk';
+import { parseUnits } from 'viem';
 
 import { updateEarnDepositStatus } from 'lib/miden/activity';
 import { readTransactionIndexChunks, statusTypeIndexSpecs } from 'lib/miden/db/index-query';
@@ -67,6 +68,11 @@ export interface EarnIntentParams {
   midenReclaimHeight: number;
   /** The lending market the bridge config names. */
   market: EarnMarket;
+  /**
+   * The least the market may credit, in the underlying token's base units. A quote that only reads the credit sends
+   * '0'; the deposit sends the floor of the quote the user reviewed.
+   */
+  minTokenOut: string;
 }
 
 export interface EarnQuote {
@@ -92,7 +98,7 @@ export function buildEarnTaskDataParams(params: EarnIntentParams) {
       depositTokenAddress: ZERO_ADDRESS,
       tokenInAmount: params.depositAmount,
       outputTokenAddress: params.market.underlying,
-      minTokenOut: '0',
+      minTokenOut: params.minTokenOut,
       destinationChainId: String(params.market.chainId),
       protocolHashIdentifier: params.market.protocolHash,
       recipient: params.evmRecipient
@@ -133,6 +139,119 @@ export async function getEarnQuote(
   }
 
   return { taskTypeString, intentData, quoteResult, params };
+}
+
+/** The floor below the quoted credit that a deposit accepts: 1%, the same as Epoch's own withdraw helper. */
+const EARN_DEPOSIT_SLIPPAGE_BPS = 100n;
+const BPS_DENOMINATOR = 10_000n;
+/** How long the review shows one quote before it asks for a new one. */
+export const EARN_DEPOSIT_REVIEW_TTL_MS = 60_000;
+
+/**
+ * What the deposit review showed: the credit the market quoted and the floor the deposit intent carries. It is a
+ * display snapshot, not an authorization; `openEarnPosition` quotes again and refuses a credit below the floor.
+ */
+export interface EarnDepositReview {
+  /** Collateral amount in the collateral faucet's base units. */
+  amountAtomic: string;
+  /** The collateral faucet, as hex. */
+  collateralFaucetId: string;
+  marketUid: string;
+  allocatorUrl: string;
+  /** The decimals of the market's underlying token, the unit of the two amounts below. */
+  outputDecimals: number;
+  /** The quoted credit to the position, in the underlying token's base units. */
+  expectedAtomic: string;
+  /** The least the deposit accepts: the quoted credit less 1%. */
+  minimumAtomic: string;
+  expiresAt: number;
+}
+
+/** The quote changed under the review, or the review no longer matches the deposit. Nothing was submitted. */
+export class EarnDepositReviewChangedError extends Error {
+  constructor() {
+    super('earnDepositRefresh');
+    this.name = 'EarnDepositReviewChangedError';
+  }
+}
+
+/** The quoted credit in base units. Epoch can give it as base units or as a decimal amount. */
+function quotedOutputBaseUnits(quote: IntentQuoteResult, decimals: number): bigint | null {
+  const output = quote.tokenOut;
+  if (!quote.success || typeof output !== 'string' || !/^(0|[1-9]\d*)(?:\.\d+)?$/.test(output)) return null;
+  if (!output.includes('.')) return BigInt(output);
+  if ((output.split('.')[1]?.length ?? 0) > decimals) return null;
+  return parseUnits(output, decimals);
+}
+
+interface EarnDepositTarget {
+  /** Collateral amount in `collateral`'s base units. */
+  amount: bigint;
+  collateral: MidenUsdc;
+  market: EarnMarket;
+  /** 0x EVM address that will own the lending position. */
+  evmAddress: string;
+  /** Sender's Miden account (bech32). */
+  senderPublicKey: string;
+}
+
+async function prepareEarnDeposit(target: EarnDepositTarget, minTokenOut: string) {
+  if (target.amount <= 0n) {
+    throw new Error('Deposit amount must be greater than zero.');
+  }
+  if (!isEvmAddress(target.evmAddress)) {
+    throw new Error('Enter a valid EVM address (0x followed by 40 hex characters).');
+  }
+  const allocator = selectEpochAllocator(getBridgeConfigSnapshot());
+  if (allocator === null) {
+    throw new BridgeConfigUnavailableError('epoch.allocatorUrl');
+  }
+  const evmRecipient = target.evmAddress;
+  const sdk = await getEpochReadOnlySdk(evmRecipient, allocator.allocatorUrl);
+  const currentBlock = await getCurrentMidenBlock();
+  const params: EarnIntentParams = {
+    midenSourceAccount: target.senderPublicKey,
+    midenFaucetId: target.collateral.faucetId,
+    depositAmount: target.amount.toString(),
+    evmRecipient,
+    // Mandate-only estimate (hashed into the witness, echoed back by the
+    // allocator). The NOTE's actual reclaim height is NOT derived from this —
+    // it uses the SDK-supplied `recallBlocks` from the mint callback (allocator
+    // minimum + SDK buffer); the allocator validates the note's REMAINING
+    // window against its own chain head, not this exact height.
+    midenReclaimHeight: currentBlock + MIDEN_MIN_RECLAIM_BLOCKS + MIDEN_RECLAIM_BUFFER_BLOCKS,
+    market: target.market,
+    minTokenOut
+  };
+  return { allocator, sdk, params, evmRecipient };
+}
+
+/**
+ * Quote a deposit for its review: what the market will credit and the floor the deposit will carry. Nothing is
+ * submitted. Fails with `earnDepositQuoteUnavailable` when Epoch gives no usable credit.
+ */
+export async function quoteEarnDeposit(
+  target: EarnDepositTarget & { outputDecimals: number }
+): Promise<EarnDepositReview> {
+  const { allocator, sdk, params, evmRecipient } = await prepareEarnDeposit(target, '0');
+  const quote = await getEarnQuote(sdk, params, evmRecipient).catch((error: unknown) => {
+    console.warn('[epoch] earn deposit quote failed', error);
+    throw new Error('earnDepositQuoteUnavailable');
+  });
+  const expected = quotedOutputBaseUnits(quote.quoteResult, target.outputDecimals);
+  const minimum = expected === null ? 0n : (expected * (BPS_DENOMINATOR - EARN_DEPOSIT_SLIPPAGE_BPS)) / BPS_DENOMINATOR;
+  // A zero floor would accept any credit, which is what this review exists to prevent.
+  if (expected === null || minimum <= 0n) throw new Error('earnDepositQuoteUnavailable');
+  return {
+    amountAtomic: target.amount.toString(),
+    collateralFaucetId: normalizeMidenIdToHex(target.collateral.faucetId),
+    marketUid: target.market.marketUid,
+    allocatorUrl: allocator.allocatorUrl,
+    outputDecimals: target.outputDecimals,
+    expectedAtomic: expected.toString(),
+    minimumAtomic: minimum.toString(),
+    expiresAt: Date.now() + EARN_DEPOSIT_REVIEW_TTL_MS
+  };
 }
 
 /** Step 2: submit the lending intent, locking Miden collateral via `createMidenP2IDENote`. */
@@ -352,6 +471,8 @@ export interface OpenEarnPositionArgs {
   /** Fired once the `earn-deposit` row is created (mid-solve, before it proves + submits). */
   onRowCreated?: (txId: string) => void;
   spendingLimitAuthorization?: SpendingLimitAuthorization;
+  /** The quote the user reviewed (`quoteEarnDeposit`). Its floor becomes the intent's `minTokenOut`. */
+  review: EarnDepositReview;
 }
 
 /**
@@ -366,40 +487,27 @@ export interface OpenEarnPositionArgs {
  * pipeline, then marked "Deposited to lending".
  */
 export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ txId?: string }> {
-  if (args.amount <= 0n) {
-    throw new Error('Deposit amount must be greater than zero.');
+  const { review, market } = args;
+  const minimum = BigInt(review.minimumAtomic);
+  // The floor applies only to the deposit it was quoted for.
+  if (
+    minimum <= 0n ||
+    review.amountAtomic !== args.amount.toString() ||
+    review.collateralFaucetId !== normalizeMidenIdToHex(args.collateral.faucetId) ||
+    review.marketUid !== market.marketUid
+  ) {
+    throw new EarnDepositReviewChangedError();
   }
-  if (!isEvmAddress(args.evmAddress)) {
-    throw new Error('Enter a valid EVM address (0x followed by 40 hex characters).');
-  }
-  const allocator = selectEpochAllocator(getBridgeConfigSnapshot());
-  if (allocator === null) {
-    throw new BridgeConfigUnavailableError('epoch.allocatorUrl');
-  }
+  const { allocator, sdk, params, evmRecipient } = await prepareEarnDeposit(args, review.minimumAtomic);
   const { allocatorUrl, accountId } = allocator;
-  const evmRecipient = args.evmAddress;
-
-  const { market } = args;
-  const sdk = await getEpochReadOnlySdk(evmRecipient, allocatorUrl);
-  const currentBlock = await getCurrentMidenBlock();
-
-  const params: EarnIntentParams = {
-    midenSourceAccount: args.senderPublicKey,
-    midenFaucetId: args.collateral.faucetId,
-    depositAmount: args.amount.toString(),
-    evmRecipient,
-    // Mandate-only estimate (hashed into the witness, echoed back by the
-    // allocator). The NOTE's actual reclaim height is NOT derived from this —
-    // it uses the SDK-supplied `recallBlocks` from the mint callback (allocator
-    // minimum + SDK buffer); the allocator validates the note's REMAINING
-    // window against its own chain head, not this exact height.
-    midenReclaimHeight: currentBlock + MIDEN_MIN_RECLAIM_BLOCKS + MIDEN_RECLAIM_BUFFER_BLOCKS,
-    market
-  };
+  if (allocatorUrl !== review.allocatorUrl) throw new EarnDepositReviewChangedError();
 
   let earnTxId: string | undefined;
   let noteError: unknown;
   const quote = await getEarnQuote(sdk, params, evmRecipient);
+  // Refuse before the collateral note exists: a credit below the reviewed floor moves no funds.
+  const output = quotedOutputBaseUnits(quote.quoteResult, review.outputDecimals);
+  if (output === null || output < minimum) throw new EarnDepositReviewChangedError();
   const intent = await buildEarnIntent(sdk, {
     ...params,
     preFetchedQuote: quote,
