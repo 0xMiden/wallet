@@ -172,7 +172,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const canReview = quoteUsable && refundTo !== undefined && !capHold;
   const canSubmit = canReview && !submitting;
 
-  // A submit runs for the account, network and RPC of its start, and only while the flow is on screen.
+  // A submit runs for the account, network and RPC of its start, and only while the flow is the page on screen.
   const activeAccount = useRef(publicKey);
   activeAccount.current = publicKey;
   const networkName = getEffectiveNetworkName();
@@ -206,6 +206,18 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
         getEffectiveRpcUrl() === rpcUrl
     };
   }, [publicKey, networkName, rpcUrl]);
+  // A change of the account, the network, the RPC or the page on screen ends the submit that is out: its request is
+  // aborted, a late answer saves and opens nothing, and the flow leaves its submitting state, so the review can be
+  // used or left. The Receive form this flow replaces reset the same way.
+  useEffect(() => {
+    submittingRef.current = false;
+    setSubmitting(false);
+    return () => {
+      submissionGenRef.current += 1;
+      submissionAbort.current?.abort();
+      submissionAbort.current = undefined;
+    };
+  }, [publicKey, networkName, rpcUrl, pageActive]);
 
   // The slide on Review: the deposit quote, the tracking row, then the deposit address page of that row. This is the
   // submit of the NEAR Intents Receive form: the quote and the row are checked by `requestOneClickQuote` and
