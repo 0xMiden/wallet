@@ -157,10 +157,9 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     const predictionsListBurners = jest.fn(() => oldLookup);
     (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
 
-    const { rerender } = renderHook(
-      ({ accountId }) => usePredictionsExposureBootstrap(true, accountId, SNAPSHOT),
-      { initialProps: { accountId: account } }
-    );
+    const { rerender } = renderHook(({ accountId }) => usePredictionsExposureBootstrap(true, accountId, SNAPSHOT), {
+      initialProps: { accountId: account }
+    });
     await waitFor(() => expect(predictionsListBurners).toHaveBeenCalledWith(account));
     const oldEpoch = usePredictionsStore.getState().sessionEpoch;
 
