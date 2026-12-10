@@ -2068,6 +2068,22 @@ describe('markets watchlist store', () => {
       releaseF97Legacy!(disk[f97LegLegacy]);
       await h97Leg;
       expect(isoStore.getState().legacyMigrationPending).toBe(true);
+
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-late-snapshot-echo' } as never });
+      const lateScope = { accountPublicKey: 'acct-late-snapshot-echo', networkScope: net };
+      const lateKey = `markets_watchlist_v1:acct-late-snapshot-echo:${net}`;
+      const lateItem = { key: 'spot:BTC', kind: 'spot', id: 'BTC', addedAt: 1 };
+      const emptyWatchlist = { version: 1, items: [], recentSearches: [], migratedPredictions: true };
+      disk[lateKey] = { ...emptyWatchlist, items: [lateItem] };
+      await isoStore.getState().hydrate(lateScope);
+
+      const refresh = isoStore.getState().updateSnapshots({ 'spot:BTC': { title: 'Bitcoin' } });
+      extListener!({ [lateKey]: { newValue: emptyWatchlist } }, 'local');
+      expect(isoStore.getState().items).toEqual([]);
+      await refresh;
+
+      expect(disk[lateKey]).toMatchObject({ items: [{ ...lateItem, snapshot: { title: 'Bitcoin' } }] });
     });
   });
 
@@ -2654,6 +2670,39 @@ describe('markets watchlist store', () => {
         await isoStore.getState().hydrate({ accountPublicKey: 'acct-f15', networkScope: net });
         expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:PEER_KEEP', 'predictions:79']);
         expect((disk[f15Scope] as { removedLegacyKeys?: string[] }).removedLegacyKeys).toBeUndefined();
+
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-queued-unstar' } as never });
+        const queuedScope = { accountPublicKey: 'acct-queued-unstar', networkScope: net };
+        const queuedKey = `markets_watchlist_v1:acct-queued-unstar:${net}`;
+        disk[`${PREDICTIONS_PREFS_STORAGE_KEY}:acct-queued-unstar:${net}`] = { watchlist: [81] };
+        putMock.mockRejectedValueOnce(new Error('initial migration write failed'));
+        await isoStore.getState().hydrate(queuedScope);
+        expect(isoStore.getState().items.map(item => item.key)).toEqual(['predictions:81']);
+
+        let rejectMigration!: (error: Error) => void;
+        putMock
+          .mockImplementationOnce(
+            () =>
+              new Promise<void>((_, reject) => {
+                rejectMigration = reject;
+              })
+          )
+          .mockImplementationOnce(async (key, value) => {
+            disk[key] = value;
+          })
+          .mockRejectedValueOnce(new Error('queued unstar write failed'));
+        const star = isoStore.getState().toggleWatchlist('spot', 'FIRST');
+        const unstar = isoStore.getState().toggleWatchlist('predictions', '81');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        rejectMigration(new Error('retry migration write failed'));
+        await Promise.all([star, unstar]);
+
+        expect(isoStore.getState().items.map(item => item.key)).toEqual(['spot:FIRST', 'predictions:81']);
+        expect(disk[queuedKey]).toMatchObject({ migratedPredictions: true });
+        isoStore.getState().resetOnLock();
+        await isoStore.getState().hydrate(queuedScope);
+        expect(isoStore.getState().items.map(item => item.key)).toEqual(['spot:FIRST', 'predictions:81']);
       } finally {
         warnSpy.mockRestore();
       }
