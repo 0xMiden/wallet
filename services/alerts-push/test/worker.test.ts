@@ -1108,4 +1108,239 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(seenSignals.length).toBeGreaterThanOrEqual(2);
     expect(seenSignals.every(Boolean)).toBe(true);
   });
+
+  it('resolves HIP-4 outcomeMeta+spotMetaAndAssetCtxs, isolates mainnet/testnet data without fallback, and dedups fills per network+burner', async () => {
+    const idMain = makeIdentity(93);
+    const idTest = makeIdentity(94);
+    const authMain = await loginAs(idMain);
+    const authTest = await loginAs(idTest);
+    const devMain = makeDeviceE2eeKeyPair();
+    const devTest = makeDeviceE2eeKeyPair();
+    const sharedBurner = '0x4444444444444444444444444444444444444444';
+
+    await req(
+      'PUT',
+      '/v1/devices',
+      { deviceId: 'mkt_main_1', platform: 'ios', privacyMode: 'private', e2eePublicKey: devMain.publicKeyB64Url },
+      authMain.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/devices',
+      { deviceId: 'mkt_test_1', platform: 'ios', privacyMode: 'private', e2eePublicKey: devTest.publicKeyB64Url },
+      authTest.accessToken
+    );
+
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        rules: [
+          {
+            id: 'm_odds_42',
+            kind: 'prediction_odds_target',
+            category: 'predictions',
+            network: 'mainnet',
+            status: 'active',
+            params: { venue: 'hyperliquid-hip4', outcomeId: 42, eventId: 42, side: 0, direction: 'above', targetProbability: '0.80' },
+            updatedAt: nowMs
+          },
+          {
+            id: 'm_settle_77',
+            kind: 'prediction_settlement',
+            category: 'predictions',
+            network: 'mainnet',
+            status: 'active',
+            params: { burnerAddress: sharedBurner, outcomeIds: [77] },
+            updatedAt: nowMs
+          },
+          {
+            id: 'm_perp_fill',
+            kind: 'perps_fill',
+            category: 'perps',
+            network: 'mainnet',
+            status: 'active',
+            params: { burnerAddress: sharedBurner },
+            updatedAt: nowMs
+          },
+          {
+            id: 'm_pred_fill',
+            kind: 'prediction_fill',
+            category: 'predictions',
+            network: 'mainnet',
+            status: 'active',
+            params: { burnerAddress: sharedBurner },
+            updatedAt: nowMs
+          },
+          {
+            id: 'm_margin_main',
+            kind: 'perps_margin_health',
+            category: 'perps',
+            network: 'mainnet',
+            status: 'active',
+            params: { burnerAddress: sharedBurner, cautionDistancePct: 15, urgentDistancePct: 8 },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      authMain.accessToken
+    );
+
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        rules: [
+          {
+            id: 't_perp_btc_no_fallback',
+            kind: 'perps_price_target',
+            category: 'perps',
+            network: 'testnet',
+            status: 'active',
+            params: { coin: 'BTC', direction: 'above', targetPrice: '100000' },
+            updatedAt: nowMs
+          },
+          {
+            id: 't_margin_safe',
+            kind: 'perps_margin_health',
+            category: 'perps',
+            network: 'testnet',
+            status: 'active',
+            params: { burnerAddress: sharedBurner, cautionDistancePct: 15, urgentDistancePct: 8 },
+            updatedAt: nowMs
+          },
+          {
+            id: 't_odds_42_no_fallback',
+            kind: 'prediction_odds_target',
+            category: 'predictions',
+            network: 'testnet',
+            status: 'active',
+            params: { venue: 'hyperliquid-hip4', outcomeId: 42, eventId: 42, side: 0, direction: 'above', targetProbability: '0.80' },
+            updatedAt: nowMs
+          },
+          {
+            id: 't_settle_77_no_fallback',
+            kind: 'prediction_settlement',
+            category: 'predictions',
+            network: 'testnet',
+            status: 'active',
+            params: { burnerAddress: sharedBurner, outcomeIds: [77] },
+            updatedAt: nowMs
+          },
+          {
+            id: 't_perp_fill_dedup',
+            kind: 'perps_fill',
+            category: 'perps',
+            network: 'testnet',
+            status: 'active',
+            params: { burnerAddress: sharedBurner },
+            updatedAt: nowMs
+          },
+          {
+            id: 't_pred_fill_dedup',
+            kind: 'prediction_fill',
+            category: 'predictions',
+            network: 'testnet',
+            status: 'active',
+            params: { burnerAddress: sharedBurner },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      authTest.accessToken
+    );
+
+    let mainnetFillCalls = 0;
+    let testnetFillCalls = 0;
+    const mockMarketFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const isTestnet = url.includes('hyperliquid-testnet');
+      if (url.includes('/info')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { type?: string };
+        if (body.type === 'allMids') {
+          return new Response(JSON.stringify(isTestnet ? {} : { BTC: '125000' }), { status: 200 });
+        }
+        if (body.type === 'metaAndAssetCtxs') {
+          return new Response(JSON.stringify([{ universe: [{ name: 'BTC' }] }, [{ markPx: isTestnet ? '50000' : '125000', prevDayPx: '100000' }]]), {
+            status: 200
+          });
+        }
+        if (body.type === 'outcomeMeta') {
+          return new Response(
+            JSON.stringify({
+              outcomes: [{ outcome: 42 }, { outcome: 77 }],
+              questions: isTestnet ? [] : [{ settledNamedOutcomes: [77] }]
+            }),
+            { status: 200 }
+          );
+        }
+        if (body.type === 'spotMetaAndAssetCtxs') {
+          return new Response(
+            JSON.stringify([
+              {
+                tokens: [
+                  { name: '#420', index: 0 },
+                  { name: 'USDC', index: 1 }
+                ],
+                universe: [{ name: '#420/USDC', tokens: [0, 1], index: 0 }]
+              },
+              [{ coin: '#420', midPx: isTestnet ? '0.25' : '0.84', markPx: '0.84' }]
+            ]),
+            { status: 200 }
+          );
+        }
+        if (body.type === 'clearinghouseState') {
+          return new Response(
+            JSON.stringify(
+              isTestnet
+                ? {
+                    crossMarginSummary: { accountValue: '1000', totalMarginUsed: '50' },
+                    assetPositions: [{ position: { coin: 'ETH', szi: '1', entryPx: '1000', liquidationPx: '100' } }]
+                  }
+                : {
+                    crossMarginSummary: { accountValue: '100', totalMarginUsed: '95' },
+                    assetPositions: [{ position: { coin: 'BTC', szi: '1', entryPx: '125000', liquidationPx: '120000' } }]
+                  }
+            ),
+            { status: 200 }
+          );
+        }
+        if (body.type === 'userFillsByTime') {
+          if (isTestnet) testnetFillCalls += 1;
+          else mainnetFillCalls += 1;
+          return new Response(
+            JSON.stringify([
+              { coin: 'ETH', tid: 1001 },
+              { coin: '#420', tid: 1002 }
+            ]),
+            { status: 200 }
+          );
+        }
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    const evalRes = await evaluateActiveRules(d1, env, undefined, nowMs + 90_000, transports, mockMarketFetch);
+    expect(evalRes.triggered).toBeGreaterThanOrEqual(4);
+
+    // Mainnet odds (42), settlement (77), margin health, and fills fired; testnet BTC price did NOT fall back to mainnet 125000
+    const mainInbox = await req('GET', '/v1/inbox?deviceId=mkt_main_1', undefined, authMain.accessToken);
+    const mainRuleIds = new Set((mainInbox.json.items as any[]).map(i => i.ruleId));
+    expect(mainRuleIds.has('m_odds_42')).toBe(true);
+    expect(mainRuleIds.has('m_settle_77')).toBe(true);
+    expect(mainRuleIds.has('m_margin_main')).toBe(true);
+    expect(mainRuleIds.has('m_perp_fill')).toBe(true);
+    expect(mainRuleIds.has('m_pred_fill')).toBe(true);
+
+    const testInbox = await req('GET', '/v1/inbox?deviceId=mkt_test_1', undefined, authTest.accessToken);
+    const testRuleIds = new Set((testInbox.json.items as any[]).map(i => i.ruleId));
+    expect(testInbox.json.items).toHaveLength(2);
+    expect(testRuleIds.has('t_perp_fill_dedup')).toBe(true);
+    expect(testRuleIds.has('t_pred_fill_dedup')).toBe(true);
+    expect(testRuleIds.has('t_perp_btc_no_fallback')).toBe(false);
+    expect(testRuleIds.has('t_odds_42_no_fallback')).toBe(false);
+    expect(testRuleIds.has('t_settle_77_no_fallback')).toBe(false);
+    expect(mainnetFillCalls).toBe(1);
+    expect(testnetFillCalls).toBe(1);
+  });
 });

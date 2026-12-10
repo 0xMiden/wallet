@@ -12,10 +12,15 @@ export interface MarketEvalOverrides {
   perpsMidsByNetwork?: Record<string, Record<string, number>>;
   perpsPct24hByNetwork?: Record<string, Record<string, number>>;
   perpsPositions?: Record<string, Array<{ coin: string; distancePct: number }>>;
+  perpsPositionsByNetwork?: Record<string, Record<string, Array<{ coin: string; distancePct: number }>>>;
   perpsFills?: Record<string, Array<{ coin: string; tid: number }>>;
+  perpsFillsByNetwork?: Record<string, Record<string, Array<{ coin: string; tid: number }>>>;
   predictionOdds?: Record<number, number>;
+  predictionOddsByNetwork?: Record<string, Record<number, number>>;
   predictionFills?: Record<string, Array<{ outcomeId: number; tid: number }>>;
+  predictionFillsByNetwork?: Record<string, Record<string, Array<{ outcomeId: number; tid: number }>>>;
   settledOutcomes?: number[];
+  settledOutcomesByNetwork?: Record<string, number[]>;
   oneClickStatuses?: Record<string, 'PENDING_DEPOSIT' | 'PROCESSING' | 'SUCCESS' | 'REFUNDED' | 'FAILED'>;
   matchedNoteTagPrefixes?: number[];
 }
@@ -117,7 +122,6 @@ export async function resolveCronMarketData(
   const marginBurnersByNet = new Map<string, Set<string>>();
   const fillBurnersByNet = new Map<string, Set<string>>();
   const predNetworks = new Set<string>();
-  const predBurnersByNet = new Map<string, Set<string>>();
   const oneClickAddrs = new Set<string>();
 
   for (const rule of rules) {
@@ -151,8 +155,8 @@ export async function resolveCronMarketData(
     } else if (rule.kind === 'prediction_fill') {
       const burner = String(p.burnerAddress ?? '').trim().toLowerCase();
       if (burner) {
-        if (!predBurnersByNet.has(net)) predBurnersByNet.set(net, new Set());
-        predBurnersByNet.get(net)!.add(burner);
+        if (!fillBurnersByNet.has(net)) fillBurnersByNet.set(net, new Set());
+        fillBurnersByNet.get(net)!.add(burner);
       }
     } else if (rule.kind === 'one_click_settlement') {
       const addr = String(p.depositAddress ?? '').trim();
@@ -247,10 +251,6 @@ export async function resolveCronMarketData(
         }
         out.perpsMidsByNetwork[net] = netMids;
         out.perpsPct24hByNetwork[net] = netPct;
-        if (net === 'mainnet') {
-          out.perpsMids = netMids;
-          out.perpsPct24h = netPct;
-        }
       }
     } catch {
       // Non-fatal HyperCore market failure
@@ -258,7 +258,8 @@ export async function resolveCronMarketData(
   }
 
   for (const [net, burners] of marginBurnersByNet.entries()) {
-    out.perpsPositions = out.perpsPositions ?? {};
+    out.perpsPositionsByNetwork = out.perpsPositionsByNetwork ?? {};
+    out.perpsPositionsByNetwork[net] = out.perpsPositionsByNetwork[net] ?? {};
     for (const burner of burners) {
       try {
         const res = await boundedFetch(fetchImpl, hyperliquidInfoUrl(net), {
@@ -283,7 +284,7 @@ export async function resolveCronMarketData(
           const diff = szi > 0 ? refPx - liq : liq - refPx;
           list.push({ coin, distancePct: Math.max(0, (diff / refPx) * 100) });
         }
-        out.perpsPositions[burner] = list;
+        out.perpsPositionsByNetwork[net]![burner] = list;
       } catch {
         // Non-fatal burner fetch error
       }
@@ -291,7 +292,10 @@ export async function resolveCronMarketData(
   }
 
   for (const [net, burners] of fillBurnersByNet.entries()) {
-    out.perpsFills = out.perpsFills ?? {};
+    out.perpsFillsByNetwork = out.perpsFillsByNetwork ?? {};
+    out.perpsFillsByNetwork[net] = out.perpsFillsByNetwork[net] ?? {};
+    out.predictionFillsByNetwork = out.predictionFillsByNetwork ?? {};
+    out.predictionFillsByNetwork[net] = out.predictionFillsByNetwork[net] ?? {};
     for (const burner of burners) {
       try {
         const res = await boundedFetch(fetchImpl, hyperliquidInfoUrl(net), {
@@ -301,9 +305,13 @@ export async function resolveCronMarketData(
         });
         if (!res.ok) continue;
         const rawFills = (await res.json()) as Array<{ coin?: string; tid?: number }>;
-        out.perpsFills[burner] = rawFills
+        out.perpsFillsByNetwork[net]![burner] = rawFills
           .filter(f => typeof f.coin === 'string' && !f.coin.startsWith('#') && typeof f.tid === 'number')
           .map(f => ({ coin: f.coin!, tid: f.tid! }));
+        out.predictionFillsByNetwork[net]![burner] = rawFills
+          .filter(f => typeof f.coin === 'string' && f.coin.startsWith('#') && typeof f.tid === 'number')
+          .map(f => ({ outcomeId: Math.floor(Number(f.coin!.slice(1)) / 10), tid: f.tid! }))
+          .filter(f => Number.isFinite(f.outcomeId) && f.outcomeId >= 0);
       } catch {
         // Non-fatal fills error
       }
@@ -319,40 +327,54 @@ export async function resolveCronMarketData(
       });
       if (res.ok) {
         const meta = (await res.json()) as {
-          outcomes?: Array<{ outcome?: number; settled?: boolean; yesPx?: string }>;
+          outcomes?: Array<{ outcome?: number; quoteToken?: string; settled?: boolean; yesPx?: string }>;
+          questions?: Array<{ settledNamedOutcomes?: number[] }>;
         };
-        out.predictionOdds = out.predictionOdds ?? {};
-        out.settledOutcomes = out.settledOutcomes ?? [];
+        const spotRes = await boundedFetch(fetchImpl, hyperliquidInfoUrl(net), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ type: 'spotMetaAndAssetCtxs' })
+        });
+        const spotPrices = new Map<string, number>();
+        if (spotRes.ok) {
+          const spotData = (await spotRes.json()) as [
+            {
+              tokens?: Array<{ index: number; name: string }>;
+              universe?: Array<{ index: number; tokens: [number, number] }>;
+            },
+            Array<{ coin?: string; midPx?: string | null; markPx?: string | null }>
+          ];
+          const ctxs = spotData?.[1] ?? [];
+          const tokensByIndex = new Map((spotData?.[0]?.tokens ?? []).map(token => [token.index, token.name]));
+          for (const asset of spotData?.[0]?.universe ?? []) {
+            const tokenName = tokensByIndex.get(asset.tokens[0]);
+            const coin = tokenName?.startsWith('+') ? `#${tokenName.slice(1)}` : tokenName;
+            const ctx = ctxs[asset.index];
+            const price = Number(ctx?.midPx ?? ctx?.markPx);
+            if (coin?.startsWith('#') && Number.isFinite(price) && price >= 0 && price <= 1) {
+              spotPrices.set(coin, price);
+            }
+          }
+          for (const ctx of ctxs) {
+            const price = Number(ctx.midPx ?? ctx.markPx);
+            if (ctx.coin && Number.isFinite(price) && price >= 0 && price <= 1) spotPrices.set(ctx.coin, price);
+          }
+        }
+        out.predictionOddsByNetwork = out.predictionOddsByNetwork ?? {};
+        out.predictionOddsByNetwork[net] = out.predictionOddsByNetwork[net] ?? {};
+        out.settledOutcomesByNetwork = out.settledOutcomesByNetwork ?? {};
+        out.settledOutcomesByNetwork[net] = out.settledOutcomesByNetwork[net] ?? [];
+        const settled = new Set((meta.questions ?? []).flatMap(question => question.settledNamedOutcomes ?? []));
         for (const item of meta.outcomes ?? []) {
-          if (typeof item.outcome !== 'number') continue;
-          const yes = Number(item.yesPx);
-          if (Number.isFinite(yes) && yes >= 0 && yes <= 1) out.predictionOdds[item.outcome] = yes * 100;
-          if (item.settled) out.settledOutcomes.push(item.outcome);
+          if (typeof item.outcome !== 'number' || !Number.isSafeInteger(item.outcome) || item.outcome < 0) continue;
+          if (item.quoteToken && item.quoteToken.toUpperCase() !== 'USDC') continue;
+          const yes = Number(spotPrices.get(`#${item.outcome * 10}`) ?? item.yesPx);
+          if (Number.isFinite(yes) && yes >= 0 && yes <= 1) out.predictionOddsByNetwork[net]![item.outcome] = yes * 100;
+          if (item.settled || settled.has(item.outcome)) out.settledOutcomesByNetwork[net]!.push(item.outcome);
         }
       }
     } catch {
       // Non-fatal HIP-4 error
-    }
-  }
-
-  for (const [net, burners] of predBurnersByNet.entries()) {
-    out.predictionFills = out.predictionFills ?? {};
-    for (const burner of burners) {
-      try {
-        const res = await boundedFetch(fetchImpl, hyperliquidInfoUrl(net), {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ type: 'userFillsByTime', user: burner, startTime: nowMs - 5 * 60_000 })
-        });
-        if (!res.ok) continue;
-        const rawFills = (await res.json()) as Array<{ coin?: string; tid?: number }>;
-        out.predictionFills[burner] = rawFills
-          .filter(f => typeof f.coin === 'string' && f.coin.startsWith('#') && typeof f.tid === 'number')
-          .map(f => ({ outcomeId: Math.floor(Number(f.coin!.slice(1)) / 10), tid: f.tid! }))
-          .filter(f => Number.isFinite(f.outcomeId) && f.outcomeId >= 0);
-      } catch {
-        // Non-fatal prediction fills error
-      }
     }
   }
 
@@ -804,7 +826,9 @@ export async function evaluateActiveRules(
 
           if (rule.kind === 'perps_price_target') {
             const coin = String(params.coin ?? '').toUpperCase();
-            const mid = marketData.perpsMidsByNetwork?.[net]?.[coin] ?? marketData.perpsMids?.[coin];
+            const mid =
+              marketData.perpsMidsByNetwork?.[net]?.[coin] ??
+              (net === 'mainnet' ? marketData.perpsMids?.[coin] : undefined);
             if (mid === undefined) continue;
             const target = Number(params.targetPrice);
             const repeat = Boolean(params.repeat);
@@ -852,7 +876,9 @@ export async function evaluateActiveRules(
 
           if (rule.kind === 'perps_pct_move_24h') {
             const coin = String(params.coin ?? '').toUpperCase();
-            const pct24h = marketData.perpsPct24hByNetwork?.[net]?.[coin] ?? marketData.perpsPct24h?.[coin];
+            const pct24h =
+              marketData.perpsPct24hByNetwork?.[net]?.[coin] ??
+              (net === 'mainnet' ? marketData.perpsPct24h?.[coin] : undefined);
             if (pct24h === undefined || insideCooldown) continue;
             if (!matchesPctThreshold(String(params.direction ?? 'either'), pct24h, Number(params.thresholdPct))) continue;
             const route = `/perps/market/${coin}?action=trade&alertId=${rule.rule_id}`;
@@ -888,7 +914,10 @@ export async function evaluateActiveRules(
 
           if (rule.kind === 'perps_margin_health') {
             const burner = String(params.burnerAddress ?? '').toLowerCase();
-            const positions = marketData.perpsPositions?.[burner] ?? [];
+            const positions =
+              marketData.perpsPositionsByNetwork?.[net]?.[burner] ??
+              (net === 'mainnet' ? marketData.perpsPositions?.[burner] : undefined) ??
+              [];
             for (const pos of positions) {
               const urgentPct = Number(params.urgentDistancePct ?? 8);
               const cautionPct = Number(params.cautionDistancePct ?? 15);
@@ -941,9 +970,12 @@ export async function evaluateActiveRules(
 
           if (rule.kind === 'perps_fill') {
             const burner = String(params.burnerAddress ?? '').toLowerCase();
-            const fills = marketData.perpsFills?.[burner] ?? [];
+            const fills =
+              marketData.perpsFillsByNetwork?.[net]?.[burner] ??
+              (net === 'mainnet' ? marketData.perpsFills?.[burner] : undefined) ??
+              [];
             for (const fill of fills) {
-              const dedupKey = `${rule.profile_id}:perps_fill:${fill.tid}`;
+              const dedupKey = `${rule.profile_id}:${net}:perps_fill:${fill.tid}`;
               const prev = await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first();
               if (prev) continue;
               const route = `/perps/market/${fill.coin.toUpperCase()}`;
@@ -977,7 +1009,9 @@ export async function evaluateActiveRules(
 
           if (rule.kind === 'prediction_odds_target') {
             const outcomeId = Number(params.outcomeId);
-            const yesProb = marketData.predictionOdds?.[outcomeId];
+            const yesProb =
+              marketData.predictionOddsByNetwork?.[net]?.[outcomeId] ??
+              (net === 'mainnet' ? marketData.predictionOdds?.[outcomeId] : undefined);
             if (yesProb === undefined) continue;
             const side = Number(params.side ?? 0);
             const sideProb = side === 0 ? yesProb : 100 - yesProb;
@@ -1030,9 +1064,12 @@ export async function evaluateActiveRules(
 
           if (rule.kind === 'prediction_fill') {
             const burner = String(params.burnerAddress ?? '').toLowerCase();
-            const fills = marketData.predictionFills?.[burner] ?? [];
+            const fills =
+              marketData.predictionFillsByNetwork?.[net]?.[burner] ??
+              (net === 'mainnet' ? marketData.predictionFills?.[burner] : undefined) ??
+              [];
             for (const fill of fills) {
-              const dedupKey = `${rule.profile_id}:pred_fill:${fill.tid}`;
+              const dedupKey = `${rule.profile_id}:${net}:pred_fill:${fill.tid}`;
               if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first()) continue;
               const route = `/predictions/event/${fill.outcomeId}`;
               await dispatchEventToProfileDevices(
@@ -1066,8 +1103,12 @@ export async function evaluateActiveRules(
           if (rule.kind === 'prediction_settlement') {
             const held = Array.isArray(params.outcomeIds) ? params.outcomeIds.map(Number) : [];
             for (const outcomeId of held) {
-              if (!marketData.settledOutcomes?.includes(outcomeId)) continue;
-              const dedupKey = `${rule.profile_id}:pred_settled:${outcomeId}`;
+              const settledOutcomes =
+                marketData.settledOutcomesByNetwork?.[net] ??
+                (net === 'mainnet' ? marketData.settledOutcomes : undefined) ??
+                [];
+              if (!settledOutcomes.includes(outcomeId)) continue;
+              const dedupKey = `${rule.profile_id}:${net}:pred_settled:${outcomeId}`;
               if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first()) continue;
               const route = `/predictions/event/${outcomeId}`;
               await dispatchEventToProfileDevices(
