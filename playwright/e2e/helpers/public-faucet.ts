@@ -413,7 +413,10 @@ export async function fundFreshGuardianThroughUi(page: Page, network: string, ou
   await fund.click();
   try {
     // Real taps exercise responsiveness without reloading the pending faucet request.
-    await page.getByTestId('topbar-activity-button').click({ timeout: 10_000 });
+    await page
+      .getByTestId('topbar-activity-button')
+      .or(page.getByTestId('command-activity-button'))
+      .click({ timeout: 10_000 });
     await page.waitForURL(/#\/history/, { timeout: 10_000 });
     await page.getByTestId('page-back').click({ timeout: 10_000 });
     await page.waitForURL(/#\/$/, { timeout: 10_000 });

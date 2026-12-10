@@ -167,13 +167,13 @@ export function assertExtensionNetworkMatches(extensionPath: string, harnessNetw
 /**
  * The wallet-api build define as the bundle carries it.
  *
- * `loopbackOverride()` in src/lib/backup/api-client.ts reads
+ * `backupLoopbackOverride()` in src/lib/backup/api-client.ts reads
  * `process.env.MIDEN_WALLET_API_URL`. The bundler replaces the define with a
  * string literal and folds the first statement, so the emitted function starts
  * with `const trimmed = "<define>".trim()` (or `const raw = "<define>"` when it
  * does not fold). An empty literal means a build without the define.
  */
-const BAKED_WALLET_API_RE = /\bfunction loopbackOverride[\w$]*\(\)\s*\{\s*const (?:raw|trimmed)\s*=\s*(["'])(.*?)\1/g;
+const BAKED_WALLET_API_RE = /\bfunction backupLoopbackOverride[\w$]*\(\)\s*\{\s*const (?:raw|trimmed)\s*=\s*(["'])(.*?)\1/g;
 
 export interface BakedWalletApiReading {
   /** The define without a trailing slash; an empty string for a build without it. */
@@ -220,7 +220,7 @@ export function assertExtensionWalletApiMatches(extensionPath: string, expectedB
   if (readings.length === 0) {
     throw new Error(
       `Could not read the MIDEN_WALLET_API_URL define baked into the extension at ${extensionPath}. ` +
-        `The guard looks for the start of loopbackOverride() in the emitted bundles ` +
+        `The guard looks for the start of backupLoopbackOverride() in the emitted bundles ` +
         `(see playwright/e2e/harness/extension-network.ts); a minified build hides it. Rebuild with "${rebuild}".`
     );
   }

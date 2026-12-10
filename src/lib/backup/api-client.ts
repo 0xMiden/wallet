@@ -151,7 +151,7 @@ const LOOPBACK_HOSTS: readonly string[] = ['localhost', '127.0.0.1'];
  * an `http` URL on a loopback host: a local Worker for development. Any other
  * value is ignored.
  */
-function loopbackOverride(): string | null {
+function backupLoopbackOverride(): string | null {
   const raw = process.env.MIDEN_WALLET_API_URL;
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -174,7 +174,7 @@ function loopbackOverride(): string | null {
  * runs without a user action uses {@link checkWalletApiEnabled} first.
  */
 export function getWalletApiBaseUrl(): string | null {
-  return loopbackOverride() ?? getBackupBaseUrl();
+  return backupLoopbackOverride() ?? getBackupBaseUrl();
 }
 
 /** The backup needs a base URL. Every public entry point checks this. */

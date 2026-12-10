@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][ci] Distinguish the backup and relay URLs in Multi-device E2E and use the active Home layout in the Guardian funding test.
 - [FEAT][all] Add native Hyperliquid HIP-4 prediction markets trading with deterministic multi-burner addresses, binary/multi-outcome/scalar markets, Simple/Pro order book and charts, NEAR Intents and CCTP funding rails, Close-Only Safe Mode, and remote kill-switch/geo-gating.
 - [FEAT][all] Add native Hyperliquid perpetual futures trading with deterministic multi-burner addresses, Simple/Pro charts, funding rails, and Close-Only Safe Mode.
 - [FIX][all] Retry the startup eligibility check once after reconnecting so Swap and Earn can recover from an offline launch.
