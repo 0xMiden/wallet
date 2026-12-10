@@ -6,6 +6,7 @@ import { hasTransactionIndex } from 'lib/miden/db/index-query';
 import {
   type IBridgedSendExtraInputs,
   type ITransaction,
+  ITransactionStatus,
   nearIntentsSendTrackingOf,
   storedSendRecipientAddress
 } from 'lib/miden/db/types';
@@ -79,9 +80,8 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
     .filter(row => !row.restoredFromBackup && compareAccountIds(row.accountId, accountId))
     .sort((a, b) => orderingTime(b) - orderingTime(a));
 
-  const seen = new Set<string>();
-  const recents: RecentRecipient[] = [];
-
+  const candidates: { key: string; row: ITransaction; address: string; chain: AddressChain; networkName?: string }[] =
+    [];
   for (const row of ordered) {
     const recipient = recipientOf(row);
     if (!recipient) continue;
@@ -94,13 +94,30 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
     const key = recipient.address.toLowerCase();
     // Sending to yourself is blocked at entry, but a legacy row shouldn't
     // resurface the account's own address as a suggestion.
-    if (seen.has(key) || compareAccountIds(recipient.address, accountId) || key === accountId.toLowerCase()) continue;
+    if (compareAccountIds(recipient.address, accountId) || key === accountId.toLowerCase()) continue;
 
-    seen.add(key);
+    candidates.push({ key, row, address: recipient.address, chain, networkName: recipient.networkName });
+  }
+
+  // Count every send to the address, not only the newest. A failed send sent nothing, so it does not count.
+  const sendCounts = new Map<string, number>();
+  for (const candidate of candidates) {
+    if (candidate.row.status === ITransactionStatus.Failed) continue;
+    sendCounts.set(candidate.key, (sendCounts.get(candidate.key) ?? 0) + 1);
+  }
+
+  const seen = new Set<string>();
+  const recents: RecentRecipient[] = [];
+
+  for (const candidate of candidates) {
+    if (seen.has(candidate.key)) continue;
+
+    seen.add(candidate.key);
     recents.push({
-      address: recipient.address,
-      chain,
-      networkName: recentNetworkName(chain, recipient.networkName)
+      address: candidate.address,
+      chain: candidate.chain,
+      networkName: recentNetworkName(candidate.chain, candidate.networkName),
+      sendCount: sendCounts.get(candidate.key) ?? 0
     });
 
     if (recents.length === MAX_RECENT_RECIPIENTS) break;

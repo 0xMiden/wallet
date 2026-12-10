@@ -332,10 +332,24 @@ describe('SelectRecipient', () => {
 
 describe('SelectRecipient — recent recipients', () => {
   const RECENTS = [
-    { address: 'mtst1recent_alice', name: 'Alice', chain: 'miden' as const },
-    { address: ETH_ADDRESS, chain: 'ethereum' as const, networkName: 'Sepolia' },
-    { address: '0x1111111111111111111111111111111111111111', chain: 'ethereum' as const }
+    { address: 'mtst1recent_alice', name: 'Alice', chain: 'miden' as const, sendCount: 4 },
+    { address: ETH_ADDRESS, chain: 'ethereum' as const, networkName: 'Sepolia', sendCount: 1 },
+    { address: '0x1111111111111111111111111111111111111111', chain: 'ethereum' as const, sendCount: 0 }
   ];
+
+  it('marks the first row as the last address sent to and counts the sends of each row', () => {
+    renderRecipient({ recents: RECENTS });
+
+    const rows = screen.getAllByTestId('send-recent-recipient');
+    expect(screen.getAllByTestId('send-recent-last-sent')).toHaveLength(1);
+    expect(rows[0]).toContainElement(screen.getByTestId('send-recent-last-sent'));
+    // The test `t` returns the key, so the plural label is its key; a row with no counted send has no badge.
+    expect(screen.getAllByTestId('send-recent-send-count').map(el => el.textContent)).toEqual([
+      'recentRecipientSendCountPlural',
+      'recentRecipientSendCountOne'
+    ]);
+    expect(rows[2]!.querySelector('[data-testid="send-recent-send-count"]')).toBeNull();
+  });
 
   it('lists recents with names, a network badge per row and a network fallback, and fills on tap', () => {
     const onSelectRecent = jest.fn();
@@ -364,9 +378,9 @@ describe('SelectRecipient — recent recipients', () => {
   it('names the chain of a Solana, Bitcoin or NEAR recent, with no network badge', () => {
     renderRecipient({
       recents: [
-        { address: SOLANA_ADDRESS, chain: 'solana', networkName: 'Solana (config)' },
-        { address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', chain: 'bitcoin' },
-        { address: 'alice.near', chain: 'near' }
+        { address: SOLANA_ADDRESS, chain: 'solana', networkName: 'Solana (config)', sendCount: 1 },
+        { address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', chain: 'bitcoin', sendCount: 1 },
+        { address: 'alice.near', chain: 'near', sendCount: 1 }
       ]
     });
 

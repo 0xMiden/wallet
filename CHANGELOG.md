@@ -4,6 +4,7 @@
 
 - [FEAT][all] Add native Hyperliquid HIP-4 prediction markets trading with deterministic multi-burner addresses, binary/multi-outcome/scalar markets, Simple/Pro order book and charts, NEAR Intents and CCTP funding rails, Close-Only Safe Mode, and remote kill-switch/geo-gating.
 - [FEAT][all] Add native Hyperliquid perpetual futures trading with deterministic multi-burner addresses, Simple/Pro charts, funding rails, and Close-Only Safe Mode.
+- [FEAT][all] Show the number of previous sends and a "Last sent" badge on Send's recent recipients.
 - [FIX][all] Retry the startup eligibility check once after reconnecting so Swap and Earn can recover from an offline launch.
 - [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
 - [FEAT][all] Deposit Circle USDC with a deposit address: the relay sends the Circle deposit (an xReserve deposit, or a forwarded burn on Circle's executor route) from the account's own EVM address, with no connected wallet. In `deduct` mode the review keeps a relay fee reserve from the relay's estimate of the fee and shows it beside the Circle fee, and when the funds arrive the wallet sizes the deposit or the burn from the signed relay fee. For Circle USDC, the relay shows Circle and also Epoch when it supports the same token contract.

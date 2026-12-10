@@ -1608,8 +1608,8 @@ describe('recent recipients', () => {
       { publicKey: 'me', name: 'Me', isPublic: true, type: 'standard' }
     ]);
     useRecentRecipientsMock.mockReturnValue([
-      { address: '0xAlice', chain: 'ethereum', networkName: 'Sepolia' },
-      { address: '0xstranger', chain: 'ethereum' }
+      { address: '0xAlice', chain: 'ethereum', networkName: 'Sepolia', sendCount: 2 },
+      { address: '0xstranger', chain: 'ethereum', sendCount: 1 }
     ]);
     renderFlow();
 
