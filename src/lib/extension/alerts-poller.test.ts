@@ -153,6 +153,49 @@ describe('extension MV3 alerts poller & notification action router', () => {
     });
   }
 
+  it('acknowledges a silent alert without displaying an OS notification', async () => {
+    enableRemoteInbox(true);
+    const item = { ...remoteInboxResponse.items[0]!, severity: 'silent' as const };
+    const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce({
+      profileId: remoteInboxResponse.profileId,
+      items: [item]
+    });
+    const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValueOnce(true);
+
+    try {
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 1 });
+      const scope = buildAlertScopeKey('pk_poll_race', 'mainnet');
+      expect(useAlertsStore.getState().inboxByScope[scope]).toMatchObject([{ id: item.id }]);
+      expect(ackSpy).toHaveBeenCalledWith(expect.any(Object), [item.id]);
+      expect(mockNotifCreate).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+      ackSpy.mockRestore();
+    }
+  });
+
+  it('shares one inbox fetch and acknowledgement across overlapping alarms', async () => {
+    enableRemoteInbox(true);
+    let completeFetch!: (response: typeof remoteInboxResponse) => void;
+    const pending = new Promise<typeof remoteInboxResponse>(resolve => {
+      completeFetch = resolve;
+    });
+    const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockReturnValue(pending);
+    const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
+
+    try {
+      const results = Promise.all([handleExtensionAlertsAlarm(), handleExtensionAlertsAlarm()]);
+      completeFetch(remoteInboxResponse);
+      await expect(results).resolves.toEqual([{ fetched: 1 }, { fetched: 1 }]);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(ackSpy).toHaveBeenCalledTimes(1);
+      expect(mockNotifCreate).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+      ackSpy.mockRestore();
+    }
+  });
+
   it('skips remote fetch when remotePushOptIn is false (zero-egress guarantee)', async () => {
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
       status: 'ready',

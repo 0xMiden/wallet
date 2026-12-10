@@ -199,6 +199,37 @@ describe('useAlertsCoordinator', () => {
     });
   });
 
+  it('syncs extension rules without fetching or acknowledging the background-owned inbox', async () => {
+    const platform = globalThis as { __mockCoordIsExtension?: boolean };
+    platform.__mockCoordIsExtension = true;
+    jest.useFakeTimers();
+    try {
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+      useAlertsStore.getState().addRule({
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { symbol: 'MIDEN', direction: 'above', targetPrice: '999' }
+      });
+      const { unmount } = render(<CoordinatorHarness />);
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockSyncRules).toHaveBeenCalledTimes(1);
+      expect(mockFetchInbox).not.toHaveBeenCalled();
+      expect(mockAckInbox).not.toHaveBeenCalled();
+      unmount();
+    } finally {
+      jest.useRealTimers();
+      delete platform.__mockCoordIsExtension;
+    }
+  });
+
   it('evaluates spot price rules with zero network requests when remote push is opted out', async () => {
     const sink = jest.fn();
     registerPlatformNotificationSink(sink);

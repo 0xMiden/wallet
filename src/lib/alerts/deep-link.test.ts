@@ -5,6 +5,31 @@ import { runInNewContext } from 'node:vm';
 import * as deepLinkModule from './deep-link';
 import { parseAlertDeepLink, sanitizeAlertRoute } from './deep-link';
 
+function loadServiceWorker() {
+  const source = readFileSync(resolve(__dirname, '../../../public/sw.js'), 'utf8');
+  const prefix = source.slice(0, source.indexOf('// Load the Vite-built background bundle'));
+  const ctx = {
+    self: {
+      addEventListener: jest.fn(),
+      __midenPlatformStartupReady: Promise.resolve(),
+      __midenEnsurePlatformStartup: jest.fn().mockResolvedValue(undefined),
+      clients: { matchAll: jest.fn().mockResolvedValue([]), openWindow: jest.fn().mockResolvedValue(null) }
+    },
+    chrome: {
+      runtime: {
+        id: 'wallet',
+        getURL: (path: string) => `chrome-extension://wallet/${path}`,
+        onInstalled: { addListener: jest.fn() },
+        onConnect: { addListener: jest.fn() },
+        onMessage: { addListener: jest.fn() }
+      }
+    },
+    sanitizeSwAlertRoute: undefined as ((raw: unknown) => string) | undefined
+  };
+  runInNewContext(prefix, ctx);
+  return ctx;
+}
+
 describe('alerts closed allowlist deep-link sanitizer', () => {
   it('permits valid Spot, Perps, Predictions, History, Receive, Settings, and Alerts routes with safe query params', () => {
     expect(sanitizeAlertRoute('/me')).toBe('/me');
@@ -96,26 +121,7 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
   });
 
   it('aligns public/sw.js sanitizeSwAlertRoute with the closed allowlist', () => {
-    const swSrc = readFileSync(resolve(__dirname, '../../../public/sw.js'), 'utf8');
-    const prefix = swSrc.slice(0, swSrc.indexOf('// Load the Vite-built background bundle'));
-    const ctx: {
-      self: { addEventListener: jest.Mock };
-      chrome: Record<string, unknown>;
-      sanitizeSwAlertRoute?: (raw: unknown) => string;
-    } = {
-      self: { addEventListener: jest.fn() },
-      chrome: {
-        runtime: {
-          id: 'wallet',
-          getURL: (p: string) => `chrome-extension://wallet/${p}`,
-          onInstalled: { addListener: jest.fn() },
-          onConnect: { addListener: jest.fn() },
-          onMessage: { addListener: jest.fn() }
-        }
-      }
-    };
-    runInNewContext(prefix, ctx);
-    const swSanitize = ctx.sanitizeSwAlertRoute!;
+    const swSanitize = loadServiceWorker().sanitizeSwAlertRoute!;
     expect(typeof swSanitize).toBe('function');
 
     expect(swSanitize('/me')).toBe('/me');
@@ -147,5 +153,22 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
     expect(swSanitize('/token-detail/MIDEN/')).toBe('/alerts');
     expect(swSanitize('/predictions/event/bad')).toBe('/alerts');
     expect(swSanitize('/send?amount=100')).toBe('/alerts');
+  });
+
+  it.each([
+    [undefined, '/receive'],
+    [{ route: '/alerts?tab=inbox' }, '/alerts?tab=inbox'],
+    [{ route: '/send?amount=100' }, '/alerts']
+  ])('routes notification clicks with data %j to %s', async (data, route) => {
+    const { self } = loadServiceWorker();
+    const [, click] = self.addEventListener.mock.calls.find(([name]) => name === 'notificationclick')!;
+    const close = jest.fn();
+    const waitUntil = jest.fn();
+
+    click({ notification: { data, close }, waitUntil });
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    await waitUntil.mock.calls[0]![0];
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(self.clients.openWindow).toHaveBeenCalledWith(`chrome-extension://wallet/fullpage.html#${route}`);
   });
 });
