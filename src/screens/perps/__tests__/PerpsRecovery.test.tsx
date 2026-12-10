@@ -1,7 +1,9 @@
 import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { mutate } from 'swr';
 
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { scanNextPerpsBurnerBatch, scanPerpsBurners } from 'lib/perps/recovery/scanner';
 import { usePerpsStore } from 'lib/perps/store';
 import { WalletStatus } from 'lib/shared/types';
@@ -154,6 +156,22 @@ describe('PerpsRecovery', () => {
     });
     expect(mockPerpsListBurners).toHaveBeenCalledWith('mid1acct');
     expect(usePerpsStore.getState().burners.map(b => b.index)).toEqual([0, 2, 9, 12]);
+  });
+
+  it('masks the recovered account value while leaving the recovered burner in the list', async () => {
+    render(<PerpsRecovery />);
+    fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
+    expect(await screen.findByText('$42.50')).toBeVisible();
+
+    try {
+      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false }));
+      expect(screen.queryByText('$42.50')).not.toBeInTheDocument();
+      expect(screen.getByText('••••••')).toBeVisible();
+      expect(screen.getByText('perpsRecoveryFoundCount:{"count":1}')).toBeVisible();
+      expect(screen.getByTestId('perps-recovery-scan-next')).toBeEnabled();
+    } finally {
+      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false }));
+    }
   });
 
   it('clears addressCacheRef and local recovery state when accountPublicKey switches', async () => {
