@@ -72,7 +72,8 @@ export async function buildApnsJwt(
 export async function sendApnsPush(
   env: Env,
   msg: ApnsDispatchMessage,
-  transport: ApnsTransport = fetch
+  transport: ApnsTransport = fetch,
+  canSend?: () => Promise<boolean>
 ): Promise<{ delivered: boolean; status: number; deadToken: boolean }> {
   const safeBanner = assertRedactedPushBanner({ title: msg.title, body: msg.body });
   if (!env.APNS_KEY_ID || !env.APNS_TEAM_ID || !env.APNS_PRIVATE_KEY_PEM) {
@@ -111,6 +112,7 @@ export async function sendApnsPush(
         e2eeEnvelope: msg.e2eeEnvelope
       };
 
+  if (canSend && !(await canSend())) return { delivered: false, status: 0, deadToken: false };
   const res = await transport(`${host}/3/device/${encodeURIComponent(msg.deviceToken)}`, {
     method: 'POST',
     headers: {

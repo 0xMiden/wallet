@@ -25,7 +25,13 @@ export function toggleAlertRuleStatus(
     })
   ) {
     void sharedAlertsApiClient
-      .reactivateRule(remoteContext, rule.remoteRuleId ?? rule.id, updatedRule?.reactivatedAt, updatedRule)
+      .reactivateRule(
+        { ...remoteContext, resolveCurrentPreferences: () => useAlertsStore.getState().preferences },
+        rule.remoteRuleId ?? rule.id,
+        updatedRule?.reactivatedAt,
+        updatedRule,
+        rule.clientRevision
+      )
       .catch(() => false);
   }
 }

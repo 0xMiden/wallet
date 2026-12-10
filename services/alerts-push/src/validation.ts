@@ -226,15 +226,20 @@ function assertPositiveFiniteString(raw: unknown, field: string): void {
   }
 }
 
+export function validateRuleId(raw: unknown): string {
+  const id = typeof raw === 'string' ? raw.trim() : '';
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+    throw new HttpError(400, 'invalid_rule_id', 'Invalid rule id');
+  }
+  return id;
+}
+
 export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRuleInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new HttpError(400, 'invalid_rule', 'Invalid rule object');
   }
   const obj = raw as Record<string, unknown>;
-  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
-    throw new HttpError(400, 'invalid_rule_id', 'Invalid rule id');
-  }
+  const id = validateRuleId(obj.id);
   const kind = obj.kind as RuleKind;
   if (typeof kind !== 'string' || !VALID_KINDS.has(kind)) {
     throw new HttpError(400, 'invalid_rule_kind', 'Unsupported alert rule kind');

@@ -29,13 +29,13 @@ export interface DesktopSnoozePayload {
 let bridgeInitialized = false;
 const activeUnlistens: Array<() => void> = [];
 
-function findInboxMatch(alertId?: string): { scopeKey: string; ruleId?: string } | null {
+function findInboxMatch(alertId?: string) {
   if (!alertId) return null;
   const entries = Object.entries(useAlertsStore.getState().inboxByScope);
   for (const [scopeKey, list] of entries) {
     const item = list.find(entry => entry.id === alertId);
     if (item) {
-      return { scopeKey, ruleId: item.ruleId };
+      return { scopeKey, ruleId: item.ruleId, ruleArmRev: item.ruleArmRev, createdAt: item.createdAt };
     }
   }
   return null;
@@ -110,7 +110,12 @@ export async function handleDesktopSnoozeEvent(event: DesktopSnoozePayload | und
   if (!ruleId) return;
   const fallbackNetwork = getAlertsRuntimeContext().network || 'mainnet';
   const scope = findRuleScope(ruleId) ?? matched?.scopeKey ?? buildAlertScopeKey(null, fallbackNetwork);
-  useAlertsStore.getState().snoozeRule(scope, ruleId, ALERT_DEFAULT_SNOOZE_MS);
+  const current = useAlertsStore.getState();
+  if (event.alertId) {
+    current.snoozeInboxRule(scope, { ruleId, ruleArmRev: matched?.ruleArmRev, createdAt: matched?.createdAt ?? 0 });
+  } else {
+    current.snoozeRule(scope, ruleId, ALERT_DEFAULT_SNOOZE_MS);
+  }
 }
 
 export async function initDesktopAlertsBridge(): Promise<void> {

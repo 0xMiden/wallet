@@ -26,7 +26,7 @@ Bread Wallet ships with privacy-first local and E2EE alerts enabled across Chrom
 
 ## Cloudflare Worker (`services/alerts-push`)
 
-Deploy via `wrangler deploy` after applying D1 migrations (`migrations/0001_init.sql`). Required remote config path in wallet-config:
+Apply all numbered D1 migrations with `yarn migrate:remote` before deploying with `wrangler deploy`. Wallet configuration requires the following keys.
 - `features.alertsPush: true`
 - `alerts.serviceUrl: "https://<your-alerts-worker>"`
 - `alerts.platforms`: per-platform enable flags (`extension`, `desktop`, `ios`, `android`).

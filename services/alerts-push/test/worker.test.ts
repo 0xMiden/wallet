@@ -1215,6 +1215,139 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     }
   });
 
+  it.each(['Binance', 'Kraken'])('resumes symbols deferred by the %s per-symbol fallback deadline', async provider => {
+    const auth = await loginAs(makeIdentity(92));
+    const deviceId = 'fallback_budget_device';
+    const registration = await req(
+      'PUT',
+      '/v1/devices',
+      { deviceId, platform: 'ios', privacyMode: 'private', e2eePublicKey: makeDeviceE2eeKeyPair().publicKeyB64Url },
+      auth.accessToken
+    );
+    expect(registration.status).toBe(200);
+    const rules = ['BTC', 'ETH'].map((symbol, index) => ({
+      id: `fallback_budget_${index}`,
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      params: { symbol, direction: 'above', targetPrice: index === 0 ? '9999999' : '2000' },
+      updatedAt: nowMs
+    }));
+    expect((await req('PUT', '/v1/rules/sync', { deviceId, rules }, auth.accessToken)).status).toBe(200);
+
+    let wallNow = nowMs;
+    const wallClock = jest.spyOn(Date, 'now').mockImplementation(() => wallNow);
+    const singles: string[] = [];
+    const fetchWithSlowFallback: typeof fetch = async input => {
+      const url = new URL(String(input));
+      if (url.hostname.endsWith('binance.vision')) {
+        if (provider === 'Kraken') return new Response(null, { status: 451 });
+        const symbol = url.searchParams.get('symbol');
+        if (!symbol) return Response.json({ code: -1121, msg: 'Invalid symbol.' }, { status: 400 });
+        singles.push(symbol);
+        wallNow += 13_000;
+        return Response.json({ symbol, lastPrice: '90000' });
+      }
+      if (provider === 'Binance') return Response.json({ result: {} });
+      const pair = url.searchParams.get('pair');
+      if (!pair || pair.includes(',')) return Response.json({ error: ['EQuery:Unknown asset pair'] });
+      singles.push(pair);
+      wallNow += 13_000;
+      return Response.json({ result: { [pair]: { c: ['90000', '1'] } } });
+    };
+
+    try {
+      const first = await evaluateActiveRules(d1, env, undefined, nowMs, transports, fetchWithSlowFallback);
+      expect(singles).toEqual(provider === 'Binance' ? ['BTCUSDT'] : ['XBTUSD']);
+      expect(first.triggered).toBe(0);
+      const checkpoint = d1.db.prepare("SELECT cursor_rule_id FROM cron_progress WHERE job_name = 'evaluator'").get();
+      wallNow += 60_000;
+      const next = await evaluateActiveRules(d1, env, undefined, nowMs + 60_000, transports, async () =>
+        Response.json([{ symbol: 'ETHUSDT', lastPrice: '3000' }])
+      );
+
+      expect(checkpoint).toEqual({ cursor_rule_id: 'fallback_budget_0' });
+      expect(next.evaluated).toBe(1);
+      expect(next.triggered).toBe(1);
+      expect(d1.db.prepare('SELECT rule_id FROM inbox_events').all()).toEqual([{ rule_id: 'fallback_budget_1' }]);
+    } finally {
+      wallClock.mockRestore();
+    }
+  });
+
+  it('resumes an in-flight lookup aborted by a clipped market deadline', async () => {
+    const auth = await loginAs(makeIdentity(92));
+    const deviceId = 'clipped_budget_device';
+    const registration = await req(
+      'PUT',
+      '/v1/devices',
+      { deviceId, platform: 'ios', privacyMode: 'private', e2eePublicKey: makeDeviceE2eeKeyPair().publicKeyB64Url },
+      auth.accessToken
+    );
+    expect(registration.status).toBe(200);
+    const rules = [
+      {
+        id: 'clipped_budget_0',
+        kind: 'perps_price_target',
+        category: 'perps',
+        network: 'mainnet',
+        params: { coin: 'ETH', direction: 'above', targetPrice: '9000' },
+        updatedAt: nowMs
+      },
+      {
+        id: 'clipped_budget_1',
+        kind: 'one_click_settlement',
+        category: 'wallet',
+        network: 'mainnet',
+        params: { depositAddress: 'near_clipped_budget' },
+        expiresAt: nowMs + 120_000,
+        updatedAt: nowMs
+      }
+    ];
+    expect((await req('PUT', '/v1/rules/sync', { deviceId, rules }, auth.accessToken)).status).toBe(200);
+
+    const withEndpoint = { ...env, ONE_CLICK_API_URL: 'https://oneclick.invalid' };
+    let wallNow = nowMs;
+    let timedOutSignal: AbortSignal | null | undefined;
+    const abort = new AbortController();
+    const nativeTimeout = AbortSignal.timeout;
+    const wallClock = jest.spyOn(Date, 'now').mockImplementation(() => wallNow);
+    const timeout = jest.spyOn(AbortSignal, 'timeout').mockImplementation(ms =>
+      ms === 5000 ? abort.signal : nativeTimeout(ms)
+    );
+    const fetchWithClippedLookup: typeof fetch = async (input, init) => {
+      if (new URL(String(input)).hostname.endsWith('hyperliquid.xyz')) {
+        wallNow += 20_000;
+        return Response.json([{ universe: [{ name: 'ETH' }] }, [{ markPx: '2000' }]]);
+      }
+      timedOutSignal = init?.signal;
+      wallNow += 5000;
+      abort.abort(new DOMException('Market request timed out', 'TimeoutError'));
+      timedOutSignal?.throwIfAborted();
+      return Response.json({ status: 'SUCCESS' });
+    };
+
+    try {
+      const first = await evaluateActiveRules(d1, withEndpoint, undefined, nowMs, transports, fetchWithClippedLookup);
+      expect(timedOutSignal).toBe(abort.signal);
+      expect(abort.signal.aborted).toBe(true);
+      expect(first.triggered).toBe(0);
+      const checkpoint = d1.db.prepare("SELECT cursor_rule_id FROM cron_progress WHERE job_name = 'evaluator'").get();
+      wallNow += 60_000;
+      const next = await evaluateActiveRules(d1, withEndpoint, undefined, nowMs + 60_000, transports, async () =>
+        Response.json({ status: 'SUCCESS' })
+      );
+
+      expect(checkpoint).toEqual({ cursor_rule_id: 'clipped_budget_0' });
+      expect(next.evaluated).toBe(1);
+      expect(next.triggered).toBe(1);
+      expect(d1.db.prepare('SELECT rule_id FROM inbox_events').all()).toEqual([{ rule_id: 'clipped_budget_1' }]);
+    } finally {
+      timeout.mockRestore();
+      wallClock.mockRestore();
+    }
+  });
+
   it.each(['privacy downgrade', 'token rotation'])(
     'honors a device %s made after committing an inbox event',
     async change => {
@@ -3812,6 +3945,209 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
         .prepare('SELECT snoozed_until FROM rules WHERE profile_id = ? AND rule_id = ?')
         .get(auth.profileId, watchId);
       expect(storedRule).toEqual({ snoozed_until: nowMs + 60_000 });
+    });
+
+    it('keeps a newer unsnooze when an inbox request observed an older client revision', async () => {
+      const { auth, storedRule } = await setupRule('active', 4, 3);
+      const path = `${rulePath}/snooze`;
+      expect((await req('POST', path, { durationMs: 60_000, clientRevision: 5 }, auth.accessToken)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ snoozed_until: nowMs + 60_000 });
+      expect((await req('POST', path, { durationMs: 0, clientRevision: 6 }, auth.accessToken)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ snoozed_until: null });
+
+      const snoozeFromInbox = (expectedClientRevision: number, clientRevision?: number) =>
+        req(
+          'POST',
+          path,
+          { durationMs: 60_000, expectedArmRevision: 3, expectedClientRevision, clientRevision },
+          auth.accessToken
+        );
+      const staleInbox = await snoozeFromInbox(5);
+      expect(staleInbox.status).toBe(200);
+      expect(storedRule()).toMatchObject({ snoozed_until: null });
+      expect(staleInbox.json).toMatchObject({ applied: false });
+
+      const staleWrite = await snoozeFromInbox(5, 7);
+      expect(staleWrite.status).toBe(200);
+      expect(staleWrite.json).toMatchObject({ applied: false });
+      expect(storedRule()).toMatchObject({ snoozed_until: null });
+
+      const current = await snoozeFromInbox(6, 7);
+      expect(current.status).toBe(200);
+      expect(current.json).toMatchObject({ applied: true });
+      expect(storedRule()).toMatchObject({ snoozed_until: nowMs + 60_000 });
+    });
+
+    it('accepts the current arm firing without replacing the synced rule definition', async () => {
+      const { auth, rule } = await setupRule('active', 4, 3);
+      expect(
+        (await req('POST', `${rulePath}/snooze`, { durationMs: 60_000, expectedArmRevision: 3 }, auth.accessToken))
+          .status
+      ).toBe(200);
+      const readRule = () =>
+        d1.db
+          .prepare(
+            `SELECT status, owner_device_id, params_json, cooldown_sec, snoozed_until, client_rev, synced_client_rev, arm_rev
+             FROM rules WHERE profile_id = ? AND rule_id = ?`
+          )
+          .get(auth.profileId, ruleId);
+      const before = readRule();
+      expect(before).toMatchObject({ status: 'active', snoozed_until: nowMs + 60_000 });
+
+      const fired = { ...rule, status: 'triggered', cooldownSec: 15 };
+      expect(
+        (await req('PUT', '/v1/rules/sync', { deviceId, snapshotRevision: 2, rules: [fired] }, auth.accessToken)).status
+      ).toBe(200);
+      expect(readRule()).toEqual({ ...before, status: 'triggered' });
+    });
+
+    it('keeps the snapshot watermark when the same device registers again', async () => {
+      const { auth, rule } = await setupRule();
+      const sync = (snapshotRevision: number, id: string) =>
+        req('PUT', '/v1/rules/sync', { deviceId, snapshotRevision, rules: [{ ...rule, id }] }, auth.accessToken);
+      const readRuleIds = () => d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ?').all(auth.profileId);
+      expect((await sync(5, 'r_recent')).status).toBe(200);
+      expect(readRuleIds()).toEqual([{ rule_id: 'r_recent' }]);
+
+      expect((await req('DELETE', `/v1/devices/${deviceId}`, undefined, auth.accessToken)).status).toBe(200);
+      expect(readRuleIds()).toEqual([]);
+      const registration = {
+        deviceId,
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: makeDeviceE2eeKeyPair().publicKeyB64Url
+      };
+      expect((await req('PUT', '/v1/devices', registration, auth.accessToken)).status).toBe(200);
+
+      expect((await sync(4, 'r_stale')).status).toBe(200);
+      expect(readRuleIds()).toEqual([]);
+      expect((await sync(6, 'r_current')).status).toBe(200);
+      expect(readRuleIds()).toEqual([{ rule_id: 'r_current' }]);
+    });
+
+    it('rejects a missing registration before checking its retained snapshot watermark', async () => {
+      const { auth, rule } = await setupRule();
+      const sync = (snapshotRevision: number) =>
+        req('PUT', '/v1/rules/sync', { deviceId, snapshotRevision, rules: [rule] }, auth.accessToken);
+      expect((await sync(5)).status).toBe(200);
+      expect((await req('DELETE', `/v1/devices/${deviceId}`, undefined, auth.accessToken)).status).toBe(200);
+
+      const expired = await sync(4);
+      expect(expired.status).toBe(400);
+      expect(expired.json).toMatchObject({ error: 'invalid_device_id' });
+      expect(d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ?').all(auth.profileId)).toEqual([]);
+    });
+
+    it('keeps watches omitted from a snapshot whose burner membership is still loading', async () => {
+      const { auth, rule } = await setupRule();
+      const omitted = { ...rule, id: 'r_omitted' };
+      const watch = {
+        id: 'watch_margin_followup',
+        kind: 'perps_margin_health',
+        category: 'perps',
+        network: 'mainnet',
+        status: 'active',
+        params: { burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+        clientRevision: 1,
+        armRevision: 20
+      };
+      const complete = await req(
+        'PUT', '/v1/rules/sync',
+        { deviceId, snapshotRevision: 2, watchSnapshotComplete: true, rules: [rule, omitted, watch] },
+        auth.accessToken
+      );
+      expect(complete.status).toBe(200);
+      const partial = await req(
+        'PUT', '/v1/rules/sync',
+        { deviceId, snapshotRevision: 3, watchSnapshotComplete: false, rules: [rule] },
+        auth.accessToken
+      );
+      expect(partial.status).toBe(200);
+      const rows = d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ? ORDER BY rule_id').all(auth.profileId);
+      expect(rows).toEqual([{ rule_id: rule.id }, { rule_id: watch.id }]);
+    });
+
+    it('removes disabled Perps watches while an incomplete Predictions snapshot preserves its watches', async () => {
+      const { auth, rule } = await setupRule();
+      const perps = {
+        id: 'watch_perps_revoked',
+        kind: 'perps_fill',
+        category: 'perps',
+        network: 'mainnet',
+        status: 'active',
+        params: { burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+        clientRevision: 1,
+        armRevision: 20
+      };
+      const predictions = {
+        ...perps,
+        id: 'watch_predictions_incomplete',
+        kind: 'prediction_fill',
+        category: 'predictions',
+        params: { venue: 'hyperliquid-hip4', burnerAddress: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }
+      };
+      const readIds = () =>
+        d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ? ORDER BY rule_id').all(auth.profileId);
+
+      const complete = await req(
+        'PUT',
+        '/v1/rules/sync',
+        { deviceId, snapshotRevision: 2, rules: [rule, perps, predictions] },
+        auth.accessToken
+      );
+      expect(complete.status).toBe(200);
+      expect(readIds()).toEqual([{ rule_id: rule.id }, { rule_id: perps.id }, { rule_id: predictions.id }]);
+
+      const partial = await req(
+        'PUT',
+        '/v1/rules/sync',
+        {
+          deviceId,
+          snapshotRevision: 3,
+          watchSnapshotComplete: false,
+          incompleteWatchCategories: ['predictions'],
+          rules: [rule]
+        },
+        auth.accessToken
+      );
+      expect(partial.status).toBe(200);
+      expect(readIds()).toEqual([{ rule_id: rule.id }, { rule_id: predictions.id }]);
+    });
+
+    it('accepts the newer Watch snapshot when its rule revision is lower', async () => {
+      const { auth, rule } = await setupRule();
+      const watch = {
+        id: 'watch_snapshot_order',
+        kind: 'perps_margin_health',
+        category: 'perps',
+        network: 'mainnet',
+        status: 'active',
+        params: {
+          burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          cautionDistancePct: 15,
+          urgentDistancePct: 8
+        },
+        clientRevision: 60,
+        armRevision: 20
+      };
+      const sync = (snapshotRevision: number, candidate: typeof watch) =>
+        req('PUT', '/v1/rules/sync', { deviceId, snapshotRevision, rules: [rule, candidate] }, auth.accessToken);
+      const storedWatch = () =>
+        d1.db
+          .prepare('SELECT params_json, arm_rev FROM rules WHERE profile_id = ? AND rule_id = ?')
+          .get(auth.profileId, watch.id);
+
+      expect((await sync(6, watch)).status).toBe(200);
+      expect(storedWatch()).toEqual({ params_json: JSON.stringify(watch.params), arm_rev: 20 });
+
+      const newer = {
+        ...watch,
+        params: { ...watch.params, cautionDistancePct: 10 },
+        clientRevision: 40,
+        armRevision: 10
+      };
+      expect((await sync(7, newer)).status).toBe(200);
+      expect(storedWatch()).toEqual({ params_json: JSON.stringify(newer.params), arm_rev: 10 });
     });
 
     it('returns the fired arm revision with the inbox event', async () => {

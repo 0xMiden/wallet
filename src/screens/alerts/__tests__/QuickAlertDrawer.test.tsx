@@ -284,7 +284,8 @@ describe('QuickAlertDrawer', () => {
       expect.anything(),
       'remote-pct-1',
       expect.any(Number),
-      expect.objectContaining({ clientRevision: expect.any(Number), armRevision: expect.any(Number) })
+      expect.objectContaining({ clientRevision: expect.any(Number), armRevision: expect.any(Number) }),
+      pctEditRule.clientRevision
     );
     fireEvent.click(screen.getAllByText('alertsSnooze24h')[0]!);
     expect(snoozeRemote).toHaveBeenCalled();

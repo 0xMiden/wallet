@@ -1,3 +1,6 @@
+import { SharedEarnLocks } from 'lib/epoch/testing/earn-locks';
+import { inStorageTurn } from 'lib/miden/front/storage';
+
 import { ALERTS_STORE_STORAGE_KEY, MAX_ALERT_RULES_PER_SCOPE, MAX_INBOX_EVENTS_PER_SCOPE } from './constants';
 import {
   buildAlertScopeKey,
@@ -8,6 +11,7 @@ import {
   type AddAlertRuleInput,
   useAlertsStore
 } from './store';
+import type { AlertInboxItem } from './types';
 
 const mockStorage = new Map<string, unknown>();
 
@@ -147,6 +151,100 @@ describe('alerts persisted store', () => {
       expect(persisted.preferences.privacyMode).toBe('rich');
       expect(persisted.rulesByScope[scope]?.map(rule => rule.id)).toEqual(['added_rule']);
     });
+  });
+
+  it('drops queued edits from before an alerts storage reset', async () => {
+    const accountPublicKey = 'pk_reset';
+    const scope = buildAlertScopeKey(accountPublicKey, 'mainnet');
+    await useAlertsStore.getState().hydrate();
+    useAlertsStore.getState().addRule({
+      id: 'pre_reset_rule',
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      accountPublicKey,
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+    });
+
+    const resetMarker = { version: 1, storageEpoch: 'reset', pendingMismatchAccount: null };
+    mockStorage.set(ALERTS_STORE_STORAGE_KEY, resetMarker);
+    await flushAlertsPersistence();
+
+    expect(mockStorage.get(ALERTS_STORE_STORAGE_KEY)).toEqual(resetMarker);
+    expect(useAlertsStore.getState().rulesByScope[scope]).toBeUndefined();
+  });
+
+  it('preserves the current mismatch when saving over a legacy payload that omits it', async () => {
+    useAlertsStore.getState().setPendingMismatchAccount('pk_keep_mismatch');
+    await flushAlertsPersistence();
+    const payload = mockStorage.get(ALERTS_STORE_STORAGE_KEY) as Record<string, unknown>;
+    const { pendingMismatchAccount, ...legacyPayload } = payload;
+    expect(pendingMismatchAccount).toBe('pk_keep_mismatch');
+    mockStorage.set(ALERTS_STORE_STORAGE_KEY, legacyPayload);
+
+    useAlertsStore.getState().setPreferences({ privacyMode: 'rich' });
+    await flushAlertsPersistence();
+
+    expect(mockStorage.get(ALERTS_STORE_STORAGE_KEY)).toMatchObject({ preferences: { privacyMode: 'rich' } });
+    expect(useAlertsStore.getState().pendingMismatchAccount).toBe('pk_keep_mismatch');
+  });
+
+  it.each(['mark all read', 'clear'] as const)('keeps sibling arrivals unread after %s', async action => {
+    const accountPublicKey = 'pk_inbox';
+    const scope = buildAlertScopeKey(accountPublicKey, 'mainnet');
+    const observed: AlertInboxItem = {
+      id: 'observed',
+      notificationId: 1,
+      dedupKey: 'observed',
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'normal',
+      network: 'mainnet',
+      accountPublicKey,
+      redactedTitle: 'Wallet alert',
+      redactedBody: 'Price alert',
+      detailedTitle: 'Price target',
+      detailedBody: 'Target reached',
+      route: '/',
+      createdAt: 1000
+    };
+    const arrived: AlertInboxItem = {
+      ...observed,
+      id: 'arrived',
+      notificationId: 2,
+      dedupKey: 'arrived',
+      createdAt: 3000
+    };
+    useAlertsStore.getState().recordInboxItem(scope, observed);
+    await flushAlertsPersistence();
+
+    const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: new SharedEarnLocks() });
+    try {
+      await jest.isolateModulesAsync(async () => {
+        const sibling = jest.requireActual<typeof import('./store')>('./store');
+        await sibling.useAlertsStore.getState().hydrate();
+
+        const { siblingWrite, actionWrite } = await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+          const inbox = useAlertsStore.getState();
+          expect(inbox.inboxByScope[scope]).toEqual([observed]);
+          if (action === 'clear') inbox.clearInbox(scope);
+          else inbox.markAllInboxRead(scope, 2000);
+
+          sibling.useAlertsStore.getState().recordInboxItem(scope, arrived);
+          return { siblingWrite: sibling.flushAlertsPersistence(), actionWrite: flushAlertsPersistence() };
+        });
+        await Promise.all([siblingWrite, actionWrite]);
+        await sibling.useAlertsStore.getState().hydrate();
+
+        expect(sibling.useAlertsStore.getState().inboxByScope[scope]).toEqual(
+          action === 'clear' ? [arrived] : [arrived, { ...observed, readAt: 2000 }]
+        );
+      });
+    } finally {
+      if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
+      else Reflect.deleteProperty(navigator, 'locks');
+    }
   });
 
   it('assigns a usable arm to a legacy rule when snoozing it', async () => {
