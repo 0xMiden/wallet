@@ -12,6 +12,7 @@ import com.getcapacitor.Bridge
 import com.getcapacitor.JSObject
 import com.getcapacitor.MessageHandler
 import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginHandle
 import java.util.ArrayDeque
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -264,19 +265,31 @@ class PushAlertsNotifierTest {
             drainExecutor()
             val stale = mutableListOf<String>()
             val reloaded = mutableListOf<String>()
-            bridge.execute { plugin.addListener(listener("stale", stale)) }
-            plugin.removeAllListeners()
+            val staleListener = listener("stale", stale)
+            bridge.execute { plugin.addListener(staleListener) }
+            drainExecutor()
+
+            val handle = Mockito.mock(PluginHandle::class.java)
+            Mockito.`when`(handle.instance).thenReturn(plugin)
+            ReflectionHelpers.setField(bridge, "plugins", hashMapOf("PushAlerts" to handle))
+            ReflectionHelpers.setField(bridge, "savedCalls", hashMapOf("stale" to staleListener))
+            Mockito.doCallRealMethod().`when`(bridge).reset()
+
+            submit("before_reload")
+            bridge.reset()
+            assertTrue(ReflectionHelpers.getField<Map<String, PluginCall>>(bridge, "savedCalls").isEmpty())
             submit("during_reload")
             bridge.execute { plugin.addListener(listener("reloaded", reloaded)) }
             drainExecutor()
 
-            assertTrue(stale.isEmpty())
-            assertEquals(listOf("during_reload"), reloaded)
+            assertEquals(emptyList<String>(), stale)
+            val expectedReload = listOf("before_reload", "during_reload")
+            assertEquals(expectedReload, reloaded)
 
             submit("during_destroy")
             destroyPlugin()
             drainExecutor()
-            assertEquals(listOf("during_reload"), reloaded)
+            assertEquals(expectedReload, reloaded)
             assertEquals(listOf("during_destroy"), PushAlertsPendingStore.drainAll(app).map { it.notificationId })
         } finally {
             destroyPlugin()
