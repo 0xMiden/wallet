@@ -56,8 +56,11 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
 
   const isFocusMuted = typeof preferences.focusMuteUntilMs === 'number' && preferences.focusMuteUntilMs > Date.now();
 
-  const handleSnoozeRule = (ruleId: string) => {
-    snoozeRule(scope, ruleId);
+  const handleSnoozeRule = (ruleId: string, ruleArmRev?: number) => {
+    const localRule = useAlertsStore
+      .getState()
+      .rulesByScope[scope]?.find(item => item.id === ruleId || item.remoteRuleId === ruleId);
+    if (localRule) snoozeRule(scope, localRule.id);
     if (
       isRemoteAlertsEligible({
         remoteConfig,
@@ -65,13 +68,14 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
         platform: detectPerpsPlatform()
       })
     ) {
-      const rule = useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === ruleId);
+      const rule = useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === localRule?.id);
       void sharedAlertsApiClient
         .snoozeRule(
           { remoteConfig, preferences },
           rule?.remoteRuleId ?? ruleId,
           24 * 60 * 60 * 1000,
-          rule?.clientRevision
+          rule?.clientRevision,
+          rule ? undefined : ruleArmRev
         )
         .catch(() => false);
     }

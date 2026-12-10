@@ -855,7 +855,8 @@ export class AlertsApiClient {
     context: RemoteAlertsEligibilityInput,
     ruleId: string,
     durationMs: number,
-    clientRevision?: number
+    clientRevision?: number,
+    expectedArmRevision?: number
   ): Promise<boolean> {
     const platform = context.platform ?? detectPerpsPlatform();
     if (!isRemoteAlertsEligible({ ...context, platform })) return false;
@@ -863,7 +864,8 @@ export class AlertsApiClient {
     if (!baseUrl) return false;
     await this.requestAuthed(baseUrl, 'POST', `/v1/rules/${encodeURIComponent(ruleId)}/snooze`, {
       durationMs,
-      ...(clientRevision === undefined ? {} : { clientRevision })
+      ...(clientRevision === undefined ? {} : { clientRevision }),
+      ...(expectedArmRevision === undefined ? {} : { expectedArmRevision })
     });
     return true;
   }

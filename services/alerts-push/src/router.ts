@@ -334,8 +334,8 @@ export async function routeRequest(
         const nextParamsJson = JSON.stringify(r.params);
         statements.push(
           env.DB.prepare(
-            `INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at, client_updated_at, client_rev, arm_rev)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?
+            `INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at, client_updated_at, client_rev, synced_client_rev, arm_rev)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?
              WHERE ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}
              ON CONFLICT(profile_id, rule_id) DO UPDATE SET
                kind = excluded.kind,
@@ -352,7 +352,6 @@ export async function routeRequest(
                cooldown_sec = excluded.cooldown_sec,
                expires_at = excluded.expires_at,
                snoozed_until = CASE
-                 WHEN ${armChangedSql} OR NOT (${sameRuleSql}) THEN NULL
                  WHEN excluded.client_rev IS NULL AND rules.snoozed_until > ? AND ${sameRuleSql} THEN rules.snoozed_until
                  ELSE excluded.snoozed_until
                END,
@@ -367,9 +366,11 @@ export async function routeRequest(
                updated_at = excluded.updated_at,
                client_updated_at = excluded.client_updated_at,
                client_rev = excluded.client_rev,
+               synced_client_rev = excluded.synced_client_rev,
                arm_rev = COALESCE(excluded.arm_rev, rules.arm_rev)
              WHERE rules.owner_device_id IS excluded.owner_device_id AND (
                (excluded.client_rev IS NOT NULL AND (rules.client_rev IS NULL OR excluded.client_rev > rules.client_rev))
+               OR (excluded.client_rev = rules.client_rev AND (rules.synced_client_rev IS NULL OR excluded.client_rev > rules.synced_client_rev))
                OR (rules.client_rev IS NULL AND excluded.client_rev IS NULL AND excluded.client_updated_at > COALESCE(rules.client_updated_at, rules.updated_at))
              )`
           ).bind(
@@ -387,6 +388,7 @@ export async function routeRequest(
             nowMs,
             nowMs,
             r.updatedAt,
+            r.clientRevision ?? null,
             r.clientRevision ?? null,
             r.armRevision ?? null,
             auth.profileId,
@@ -496,8 +498,16 @@ export async function routeRequest(
 
     if (method === 'POST' && path.startsWith('/v1/rules/') && path.endsWith('/snooze')) {
       const ruleId = safeDecodeParam(path.slice('/v1/rules/'.length, -'/snooze'.length));
-      const body = (await readJsonBody(req)) as { durationMs?: unknown; clientRevision?: unknown };
+      const body = (await readJsonBody(req)) as {
+        durationMs?: unknown;
+        clientRevision?: unknown;
+        expectedArmRevision?: unknown;
+      };
       const clientRevision = parseRuleRevision(body?.clientRevision);
+      const expectedArmRevision = parseRuleRevision(body?.expectedArmRevision);
+      if (clientRevision !== null && expectedArmRevision !== null) {
+        throw new HttpError(400, 'invalid_rule_revision', 'Provide one snooze revision');
+      }
       const requestedDuration =
         typeof body?.durationMs === 'number' && Number.isFinite(body.durationMs) ? body.durationMs : null;
       const durationMs =
@@ -506,10 +516,16 @@ export async function routeRequest(
       await env.DB.prepare(
         `UPDATE rules SET snoozed_until = ?, updated_at = ?, client_rev = COALESCE(?, client_rev)
          WHERE profile_id = ? AND rule_id = ?
-           AND (client_rev IS NULL OR ? > client_rev)
+           AND (
+             (? IS NULL AND (client_rev IS NULL OR ? > client_rev))
+             OR (arm_rev = ? AND status <> 'paused')
+           )
            AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)`
       )
-        .bind(snoozedUntil, nowMs, clientRevision, auth.profileId, ruleId, clientRevision, auth.profileId, auth.generation)
+        .bind(
+          snoozedUntil, nowMs, clientRevision, auth.profileId, ruleId,
+          expectedArmRevision, clientRevision, expectedArmRevision, auth.profileId, auth.generation
+        )
         .run();
       return reply({ ok: true, snoozedUntilMs: snoozedUntil });
     }
