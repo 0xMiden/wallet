@@ -539,8 +539,8 @@ export interface PredictionsStoreState {
   applyBurnerSnapshot: (snapshot: PredictionBurnerAccountSnapshot) => void;
   applyMarkets: (
     outcomes: PredictionOutcomeMarket[],
-    groups?: PredictionQuestionGroup[],
-    apiUrl?: string | null
+    groups: PredictionQuestionGroup[] | undefined,
+    apiUrl: string
   ) => void;
   applySettledOutcomes: (settled: Record<number, PredictionSettledOutcome>) => void;
   applyOrderBook: (book: PredictionMergedOrderBook) => void;
@@ -737,9 +737,13 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
 
     applyBurnerSnapshot(snapshot) {
       set(state => {
+        const compatibleMarkets =
+          state.hydratedApiUrl && state.marketsApiUrl && state.marketsApiUrl !== state.hydratedApiUrl
+            ? []
+            : state.markets;
         const { nextSnapshots: remarkedIncoming } = remarkBurnerSnapshots(
           { [snapshot.burnerIndex]: snapshot },
-          state.markets,
+          compatibleMarkets,
           state.settledOutcomes
         );
         const remarkedSnapshot = remarkedIncoming[snapshot.burnerIndex] ?? snapshot;
@@ -754,13 +758,13 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       });
     },
 
-    applyMarkets(markets, questionGroups, apiUrl = null) {
+    applyMarkets(markets, questionGroups, apiUrl) {
       set(state => {
         const { nextSnapshots, changed } = remarkBurnerSnapshots(state.burnerSnapshots, markets, state.settledOutcomes);
         if (!changed) {
           return {
             markets,
-            marketsApiUrl: apiUrl ?? null,
+            marketsApiUrl: apiUrl,
             questionGroups: questionGroups ?? state.questionGroups
           };
         }
@@ -768,7 +772,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         const rollup = rollupExposure(nextSnapshots);
         return {
           markets,
-          marketsApiUrl: apiUrl ?? null,
+          marketsApiUrl: apiUrl,
           questionGroups: questionGroups ?? state.questionGroups,
           burnerSnapshots: nextSnapshots,
           hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
@@ -781,7 +785,15 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       if (Object.keys(settled).length === 0) return;
       set(state => {
         const settledOutcomes = { ...state.settledOutcomes, ...settled };
-        const { nextSnapshots, changed } = remarkBurnerSnapshots(state.burnerSnapshots, state.markets, settledOutcomes);
+        const compatibleMarkets =
+          state.hydratedApiUrl && state.marketsApiUrl && state.marketsApiUrl !== state.hydratedApiUrl
+            ? []
+            : state.markets;
+        const { nextSnapshots, changed } = remarkBurnerSnapshots(
+          state.burnerSnapshots,
+          compatibleMarkets,
+          settledOutcomes
+        );
         if (!changed) {
           return { settledOutcomes };
         }

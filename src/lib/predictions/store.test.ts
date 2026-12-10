@@ -5,6 +5,7 @@ import { useWalletStore } from 'lib/store';
 import {
   buildPredictionsPrefsStorageKey,
   computePredictionBurnerEquityUsd,
+  type PredictionsStoreState,
   registerPredictionsWsResetHook,
   usePredictionsStore
 } from './store';
@@ -110,46 +111,51 @@ describe('Predictions Zustand store', () => {
       updatedAt: 100
     });
 
-    usePredictionsStore.getState().applyMarkets([
-      {
-        venue: 'hyperliquid-hip4',
-        outcomeId: 5,
-        title: 'Test outcome',
-        shortLabel: 'Test',
-        description: '',
-        category: 'crypto',
-        sideSpecs: [
-          {
-            side: 0,
-            label: 'Yes',
-            shortLabel: 'Yes',
-            encoding: 50,
-            coin: '#50',
-            balanceCoin: '+50',
-            assetId: 100_000_050
-          },
-          {
-            side: 1,
-            label: 'No',
-            shortLabel: 'No',
-            encoding: 51,
-            coin: '#51',
-            balanceCoin: '+51',
-            assetId: 100_000_051
-          }
-        ],
-        yesPx: '0.75',
-        noPx: '0.25',
-        prevYesPx: '0.5',
-        change24hPct: 50,
-        dayNtlVlm: '1000',
-        midPx: '0.75',
-        markPx: '0.75',
-        settled: false
-      }
-    ]);
+    usePredictionsStore.getState().applyMarkets(
+      [
+        {
+          venue: 'hyperliquid-hip4',
+          outcomeId: 5,
+          title: 'Test outcome',
+          shortLabel: 'Test',
+          description: '',
+          category: 'crypto',
+          sideSpecs: [
+            {
+              side: 0,
+              label: 'Yes',
+              shortLabel: 'Yes',
+              encoding: 50,
+              coin: '#50',
+              balanceCoin: '+50',
+              assetId: 100_000_050
+            },
+            {
+              side: 1,
+              label: 'No',
+              shortLabel: 'No',
+              encoding: 51,
+              coin: '#51',
+              balanceCoin: '+51',
+              assetId: 100_000_051
+            }
+          ],
+          yesPx: '0.75',
+          noPx: '0.25',
+          prevYesPx: '0.5',
+          change24hPct: 50,
+          dayNtlVlm: '1000',
+          midPx: '0.75',
+          markPx: '0.75',
+          settled: false
+        }
+      ],
+      undefined,
+      'https://api.example'
+    );
 
     const updatedSnap = usePredictionsStore.getState().burnerSnapshots[0]!;
+    expect(usePredictionsStore.getState().marketsApiUrl).toBe('https://api.example');
     expect(updatedSnap.holdings[0]!.markPx).toBe('0.75');
     expect(updatedSnap.holdings[0]!.marketValueUsd).toBe('7.5000');
     expect(updatedSnap.outcomeSharesValueUsd).toBe('7.5000');
@@ -157,7 +163,13 @@ describe('Predictions Zustand store', () => {
 
     usePredictionsStore.getState().resetOnLock();
     expect(usePredictionsStore.getState().markets).toEqual([]);
+    expect(usePredictionsStore.getState().marketsApiUrl).toBeNull();
     expect(usePredictionsStore.getState().questionGroups).toEqual([]);
+
+    const assertRequiresApiUrl: (undefined | null) & Parameters<PredictionsStoreState['applyMarkets']>[2] extends never
+      ? true
+      : never = true;
+    expect(assertRequiresApiUrl).toBe(true);
   });
 
   it('re-marks holdings on applySettledOutcomes, computes unified equity, and scopes prefs across accounts', async () => {
@@ -276,44 +288,49 @@ describe('Predictions Zustand store', () => {
         createdAt: 1
       }
     ]);
-    usePredictionsStore.getState().applyMarkets([
-      {
-        venue: 'hyperliquid-hip4',
-        outcomeId: 5,
-        title: 'Loaded Market 5',
-        shortLabel: 'M5',
-        description: '',
-        category: 'crypto',
-        sideSpecs: [
-          {
-            side: 0,
-            label: 'Yes',
-            shortLabel: 'Yes',
-            encoding: 50,
-            coin: '#50',
-            balanceCoin: '+50',
-            assetId: 100_000_050
-          },
-          {
-            side: 1,
-            label: 'No',
-            shortLabel: 'No',
-            encoding: 51,
-            coin: '#51',
-            balanceCoin: '+51',
-            assetId: 100_000_051
-          }
-        ],
-        yesPx: '0.72',
-        noPx: '0.28',
-        prevYesPx: '0.5',
-        change24hPct: 44,
-        dayNtlVlm: '100',
-        midPx: '0.72',
-        markPx: '0.72',
-        settled: false
-      }
-    ]);
+    usePredictionsStore.getState().applyMarkets(
+      [
+        {
+          venue: 'hyperliquid-hip4',
+          outcomeId: 5,
+          title: 'Loaded Market 5',
+          shortLabel: 'M5',
+          description: '',
+          category: 'crypto',
+          sideSpecs: [
+            {
+              side: 0,
+              label: 'Yes',
+              shortLabel: 'Yes',
+              encoding: 50,
+              coin: '#50',
+              balanceCoin: '+50',
+              assetId: 100_000_050
+            },
+            {
+              side: 1,
+              label: 'No',
+              shortLabel: 'No',
+              encoding: 51,
+              coin: '#51',
+              balanceCoin: '+51',
+              assetId: 100_000_051
+            }
+          ],
+          yesPx: '0.72',
+          noPx: '0.28',
+          prevYesPx: '0.5',
+          change24hPct: 44,
+          dayNtlVlm: '100',
+          midPx: '0.72',
+          markPx: '0.72',
+          settled: false
+        }
+      ],
+      undefined,
+      'https://api.example'
+    );
+    expect(usePredictionsStore.getState().marketsApiUrl).toBe('https://api.example');
 
     usePredictionsStore.getState().applyBurnerSnapshot({
       burnerIndex: 0,
@@ -350,6 +367,48 @@ describe('Predictions Zustand store', () => {
     expect(snap.holdings[0]!.marketValueUsd).toBe('7.2000');
     expect(snap.outcomeSharesValueUsd).toBe('7.2000');
     expect(usePredictionsStore.getState().totalExposureUsd).toBe(7.2);
+
+    // Mismatched cached markets from API A must not re-mark incoming API B snapshots or settlements.
+    usePredictionsStore.getState().setHydratedAccountPublicKey('acct-cross', 'https://api-b.example');
+    usePredictionsStore.getState().applyBurnerSnapshot({
+      burnerIndex: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      userRole: 'user',
+      activated: true,
+      spotUsdcUsd: '0',
+      perpWithdrawableUsd: '0',
+      perpAccountValueUsd: '0',
+      outcomeSharesValueUsd: '2.5000',
+      clearinghouse: null,
+      spotBalances: [{ coin: '+50', token: 50, total: '10', hold: '0' }],
+      holdings: [
+        {
+          outcomeId: 5,
+          side: 0,
+          encoding: 50,
+          balanceCoin: '+50',
+          coin: '#50',
+          assetId: 100_000_050,
+          shares: '10',
+          holdShares: '0',
+          availableShares: '10',
+          markPx: '0.25',
+          marketValueUsd: '2.5000'
+        }
+      ],
+      openOrders: [],
+      updatedAt: 201
+    });
+    expect(usePredictionsStore.getState().burnerSnapshots[0]!.holdings[0]!.markPx).toBe('0.25');
+    usePredictionsStore.getState().applySettledOutcomes({
+      99: {
+        outcomeId: 99,
+        settledPxBySide: ['1', '0'],
+        settleFractionSide0: 1,
+        winningSide: 0
+      }
+    });
+    expect(usePredictionsStore.getState().burnerSnapshots[0]!.holdings[0]!.markPx).toBe('0.25');
   });
 
   it('guards hydratePrefs against resetOnLock races, preserves concurrent mutations, and handles extension storage changes', async () => {

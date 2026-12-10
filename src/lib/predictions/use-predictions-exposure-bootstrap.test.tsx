@@ -344,11 +344,108 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     });
 
     expect(fetchMarkets).toHaveBeenCalledTimes(1);
+    expect(usePredictionsStore.getState().marketsApiUrl).toBe('https://api.example');
     expect(usePredictionsStore.getState().settledOutcomes[9]).toMatchObject({
       outcomeId: 9,
       settleFractionSide0: 0.75
     });
     expect(usePredictionsStore.getState().burnerSnapshots[0]?.holdings[0]?.marketValueUsd).toBe('7.5000');
+
+    unmount();
+    expect(dispose).toHaveBeenCalled();
+  });
+
+  it('ignores cached markets from a different apiUrl and fetches fresh markets for the active apiUrl', async () => {
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-api-b' } as never });
+    usePredictionsStore.getState().applyMarkets(
+      [
+        {
+          ...MARKET_5,
+          scalarBounds: { isScalar: true, low: 1, high: 2, unit: 'USD' },
+          yesPx: '0.95',
+          noPx: '0.05',
+          midPx: '0.95',
+          markPx: '0.95'
+        }
+      ],
+      [],
+      'https://api-a.example'
+    );
+
+    const freshMarket5: PredictionOutcomeMarket = {
+      ...MARKET_5,
+      yesPx: '0.45',
+      noPx: '0.55',
+      midPx: '0.45',
+      markPx: '0.45'
+    };
+    const dispose = jest.fn();
+    const fetchMarkets = jest.fn(async () => ({ outcomes: [freshMarket5], groups: [] }));
+    const fetchSettledOutcomesForHoldings = jest.fn(async () => ({}));
+    const mockClient = {
+      fetchClearinghouseState: jest.fn(async () => ({
+        marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMaintenanceMarginUsed: '0',
+        withdrawable: '0',
+        assetPositions: [],
+        time: 1
+      })),
+      fetchSpotClearinghouseState: jest.fn(async () => ({
+        balances: [{ coin: '+50', token: 50, total: '10', hold: '0' }]
+      })),
+      fetchFrontendOpenOrders: jest.fn(async () => []),
+      fetchUserRole: jest.fn(async () => 'user' as const),
+      fetchSettledOutcomesForHoldings,
+      fetchMarkets,
+      dispose
+    } as unknown as PredictionVenueClient;
+
+    (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({
+      predictionsListBurners: jest.fn(async () => [
+        { index: 0, address: BURNER.address, alias: 'Predictions 1', createdAt: 1 }
+      ])
+    });
+    (createPredictionVenueClient as jest.Mock).mockReturnValue(mockClient);
+
+    await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'acc-api-b', networkScope: 'mainnet' });
+    usePredictionsStore.getState().acceptTerms('2026-12-01');
+
+    const snapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      config: {
+        features: { predictions: true },
+        geo: {},
+        predictions: {
+          venue: 'hyperliquid-hip4',
+          apiUrl: 'https://api-b.example',
+          wsBaseUrl: 'wss://api-b.example/ws',
+          isTestnet: false,
+          platforms: { ios: true, android: true, extension: true, desktop: true },
+          maxBuilderFeeBps: 5,
+          minOrderNotionalUsd: 10,
+          termsVersion: '2026-12-01'
+        }
+      },
+      derived: null,
+      lastFetch: null,
+      geo: { state: 'ready', allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true } }
+    } as unknown as BridgeConfigSnapshot;
+
+    const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, 'acc-api-b', snapshot));
+
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) {
+        await Promise.resolve();
+      }
+    });
+
+    expect(fetchMarkets).toHaveBeenCalledTimes(1);
+    expect(fetchSettledOutcomesForHoldings).toHaveBeenCalledWith([5], expect.anything());
+    expect(usePredictionsStore.getState().marketsApiUrl).toBe('https://api-b.example');
+    expect(usePredictionsStore.getState().burnerSnapshots[0]?.holdings[0]?.markPx).toBe('0.45');
+    expect(usePredictionsStore.getState().burnerSnapshots[0]?.holdings[0]?.marketValueUsd).toBe('4.5000');
 
     unmount();
     expect(dispose).toHaveBeenCalled();

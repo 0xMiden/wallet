@@ -378,10 +378,13 @@ export function usePredictionsExposureBootstrap(
                   ? existingSnap
                   : undefined;
 
+              const latestForSnapshot = usePredictionsStore.getState();
+              const compatibleMarkets = latestForSnapshot.marketsApiUrl === apiUrl ? latestForSnapshot.markets : [];
+
               const res = await fetchPredictionBurnerAccountSnapshot(
                 client,
                 burner,
-                usePredictionsStore.getState().markets,
+                compatibleMarkets,
                 prevSnapshot,
                 signal
               );
@@ -406,7 +409,8 @@ export function usePredictionsExposureBootstrap(
           if (isAttemptStale()) return;
           const postState = usePredictionsStore.getState();
           const hasHoldingsNeedingMarks = Object.values(postState.burnerSnapshots).some(s => s.holdings.length > 0);
-          if (postState.markets.length === 0 && hasHoldingsNeedingMarks) {
+          const hasCompatibleMarkets = postState.markets.length > 0 && postState.marketsApiUrl === apiUrl;
+          if (!hasCompatibleMarkets && hasHoldingsNeedingMarks) {
             try {
               const marketSnapshot = await client.fetchMarkets(signal);
               const latestPost = usePredictionsStore.getState();
