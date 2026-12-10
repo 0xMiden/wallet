@@ -75,12 +75,33 @@ jest.mock('lib/markets/kline-cache-read', () => ({
   useCachedSpotSparklines: jest.fn(() => undefined)
 }));
 
+const mockSearchCalls = jest.fn();
+jest.mock('lib/markets/selectors', () => {
+  const actual = jest.requireActual<typeof import('lib/markets/selectors')>('lib/markets/selectors');
+  return {
+    ...actual,
+    selectUnifiedSearchResults: (...args: Parameters<typeof actual.selectUnifiedSearchResults>) => {
+      mockSearchCalls(...args);
+      return actual.selectUnifiedSearchResults(...args);
+    }
+  };
+});
+
+let mockPerpsRootRenderCount = 0;
+let mockPredictionsRootRenderCount = 0;
+
 jest.mock('screens/perps/PerpsRoot', () => ({
-  PerpsRoot: () => <div data-testid="mock-perps-root" />
+  PerpsRoot: () => {
+    mockPerpsRootRenderCount += 1;
+    return <div data-testid="mock-perps-root" />;
+  }
 }));
 
 jest.mock('screens/predictions/PredictionsRoot', () => ({
-  PredictionsRoot: () => <div data-testid="mock-predictions-root" />
+  PredictionsRoot: () => {
+    mockPredictionsRootRenderCount += 1;
+    return <div data-testid="mock-predictions-root" />;
+  }
 }));
 
 describe('MarketsRoot', () => {
@@ -102,6 +123,9 @@ describe('MarketsRoot', () => {
   });
 
   beforeEach(() => {
+    mockSearchCalls.mockClear();
+    mockPerpsRootRenderCount = 0;
+    mockPredictionsRootRenderCount = 0;
     useMarketsWatchlistStore.setState({ hydrated: true, items: [], recentSearches: [], activeLens: 'pulse' });
   });
 
@@ -327,5 +351,41 @@ describe('MarketsRoot', () => {
     });
     unmount();
     expect(useMarketsWatchlistStore.getState().routeLensOverride).toBeNull();
+  });
+
+  it('skips unified search calculation while search is closed and preserves PerpsRoot/PredictionsRoot identity across catalog ticks', () => {
+    mockCatalog.perpsAvailable = true;
+    mockCatalog.predictionsAvailable = true;
+    const origSpotRows = mockCatalog.spotRows;
+    const origTokenPrices = mockCatalog.tokenPrices;
+
+    try {
+      const { rerender } = render(<MarketsRoot />);
+      expect(mockSearchCalls).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('markets-lens-perps'));
+      expect(mockPerpsRootRenderCount).toBe(1);
+
+      mockCatalog.spotRows = [...origSpotRows];
+      mockCatalog.tokenPrices = { ETH: { usd: 3600 } };
+      rerender(<MarketsRoot />);
+      expect(mockSearchCalls).not.toHaveBeenCalled();
+      expect(mockPerpsRootRenderCount).toBe(1);
+
+      fireEvent.click(screen.getByTestId('markets-lens-predictions'));
+      expect(mockPredictionsRootRenderCount).toBe(1);
+
+      mockCatalog.spotRows = [...origSpotRows];
+      mockCatalog.tokenPrices = { ETH: { usd: 3700 } };
+      rerender(<MarketsRoot />);
+      expect(mockSearchCalls).not.toHaveBeenCalled();
+      expect(mockPredictionsRootRenderCount).toBe(1);
+
+      fireEvent.click(screen.getByTestId('markets-search-toggle'));
+      expect(mockSearchCalls).toHaveBeenCalledTimes(1);
+    } finally {
+      mockCatalog.spotRows = origSpotRows;
+      mockCatalog.tokenPrices = origTokenPrices;
+    }
   });
 });

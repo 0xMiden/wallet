@@ -218,4 +218,23 @@ describe('MarketLensPanes', () => {
     expect(rootEl.style.display).toBe('');
     expect(pulsePane.scrollTop).toBe(275);
   });
+
+  it('does not re-render active pane child when panes array recreates with a memoized JSX node', () => {
+    let perpsRenders = 0;
+    const PerpsSpy: React.FC = () => {
+      perpsRenders += 1;
+      return <div data-testid="perps-spy" />;
+    };
+    const stablePerpsNode = <PerpsSpy />;
+    const makePanes = (tick: number): readonly MarketLensPaneDescriptor[] => [
+      { id: 'pulse', render: () => <div data-testid="pulse-body">{tick}</div> },
+      { id: 'perps', render: () => stablePerpsNode }
+    ];
+
+    const { rerender } = render(<MarketLensPanes panes={makePanes(1)} activeLens="perps" searchActive={false} />);
+    expect(perpsRenders).toBe(1);
+
+    rerender(<MarketLensPanes panes={makePanes(2)} activeLens="perps" searchActive={false} />);
+    expect(perpsRenders).toBe(1);
+  });
 });

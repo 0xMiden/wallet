@@ -154,17 +154,29 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
   const displayPrices = useMemo(() => selectDisplayQuotes(tokenPrices, cachedQuotes), [cachedQuotes, tokenPrices]);
 
   const searchActive = searchOpen || searchQuery.trim().length > 0;
+  const emptySearchOutput = useMemo(() => ({ results: [], counts: { all: 0, spot: 0, perps: 0, predictions: 0 } }), []);
 
   const searchOutput = useMemo(
     () =>
-      selectUnifiedSearchResults(searchQuery, {
-        spot: spotRows,
-        perps: perpsMarkets,
-        predictions: predictionMarkets,
-        perpsAvailable,
-        predictionsAvailable
-      }),
-    [perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, searchQuery, spotRows]
+      searchActive
+        ? selectUnifiedSearchResults(searchQuery, {
+            spot: spotRows,
+            perps: perpsMarkets,
+            predictions: predictionMarkets,
+            perpsAvailable,
+            predictionsAvailable
+          })
+        : emptySearchOutput,
+    [
+      emptySearchOutput,
+      perpsAvailable,
+      perpsMarkets,
+      predictionMarkets,
+      predictionsAvailable,
+      searchActive,
+      searchQuery,
+      spotRows
+    ]
   );
 
   const multiLens = availableIds.length > 1;
@@ -238,6 +250,9 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [availableIds, handleSearchEscape, isCommand, searchActive, selectLens]);
 
+  const perpsPane = useMemo(() => <PerpsRoot />, []);
+  const predictionsPane = useMemo(() => <PredictionsRoot />, []);
+
   const panes = useMemo<MarketLensPaneDescriptor[]>(() => {
     const list: MarketLensPaneDescriptor[] = [
       {
@@ -260,10 +275,10 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       }
     ];
     if (perpsAvailable) {
-      list.push({ id: 'perps', render: () => <PerpsRoot /> });
+      list.push({ id: 'perps', render: () => perpsPane });
     }
     if (predictionsAvailable) {
-      list.push({ id: 'predictions', render: () => <PredictionsRoot /> });
+      list.push({ id: 'predictions', render: () => predictionsPane });
     }
     return list;
   }, [
@@ -271,8 +286,10 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
     hideBalances,
     perpsAvailable,
     perpsMarkets,
+    perpsPane,
     predictionMarkets,
     predictionsAvailable,
+    predictionsPane,
     selectLens,
     spotRows
   ]);
