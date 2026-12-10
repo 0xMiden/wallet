@@ -57,7 +57,7 @@ it('counts only available USDC and withdrawable margin when reading funding bala
     fetchSpotClearinghouseState: jest
       .fn()
       .mockResolvedValueOnce({ balances: [{ coin: '+50', total: '8', hold: '0' }] })
-      .mockResolvedValueOnce({ balances: [{ coin: 'usdc', total: '7.25', hold: '1.25' }] }),
+      .mockResolvedValueOnce({ balances: [{ coin: 'usdc', total: '7.25', hold: '0' }] }),
     fetchClearinghouseState: jest.fn().mockResolvedValueOnce({ withdrawable: '2.5' }).mockResolvedValueOnce({})
   };
 

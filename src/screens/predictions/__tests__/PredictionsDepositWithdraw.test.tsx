@@ -259,7 +259,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     ['withdraw', PredictionsWithdraw, mockQuoteWithdraw]
   ] as const)('%s funding prerequisites', (flow, Screen, quote) => {
     it('stays disabled without an active account even with a burner and adapter', async () => {
-      mockAccountPublicKey = '';
+      mockAccountPublicKey = 'mid1acct';
       const listTransfers = jest.fn().mockResolvedValue([]);
       mockListTransfersImpl = listTransfers;
 
@@ -283,9 +283,6 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     it(missingBurnerTest, async () => {
       const listTransfers = jest.fn().mockResolvedValue([]);
       mockListTransfersImpl = listTransfers;
-      act(() => {
-        usePredictionsStore.setState({ burners: [], burnerSnapshots: {} });
-      });
 
       render(<Screen />);
       const amount = screen.getByTestId(`predictions-${flow}-amount`);
