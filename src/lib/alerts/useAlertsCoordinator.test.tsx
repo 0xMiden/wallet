@@ -294,6 +294,28 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
+  it('cleans up a late pending device registration after opting out', async () => {
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+
+    render(<CoordinatorHarness />);
+    await act(async () => {});
+    expect(mockUnregisterDevice).not.toHaveBeenCalled();
+
+    const deviceId = 'dev_late_permission';
+    act(() => {
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: false,
+        deviceId,
+        pendingUnregisterDeviceId: deviceId
+      });
+    });
+
+    await waitFor(() => {
+      expect(mockUnregisterDevice.mock.calls.map(([, target]) => target)).toEqual([deviceId]);
+    });
+  });
+
   it('evaluates spot pct, perps, and prediction market rules directly and consumes pending deep links', async () => {
     const sink = jest.fn();
     registerPlatformNotificationSink(sink);

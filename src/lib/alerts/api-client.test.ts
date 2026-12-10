@@ -1164,6 +1164,36 @@ describe('alerts API client & triple-gate zero egress', () => {
       expect(fetchMock.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/v1/devices')).toHaveLength(1);
     });
 
+    type ConsentRequest = Pick<ReturnType<typeof setup>, 'client' | 'context'>;
+
+    const remoteActions = [
+      { action: 'delete rule', send: ({ client, context }: ConsentRequest) => client.deleteRule(context, 'rule') },
+      {
+        action: 'snooze rule',
+        send: ({ client, context }: ConsentRequest) => client.snoozeRule(context, 'rule', 60_000)
+      },
+      {
+        action: 'reactivate rule',
+        send: ({ client, context }: ConsentRequest) => client.reactivateRule(context, 'rule')
+      },
+      { action: 'fetch inbox', send: ({ client, context }: ConsentRequest) => client.fetchInbox(context) },
+      { action: 'ack inbox', send: ({ client, context }: ConsentRequest) => client.ackInbox(context, ['event']) }
+    ];
+
+    it.each(remoteActions)('stops $action when consent changes during login signing', async ({ send }) => {
+      const request = setup({
+        signer: {
+          signLogin: async () => {
+            useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+            return 'sig_consent';
+          }
+        }
+      });
+
+      await send(request);
+      expect(request.fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/v1/auth/nonce']);
+    });
+
     it('sends current lockscreen privacy and quiet hours if they change during authentication', async () => {
       const quietHours = { enabled: true, startMin: 1320, endMin: 420, allowUrgent: true, timezone: 'UTC' };
       const { client, context, fetchMock } = setup({

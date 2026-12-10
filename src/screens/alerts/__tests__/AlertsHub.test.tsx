@@ -434,6 +434,61 @@ describe('AlertsHub', () => {
     expect(useAlertsStore.getState().preferences.privacyMode).toBe('rich');
   });
 
+  it.each([
+    { match: 'local ID', useAlias: false },
+    { match: 'remote alias', useAlias: true }
+  ])('preserves a rearmed rule when snoozing an old inbox event by $match', async ({ useAlias }) => {
+    const store = useAlertsStore.getState();
+    store.setPreferences({ remotePushOptIn: true });
+    const remoteRuleId = 'remote_btc';
+    const rule = store.addRule({
+      id: 'local_btc',
+      remoteRuleId,
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      accountPublicKey: ACCOUNT_PUBKEY,
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '105000' }
+    });
+    store.recordInboxItem(SCOPE, {
+      id: 'evt-old-arm',
+      notificationId: 11,
+      dedupKey: 'old-arm',
+      ruleId: useAlias ? remoteRuleId : rule.id,
+      ruleArmRev: rule.armRevision,
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'normal',
+      network: 'mainnet',
+      redactedTitle: 'Price Alert',
+      redactedBody: 'Open Bread',
+      detailedTitle: 'BTC crossed $105,000',
+      detailedBody: 'Target hit',
+      route: '/alerts',
+      createdAt: Date.now()
+    });
+    store.toggleRuleStatus(SCOPE, rule.id);
+    store.toggleRuleStatus(SCOPE, rule.id);
+    const rearmed = useAlertsStore.getState().rulesByScope[SCOPE]![0]!;
+    expect(rearmed.armRevision).toBeGreaterThan(rule.armRevision!);
+
+    mockSearch = '?tab=inbox';
+    const snoozeRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'snoozeRule').mockResolvedValue(true);
+    try {
+      render(<AlertsHub />);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-old-arm'));
+      });
+
+      const current = useAlertsStore.getState().rulesByScope[SCOPE]?.find(item => item.id === rule.id);
+      expect(current?.snoozedUntilMs).toBeUndefined();
+      expect(current?.clientRevision).toBe(rearmed.clientRevision);
+      expect(snoozeRemoteSpy).not.toHaveBeenCalled();
+    } finally {
+      snoozeRemoteSpy.mockRestore();
+    }
+  });
+
   it('covers Inbox mark-all-read/focus-mute resume/cancel-clear and Rules unsnooze, remote sync, guardrail toggle, and perps/pred edit', async () => {
     const deleteRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'deleteRule').mockResolvedValue(true);
     const snoozeRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'snoozeRule').mockResolvedValue(true);

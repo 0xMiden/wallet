@@ -387,6 +387,7 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     expect(updatedSpot.status).toBe('triggered');
     expect(updatedSpot.triggerCount).toBe(1);
     expect(updatedSpot.lastTriggeredAt).toBe(2000);
+    expect(updatedSpot.clientRevision).toBe(spotRule.clientRevision);
     expect(useAlertsStore.getState().isRuleArmed(spotRule.id)).toBe(false);
 
     // Repeating rule stays active on remote fire

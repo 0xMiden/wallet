@@ -1150,6 +1150,231 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(seenSignals.every(Boolean)).toBe(true);
   });
 
+  it('retains the cursor before the first rule on a page deferred by the market budget', async () => {
+    const auth = await loginAs(makeIdentity(92));
+    const { publicKeyB64Url } = makeDeviceE2eeKeyPair();
+    const registration = await req(
+      'PUT',
+      '/v1/devices',
+      { deviceId: 'budget_device', platform: 'ios', privacyMode: 'private', e2eePublicKey: publicKeyB64Url },
+      auth.accessToken
+    );
+    expect(registration.status).toBe(200);
+
+    const insertRule = d1.db.prepare(
+      `INSERT INTO rules (profile_id, rule_id, kind, category, network, status, params_json, created_at, updated_at)
+       VALUES (?, ?, 'spot_price_target', 'prices', 'mainnet', 'active', ?, ?, ?)`
+    );
+    for (let index = 1; index <= 500; index += 1) {
+      insertRule.run(
+        auth.profileId,
+        `rule_${String(index).padStart(4, '0')}`,
+        JSON.stringify({ symbol: 'BTC', direction: 'above', targetPrice: '9999999' }),
+        nowMs,
+        nowMs
+      );
+    }
+    insertRule.run(
+      auth.profileId,
+      'rule_0501',
+      JSON.stringify({ symbol: 'ETH', direction: 'above', targetPrice: '2000' }),
+      nowMs,
+      nowMs
+    );
+
+    let wallNow = nowMs;
+    const wallClock = jest.spyOn(Date, 'now').mockImplementation(() => wallNow);
+    const queries: Array<string | null> = [];
+    const fetchPage: typeof fetch = async input => {
+      const symbols = new URL(String(input)).searchParams.get('symbols');
+      queries.push(symbols);
+      if (symbols === '["BTCUSDT"]') {
+        wallNow += 26_000;
+        return Response.json([{ symbol: 'BTCUSDT', lastPrice: '90000' }]);
+      }
+      if (symbols === '["ETHUSDT"]') {
+        return Response.json([{ symbol: 'ETHUSDT', lastPrice: '3000' }]);
+      }
+      return new Response(null, { status: 500 });
+    };
+
+    try {
+      const first = await evaluateActiveRules(d1, env, undefined, nowMs, transports, fetchPage);
+      expect(first.triggered).toBe(0);
+      expect(queries).toEqual(['["BTCUSDT"]']);
+      const checkpoint = d1.db.prepare("SELECT cursor_rule_id FROM cron_progress WHERE job_name = 'evaluator'").get();
+      wallNow += 60_000;
+      const next = await evaluateActiveRules(d1, env, undefined, nowMs + 60_000, transports, fetchPage);
+
+      expect(checkpoint).toEqual({ cursor_rule_id: 'rule_0500' });
+      expect(next.triggered).toBe(1);
+      expect(queries).toEqual(['["BTCUSDT"]', '["ETHUSDT"]']);
+      expect(d1.db.prepare('SELECT rule_id FROM inbox_events').all()).toEqual([{ rule_id: 'rule_0501' }]);
+    } finally {
+      wallClock.mockRestore();
+    }
+  });
+
+  it.each(['privacy downgrade', 'token rotation'])(
+    'honors a device %s made after committing an inbox event',
+    async change => {
+      const auth = await loginAs(makeIdentity(92));
+      const { publicKeyB64Url } = makeDeviceE2eeKeyPair();
+      const registration = {
+        deviceId: 'changed_registration',
+        platform: 'ios',
+        privacyMode: 'rich',
+        e2eePublicKey: publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      };
+      expect((await req('PUT', '/v1/devices', registration, auth.accessToken)).status).toBe(200);
+      const rule = {
+        id: 'registration_price_rule',
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100' },
+        updatedAt: nowMs
+      };
+      expect((await req('PUT', '/v1/rules/sync', { rules: [rule] }, auth.accessToken)).status).toBe(200);
+
+      let registrationStatus: number | undefined;
+      const dispatchDb: D1Database = {
+        prepare: d1.prepare.bind(d1),
+        dump: d1.dump.bind(d1),
+        exec: d1.exec.bind(d1),
+        withSession: d1.withSession.bind(d1),
+        batch: async <T = unknown>(statements: D1PreparedStatement[]) => {
+          const result = await d1.batch<T>(statements);
+          const changed = await req(
+            'PUT',
+            '/v1/devices',
+            change === 'privacy downgrade'
+              ? { ...registration, privacyMode: 'private' }
+              : { ...registration, pushToken: VALID_APNS_TOKEN_B },
+            auth.accessToken
+          );
+          registrationStatus = changed.status;
+          return result;
+        }
+      };
+      const priceFetch: typeof fetch = async () => Response.json([{ symbol: 'BTCUSDT', lastPrice: '200' }]);
+      const result = await evaluateActiveRules(dispatchDb, env, undefined, nowMs, transports, priceFetch);
+
+      expect(result.triggered).toBe(1);
+      expect(registrationStatus).toBe(200);
+      expect(d1.db.prepare('SELECT rule_id FROM inbox_events').all()).toEqual([{ rule_id: rule.id }]);
+      if (change === 'privacy downgrade') {
+        expect(apnsCalls.map(call => call.body.aps.alert.title)).not.toContain('BTC price alert');
+        expect(apnsCalls.map(call => call.body.route).filter(route => route !== '/alerts')).toEqual([]);
+      } else {
+        expect(apnsCalls.filter(call => call.url.endsWith(VALID_APNS_TOKEN_A))).toEqual([]);
+      }
+    }
+  );
+
+  it('keeps an APNs token replaced while the provider rejects the old token', async () => {
+    const auth = await loginAs(makeIdentity(92));
+    const { publicKeyB64Url } = makeDeviceE2eeKeyPair();
+    const registration = {
+      deviceId: 'rotated_registration',
+      platform: 'ios',
+      privacyMode: 'private',
+      e2eePublicKey: publicKeyB64Url,
+      pushToken: VALID_APNS_TOKEN_DEAD
+    };
+    expect((await req('PUT', '/v1/devices', registration, auth.accessToken)).status).toBe(200);
+
+    let registrationStatus: number | undefined;
+    const dispatch = await dispatchEventToProfileDevices(
+      d1,
+      env,
+      {
+        profileId: auth.profileId,
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: 'Bread Alert',
+        redactedBody: 'A price alert you set just triggered.',
+        detailedTitle: 'Price alert',
+        detailedBody: 'The configured price target was reached.',
+        route: '/alerts'
+      },
+      nowMs,
+      {
+        apns: async (url, init) => {
+          const changed = await req(
+            'PUT',
+            '/v1/devices',
+            { ...registration, pushToken: VALID_APNS_TOKEN_B },
+            auth.accessToken
+          );
+          registrationStatus = changed.status;
+          return transports.apns(url, init);
+        }
+      }
+    );
+
+    expect(dispatch.deliveredDevices).toBe(0);
+    expect(apnsCalls.map(call => call.url)).toEqual([expect.stringMatching(new RegExp(`${VALID_APNS_TOKEN_DEAD}$`))]);
+    expect(registrationStatus).toBe(200);
+    expect(d1.db.prepare('SELECT push_token FROM devices WHERE device_id = ?').get(registration.deviceId)).toEqual({
+      push_token: VALID_APNS_TOKEN_B
+    });
+  });
+
+  it('does not fire a stale cooldown snapshot after an overlapping internal evaluation', async () => {
+    const auth = await loginAs(makeIdentity(92));
+    const { publicKeyB64Url } = makeDeviceE2eeKeyPair();
+    const registration = await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'cooldown_device',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      },
+      auth.accessToken
+    );
+    expect(registration.status).toBe(200);
+    const rule = {
+      id: 'overlapping_cooldown_rule',
+      kind: 'spot_pct_move_24h',
+      category: 'prices',
+      network: 'mainnet',
+      params: { symbol: 'BTC', direction: 'up', thresholdPct: 5 },
+      cooldownSec: 60,
+      updatedAt: nowMs
+    };
+    expect((await req('PUT', '/v1/rules/sync', { rules: [rule] }, auth.accessToken)).status).toBe(200);
+
+    const cronTime = nowMs;
+    let override: Awaited<ReturnType<typeof req>> | undefined;
+    const priceFetch: typeof fetch = async () => {
+      nowMs = cronTime + 1000;
+      override = await req(
+        'POST',
+        '/_internal/evaluate',
+        { spotPrices: { BTC: { price: 90_000, pct24h: 10 } } },
+        undefined,
+        { 'x-internal-eval-token': 'eval_secret_123' }
+      );
+      return Response.json([{ symbol: 'BTCUSDT', lastPrice: '90000', priceChangePercent: '10' }]);
+    };
+    const cron = await evaluateActiveRules(d1, env, undefined, cronTime, transports, priceFetch);
+
+    expect(override?.status).toBe(200);
+    expect(override?.json.triggered).toBe(1);
+    expect(cron.triggered).toBe(0);
+    expect(d1.db.prepare('SELECT rule_id FROM inbox_events').all()).toEqual([{ rule_id: rule.id }]);
+    expect(apnsCalls).toHaveLength(1);
+    expect(d1.db.prepare('SELECT last_fired_at FROM rules WHERE rule_id = ?').get(rule.id)).toEqual({
+      last_fired_at: cronTime + 1000
+    });
+  });
+
   it('resolves HIP-4 outcomeMeta+spotMetaAndAssetCtxs, isolates mainnet/testnet data without fallback, and dedups fills per network+burner', async () => {
     const idMain = makeIdentity(93);
     const idTest = makeIdentity(94);
@@ -3488,6 +3713,64 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       await snoozeFromInbox(2);
       expect(storedRule()).toMatchObject({ snoozed_until: null });
       expect((await snoozeFromInbox(3)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ snoozed_until: nowMs + 60_000 });
+    });
+
+    it('preserves newer sync membership when an older snapshot arrives', async () => {
+      const { auth, rule } = await setupRule();
+      const previous = { ...rule, id: 'r_previous' };
+      const added = { ...rule, id: 'r_added', clientRevision: 3, armRevision: 3 };
+      const sync = (snapshotRevision: number, rules: (typeof rule)[]) =>
+        req('PUT', '/v1/rules/sync', { deviceId, snapshotRevision, rules }, auth.accessToken);
+
+      expect((await sync(2, [rule, previous])).status).toBe(200);
+      expect((await sync(3, [rule, added])).status).toBe(200);
+      expect((await sync(2, [rule, previous])).status).toBe(200);
+
+      const rows = d1.db
+        .prepare('SELECT rule_id FROM rules WHERE profile_id = ? ORDER BY rule_id')
+        .all(auth.profileId);
+      expect(rows).toEqual([{ rule_id: added.id }, { rule_id: rule.id }]);
+    });
+
+    it('keeps a newer versioned rule after a stale direct deletion', async () => {
+      const { auth, storedRule } = await setupRule('active', 3, 3);
+      const result = await req('DELETE', rulePath, { clientRevision: 2 }, auth.accessToken);
+
+      expect(result.status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'active' });
+    });
+
+    it('snoozes the matching inbox arm with a newer client revision', async () => {
+      const { auth, storedRule } = await setupRule('active', 4, 3);
+      const snooze = (clientRevision: number, expectedArmRevision: number) =>
+        req('POST', `${rulePath}/snooze`, { durationMs: 60_000, clientRevision, expectedArmRevision }, auth.accessToken);
+
+      await snooze(5, 2);
+      expect(storedRule()).toMatchObject({ snoozed_until: null });
+      await snooze(3, 3);
+      expect(storedRule()).toMatchObject({ snoozed_until: null });
+      expect((await snooze(5, 3)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ snoozed_until: nowMs + 60_000 });
+    });
+
+    it('keeps a remote inbox snooze when the matching reactivation snapshot arrives', async () => {
+      const { auth, rule, sendRule, storedRule } = await setupRule('triggered');
+      const reactivated = { ...rule, status: 'active', clientRevision: 2, armRevision: 2 };
+
+      expect(
+        (await req(
+          'POST', `${rulePath}/reactivate`, { reactivatedAt: nowMs, clientRevision: 2, armRevision: 2 }, auth.accessToken
+        )).status
+      ).toBe(200);
+      expect(
+        (await req(
+          'POST', `${rulePath}/snooze`, { durationMs: 60_000, expectedArmRevision: 2 }, auth.accessToken
+        )).status
+      ).toBe(200);
+      expect(storedRule()).toMatchObject({ snoozed_until: nowMs + 60_000 });
+
+      expect((await sendRule(reactivated)).status).toBe(200);
       expect(storedRule()).toMatchObject({ snoozed_until: nowMs + 60_000 });
     });
 

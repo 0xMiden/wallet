@@ -5,6 +5,7 @@ import {
   flushAlertsPersistence,
   selectUnreadAlertCount,
   selectUrgentUnreadCount,
+  type AddAlertRuleInput,
   useAlertsStore
 } from './store';
 
@@ -113,6 +114,76 @@ describe('alerts persisted store', () => {
       armRevision: Math.max(popupRule.armRevision!, panelRule.armRevision!)
     });
     expect(newerStore.getState().isRuleArmed(initial.id)).toBe(true);
+  });
+
+  it('preserves rule membership when a stale window saves an unrelated preference', async () => {
+    const scope = buildAlertScopeKey('pk_membership', 'mainnet');
+    const input: AddAlertRuleInput<'spot_price_target'> = {
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      accountPublicKey: 'pk_membership',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+    };
+    useAlertsStore.getState().addRule({ ...input, id: 'removed_rule' });
+    await flushAlertsPersistence();
+
+    await jest.isolateModulesAsync(async () => {
+      const staleWindow = jest.requireActual<typeof import('./store')>('./store');
+      await staleWindow.useAlertsStore.getState().hydrate();
+
+      useAlertsStore.getState().deleteRule(scope, 'removed_rule');
+      useAlertsStore.getState().addRule({ ...input, id: 'added_rule' });
+      await flushAlertsPersistence();
+
+      staleWindow.useAlertsStore.getState().setPreferences({ privacyMode: 'rich' });
+      await staleWindow.flushAlertsPersistence();
+    });
+
+    await jest.isolateModulesAsync(async () => {
+      const freshWindow = jest.requireActual<typeof import('./store')>('./store');
+      await freshWindow.useAlertsStore.getState().hydrate();
+      const persisted = freshWindow.useAlertsStore.getState();
+      expect(persisted.preferences.privacyMode).toBe('rich');
+      expect(persisted.rulesByScope[scope]?.map(rule => rule.id)).toEqual(['added_rule']);
+    });
+  });
+
+  it('assigns a usable arm to a legacy rule when snoozing it', async () => {
+    const accountPublicKey = 'pk_legacy';
+    const scope = buildAlertScopeKey(accountPublicKey, 'mainnet');
+    mockStorage.set(ALERTS_STORE_STORAGE_KEY, {
+      version: 1,
+      rulesByScope: {
+        [scope]: [
+          {
+            id: 'legacy_rule',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            accountPublicKey,
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+            cooldownSec: 300,
+            triggerCount: 0,
+            createdAt: 1000,
+            updatedAt: 1000
+          }
+        ]
+      }
+    });
+    await useAlertsStore.getState().hydrate();
+
+    useAlertsStore.getState().snoozeRule(scope, 'legacy_rule', 60_000, 2000);
+
+    const snoozed = useAlertsStore.getState().rulesByScope[scope]?.[0];
+    expect(snoozed).toMatchObject({
+      status: 'active',
+      snoozedUntilMs: 62_000,
+      clientRevision: expect.any(Number),
+      armRevision: expect.any(Number)
+    });
+    expect(snoozed?.armRevision).toBeGreaterThan(0);
   });
 
   it('isolates rules and inbox items per (account, network) scope and enforces 50-rule / 100-inbox caps', async () => {
