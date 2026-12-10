@@ -29,6 +29,7 @@ import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { readWithOwnRpcClient } from 'lib/usdcx/rpc-client';
 
 import { deriveSlotMaterial, normalizeAccountHex15 } from './crypto';
+import { ClaimPacketStatusUnavailableError } from './errors';
 import { loadClaimPacketScript } from './script';
 import type { IClaimPacketSlotRecord, ParsedClaimLinkPayload } from './types';
 
@@ -237,12 +238,13 @@ export async function withClaimRpcClient<T>(read: (rpcClient: RpcClient | undefi
 
 /**
  * Checks nullifier spent status and note inclusion via RPC in batch, returning an
- * empty map when `rpcClient` is unavailable or the nullifier query fails.
+ * empty map when `rpcClient` is unavailable. Recipient checks can distinguish a nullifier query failure.
  */
 export async function checkPacketSlotStatuses(params: {
   slots: readonly { noteId: string; nullifierHex: string }[];
   createdAtBlock: number;
   rpcClient?: RpcClient;
+  requireNullifierStatus?: boolean;
 }): Promise<Map<string, SlotStatusCheckResult>> {
   const { slots, createdAtBlock, rpcClient } = params;
   const results = new Map<string, SlotStatusCheckResult>();
@@ -258,6 +260,7 @@ export async function checkPacketSlotStatuses(params: {
   try {
     nullifierUpdates = await rpcClient.getNullifierCommitHeights(nullifierWords, scanFrom);
   } catch {
+    if (params.requireNullifierStatus) throw new ClaimPacketStatusUnavailableError();
     return results;
   }
   const fetchedNotes = await rpcClient.getNotesById(noteIds).catch(() => []);

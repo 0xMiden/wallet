@@ -3070,6 +3070,7 @@
   "redPacketsClaimPlaceholder": "https://bread.miden.xyz/claim#v=1&p=...",
   "redPacketsClaimQueuedBody": "Your claim proof is being generated locally on your device.",
   "redPacketsClaimQueuedTitle": "Claim queued locally",
+  "redPacketsClaimStatusUnavailable": "Couldn’t check this Red Packet. Try again.",
   "redPacketsClaimTitle": "Claim Red Packet",
   "redPacketsCreateCta": "Create",
   "redPacketsCreateFailed": "Failed to create Red Packet",

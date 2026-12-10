@@ -10,7 +10,8 @@ import {
   ClaimPacketAlreadyClaimedError,
   ClaimPacketExpiredError,
   ClaimPacketPayloadError,
-  ClaimPacketSpentError
+  ClaimPacketSpentError,
+  ClaimPacketStatusUnavailableError
 } from './errors';
 import {
   getClaimPacketSyncHeight,
@@ -1049,7 +1050,7 @@ describe('claim-links queue orchestration', () => {
       else process.env.MIDEN_USE_MOCK_CLIENT = prevMock;
     }
 
-    // Real checkPacketSlotStatuses rejecting getNullifierCommitHeights falls through to expiry & reclaim fallback
+    // A failed live nullifier read is inconclusive for recipients and keeps the sender's fallback.
     const actualTransport = jest.requireActual<typeof import('./transport')>('./transport');
     const prevCheckMock = jest.mocked(checkPacketSlotStatuses).getMockImplementation();
     jest.mocked(checkPacketSlotStatuses).mockImplementation(params => actualTransport.checkPacketSlotStatuses(params));
@@ -1064,14 +1065,14 @@ describe('claim-links queue orchestration', () => {
       };
       jest.mocked(sdkLazy.RpcClient).mockImplementationOnce(() => rpcNullifierFail);
       expect(await inspectClaimPacketAvailability(expiryPayload)).toEqual({
-        state: 'expired',
+        state: 'unavailable',
         remainingSlots: 0,
         totalSlots: 2
       });
 
       jest.mocked(sdkLazy.RpcClient).mockImplementationOnce(() => rpcNullifierFail);
       await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload: expiryPayload })).rejects.toThrow(
-        ClaimPacketExpiredError
+        ClaimPacketStatusUnavailableError
       );
 
       const reclaimPacket = {

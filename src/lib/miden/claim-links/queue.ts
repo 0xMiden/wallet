@@ -14,7 +14,8 @@ import {
   ClaimPacketAlreadyClaimedError,
   ClaimPacketExpiredError,
   ClaimPacketPayloadError,
-  ClaimPacketSpentError
+  ClaimPacketSpentError,
+  ClaimPacketStatusUnavailableError
 } from './errors';
 import { selectCandidateSlotOrder, toClaimPacketBackupHeader } from './lifecycle';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
@@ -74,7 +75,7 @@ async function triggerRedPacketTransactionProcessing(): Promise<void> {
 }
 
 export interface ClaimPacketAvailability {
-  state: 'available' | 'already-claimed' | 'all-claimed' | 'expired';
+  state: 'available' | 'already-claimed' | 'all-claimed' | 'expired' | 'unavailable';
   remainingSlots: number;
   totalSlots: number;
 }
@@ -109,15 +110,21 @@ async function resolvePacketSlotAvailability(
   reclaimHeight: number
 ): Promise<{ availability: ClaimPacketAvailability; statuses: Map<string, SlotStatusCheckResult> | undefined }> {
   const totalSlots = reconstructedSlots.length;
+  let lookupFailed = false;
   const statuses = await withClaimRpcClient(rpcClient =>
     rpcClient
       ? checkPacketSlotStatuses({
           slots: reconstructedSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifierHex })),
           createdAtBlock,
-          rpcClient
+          rpcClient,
+          requireNullifierStatus: true
         })
       : Promise.resolve(undefined)
-  );
+  ).catch((error: unknown) => {
+    if (!(error instanceof ClaimPacketStatusUnavailableError)) throw error;
+    lookupFailed = true;
+    return undefined;
+  });
 
   if (statuses && statuses.size > 0) {
     const remainingSlots = reconstructedSlots.filter(s => !statuses.get(s.noteId.toLowerCase())?.isSpent).length;
@@ -138,7 +145,10 @@ async function resolvePacketSlotAvailability(
   }
 
   if (reclaimHeight > 0 && (await getClaimPacketSyncHeight()) >= reclaimHeight) {
-    return { availability: { state: 'expired', remainingSlots: 0, totalSlots }, statuses };
+    return {
+      availability: { state: lookupFailed ? 'unavailable' : 'expired', remainingSlots: 0, totalSlots },
+      statuses
+    };
   }
 
   return { availability: { state: 'available', remainingSlots: totalSlots, totalSlots }, statuses };
@@ -307,6 +317,9 @@ export async function queueClaimRedPacketTransaction(params: {
   }
   if (availability.state === 'all-claimed') {
     throw new ClaimPacketSpentError();
+  }
+  if (availability.state === 'unavailable') {
+    throw new ClaimPacketStatusUnavailableError();
   }
 
   const unclaimedIndices =

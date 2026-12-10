@@ -45,6 +45,13 @@ export class ClaimPacketExpiredError extends Error {
   }
 }
 
+export class ClaimPacketStatusUnavailableError extends Error {
+  constructor() {
+    super('Red Packet status is unavailable. Try again.');
+    this.name = 'ClaimPacketStatusUnavailableError';
+  }
+}
+
 export class ClaimPacketDelegationForbiddenError extends Error {
   constructor() {
     super('Secret claim transactions must be proven locally; delegated proving is forbidden');

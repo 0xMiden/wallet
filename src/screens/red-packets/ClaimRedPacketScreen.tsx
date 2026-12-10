@@ -12,7 +12,8 @@ import { TokenAmount } from 'components/ui/TokenAmount';
 import {
   ClaimPacketAlreadyClaimedError,
   ClaimPacketExpiredError,
-  ClaimPacketSpentError
+  ClaimPacketSpentError,
+  ClaimPacketStatusUnavailableError
 } from 'lib/miden/claim-links/errors';
 import { parseClaimLinkUrl, redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import {
@@ -95,6 +96,7 @@ export const ClaimRedPacketScreen: FC = () => {
         : availability?.state === 'expired'
           ? 'redPacketsErrorExpired'
           : null;
+  const statusUnavailable = availability?.state === 'unavailable';
 
   const previewAmount = parsedPayload
     ? resolvePayloadAmountDisplay(parsedPayload, allTokensMetadata, nativeFeeFaucetId)
@@ -127,6 +129,8 @@ export const ClaimRedPacketScreen: FC = () => {
         setErrorState({ id: 'redPacketsErrorAllClaimed', message: t('redPacketsErrorAllClaimed') });
       } else if (error instanceof ClaimPacketExpiredError) {
         setErrorState({ id: 'redPacketsErrorExpired', message: t('redPacketsErrorExpired') });
+      } else if (error instanceof ClaimPacketStatusUnavailableError) {
+        setAvailability({ state: 'unavailable', remainingSlots: 0, totalSlots: parsedPayload.slotCount });
       } else {
         setErrorState({
           id: 'redPacketsClaimFailed',
@@ -243,9 +247,14 @@ export const ClaimRedPacketScreen: FC = () => {
           </motion.div>
         )}
 
-        {blockedStatusErrorId && (
-          <Notice errorId={blockedStatusErrorId} tone="warning" role="status" data-testid="claim-status-banner">
-            {t(blockedStatusErrorId)}
+        {(blockedStatusErrorId || statusUnavailable) && (
+          <Notice
+            errorId={blockedStatusErrorId ?? undefined}
+            tone="warning"
+            role="status"
+            data-testid="claim-status-banner"
+          >
+            {t(blockedStatusErrorId ?? 'redPacketsClaimStatusUnavailable')}
           </Notice>
         )}
 
