@@ -197,9 +197,13 @@ final class PushAlertsLogicTests: XCTestCase {
             }, error: { _ in XCTFail("The explicit drain must succeed") }))
 
         func submit(_ id: String) {
-            plugin.dispatchOrBufferAction(PushAlertsActionEvent(
+            PushAlertsPlugin.dispatchOrBufferAction(PushAlertsActionEvent(
                 type: "navigate", route: "/alerts", alertId: nil, ruleId: nil, category: nil, notificationId: id
             ))
+        }
+        func submitFromColdStartDelegate(_ id: String) {
+            PushAlertsColdStartDelegate.shared.handleAction(actionIdentifier: UNNotificationDefaultActionIdentifier,
+                userInfo: ["route": "/alerts"], notificationIdentifier: id)
         }
 
         bridge.dispatchQueue.async {
@@ -223,15 +227,31 @@ final class PushAlertsLogicTests: XCTestCase {
         releaseReset.signal()
         await fulfillment(of: [nextAttached], timeout: 5)
 
+        submitFromColdStartDelegate("late_cold_start")
         for id in 1...20 { submit("live_\(id)") }
         bridge.dispatchQueue.async {
-            XCTAssertTrue(first.isEmpty, "An alert action reached the removed listener")
-            XCTAssertEqual(next, ["during_reset"] + (1...20).map { "live_\($0)" })
             plugin.consumePendingAction(consumeCall)
             plugin.removeAllListeners(removeCall)
             checked.fulfill()
         }
         await fulfillment(of: [checked], timeout: 5)
+        let expected = ["during_reset", "late_cold_start"] + (1...20).map { "live_\($0)" }
+        XCTAssertTrue(first.isEmpty, "An alert action reached the removed listener")
+        XCTAssertEqual(next, expected)
+
+        let reloaded = expectation(description: "WebView reset and next pending drain checked")
+        bridge.dispatchQueue.async { plugin.addListener(firstCall) }
+        plugin.removeAllListeners(nil)
+        submitFromColdStartDelegate("during_reload")
+        bridge.dispatchQueue.async {
+            plugin.addListener(nextCall)
+            plugin.consumePendingAction(consumeCall)
+            plugin.removeAllListeners(removeCall)
+            reloaded.fulfill()
+        }
+        await fulfillment(of: [reloaded], timeout: 5)
+        XCTAssertTrue(first.isEmpty, "An alert action reached the listener from the previous WebView")
+        XCTAssertEqual(next, expected + ["during_reload"])
     }
 
     func testExtractActionPayloadHandlesLegacyCapExtraColdStartNote() {
