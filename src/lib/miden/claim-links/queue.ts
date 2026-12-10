@@ -48,7 +48,6 @@ export interface QueueCreateRedPacketParams {
   memo?: string;
   displaySymbol?: string;
   displayDecimals?: number;
-  baseUrl?: string;
   delegateTransaction?: boolean;
 }
 
@@ -217,8 +216,7 @@ export async function queueCreateRedPacketTransaction(params: QueueCreateRedPack
       ...(params.feeDustPerSlot !== undefined ? { feeDustPerSlot: params.feeDustPerSlot.toString() } : {}),
       ...(params.memo !== undefined ? { memo: params.memo } : {}),
       ...(params.displaySymbol !== undefined ? { displaySymbol: params.displaySymbol } : {}),
-      ...(params.displayDecimals !== undefined ? { displayDecimals: params.displayDecimals } : {}),
-      ...(params.baseUrl !== undefined ? { baseUrl: params.baseUrl } : {})
+      ...(params.displayDecimals !== undefined ? { displayDecimals: params.displayDecimals } : {})
     }
   });
   if (response.type !== WalletMessageType.BuildClaimPacketCreateResponse) {

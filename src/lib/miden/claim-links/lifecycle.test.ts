@@ -298,6 +298,9 @@ describe('claim-links lifecycle & transport', () => {
     expect(res.secretBundle.slotKeysHex).toHaveLength(1);
     expect(res.shareUrls).toHaveLength(1);
     expect(buildShareUrlsForSecretBundle(res.secretBundle)).toEqual(res.shareUrls);
+    expect(
+      (buildShareUrlsForSecretBundle as (...args: unknown[]) => string[])(res.secretBundle, 'https://override.test')[0]
+    ).toMatch(/^https:\/\/bread\.miden\.xyz\/claim#v=1&p=/);
   });
 
   it('handles candidate ordering and builds consume request from link', async () => {

@@ -479,7 +479,7 @@ describe('claim-links binary payload codec & URL parser', () => {
     expect(ClaimLinks.extractClaimFragmentParams('v=1&p=AQID')).toBe('v=1&p=AQID');
     expect(ClaimLinks.extractClaimFragmentParams('unrecognized')).toBeNull();
 
-    const customUrl = encodeClaimLinkUrl(
+    const customUrl = (encodeClaimLinkUrl as (...args: unknown[]) => string)(
       {
         mode: 'individual',
         network: 'devnet',
@@ -494,7 +494,7 @@ describe('claim-links binary payload codec & URL parser', () => {
         amounts: [10n],
         keyBytes: KEY
       },
-      'https://bread.miden.xyz/claim///#stale'
+      'https://override.test///#stale'
     );
     expect(customUrl.startsWith('https://bread.miden.xyz/claim#v=1&p=')).toBe(true);
     expect(parseClaimLinkUrl(customUrl)?.feeDustPerSlot).toBeUndefined();

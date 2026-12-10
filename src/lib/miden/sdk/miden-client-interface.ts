@@ -2442,7 +2442,6 @@ export class MidenClientInterface {
       memo: input.memo,
       displaySymbol: input.displaySymbol,
       displayDecimals: input.displayDecimals,
-      baseUrl: input.baseUrl,
       assertLive
     });
   }

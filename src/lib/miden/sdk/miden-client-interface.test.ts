@@ -6267,6 +6267,7 @@ describe('MidenClientInterface', () => {
           feeDustPerSlot: 250n
         })
       );
+      expect(buildCreate.mock.calls[0]?.[0]).not.toHaveProperty('baseUrl');
     });
   });
 

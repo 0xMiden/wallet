@@ -21,7 +21,7 @@ import {
 } from './crypto';
 import { ClaimPacketPayloadError } from './errors';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
-import { DEFAULT_CLAIM_LINK_BASE_URL, encodeClaimLinkUrl, sanitizeClaimMemo } from './payload';
+import { encodeClaimLinkUrl, sanitizeClaimMemo } from './payload';
 import { loadClaimPacketScript } from './script';
 import { reconstructPacketSlotForReclaim, reconstructPacketSlotFromPayload } from './transport';
 import type {
@@ -52,7 +52,6 @@ export interface BuildCreateRedPacketParams {
   memo?: string;
   displaySymbol?: string;
   displayDecimals?: number;
-  baseUrl?: string;
   rng?: () => number;
   assertLive?: (step?: string) => void;
 }
@@ -82,7 +81,6 @@ export async function buildCreateRedPacketRequest(
     memo,
     displaySymbol,
     displayDecimals,
-    baseUrl = DEFAULT_CLAIM_LINK_BASE_URL,
     rng,
     assertLive
   } = params;
@@ -242,7 +240,7 @@ export async function buildCreateRedPacketRequest(
     createdAt: now
   };
 
-  const shareUrls = buildShareUrlsForSecretBundle(secretBundle, baseUrl);
+  const shareUrls = buildShareUrlsForSecretBundle(secretBundle);
 
   return {
     requestBytes,
@@ -253,10 +251,7 @@ export async function buildCreateRedPacketRequest(
   };
 }
 
-export function buildShareUrlsForSecretBundle(
-  bundle: ClaimPacketSecretBundle,
-  baseUrl = DEFAULT_CLAIM_LINK_BASE_URL
-): string[] {
+export function buildShareUrlsForSecretBundle(bundle: ClaimPacketSecretBundle): string[] {
   const amounts = bundle.amounts.map(a => BigInt(a));
 
   if (bundle.mode === 'individual') {
@@ -264,26 +259,23 @@ export function buildShareUrlsForSecretBundle(
       throw new ClaimPacketPayloadError('Individual secret bundle slotKeysHex length must match amounts length');
     }
     return bundle.slotKeysHex.map((keyHex, i) =>
-      encodeClaimLinkUrl(
-        {
-          mode: 'individual',
-          network: bundle.network,
-          slotCount: 1,
-          slotIndex: 0,
-          createdAtBlock: bundle.createdAtBlock,
-          reclaimHeight: bundle.reclaimHeight,
-          senderAccountIdHex: bundle.senderAccountIdHex,
-          faucetIdHex: bundle.faucetIdHex,
-          feeDustFaucetIdHex: bundle.feeDustFaucetIdHex,
-          feeDustPerSlot: bundle.feeDustPerSlot ? BigInt(bundle.feeDustPerSlot) : undefined,
-          amounts: [amounts[i]!],
-          keyBytes: hexToBytes(keyHex),
-          memo: bundle.memo,
-          previewSymbol: bundle.displaySymbol,
-          previewDecimals: bundle.displayDecimals
-        },
-        baseUrl
-      )
+      encodeClaimLinkUrl({
+        mode: 'individual',
+        network: bundle.network,
+        slotCount: 1,
+        slotIndex: 0,
+        createdAtBlock: bundle.createdAtBlock,
+        reclaimHeight: bundle.reclaimHeight,
+        senderAccountIdHex: bundle.senderAccountIdHex,
+        faucetIdHex: bundle.faucetIdHex,
+        feeDustFaucetIdHex: bundle.feeDustFaucetIdHex,
+        feeDustPerSlot: bundle.feeDustPerSlot ? BigInt(bundle.feeDustPerSlot) : undefined,
+        amounts: [amounts[i]!],
+        keyBytes: hexToBytes(keyHex),
+        memo: bundle.memo,
+        previewSymbol: bundle.displaySymbol,
+        previewDecimals: bundle.displayDecimals
+      })
     );
   }
 
@@ -292,26 +284,23 @@ export function buildShareUrlsForSecretBundle(
     throw new ClaimPacketPayloadError('Group secret bundle is missing slotKeysHex[0]');
   }
   return [
-    encodeClaimLinkUrl(
-      {
-        mode: 'group',
-        network: bundle.network,
-        slotCount: amounts.length,
-        slotIndex: 0,
-        createdAtBlock: bundle.createdAtBlock,
-        reclaimHeight: bundle.reclaimHeight,
-        senderAccountIdHex: bundle.senderAccountIdHex,
-        faucetIdHex: bundle.faucetIdHex,
-        feeDustFaucetIdHex: bundle.feeDustFaucetIdHex,
-        feeDustPerSlot: bundle.feeDustPerSlot ? BigInt(bundle.feeDustPerSlot) : undefined,
-        amounts,
-        keyBytes: hexToBytes(groupKeyHex),
-        memo: bundle.memo,
-        previewSymbol: bundle.displaySymbol,
-        previewDecimals: bundle.displayDecimals
-      },
-      baseUrl
-    )
+    encodeClaimLinkUrl({
+      mode: 'group',
+      network: bundle.network,
+      slotCount: amounts.length,
+      slotIndex: 0,
+      createdAtBlock: bundle.createdAtBlock,
+      reclaimHeight: bundle.reclaimHeight,
+      senderAccountIdHex: bundle.senderAccountIdHex,
+      faucetIdHex: bundle.faucetIdHex,
+      feeDustFaucetIdHex: bundle.feeDustFaucetIdHex,
+      feeDustPerSlot: bundle.feeDustPerSlot ? BigInt(bundle.feeDustPerSlot) : undefined,
+      amounts,
+      keyBytes: hexToBytes(groupKeyHex),
+      memo: bundle.memo,
+      previewSymbol: bundle.displaySymbol,
+      previewDecimals: bundle.displayDecimals
+    })
   ];
 }
 

@@ -538,9 +538,9 @@ describe('claim-links queue orchestration', () => {
       })
     ).rejects.toThrow(ClaimPacketPayloadError);
 
-    // Off-extension triggers startBackgroundTransactionProcessing + custom baseUrl forwarding
+    // Off-extension triggers startBackgroundTransactionProcessing without forwarding baseUrl
     mockIsExtension.mockReturnValue(false);
-    await queueCreateRedPacketTransaction({
+    await (queueCreateRedPacketTransaction as (...args: unknown[]) => Promise<unknown>)({
       accountId: SENDER,
       faucetId: FAUCET,
       totalAmount: 200n,
@@ -552,12 +552,12 @@ describe('claim-links queue orchestration', () => {
       baseUrl: 'https://custom.example/claim'
     });
     expect(mockStartBackgroundTxProcessing).toHaveBeenCalledTimes(1);
-    expect(mockIntercomRequest).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: WalletMessageType.BuildClaimPacketCreateRequest,
-        input: expect.objectContaining({ baseUrl: 'https://custom.example/claim' })
-      })
-    );
+    const lastCreateCall = mockIntercomRequest.mock.calls.at(-1)?.[0] as {
+      type?: string;
+      input?: Record<string, unknown>;
+    };
+    expect(lastCreateCall?.type).toBe(WalletMessageType.BuildClaimPacketCreateRequest);
+    expect(lastCreateCall?.input).not.toHaveProperty('baseUrl');
 
     // Claim Dexie failure cleans up staged ephemeral secret over Intercom
     await Repo.claimPackets.clear();

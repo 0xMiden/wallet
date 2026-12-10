@@ -151,7 +151,6 @@ export interface BuildClaimPacketCreateInput {
   memo?: string;
   displaySymbol?: string;
   displayDecimals?: number;
-  baseUrl?: string;
 }
 
 export interface BuiltClaimPacketCreateWireResult {

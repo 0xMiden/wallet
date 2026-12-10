@@ -426,14 +426,10 @@ export function decodeClaimPayload(bytes: Uint8Array): ParsedClaimLinkPayload {
   };
 }
 
-export function encodeClaimLinkUrl(
-  input: Omit<ParsedClaimLinkPayload, 'version' | 'equalSplit'>,
-  baseUrl = DEFAULT_CLAIM_LINK_BASE_URL
-): string {
+export function encodeClaimLinkUrl(input: Omit<ParsedClaimLinkPayload, 'version' | 'equalSplit'>): string {
   const bytes = encodeClaimPayload(input);
   const encoded = toBase64Url(bytes);
-  const cleanBase = baseUrl.replace(/#.*$/, '').replace(/\/+$/, '');
-  return `${cleanBase}#v=${CLAIM_LINK_VERSION}&p=${encoded}`;
+  return `${DEFAULT_CLAIM_LINK_BASE_URL}#v=${CLAIM_LINK_VERSION}&p=${encoded}`;
 }
 
 /** Extract query/fragment params from https://bread.miden.xyz/claim#v=1&p=..., miden://claim#..., or #v=1&p=... */
