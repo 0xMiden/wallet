@@ -421,7 +421,8 @@ jobs:
           grep 'Apple Distribution:' "$RUNNER_TEMP/wallet-store-signing/identities.txt" | grep -q '(LHU7B7J5WL)'
           python3 automation/scripts/store-publishing/apple-profile.py install \
             --directory "$RUNNER_TEMP/wallet-store-signing" \
-            --profiles-directory "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+            --profiles-directory "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
+            --extension-entitlements source/ios/App/BreadMessagesExtension/BreadMessagesExtension.entitlements
       - name: Archive and export a signed device IPA without store upload
         working-directory: source
         shell: bash
