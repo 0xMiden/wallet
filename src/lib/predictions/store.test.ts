@@ -22,6 +22,25 @@ describe('Predictions Zustand store', () => {
     usePredictionsStore.getState().resetOnLock();
   });
 
+  it('does not keep unscoped preference changes when the first storage read fails', async () => {
+    const read = jest.spyOn(getStorageProvider(), 'get').mockRejectedValueOnce(new Error('storage unavailable'));
+    try {
+      usePredictionsStore.getState().setProMode(true);
+      usePredictionsStore.getState().acceptTerms('v-unscoped');
+      await usePredictionsStore
+        .getState()
+        .hydratePrefs({ accountPublicKey: 'acct-pred-default', networkScope: 'mainnet' });
+
+      expect(usePredictionsStore.getState()).toMatchObject({
+        prefsHydratedScopeKey: 'predictions_prefs_v1:acct-pred-default:mainnet',
+        acceptedTermsVersion: undefined,
+        proMode: false
+      });
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it('tracks non-zero share exposure, prefs, and invokes WS reset hooks on lock', () => {
     const wsResetSpy = jest.fn();
     const unsub = registerPredictionsWsResetHook(wsResetSpy);
