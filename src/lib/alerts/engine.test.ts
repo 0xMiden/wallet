@@ -140,6 +140,34 @@ describe('alerts evaluation engine', () => {
     };
     expect(evaluatePerpsPctRule(perpsPctRule, 210, 6.2, now, now).dispatch?.kind).toBe('pct_move');
 
+    // Canonical mixed-case Hyperliquid coin (kPEPE) preserved in rules, routes, and titles
+    const kPepePrice = evaluatePerpsPriceRule(
+      { ...perpsRule, id: 'pp_kpepe', params: { coin: 'kPEPE', direction: 'above', targetPrice: '0.02' } },
+      0.025,
+      now,
+      true,
+      now
+    );
+    expect(kPepePrice.dispatch?.route).toBe('/perps/market/kPEPE?action=trade&alertId=pp_kpepe');
+    expect(kPepePrice.dispatch?.detailedTitle).toContain('kPEPE-PERP');
+    const kPepePct = evaluatePerpsPctRule(
+      { ...perpsPctRule, id: 'ppct_kpepe', params: { coin: 'kPEPE', direction: 'up', thresholdPct: 5 } },
+      0.025,
+      8.1,
+      now,
+      now
+    );
+    expect(kPepePct.dispatch?.route).toBe('/perps/market/kPEPE?action=trade&alertId=ppct_kpepe');
+    const kPepeMargin = buildMarginHealthDispatch({
+      coin: 'kPEPE',
+      distancePct: 4.5,
+      urgent: true,
+      accountPublicKey: 'pk_1',
+      network: 'mainnet'
+    });
+    expect(kPepeMargin.route).toBe('/perps/position/kPEPE?action=add-margin');
+    expect(kPepeMargin.detailedTitle).toContain('kPEPE');
+
     // Prediction odds (0..100%)
     const predRule: AlertRuleBase<'prediction_odds_target'> = {
       ...spotRule,

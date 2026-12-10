@@ -2013,4 +2013,100 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       .get(auth2.profileId) as { cnt: number };
     expect(inboxCount.cnt).toBe(0);
   });
+
+  it('preserves canonical mixed-case Hyperliquid coins (kPEPE) across cron market lookup, rules, and deep links', async () => {
+    const id = makeIdentity(105);
+    const auth = await loginAs(id);
+    const dev = makeDeviceE2eeKeyPair();
+
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_kpepe_1',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: dev.publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      },
+      auth.accessToken
+    );
+
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_kpepe_1',
+        rules: [
+          {
+            id: 'r_kpepe_px',
+            kind: 'perps_price_target',
+            category: 'perps',
+            network: 'mainnet',
+            status: 'active',
+            params: { coin: 'kPEPE', direction: 'above', targetPrice: '0.02' },
+            updatedAt: nowMs
+          },
+          {
+            id: 'r_kpepe_margin',
+            kind: 'perps_margin_health',
+            category: 'perps',
+            network: 'mainnet',
+            status: 'active',
+            params: { burnerAddress: '0x1111111111111111111111111111111111111111' },
+            updatedAt: nowMs
+          },
+          {
+            id: 'r_kpepe_fill',
+            kind: 'perps_fill',
+            category: 'perps',
+            network: 'mainnet',
+            status: 'active',
+            params: { burnerAddress: '0x1111111111111111111111111111111111111111' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      auth.accessToken
+    );
+
+    const hlFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { type?: string };
+      if (body.type === 'metaAndAssetCtxs') {
+        return new Response(
+          JSON.stringify([{ universe: [{ name: 'kPEPE' }] }, [{ markPx: '0.025', prevDayPx: '0.02' }]]),
+          { status: 200 }
+        );
+      }
+      if (body.type === 'clearinghouseState') {
+        return new Response(
+          JSON.stringify({
+            assetPositions: [{ position: { coin: 'kPEPE', szi: '1000', entryPx: '0.021', liquidationPx: '0.024' } }]
+          }),
+          { status: 200 }
+        );
+      }
+      if (body.type === 'userFillsByTime') {
+        return new Response(JSON.stringify([{ coin: 'kPEPE', tid: 777 }]), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    apnsCalls.length = 0;
+    const evalRes = await evaluateActiveRules(d1, env, undefined, nowMs + 60_000, transports, hlFetch);
+    expect(evalRes.triggered).toBe(3);
+
+    const inbox = await req('GET', '/v1/inbox?deviceId=dev_kpepe_1', undefined, auth.accessToken);
+    const items = inbox.json.items as Array<{
+      ruleId?: string;
+      route: string;
+      e2eeEnvelope?: string;
+      id: string;
+    }>;
+    expect(items).toHaveLength(3);
+    const routes = new Map(items.map(item => [item.ruleId, item.route]));
+    expect(routes.get('r_kpepe_px')).toBe('/perps/market/kPEPE?action=trade&alertId=r_kpepe_px');
+    expect(routes.get('r_kpepe_margin')).toBe('/perps/position/kPEPE?action=add-margin');
+    expect(routes.get('r_kpepe_fill')).toBe('/perps/market/kPEPE');
+  });
 });

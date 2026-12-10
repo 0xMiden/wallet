@@ -269,7 +269,7 @@ export function evaluatePerpsPriceRule(
   }
 
   const params: PerpsPriceTargetParams = rule.params;
-  const coin = params.coin.toUpperCase();
+  const coin = params.coin.trim();
   const target = Number(params.targetPrice);
   const repeat = Boolean(params.repeat);
   const crossing = evaluateThresholdCrossing({
@@ -356,7 +356,7 @@ export function evaluatePerpsPctRule(
 
   if (!matches) return { dispatch: null, nextArmed: true, observedPrice: price };
 
-  const coin = params.coin.toUpperCase();
+  const coin = params.coin.trim();
   const route = sanitizeAlertRoute(`/perps/market/${coin}?action=trade&alertId=${rule.id}`);
   const signedPct = `${pct24h >= 0 ? '+' : ''}${pct24h.toFixed(1)}%`;
   const formattedPrice = formatAlertPrice(price);
@@ -553,7 +553,8 @@ export function buildMarginHealthDispatch(params: {
   cautionPct?: number;
   urgentPct?: number;
 }): AlertDispatchInput {
-  const coin = params.coin.toUpperCase();
+  const coin = params.coin.trim();
+  const coinDedupKey = coin.toUpperCase();
   const urgentThreshold = params.urgentPct ?? PERPS_URGENT_DISTANCE_PCT;
   const cautionThreshold = params.cautionPct ?? PERPS_CAUTION_DISTANCE_PCT;
   const level = params.urgent ? 'urgent' : 'caution';
@@ -561,8 +562,8 @@ export function buildMarginHealthDispatch(params: {
   const roundedDist = Math.max(0, params.distancePct).toFixed(1);
 
   return {
-    entityKey: `perps_margin:${params.accountPublicKey ?? 'anon'}:${params.network}:${coin}`,
-    dedupKey: `perps_margin:${params.accountPublicKey ?? 'anon'}:${params.network}:${coin}`,
+    entityKey: `perps_margin:${params.accountPublicKey ?? 'anon'}:${params.network}:${coinDedupKey}`,
+    dedupKey: `perps_margin:${params.accountPublicKey ?? 'anon'}:${params.network}:${coinDedupKey}`,
     kind: level === 'urgent' ? 'liquidation_urgent' : 'liquidation_caution',
     category: 'perps',
     severity: level,

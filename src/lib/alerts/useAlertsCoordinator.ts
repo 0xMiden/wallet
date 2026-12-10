@@ -314,9 +314,14 @@ export function evaluateActivePerpsMarketRules(scope: string, nowMs = Date.now()
 
   for (const rule of rules) {
     if (rule.kind === 'perps_price_target') {
-      const coin = rule.params.coin.toUpperCase();
-      const market = markets.find(item => item.coin.toUpperCase() === coin);
-      const rawPx = mids[coin] ?? mids[rule.params.coin] ?? market?.markPx;
+      const upper = rule.params.coin.toUpperCase();
+      const market = markets.find(item => item.coin.toUpperCase() === upper);
+      const rawPx =
+        mids[market?.coin ?? rule.params.coin] ??
+        mids[rule.params.coin] ??
+        mids[upper] ??
+        Object.entries(mids).find(([k]) => k.toUpperCase() === upper)?.[1] ??
+        market?.markPx;
       const numericPx = rawPx !== undefined ? Number(rawPx) : NaN;
       const outcome = evaluatePerpsPriceRule(
         rule,
@@ -327,9 +332,14 @@ export function evaluateActivePerpsMarketRules(scope: string, nowMs = Date.now()
       );
       applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
     } else if (rule.kind === 'perps_pct_move_24h') {
-      const coin = rule.params.coin.toUpperCase();
-      const market = markets.find(item => item.coin.toUpperCase() === coin);
-      const rawPx = mids[coin] ?? mids[rule.params.coin] ?? market?.markPx;
+      const upper = rule.params.coin.toUpperCase();
+      const market = markets.find(item => item.coin.toUpperCase() === upper);
+      const rawPx =
+        mids[market?.coin ?? rule.params.coin] ??
+        mids[rule.params.coin] ??
+        mids[upper] ??
+        Object.entries(mids).find(([k]) => k.toUpperCase() === upper)?.[1] ??
+        market?.markPx;
       const price = rawPx !== undefined ? Number(rawPx) : NaN;
       const prevDayPx = market?.prevDayPx !== undefined ? Number(market.prevDayPx) : NaN;
       const pct24h =

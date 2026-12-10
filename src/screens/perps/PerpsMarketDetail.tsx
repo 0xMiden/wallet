@@ -130,7 +130,20 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
     [activePerpsRules]
   );
 
-  const market = useMemo(() => markets.find(m => m.coin === coin), [coin, markets]);
+  const market = useMemo(
+    () => markets.find(m => m.coin === coin) ?? markets.find(m => m.coin.toUpperCase() === coin.toUpperCase()),
+    [coin, markets]
+  );
+  const snapshot = burnerSnapshots[activeBurnerIndex];
+  const position = useMemo(
+    () =>
+      (
+        snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin) ??
+        snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin.toUpperCase() === coin.toUpperCase())
+      )?.position,
+    [coin, snapshot]
+  );
+  const resolvedCoin = market?.coin ?? position?.coin ?? coin;
 
   useEffect(() => {
     const rawRoute = `${location.pathname}${location.search ?? ''}`;
@@ -142,48 +155,48 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
     if (parsed.action !== 'trade') return;
     handledDeepLinkRef.current = rawRoute;
     const sideQuery = parsed.side === 'short' || parsed.side === 'long' ? `?side=${parsed.side}` : '';
-    navigate(`/perps/trade/${encodeURIComponent(coin)}${sideQuery}`);
-  }, [alertScope, closeOnly, coin, location.pathname, location.search, markInboxRead, market]);
+    navigate(`/perps/trade/${encodeURIComponent(resolvedCoin)}${sideQuery}`);
+  }, [alertScope, closeOnly, location.pathname, location.search, markInboxRead, market, resolvedCoin]);
 
-  const livePrice = mids[coin] ?? market?.markPx ?? '0';
-  const snapshot = burnerSnapshots[activeBurnerIndex];
-  const position = useMemo(
-    () => snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin)?.position,
-    [coin, snapshot]
-  );
+  const livePrice =
+    mids[resolvedCoin] ??
+    mids[coin] ??
+    Object.entries(mids).find(([k]) => k.toUpperCase() === resolvedCoin.toUpperCase())?.[1] ??
+    market?.markPx ??
+    '0';
 
   const entryPx = position ? Number(position.entryPx) : null;
   const liqPx = position?.liquidationPx ? Number(position.liquidationPx) : null;
 
   useEffect(() => {
-    if (!infoClient || !coin) return undefined;
+    if (!infoClient || !resolvedCoin) return undefined;
     const controller = new AbortController();
     const endTime = Date.now();
     const startTime = endTime - INTERVAL_LOOKBACK_MS[interval];
 
     void infoClient
-      .fetchCandleSnapshot(coin, interval as CandleInterval, startTime, endTime, controller.signal)
+      .fetchCandleSnapshot(resolvedCoin, interval as CandleInterval, startTime, endTime, controller.signal)
       .then(bars => {
         if (!controller.signal.aborted) setCandles(bars);
       })
       .catch(() => undefined);
 
     return () => controller.abort();
-  }, [coin, infoClient, interval]);
+  }, [infoClient, interval, resolvedCoin]);
 
   useEffect(() => {
-    if (!infoClient || !coin || !proMode) return undefined;
+    if (!infoClient || !resolvedCoin || !proMode) return undefined;
     const controller = new AbortController();
 
     void infoClient
-      .fetchL2Book(coin, undefined, controller.signal)
+      .fetchL2Book(resolvedCoin, undefined, controller.signal)
       .then(nextBook => {
         if (!controller.signal.aborted) setBook(nextBook);
       })
       .catch(() => undefined);
 
     return () => controller.abort();
-  }, [coin, infoClient, proMode]);
+  }, [infoClient, proMode, resolvedCoin]);
 
   const simpleSeries = useMemo(
     () =>
@@ -231,7 +244,9 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   const fundingText = formatFundingRatePct(market?.fundingRate ?? '0');
 
   const handleSelectBookPrice = (px: string) => {
-    navigate(`/perps/trade/${encodeURIComponent(coin)}?side=long&orderType=limit&price=${encodeURIComponent(px)}`);
+    navigate(
+      `/perps/trade/${encodeURIComponent(resolvedCoin)}?side=long&orderType=limit&price=${encodeURIComponent(px)}`
+    );
   };
 
   const footer = (
@@ -240,16 +255,16 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
         <Button
           accent="perps"
           disabled={closeOnly || !market}
-          title={t('perpsOpenLongCta', { coin })}
+          title={t('perpsOpenLongCta', { coin: resolvedCoin })}
           data-testid="perps-open-long-cta"
-          onClick={() => navigate(`/perps/trade/${encodeURIComponent(coin)}?side=long`)}
+          onClick={() => navigate(`/perps/trade/${encodeURIComponent(resolvedCoin)}?side=long`)}
         />
         <Button
           variant={ButtonVariant.Secondary}
           disabled={closeOnly || !market}
-          title={t('perpsOpenShortCta', { coin })}
+          title={t('perpsOpenShortCta', { coin: resolvedCoin })}
           data-testid="perps-open-short-cta"
-          onClick={() => navigate(`/perps/trade/${encodeURIComponent(coin)}?side=short`)}
+          onClick={() => navigate(`/perps/trade/${encodeURIComponent(resolvedCoin)}?side=short`)}
         />
       </div>
     </div>
@@ -383,8 +398,8 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   return (
     <SubPageLayout
       data-testid="perps-market"
-      data-coin={coin}
-      title={t('perpsMarketTitle', { coin })}
+      data-coin={resolvedCoin}
+      title={t('perpsMarketTitle', { coin: resolvedCoin })}
       onBack={goBack}
       footer={footer}
       headerActions={
@@ -466,7 +481,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
         onOpenChange={setAlertDrawerOpen}
         target={{
           kind: 'perps',
-          coin,
+          coin: resolvedCoin,
           currentPrice: Number.isFinite(Number(livePrice)) && Number(livePrice) > 0 ? Number(livePrice) : undefined
         }}
       />

@@ -46,7 +46,12 @@ function buildEditTargetForRule(
     }
     case 'perps_price_target':
     case 'perps_pct_move_24h': {
-      const mid = usePerpsStore.getState().mids[rule.params.coin];
+      const mids = usePerpsStore.getState().mids;
+      const upper = rule.params.coin.toUpperCase();
+      const mid =
+        mids[rule.params.coin] ??
+        mids[upper] ??
+        Object.entries(mids).find(([k]) => k.toUpperCase() === upper)?.[1];
       const parsed = mid ? Number(mid) : NaN;
       return {
         kind: 'perps',

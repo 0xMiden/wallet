@@ -11,6 +11,7 @@ export interface MarketEvalOverrides {
   perpsPct24h?: Record<string, number>;
   perpsMidsByNetwork?: Record<string, Record<string, number>>;
   perpsPct24hByNetwork?: Record<string, Record<string, number>>;
+  perpsCanonicalCoinsByNetwork?: Record<string, Record<string, string>>;
   perpsPositions?: Record<string, Array<{ coin: string; distancePct: number }>>;
   perpsPositionsByNetwork?: Record<string, Record<string, Array<{ coin: string; distancePct: number }>>>;
   perpsFills?: Record<string, Array<{ coin: string; tid: number }>>;
@@ -105,6 +106,14 @@ async function runBoundedPool<T>(items: readonly T[], concurrency: number, fn: (
       }
     })
   );
+}
+
+function lookupCaseInsensitive<T>(map: Record<string, T> | undefined, key: string): T | undefined {
+  if (!map) return undefined;
+  if (Object.prototype.hasOwnProperty.call(map, key)) return map[key];
+  const upper = key.toUpperCase();
+  if (Object.prototype.hasOwnProperty.call(map, upper)) return map[upper];
+  return Object.entries(map).find(([entryKey]) => entryKey.toUpperCase() === upper)?.[1];
 }
 
 function hyperliquidInfoUrl(network: string): string {
@@ -319,21 +328,26 @@ export async function resolveCronMarketData(
         const ctxs = data?.[1] ?? [];
         out.perpsMidsByNetwork = out.perpsMidsByNetwork ?? {};
         out.perpsPct24hByNetwork = out.perpsPct24hByNetwork ?? {};
+        out.perpsCanonicalCoinsByNetwork = out.perpsCanonicalCoinsByNetwork ?? {};
         const netMids: Record<string, number> = {};
         const netPct: Record<string, number> = {};
+        const netCanonical: Record<string, string> = {};
         for (let i = 0; i < universe.length; i += 1) {
-          const coin = universe[i]?.name?.toUpperCase();
+          const rawCoin = universe[i]?.name?.trim();
+          const upperCoin = rawCoin?.toUpperCase();
           const mark = Number(ctxs[i]?.markPx);
           const prev = Number(ctxs[i]?.prevDayPx);
-          if (coin && Number.isFinite(mark) && mark > 0) {
-            netMids[coin] = mark;
+          if (rawCoin && upperCoin && Number.isFinite(mark) && mark > 0) {
+            netMids[upperCoin] = mark;
+            netCanonical[upperCoin] = rawCoin;
             if (Number.isFinite(prev) && prev > 0) {
-              netPct[coin] = ((mark - prev) / prev) * 100;
+              netPct[upperCoin] = ((mark - prev) / prev) * 100;
             }
           }
         }
         out.perpsMidsByNetwork[net] = netMids;
         out.perpsPct24hByNetwork[net] = netPct;
+        out.perpsCanonicalCoinsByNetwork[net] = netCanonical;
       }
     } catch {
       // Non-fatal HyperCore market failure
@@ -357,10 +371,11 @@ export async function resolveCronMarketData(
         const list: Array<{ coin: string; distancePct: number }> = [];
         for (const item of ch.assetPositions ?? []) {
           const pos = item.position;
-          const coin = pos?.coin?.toUpperCase();
+          const coin = pos?.coin?.trim();
+          const upperCoin = coin?.toUpperCase();
           const szi = Number(pos?.szi);
           const liq = Number(pos?.liquidationPx);
-          const refPx = out.perpsMidsByNetwork?.[net]?.[coin ?? ''] ?? Number(pos?.entryPx);
+          const refPx = out.perpsMidsByNetwork?.[net]?.[upperCoin ?? ''] ?? Number(pos?.entryPx);
           if (!coin || !Number.isFinite(szi) || szi === 0 || !Number.isFinite(liq) || liq <= 0 || !Number.isFinite(refPx) || refPx <= 0) {
             continue;
           }
@@ -949,10 +964,12 @@ export async function evaluateActiveRules(
           }
 
           if (rule.kind === 'perps_price_target') {
-            const coin = String(params.coin ?? '').toUpperCase();
+            const rawCoin = String(params.coin ?? '').trim();
+            const coin =
+              lookupCaseInsensitive(marketData.perpsCanonicalCoinsByNetwork?.[net], rawCoin) ?? rawCoin;
             const mid =
-              marketData.perpsMidsByNetwork?.[net]?.[coin] ??
-              (net === 'mainnet' ? marketData.perpsMids?.[coin] : undefined);
+              lookupCaseInsensitive(marketData.perpsMidsByNetwork?.[net], rawCoin) ??
+              (net === 'mainnet' ? lookupCaseInsensitive(marketData.perpsMids, rawCoin) : undefined);
             if (mid === undefined) continue;
             const target = Number(params.targetPrice);
             const repeat = Boolean(params.repeat);
@@ -999,10 +1016,12 @@ export async function evaluateActiveRules(
           }
 
           if (rule.kind === 'perps_pct_move_24h') {
-            const coin = String(params.coin ?? '').toUpperCase();
+            const rawCoin = String(params.coin ?? '').trim();
+            const coin =
+              lookupCaseInsensitive(marketData.perpsCanonicalCoinsByNetwork?.[net], rawCoin) ?? rawCoin;
             const pct24h =
-              marketData.perpsPct24hByNetwork?.[net]?.[coin] ??
-              (net === 'mainnet' ? marketData.perpsPct24h?.[coin] : undefined);
+              lookupCaseInsensitive(marketData.perpsPct24hByNetwork?.[net], rawCoin) ??
+              (net === 'mainnet' ? lookupCaseInsensitive(marketData.perpsPct24h, rawCoin) : undefined);
             if (pct24h === undefined || insideCooldown) continue;
             if (!matchesPctThreshold(String(params.direction ?? 'either'), pct24h, Number(params.thresholdPct))) continue;
             const route = `/perps/market/${coin}?action=trade&alertId=${rule.rule_id}`;
@@ -1043,9 +1062,10 @@ export async function evaluateActiveRules(
               (net === 'mainnet' ? marketData.perpsPositions?.[burner] : undefined) ??
               [];
             for (const pos of positions) {
+              const coin = pos.coin.trim();
               const urgentPct = Number(params.urgentDistancePct ?? 8);
               const cautionPct = Number(params.cautionDistancePct ?? 15);
-              const dedupKey = `${rule.profile_id}:margin:${burner}:${pos.coin.toUpperCase()}`;
+              const dedupKey = `${rule.profile_id}:margin:${burner}:${coin.toUpperCase()}`;
               if (pos.distancePct >= cautionPct) {
                 // Position recovered above caution -> clear cooldown ledger so next drop re-notifies immediately
                 await db.prepare('DELETE FROM deliveries WHERE delivery_key = ?').bind(dedupKey).run();
@@ -1059,7 +1079,7 @@ export async function evaluateActiveRules(
                 .first<{ severity: AlertSeverity; delivered_at: number }>();
               const escalated = prev?.severity === 'caution' && severity === 'urgent';
               if (prev && !escalated && nowMs - prev.delivered_at < rule.cooldown_sec * 1000) continue;
-              const route = `/perps/position/${pos.coin.toUpperCase()}?action=add-margin`;
+              const route = `/perps/position/${coin}?action=add-margin`;
               await dispatchEventToProfileDevices(
                 db,
                 env,
@@ -1073,7 +1093,7 @@ export async function evaluateActiveRules(
                   redactedBody: urgent
                     ? 'A leveraged position needs immediate margin review.'
                     : 'A leveraged position is approaching its margin threshold.',
-                  detailedTitle: `${pos.coin.toUpperCase()} liquidation ${urgent ? 'danger' : 'caution'} (${pos.distancePct.toFixed(1)}% away)`,
+                  detailedTitle: `${coin} liquidation ${urgent ? 'danger' : 'caution'} (${pos.distancePct.toFixed(1)}% away)`,
                   detailedBody: 'Tap Add Margin to protect your position.',
                   route,
                   primaryAction: { id: 'add_margin', labelKey: 'alertsActionAddMargin', fallbackLabel: 'Add Margin', route }
@@ -1099,10 +1119,11 @@ export async function evaluateActiveRules(
               (net === 'mainnet' ? marketData.perpsFills?.[burner] : undefined) ??
               [];
             for (const fill of fills) {
+              const coin = fill.coin.trim();
               const dedupKey = `${rule.profile_id}:${net}:perps_fill:${fill.tid}`;
               const prev = await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first();
               if (prev) continue;
-              const route = `/perps/market/${fill.coin.toUpperCase()}`;
+              const route = `/perps/market/${coin}`;
               await dispatchEventToProfileDevices(
                 db,
                 env,
@@ -1114,7 +1135,7 @@ export async function evaluateActiveRules(
                   severity: 'normal',
                   redactedTitle: 'Bread',
                   redactedBody: 'Open Bread to view updated activity.',
-                  detailedTitle: `${fill.coin.toUpperCase()} order executed`,
+                  detailedTitle: `${coin} order executed`,
                   detailedBody: 'Tap Review to inspect fill details.',
                   route,
                   primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }

@@ -303,5 +303,12 @@ describe('QuickAlertDrawer', () => {
     fireEvent.click(screen.getByText('predictionsYes'));
     fireEvent.click(screen.getByTestId('quick-alert-preset--5'));
     fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+
+    // Mixed-case Hyperliquid symbol (kPEPE) preserves canonical casing in saved rule params
+    rerender(<QuickAlertDrawer open onOpenChange={onOpenChange} target={{ kind: 'perps', coin: 'kPEPE', currentPrice: 0.02 }} />);
+    fireEvent.change(screen.getByTestId('quick-alert-target-input'), { target: { value: '0.03' } });
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+    const allSaved = Object.values(useAlertsStore.getState().rulesByScope).flat();
+    expect(allSaved.some(r => r.kind === 'perps_price_target' && r.params.coin === 'kPEPE')).toBe(true);
   });
 });

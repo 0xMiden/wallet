@@ -76,13 +76,21 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
     [alertScope, coin, rulesByScope]
   );
 
-  const market = useMemo(() => markets.find(m => m.coin === coin), [coin, markets]);
+  const market = useMemo(
+    () => markets.find(m => m.coin === coin) ?? markets.find(m => m.coin.toUpperCase() === coin.toUpperCase()),
+    [coin, markets]
+  );
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
   const position = useMemo(
-    () => snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin)?.position,
+    () =>
+      (
+        snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin) ??
+        snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin.toUpperCase() === coin.toUpperCase())
+      )?.position,
     [coin, snapshot]
   );
+  const resolvedCoin = market?.coin ?? position?.coin ?? coin;
 
   useRefreshBurnerSnapshot(activeBurner?.index, refreshSnapshot);
 
@@ -127,7 +135,11 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
 
   const sziNum = Number(position.szi);
   const isLong = sziNum > 0;
-  const markPx = mids[coin] ?? market.markPx;
+  const markPx =
+    mids[resolvedCoin] ??
+    mids[coin] ??
+    Object.entries(mids).find(([k]) => k.toUpperCase() === resolvedCoin.toUpperCase())?.[1] ??
+    market.markPx;
   const pnl = Number(position.unrealizedPnl);
   const roePct = Number(position.returnOnEquity) * 100;
   const distPct = computeDistanceToLiqPct(markPx, position.liquidationPx, isLong);
@@ -161,8 +173,8 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   return (
     <SubPageLayout
       data-testid="perps-position"
-      data-coin={coin}
-      title={t('perpsPositionTitle', { coin })}
+      data-coin={resolvedCoin}
+      title={t('perpsPositionTitle', { coin: resolvedCoin })}
       onBack={goBack}
       headerActions={
         command ? undefined : (
@@ -317,7 +329,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
       <PnLShareCard
         open={shareOpen}
         onOpenChange={setShareOpen}
-        coin={coin}
+        coin={resolvedCoin}
         isLong={isLong}
         leverage={position.leverage.value}
         entryPx={position.entryPx}
@@ -329,7 +341,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
       <CrossMarginRescueDrawer
         open={rescueOpen}
         onOpenChange={setRescueOpen}
-        coin={coin}
+        coin={resolvedCoin}
         onDepositPerps={() => navigate('/perps/deposit')}
         onClosePosition={() => setCloseOpen(true)}
         onEditTpSl={() => setTpSlOpen(true)}
@@ -340,7 +352,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         onOpenChange={setAlertDrawerOpen}
         target={{
           kind: 'perps',
-          coin,
+          coin: resolvedCoin,
           currentPrice: Number.isFinite(Number(markPx)) && Number(markPx) > 0 ? Number(markPx) : undefined
         }}
       />

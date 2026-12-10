@@ -347,4 +347,56 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC'));
     expect(useAlertsStore.getState().inboxByScope[scope]?.[0]?.readAt).toBeDefined();
   });
+
+  it('resolves mixed-case Hyperliquid coins like kPEPE case-insensitively across PerpsPositionDetail and PerpsMarketDetail', async () => {
+    usePerpsStore.setState({
+      markets: [
+        {
+          coin: 'kPEPE',
+          assetIndex: 9,
+          szDecimals: 0,
+          maxLeverage: 10,
+          markPx: '0.025',
+          midPx: '0.025',
+          prevDayPx: '0.024',
+          change24hPct: 4.2,
+          openInterest: '500000',
+          fundingRate: '0.0001'
+        } as any
+      ],
+      mids: { kPEPE: '0.025' },
+      burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', isSelected: true } as any],
+      activeBurnerIndex: 0,
+      burnerSnapshots: {
+        0: {
+          burnerIndex: 0,
+          clearinghouse: {
+            assetPositions: [
+              {
+                position: {
+                  coin: 'kPEPE',
+                  szi: '1000',
+                  entryPx: '0.022',
+                  liquidationPx: '0.015',
+                  unrealizedPnl: '3.0',
+                  returnOnEquity: '0.12',
+                  marginUsed: '5.0',
+                  cumFunding: { sinceOpen: '0.01' },
+                  leverage: { type: 'isolated', value: 5 }
+                }
+              }
+            ]
+          }
+        } as any
+      }
+    });
+
+    mockLocation = { pathname: '/perps/position/KPEPE', search: '?action=add-margin' };
+    render(<PerpsPositionDetail coin="KPEPE" />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: /perpsMarginDrawerTitle/ })).toBeInTheDocument());
+
+    mockLocation = { pathname: '/perps/market/KPEPE', search: '?action=trade' };
+    render(<PerpsMarketDetail coin="KPEPE" />);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/perps/trade/kPEPE'));
+  });
 });

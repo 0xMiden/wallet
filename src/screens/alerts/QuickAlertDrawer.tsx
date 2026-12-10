@@ -227,7 +227,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
     target.kind === 'spot'
       ? t('alertsQuickTitlePrice', { asset: target.symbol.toUpperCase() })
       : target.kind === 'perps'
-        ? t('alertsQuickTitlePrice', { asset: `${target.coin.toUpperCase()}-USD` })
+        ? t('alertsQuickTitlePrice', { asset: `${target.coin.trim()}-USD` })
         : t('alertsQuickTitleOdds', { side: activeSideLabel });
 
   const handlePredictionSideChange = (nextSide: '0' | '1') => {
@@ -352,7 +352,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
           accountPublicKey: accountPublicKey ?? undefined,
           cooldownSec: 1800,
           params: {
-            coin: target.coin.toUpperCase(),
+            coin: target.coin.trim(),
             thresholdPct: pct,
             direction: pctDirection
           }
@@ -410,7 +410,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
           accountPublicKey: accountPublicKey ?? undefined,
           cooldownSec: repeat ? 300 : 0,
           params: {
-            coin: target.coin.toUpperCase(),
+            coin: target.coin.trim(),
             direction,
             targetPrice: targetPriceNum.toString(),
             priceBasis: 'mark',
