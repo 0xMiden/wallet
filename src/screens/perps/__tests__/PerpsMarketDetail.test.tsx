@@ -6,6 +6,8 @@ import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsMarketDetail } from '../PerpsMarketDetail';
@@ -313,64 +315,73 @@ describe('PerpsMarketDetail', () => {
   });
 
   it('toggles Pro Mode in the command flow and displays entry and liquidation levels', async () => {
-    usePerpsStore.setState({
-      mids: {},
-      markets: [{ ...BTC_MARKET, change24hPct: -2, fundingRate: 'unavailable' }],
-      burnerSnapshots: {
-        0: {
-          burnerIndex: 0,
-          address: '0x1111111111111111111111111111111111111111',
-          userRole: 'user',
-          activated: true,
-          accountValueUsd: '500',
-          withdrawableUsd: '450',
-          spotUsdcUsd: '0',
-          clearinghouse: {
-            marginSummary: { accountValue: '500', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '50' },
-            crossMarginSummary: { accountValue: '500', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '50' },
-            crossMaintenanceMarginUsed: '1',
-            withdrawable: '450',
-            time: 1,
-            assetPositions: [
-              {
-                type: 'oneWay',
-                position: {
-                  coin: 'BTC',
-                  szi: '0.01',
-                  leverage: { type: 'cross', value: 10 },
-                  entryPx: '94000',
-                  positionValue: '950',
-                  unrealizedPnl: '10',
-                  returnOnEquity: '0.1',
-                  liquidationPx: '85000',
-                  marginUsed: '50',
-                  maxLeverage: 40
+    const wallet = useWalletStore.getState();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
+    try {
+      usePerpsStore.setState({
+        mids: {},
+        prefsHydrated: true,
+        acceptedTermsVersion: '1',
+        proMode: false,
+        markets: [{ ...BTC_MARKET, change24hPct: -2, fundingRate: 'unavailable' }],
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            accountValueUsd: '500',
+            withdrawableUsd: '450',
+            spotUsdcUsd: '0',
+            clearinghouse: {
+              marginSummary: { accountValue: '500', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '50' },
+              crossMarginSummary: { accountValue: '500', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '50' },
+              crossMaintenanceMarginUsed: '1',
+              withdrawable: '450',
+              time: 1,
+              assetPositions: [
+                {
+                  type: 'oneWay',
+                  position: {
+                    coin: 'BTC',
+                    szi: '0.01',
+                    leverage: { type: 'cross', value: 10 },
+                    entryPx: '94000',
+                    positionValue: '950',
+                    unrealizedPnl: '10',
+                    returnOnEquity: '0.1',
+                    liquidationPx: '85000',
+                    marginUsed: '50',
+                    maxLeverage: 40
+                  }
                 }
-              }
-            ]
-          },
-          openOrders: [],
-          updatedAt: 1
+              ]
+            },
+            openOrders: [],
+            updatedAt: 1
+          }
         }
-      }
-    });
-    render(
-      <FlowPresentationProvider value="command">
-        <PerpsMarketDetail coin="BTC" />
-      </FlowPresentationProvider>
-    );
+      });
+      render(
+        <FlowPresentationProvider value="command">
+          <PerpsMarketDetail coin="BTC" />
+        </FlowPresentationProvider>
+      );
 
-    expect(screen.getByTestId('perps-market-price')).toHaveTextContent('$95,000.00');
-    expect(screen.getByText('-2.00%')).toBeInTheDocument();
-    expect(screen.getByText('0.0000%')).toBeInTheDocument();
+      expect(screen.getByTestId('perps-market-price')).toHaveTextContent('$95,000.00');
+      expect(screen.getByText('-2.00%')).toBeInTheDocument();
+      expect(screen.getByText('perpsFundingRate').parentElement).toHaveTextContent(EMPTY_METRIC_DASH);
 
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('perps-market-pro-toggle'));
-    });
-    expect(screen.getByTestId('perps-candlestick-chart')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(mockCreatePriceLine).toHaveBeenCalledWith(expect.objectContaining({ price: 94000 }));
-      expect(mockCreatePriceLine).toHaveBeenCalledWith(expect.objectContaining({ price: 85000 }));
-    });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-market-pro-toggle'));
+      });
+      expect(await screen.findByTestId('perps-candlestick-chart')).toBeInTheDocument();
+      await waitFor(() => {
+        expect(mockCreatePriceLine).toHaveBeenCalledWith(expect.objectContaining({ price: 94000 }));
+        expect(mockCreatePriceLine).toHaveBeenCalledWith(expect.objectContaining({ price: 85000 }));
+      });
+    } finally {
+      useWalletStore.setState({ status: wallet.status, currentAccount: wallet.currentAccount });
+    }
   });
 });

@@ -668,12 +668,15 @@ describe('PredictionsRoot', () => {
     expect(settledCard.getByTestId('predictions-quick-no-101')).toHaveTextContent('predictionsNo');
     expect(settledCard.getByTestId('predictions-quick-no-101')).toBeDisabled();
 
-    fireEvent.click(screen.getByText('predictionsSortEndingSoon'));
+    const sort = screen.getByTestId('predictions-sort-toggle');
+    expect(sort).toHaveTextContent('predictionsSortVolume');
+    fireEvent.click(sort);
     expect(screen.getAllByTestId(/predictions-(?:group|market)-card-/)[0]).toHaveAttribute(
       'data-testid',
       'predictions-group-card-201'
     );
-    fireEvent.click(screen.getByText('predictionsSortVolume'));
+    expect(sort).toHaveTextContent('predictionsSortEndingSoon');
+    fireEvent.click(sort);
     expect(screen.getAllByTestId(/predictions-(?:group|market)-card-/)[0]).toHaveAttribute(
       'data-testid',
       'predictions-market-card-101'
@@ -692,7 +695,7 @@ describe('PredictionsRoot', () => {
     );
     fireEvent.click(screen.getByTestId('predictions-cat-watchlist'));
     expect(screen.queryByTestId('predictions-market-card-101')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('predictions-cat-watchlist'));
+    fireEvent.click(screen.getByTestId('predictions-cat-all'));
 
     act(() => usePredictionsStore.setState({ questionGroups: [], markets: [binary] }));
     mockRuntime = { ...mockRuntime, closeOnly: true };
@@ -792,6 +795,7 @@ describe('PredictionsRoot', () => {
 
     mockRuntime = { ...mockRuntime, marketsLoading: false };
     view.rerender(<PredictionsRoot />);
+    act(() => usePredictionsStore.setState({ acceptedTermsVersion: 'v1' }));
     fireEvent.click(screen.getByTestId('predictions-deposit-btn'));
     expect(navigate).toHaveBeenLastCalledWith('/predictions/deposit');
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
