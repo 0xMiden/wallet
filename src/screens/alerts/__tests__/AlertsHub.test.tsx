@@ -642,8 +642,9 @@ describe('AlertsHub', () => {
     // prediction_odds_target side=1 (with empty sideSpecs & missing market), and rapid picker switches
     const { usePerpsStore } = require('lib/perps/store');
     const { usePredictionsStore } = require('lib/predictions/store');
+    let mixedRuleId = '';
     act(() => {
-      usePerpsStore.setState({ mids: { BTC: '90000', AVAX: '0' }, hasAnyExposure: true });
+      usePerpsStore.setState({ mids: { BTC: '90000', AVAX: '0', kPEPE: '123.45' }, hasAnyExposure: true });
       usePredictionsStore.setState({
         hasAnyExposure: true,
         markets: [{ outcomeId: 77, title: 'M77', yesPx: '0.6', noPx: '0.4', sideSpecs: {} }]
@@ -679,13 +680,22 @@ describe('AlertsHub', () => {
           targetProbability: '0.5'
         }
       });
-      expect(rPct && rPctZero && rPred1 && rPredMiss).toBeTruthy();
+      const rMixedKpepe = useAlertsStore.getState().addRule({
+        kind: 'perps_price_target',
+        category: 'perps',
+        network: 'mainnet',
+        params: { coin: 'KPEPE', direction: 'above', targetPrice: '150' }
+      });
+      mixedRuleId = rMixedKpepe.id;
+      expect(rPct && rPctZero && rPred1 && rPredMiss && rMixedKpepe).toBeTruthy();
     });
     const rulesRender = render(<AlertsRulesTab />);
     const editButtons = rulesRender.getAllByText('alertsEditRule');
     for (const btn of editButtons) {
       fireEvent.click(btn);
     }
+    fireEvent.click(within(rulesRender.getByTestId(`alert-rule-row-${mixedRuleId}`)).getByText('alertsEditRule'));
+    expect(rulesRender.getByText('$123.45')).toBeInTheDocument();
     fireEvent.click(rulesRender.getByTestId('alerts-add-rule-btn'));
     fireEvent.click(await rulesRender.findByTestId('alert-picker-item-spot:BTC'));
     fireEvent.click(rulesRender.getByTestId('alerts-add-rule-btn'));

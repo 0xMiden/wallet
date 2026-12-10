@@ -1,6 +1,6 @@
 import { deterministicNotificationId } from 'lib/alerts/engine';
 import { getMessage } from 'lib/i18n/core';
-import { computeDistanceToLiqPct } from 'lib/perps/margin';
+import { computeDistanceToLiqPct, lookupPerpsMid } from 'lib/perps/margin';
 import type { ClearinghouseState, PerpsUserFill } from 'lib/perps/types';
 
 export interface PerpsAlertPayload {
@@ -46,7 +46,7 @@ export function buildPerpsAlertMonitor(deps: {
         const pos = entry.position;
         const szi = Number(pos.szi);
         if (!Number.isFinite(szi) || szi === 0) continue;
-        const mark = mids[pos.coin] ?? pos.entryPx;
+        const mark = lookupPerpsMid(mids, pos.coin) ?? pos.entryPx;
         const distPct = computeDistanceToLiqPct(mark, pos.liquidationPx, szi > 0);
         if (distPct === null) continue;
 

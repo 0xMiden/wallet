@@ -4,6 +4,7 @@ import {
   computeOneWayPreview,
   estimateInitialMargin,
   estimateLiquidationPrice,
+  lookupPerpsMid,
   maintenanceMarginRateFor,
   validateTpSl
 } from './margin';
@@ -118,5 +119,14 @@ describe('perps margin & One-Way risk math', () => {
         stopLoss: '95'
       })
     ).toEqual({ valid: true });
+  });
+
+  it('looks up perps mids by exact, uppercase, and case-insensitive fallback in candidate priority order', () => {
+    expect(lookupPerpsMid({ kPEPE: '0.015', KPEPE: '0.020' }, 'kPEPE', 'KPEPE')).toBe('0.015');
+    expect(lookupPerpsMid({ KPEPE: '0.020' }, 'kpepe')).toBe('0.020');
+    expect(lookupPerpsMid({ kPEPE: '0.0123', BTC: '90000' }, 'KPEPE')).toBe('0.0123');
+    expect(lookupPerpsMid({ kPEPE: '0.0123', BTC: '90000' }, undefined, 'btc', 'KPEPE')).toBe('90000');
+    expect(lookupPerpsMid({ kPEPE: '0.0123' }, '', undefined)).toBeUndefined();
+    expect(lookupPerpsMid({ kPEPE: '0.0123' }, 'DOGE')).toBeUndefined();
   });
 });

@@ -22,6 +22,7 @@ import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { lookupPerpsMid } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, CandleInterval, L2BookSnapshot } from 'lib/perps/types';
 import { useWalletStore } from 'lib/store';
@@ -158,12 +159,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
     navigate(`/perps/trade/${encodeURIComponent(resolvedCoin)}${sideQuery}`);
   }, [alertScope, closeOnly, location.pathname, location.search, markInboxRead, market, resolvedCoin]);
 
-  const livePrice =
-    mids[resolvedCoin] ??
-    mids[coin] ??
-    Object.entries(mids).find(([k]) => k.toUpperCase() === resolvedCoin.toUpperCase())?.[1] ??
-    market?.markPx ??
-    '0';
+  const livePrice = lookupPerpsMid(mids, resolvedCoin, coin) ?? market?.markPx ?? '0';
 
   const entryPx = position ? Number(position.entryPx) : null;
   const liqPx = position?.liquidationPx ? Number(position.liquidationPx) : null;

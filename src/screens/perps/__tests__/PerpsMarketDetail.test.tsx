@@ -233,4 +233,16 @@ describe('PerpsMarketDetail', () => {
     expect(screen.getByTestId('perps-open-long-cta')).toBeDisabled();
     expect(screen.getByTestId('perps-open-short-cta')).toBeDisabled();
   });
+
+  it('resolves mixed-case kPEPE mids via shared lookupPerpsMid in market detail view', async () => {
+    usePerpsStore.setState({
+      markets: [{ ...BTC_MARKET, coin: 'kPEPE', markPx: '100' }],
+      mids: { kPEPE: '123.45' }
+    });
+    render(<PerpsMarketDetail coin="KPEPE" />);
+    await waitFor(() => {
+      expect(mockFetchCandleSnapshot).toHaveBeenCalled();
+    });
+    expect(screen.getByText(/\$123\.45/)).toBeInTheDocument();
+  });
 });

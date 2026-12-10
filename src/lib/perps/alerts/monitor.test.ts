@@ -226,4 +226,24 @@ describe('perps privacy-preserving alert monitor', () => {
     expect(notify).toHaveBeenCalledTimes(2);
     expect(notify.mock.calls[0]![0].idOffset).not.toBe(notify.mock.calls[1]![0].idOffset);
   });
+
+  it('resolves mixed-case mids keys case-insensitively during clearinghouse checks', () => {
+    const notify = jest.fn();
+    const monitor = buildPerpsAlertMonitor({ notify });
+    const kpepeState: ClearinghouseState = {
+      ...makeClearinghouse('0.0095', '0.02', '100'),
+      assetPositions: [
+        {
+          type: 'oneWay',
+          position: {
+            ...makeClearinghouse('0.0095', '0.02', '100').assetPositions[0]!.position,
+            coin: 'KPEPE'
+          }
+        }
+      ]
+    };
+    monitor.evaluateClearinghouse(kpepeState, { kPEPE: '0.01' });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0]![0].kind).toBe('liquidation-urgent');
+  });
 });

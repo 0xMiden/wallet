@@ -11,7 +11,7 @@ import {
   subscribeMobilePushTokenRefresh
 } from 'lib/mobile/native-notifications';
 import { buildPerpsInfoClient } from 'lib/perps/info-client';
-import { computeDistanceToLiqPct } from 'lib/perps/margin';
+import { computeDistanceToLiqPct, lookupPerpsMid } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
 import { fetchBurnerAccountSnapshot } from 'lib/perps/use-perps-exposure-bootstrap';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
@@ -314,12 +314,7 @@ export function evaluateActivePerpsMarketRules(scope: string, nowMs = Date.now()
     if (rule.kind === 'perps_price_target') {
       const upper = rule.params.coin.toUpperCase();
       const market = markets.find(item => item.coin.toUpperCase() === upper);
-      const rawPx =
-        mids[market?.coin ?? rule.params.coin] ??
-        mids[rule.params.coin] ??
-        mids[upper] ??
-        Object.entries(mids).find(([k]) => k.toUpperCase() === upper)?.[1] ??
-        market?.markPx;
+      const rawPx = lookupPerpsMid(mids, market?.coin, rule.params.coin) ?? market?.markPx;
       const numericPx = rawPx !== undefined ? Number(rawPx) : NaN;
       const outcome = evaluatePerpsPriceRule(
         rule,
@@ -332,12 +327,7 @@ export function evaluateActivePerpsMarketRules(scope: string, nowMs = Date.now()
     } else if (rule.kind === 'perps_pct_move_24h') {
       const upper = rule.params.coin.toUpperCase();
       const market = markets.find(item => item.coin.toUpperCase() === upper);
-      const rawPx =
-        mids[market?.coin ?? rule.params.coin] ??
-        mids[rule.params.coin] ??
-        mids[upper] ??
-        Object.entries(mids).find(([k]) => k.toUpperCase() === upper)?.[1] ??
-        market?.markPx;
+      const rawPx = lookupPerpsMid(mids, market?.coin, rule.params.coin) ?? market?.markPx;
       const price = rawPx !== undefined ? Number(rawPx) : NaN;
       const prevDayPx = market?.prevDayPx !== undefined ? Number(market.prevDayPx) : NaN;
       const pct24h =
@@ -575,7 +565,7 @@ export function useAlertsCoordinator(): void {
             for (const entry of clearinghouse.assetPositions) {
               const pos = entry.position;
               const szi = Number(pos.szi);
-              const markPx = mids[pos.coin] ?? mids[pos.coin.toUpperCase()] ?? pos.entryPx;
+              const markPx = lookupPerpsMid(mids, pos.coin) ?? pos.entryPx;
               if (!Number.isFinite(szi) || szi === 0 || !markPx) continue;
               const distancePct = computeDistanceToLiqPct(markPx, pos.liquidationPx, szi >= 0);
               if (distancePct === null || distancePct >= PERPS_CAUTION_DISTANCE_PCT) continue;

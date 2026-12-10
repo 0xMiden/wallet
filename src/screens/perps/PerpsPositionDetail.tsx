@@ -10,7 +10,7 @@ import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
-import { classifyPositionHealth, computeDistanceToLiqPct } from 'lib/perps/margin';
+import { classifyPositionHealth, computeDistanceToLiqPct, lookupPerpsMid } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
 import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
@@ -135,11 +135,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
 
   const sziNum = Number(position.szi);
   const isLong = sziNum > 0;
-  const markPx =
-    mids[resolvedCoin] ??
-    mids[coin] ??
-    Object.entries(mids).find(([k]) => k.toUpperCase() === resolvedCoin.toUpperCase())?.[1] ??
-    market.markPx;
+  const markPx = lookupPerpsMid(mids, resolvedCoin, coin) ?? market.markPx;
   const pnl = Number(position.unrealizedPnl);
   const roePct = Number(position.returnOnEquity) * 100;
   const distPct = computeDistanceToLiqPct(markPx, position.liquidationPx, isLong);

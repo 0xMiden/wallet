@@ -146,4 +146,35 @@ describe('PerpsPositionDetail', () => {
       expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
     });
   });
+
+  it('resolves mixed-case kPEPE mids via shared lookupPerpsMid for position health calculation', () => {
+    const cur = usePerpsStore.getState();
+    const curSnap = cur.burnerSnapshots[0]!;
+    usePerpsStore.setState({
+      markets: [{ ...BTC_MARKET, coin: 'kPEPE', markPx: '0.02' }],
+      mids: { kPEPE: '0.01' },
+      burnerSnapshots: {
+        0: {
+          ...curSnap,
+          clearinghouse: {
+            ...curSnap.clearinghouse!,
+            assetPositions: [
+              {
+                type: 'oneWay',
+                position: {
+                  ...curSnap.clearinghouse!.assetPositions[0]!.position,
+                  coin: 'KPEPE',
+                  szi: '100',
+                  entryPx: '0.02',
+                  liquidationPx: '0.0095'
+                }
+              }
+            ]
+          }
+        }
+      }
+    });
+    render(<PerpsPositionDetail coin="KPEPE" />);
+    expect(screen.getByText('perpsDistanceToLiq:{"pct":"5.0"}')).toBeInTheDocument();
+  });
 });

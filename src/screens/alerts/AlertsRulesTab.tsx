@@ -9,6 +9,7 @@ import { PERPS_CAUTION_DISTANCE_PCT, PERPS_URGENT_DISTANCE_PCT } from 'lib/alert
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import type { AlertRule, AlertRuleStatus } from 'lib/alerts/types';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { lookupPerpsMid } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
@@ -47,9 +48,7 @@ function buildEditTargetForRule(
     case 'perps_price_target':
     case 'perps_pct_move_24h': {
       const mids = usePerpsStore.getState().mids;
-      const upper = rule.params.coin.toUpperCase();
-      const mid =
-        mids[rule.params.coin] ?? mids[upper] ?? Object.entries(mids).find(([k]) => k.toUpperCase() === upper)?.[1];
+      const mid = lookupPerpsMid(mids, rule.params.coin);
       const parsed = mid ? Number(mid) : NaN;
       return {
         kind: 'perps',

@@ -2001,4 +2001,82 @@ describe('useAlertsCoordinator', () => {
       jest.useRealTimers();
     }
   });
+
+  it('resolves mixed-case kPEPE mids in off-tab margin health poll instead of falling back to entryPx', async () => {
+    const prevAvail = mockPerpsAvailState;
+    jest.useFakeTimers();
+    try {
+      mockPerpsAvailState = 'available';
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'pk_kpepe_poll', name: 'Pepe' } as any
+      });
+      useAlertsStore.setState({ hydrated: true });
+      usePerpsStore.setState({
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111' } as any],
+        hasAnyExposure: true,
+        wsStatus: 'disconnected',
+        feedStale: false
+      });
+
+      mockFetchAllMids.mockResolvedValue({ kPEPE: '0.01' });
+      mockFetchBurnerSnap.mockResolvedValue({
+        snapshot: {
+          burnerIndex: 0,
+          accountValueUsd: '100',
+          spotUsdcUsd: '0',
+          openOrders: [],
+          clearinghouse: {
+            assetPositions: [
+              { position: { coin: 'KPEPE', szi: '100', entryPx: '0.02', liquidationPx: '0.0095' } }
+            ]
+          }
+        }
+      });
+
+      const { unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(30_100);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+
+      const inbox = useAlertsStore.getState().inboxByScope['pk_kpepe_poll:mainnet'] ?? [];
+      expect(inbox.some(item => item.kind === 'liquidation_urgent' && item.route.includes('/perps/position/KPEPE'))).toBe(
+        true
+      );
+      unmount();
+
+      // evaluateActivePerpsMarketRules prioritizes canonical market.coin exact/upper mids over lowercase rule alias
+      useAlertsStore.getState().addRule({
+        id: 'perps_price_market_prec',
+        kind: 'perps_price_target',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_kpepe_poll',
+        params: { coin: 'kpepe', direction: 'above', targetPrice: '0.02' }
+      });
+      useAlertsStore.getState().addRule({
+        id: 'perps_pct_market_prec',
+        kind: 'perps_pct_move_24h',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_kpepe_poll',
+        params: { coin: 'kpepe', direction: 'up', thresholdPct: 100 }
+      });
+      usePerpsStore.setState({
+        markets: [{ coin: 'kPEPE', prevDayPx: '0.01', markPx: '0.01' } as any],
+        mids: { KPEPE: '0.025', kpepe: '0.010' },
+        lastMidUpdateAt: Date.now(),
+        feedStale: false
+      });
+      evaluateActivePerpsMarketRules('pk_kpepe_poll:mainnet', Date.now());
+      const precRules = useAlertsStore.getState().rulesByScope['pk_kpepe_poll:mainnet'] ?? [];
+      const precInbox = useAlertsStore.getState().inboxByScope['pk_kpepe_poll:mainnet'] ?? [];
+      expect(precRules.find(r => r.id === 'perps_price_market_prec')?.status).toBe('triggered');
+      expect(precInbox.some(item => item.ruleId === 'perps_pct_market_prec')).toBe(true);
+    } finally {
+      mockPerpsAvailState = prevAvail;
+      jest.useRealTimers();
+    }
+  });
 });
