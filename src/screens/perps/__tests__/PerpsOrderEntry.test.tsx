@@ -156,6 +156,7 @@ describe('PerpsOrderEntry', () => {
     usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
     render(<PerpsOrderEntry coin="BTC" />);
 
+    expect(screen.getByTestId('perps-trade').querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
     expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
     expect(screen.queryByTestId('perps-order-swipe')).not.toBeInTheDocument();
   });
