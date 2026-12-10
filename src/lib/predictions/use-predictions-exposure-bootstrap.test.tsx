@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Address } from 'viem';
 
 import * as Repo from 'lib/miden/repo';
@@ -6,6 +6,7 @@ import { applyEndpointOverride, clearEndpointOverride } from 'lib/miden-chain/ef
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { resetUserRoleRateLimiterForTests } from 'lib/perps/user-role-rate-limiter';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
@@ -66,7 +67,8 @@ const MARKET_5: PredictionOutcomeMarket = {
 };
 
 describe('Predictions exposure bootstrap snapshot fetcher', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await getStorageProvider().set({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
     resetUserRoleRateLimiterForTests();
     (Repo as unknown as { __predRows: unknown[] }).__predRows.length = 0;
     usePredictionsStore.getState().resetOnLock();
@@ -459,6 +461,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     const account = 'acc-endpoint-reset';
     const scopeKey = buildPredictionsPrefsStorageKey(account, 'mainnet');
     const disk: Record<string, unknown> = {
+      [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a',
       [scopeKey]: {
         proMode: true,
         slippageBps: 250,
@@ -599,10 +602,11 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     }
   });
 
-  it('re-hydrates mounted bootstrap to defaults after onStorageCleared notification', async () => {
+  it('recovers mounted exposure after a preference read failure and clears it on wallet wipe', async () => {
     const account = 'acc-storage-clear';
     const scopeKey = buildPredictionsPrefsStorageKey(account, 'mainnet');
     const disk: Record<string, unknown> = {
+      [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a',
       [scopeKey]: {
         proMode: true,
         acceptedTermsVersion: '2026-12-01'
@@ -625,7 +629,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
         marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
         crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
         crossMaintenanceMarginUsed: '0',
-        withdrawable: '0',
+        withdrawable: '12',
         assetPositions: [],
         time: 1
       })),
@@ -664,12 +668,20 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     } as unknown as BridgeConfigSnapshot;
 
     try {
+      storageCleared();
+      const beforeRecovery = usePredictionsStore.getState().prefsRecoveryGeneration;
+      getSpy.mockRejectedValueOnce(new Error('temporary wallet preference read failure'));
       const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, account, snapshot));
       await act(async () => {
         for (let i = 0; i < 10; i += 1) await Promise.resolve();
       });
 
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(predictionsListBurners).not.toHaveBeenCalled();
+      await waitFor(() => expect(usePredictionsStore.getState().hasAnyExposure).toBe(true));
+      expect(usePredictionsStore.getState().prefsRecoveryGeneration).toBe(beforeRecovery + 1);
       expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('2026-12-01');
+      expect(usePredictionsStore.getState().burnerSnapshots[0]?.perpWithdrawableUsd).toBe('12');
       expect(usePredictionsStore.getState().exposureChecking).toBe(false);
 
       delete disk[scopeKey];
@@ -761,7 +773,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       expect(predictionsListBurners).toHaveBeenCalledTimes(0);
 
       await act(async () => {
-        resolveGet({ [scopeKey]: { acceptedTermsVersion: '2026-12-01' } });
+        resolveGet({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a', [scopeKey]: { acceptedTermsVersion: '2026-12-01' } });
         for (let i = 0; i < 10; i += 1) await Promise.resolve();
       });
 

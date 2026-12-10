@@ -1,4 +1,6 @@
+import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { WalletStatus } from 'lib/shared/types';
 import { storageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
@@ -11,13 +13,184 @@ import {
   usePredictionsStore
 } from './store';
 
+const fixtureProtector = { [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' };
+
+function withProtector<T extends { get: (keys: string[]) => Promise<Record<string, unknown>> }>(provider: T) {
+  return {
+    ...provider,
+    async get(keys: string[]) {
+      const record = await provider.get(keys);
+      return keys.includes(VAULT_KEY_PASSWORD_STORAGE_KEY) ? { ...fixtureProtector, ...record } : record;
+    }
+  };
+}
+
 describe('Predictions Zustand store', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await getStorageProvider().set(fixtureProtector);
     useWalletStore.setState({
       status: WalletStatus.Ready,
       currentAccount: { publicKey: 'acct-pred-default' } as never
     });
     usePredictionsStore.getState().resetOnLock();
+  });
+
+  it('does not keep unscoped preference changes when the first storage read fails', async () => {
+    const read = jest.spyOn(getStorageProvider(), 'get').mockRejectedValueOnce(new Error('storage unavailable'));
+    try {
+      usePredictionsStore.getState().setProMode(true);
+      usePredictionsStore.getState().acceptTerms('v-unscoped');
+      await usePredictionsStore
+        .getState()
+        .hydratePrefs({ accountPublicKey: 'acct-pred-default', networkScope: 'mainnet' });
+
+      expect(usePredictionsStore.getState()).toMatchObject({
+        prefsHydratedScopeKey: 'predictions_prefs_v1:acct-pred-default:mainnet',
+        acceptedTermsVersion: undefined,
+        proMode: false
+      });
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('does not write a preference into a scope selected by a synchronous setter subscriber', async () => {
+    const accountPublicKey = 'acct-pred-default';
+    const provider = getStorageProvider();
+    const read = jest.spyOn(provider, 'get').mockResolvedValue({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
+    await usePredictionsStore.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
+    const write = jest.spyOn(provider, 'set').mockResolvedValue(undefined);
+    let switched: Promise<void> | undefined;
+    const unsubscribe = usePredictionsStore.subscribe(state => {
+      if (state.acceptedTermsVersion === 'v-old-scope') {
+        switched = state.hydratePrefs({ accountPublicKey, networkScope: 'testnet' });
+      }
+    });
+    try {
+      usePredictionsStore.getState().acceptTerms('v-old-scope');
+      expect(switched).toBeDefined();
+      await switched;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(usePredictionsStore.getState().prefsScopeKey).toBe(
+        buildPredictionsPrefsStorageKey(accountPublicKey, 'testnet')
+      );
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      write.mockRestore();
+      read.mockRestore();
+    }
+  });
+
+  it('keeps newer same-burner consent from a reentrant setter subscriber', async () => {
+    const provider = getStorageProvider();
+    const read = jest.spyOn(provider, 'get').mockResolvedValue({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
+    const write = jest.spyOn(provider, 'set').mockResolvedValue(undefined);
+    const scope = { accountPublicKey: 'acct-pred-default', networkScope: 'mainnet' };
+    const key = buildPredictionsPrefsStorageKey(scope.accountPublicKey, scope.networkScope);
+    const address = '0xaaa';
+    await usePredictionsStore.getState().hydratePrefs(scope);
+    const unsubscribe = usePredictionsStore.subscribe(state => {
+      if (state.builderFeeConsentedByAddress[address] !== 5) return;
+      unsubscribe();
+      state.setBuilderFeeConsent(10, address);
+    });
+    try {
+      usePredictionsStore.getState().setBuilderFeeConsent(5, address);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(write).toHaveBeenLastCalledWith({
+        [key]: expect.objectContaining({ builderFeeConsentedByAddress: { [address]: 10 } })
+      });
+      expect(usePredictionsStore.getState().builderFeeConsentedByAddress[address]).toBe(10);
+    } finally {
+      unsubscribe();
+      write.mockRestore();
+      read.mockRestore();
+    }
+  });
+
+  it('abandons an outer hydration after a synchronous reset reopens the same scope', async () => {
+    const scope = { accountPublicKey: 'acct-pred-default', networkScope: 'mainnet' };
+    const key = buildPredictionsPrefsStorageKey(scope.accountPublicKey, scope.networkScope);
+    const read = jest.spyOn(getStorageProvider(), 'get').mockResolvedValue({
+      [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a',
+      [key]: { acceptedTermsVersion: 'v-current' }
+    });
+    let reopened: Promise<void> | undefined;
+    const unsubscribe = usePredictionsStore.subscribe(state => {
+      if (state.prefsScopeKey !== key) return;
+      unsubscribe();
+      state.resetOnLock();
+      reopened = state.hydratePrefs(scope);
+    });
+    try {
+      await usePredictionsStore.getState().hydratePrefs(scope);
+      expect(reopened).toBeDefined();
+      await reopened;
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('v-current');
+    } finally {
+      unsubscribe();
+      read.mockRestore();
+    }
+  });
+
+  it('rejects an extension preference write during a wipe before any deletion notification', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const disk: Record<string, unknown> = { [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' };
+      const storage = {
+        get: async (keys: string[]) => Object.fromEntries(keys.map(key => [key, disk[key]])),
+        set: jest.fn(async (items: Record<string, unknown>) => {
+          Object.assign(disk, items);
+        })
+      };
+      jest.doMock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => true }));
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+      const addListener = jest.fn<
+        unknown,
+        [(changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void]
+      >();
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: { onChanged: { addListener } },
+          runtime: { id: 'ext-pred-wipe', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+      try {
+        const { usePredictionsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        const { inStorageTurn: turn } = await import('lib/miden/front/storage');
+        const accountPublicKey = 'acct-extension-wipe';
+        const key = buildPredictionsPrefsStorageKey(accountPublicKey, 'mainnet');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: accountPublicKey } as never });
+        await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
+
+        await turn(BADGE_STORAGE_KEY, async () => {
+          delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
+          store.getState().acceptTerms('v-before-wipe');
+        });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(disk[key]).toBeUndefined();
+        expect(storage.set).not.toHaveBeenCalled();
+        expect(store.getState().acceptedTermsVersion).toBeUndefined();
+
+        disk[VAULT_KEY_PASSWORD_STORAGE_KEY] = 'vault-b';
+        disk[key] = { acceptedTermsVersion: 'v-current-wallet' };
+        await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
+        expect(store.getState().acceptedTermsVersion).toBe('v-current-wallet');
+        expect(addListener).toHaveBeenCalledTimes(1);
+        delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
+        const [notify] = addListener.mock.calls[0]!;
+        notify({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: { oldValue: 'vault-b' } }, 'local');
+        expect(store.getState().acceptedTermsVersion).toBeUndefined();
+        expect(store.getState().prefsScopeKey).toBeNull();
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+        jest.dontMock('webextension-polyfill');
+      }
+    });
   });
 
   it('tracks non-zero share exposure, prefs, and invokes WS reset hooks on lock', () => {
@@ -580,7 +753,7 @@ describe('Predictions Zustand store', () => {
     const getSpy = jest.spyOn(provider, 'get').mockImplementation(() => {
       if (throwOnRead) return Promise.reject(new Error('storage offline'));
       return new Promise<Record<string, unknown>>(resolve => {
-        releaseRead = resolve;
+        releaseRead = value => resolve({ ...fixtureProtector, ...value });
       });
     });
 
@@ -643,7 +816,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => true
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => extStorage.local
+        getStorageProvider: () => withProtector(extStorage.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -696,7 +869,7 @@ describe('Predictions Zustand store', () => {
       | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
       | null = null;
     let releaseStaleRead!: (val: Record<string, unknown>) => void;
-    let heldInitialRead = false;
+    let heldInitialRead = true;
     const raceDisk: Record<string, Record<string, unknown>> = {};
     let releaseSetCalls: Array<() => void> = [];
     const setPayloads: Array<Record<string, unknown>> = [];
@@ -740,7 +913,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => true
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => raceStorage.local
+        getStorageProvider: () => withProtector(raceStorage.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -755,6 +928,9 @@ describe('Predictions Zustand store', () => {
       const { WalletStatus: WS } = await import('lib/shared/types');
       isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'AcctExtRace' } as never });
       const k = buildKey('AcctExtRace', 'testnet');
+      await isolatedRace.getState().hydratePrefs({ accountPublicKey: 'AcctExtRace', networkScope: 'mainnet' });
+      heldInitialRead = false;
+      raceStorage.local.get.mockClear();
       const hydratePromise = isolatedRace
         .getState()
         .hydratePrefs({ accountPublicKey: 'AcctExtRace', networkScope: 'testnet' });
@@ -903,7 +1079,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => true
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => extStorage.local
+        getStorageProvider: () => withProtector(extStorage.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -918,6 +1094,7 @@ describe('Predictions Zustand store', () => {
       const { WalletStatus: WS } = await import('lib/shared/types');
       isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'AcctParity' } as never });
       const k = buildKey('AcctParity', 'mainnet');
+      await store.getState().hydratePrefs({ accountPublicKey: 'AcctParity', networkScope: 'testnet' });
       disk[k] = {
         proMode: false,
         slippageBps: 250,
@@ -1141,7 +1318,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => isExt
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => deferredExtStorage.local
+        getStorageProvider: () => withProtector(deferredExtStorage.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -1232,7 +1409,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => true
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => extStorage.local
+        getStorageProvider: () => withProtector(extStorage.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -1298,8 +1475,9 @@ describe('Predictions Zustand store', () => {
 
       isoStorageCleared();
       expect(isoPred.getState().resetGeneration).toBe(resetGenBeforeEndpoint + 2);
+      const beforeStorageClear = usePredictionsStore.getState().resetGeneration;
       storageCleared();
-      expect(usePredictionsStore.getState().resetGeneration).toBeGreaterThan(0);
+      expect(usePredictionsStore.getState().resetGeneration).toBe(beforeStorageClear + 1);
     });
   });
 
@@ -1338,7 +1516,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => true
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => storageMock.local
+        getStorageProvider: () => withProtector(storageMock.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -1595,7 +1773,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => true
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => storageMock.local
+        getStorageProvider: () => withProtector(storageMock.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -1616,6 +1794,7 @@ describe('Predictions Zustand store', () => {
         // Phase 1 (activePrefsEpoch += 1): Ensure hydrateConcurrent bypasses fast-path return (prefsDiskHydratedScopeKey !== keyA)
         // and genuinely waits in while (sync.pendingWrites > 0), then verify extListener deletion aborts it without reading stale disk.
         isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f84' } as never });
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'mainnet' });
         storageMock.local.get.mockRejectedValueOnce(new Error('transient initial hydrate read failure'));
         await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' });
         expect(extListener).not.toBeNull();
@@ -1789,7 +1968,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => true
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => storageMock.local
+        getStorageProvider: () => withProtector(storageMock.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -1806,6 +1985,7 @@ describe('Predictions Zustand store', () => {
         const scopeKey = buildKey('acct-f89-pred', 'mainnet');
 
         isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f89-pred' } as never });
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f89-pred', networkScope: 'testnet' });
         storageMock.local.get.mockRejectedValueOnce(new Error('initial hydrate failed'));
         await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f89-pred', networkScope: 'mainnet' });
         expect(extListener).not.toBeNull();
@@ -1955,7 +2135,7 @@ describe('Predictions Zustand store', () => {
             isExtension: () => true
           }));
           jest.doMock('lib/platform/storage-adapter', () => ({
-            getStorageProvider: () => st.local
+            getStorageProvider: () => withProtector(st.local)
           }));
           jest.doMock('webextension-polyfill', () => ({
             __esModule: true,
@@ -2095,7 +2275,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => true
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => storageMock.local
+        getStorageProvider: () => withProtector(storageMock.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -2118,6 +2298,7 @@ describe('Predictions Zustand store', () => {
         };
 
         // 1. Failed hydratePrefs followed by failed set still recovers untouched disk terms & consents from write-turn read.
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f2-consent', networkScope: 'testnet' });
         failNextGet = true;
         await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f2-consent', networkScope: 'mainnet' });
         expect(isoPred.getState().acceptedTermsVersion).toBeUndefined();
@@ -2234,7 +2415,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => true
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => storageMock.local
+        getStorageProvider: () => withProtector(storageMock.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -2251,6 +2432,7 @@ describe('Predictions Zustand store', () => {
         const k = buildKey('acct-f3-rollback', 'mainnet');
 
         isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f3-rollback' } as never });
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f3-rollback', networkScope: 'testnet' });
         isoPred.setState({ prefsScopeKey: k });
 
         // 1. Failed get on unconfirmed scope rolls acceptedTermsVersion back to undefined.
@@ -2502,7 +2684,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => true
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => storageMock.local
+        getStorageProvider: () => withProtector(storageMock.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -2643,7 +2825,7 @@ describe('Predictions Zustand store', () => {
           isExtension: () => true
         }));
         jest.doMock('lib/platform/storage-adapter', () => ({
-          getStorageProvider: () => storageMock.local
+          getStorageProvider: () => withProtector(storageMock.local)
         }));
         jest.doMock('webextension-polyfill', () => ({
           __esModule: true,
@@ -2764,7 +2946,7 @@ describe('Predictions Zustand store', () => {
         isExtension: () => true
       }));
       jest.doMock('lib/platform/storage-adapter', () => ({
-        getStorageProvider: () => storageMock.local
+        getStorageProvider: () => withProtector(storageMock.local)
       }));
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
@@ -2848,10 +3030,132 @@ describe('Predictions Zustand store', () => {
         expect(storageMock.local.set).not.toHaveBeenCalled();
         expect(disk[k]).toBeUndefined();
         expect(isoPred.getState().acceptedTermsVersion).toBeUndefined();
+
+        const otherScope = { accountPublicKey: 'acct-f10-echo', networkScope: 'testnet' };
+        const otherKey = buildKey(otherScope.accountPublicKey, otherScope.networkScope);
+        disk[otherKey] = { acceptedTermsVersion: 'v-b-before-notification' };
+        await isoPred.getState().hydratePrefs(otherScope);
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f10-echo', networkScope: 'mainnet' });
+        let switched: Promise<void> | undefined;
+        const unsubscribe = isoPred.subscribe(state => {
+          if (state.acceptedTermsVersion === 'v-a-switch') {
+            switched = state.hydratePrefs(otherScope);
+          }
+        });
+        queueNextGetCount = 1;
+        try {
+          extListener!(
+            {
+              [k]: { newValue: { acceptedTermsVersion: 'v-a-switch' } },
+              [otherKey]: { newValue: { acceptedTermsVersion: 'v-b-after-notification' } }
+            },
+            'local'
+          );
+          expect(switched).toBeDefined();
+          expect(queuedGetResolvers.length).toBe(1);
+          queuedGetResolvers.shift()!({ [otherKey]: disk[otherKey] });
+          await switched;
+          expect(isoPred.getState()).toMatchObject({
+            prefsHydratedScopeKey: otherKey,
+            acceptedTermsVersion: 'v-b-after-notification'
+          });
+        } finally {
+          unsubscribe();
+        }
+
+        isoPred.getState().resetOnLock();
+        const confirmedPrefs = { acceptedTermsVersion: 'v-confirmed-before-hydration', slippageBps: 555 };
+        extListener!({ [k]: { newValue: confirmedPrefs } }, 'local');
+        storageMock.local.get.mockRejectedValueOnce(new Error('storage unavailable'));
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f10-echo', networkScope: 'mainnet' });
+        expect(isoPred.getState()).toMatchObject({ ...confirmedPrefs, prefsHydratedScopeKey: k });
+
+        disk[k] = { acceptedTermsVersion: 'v-remote', slippageBps: 100, watchlist: [40] };
+        extListener!({ [k]: { newValue: disk[k] } }, 'local');
+        queueNextGetCount = 3;
+        isoPred.getState().acceptTerms('v-uncommitted');
+        for (const slippageBps of [200, 300, 400]) {
+          for (let i = 0; i < 12 && queuedGetResolvers.length === 0; i += 1) await Promise.resolve();
+          expect(queuedGetResolvers.length).toBe(1);
+          const previous = disk[k];
+          disk[k] = { acceptedTermsVersion: 'v-remote', slippageBps, watchlist: [slippageBps] };
+          extListener!({ [k]: { newValue: disk[k] } }, 'local');
+          queuedGetResolvers.shift()!({ [k]: previous });
+        }
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(disk[k]).toMatchObject({ acceptedTermsVersion: 'v-remote', slippageBps: 400, watchlist: [400] });
+        expect(storageMock.local.set).not.toHaveBeenCalled();
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-remote');
       } finally {
         jest.dontMock('lib/platform');
         jest.dontMock('lib/platform/storage-adapter');
         jest.dontMock('webextension-polyfill');
+      }
+    });
+  });
+
+  it('keeps Predictions preferences cleared when a wallet wipe overlaps an active write', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const accountPublicKey = 'acct-native-wipe';
+      const scope = { accountPublicKey, networkScope: 'mainnet' };
+      const key = buildPredictionsPrefsStorageKey(scope.accountPublicKey, scope.networkScope);
+      const disk: Record<string, unknown> = { [key]: { acceptedTermsVersion: 'v-before-wipe' } };
+      const read = async (keys: string[]) => Object.fromEntries(keys.map(name => [name, disk[name]]));
+      const provider = {
+        get: jest.fn(read),
+        set: jest.fn(async items => {
+          Object.assign(disk, items);
+        })
+      };
+      jest.doMock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => false }));
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => provider }));
+      try {
+        const { usePredictionsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        const { inStorageTurn: turn } = await import('lib/miden/front/storage');
+        const { storageCleared: clear } = await import('lib/storage-cleared');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: accountPublicKey } as never });
+        await store.getState().hydratePrefs(scope);
+        expect(store.getState().acceptedTermsVersion).toBe('v-before-wipe');
+        provider.get.mockClear();
+        let releaseRead!: () => void;
+        let releaseWipe!: () => void;
+        const readBarrier = new Promise<void>(resolve => {
+          releaseRead = resolve;
+        });
+        const wipeBarrier = new Promise<void>(resolve => {
+          releaseWipe = resolve;
+        });
+        provider.get.mockImplementationOnce(async keys => {
+          const captured = await read(keys);
+          await readBarrier;
+          return captured;
+        });
+        try {
+          store.getState().setProMode(true);
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(provider.get).toHaveBeenCalledWith([key]);
+          const wipe = turn(BADGE_STORAGE_KEY, async () => {
+            delete disk[key];
+            await wipeBarrier;
+            clear();
+          });
+          await new Promise(resolve => setTimeout(resolve, 0));
+          releaseRead();
+          await new Promise(resolve => setTimeout(resolve, 0));
+          releaseWipe();
+          await wipe;
+          expect(provider.set).toHaveBeenCalledTimes(1);
+          expect(disk[key]).toBeUndefined();
+          expect(store.getState().acceptedTermsVersion).toBeUndefined();
+        } finally {
+          releaseRead();
+          releaseWipe();
+        }
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
       }
     });
   });
