@@ -1,4 +1,3 @@
-import { PREDICTIONS_DEFAULT_MAINNET_API_URL } from 'lib/predictions/config';
 import { usePredictionsStore } from 'lib/predictions/store';
 import {
   hasHydratedMarketScopeMismatch,
@@ -31,7 +30,7 @@ export function usePredictionsAvailability(options?: BridgeConfigSnapshotOptions
   const snapshot = useBridgeConfigSnapshot(options);
   const effectiveSnapshot = snapshot ?? LOADING_SNAPSHOT;
   const predictionsConfig = selectPredictionsConfig(effectiveSnapshot);
-  const expectedApiUrl = predictionsConfig ? (predictionsConfig.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL) : null;
+  const expectedApiUrl = predictionsConfig?.apiUrl ?? null;
 
   const hasAnyExposure = usePredictionsStore(s => s.hasAnyExposure);
   const exposureChecking = usePredictionsStore(s => s.exposureChecking);
