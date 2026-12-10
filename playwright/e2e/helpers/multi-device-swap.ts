@@ -485,7 +485,7 @@ export async function fundSwapDevices(options: {
 /** The card of `noteId` on the Pending list (`PendingActivityCard`). */
 export function pendingCard(wallet: GuardianAwareWalletPage, noteId: string): Locator {
   const row = wallet.page.locator(`[data-testid="pending-activity-row"][data-entry-key="${noteId}"]`);
-  return wallet.page.locator('article').filter({ has: row });
+  return wallet.page.getByTestId('activity-page').locator('article').filter({ has: row });
 }
 
 /** Press Accept on the card of `noteId`: the user accepts the transfer by hand. */
@@ -836,10 +836,11 @@ export class PeerPaybackWatch {
     const { notes } = await readSyncNotes(this.wallet);
     const seen = await readSeenNoteIds(this.wallet);
     const ledger = await readSwapLedger(this.wallet);
+    const activity = page.getByTestId('activity-page');
     const listLive = pendingListRendered({
       url: page.url(),
-      viewButtons: await page.getByTestId('activity-view-button').count(),
-      loadingBars: await page.locator(PENDING_LOADING_BAR).count()
+      viewButtons: await activity.getByTestId('activity-view-button').count(),
+      loadingBars: await activity.locator(PENDING_LOADING_BAR).count()
     });
     const nowSeconds = Math.floor(Date.now() / 1000);
     this.samples += 1;
@@ -848,7 +849,7 @@ export class PeerPaybackWatch {
       if (!this.observed.has(note.id)) this.observed.set(note.id, note);
       const listed =
         listLive &&
-        (await page.locator(`[data-testid="pending-activity-row"][data-entry-key="${note.id}"]`).count()) > 0;
+        (await activity.locator(`[data-testid="pending-activity-row"][data-entry-key="${note.id}"]`).count()) > 0;
       if (listed && this.firstListedAt[note.id] === undefined) this.firstListedAt[note.id] = nowSeconds;
       const verdict = judgePaybackSample({
         note,
