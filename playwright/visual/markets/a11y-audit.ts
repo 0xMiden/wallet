@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import sharp from 'sharp';
 
 export interface ContrastFailure {
   text: string;
@@ -54,6 +55,150 @@ export interface ScreenAuditReport {
   interactionCls: number;
 }
 
+const MAX_CONTRAST_SCREENSHOT_EDGE = 1800;
+const CONTRAST_MARKER = 'data-markets-audit-contrast';
+
+interface ContrastSample {
+  text: string;
+  required: number;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+interface ViewportShot {
+  data: Buffer;
+  width: number;
+  height: number;
+  channels: number;
+}
+
+function relLuminance([r, g, b]: [number, number, number]): number {
+  const chan = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b);
+}
+
+function contrastRatio(a: [number, number, number], b: [number, number, number]): number {
+  const l1 = relLuminance(a);
+  const l2 = relLuminance(b);
+  const [hi, lo] = l1 >= l2 ? [l1, l2] : [l2, l1];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function rgbAt(shot: ViewportShot, x: number, y: number): [number, number, number] {
+  const offset = (y * shot.width + x) * shot.channels;
+  return [shot.data[offset] ?? 0, shot.data[offset + 1] ?? 0, shot.data[offset + 2] ?? 0];
+}
+
+async function captureCssViewport(page: Page, style?: string): Promise<ViewportShot> {
+  const viewport = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
+  const width = Math.min(MAX_CONTRAST_SCREENSHOT_EDGE, viewport.width);
+  const height = Math.min(MAX_CONTRAST_SCREENSHOT_EDGE, viewport.height);
+  const buffer = await page.screenshot({
+    scale: 'css',
+    animations: 'disabled',
+    caret: 'hide',
+    clip: width < viewport.width || height < viewport.height ? { x: 0, y: 0, width, height } : undefined,
+    style
+  });
+  const { data, info } = await sharp(buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { data, width: info.width, height: info.height, channels: info.channels };
+}
+
+function contrastFailuresFromShots(
+  backdrop: ViewportShot,
+  glyph: ViewportShot,
+  samples: ContrastSample[]
+): ContrastFailure[] {
+  const width = Math.min(backdrop.width, glyph.width);
+  const height = Math.min(backdrop.height, glyph.height);
+  const delta = new Uint32Array(width * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const back = (y * backdrop.width + x) * backdrop.channels;
+      const ink = (y * glyph.width + x) * glyph.channels;
+      const red = glyph.data[ink] - backdrop.data[back];
+      const green = glyph.data[ink + 1] - backdrop.data[back + 1];
+      const blue = glyph.data[ink + 2] - backdrop.data[back + 2];
+      delta[y * width + x] = red * red + green * green + blue * blue;
+    }
+  }
+
+  const failures: ContrastFailure[] = [];
+  for (const sample of samples) {
+    const left = Math.max(0, Math.floor(sample.left));
+    const top = Math.max(0, Math.floor(sample.top));
+    const right = Math.min(width, Math.ceil(sample.right));
+    const bottom = Math.min(height, Math.ceil(sample.bottom));
+    if (right <= left || bottom <= top) continue;
+
+    // Prefer a pixel whose 8-neighborhood also changed, so the word-gap center and
+    // an antialiased edge are not the sample. A thin stem has no such pixel; the
+    // most surrounded changed pixel is its core. No changed pixel means the fill
+    // matches the backdrop.
+    let bestX = -1;
+    let bestY = -1;
+    let bestNeighbors = -1;
+    let bestDelta = -1;
+    for (let y = top; y < bottom; y += 1) {
+      for (let x = left; x < right; x += 1) {
+        const pixelDelta = delta[y * width + x];
+        if (!pixelDelta) continue;
+        let neighbors = 0;
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (let dx = -1; dx <= 1; dx += 1) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+            if (delta[ny * width + nx]) neighbors += 1;
+          }
+        }
+        if (neighbors > bestNeighbors || (neighbors === bestNeighbors && pixelDelta > bestDelta)) {
+          bestNeighbors = neighbors;
+          bestDelta = pixelDelta;
+          bestX = x;
+          bestY = y;
+        }
+      }
+    }
+
+    const fg = bestX >= 0 ? rgbAt(glyph, bestX, bestY) : rgbAt(backdrop, left, top);
+    const bg = bestX >= 0 ? rgbAt(backdrop, bestX, bestY) : fg;
+    const ratio = contrastRatio(fg, bg);
+    if (ratio < sample.required) {
+      failures.push({
+        text: sample.text,
+        contrast: Math.round(ratio * 100) / 100,
+        required: sample.required,
+        fg: `rgb(${fg[0]},${fg[1]},${fg[2]})`,
+        bg: `rgb(${bg[0]},${bg[1]},${bg[2]})`
+      });
+    }
+  }
+  return failures;
+}
+
+async function measurePaintedContrast(page: Page, samples: ContrastSample[]): Promise<ContrastFailure[]> {
+  if (samples.length === 0) return [];
+  try {
+    const backdrop = await captureCssViewport(
+      page,
+      '[' + CONTRAST_MARKER + '] { color: transparent !important; -webkit-text-fill-color: transparent !important; }'
+    );
+    const glyph = await captureCssViewport(page);
+    return contrastFailuresFromShots(backdrop, glyph, samples).slice(0, 12);
+  } finally {
+    await page.evaluate(marker => {
+      for (const node of document.querySelectorAll('[' + marker + ']')) node.removeAttribute(marker);
+    }, CONTRAST_MARKER);
+  }
+}
+
 export async function installClsObserver(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const win = window as unknown as {
@@ -90,7 +235,7 @@ export async function collectScreenAudit(
     interactionStartMs?: number;
   }
 ): Promise<ScreenAuditReport> {
-  const raw = await page.evaluate(interactionStartMs => {
+  const { contrastSamples, ...raw } = await page.evaluate(({ interactionStartMs, contrastMarker }) => {
     const isVisible = (el: Element): boolean => {
       const style = getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
@@ -133,29 +278,6 @@ export async function collectScreenAudit(
       return rgba;
     };
 
-    const blendOver = (
-      fg: [number, number, number, number],
-      bg: [number, number, number]
-    ): [number, number, number] => {
-      const a = fg[3];
-      return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
-    };
-
-    const relLuminance = ([r, g, b]: [number, number, number]): number => {
-      const chan = (c: number) => {
-        const s = c / 255;
-        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-      };
-      return 0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b);
-    };
-
-    const contrastRatio = (a: [number, number, number], b: [number, number, number]): number => {
-      const l1 = relLuminance(a);
-      const l2 = relLuminance(b);
-      const [hi, lo] = l1 >= l2 ? [l1, l2] : [l2, l1];
-      return (hi + 0.05) / (lo + 0.05);
-    };
-
     const isCssVisible = (el: Element): boolean => {
       if (el.closest('[inert]')) return false;
       let cur: Element | null = el;
@@ -193,24 +315,6 @@ export async function collectScreenAudit(
       return false;
     };
 
-    const docDark = document.documentElement.classList.contains('dark');
-    const canvasBase: [number, number, number] = docDark ? [18, 18, 22] : [255, 255, 255];
-
-    const getCompositedBg = (x: number, y: number): [number, number, number] => {
-      const clampedX = Math.max(0, Math.min(window.innerWidth - 1, x));
-      const clampedY = Math.max(0, Math.min(window.innerHeight - 1, y));
-      const stack = document.elementsFromPoint(clampedX, clampedY).slice().reverse();
-      let acc: [number, number, number] = [...canvasBase];
-      for (const el of stack) {
-        const st = getComputedStyle(el);
-        const bg = parseRgba(st.backgroundColor);
-        if (bg[3] > 0.01) {
-          acc = blendOver(bg, acc);
-        }
-      }
-      return acc;
-    };
-
     // 1. Horizontal overflow
     const horizontalOverflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
 
@@ -231,20 +335,29 @@ export async function collectScreenAudit(
       }
     }
 
-    // 3. Composited text contrast
-    const compositedContrastFailures: ContrastFailure[] = [];
+    // 3. Composited text contrast candidates. Clip and occlusion run before either shot.
+    const contrastSamples: Array<{
+      text: string;
+      required: number;
+      left: number;
+      top: number;
+      right: number;
+      bottom: number;
+    }> = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      const txt = node.textContent?.trim() ?? '';
+    let textNode: Node | null;
+    while ((textNode = walker.nextNode())) {
+      const txt = textNode.textContent?.trim() ?? '';
       if (txt.length < 2) continue;
-      const parent = node.parentElement;
+      const parent = textNode.parentElement;
       if (!parent || !isVisible(parent)) continue;
       const range = document.createRange();
-      range.selectNodeContents(node);
+      range.selectNodeContents(textNode);
       const rect = range.getBoundingClientRect();
       if (rect.width < 2 || rect.height < 2) continue;
-      if (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) continue;
+      if (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) {
+        continue;
+      }
       // Ignore disabled controls cleanly if explicitly disabled
       const disabledBtn = parent.closest('button:disabled');
       if (disabledBtn) continue;
@@ -255,23 +368,20 @@ export async function collectScreenAudit(
       const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
       const required = isLarge ? 3.0 : 4.5;
 
+      // Center gates clipping and occlusion only. Contrast uses a painted glyph pixel.
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
       if (isClippedByAncestor(cx, cy, parent)) continue;
       if (isOccludedAt(cx, cy, parent)) continue;
-      const bg = getCompositedBg(cx, cy);
-      const fgRgba = parseRgba(style.color);
-      const fg = blendOver(fgRgba, bg);
-      const ratio = contrastRatio(fg, bg);
-      if (ratio < required) {
-        compositedContrastFailures.push({
-          text: txt.slice(0, 40),
-          contrast: Math.round(ratio * 100) / 100,
-          required,
-          fg: style.color,
-          bg: `rgb(${Math.round(bg[0])},${Math.round(bg[1])},${Math.round(bg[2])})`
-        });
-      }
+      parent.setAttribute(contrastMarker, '');
+      contrastSamples.push({
+        text: txt.slice(0, 40),
+        required,
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom
+      });
     }
 
     // 4. Above-the-fold actionable count
@@ -419,7 +529,7 @@ export async function collectScreenAudit(
       aboveFoldActionableCount,
       touchTargetViolations,
       buttonTruncationViolations,
-      compositedContrastFailures: compositedContrastFailures.slice(0, 12),
+      contrastSamples,
       cardShadowViolations,
       tabularNumsMissingCount,
       sparklineCount,
@@ -428,12 +538,15 @@ export async function collectScreenAudit(
       initialCls: Math.round(initialCls * 10000) / 10000,
       interactionCls: Math.round(interactionCls * 10000) / 10000
     };
-  }, meta.interactionStartMs);
+  }, { interactionStartMs: meta.interactionStartMs, contrastMarker: CONTRAST_MARKER });
+
+  const compositedContrastFailures = await measurePaintedContrast(page, contrastSamples);
 
   return {
     screen: meta.screen,
     viewport: meta.viewport,
     theme: meta.theme,
-    ...raw
+    ...raw,
+    compositedContrastFailures
   };
 }

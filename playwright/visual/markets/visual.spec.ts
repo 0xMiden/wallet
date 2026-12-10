@@ -206,6 +206,73 @@ test('holds Perps and Predictions balances until their burner snapshots arrive',
   }
 });
 
+test('detects contrast against the painted active lens', async ({ page }) => {
+  const surfaces = [
+    { screen: 'markets-mobile', surface: 'mobile', variant: 'compact', width: 375, height: 812 },
+    { screen: 'markets-desktop', surface: 'command', variant: 'command', width: 1440, height: 900 }
+  ];
+  for (const { screen, surface, variant, width, height } of surfaces) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/?screen=' + screen + '&lens=pulse&surface=' + surface + '&dark=1');
+    const rail = page.getByTestId('markets-lens-rail').filter({ visible: true });
+    await expect(rail).toHaveAttribute('data-variant', variant);
+    const pulse = rail.getByTestId('markets-lens-pulse');
+    await expect(pulse).toHaveAttribute('aria-checked', 'true');
+    const ink = await pulse.getByText('Pulse', { exact: true }).evaluate(node => getComputedStyle(node).color);
+    await page.addStyleTag({
+      content:
+        '.bg-lens-raised { background: ' + ink + ' !important; } .bg-lens-raised > span { display: none !important; }'
+    });
+    await expect(rail.locator('.bg-lens-raised')).toHaveCSS('background-color', ink);
+    const report = await collectScreenAudit(page, {
+      screen: 'active-lens-contrast-' + variant,
+      viewport: { width, height },
+      theme: 'dark'
+    });
+    expect(report.compositedContrastFailures.some(row => row.text === 'Pulse'), variant + ' label contrast').toBe(true);
+  }
+});
+
+test('detects contrast loss under a translucent cover', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.setContent(`
+    <div style="position:relative;width:220px;padding:10px;background:white;color:black">
+      <span>Covered label</span>
+      <div aria-hidden="true" style="position:absolute;inset:0;background:rgba(255,255,255,0.8)"></div>
+    </div>
+  `);
+  await expect(page.getByText('Covered label')).toBeVisible();
+  const report = await collectScreenAudit(page, {
+    screen: 'translucent-cover-contrast',
+    viewport: { width: 375, height: 812 },
+    theme: 'light'
+  });
+  expect(report.compositedContrastFailures.some(row => row.text === 'Covered label'), 'covered label contrast').toBe(true);
+});
+
+test('samples glyphs around whitespace and skips clipped or covered text', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.setContent(`
+    <div style="background:white;color:black">
+      <p style="word-spacing:64px;color:#aaa">Faint Words</p>
+      <p>Strong words</p>
+      <div style="position:relative;width:30px;height:24px;overflow:hidden">
+        <span style="position:absolute;left:50px;white-space:nowrap;color:white">Clipped label</span>
+      </div>
+      <div style="position:relative">
+        <span style="color:white">Hidden label</span>
+        <div aria-hidden="true" style="position:absolute;inset:0;background:white"></div>
+      </div>
+    </div>
+  `);
+  const report = await collectScreenAudit(page, {
+    screen: 'contrast-sampling-bounds',
+    viewport: { width: 375, height: 812 },
+    theme: 'light'
+  });
+  expect(report.compositedContrastFailures.map(row => row.text)).toEqual(['Faint Words']);
+});
+
 test('captures unified Markets visual matrix and runs Grader v2.0 mechanical audit', async ({ page }) => {
   await installClsObserver(page);
   page.on('pageerror', err => console.error('[pageerror]', err.message));
