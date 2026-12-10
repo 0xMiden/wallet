@@ -7,7 +7,11 @@ import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, SectionHeader } from 'components/ui';
-import { buildCanonicalWatchlistSnapshot, resolvePerpsChange24hPct, resolvePerpsDisplayPrice } from 'lib/markets/selectors';
+import {
+  buildCanonicalWatchlistSnapshot,
+  resolvePerpsChange24hPct,
+  resolvePerpsDisplayPrice
+} from 'lib/markets/selectors';
 import {
   compareFiniteValues,
   deltaTextToneClass,
