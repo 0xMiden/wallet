@@ -3970,3 +3970,39 @@ it('pops ReviewSwap and resets requestEdited and submitWarning when /swap?to=<to
   expect(screen.getByTestId('rs-request-edited')).toHaveTextContent('false');
   expect(screen.getByTestId('rs-submit-error')).toBeEmptyDOMElement();
 });
+
+it('clears lastQueryKeyRef when leaving /swap so returning to the same query at a reused historyPosition resets stale state', async () => {
+  mockRealNavigator = true;
+  const usdQuote = { price: 1, change24h: 0, percentageChange24h: 0, observedAt: Date.now(), kind: 'market' as const };
+  mockQuotesBySymbol = { AAA: usdQuote, BBB: usdQuote, CCC: usdQuote };
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 1;
+
+  const view = () => (
+    <FlowPresentationProvider value="command">
+      <SwapFlow />
+    </FlowPresentationProvider>
+  );
+  const { rerender } = render(view());
+
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  fireEvent.change(screen.getByTestId('sa-request-input'), { target: { value: '10' } });
+  fireEvent.click(screen.getByTestId('sa-confirm'));
+  await screen.findByTestId('rs-back');
+  expect(screen.getByTestId('rs-request-edited')).toHaveTextContent('true');
+
+  mockPathname = '/token-detail/faucet-C';
+  mockSearch = '';
+  mockHistoryPosition = 0;
+  rerender(view());
+
+  mockPathname = '/swap';
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 1;
+  rerender(view());
+
+  await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
+  expect(screen.getByTestId('sa-request-amount')).toBeEmptyDOMElement();
+});

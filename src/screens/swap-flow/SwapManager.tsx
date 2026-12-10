@@ -99,7 +99,9 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const { pathname, search, historyPosition } = useLocation();
   const initialQueryPair = useMemo(() => resolveSwapQueryPair(search, getSwapTokens()), [search]);
   const autoReviewPending = useRef(!initialQueryPair && Boolean(savedSwap?.autoReview));
-  const lastQueryKeyRef = useRef<string | null>(search ? `${historyPosition}:${search}` : null);
+  const lastQueryKeyRef = useRef<string | null>(
+    pathname.startsWith('/swap') && search ? `${historyPosition}:${search}` : null
+  );
   const { publicKey } = useAccount();
   const activeAccount = useRef(publicKey);
   activeAccount.current = publicKey;
@@ -143,7 +145,11 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
     useState<Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'>>();
 
   useEffect(() => {
-    if (!pathname.startsWith('/swap') || submitting || spendingLimitChallenge !== undefined) return;
+    if (!pathname.startsWith('/swap')) {
+      lastQueryKeyRef.current = null;
+      return;
+    }
+    if (submitting || spendingLimitChallenge !== undefined) return;
     const key = `${historyPosition}:${search}`;
     if (lastQueryKeyRef.current === key) return;
     lastQueryKeyRef.current = key;
