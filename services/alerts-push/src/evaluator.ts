@@ -51,6 +51,7 @@ const INBOX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DELIVERY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const CRON_LEASE_MS = 55_000;
 const SPOT_FALLBACK_BUDGET_MS = 12_000;
+const CRON_MARKET_BUDGET_MS = 25_000;
 const CRON_SOFT_BUDGET_MS = 45_000;
 const ACTIVE_RULES_BATCH_LIMIT = 500;
 const PUSH_DISPATCH_CONCURRENCY = 8;
@@ -212,22 +213,51 @@ async function runSpotPerSymbolFallback(
   );
 }
 
-export async function resolveCronMarketData(
+export interface CronMarketResolution {
+  marketData: MarketEvalOverrides;
+  isRuleUnresolved: (rule: RuleRecord) => boolean;
+}
+
+function recordPriorityTask(
+  seen: Map<string, number>,
+  key: string,
+  idx: number
+): boolean {
+  if (seen.has(key)) return false;
+  seen.set(key, idx);
+  return true;
+}
+
+async function resolveCronMarketDataInternal(
   rules: RuleRecord[],
   fetchImpl: typeof fetch = fetch,
   env: Partial<Env> = {},
   nowMs = Date.now(),
-  fallbackDeadlineMs = Date.now() + SPOT_FALLBACK_BUDGET_MS
-): Promise<MarketEvalOverrides> {
+  fallbackDeadlineMs = Date.now() + SPOT_FALLBACK_BUDGET_MS,
+  marketDeadlineMs?: number
+): Promise<CronMarketResolution> {
   const spotSymbols = new Set<string>();
-  const hyperCoreNetworks = new Set<string>();
-  const marginBurnersByNet = new Map<string, Set<string>>();
-  const fillBurnersByNet = new Map<string, Set<string>>();
-  const predNetworks = new Set<string>();
-  const oneClickAddrs = new Set<string>();
   const noteTagPrefixes = new Set<number>();
+  const seenKeys = new Map<string, number>();
 
-  for (const rule of rules) {
+  const out: MarketEvalOverrides = {};
+  const unresolvedSpotSymbols = new Set<string>();
+  const unresolvedHyperCoreNets = new Set<string>();
+  const unresolvedMarginBurners = new Set<string>();
+  const unresolvedFillBurners = new Set<string>();
+  const unresolvedPredNets = new Set<string>();
+  const unresolvedOneClickAddrs = new Set<string>();
+  let unresolvedNoteTag = false;
+
+  const remainingBudgetMs = (defaultMs = 8_000): number =>
+    marketDeadlineMs === undefined ? defaultMs : Math.max(1, Math.min(defaultMs, marketDeadlineMs - Date.now()));
+  const budgetExpired = (): boolean => marketDeadlineMs !== undefined && Date.now() >= marketDeadlineMs;
+
+  type ScheduledTask = { priority: number; subPriority: number; run: () => Promise<void> };
+  const tasks: ScheduledTask[] = [];
+
+  for (let idx = 0; idx < rules.length; idx += 1) {
+    const rule = rules[idx]!;
     let p: Record<string, unknown>;
     try {
       p = JSON.parse(rule.params_json) as Record<string, unknown>;
@@ -237,137 +267,67 @@ export async function resolveCronMarketData(
     const net = rule.network === 'testnet' ? 'testnet' : 'mainnet';
     if (rule.kind === 'spot_price_target' || rule.kind === 'spot_pct_move_24h') {
       const sym = String(p.symbol ?? '').trim().toUpperCase();
-      if (sym) spotSymbols.add(sym);
+      if (sym) {
+        spotSymbols.add(sym);
+        recordPriorityTask(seenKeys, 'spot', idx);
+      }
     } else if (rule.kind === 'perps_price_target' || rule.kind === 'perps_pct_move_24h') {
-      hyperCoreNetworks.add(net);
+      if (recordPriorityTask(seenKeys, `hc:${net}`, idx)) {
+        tasks.push({ priority: idx, subPriority: 0, run: () => fetchHyperCoreNet(net) });
+      }
     } else if (rule.kind === 'perps_margin_health') {
       const burner = String(p.burnerAddress ?? '').trim().toLowerCase();
       if (burner) {
-        hyperCoreNetworks.add(net);
-        if (!marginBurnersByNet.has(net)) marginBurnersByNet.set(net, new Set());
-        marginBurnersByNet.get(net)!.add(burner);
+        if (recordPriorityTask(seenKeys, `hc:${net}`, idx)) {
+          tasks.push({ priority: idx, subPriority: 0, run: () => fetchHyperCoreNet(net) });
+        }
+        const key = `${net}:${burner}`;
+        if (recordPriorityTask(seenKeys, `margin:${key}`, idx)) {
+          tasks.push({ priority: idx, subPriority: 1, run: () => fetchMarginBurner(net, burner, key) });
+        }
       }
-    } else if (rule.kind === 'perps_fill') {
+    } else if (rule.kind === 'perps_fill' || rule.kind === 'prediction_fill') {
       const burner = String(p.burnerAddress ?? '').trim().toLowerCase();
       if (burner) {
-        if (!fillBurnersByNet.has(net)) fillBurnersByNet.set(net, new Set());
-        fillBurnersByNet.get(net)!.add(burner);
+        const key = `${net}:${burner}`;
+        if (recordPriorityTask(seenKeys, `fill:${key}`, idx)) {
+          tasks.push({ priority: idx, subPriority: 1, run: () => fetchFillBurner(net, burner, key) });
+        }
       }
     } else if (rule.kind === 'prediction_odds_target' || rule.kind === 'prediction_settlement') {
-      predNetworks.add(net);
-    } else if (rule.kind === 'prediction_fill') {
-      const burner = String(p.burnerAddress ?? '').trim().toLowerCase();
-      if (burner) {
-        if (!fillBurnersByNet.has(net)) fillBurnersByNet.set(net, new Set());
-        fillBurnersByNet.get(net)!.add(burner);
+      if (recordPriorityTask(seenKeys, `pred:${net}`, idx)) {
+        tasks.push({ priority: idx, subPriority: 0, run: () => fetchPredNet(net) });
       }
     } else if (rule.kind === 'one_click_settlement') {
       const addr = String(p.depositAddress ?? '').trim();
-      if (addr) oneClickAddrs.add(addr);
+      if (addr && recordPriorityTask(seenKeys, `oc:${addr}`, idx)) {
+        tasks.push({ priority: idx, subPriority: 1, run: () => fetchOneClickAddr(addr) });
+      }
     } else if (rule.kind === 'miden_notetag_wakeup') {
       const prefix = Number(p.prefix);
-      if (Number.isInteger(prefix) && prefix >= 0 && prefix < 2 ** 14) noteTagPrefixes.add(prefix);
+      if (Number.isInteger(prefix) && prefix >= 0 && prefix < 2 ** 14) {
+        noteTagPrefixes.add(prefix);
+        recordPriorityTask(seenKeys, 'notetag', idx);
+      }
     }
   }
 
-  const out: MarketEvalOverrides = {};
-
-  if (spotSymbols.size > 0) {
-    const allSpotSymbols = [...spotSymbols];
-    const spotPrices: Record<string, { price: number; pct24h?: number }> = {};
-    let binanceBatchSucceeded = false;
-    let binanceSymbolRejection = false;
-
+  async function fetchHyperCoreNet(net: string): Promise<void> {
+    if (budgetExpired()) {
+      unresolvedHyperCoreNets.add(net);
+      return;
+    }
     try {
-      const pairs = allSpotSymbols.map(s => `${s}USDT`);
       const res = await boundedFetch(
         fetchImpl,
-        `${BINANCE_VISION_API}?symbols=${encodeURIComponent(JSON.stringify(pairs))}`
+        hyperliquidInfoUrl(net),
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ type: 'metaAndAssetCtxs' })
+        },
+        remainingBudgetMs()
       );
-      if (res.ok) {
-        ingestBinanceSpotPayload(spotPrices, await res.json());
-        binanceBatchSucceeded = true;
-      } else if (res.status === 400) {
-        binanceSymbolRejection = true;
-      }
-    } catch {
-      // Fall back to isolated per-symbol Binance lookups below
-    }
-
-    if (!binanceBatchSucceeded && binanceSymbolRejection && allSpotSymbols.length > 1) {
-      await runSpotPerSymbolFallback(allSpotSymbols, fallbackDeadlineMs, async (sym, remainingMs) => {
-        try {
-          const res = await boundedFetch(
-            fetchImpl,
-            `${BINANCE_VISION_API}?symbol=${encodeURIComponent(`${sym}USDT`)}`,
-            {},
-            remainingMs
-          );
-          if (res.ok) {
-            ingestBinanceSpotPayload(spotPrices, await res.json());
-          }
-        } catch {
-          // Skip unlisted or failing individual symbol without affecting other symbols
-        }
-      });
-    }
-
-    const missingAfterBinance = allSpotSymbols.filter(sym => !spotPrices[sym]);
-    if (missingAfterBinance.length > 0) {
-      let krakenBatchSucceeded = false;
-      let krakenSymbolRejection = false;
-      try {
-        const krakenPairs = missingAfterBinance.map(s => `${toKrakenBaseSymbol(s)}USD`).join(',');
-        const res = await boundedFetch(fetchImpl, `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(krakenPairs)}`);
-        if (res.ok) {
-          const body = (await res.json()) as {
-            error?: unknown[];
-            result?: Record<string, { c?: [string, string]; o?: string }>;
-          };
-          if (!Array.isArray(body.error) || body.error.length === 0) {
-            ingestKrakenSpotPayload(spotPrices, body, missingAfterBinance);
-            krakenBatchSucceeded = true;
-          } else if (body.error.some(err => /unknown asset pair/i.test(String(err)))) {
-            krakenSymbolRejection = true;
-          }
-        }
-      } catch {
-        // Fall back to isolated per-symbol Kraken lookups below
-      }
-
-      if (!krakenBatchSucceeded && krakenSymbolRejection && missingAfterBinance.length > 1) {
-        await runSpotPerSymbolFallback(missingAfterBinance, fallbackDeadlineMs, async (sym, remainingMs) => {
-          try {
-            const pair = `${toKrakenBaseSymbol(sym)}USD`;
-            const res = await boundedFetch(fetchImpl, `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(pair)}`, {}, remainingMs);
-            if (res.ok) {
-              const body = (await res.json()) as {
-                error?: unknown[];
-                result?: Record<string, { c?: [string, string]; o?: string }>;
-              };
-              if (!Array.isArray(body.error) || body.error.length === 0) {
-                ingestKrakenSpotPayload(spotPrices, body, [sym]);
-              }
-            }
-          } catch {
-            // Skip unlisted or failing individual Kraken pair
-          }
-        });
-      }
-    }
-
-    if (Object.keys(spotPrices).length > 0) {
-      out.spotPrices = spotPrices;
-    }
-  }
-
-  for (const net of hyperCoreNetworks) {
-    try {
-      const res = await boundedFetch(fetchImpl, hyperliquidInfoUrl(net), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ type: 'metaAndAssetCtxs' })
-      });
       if (res.ok) {
         const data = (await res.json()) as [
           { universe?: Array<{ name?: string }> },
@@ -403,108 +363,138 @@ export async function resolveCronMarketData(
     }
   }
 
-  for (const [net, burners] of marginBurnersByNet.entries()) {
+  async function fetchMarginBurner(net: string, burner: string, key: string): Promise<void> {
     out.perpsPositionsByNetwork = out.perpsPositionsByNetwork ?? {};
     out.perpsPositionsByNetwork[net] = out.perpsPositionsByNetwork[net] ?? {};
-    for (const burner of burners) {
-      try {
-        const res = await boundedFetch(fetchImpl, hyperliquidInfoUrl(net), {
+    if (budgetExpired()) {
+      unresolvedMarginBurners.add(key);
+      return;
+    }
+    try {
+      const res = await boundedFetch(
+        fetchImpl,
+        hyperliquidInfoUrl(net),
+        {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ type: 'clearinghouseState', user: burner })
-        });
-        if (!res.ok) continue;
-        const ch = (await res.json()) as {
-          assetPositions?: Array<{ position?: { coin?: string; szi?: string; entryPx?: string; liquidationPx?: string | null } }>;
-        };
-        const list: Array<{ coin: string; distancePct: number }> = [];
-        for (const item of ch.assetPositions ?? []) {
-          const pos = item.position;
-          const coin = pos?.coin?.trim();
-          const upperCoin = coin?.toUpperCase();
-          const szi = Number(pos?.szi);
-          const liq = Number(pos?.liquidationPx);
-          const refPx = out.perpsMidsByNetwork?.[net]?.[upperCoin ?? ''] ?? Number(pos?.entryPx);
-          if (!coin || !Number.isFinite(szi) || szi === 0 || !Number.isFinite(liq) || liq <= 0 || !Number.isFinite(refPx) || refPx <= 0) {
-            continue;
-          }
-          const diff = szi > 0 ? refPx - liq : liq - refPx;
-          list.push({ coin, distancePct: Math.max(0, (diff / refPx) * 100) });
+        },
+        remainingBudgetMs()
+      );
+      if (!res.ok) return;
+      const ch = (await res.json()) as {
+        assetPositions?: Array<{ position?: { coin?: string; szi?: string; entryPx?: string; liquidationPx?: string | null } }>;
+      };
+      const list: Array<{ coin: string; distancePct: number }> = [];
+      for (const item of ch.assetPositions ?? []) {
+        const pos = item.position;
+        const coin = pos?.coin?.trim();
+        const upperCoin = coin?.toUpperCase();
+        const szi = Number(pos?.szi);
+        const liq = Number(pos?.liquidationPx);
+        const refPx = out.perpsMidsByNetwork?.[net]?.[upperCoin ?? ''] ?? Number(pos?.entryPx);
+        if (!coin || !Number.isFinite(szi) || szi === 0 || !Number.isFinite(liq) || liq <= 0 || !Number.isFinite(refPx) || refPx <= 0) {
+          continue;
         }
-        out.perpsPositionsByNetwork[net]![burner] = list;
-      } catch {
-        // Non-fatal burner fetch error
+        const diff = szi > 0 ? refPx - liq : liq - refPx;
+        list.push({ coin, distancePct: Math.max(0, (diff / refPx) * 100) });
       }
+      out.perpsPositionsByNetwork[net]![burner] = list;
+    } catch {
+      // Non-fatal burner fetch error
     }
   }
 
-  for (const [net, burners] of fillBurnersByNet.entries()) {
+  async function fetchFillBurner(net: string, burner: string, key: string): Promise<void> {
     out.perpsFillsByNetwork = out.perpsFillsByNetwork ?? {};
     out.perpsFillsByNetwork[net] = out.perpsFillsByNetwork[net] ?? {};
     out.predictionFillsByNetwork = out.predictionFillsByNetwork ?? {};
     out.predictionFillsByNetwork[net] = out.predictionFillsByNetwork[net] ?? {};
-    for (const burner of burners) {
-      try {
-        const res = await boundedFetch(fetchImpl, hyperliquidInfoUrl(net), {
+    if (budgetExpired()) {
+      unresolvedFillBurners.add(key);
+      return;
+    }
+    try {
+      const res = await boundedFetch(
+        fetchImpl,
+        hyperliquidInfoUrl(net),
+        {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ type: 'userFillsByTime', user: burner, startTime: nowMs - 5 * 60_000 })
-        });
-        if (!res.ok) continue;
-        const rawFills = (await res.json()) as Array<{ coin?: string; tid?: number }>;
-        out.perpsFillsByNetwork[net]![burner] = rawFills
-          .filter(f => typeof f.coin === 'string' && !f.coin.startsWith('#') && typeof f.tid === 'number')
-          .map(f => ({ coin: f.coin!, tid: f.tid! }));
-        out.predictionFillsByNetwork[net]![burner] = rawFills
-          .filter(f => typeof f.coin === 'string' && f.coin.startsWith('#') && typeof f.tid === 'number')
-          .map(f => ({ outcomeId: Math.floor(Number(f.coin!.slice(1)) / 10), tid: f.tid! }))
-          .filter(f => Number.isFinite(f.outcomeId) && f.outcomeId >= 0);
-      } catch {
-        // Non-fatal fills error
-      }
+        },
+        remainingBudgetMs()
+      );
+      if (!res.ok) return;
+      const rawFills = (await res.json()) as Array<{ coin?: string; tid?: number }>;
+      out.perpsFillsByNetwork[net]![burner] = rawFills
+        .filter(f => typeof f.coin === 'string' && !f.coin.startsWith('#') && typeof f.tid === 'number')
+        .map(f => ({ coin: f.coin!, tid: f.tid! }));
+      out.predictionFillsByNetwork[net]![burner] = rawFills
+        .filter(f => typeof f.coin === 'string' && f.coin.startsWith('#') && typeof f.tid === 'number')
+        .map(f => ({ outcomeId: Math.floor(Number(f.coin!.slice(1)) / 10), tid: f.tid! }))
+        .filter(f => Number.isFinite(f.outcomeId) && f.outcomeId >= 0);
+    } catch {
+      // Non-fatal fills error
     }
   }
 
-  for (const net of predNetworks) {
+  async function fetchPredNet(net: string): Promise<void> {
+    if (budgetExpired()) {
+      unresolvedPredNets.add(net);
+      return;
+    }
     try {
-      const res = await boundedFetch(fetchImpl, hyperliquidInfoUrl(net), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ type: 'outcomeMeta' })
-      });
+      const res = await boundedFetch(
+        fetchImpl,
+        hyperliquidInfoUrl(net),
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ type: 'outcomeMeta' })
+        },
+        remainingBudgetMs()
+      );
       if (res.ok) {
         const meta = (await res.json()) as {
           outcomes?: Array<{ outcome?: number; quoteToken?: string; settled?: boolean; yesPx?: string }>;
           questions?: Array<{ settledNamedOutcomes?: number[] }>;
         };
-        const spotRes = await boundedFetch(fetchImpl, hyperliquidInfoUrl(net), {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ type: 'spotMetaAndAssetCtxs' })
-        });
         const spotPrices = new Map<string, number>();
-        if (spotRes.ok) {
-          const spotData = (await spotRes.json()) as [
+        if (!budgetExpired()) {
+          const spotRes = await boundedFetch(
+            fetchImpl,
+            hyperliquidInfoUrl(net),
             {
-              tokens?: Array<{ index: number; name: string }>;
-              universe?: Array<{ index: number; tokens: [number, number] }>;
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ type: 'spotMetaAndAssetCtxs' })
             },
-            Array<{ coin?: string; midPx?: string | null; markPx?: string | null }>
-          ];
-          const ctxs = spotData?.[1] ?? [];
-          const tokensByIndex = new Map((spotData?.[0]?.tokens ?? []).map(token => [token.index, token.name]));
-          for (const asset of spotData?.[0]?.universe ?? []) {
-            const tokenName = tokensByIndex.get(asset.tokens[0]);
-            const coin = tokenName?.startsWith('+') ? `#${tokenName.slice(1)}` : tokenName;
-            const ctx = ctxs[asset.index];
-            const price = Number(ctx?.midPx ?? ctx?.markPx);
-            if (coin?.startsWith('#') && Number.isFinite(price) && price >= 0 && price <= 1) {
-              spotPrices.set(coin, price);
+            remainingBudgetMs()
+          );
+          if (spotRes.ok) {
+            const spotData = (await spotRes.json()) as [
+              {
+                tokens?: Array<{ index: number; name: string }>;
+                universe?: Array<{ index: number; tokens: [number, number] }>;
+              },
+              Array<{ coin?: string; midPx?: string | null; markPx?: string | null }>
+            ];
+            const ctxs = spotData?.[1] ?? [];
+            const tokensByIndex = new Map((spotData?.[0]?.tokens ?? []).map(token => [token.index, token.name]));
+            for (const asset of spotData?.[0]?.universe ?? []) {
+              const tokenName = tokensByIndex.get(asset.tokens[0]);
+              const coin = tokenName?.startsWith('+') ? `#${tokenName.slice(1)}` : tokenName;
+              const ctx = ctxs[asset.index];
+              const price = Number(ctx?.midPx ?? ctx?.markPx);
+              if (coin?.startsWith('#') && Number.isFinite(price) && price >= 0 && price <= 1) {
+                spotPrices.set(coin, price);
+              }
             }
-          }
-          for (const ctx of ctxs) {
-            const price = Number(ctx.midPx ?? ctx.markPx);
-            if (ctx.coin && Number.isFinite(price) && price >= 0 && price <= 1) spotPrices.set(ctx.coin, price);
+            for (const ctx of ctxs) {
+              const price = Number(ctx.midPx ?? ctx.markPx);
+              if (ctx.coin && Number.isFinite(price) && price >= 0 && price <= 1) spotPrices.set(ctx.coin, price);
+            }
           }
         }
         out.predictionOddsByNetwork = out.predictionOddsByNetwork ?? {};
@@ -525,69 +515,270 @@ export async function resolveCronMarketData(
     }
   }
 
-  if (oneClickAddrs.size > 0 && env.ONE_CLICK_API_URL) {
-    out.oneClickStatuses = {};
-    const base = env.ONE_CLICK_API_URL.replace(/\/+$/, '');
-    for (const addr of oneClickAddrs) {
-      try {
-        const res = await boundedFetch(fetchImpl, `${base}/v0/status?depositAddress=${encodeURIComponent(addr)}`);
-        if (!res.ok) continue;
-        const body = (await res.json()) as { status?: string };
-        if (
-          body.status === 'PENDING_DEPOSIT' ||
-          body.status === 'PROCESSING' ||
-          body.status === 'SUCCESS' ||
-          body.status === 'REFUNDED' ||
-          body.status === 'FAILED'
-        ) {
-          out.oneClickStatuses[addr] = body.status;
-        }
-      } catch {
-        // Non-fatal 1Click status error
-      }
+  async function fetchOneClickAddr(addr: string): Promise<void> {
+    out.oneClickStatuses = out.oneClickStatuses ?? {};
+    if (!env.ONE_CLICK_API_URL) return;
+    if (budgetExpired()) {
+      unresolvedOneClickAddrs.add(addr);
+      return;
     }
-  }
-
-  if (noteTagPrefixes.size > 0 && env.MIDEN_NOTE_TAG_API_URL) {
+    const base = env.ONE_CLICK_API_URL.replace(/\/+$/, '');
     try {
-      const base = env.MIDEN_NOTE_TAG_API_URL.replace(/\/+$/, '');
-      const prefixes = [...noteTagPrefixes].sort((a, b) => a - b).join(',');
       const res = await boundedFetch(
         fetchImpl,
-        `${base}/v1/matched-notetags?prefixes=${encodeURIComponent(prefixes)}`
+        `${base}/v0/status?depositAddress=${encodeURIComponent(addr)}`,
+        {},
+        remainingBudgetMs()
       );
-      if (res.ok) {
-        const body = (await res.json()) as { matchedPrefixes?: unknown };
-        const validPrefixes = new Set(noteTagPrefixes);
-        out.matchedNoteTagPrefixes = Array.isArray(body.matchedPrefixes)
-          ? body.matchedPrefixes.filter(
-              (prefix): prefix is number => typeof prefix === 'number' && validPrefixes.has(prefix)
-            )
-          : [];
+      if (!res.ok) return;
+      const body = (await res.json()) as { status?: string };
+      if (
+        body.status === 'PENDING_DEPOSIT' ||
+        body.status === 'PROCESSING' ||
+        body.status === 'SUCCESS' ||
+        body.status === 'REFUNDED' ||
+        body.status === 'FAILED'
+      ) {
+        out.oneClickStatuses[addr] = body.status;
       }
     } catch {
-      // Non-fatal NoteTag indexer error
+      // A failed status request leaves the rule eligible for the next tick.
     }
   }
 
-  return out;
+  const spotPri = seenKeys.get('spot');
+  if (spotSymbols.size > 0 && spotPri !== undefined) {
+    tasks.push({
+      priority: spotPri,
+      subPriority: 0,
+      run: async () => {
+        const allSpotSymbols = [...spotSymbols];
+        if (budgetExpired()) {
+          for (const sym of allSpotSymbols) unresolvedSpotSymbols.add(sym);
+          return;
+        }
+        const effectiveSpotDeadline =
+          marketDeadlineMs === undefined ? fallbackDeadlineMs : Math.min(fallbackDeadlineMs, marketDeadlineMs);
+        const spotPrices: Record<string, { price: number; pct24h?: number }> = {};
+        let binanceBatchSucceeded = false;
+        let binanceSymbolRejection = false;
+
+        try {
+          const pairs = allSpotSymbols.map(s => `${s}USDT`);
+          const res = await boundedFetch(
+            fetchImpl,
+            `${BINANCE_VISION_API}?symbols=${encodeURIComponent(JSON.stringify(pairs))}`,
+            {},
+            remainingBudgetMs()
+          );
+          if (res.ok) {
+            ingestBinanceSpotPayload(spotPrices, await res.json());
+            binanceBatchSucceeded = true;
+          } else if (res.status === 400) {
+            binanceSymbolRejection = true;
+          }
+        } catch {
+          // Non-fatal Binance batch failure
+        }
+
+        const attemptedFallback = new Set<string>();
+        if (!binanceBatchSucceeded && binanceSymbolRejection && allSpotSymbols.length > 1) {
+          await runSpotPerSymbolFallback(allSpotSymbols, effectiveSpotDeadline, async (sym, remainingMs) => {
+            attemptedFallback.add(sym);
+            try {
+              const res = await boundedFetch(
+                fetchImpl,
+                `${BINANCE_VISION_API}?symbol=${encodeURIComponent(`${sym}USDT`)}`,
+                {},
+                remainingMs
+              );
+              if (res.ok) ingestBinanceSpotPayload(spotPrices, await res.json());
+            } catch {
+              // Skip unlisted symbol
+            }
+          });
+        }
+
+        const missingAfterBinance = allSpotSymbols.filter(sym => !spotPrices[sym]);
+        if (missingAfterBinance.length > 0 && !budgetExpired()) {
+          let krakenBatchSucceeded = false;
+          let krakenSymbolRejection = false;
+          try {
+            const krakenPairs = missingAfterBinance.map(s => `${toKrakenBaseSymbol(s)}USD`).join(',');
+            const res = await boundedFetch(
+              fetchImpl,
+              `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(krakenPairs)}`,
+              {},
+              remainingBudgetMs()
+            );
+            if (res.ok) {
+              const body = (await res.json()) as {
+                error?: unknown[];
+                result?: Record<string, { c?: [string, string]; o?: string }>;
+              };
+              if (!Array.isArray(body.error) || body.error.length === 0) {
+                ingestKrakenSpotPayload(spotPrices, body, missingAfterBinance);
+                krakenBatchSucceeded = true;
+              } else if (body.error.some(err => /unknown asset pair/i.test(String(err)))) {
+                krakenSymbolRejection = true;
+              }
+            }
+          } catch {
+            // Non-fatal Kraken batch failure
+          }
+
+          if (!krakenBatchSucceeded && krakenSymbolRejection && missingAfterBinance.length > 1) {
+            await runSpotPerSymbolFallback(missingAfterBinance, effectiveSpotDeadline, async (sym, remainingMs) => {
+              attemptedFallback.add(sym);
+              try {
+                const pair = `${toKrakenBaseSymbol(sym)}USD`;
+                const res = await boundedFetch(
+                  fetchImpl,
+                  `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(pair)}`,
+                  {},
+                  remainingMs
+                );
+                if (res.ok) {
+                  const body = (await res.json()) as {
+                    error?: unknown[];
+                    result?: Record<string, { c?: [string, string]; o?: string }>;
+                  };
+                  if (!Array.isArray(body.error) || body.error.length === 0) {
+                    ingestKrakenSpotPayload(spotPrices, body, [sym]);
+                  }
+                }
+              } catch {
+                // Skip failing Kraken pair
+              }
+            });
+          }
+        } else if (budgetExpired()) {
+          for (const sym of missingAfterBinance) {
+            if (!attemptedFallback.has(sym)) unresolvedSpotSymbols.add(sym);
+          }
+        }
+
+        if (Object.keys(spotPrices).length > 0) {
+          out.spotPrices = spotPrices;
+        }
+      }
+    });
+  }
+
+  const ntPri = seenKeys.get('notetag');
+  if (noteTagPrefixes.size > 0 && env.MIDEN_NOTE_TAG_API_URL && ntPri !== undefined) {
+    tasks.push({
+      priority: ntPri,
+      subPriority: 0,
+      run: async () => {
+        if (budgetExpired()) {
+          unresolvedNoteTag = true;
+          return;
+        }
+        try {
+          const base = env.MIDEN_NOTE_TAG_API_URL!.replace(/\/+$/, '');
+          const prefixes = [...noteTagPrefixes].sort((a, b) => a - b).join(',');
+          const res = await boundedFetch(
+            fetchImpl,
+            `${base}/v1/matched-notetags?prefixes=${encodeURIComponent(prefixes)}`,
+            {},
+            remainingBudgetMs()
+          );
+          if (res.ok) {
+            const body = (await res.json()) as { matchedPrefixes?: unknown };
+            const validPrefixes = new Set(noteTagPrefixes);
+            out.matchedNoteTagPrefixes = Array.isArray(body.matchedPrefixes)
+              ? body.matchedPrefixes.filter(
+                  (prefix): prefix is number => typeof prefix === 'number' && validPrefixes.has(prefix)
+                )
+              : [];
+          }
+        } catch {
+          // Non-fatal NoteTag indexer error
+        }
+      }
+    });
+  }
+
+  // Execute tasks in earliest-rule priority order so trailing slow work cannot starve leading rules.
+  tasks.sort((a, b) => a.priority - b.priority || a.subPriority - b.subPriority);
+  for (const task of tasks) {
+    await task.run();
+  }
+
+  const isRuleUnresolved = (rule: RuleRecord): boolean => {
+    let p: Record<string, unknown>;
+    try {
+      p = JSON.parse(rule.params_json) as Record<string, unknown>;
+    } catch {
+      return false;
+    }
+    const net = rule.network === 'testnet' ? 'testnet' : 'mainnet';
+    if (rule.kind === 'spot_price_target' || rule.kind === 'spot_pct_move_24h') {
+      const sym = String(p.symbol ?? '').trim().toUpperCase();
+      return Boolean(sym && unresolvedSpotSymbols.has(sym));
+    }
+    if (rule.kind === 'perps_price_target' || rule.kind === 'perps_pct_move_24h') {
+      return unresolvedHyperCoreNets.has(net);
+    }
+    if (rule.kind === 'perps_margin_health') {
+      const burner = String(p.burnerAddress ?? '').trim().toLowerCase();
+      return Boolean(
+        burner && (unresolvedHyperCoreNets.has(net) || unresolvedMarginBurners.has(`${net}:${burner}`))
+      );
+    }
+    if (rule.kind === 'perps_fill' || rule.kind === 'prediction_fill') {
+      const burner = String(p.burnerAddress ?? '').trim().toLowerCase();
+      return Boolean(burner && unresolvedFillBurners.has(`${net}:${burner}`));
+    }
+    if (rule.kind === 'prediction_odds_target' || rule.kind === 'prediction_settlement') {
+      return unresolvedPredNets.has(net);
+    }
+    if (rule.kind === 'one_click_settlement') {
+      const addr = String(p.depositAddress ?? '').trim();
+      return Boolean(addr && unresolvedOneClickAddrs.has(addr));
+    }
+    if (rule.kind === 'miden_notetag_wakeup') {
+      return unresolvedNoteTag;
+    }
+    return false;
+  };
+
+  return { marketData: out, isRuleUnresolved };
 }
 
-export async function dispatchEventToProfileDevices(
-  db: D1Database,
-  env: Env,
-  candidate: DispatchEventCandidate,
+export async function resolveCronMarketData(
+  rules: RuleRecord[],
+  fetchImpl: typeof fetch = fetch,
+  env: Partial<Env> = {},
   nowMs = Date.now(),
-  transports?: { apns?: ApnsTransport; fcm?: FcmTransport },
-  targetDeviceId?: string,
-  expectedGeneration?: number
-): Promise<{ eventId: string; deliveredDevices: number }> {
+  fallbackDeadlineMs = Date.now() + SPOT_FALLBACK_BUDGET_MS
+): Promise<MarketEvalOverrides> {
+  const { marketData } = await resolveCronMarketDataInternal(rules, fetchImpl, env, nowMs, fallbackDeadlineMs);
+  return marketData;
+}
+
+interface PreparedDispatchPayload {
+  eventId: string;
+  profileGeneration: number;
+  safeBanner: { title: string; body: string };
+  safeRoute: string;
+  devices: DeviceRecord[];
+  envelopesByDevice: Record<string, string>;
+}
+
+async function prepareDispatchEnvelopes(
+  db: D1Database,
+  candidate: DispatchEventCandidate,
+  expectedGeneration?: number,
+  targetDeviceId?: string
+): Promise<PreparedDispatchPayload | null> {
   const profileRow = await db
     .prepare('SELECT generation FROM profiles WHERE profile_id = ?')
     .bind(candidate.profileId)
     .first<{ generation: number }>();
   if (!profileRow || (expectedGeneration !== undefined && profileRow.generation !== expectedGeneration)) {
-    return { eventId: '', deliveredDevices: 0 };
+    return null;
   }
   const profileGeneration = profileRow.generation;
 
@@ -609,12 +800,9 @@ export async function dispatchEventToProfileDevices(
   const devices = devicesRes.results ?? [];
 
   const envelopesByDevice: Record<string, string> = {};
-  let deliveredDevices = 0;
-
-  let nextDeviceIndex = 0;
-  const dispatchDevice = async (device: DeviceRecord): Promise<void> => {
+  for (const device of devices) {
     try {
-      const envelope = encryptEnvelopeForDevice(
+      envelopesByDevice[device.device_id] = encryptEnvelopeForDevice(
         {
           detailedTitle: candidate.detailedTitle,
           detailedBody: candidate.detailedBody,
@@ -624,11 +812,72 @@ export async function dispatchEventToProfileDevices(
         device.e2ee_public_key,
         { profileId: candidate.profileId, deviceId: device.device_id, eventId }
       );
-      envelopesByDevice[device.device_id] = envelope;
+    } catch {
+      // Isolate per-device crypto errors so healthy devices remain unaffected
+    }
+  }
 
-      if (!device.push_token) return;
+  return { eventId, profileGeneration, safeBanner, safeRoute, devices, envelopesByDevice };
+}
+
+function buildInboxInsertStatement(
+  db: D1Database,
+  prepared: PreparedDispatchPayload,
+  candidate: DispatchEventCandidate,
+  nowMs: number,
+  guardSql: string,
+  guardBinds: unknown[]
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO inbox_events (event_id, profile_id, rule_id, kind, category, severity, redacted_title, redacted_body, route, e2ee_envelope, created_at, expires_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE ${guardSql}`
+    )
+    .bind(
+      prepared.eventId,
+      candidate.profileId,
+      candidate.ruleId ?? null,
+      candidate.kind,
+      candidate.category,
+      candidate.severity,
+      prepared.safeBanner.title,
+      prepared.safeBanner.body,
+      prepared.safeRoute,
+      Object.keys(prepared.envelopesByDevice).length > 0 ? JSON.stringify(prepared.envelopesByDevice) : null,
+      nowMs,
+      nowMs + INBOX_RETENTION_MS,
+      ...guardBinds
+    );
+}
+
+async function deliverPreparedPushes(
+  db: D1Database,
+  env: Env,
+  prepared: PreparedDispatchPayload,
+  candidate: DispatchEventCandidate,
+  nowMs: number,
+  transports?: { apns?: ApnsTransport; fcm?: FcmTransport },
+  verifyLiveDevice = false
+): Promise<number> {
+  const { eventId, profileGeneration, safeBanner, safeRoute, devices, envelopesByDevice } = prepared;
+  let deliveredDevices = 0;
+  let nextDeviceIndex = 0;
+
+  const dispatchDevice = async (device: DeviceRecord): Promise<void> => {
+    try {
+      const envelope = envelopesByDevice[device.device_id];
+      if (!envelope || !device.push_token) return;
       if (isDeviceSuppressedByQuietHours(device.quiet_hours_json, candidate.severity, nowMs)) {
         return;
+      }
+
+      if (verifyLiveDevice) {
+        const live = await db
+          .prepare('SELECT 1 AS ok FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?')
+          .bind(device.profile_id, device.device_id, profileGeneration)
+          .first<{ ok: number }>();
+        if (!live?.ok) return;
       }
 
       // Even in 'rich' mode, NEVER include numeric USD amounts, balances, sizes, PnL, or addresses on OS banners.
@@ -718,33 +967,39 @@ export async function dispatchEventToProfileDevices(
     })
   );
 
-  const inboxRes = await db
-    .prepare(
-      'INSERT INTO inbox_events (event_id, profile_id, rule_id, kind, category, severity, redacted_title, redacted_body, route, e2ee_envelope, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
-    )
-    .bind(
-      eventId,
-      candidate.profileId,
-      candidate.ruleId ?? null,
-      candidate.kind,
-      candidate.category,
-      candidate.severity,
-      safeBanner.title,
-      safeBanner.body,
-      safeRoute,
-      Object.keys(envelopesByDevice).length > 0 ? JSON.stringify(envelopesByDevice) : null,
-      nowMs,
-      nowMs + INBOX_RETENTION_MS,
-      candidate.profileId,
-      profileGeneration
-    )
-    .run();
+  return deliveredDevices;
+}
+
+export async function dispatchEventToProfileDevices(
+  db: D1Database,
+  env: Env,
+  candidate: DispatchEventCandidate,
+  nowMs = Date.now(),
+  transports?: { apns?: ApnsTransport; fcm?: FcmTransport },
+  targetDeviceId?: string,
+  expectedGeneration?: number
+): Promise<{ eventId: string; deliveredDevices: number }> {
+  const prepared = await prepareDispatchEnvelopes(db, candidate, expectedGeneration, targetDeviceId);
+  if (!prepared) {
+    return { eventId: '', deliveredDevices: 0 };
+  }
+
+  const deliveredDevices = await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports, false);
+
+  const inboxRes = await buildInboxInsertStatement(
+    db,
+    prepared,
+    candidate,
+    nowMs,
+    'EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)',
+    [candidate.profileId, prepared.profileGeneration]
+  ).run();
 
   if ((inboxRes.meta?.changes ?? 0) === 0) {
     return { eventId: '', deliveredDevices: 0 };
   }
 
-  return { eventId, deliveredDevices };
+  return { eventId: prepared.eventId, deliveredDevices };
 }
 
 function evaluateCrossing(direction: string, target: number, current: number, armed: boolean, repeat: boolean): {
@@ -860,6 +1115,7 @@ export async function evaluateActiveRules(
   const startedWallMs = Date.now();
   const currentEvalNowMs = () => nowMs + Math.max(0, Date.now() - startedWallMs);
   const spotFallbackDeadlineMs = startedWallMs + SPOT_FALLBACK_BUDGET_MS;
+  const cronMarketDeadlineMs = startedWallMs + CRON_MARKET_BUDGET_MS;
   const cronSoftDeadlineWallMs = startedWallMs + CRON_SOFT_BUDGET_MS;
   const guardPredicateSql = leaseToken
     ? "EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?) AND EXISTS (SELECT 1 FROM cron_locks WHERE lock_name = 'evaluator' AND lease_token = ? AND locked_until > ?)"
@@ -869,22 +1125,6 @@ export async function evaluateActiveRules(
       ? [rule.profile_id, rule.profile_generation, leaseToken, currentEvalNowMs()]
       : [rule.profile_id, rule.profile_generation];
 
-  const dispatchForRule = async (rule: ActiveRuleRow, candidate: DispatchEventCandidate): Promise<boolean> => {
-    if (leaseToken && !(await hasValidCronLease(db, leaseToken, currentEvalNowMs()))) {
-      return false;
-    }
-    const dispatched = await dispatchEventToProfileDevices(
-      db,
-      env,
-      candidate,
-      nowMs,
-      transports,
-      undefined,
-      rule.profile_generation
-    );
-    return Boolean(dispatched.eventId);
-  };
-
   const writeGuarded = async (sql: string, binds: unknown[], rule: ActiveRuleRow): Promise<boolean> => {
     const res = await db
       .prepare(`${sql} AND ${guardPredicateSql}`)
@@ -893,13 +1133,59 @@ export async function evaluateActiveRules(
     return (res.meta?.changes ?? 0) > 0;
   };
 
-  const upsertDelivery = async (
+  const commitCronRuleEvent = async (
+    rule: ActiveRuleRow,
+    candidate: DispatchEventCandidate,
+    transitionStmt: D1PreparedStatement,
+    extraPreGuardSql = '',
+    extraPreGuardBinds: unknown[] = []
+  ): Promise<boolean> => {
+    if (leaseToken && !(await hasValidCronLease(db, leaseToken, currentEvalNowMs()))) {
+      return false;
+    }
+    const prepared = await prepareDispatchEnvelopes(db, candidate, rule.profile_generation);
+    if (!prepared) {
+      return false;
+    }
+    const gBinds = guardBindings(rule);
+    const assertStmt = db
+      .prepare(
+        `INSERT INTO batch_assert (code)
+         SELECT 'cron_commit_guard_failed'
+         WHERE NOT (
+           ${guardPredicateSql}
+           AND EXISTS (
+             SELECT 1 FROM rules
+             WHERE profile_id = ? AND rule_id = ? AND status = 'active' AND armed = ? AND params_json = ?
+           )
+           ${extraPreGuardSql}
+         )`
+      )
+      .bind(...gBinds, rule.profile_id, rule.rule_id, rule.armed, rule.params_json, ...extraPreGuardBinds);
+    const inboxStmt = buildInboxInsertStatement(db, prepared, candidate, nowMs, guardPredicateSql, gBinds);
+    try {
+      await db.batch([assertStmt, transitionStmt, inboxStmt]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('cron_commit_guard_failed')) {
+        return false;
+      }
+      throw err;
+    }
+    await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports, true);
+    return true;
+  };
+
+  const buildRuleTransitionStmt = (sql: string, binds: unknown[], rule: ActiveRuleRow): D1PreparedStatement =>
+    db.prepare(`${sql} AND ${guardPredicateSql}`).bind(...binds, ...guardBindings(rule));
+
+  const buildDeliveryTransitionStmt = (
     rule: ActiveRuleRow,
     dedupKey: string,
     severity: AlertSeverity,
     onConflictUpdate = false
-  ): Promise<boolean> => {
-    const res = await db
+  ): D1PreparedStatement =>
+    db
       .prepare(
         `INSERT INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at)
          SELECT ?, ?, ?, ?, ?, ?
@@ -917,10 +1203,7 @@ export async function evaluateActiveRules(
         nowMs,
         nowMs + DELIVERY_RETENTION_MS,
         ...guardBindings(rule)
-      )
-      .run();
-    return (res.meta?.changes ?? 0) > 0;
-  };
+      );
 
   try {
     let triggered = 0;
@@ -960,7 +1243,17 @@ export async function evaluateActiveRules(
       usedSavedCursor = false;
       if (rules.length === 0) break;
       const lastRule = rules[rules.length - 1]!;
-      const marketData = overrides ?? (await resolveCronMarketData(rules, fetchImpl, env, nowMs, spotFallbackDeadlineMs));
+      const resolution = overrides
+        ? { marketData: overrides, isRuleUnresolved: () => false }
+        : await resolveCronMarketDataInternal(
+            rules,
+            fetchImpl,
+            env,
+            nowMs,
+            spotFallbackDeadlineMs,
+            cronMarketDeadlineMs
+          );
+      const marketData = resolution.marketData;
       if (leaseToken && !(await hasValidCronLease(db, leaseToken, currentEvalNowMs()))) {
         stoppedEarly = true;
         break;
@@ -968,8 +1261,14 @@ export async function evaluateActiveRules(
       evaluated += rules.length;
 
       let pageStoppedEarly = false;
-      for (const rule of rules) {
-        if (leaseToken && (Date.now() >= cronSoftDeadlineWallMs || !(await hasValidCronLease(db, leaseToken, currentEvalNowMs())))) {
+      for (let ruleIdx = 0; ruleIdx < rules.length; ruleIdx += 1) {
+        const rule = rules[ruleIdx]!;
+        const unresolved = Boolean(leaseToken && resolution.isRuleUnresolved(rule));
+        if (
+          leaseToken &&
+          ((ruleIdx > 0 && (unresolved || Date.now() >= cronSoftDeadlineWallMs)) ||
+            !(await hasValidCronLease(db, leaseToken, currentEvalNowMs())))
+        ) {
           if (cursor) await saveCronCursor(db, cursor, leaseToken, currentEvalNowMs());
           pageStoppedEarly = true;
           stoppedEarly = true;
@@ -1003,23 +1302,24 @@ export async function evaluateActiveRules(
             if (TERMINAL_ONE_CLICK.has(status)) {
               const route = params.rowId ? `/receive/near-intents/${String(params.rowId)}` : '/history?filter=pending';
               if (
-                !(await dispatchForRule(rule, {
-                  profileId: rule.profile_id,
-                  ruleId: rule.rule_id,
-                  kind: 'bridge_status',
-                  category: 'wallet',
-                  severity: status === 'FAILED' ? 'caution' : 'normal',
-                  redactedTitle: 'Bread',
-                  redactedBody: 'A cross-chain transfer update is ready.',
-                  detailedTitle: `Transfer ${status.toLowerCase()}`,
-                  detailedBody: 'Tap to view status in Activity.',
-                  route,
-                  primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
-                }))
+                await commitCronRuleEvent(
+                  rule,
+                  {
+                    profileId: rule.profile_id,
+                    ruleId: rule.rule_id,
+                    kind: 'bridge_status',
+                    category: 'wallet',
+                    severity: status === 'FAILED' ? 'caution' : 'normal',
+                    redactedTitle: 'Bread',
+                    redactedBody: 'A cross-chain transfer update is ready.',
+                    detailedTitle: `Transfer ${status.toLowerCase()}`,
+                    detailedBody: 'Tap to view status in Activity.',
+                    route,
+                    primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
+                  },
+                  buildRuleTransitionStmt('DELETE FROM rules WHERE profile_id = ? AND rule_id = ?', [rule.profile_id, rule.rule_id], rule)
+                )
               ) {
-                continue;
-              }
-              if (await writeGuarded('DELETE FROM rules WHERE profile_id = ? AND rule_id = ?', [rule.profile_id, rule.rule_id], rule)) {
                 triggered += 1;
                 hardDeleted += 1;
               }
@@ -1031,22 +1331,27 @@ export async function evaluateActiveRules(
             const prefix = Number(params.prefix);
             if (marketData.matchedNoteTagPrefixes?.includes(prefix) && !insideCooldown) {
               if (
-                !(await dispatchForRule(rule, {
-                  profileId: rule.profile_id,
-                  ruleId: rule.rule_id,
-                  kind: 'wallet_note',
-                  category: 'wallet',
-                  severity: 'silent',
-                  redactedTitle: 'Bread',
-                  redactedBody: 'Syncing wallet state.',
-                  detailedTitle: 'New incoming note',
-                  detailedBody: 'Open Bread to sync and claim incoming notes.',
-                  route: '/receive'
-                }))
+                await commitCronRuleEvent(
+                  rule,
+                  {
+                    profileId: rule.profile_id,
+                    ruleId: rule.rule_id,
+                    kind: 'wallet_note',
+                    category: 'wallet',
+                    severity: 'silent',
+                    redactedTitle: 'Bread',
+                    redactedBody: 'Syncing wallet state.',
+                    detailedTitle: 'New incoming note',
+                    detailedBody: 'Open Bread to sync and claim incoming notes.',
+                    route: '/receive'
+                  },
+                  buildRuleTransitionStmt(
+                    'UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
+                    [nowMs, nowMs, rule.profile_id, rule.rule_id],
+                    rule
+                  )
+                )
               ) {
-                continue;
-              }
-              if (await writeGuarded('UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?', [nowMs, nowMs, rule.profile_id, rule.rule_id], rule)) {
                 triggered += 1;
               }
             }
@@ -1070,26 +1375,31 @@ export async function evaluateActiveRules(
             const tokenId = typeof params.tokenId === 'string' && params.tokenId ? params.tokenId : sym;
             const route = `/token-detail/${tokenId}?action=trade&alertId=${rule.rule_id}`;
             if (
-              !(await dispatchForRule(rule, {
-                profileId: rule.profile_id,
-                ruleId: rule.rule_id,
-                kind: 'price_target',
-                category: 'prices',
-                severity: 'normal',
-                redactedTitle: 'Bread Alert',
-                redactedBody: 'A price alert you set just triggered.',
-                detailedTitle: `${sym} crossed ${params.direction === 'below' ? 'below' : 'above'} ${target}`,
-                detailedBody: `${sym} is now ${quote.price} USD.`,
-                richPublicTitle: `${sym} price alert`,
-                richPublicBody: `${sym} crossed your configured threshold.`,
-                isPublicMarketAlert: true,
-                route,
-                primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
-              }))
+              await commitCronRuleEvent(
+                rule,
+                {
+                  profileId: rule.profile_id,
+                  ruleId: rule.rule_id,
+                  kind: 'price_target',
+                  category: 'prices',
+                  severity: 'normal',
+                  redactedTitle: 'Bread Alert',
+                  redactedBody: 'A price alert you set just triggered.',
+                  detailedTitle: `${sym} crossed ${params.direction === 'below' ? 'below' : 'above'} ${target}`,
+                  detailedBody: `${sym} is now ${quote.price} USD.`,
+                  richPublicTitle: `${sym} price alert`,
+                  richPublicBody: `${sym} crossed your configured threshold.`,
+                  isPublicMarketAlert: true,
+                  route,
+                  primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
+                },
+                buildRuleTransitionStmt(
+                  'UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
+                  [repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id],
+                  rule
+                )
+              )
             ) {
-              continue;
-            }
-            if (await writeGuarded('UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?', [repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id], rule)) {
               triggered += 1;
             }
             continue;
@@ -1103,26 +1413,31 @@ export async function evaluateActiveRules(
             const tokenId = typeof params.tokenId === 'string' && params.tokenId ? params.tokenId : sym;
             const route = `/token-detail/${tokenId}?action=trade&alertId=${rule.rule_id}`;
             if (
-              !(await dispatchForRule(rule, {
-                profileId: rule.profile_id,
-                ruleId: rule.rule_id,
-                kind: 'pct_move',
-                category: 'prices',
-                severity: 'normal',
-                redactedTitle: 'Bread Alert',
-                redactedBody: 'A 24h market move alert triggered.',
-                detailedTitle: `${sym} moved ${quote.pct24h >= 0 ? '+' : ''}${quote.pct24h.toFixed(1)}% in 24h`,
-                detailedBody: `${sym} is trading around ${quote.price} USD.`,
-                richPublicTitle: `${sym} 24h move alert`,
-                richPublicBody: `${sym} exceeded your 24h volatility threshold.`,
-                isPublicMarketAlert: true,
-                route,
-                primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
-              }))
+              await commitCronRuleEvent(
+                rule,
+                {
+                  profileId: rule.profile_id,
+                  ruleId: rule.rule_id,
+                  kind: 'pct_move',
+                  category: 'prices',
+                  severity: 'normal',
+                  redactedTitle: 'Bread Alert',
+                  redactedBody: 'A 24h market move alert triggered.',
+                  detailedTitle: `${sym} moved ${quote.pct24h >= 0 ? '+' : ''}${quote.pct24h.toFixed(1)}% in 24h`,
+                  detailedBody: `${sym} is trading around ${quote.price} USD.`,
+                  richPublicTitle: `${sym} 24h move alert`,
+                  richPublicBody: `${sym} exceeded your 24h volatility threshold.`,
+                  isPublicMarketAlert: true,
+                  route,
+                  primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
+                },
+                buildRuleTransitionStmt(
+                  'UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
+                  [nowMs, nowMs, rule.profile_id, rule.rule_id],
+                  rule
+                )
+              )
             ) {
-              continue;
-            }
-            if (await writeGuarded('UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?', [nowMs, nowMs, rule.profile_id, rule.rule_id], rule)) {
               triggered += 1;
             }
             continue;
@@ -1148,26 +1463,31 @@ export async function evaluateActiveRules(
             if (insideCooldown) continue;
             const route = `/perps/market/${coin}?action=trade&alertId=${rule.rule_id}`;
             if (
-              !(await dispatchForRule(rule, {
-                profileId: rule.profile_id,
-                ruleId: rule.rule_id,
-                kind: 'price_target',
-                category: 'perps',
-                severity: 'normal',
-                redactedTitle: 'Bread Alert',
-                redactedBody: 'A market price alert triggered.',
-                detailedTitle: `${coin}-PERP crossed ${target}`,
-                detailedBody: `${coin}-PERP mark price is ${mid} USD.`,
-                richPublicTitle: `${coin} market alert`,
-                richPublicBody: `${coin} crossed your target price.`,
-                isPublicMarketAlert: true,
-                route,
-                primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
-              }))
+              await commitCronRuleEvent(
+                rule,
+                {
+                  profileId: rule.profile_id,
+                  ruleId: rule.rule_id,
+                  kind: 'price_target',
+                  category: 'perps',
+                  severity: 'normal',
+                  redactedTitle: 'Bread Alert',
+                  redactedBody: 'A market price alert triggered.',
+                  detailedTitle: `${coin}-PERP crossed ${target}`,
+                  detailedBody: `${coin}-PERP mark price is ${mid} USD.`,
+                  richPublicTitle: `${coin} market alert`,
+                  richPublicBody: `${coin} crossed your target price.`,
+                  isPublicMarketAlert: true,
+                  route,
+                  primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
+                },
+                buildRuleTransitionStmt(
+                  'UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
+                  [repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id],
+                  rule
+                )
+              )
             ) {
-              continue;
-            }
-            if (await writeGuarded('UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?', [repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id], rule)) {
               triggered += 1;
             }
             continue;
@@ -1184,26 +1504,31 @@ export async function evaluateActiveRules(
             if (!matchesPctThreshold(String(params.direction ?? 'either'), pct24h, Number(params.thresholdPct))) continue;
             const route = `/perps/market/${coin}?action=trade&alertId=${rule.rule_id}`;
             if (
-              !(await dispatchForRule(rule, {
-                profileId: rule.profile_id,
-                ruleId: rule.rule_id,
-                kind: 'pct_move',
-                category: 'perps',
-                severity: 'normal',
-                redactedTitle: 'Bread Alert',
-                redactedBody: 'A market volatility alert triggered.',
-                detailedTitle: `${coin}-PERP moved ${pct24h >= 0 ? '+' : ''}${pct24h.toFixed(1)}% in 24h`,
-                detailedBody: 'Tap to inspect perp market.',
-                richPublicTitle: `${coin} 24h move alert`,
-                richPublicBody: `${coin} exceeded your 24h move threshold.`,
-                isPublicMarketAlert: true,
-                route,
-                primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
-              }))
+              await commitCronRuleEvent(
+                rule,
+                {
+                  profileId: rule.profile_id,
+                  ruleId: rule.rule_id,
+                  kind: 'pct_move',
+                  category: 'perps',
+                  severity: 'normal',
+                  redactedTitle: 'Bread Alert',
+                  redactedBody: 'A market volatility alert triggered.',
+                  detailedTitle: `${coin}-PERP moved ${pct24h >= 0 ? '+' : ''}${pct24h.toFixed(1)}% in 24h`,
+                  detailedBody: 'Tap to inspect perp market.',
+                  richPublicTitle: `${coin} 24h move alert`,
+                  richPublicBody: `${coin} exceeded your 24h move threshold.`,
+                  isPublicMarketAlert: true,
+                  route,
+                  primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
+                },
+                buildRuleTransitionStmt(
+                  'UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
+                  [nowMs, nowMs, rule.profile_id, rule.rule_id],
+                  rule
+                )
+              )
             ) {
-              continue;
-            }
-            if (await writeGuarded('UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?', [nowMs, nowMs, rule.profile_id, rule.rule_id], rule)) {
               triggered += 1;
             }
             continue;
@@ -1234,25 +1559,30 @@ export async function evaluateActiveRules(
               if (prev && !escalated && nowMs - prev.delivered_at < rule.cooldown_sec * 1000) continue;
               const route = `/perps/position/${coin}?action=add-margin`;
               if (
-                !(await dispatchForRule(rule, {
-                  profileId: rule.profile_id,
-                  ruleId: rule.rule_id,
-                  kind: urgent ? 'liquidation_urgent' : 'liquidation_caution',
-                  category: 'perps',
-                  severity,
-                  redactedTitle: urgent ? 'Urgent position alert' : 'Position health alert',
-                  redactedBody: urgent
-                    ? 'A leveraged position needs immediate margin review.'
-                    : 'A leveraged position is approaching its margin threshold.',
-                  detailedTitle: `${coin} liquidation ${urgent ? 'danger' : 'caution'} (${pos.distancePct.toFixed(1)}% away)`,
-                  detailedBody: 'Tap Add Margin to protect your position.',
-                  route,
-                  primaryAction: { id: 'add_margin', labelKey: 'alertsActionAddMargin', fallbackLabel: 'Add Margin', route }
-                }))
+                await commitCronRuleEvent(
+                  rule,
+                  {
+                    profileId: rule.profile_id,
+                    ruleId: rule.rule_id,
+                    kind: urgent ? 'liquidation_urgent' : 'liquidation_caution',
+                    category: 'perps',
+                    severity,
+                    redactedTitle: urgent ? 'Urgent position alert' : 'Position health alert',
+                    redactedBody: urgent
+                      ? 'A leveraged position needs immediate margin review.'
+                      : 'A leveraged position is approaching its margin threshold.',
+                    detailedTitle: `${coin} liquidation ${urgent ? 'danger' : 'caution'} (${pos.distancePct.toFixed(1)}% away)`,
+                    detailedBody: 'Tap Add Margin to protect your position.',
+                    route,
+                    primaryAction: { id: 'add_margin', labelKey: 'alertsActionAddMargin', fallbackLabel: 'Add Margin', route }
+                  },
+                  buildDeliveryTransitionStmt(rule, dedupKey, severity, true),
+                  "AND NOT EXISTS (SELECT 1 FROM deliveries WHERE delivery_key = ? AND delivered_at > ? AND NOT (severity = 'caution' AND ? = 'urgent'))",
+                  [dedupKey, nowMs - rule.cooldown_sec * 1000, severity]
+                )
               ) {
-                continue;
+                triggered += 1;
               }
-              if (await upsertDelivery(rule, dedupKey, severity, true)) triggered += 1;
             }
             continue;
           }
@@ -1270,23 +1600,28 @@ export async function evaluateActiveRules(
               if (prev) continue;
               const route = `/perps/market/${coin}`;
               if (
-                !(await dispatchForRule(rule, {
-                  profileId: rule.profile_id,
-                  ruleId: rule.rule_id,
-                  kind: 'perps_fill',
-                  category: 'perps',
-                  severity: 'normal',
-                  redactedTitle: 'Bread',
-                  redactedBody: 'Open Bread to view updated activity.',
-                  detailedTitle: `${coin} order executed`,
-                  detailedBody: 'Tap Review to inspect fill details.',
-                  route,
-                  primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
-                }))
+                await commitCronRuleEvent(
+                  rule,
+                  {
+                    profileId: rule.profile_id,
+                    ruleId: rule.rule_id,
+                    kind: 'perps_fill',
+                    category: 'perps',
+                    severity: 'normal',
+                    redactedTitle: 'Bread',
+                    redactedBody: 'Open Bread to view updated activity.',
+                    detailedTitle: `${coin} order executed`,
+                    detailedBody: 'Tap Review to inspect fill details.',
+                    route,
+                    primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
+                  },
+                  buildDeliveryTransitionStmt(rule, dedupKey, 'normal'),
+                  'AND NOT EXISTS (SELECT 1 FROM deliveries WHERE delivery_key = ?)',
+                  [dedupKey]
+                )
               ) {
-                continue;
+                triggered += 1;
               }
-              if (await upsertDelivery(rule, dedupKey, 'normal')) triggered += 1;
             }
             continue;
           }
@@ -1317,23 +1652,28 @@ export async function evaluateActiveRules(
             const eventId = Number(params.eventId ?? outcomeId);
             const route = `/predictions/event/${eventId}?action=trade&side=${side}&alertId=${rule.rule_id}`;
             if (
-              !(await dispatchForRule(rule, {
-                profileId: rule.profile_id,
-                ruleId: rule.rule_id,
-                kind: 'prediction_odds',
-                category: 'predictions',
-                severity: 'normal',
-                redactedTitle: 'Bread Alert',
-                redactedBody: 'A prediction market odds alert triggered.',
-                detailedTitle: `${side === 0 ? 'Yes' : 'No'} odds crossed ${Math.round(target)}%`,
-                detailedBody: `Current probability: ${Math.round(sideProb)}%.`,
-                route,
-                primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
-              }))
+              await commitCronRuleEvent(
+                rule,
+                {
+                  profileId: rule.profile_id,
+                  ruleId: rule.rule_id,
+                  kind: 'prediction_odds',
+                  category: 'predictions',
+                  severity: 'normal',
+                  redactedTitle: 'Bread Alert',
+                  redactedBody: 'A prediction market odds alert triggered.',
+                  detailedTitle: `${side === 0 ? 'Yes' : 'No'} odds crossed ${Math.round(target)}%`,
+                  detailedBody: `Current probability: ${Math.round(sideProb)}%.`,
+                  route,
+                  primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
+                },
+                buildRuleTransitionStmt(
+                  'UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
+                  [repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id],
+                  rule
+                )
+              )
             ) {
-              continue;
-            }
-            if (await writeGuarded('UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?', [repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id], rule)) {
               triggered += 1;
             }
             continue;
@@ -1350,23 +1690,28 @@ export async function evaluateActiveRules(
               if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first()) continue;
               const route = `/predictions/event/${fill.outcomeId}`;
               if (
-                !(await dispatchForRule(rule, {
-                  profileId: rule.profile_id,
-                  ruleId: rule.rule_id,
-                  kind: 'prediction_fill',
-                  category: 'predictions',
-                  severity: 'normal',
-                  redactedTitle: 'Bread',
-                  redactedBody: 'Open Bread to review your outcome activity.',
-                  detailedTitle: `Prediction #${fill.outcomeId} order filled`,
-                  detailedBody: 'Tap Review to inspect outcome details.',
-                  route,
-                  primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
-                }))
+                await commitCronRuleEvent(
+                  rule,
+                  {
+                    profileId: rule.profile_id,
+                    ruleId: rule.rule_id,
+                    kind: 'prediction_fill',
+                    category: 'predictions',
+                    severity: 'normal',
+                    redactedTitle: 'Bread',
+                    redactedBody: 'Open Bread to review your outcome activity.',
+                    detailedTitle: `Prediction #${fill.outcomeId} order filled`,
+                    detailedBody: 'Tap Review to inspect outcome details.',
+                    route,
+                    primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
+                  },
+                  buildDeliveryTransitionStmt(rule, dedupKey, 'normal'),
+                  'AND NOT EXISTS (SELECT 1 FROM deliveries WHERE delivery_key = ?)',
+                  [dedupKey]
+                )
               ) {
-                continue;
+                triggered += 1;
               }
-              if (await upsertDelivery(rule, dedupKey, 'normal')) triggered += 1;
             }
             continue;
           }
@@ -1383,23 +1728,28 @@ export async function evaluateActiveRules(
               if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first()) continue;
               const route = `/predictions/event/${outcomeId}`;
               if (
-                !(await dispatchForRule(rule, {
-                  profileId: rule.profile_id,
-                  ruleId: rule.rule_id,
-                  kind: 'prediction_settled',
-                  category: 'predictions',
-                  severity: 'normal',
-                  redactedTitle: 'Bread',
-                  redactedBody: 'Open Bread to check your settled outcome.',
-                  detailedTitle: `Outcome #${outcomeId} settled`,
-                  detailedBody: 'Tap to review settlement status.',
-                  route,
-                  primaryAction: { id: 'claim', labelKey: 'alertsActionViewMarket', fallbackLabel: 'View Market', route }
-                }))
+                await commitCronRuleEvent(
+                  rule,
+                  {
+                    profileId: rule.profile_id,
+                    ruleId: rule.rule_id,
+                    kind: 'prediction_settled',
+                    category: 'predictions',
+                    severity: 'normal',
+                    redactedTitle: 'Bread',
+                    redactedBody: 'Open Bread to check your settled outcome.',
+                    detailedTitle: `Outcome #${outcomeId} settled`,
+                    detailedBody: 'Tap to review settlement status.',
+                    route,
+                    primaryAction: { id: 'claim', labelKey: 'alertsActionViewMarket', fallbackLabel: 'View Market', route }
+                  },
+                  buildDeliveryTransitionStmt(rule, dedupKey, 'normal'),
+                  'AND NOT EXISTS (SELECT 1 FROM deliveries WHERE delivery_key = ?)',
+                  [dedupKey]
+                )
               ) {
-                continue;
+                triggered += 1;
               }
-              if (await upsertDelivery(rule, dedupKey, 'normal')) triggered += 1;
             }
           }
         } catch {
