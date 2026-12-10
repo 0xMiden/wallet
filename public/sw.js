@@ -121,7 +121,8 @@ function sanitizeSwAlertRoute(raw) {
 
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
-  var targetRoute = sanitizeSwAlertRoute(event.notification && event.notification.data && event.notification.data.route);
+  var route = event.notification.data?.route;
+  var targetRoute = route === undefined ? '/receive' : sanitizeSwAlertRoute(route);
   var fullpagePrefix = chrome.runtime.getURL('fullpage.html');
   var targetUrl = fullpagePrefix + '#' + targetRoute;
   event.waitUntil(
