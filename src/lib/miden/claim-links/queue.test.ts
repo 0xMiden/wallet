@@ -381,6 +381,7 @@ describe('claim-links queue orchestration', () => {
       initiatedAt: 100,
       completedAt: 101,
       displayMessage: 'Red Packet claimed',
+      displayIcon: 'RECEIVE',
       noteId: claimedNoteId,
       noteIds: [claimedNoteId],
       inputNoteIds: [claimedNoteId],
@@ -533,7 +534,7 @@ describe('claim-links queue orchestration', () => {
     });
     expect(createdMainnet.packetRecord.packId).toBeTruthy();
 
-    // Invalid endpoint falls back gracefully when inspecting packet availability
+    // An invalid endpoint makes recipient availability retryable.
     expect(
       await inspectClaimPacketAvailability({
         version: 1,
@@ -554,8 +555,8 @@ describe('claim-links queue orchestration', () => {
         previewDecimals: 6
       })
     ).toEqual({
-      state: 'available',
-      remainingSlots: 2,
+      state: 'unavailable',
+      remainingSlots: 0,
       totalSlots: 2
     });
 
@@ -1126,7 +1127,7 @@ describe('claim-links queue orchestration', () => {
     }
   });
 
-  it('persists sanitized payload previewSymbol and previewDecimals onto Repo.claimPackets when caller omits display metadata', async () => {
+  it('does not persist unverified link preview metadata when caller omits display metadata', async () => {
     await Repo.claimPackets.clear();
     mockIntercomRequest.mockResolvedValue({
       type: WalletMessageType.StageEphemeralClaimSecretResponse,
@@ -1152,7 +1153,7 @@ describe('claim-links queue orchestration', () => {
       }
     });
     const stored = await Repo.claimPackets.get(previewClaim.packId);
-    expect(stored?.displaySymbol).toBe('USDCx');
-    expect(stored?.displayDecimals).toBe(6);
+    expect(stored?.displaySymbol).toBeUndefined();
+    expect(stored?.displayDecimals).toBeUndefined();
   });
 });

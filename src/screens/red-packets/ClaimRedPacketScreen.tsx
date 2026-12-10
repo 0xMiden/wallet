@@ -15,7 +15,7 @@ import {
   ClaimPacketSpentError,
   ClaimPacketStatusUnavailableError
 } from 'lib/miden/claim-links/errors';
-import { parseClaimLinkUrl, redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
+import { DEFAULT_CLAIM_LINK_BASE_URL, redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import {
   clearPendingClaimLink,
   getPendingClaimLink,
@@ -55,14 +55,17 @@ export const ClaimRedPacketScreen: FC = () => {
     }
   }, [pending?.url]);
 
-  const parsedPayload = useMemo(() => {
+  const parsedClaim = useMemo(() => {
     const trimmed = rawInput.trim();
-    if (!trimmed) return null;
-    if (trimmed.startsWith('#') || trimmed.startsWith('v=')) {
-      return parseClaimLinkUrl(trimmed);
+    if (trimmed.startsWith('#')) {
+      return parseIncomingClaimUrl(`${DEFAULT_CLAIM_LINK_BASE_URL}${trimmed}`);
     }
-    return parseIncomingClaimUrl(trimmed)?.payload ?? null;
+    if (trimmed.startsWith('v=')) {
+      return parseIncomingClaimUrl(`${DEFAULT_CLAIM_LINK_BASE_URL}#${trimmed}`);
+    }
+    return parseIncomingClaimUrl(trimmed);
   }, [rawInput]);
+  const parsedPayload = parsedClaim?.payload ?? null;
 
   useEffect(() => {
     setUnwrapped(false);
@@ -99,16 +102,19 @@ export const ClaimRedPacketScreen: FC = () => {
   const statusUnavailable = availability?.state === 'unavailable';
 
   const previewAmount = parsedPayload
-    ? resolvePayloadAmountDisplay(parsedPayload, allTokensMetadata, nativeFeeFaucetId)
+    ? resolvePayloadAmountDisplay(parsedPayload, networkMismatch ? undefined : allTokensMetadata, nativeFeeFaucetId)
     : null;
   const safeMemo = parsedPayload ? sanitizeClaimMemo(parsedPayload.memo) : undefined;
 
   const handleClaim = async () => {
-    if (!parsedPayload) {
+    if (!parsedClaim) {
       setErrorState({ id: 'redPacketsInvalidClaimLink', message: t('redPacketsInvalidClaimLink') });
       return;
     }
     if (networkMismatch) return;
+    const { payload } = parsedClaim;
+    const submittedPending = pending?.url === parsedClaim.url ? pending : null;
+    const verifiedDisplay = previewAmount?.unverified ? null : previewAmount;
     hapticMedium();
     setUnwrapped(true);
     setErrorState(null);
@@ -116,11 +122,13 @@ export const ClaimRedPacketScreen: FC = () => {
     try {
       const result = await queueClaimRedPacketTransaction({
         accountId: account.publicKey,
-        payload: parsedPayload,
-        displaySymbol: previewAmount?.symbol,
-        displayDecimals: previewAmount?.decimals
+        payload,
+        displaySymbol: verifiedDisplay?.symbol,
+        displayDecimals: verifiedDisplay?.decimals
       });
-      clearPendingClaimLink();
+      if (submittedPending && getPendingClaimLink() === submittedPending) {
+        clearPendingClaimLink();
+      }
       setClaimedTxId(result.txId);
     } catch (error) {
       if (error instanceof ClaimPacketAlreadyClaimedError) {
@@ -130,7 +138,7 @@ export const ClaimRedPacketScreen: FC = () => {
       } else if (error instanceof ClaimPacketExpiredError) {
         setErrorState({ id: 'redPacketsErrorExpired', message: t('redPacketsErrorExpired') });
       } else if (error instanceof ClaimPacketStatusUnavailableError) {
-        setAvailability({ state: 'unavailable', remainingSlots: 0, totalSlots: parsedPayload.slotCount });
+        setAvailability({ state: 'unavailable', remainingSlots: 0, totalSlots: payload.slotCount });
       } else {
         setErrorState({
           id: 'redPacketsClaimFailed',
@@ -216,6 +224,7 @@ export const ClaimRedPacketScreen: FC = () => {
               )}
             </motion.div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-amber-100/90">
+              {previewAmount?.unverified && <span>{t('unverifiedToken')}</span>}
               <span>
                 {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1
                   ? t('redPacketsGroupSlotsSummary', { count: parsedPayload.slotCount })

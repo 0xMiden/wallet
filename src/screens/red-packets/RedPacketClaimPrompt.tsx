@@ -123,6 +123,7 @@ export const RedPacketClaimPrompt: FC = () => {
               )}
             </div>
             <div className="text-caption text-amber-100/90">
+              {previewAmount?.unverified && <span>{t('unverifiedToken')} · </span>}
               {slotSummary}
               {payload.feeDustPerSlot ? ` · ${t('redPacketsIncludesFeeDust')}` : ''}
             </div>

@@ -105,6 +105,7 @@ describe('ClaimRedPacketScreen', () => {
 
     const preview = screen.getByTestId('claim-envelope-preview');
     expect(preview).toHaveTextContent('3 USDCx');
+    expect(preview).toHaveTextContent('unverifiedToken');
     expect(preview).toHaveTextContent('"Surprise!"');
     expect(preview.className).toContain('text-pure-white');
     expect(preview.className).not.toContain('text-white');
@@ -127,14 +128,19 @@ describe('ClaimRedPacketScreen', () => {
       expect(screen.getByTestId('claim-red-packet-error')).toHaveTextContent('redPacketsErrorExpired')
     );
 
+    const fragment = new URL(LINK).hash;
+    const input = screen.getByTestId('claim-link-input');
+    fireEvent.change(input, { target: { value: fragment } });
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeEnabled();
+    fireEvent.change(input, { target: { value: fragment.slice(1) } });
     mockQueueClaim.mockResolvedValueOnce({ txId: 'claim-tx-1', packId: 'pack-1' });
     fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
     await waitFor(() => {
       expect(mockQueueClaim).toHaveBeenLastCalledWith(
         expect.objectContaining({
           accountId: '0xclaimer',
-          displaySymbol: 'USDCx',
-          displayDecimals: 6
+          displaySymbol: undefined,
+          displayDecimals: undefined
         })
       );
       expect(mockQueueClaim.mock.calls.at(-1)?.[0]).not.toHaveProperty('delegateTransaction');

@@ -279,7 +279,8 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
         })
     );
     expect(createdDbState.packets).toHaveLength(1);
-    const createdPacket = createdDbState.packets[0];
+    const [createdPacket] = createdDbState.packets;
+    if (!createdPacket) throw new Error('The mock send did not persist a Red Packet');
     expect(createdPacket).toMatchObject({
       role: 'sent',
       faucetId: payload.faucetIdHex,
@@ -342,12 +343,14 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
         t => t.type === 'consume' && t.extraInputs?.claimPacketClaim?.packId === createdPacket.packId
       );
       expect(matchingClaims).toHaveLength(1);
-      const queuedClaim = matchingClaims[0];
-      expect(queuedClaim.extraInputs.claimPacketClaim).toMatchObject({
+      const [queuedClaim] = matchingClaims;
+      const claimLink = queuedClaim?.extraInputs?.claimPacketClaim;
+      if (!queuedClaim || !claimLink) throw new Error('The mock recipient did not queue the matching Red Packet claim');
+      expect(claimLink).toMatchObject({
         faucetId: createdPacket.faucetId,
         amount: '1000000'
       });
-      expect(createdPacket.slots.map(slot => slot.noteId)).toContain(queuedClaim.extraInputs.claimPacketClaim.noteId);
+      expect(createdPacket.slots.map(slot => slot.noteId)).toContain(claimLink.noteId);
       expect(queuedClaim.delegateTransaction).toBe(false);
       expect(queuedClaim.requestBytes === undefined).toBe(true);
       const serialized = JSON.stringify(queuedClaim, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));

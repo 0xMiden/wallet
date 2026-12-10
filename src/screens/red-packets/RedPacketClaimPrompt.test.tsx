@@ -102,6 +102,7 @@ describe('RedPacketClaimPrompt & Pre-Onboarding Sealed Envelope', () => {
 
     const banner = screen.getByTestId('sealed-envelope-banner');
     expect(banner).toHaveTextContent('3 USDCx');
+    expect(banner).toHaveTextContent('unverifiedToken');
     expect(banner).toHaveTextContent('redPacketsIncludesFeeDust');
     expect(banner).toHaveTextContent('"Welcome!"');
     expect(banner).toHaveTextContent('redPacketsSealedOnboardingHint');

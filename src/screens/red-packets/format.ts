@@ -26,6 +26,7 @@ export interface ResolvedPacketAmountDisplay {
   amount: bigint;
   decimals: number;
   symbol: string;
+  unverified?: true;
 }
 
 export function utf8ByteLength(value: string): number {
@@ -113,16 +114,16 @@ export function resolvePayloadAmountDisplay(
   nativeFaucetId: string | null = null
 ): ResolvedPacketAmountDisplay | null {
   const amount = payload.amounts.reduce((acc, v) => acc + v, 0n);
-  const safeSymbol = sanitizeClaimMemo(payload.previewSymbol);
-  if (safeSymbol && payload.previewDecimals !== undefined) {
-    return { amount, decimals: payload.previewDecimals, symbol: safeSymbol };
-  }
   if (allTokensMetadata) {
     const canonicalFaucetId = canonicalizeFaucetRefForMetadata(payload.faucetIdHex, allTokensMetadata, nativeFaucetId);
     const resolved = resolveDisplayMetadata(canonicalFaucetId, allTokensMetadata, nativeFaucetId);
     if (hasKnownScale(resolved)) {
-      return { amount, decimals: resolved.decimals, symbol: safeSymbol ?? resolved.symbol };
+      return { amount, decimals: resolved.decimals, symbol: resolved.symbol };
     }
+  }
+  const safeSymbol = sanitizeClaimMemo(payload.previewSymbol);
+  if (safeSymbol && payload.previewDecimals !== undefined) {
+    return { amount, decimals: payload.previewDecimals, symbol: safeSymbol, unverified: true };
   }
   return null;
 }
@@ -133,20 +134,12 @@ export function resolvePacketRecordAmountDisplay(
   nativeFaucetId: string | null = null
 ): { amount: bigint; decimals?: number; symbol?: string } {
   const amount = BigInt(packet.totalAmount);
-  const safeSymbol = sanitizeClaimMemo(packet.displaySymbol);
-  if (packet.displayDecimals !== undefined && safeSymbol) {
-    return { amount, decimals: packet.displayDecimals, symbol: safeSymbol };
+  if (allTokensMetadata) {
+    const canonicalFaucetId = canonicalizeFaucetRefForMetadata(packet.faucetId, allTokensMetadata, nativeFaucetId);
+    const resolved = resolveDisplayMetadata(canonicalFaucetId, allTokensMetadata, nativeFaucetId);
+    if (hasKnownScale(resolved)) {
+      return { amount, decimals: resolved.decimals, symbol: resolved.symbol };
+    }
   }
-  const canonicalFaucetId = canonicalizeFaucetRefForMetadata(packet.faucetId, allTokensMetadata, nativeFaucetId);
-  const resolved = allTokensMetadata
-    ? resolveDisplayMetadata(canonicalFaucetId, allTokensMetadata, nativeFaucetId)
-    : undefined;
-  if (hasKnownScale(resolved)) {
-    return {
-      amount,
-      decimals: packet.displayDecimals ?? resolved!.decimals,
-      symbol: safeSymbol ?? resolved!.symbol
-    };
-  }
-  return { amount, decimals: packet.displayDecimals, symbol: safeSymbol };
+  return { amount, decimals: packet.displayDecimals, symbol: sanitizeClaimMemo(packet.displaySymbol) };
 }

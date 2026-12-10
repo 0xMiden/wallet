@@ -121,7 +121,8 @@ describe('red-packets format helpers', () => {
     expect(resolvePayloadAmountDisplay({ ...base, previewSymbol: 'USDCx', previewDecimals: 6 })).toEqual({
       amount: 5_000_000n,
       decimals: 6,
-      symbol: 'USDCx'
+      symbol: 'USDCx',
+      unverified: true
     });
     expect(
       resolvePayloadAmountDisplay(
