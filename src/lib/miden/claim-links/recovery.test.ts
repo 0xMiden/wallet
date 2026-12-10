@@ -380,4 +380,158 @@ describe('claim-links recovery reconciliation', () => {
     expect(restoredMin?.memo).toBeUndefined();
     expect(restoredMin?.slots[0]?.status).toBe('unclaimed');
   });
+
+  it('derives restored slot status from send tx.status, expires failed sends with unclaimed slots, and attributes reclaimed per noteId', async () => {
+    await Repo.claimPackets.clear();
+    await Repo.transactions.clear();
+
+    const makeRestorableSend = (id: string, packId: string, status: ITransactionStatus) => ({
+      id,
+      accountId: '0x111111111111111111111111111111',
+      type: 'send' as const,
+      displayIcon: 'SEND' as const,
+      initiatedAt: 800,
+      status,
+      extraInputs: {
+        claimPacket: {
+          packId,
+          mode: 'group' as const,
+          faucetId: '0x222222222222222222222222222222',
+          totalAmount: '100',
+          slotCount: 1,
+          reclaimHeight: 900
+        },
+        claimPacketReclaimSlots: [
+          {
+            packId,
+            slotIndex: 0,
+            index: 0,
+            noteId: `0x${packId}-n0`,
+            nullifier: `0x${packId}-null0`,
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'pending' as const
+          }
+        ]
+      }
+    });
+
+    await Repo.transactions.bulkAdd([
+      makeRestorableSend('tx-send-failed-restore', 'pack-rest-failed', ITransactionStatus.Failed),
+      makeRestorableSend('tx-send-queued-restore', 'pack-rest-queued', ITransactionStatus.Queued)
+    ]);
+    await restoreClaimPacketsFromHistoryTransactions();
+    expect((await Repo.claimPackets.get('pack-rest-failed'))?.slots[0]?.status).toBe('expired');
+    expect((await Repo.claimPackets.get('pack-rest-queued'))?.slots[0]?.status).toBe('pending');
+
+    // Step 1: failed creation send transitions prematurely-unclaimed slots to expired
+    await Repo.claimPackets.clear();
+    await Repo.transactions.clear();
+    await Repo.transactions.add({
+      id: 'tx-send-failed-sync',
+      accountId: '0x111111111111111111111111111111',
+      type: 'send',
+      displayIcon: 'SEND',
+      initiatedAt: 1,
+      status: ITransactionStatus.Failed
+    });
+    await Repo.claimPackets.put(
+      makePacket('pack-failed-unclaimed', {
+        txId: 'tx-send-failed-sync',
+        slots: [
+          {
+            index: 0,
+            noteId: '0xfn0',
+            nullifier: '0xfnull0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'unclaimed'
+          }
+        ]
+      })
+    );
+    const failedSynced = await syncClaimPacketStatuses({ currentBlockHeight: 10 });
+    expect(failedSynced[0]?.slots[0]?.status).toBe('expired');
+
+    // Step 2: per-note reclaim attribution across recipient-claimed slot 0 and sender-reclaimed slot 1
+    await Repo.claimPackets.clear();
+    await Repo.transactions.clear();
+    await Repo.transactions.bulkAdd([
+      {
+        id: 'tx-send-split',
+        accountId: '0x111111111111111111111111111111',
+        type: 'send',
+        displayIcon: 'SEND',
+        initiatedAt: 1,
+        status: ITransactionStatus.Completed
+      },
+      {
+        id: 'tx-reclaim-slot1',
+        accountId: '0x111111111111111111111111111111',
+        type: 'consume',
+        displayIcon: 'RECEIVE',
+        initiatedAt: 2,
+        status: ITransactionStatus.Completed,
+        extraInputs: {
+          claimPacketReclaimSlots: [
+            {
+              packId: 'pack-per-note',
+              slotIndex: 1,
+              noteId: '0xnote1',
+              faucetId: '0x222222222222222222222222222222',
+              amount: '100',
+              senderAccountId: '0x111111111111111111111111111111',
+              serialHex: '0x03',
+              digestHex: '0x04',
+              tag: 2,
+              createdAtBlock: 1,
+              reclaimHeight: 50,
+              isReclaim: true
+            }
+          ]
+        }
+      }
+    ]);
+    await Repo.claimPackets.put(
+      makePacket('pack-per-note', {
+        txId: 'tx-send-split',
+        slots: [
+          {
+            index: 0,
+            noteId: '0xnote0',
+            nullifier: '0xnull0',
+            serialHex: '0x01',
+            digestHex: '0x02',
+            tag: 1,
+            amount: '100',
+            status: 'unclaimed'
+          },
+          {
+            index: 1,
+            noteId: '0xnote1',
+            nullifier: '0xnull1',
+            serialHex: '0x03',
+            digestHex: '0x04',
+            tag: 2,
+            amount: '100',
+            status: 'unclaimed'
+          }
+        ]
+      })
+    );
+    const { checkPacketSlotStatuses } = jest.requireMock('./transport') as { checkPacketSlotStatuses: jest.Mock };
+    checkPacketSlotStatuses.mockResolvedValueOnce(
+      new Map([
+        ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true, spentAtBlock: 20 }],
+        ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: true, spentAtBlock: 60 }]
+      ])
+    );
+    const perNote = await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 70 });
+    expect(perNote[0]?.slots[0]?.status).toBe('claimed');
+    expect(perNote[0]?.slots[1]?.status).toBe('reclaimed');
+  });
 });

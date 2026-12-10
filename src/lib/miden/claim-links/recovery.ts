@@ -1,10 +1,23 @@
 import { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 
-import { ITransactionStatus } from 'lib/miden/db/types';
+import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
 import { checkPacketSlotStatuses } from './transport';
 import type { IClaimPacketRecord, IClaimPacketSlotRecord } from './types';
+
+function resolveRestoredSlotStatus(
+  sendStatus: ITransactionStatus,
+  slotStatus?: IClaimPacketSlotRecord['status']
+): IClaimPacketSlotRecord['status'] {
+  if (sendStatus === ITransactionStatus.Failed) {
+    return !slotStatus || slotStatus === 'pending' || slotStatus === 'unclaimed' ? 'expired' : slotStatus;
+  }
+  if (sendStatus === ITransactionStatus.Completed) {
+    return !slotStatus || slotStatus === 'pending' ? 'unclaimed' : slotStatus;
+  }
+  return !slotStatus || slotStatus === 'pending' || slotStatus === 'unclaimed' ? 'pending' : slotStatus;
+}
 
 /**
  * Reconstructs missing non-secret `Repo.claimPackets` records from backed-up
@@ -60,7 +73,7 @@ export async function restoreClaimPacketsFromHistoryTransactions(): Promise<void
         tag: s.tag,
         amount: s.amount,
         ...(s.feeDustAmount ? { feeDustAmount: s.feeDustAmount } : {}),
-        status: !s.status || s.status === 'pending' ? 'unclaimed' : s.status
+        status: resolveRestoredSlotStatus(tx.status, s.status)
       }))
     };
 
@@ -95,8 +108,13 @@ export async function syncClaimPacketStatuses(options?: {
       if (txRow?.status === ITransactionStatus.Completed && packet.slots.some(s => s.status === 'pending')) {
         nextSlots = nextSlots.map(s => (s.status === 'pending' ? { ...s, status: 'unclaimed' } : s));
         changed = true;
-      } else if (txRow?.status === ITransactionStatus.Failed && packet.slots.some(s => s.status === 'pending')) {
-        nextSlots = nextSlots.map(s => (s.status === 'pending' ? { ...s, status: 'expired' } : s));
+      } else if (
+        txRow?.status === ITransactionStatus.Failed &&
+        packet.slots.some(s => s.status === 'pending' || s.status === 'unclaimed')
+      ) {
+        nextSlots = nextSlots.map(s =>
+          s.status === 'pending' || s.status === 'unclaimed' ? { ...s, status: 'expired' } : s
+        );
         changed = true;
       }
     }
@@ -110,18 +128,31 @@ export async function syncClaimPacketStatuses(options?: {
         rpcClient
       });
 
-      const reclaimRow =
-        packet.role === 'sent'
-          ? await Repo.transactions
-              .filter(
-                t =>
-                  t.type === 'consume' &&
-                  t.status === ITransactionStatus.Completed &&
-                  t.extraInputs?.claimPacketClaim?.packId === packet.packId &&
-                  t.extraInputs?.claimPacketClaim?.isReclaim === true
-              )
-              .first()
-          : undefined;
+      const reclaimedNoteIds = new Set<string>();
+      if (packet.role === 'sent') {
+        const reclaimLinksForTx = (t: ITransaction) =>
+          t.type === 'consume'
+            ? [
+                ...(t.extraInputs?.claimPacketReclaimSlots ?? []),
+                ...(t.extraInputs?.claimPacketClaim ? [t.extraInputs.claimPacketClaim] : [])
+              ]
+            : [];
+        const reclaimTxs = await Repo.transactions
+          .filter(
+            t =>
+              t.type === 'consume' &&
+              t.status === ITransactionStatus.Completed &&
+              reclaimLinksForTx(t).some(s => s.packId === packet.packId && s.isReclaim === true)
+          )
+          .toArray();
+        for (const tx of reclaimTxs) {
+          for (const slotLink of reclaimLinksForTx(tx)) {
+            if (slotLink.packId === packet.packId && slotLink.isReclaim === true) {
+              reclaimedNoteIds.add(slotLink.noteId.toLowerCase());
+            }
+          }
+        }
+      }
 
       nextSlots = nextSlots.map(slot => {
         const check = statuses.get(slot.noteId.toLowerCase());
@@ -129,7 +160,7 @@ export async function syncClaimPacketStatuses(options?: {
           changed = true;
           return {
             ...slot,
-            status: reclaimRow ? 'reclaimed' : 'claimed',
+            status: reclaimedNoteIds.has(slot.noteId.toLowerCase()) ? 'reclaimed' : 'claimed',
             claimedAt: Date.now()
           };
         }
