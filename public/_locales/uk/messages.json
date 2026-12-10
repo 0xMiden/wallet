@@ -14695,7 +14695,7 @@
     "englishSource": "1 Open Order"
   },
   "marketsSearchAllVenues": {
-    "message": "Шукати на всіх ринках ($COUNT$)",
+    "message": "Шукати на всіх ринках ($count$)",
     "englishSource": "Search all venues ($count$)",
     "placeholders": {
       "count": {

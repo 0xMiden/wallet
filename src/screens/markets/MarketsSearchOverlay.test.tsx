@@ -1,12 +1,15 @@
 import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
+import i18n from 'i18next';
+import { I18nextProvider, initReactI18next } from 'react-i18next';
 
 import type { MarketSearchResult } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { navigate } from 'lib/woozie';
 
 import { MarketsSearchOverlay } from './MarketsSearchOverlay';
+import de from '../../../public/_locales/de/de.json';
 
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn()
@@ -180,5 +183,30 @@ describe('MarketsSearchOverlay', () => {
     expect(onShowAllVenues).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'marketsClearSearch' }));
     expect(onClearSearch).toHaveBeenCalled();
+  });
+
+  it('interpolates results count for non-en locales in Search all venues CTA', async () => {
+    const testI18n = i18n.createInstance();
+    await testI18n.use(initReactI18next).init({
+      lng: 'de',
+      fallbackLng: 'en',
+      interpolation: { escapeValue: false, prefix: '$', suffix: '$' },
+      resources: { de: { translation: de } }
+    });
+
+    render(
+      <I18nextProvider i18n={testI18n}>
+        <MarketsSearchOverlay
+          query="btc"
+          activeLens="spot"
+          results={[RESULTS[1]!]}
+          onPickRecent={jest.fn()}
+          onClearSearch={jest.fn()}
+          onShowAllVenues={jest.fn()}
+        />
+      </I18nextProvider>
+    );
+
+    expect(screen.getByTestId('markets-search-all-venues')).toHaveTextContent('Alle Märkte durchsuchen (1)');
   });
 });

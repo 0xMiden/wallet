@@ -3116,5 +3116,5 @@
   "tokenDetailMarketPrice": "Preço de mercado",
   "perps24hVolume": "Vol. 24h",
   "perpsOpenOrdersCountOne": "1 ordem aberta",
-  "marketsSearchAllVenues": "Pesquisar todos os mercados ($COUNT$)"
+  "marketsSearchAllVenues": "Pesquisar todos os mercados ($count$)"
 }

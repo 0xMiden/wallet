@@ -3119,5 +3119,5 @@
   "tokenDetailMarketPrice": "Cena rynkowa",
   "perps24hVolume": "Wol. 24h",
   "perpsOpenOrdersCountOne": "1 otwarte zlecenie",
-  "marketsSearchAllVenues": "Szukaj na wszystkich rynkach ($COUNT$)"
+  "marketsSearchAllVenues": "Szukaj na wszystkich rynkach ($count$)"
 }

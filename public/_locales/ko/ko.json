@@ -3124,5 +3124,5 @@
   "tokenDetailMarketPrice": "시장가",
   "perps24hVolume": "24시간 거래대금",
   "perpsOpenOrdersCountOne": "미체결 주문 1건",
-  "marketsSearchAllVenues": "모든 마켓 검색 ($COUNT$)"
+  "marketsSearchAllVenues": "모든 마켓 검색 ($count$)"
 }

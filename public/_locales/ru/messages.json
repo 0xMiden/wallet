@@ -14699,7 +14699,7 @@
     "englishSource": "1 Open Order"
   },
   "marketsSearchAllVenues": {
-    "message": "Искать на всех рынках ($COUNT$)",
+    "message": "Искать на всех рынках ($count$)",
     "englishSource": "Search all venues ($count$)",
     "placeholders": {
       "count": {

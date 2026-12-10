@@ -14693,7 +14693,7 @@
     "englishSource": "1 Open Order"
   },
   "marketsSearchAllVenues": {
-    "message": "搜索全部市场 ($COUNT$)",
+    "message": "搜索全部市场 ($count$)",
     "englishSource": "Search all venues ($count$)",
     "placeholders": {
       "count": {

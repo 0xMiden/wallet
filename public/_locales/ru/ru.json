@@ -3118,5 +3118,5 @@
   "tokenDetailMarketPrice": "Рыночная цена",
   "perps24hVolume": "Объём 24ч",
   "perpsOpenOrdersCountOne": "1 открытый ордер",
-  "marketsSearchAllVenues": "Искать на всех рынках ($COUNT$)"
+  "marketsSearchAllVenues": "Искать на всех рынках ($count$)"
 }

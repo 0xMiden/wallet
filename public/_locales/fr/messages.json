@@ -14698,7 +14698,7 @@
     "englishSource": "1 Open Order"
   },
   "marketsSearchAllVenues": {
-    "message": "Rechercher sur tous les marchés ($COUNT$)",
+    "message": "Rechercher sur tous les marchés ($count$)",
     "englishSource": "Search all venues ($count$)",
     "placeholders": {
       "count": {
