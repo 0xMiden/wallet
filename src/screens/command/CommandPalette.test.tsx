@@ -194,7 +194,7 @@ describe('CommandPalette', () => {
     const input = screen.getByRole('combobox', { name: 'commandSearch' });
     fireEvent.change(input, { target: { value: 'eth' } });
     fireEvent.keyDown(input, { key: 'ArrowUp' });
-    expect(screen.getByRole('option', { name: /Ethereum/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('ETH > $5k');
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(navigate).toHaveBeenCalledWith('/predictions/event/101');
   });
