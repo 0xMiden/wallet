@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
+import React, { FC, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -41,6 +41,7 @@ export const RedPacketClaimPrompt: FC = () => {
     getPendingCreateRedPacketRoute,
     getPendingCreateRedPacketRoute
   );
+  const lastAutoRoutedUrlRef = useRef<string | null>(null);
 
   // Synchronously capture incoming `#v=1&p=` before `<PageRouter />`'s fallback `<Redirect to="/" />` replaces the hash.
   useLayoutEffect(() => startClaimLinkCapture(), []);
@@ -50,8 +51,13 @@ export const RedPacketClaimPrompt: FC = () => {
   const showSealedEnvelope = pending !== null && (rootView === 'welcome' || rootView === 'unlock');
 
   useEffect(() => {
-    if (!walletOpen) return;
+    if (!walletOpen) {
+      lastAutoRoutedUrlRef.current = null;
+      return;
+    }
     if (pending !== null) {
+      if (lastAutoRoutedUrlRef.current === pending.url) return;
+      lastAutoRoutedUrlRef.current = pending.url;
       if (pathname === '/red-packets/claim') return;
       void (async () => {
         if (dappBrowser?.session) {
@@ -61,6 +67,7 @@ export const RedPacketClaimPrompt: FC = () => {
       })();
       return;
     }
+    lastAutoRoutedUrlRef.current = null;
     if (pendingCreateRoute) {
       clearPendingCreateRedPacketRoute();
       if (pathname !== '/red-packets/create') {
@@ -88,7 +95,7 @@ export const RedPacketClaimPrompt: FC = () => {
       initial={{ opacity: 0, y: 16, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-      className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-md rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#9F1D1B] via-[#C82A1E] to-[#E64D1E] p-4 text-white shadow-xl"
+      className="fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-50 mx-auto max-w-md rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#9F1D1B] via-[#C82A1E] to-[#E64D1E] p-4 text-white shadow-xl sm:inset-x-auto sm:top-4 sm:right-4 sm:w-[360px]"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">

@@ -133,7 +133,10 @@ export const ClaimRedPacketScreen: FC = () => {
     <SubPageLayout
       title={t('redPacketsClaimTitle')}
       commandTitle={t('redPacketsClaimTitle')}
-      onBack={() => navigate('/red-packets')}
+      onBack={() => {
+        clearPendingClaimLink();
+        navigate('/red-packets');
+      }}
       data-testid="claim-red-packet-screen"
     >
       <Card surface="outline" padding="tile" className="flex flex-col gap-3">

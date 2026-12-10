@@ -49,6 +49,7 @@ import { encodeClaimLinkUrl } from 'lib/miden/claim-links/payload';
 import {
   __resetPendingClaimLinksForTest,
   acceptClaimLink,
+  clearPendingClaimLink,
   getPendingClaimLink
 } from 'lib/miden/claim-links/pending-claim';
 
@@ -163,5 +164,41 @@ describe('RedPacketClaimPrompt & Pre-Onboarding Sealed Envelope', () => {
       expect(mockNavigate).toHaveBeenCalledWith('/red-packets/claim');
       expect(mockPark).not.toHaveBeenCalled();
     });
+  });
+
+  it('auto-routes each pending URL once so navigating Back from /red-packets/claim never loops, then routes again for a fresh link', async () => {
+    mockWallet = { locked: false, ready: true, hydrated: true };
+    mockPathname = '/';
+    acceptClaimLink(LINK);
+    const { rerender } = render(<RedPacketClaimPrompt />);
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/red-packets/claim'));
+    mockNavigate.mockClear();
+
+    // User lands on /red-packets/claim and then navigates back to /red-packets before claiming
+    mockPathname = '/red-packets/claim';
+    rerender(<RedPacketClaimPrompt />);
+    mockPathname = '/red-packets';
+    rerender(<RedPacketClaimPrompt />);
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    // Clearing and accepting a newer link routes cleanly again
+    clearPendingClaimLink();
+    rerender(<RedPacketClaimPrompt />);
+    const secondLink = encodeClaimLinkUrl({
+      mode: 'individual',
+      network: 'testnet',
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 20,
+      reclaimHeight: 600,
+      senderAccountIdHex: '0x112233445566778899001122334455',
+      faucetIdHex: '0x998877665544332211009988776655',
+      amounts: [750n],
+      keyBytes: new Uint8Array(16).fill(0xef)
+    });
+    acceptClaimLink(secondLink);
+    rerender(<RedPacketClaimPrompt />);
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/red-packets/claim'));
   });
 });

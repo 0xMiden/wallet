@@ -1,10 +1,5 @@
 import { expect, test } from '../fixtures/two-wallets';
-import {
-  toBaseUnits,
-  waitForPendingNoteTotal,
-  waitForVaultBalance,
-  waitForVaultDebit
-} from '../helpers/balance-truth';
+import { toBaseUnits, waitForPendingNoteTotal, waitForVaultBalance, waitForVaultDebit } from '../helpers/balance-truth';
 
 const TOKEN = 'TST';
 const TOKEN_DECIMALS = 8;
@@ -123,9 +118,17 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
         decimals: TOKEN_DECIMALS
       });
 
-      // Double-claim attempt by the same recipient must fail cleanly with error banner
-      await walletB.page.getByTestId('claim-red-packet-submit').click();
-      await expect(walletB.page.getByTestId('claim-red-packet-error')).toBeVisible({ timeout: 15_000 });
+      // Double-claim attempt by the same recipient must fail cleanly with already-claimed protection
+      await walletB.page.getByTestId('red-packets-home-strip').click();
+      await expect(walletB.page.getByTestId('red-packets-screen')).toBeVisible({ timeout: 15_000 });
+      await walletB.page.getByTestId('claim-red-packet-btn').click();
+      await expect(walletB.page.getByTestId('claim-red-packet-screen')).toBeVisible({ timeout: 15_000 });
+      await walletB.page.getByTestId('claim-link-input').fill(shareUrl);
+
+      const statusBanner = walletB.page.getByTestId('claim-status-banner');
+      const submitBtn = walletB.page.getByTestId('claim-red-packet-submit');
+      await expect(statusBanner).toBeVisible({ timeout: 15_000 });
+      await expect(submitBtn).toBeDisabled();
     });
   });
 });

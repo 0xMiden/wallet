@@ -36,8 +36,13 @@ jest.mock('@capacitor/app', () => ({
 }));
 
 jest.mock('components/ui/SubPageLayout', () => ({
-  SubPageLayout: ({ children, title }: { children: React.ReactNode; title: string }) => (
+  SubPageLayout: ({ children, title, onBack }: { children: React.ReactNode; title: string; onBack?: () => void }) => (
     <div>
+      {onBack && (
+        <button type="button" onClick={onBack}>
+          Back
+        </button>
+      )}
       <h1>{title}</h1>
       {children}
     </div>
@@ -252,5 +257,15 @@ describe('ClaimRedPacketScreen', () => {
       expect(blocked.getByTestId('claim-red-packet-submit')).toBeDisabled();
       blocked.unmount();
     }
+  });
+
+  it('clears pending claim link when navigating back so RedPacketClaimPrompt does not trap the user', () => {
+    acceptClaimLink(LINK);
+    expect(getPendingClaimLink()).not.toBeNull();
+    render(<ClaimRedPacketScreen />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(getPendingClaimLink()).toBeNull();
+    expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
   });
 });

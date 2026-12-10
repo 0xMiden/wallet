@@ -11,7 +11,7 @@
 
 import { NoteScript, NoteType } from '@miden-sdk/miden-sdk/lazy';
 
-import { setEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
+import { peekEphemeralClaimSecret, setEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import { clearGuardianAccountLocks } from 'lib/miden/guardian/serialize';
 import { installLandedTrapRetirement } from 'lib/miden/sdk/landed-trap-retirement';
 import { bindFeeFaucetClientScope } from 'lib/miden/sdk/sync-and-record-fee-faucet';
@@ -2074,6 +2074,47 @@ describe('a throw after the leaf resolved', () => {
     expect(newTransaction).toHaveBeenCalledTimes(1);
     const row = txStore.find(stored => stored.id === id)!;
     expect(row.extraInputs?.claimPacketClaim?.noteId).toBe('0xnote1');
+  });
+
+  it('purges ephemeral claim secret when a claim packet consume fails terminally', async () => {
+    const id = 'tx-red-packet-terminal-fail-purge';
+    const slotLink = {
+      packId: 'pack-term',
+      slotIndex: 0,
+      noteId: '0xnote0',
+      faucetId: '0xf1',
+      amount: '100',
+      senderAccountId: '0xs1',
+      serialHex: '0x01',
+      digestHex: '0x02',
+      tag: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 100,
+      isReclaim: false
+    };
+    setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x5a));
+    expect(peekEphemeralClaimSecret(id)).toBeDefined();
+
+    queuedRow(id, {
+      type: 'consume',
+      noteId: slotLink.noteId,
+      noteIds: [slotLink.noteId],
+      faucetId: '0xf1',
+      amount: 100n,
+      delegateTransaction: false,
+      extraInputs: { claimPacketClaim: slotLink }
+    });
+
+    await runLoopAgainstOffscreen({
+      buildClaimPacketConsumeRequest: jest.fn(async () => {
+        throw new Error('terminal note verification failure');
+      }),
+      newTransaction: jest.fn()
+    });
+
+    expect(peekEphemeralClaimSecret(id)).toBeUndefined();
+    const row = txStore.find(stored => stored.id === id)!;
+    expect(row.status).toBe(ITransactionStatus.Failed);
   });
 
   it('a loop epoch bridged-send that is already Failed still records the landed id', async () => {

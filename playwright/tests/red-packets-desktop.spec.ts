@@ -1,7 +1,7 @@
+import { chromium, expect, test, type Page } from '@playwright/test';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
-import { chromium, expect, test, type Page } from '@playwright/test';
 
 import { encodeClaimLinkUrl } from '../../src/lib/miden/claim-links/payload';
 import { IMPORTED_WALLET_PASSWORD } from '../e2e/helpers/import-wallet';
@@ -48,13 +48,15 @@ async function startDesktopStaticServer(distDir: string): Promise<{ url: string;
     const reqPath = (req.url ?? '/').split('?')[0] ?? '/';
     const safeRel = normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, '');
     const candidate = resolve(root, `.${safeRel.startsWith('/') ? safeRel : `/${safeRel}`}`);
+    const fallbackHtml = existsSync(join(root, 'desktop.html')) ? 'desktop.html' : 'index.html';
     const target =
       candidate.startsWith(root) && existsSync(candidate) && statSync(candidate).isFile()
         ? candidate
-        : join(root, 'index.html');
+        : join(root, fallbackHtml);
     const ext = extname(target).toLowerCase();
     res.writeHead(200, {
-      'content-type': MIME_TYPES[ext] ?? 'application/octet-stream'
+      'content-type': MIME_TYPES[ext] ?? 'application/octet-stream',
+      connection: 'close'
     });
     res.end(readFileSync(target));
   });
@@ -67,7 +69,10 @@ async function startDesktopStaticServer(distDir: string): Promise<{ url: string;
   if (!addr || typeof addr === 'string') throw new Error('Desktop server failed to bind TCP port');
   return {
     url: `http://127.0.0.1:${addr.port}`,
-    close: () => new Promise(resolveClose => server.close(() => resolveClose()))
+    close: () => {
+      server.closeAllConnections?.();
+      return new Promise(resolveClose => server.close(() => resolveClose()));
+    }
   };
 }
 
@@ -111,6 +116,18 @@ test('Desktop TabLayout Red Packets flow & Pre-Onboarding Sealed Envelope', asyn
     viewport: { width: 1280, height: 720 },
     ...(videoDir ? { recordVideo: { dir: videoDir, size: { width: 1280, height: 720 } } } : {})
   });
+  await context.addInitScript(() => {
+    const win = window as unknown as {
+      __TAURI__?: Record<string, unknown>;
+      __TAURI_INTERNALS__?: Record<string, unknown>;
+    };
+    win.__TAURI__ = {};
+    win.__TAURI_INTERNALS__ = {
+      invoke: async () => false,
+      transformCallback: () => 0,
+      convertFileSrc: (path: string) => path
+    };
+  });
   const page = await context.newPage();
 
   try {
@@ -127,7 +144,10 @@ test('Desktop TabLayout Red Packets flow & Pre-Onboarding Sealed Envelope', asyn
     await importWalletOnDesktop(page);
     await expect(page.getByTestId('claim-red-packet-screen')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('claim-envelope-preview')).toContainText('Desktop Bread Link');
-    await page.goto(`${server.url}/#/`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(page.getByTestId('red-packets-screen')).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(page.getByTestId('red-packets-screen')).toBeHidden({ timeout: 15_000 });
 
     // 3. Navigate via Desktop TabLayout Explore Home Strip -> /red-packets -> /red-packets/create -> /red-packets/claim
     await expect(page.getByTestId('red-packets-home-strip')).toBeVisible({ timeout: 20_000 });
@@ -141,7 +161,10 @@ test('Desktop TabLayout Red Packets flow & Pre-Onboarding Sealed Envelope', asyn
     await page.getByTestId('red-packet-split-random').click();
     await page.getByTestId('red-packet-memo-input').fill('Desktop Bread Link');
 
-    await page.goto(`${server.url}/#/red-packets/claim`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(page.getByTestId('red-packets-screen')).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId('claim-red-packet-btn').click();
+    await expect(page.getByTestId('claim-red-packet-screen')).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('claim-link-input').fill(SAMPLE_CLAIM_URL);
     await expect(page.getByTestId('claim-envelope-preview')).toContainText('10 USDCx');
     expect(await page.getByText(/discord/i).count()).toBe(0);
