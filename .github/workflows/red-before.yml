@@ -21,7 +21,7 @@ run-name: Red-before (${{ 'red' }}) ${{ '18932fc36aafa1c1b966b49e251b753da6e1f2f
 
 on:
   push:
-    branches: [ci/alerts-2592-revision-order-red-20261210]
+    branches: [ci/alerts-2592-storage-red-20261210]
 
 permissions:
   contents: read
