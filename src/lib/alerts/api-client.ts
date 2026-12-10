@@ -933,7 +933,9 @@ export class AlertsApiClient {
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
     if (!baseUrl) return undefined;
     try {
-      const { endpoint, checkSession } = this.bindRequestToSession(baseUrl, () => allowedPreferences(context, platform));
+      const { endpoint, checkSession } = this.bindRequestToSession(baseUrl, () =>
+        allowedPreferences(context, platform)
+      );
       const result = await send(endpoint, checkSession);
       checkSession();
       return result;

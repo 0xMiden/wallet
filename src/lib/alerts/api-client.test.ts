@@ -1172,27 +1172,24 @@ describe('alerts API client & triple-gate zero egress', () => {
       }
     });
 
-    it.each(lifecycleOperations)(
-      'cancels stale queued %s before authentication',
-      async (_action, startOperation) => {
-        const { client, inboxRequests, logins } = setup();
-        const { deviceLookupStarted, releaseDeviceLookup } = holdDeviceIdLookup();
-        try {
-          const blocker = client.registerDevice(oldContext(), { privacyMode: 'private' });
-          await deviceLookupStarted;
-          const queuedRequest = startOperation(client);
-          await expect(client.ensureAuthenticated(endpointB)).resolves.toBe('token-b');
-          releaseDeviceLookup();
-          await Promise.all([blocker, queuedRequest]);
+    it.each(lifecycleOperations)('cancels stale queued %s before authentication', async (_action, startOperation) => {
+      const { client, inboxRequests, logins } = setup();
+      const { deviceLookupStarted, releaseDeviceLookup } = holdDeviceIdLookup();
+      try {
+        const blocker = client.registerDevice(oldContext(), { privacyMode: 'private' });
+        await deviceLookupStarted;
+        const queuedRequest = startOperation(client);
+        await expect(client.ensureAuthenticated(endpointB)).resolves.toBe('token-b');
+        releaseDeviceLookup();
+        await Promise.all([blocker, queuedRequest]);
 
-          expect(logins).toEqual([endpointB]);
-          expect(inboxRequests).toEqual([]);
-        } finally {
-          releaseDeviceLookup();
-          mockBeforeDeviceIdRead = undefined;
-        }
+        expect(logins).toEqual([endpointB]);
+        expect(inboxRequests).toEqual([]);
+      } finally {
+        releaseDeviceLookup();
+        mockBeforeDeviceIdRead = undefined;
       }
-    );
+    });
 
     it('unregisters at the stored endpoint without replacing the active session', async () => {
       const { client, inboxRequests, logins } = setup();
