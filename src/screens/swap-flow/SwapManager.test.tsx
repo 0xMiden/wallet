@@ -186,6 +186,7 @@ jest.mock('./SwapAmounts', () => {
           <span data-testid="sa-offer-balance">{String(props.offerBalance)}</span>
           <span data-testid="sa-offer-amount">{props.offerAmount}</span>
           <span data-testid="sa-request-amount">{props.requestAmount}</span>
+          <span data-testid="sa-request-edited">{String(Boolean(props.requestEdited))}</span>
           <span data-testid="sa-can-proceed">{String(props.canProceed)}</span>
           <span data-testid="sa-status">{props.statusMessage ?? ''}</span>
           <span data-testid="sa-status-error">{String(props.statusIsError)}</span>
@@ -2373,7 +2374,9 @@ describe('SwapFlow / SwapManager', () => {
     renderFlow();
     setOffer('10');
     fireEvent.click(screen.getByTestId('sa-confirm'));
-    expect(mockNav.navigateTo).toHaveBeenCalledWith('ReviewSwap');
+    expect(mockNav.navigateTo).toHaveBeenCalledTimes(1);
+    expect(mockNav.navigateTo).toHaveBeenCalledWith('ReviewSwap', expect.any(Function));
+    expect(mockNav.navigateTo.mock.calls[0][1]()).toBe(true);
   });
 
   it('goes back from the review step', () => {
@@ -3994,6 +3997,12 @@ it('cancels a queued Swap Review when a Markets link replaces its pair', () => {
 
     act(() => jest.advanceTimersByTime(1));
     expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+
+    setOffer('10');
+    fireEvent.click(screen.getByTestId('sa-confirm'));
+    act(() => jest.advanceTimersByTime(1));
+    expect(screen.getByTestId('rs-back')).toBeInTheDocument();
+    expect(screen.getByTestId('rs-request-token')).toHaveTextContent('CCC');
   } finally {
     jest.useRealTimers();
   }
@@ -4025,7 +4034,7 @@ it('keeps the receive amount blank when a deferred Markets link follows pay entr
   expect(screen.getByTestId('sa-request-amount')).toBeEmptyDOMElement();
 });
 
-it('pops ReviewSwap and resets requestEdited and submitWarning when /swap?to=<token> arrives while mounted', async () => {
+it('pops ReviewSwap, switches to the query pair, and clears both amounts and quote-edit mode when /swap?to=<token> arrives while mounted', async () => {
   mockRealNavigator = true;
   const usdQuote = { price: 1, change24h: 0, percentageChange24h: 0, observedAt: Date.now(), kind: 'market' as const };
   mockQuotesBySymbol = { AAA: usdQuote, BBB: usdQuote, CCC: usdQuote };
@@ -4053,13 +4062,10 @@ it('pops ReviewSwap and resets requestEdited and submitWarning when /swap?to=<to
   rerender(view('stable'));
 
   await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+  expect(screen.getByTestId('sa-request-edited')).toHaveTextContent('false');
+  expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
+  expect(screen.getByTestId('sa-request-amount')).toBeEmptyDOMElement();
   expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
-
-  fireEvent.change(screen.getByTestId('sa-offer-input'), { target: { value: '10' } });
-  fireEvent.click(screen.getByTestId('sa-confirm'));
-  await screen.findByTestId('rs-back');
-  expect(screen.getByTestId('rs-request-edited')).toHaveTextContent('false');
-  expect(screen.getByTestId('rs-submit-error')).toBeEmptyDOMElement();
 });
 
 it('clears lastQueryKeyRef when leaving /swap so returning to the same query at a reused historyPosition resets stale state', async () => {
