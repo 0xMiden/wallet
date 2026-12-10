@@ -1,9 +1,14 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { mutate } from 'swr';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
+import { resolveWatchlistEntries } from 'lib/markets/selectors';
 import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
 import { WalletStatus } from 'lib/shared/types';
@@ -173,6 +178,104 @@ describe('PerpsMarketDetail', () => {
     });
   });
 
+  it.each([
+    { state: 'loaded', markets: [BTC_MARKET] },
+    { state: 'cold', markets: [] }
+  ])('keeps a starred $state market in Watchlist without a live catalog', ({ state, markets }) => {
+    const wallet = useWalletStore.getState();
+    try {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
+      usePerpsStore.setState({ markets });
+      useMarketsWatchlistStore.setState({
+        items: [],
+        recentSearches: [],
+        hydrated: true,
+        storageKey: buildWatchlistStorageKey('mid1acct', getEffectiveNetworkName())
+      });
+
+      render(<PerpsMarketDetail coin="BTC" />);
+      fireEvent.click(screen.getByTestId('perps-detail-watchlist-btn'));
+
+      expect(useMarketsWatchlistStore.getState().isWatchlisted('perps', 'BTC')).toBe(true);
+      const { entries } = resolveWatchlistEntries({
+        items: useMarketsWatchlistStore.getState().items,
+        spotRows: [],
+        perpsMarkets: [],
+        predictionMarkets: [],
+        perpsAvailable: true,
+        predictionsAvailable: true,
+        venueLabels: { spot: 'Spot', perps: 'Perps', predictions: 'Predictions' },
+        formatPerpTitle: coin => coin,
+        formatPerpLeverage: leverage => `${leverage}x`
+      });
+      expect(entries).toEqual([
+        expect.objectContaining({ title: 'marketsPerpTicker:{"coin":"BTC"}', route: '/perps/market/BTC' })
+      ]);
+      if (state === 'cold') {
+        const snapshot = useMarketsWatchlistStore.getState().items[0]?.snapshot;
+        expect(snapshot).toEqual({ title: 'marketsPerpTicker:{"coin":"BTC"}', subtitle: 'marketsVenuePerp' });
+      }
+    } finally {
+      useWalletStore.setState({ status: wallet.status, currentAccount: wallet.currentAccount });
+    }
+  });
+
+  it('groups position PnL and masks the position amounts when balances are hidden', async () => {
+    const marginSummary = { accountValue: '1000', totalNtlPos: '1540', totalRawUsd: '1000', totalMarginUsed: '100' };
+    usePerpsStore.setState({
+      burnerSnapshots: {
+        0: {
+          burnerIndex: 0,
+          address: '0x1111111111111111111111111111111111111111',
+          userRole: 'user',
+          activated: true,
+          accountValueUsd: '1000',
+          withdrawableUsd: '700',
+          spotUsdcUsd: '0',
+          openOrders: [],
+          updatedAt: 0,
+          clearinghouse: {
+            marginSummary,
+            crossMarginSummary: marginSummary,
+            crossMaintenanceMarginUsed: '10',
+            withdrawable: '700',
+            time: 0,
+            assetPositions: [
+              {
+                type: 'oneWay',
+                position: {
+                  coin: 'BTC',
+                  szi: '0.016',
+                  leverage: { type: 'cross', value: 10 },
+                  entryPx: '95000',
+                  positionValue: '1540.25',
+                  unrealizedPnl: '1030.5',
+                  returnOnEquity: '0.25',
+                  liquidationPx: null,
+                  marginUsed: '100',
+                  maxLeverage: 40
+                }
+              }
+            ]
+          }
+        }
+      }
+    });
+    render(<PerpsMarketDetail coin="BTC" />);
+    const position = within(screen.getByTestId('perps-market-open-position-card'));
+    expect(position.getByText('$1,540.25')).toBeVisible();
+    expect(position.getByText('+$1,030.50')).toBeVisible();
+
+    try {
+      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, true, false));
+      expect(position.getAllByText('••••••')).toHaveLength(2);
+      expect(position.queryByText('$1,540.25')).not.toBeInTheDocument();
+      expect(position.queryByText('+$1,030.50')).not.toBeInTheDocument();
+    } finally {
+      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, false, false));
+    }
+  });
+
   it('renders Simple Mode AreaChart and reloads candles when interval changes', async () => {
     render(<PerpsMarketDetail coin="BTC" />);
 
@@ -222,6 +325,28 @@ describe('PerpsMarketDetail', () => {
     const bidButton = await screen.findByText('94990');
     fireEvent.click(bidButton);
     expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=long&orderType=limit&price=94990');
+  });
+
+  it('can exit Pro Mode directly from the narrow order book', async () => {
+    const wallet = useWalletStore.getState();
+    try {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
+      usePerpsStore.setState({ proMode: true });
+      render(<PerpsMarketDetail coin="BTC" />);
+      expect(screen.getAllByTestId('perps-market-pro-toggle')).toHaveLength(1);
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('perpsOrderBookTab'));
+      });
+      expect(screen.queryByTestId('perps-market-pro-toggle')).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-market-pro-toggle'));
+      });
+
+      expect(screen.getByTestId('perps-simple-chart')).toBeInTheDocument();
+    } finally {
+      useWalletStore.setState({ status: wallet.status, currentAccount: wallet.currentAccount });
+    }
   });
 
   it('renders 62/38 split layout in Pro Mode at >= 560px', async () => {

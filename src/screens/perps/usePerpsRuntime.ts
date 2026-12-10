@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -19,7 +20,7 @@ import { buildPerpsExchangeClient, type PerpsExchangeClient } from 'lib/perps/ex
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import { buildPerpsInfoClient, type PerpsInfoClient } from 'lib/perps/info-client';
 import { buildWalletPerpsSigner } from 'lib/perps/signing';
-import { registerPerpsWsResetHook, usePerpsStore } from 'lib/perps/store';
+import { getPerpsExposureResetEpoch, registerPerpsWsResetHook, usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { fetchBurnerAccountSnapshot, isMissingEvmKeyError } from 'lib/perps/use-perps-exposure-bootstrap';
@@ -106,6 +107,30 @@ export interface PerpsRuntimeProviderProps extends UsePerpsRuntimeOptions {
 
 const PerpsRuntimeContext = createContext<PerpsRuntimeState | null>(null);
 
+interface PerpsRuntimeLease {
+  infoClient: PerpsInfoClient;
+  accountPublicKey: string;
+  publicOnly: boolean;
+  exposureResetEpoch: number;
+}
+
+interface PerpsFeedIdentity {
+  wsUrl: string;
+  lease: PerpsRuntimeLease;
+}
+
+function readWalletAccountPublicKey(): string {
+  return useWalletStore.getState().currentAccount?.publicKey ?? '';
+}
+
+function runtimeLeaseIsCurrent(committed: PerpsRuntimeLease | null, lease: PerpsRuntimeLease): boolean {
+  return (
+    committed === lease &&
+    getPerpsExposureResetEpoch() === lease.exposureResetEpoch &&
+    readWalletAccountPublicKey() === lease.accountPublicKey
+  );
+}
+
 function usePerpsRuntimeInternal({
   active = true,
   publicOnly = false,
@@ -113,8 +138,7 @@ function usePerpsRuntimeInternal({
 }: UsePerpsRuntimeOptions = {}): PerpsRuntimeState {
   const pageActive = usePageActive() && active;
   const accountPublicKey = useWalletStore(state => state.currentAccount?.publicKey ?? '');
-  const accountPublicKeyRef = useRef(accountPublicKey);
-  accountPublicKeyRef.current = accountPublicKey;
+  const exposureResetEpoch = usePerpsStore(getPerpsExposureResetEpoch);
   const {
     snapshot,
     closeOnly,
@@ -171,21 +195,41 @@ function usePerpsRuntimeInternal({
     }
   }, [closeOnly, pageActive, publicOnly]);
 
-  const runtimeEpochRef = useRef(0);
+  const runtimeLease = useMemo<PerpsRuntimeLease | null>(() => {
+    if (!infoClient || (!accountPublicKey && !publicOnly)) return null;
+    return { infoClient, accountPublicKey, publicOnly, exposureResetEpoch };
+  }, [accountPublicKey, exposureResetEpoch, infoClient, publicOnly]);
+  const committedLeaseRef = useRef<PerpsRuntimeLease | null>(null);
+  const committedFeedRef = useRef<PerpsFeedIdentity | null>(null);
   const snapshotSeqByBurnerRef = useRef<Map<number, number>>(new Map());
   const marketsSeqRef = useRef(0);
-  useEffect(() => {
-    const seqMap = snapshotSeqByBurnerRef.current;
+  useLayoutEffect(() => {
+    committedLeaseRef.current = runtimeLease;
     return () => {
-      runtimeEpochRef.current += 1;
-      seqMap.clear();
+      committedLeaseRef.current = null;
+      snapshotSeqByBurnerRef.current.clear();
+      marketsSeqRef.current = 0;
     };
-  }, [accountPublicKey, infoClient, publicOnly]);
+  }, [runtimeLease]);
+  // Publish before passive cleanup so a replaced socket cannot write status, staleness, or mids.
+  useLayoutEffect(() => {
+    const lease = committedLeaseRef.current;
+    if (!lease) {
+      committedFeedRef.current = null;
+      return;
+    }
+    const identity: PerpsFeedIdentity = { wsUrl, lease };
+    committedFeedRef.current = identity;
+    return () => {
+      if (committedFeedRef.current === identity) committedFeedRef.current = null;
+    };
+  }, [runtimeLease, wsUrl]);
 
   const refreshSnapshot = useCallback(
     async (burnerIndex?: number) => {
-      if (publicOnly || !infoClient || !accountPublicKey) return;
-      const requestEpoch = runtimeEpochRef.current;
+      if (!runtimeLease || runtimeLease.publicOnly || !runtimeLease.accountPublicKey) return;
+      const lease = runtimeLease;
+      if (!runtimeLeaseIsCurrent(committedLeaseRef.current, lease)) return;
       const store = usePerpsStore.getState();
       const targetIndex = burnerIndex ?? store.activeBurnerIndex;
       const burner = store.burners.find(b => b.index === targetIndex);
@@ -197,14 +241,13 @@ function usePerpsRuntimeInternal({
       const existingSnap = store.burnerSnapshots[burner.index];
       const prevSnapshot =
         existingSnap && existingSnap.address.toLowerCase() === burner.address.toLowerCase() ? existingSnap : undefined;
-      const result = await fetchBurnerAccountSnapshot(infoClient, burner, prevSnapshot);
+      const result = await fetchBurnerAccountSnapshot(lease.infoClient, burner, prevSnapshot);
 
       const latestStore = usePerpsStore.getState();
       const latestBurner = latestStore.burners.find(b => b.index === targetIndex);
       if (
-        runtimeEpochRef.current !== requestEpoch ||
+        !runtimeLeaseIsCurrent(committedLeaseRef.current, lease) ||
         snapshotSeqByBurnerRef.current.get(targetIndex) !== nextSeq ||
-        accountPublicKeyRef.current !== accountPublicKey ||
         latestBurner?.address.toLowerCase() !== burner.address.toLowerCase()
       ) {
         return;
@@ -214,48 +257,50 @@ function usePerpsRuntimeInternal({
         latestStore.applyBurnerSnapshot(result.snapshot);
       }
     },
-    [accountPublicKey, infoClient, publicOnly]
+    [runtimeLease]
   );
 
   useEffect(() => {
     if (publicOnly || !pageActive || !accountPublicKey) return;
     void usePerpsStore.getState().hydratePrefs();
-  }, [accountPublicKey, pageActive, publicOnly]);
+  }, [accountPublicKey, exposureResetEpoch, pageActive, publicOnly]);
 
   useEffect(() => {
     if (!pageActive || !accountPublicKey || !shouldListBurners) return undefined;
     let cancelled = false;
+    const listedEpoch = exposureResetEpoch;
+    const listedAccount = accountPublicKey;
     const store = usePerpsStore.getState();
+    const listIsCurrent = () =>
+      !cancelled && getPerpsExposureResetEpoch() === listedEpoch && readWalletAccountPublicKey() === listedAccount;
 
     const signer = buildWalletPerpsSigner();
     void signer
       .perpsListBurners(accountPublicKey)
       .then(list => {
-        if (cancelled) return;
+        if (!listIsCurrent()) return;
         store.hydrateBurners(list);
       })
       .catch(err => {
-        if (cancelled) return;
+        if (!listIsCurrent()) return;
         store.setBurnerLoadError(isMissingEvmKeyError(err) ? 'no-evm-key' : 'load-failed');
       });
 
     return () => {
       cancelled = true;
     };
-  }, [accountPublicKey, pageActive, shouldListBurners]);
+  }, [accountPublicKey, exposureResetEpoch, pageActive, shouldListBurners]);
 
   const refreshMarkets = useCallback(async () => {
-    if (!infoClient || (!accountPublicKey && !publicOnly)) return;
-    const requestEpoch = runtimeEpochRef.current;
-    const capturedAccount = accountPublicKey;
+    if (!runtimeLease) return;
+    const lease = runtimeLease;
+    if (!runtimeLeaseIsCurrent(committedLeaseRef.current, lease)) return;
     const nextSeq = ++marketsSeqRef.current;
     const isStale = () =>
-      runtimeEpochRef.current !== requestEpoch ||
-      marketsSeqRef.current !== nextSeq ||
-      accountPublicKeyRef.current !== capturedAccount;
+      !runtimeLeaseIsCurrent(committedLeaseRef.current, lease) || marketsSeqRef.current !== nextSeq;
     setMarketsError(false);
     try {
-      const { markets } = await infoClient.fetchMetaAndAssetCtxs();
+      const { markets } = await lease.infoClient.fetchMetaAndAssetCtxs();
       if (isStale()) return;
       usePerpsStore.getState().applyMarkets(markets, apiUrl);
       setMarketsError(false);
@@ -263,28 +308,42 @@ function usePerpsRuntimeInternal({
       if (isStale()) return;
       setMarketsError(usePerpsStore.getState().markets.length === 0);
     }
-  }, [accountPublicKey, apiUrl, infoClient, publicOnly]);
+  }, [apiUrl, runtimeLease]);
 
   useEffect(() => {
-    if (!infoClient || (!accountPublicKey && !publicOnly)) {
+    const feed = committedFeedRef.current;
+    if (
+      !infoClient ||
+      (!accountPublicKey && !publicOnly) ||
+      !feed ||
+      feed.wsUrl !== wsUrl ||
+      feed.lease !== runtimeLease ||
+      feed.lease.exposureResetEpoch !== exposureResetEpoch
+    ) {
       setMarketsError(false);
       return undefined;
     }
     let cancelled = false;
+    const feedIsCurrent = () =>
+      !cancelled &&
+      committedFeedRef.current === feed &&
+      getPerpsExposureResetEpoch() === feed.lease.exposureResetEpoch;
     void refreshMarkets();
 
     const ws = buildPerpsWsManager({
       wsUrl,
       onStatusChange: status => {
-        if (!cancelled) usePerpsStore.getState().setWsStatus(status);
+        if (!feedIsCurrent()) return;
+        usePerpsStore.getState().setWsStatus(status);
       },
       onStaleChange: stale => {
-        if (!cancelled) usePerpsStore.getState().setFeedStale(stale);
+        if (!feedIsCurrent()) return;
+        usePerpsStore.getState().setFeedStale(stale);
       }
     });
 
     const unsubWs = ws.subscribe({ type: 'allMids' }, payload => {
-      if (cancelled || !payload || typeof payload !== 'object') return;
+      if (!feedIsCurrent() || !payload || typeof payload !== 'object') return;
       const mids = (payload as { mids?: Record<string, string> }).mids;
       if (mids && typeof mids === 'object') {
         usePerpsStore.getState().applyMids(mids);
@@ -299,7 +358,7 @@ function usePerpsRuntimeInternal({
       unregisterReset();
       ws.reset();
     };
-  }, [accountPublicKey, infoClient, publicOnly, refreshMarkets, wsUrl]);
+  }, [accountPublicKey, exposureResetEpoch, infoClient, publicOnly, refreshMarkets, runtimeLease, wsUrl]);
 
   // Hydrate snapshots for all listed burners once Vault returns the burner list or a new burner is added.
   useEffect(() => {
@@ -455,7 +514,7 @@ function usePerpsRuntimeInternal({
       unsubSnapshots();
       unsubMids();
     };
-  }, [accountPublicKey, infoClient, pageActive, publicOnly]);
+  }, [accountPublicKey, exposureResetEpoch, infoClient, pageActive, publicOnly]);
 
   return useMemo(
     () => ({

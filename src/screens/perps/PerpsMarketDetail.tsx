@@ -22,7 +22,12 @@ import {
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
-import { computePerpsOpenInterestUsd, formatPerpsFundingRate, resolvePerpsChange24hPct } from 'lib/markets/selectors';
+import {
+  buildCanonicalWatchlistSnapshot,
+  computePerpsOpenInterestUsd,
+  formatPerpsFundingRate,
+  resolvePerpsChange24hPct
+} from 'lib/markets/selectors';
 import { classifyMarketDelta } from 'lib/markets/sparkline';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, CandleInterval, L2BookSnapshot } from 'lib/perps/types';
@@ -32,7 +37,7 @@ import { navigate } from 'lib/woozie';
 import { RelatedMarketsSection } from 'screens/markets/RelatedMarketsSection';
 import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
 
-import { formatCandleTooltipTime, formatCompactUsd, formatSignedPct, formatSignedUsd } from './formatters';
+import { formatCandleTooltipTime, formatCompactUsd, formatGroupedSignedUsd, formatSignedPct } from './formatters';
 import { PerpsOnboarding } from './PerpsOnboarding';
 import { usePerpsRuntime } from './usePerpsRuntime';
 
@@ -170,11 +175,23 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   }, [livePrice, market]);
   const dayVolumeUsd = useMemo(() => formatCompactUsd(market?.dayNtlVlm ?? '0'), [market]);
 
+  const watchTitle = t('marketsPerpTicker', { coin });
+  const watchVenue = t('marketsVenuePerp');
   const watchAction = (
     <WatchlistStarButton
       kind="perps"
       id={coin}
-      label={t('marketsPerpTicker', { coin })}
+      label={watchTitle}
+      snapshot={
+        market
+          ? buildCanonicalWatchlistSnapshot({
+              kind: 'perps',
+              market,
+              title: watchTitle,
+              subtitle: `${t('marketsMaxLeverageBadge', { leverage: market.maxLeverage })} ${watchVenue}`
+            })
+          : { title: watchTitle, subtitle: watchVenue }
+      }
       data-testid="perps-detail-watchlist-btn"
     />
   );
@@ -248,7 +265,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           accent="perps"
           aria-label={t('perpsIntervalLabel')}
         />
-        {proToggle}
+        {(!proMode || wideSplit) && proToggle}
       </div>
 
       {!proMode ? (
@@ -331,8 +348,9 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
         const pnl = Number(position.unrealizedPnl);
         const pnlPositive = pnl >= 0;
         const sideLevLabel = `${isLong ? t('perpsLong') : t('perpsShort')} ${position.leverage.value}x`;
-        const valText = formatPrivateAmount(formatUsdDisplay(position.positionValue), hideBalances);
-        const pnlText = formatPrivateAmount(formatSignedUsd(pnl), hideBalances);
+        const hiddenAmountText = formatPrivateAmount('', true);
+        const valText = hideBalances ? hiddenAmountText : formatUsdDisplay(position.positionValue);
+        const pnlText = hideBalances ? hiddenAmountText : formatGroupedSignedUsd(pnl);
         const pnlClass = hideBalances ? 'text-muted' : pnlPositive ? 'text-positive-ink' : 'text-negative-ink';
         return (
           <CardButton
@@ -452,15 +470,18 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
             </div>
           ) : (
             <div data-testid="perps-pro-tabs" className="flex flex-col gap-3">
-              <SegmentedControl
-                items={proTabItems}
-                value={proTab}
-                onChange={setProTab}
-                layout="fill"
-                size="lg"
-                accent="perps"
-                aria-label={t('perpsChartTab')}
-              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <SegmentedControl
+                  items={proTabItems}
+                  value={proTab}
+                  onChange={setProTab}
+                  layout="fill"
+                  size="lg"
+                  accent="perps"
+                  aria-label={t('perpsChartTab')}
+                />
+                {proToggle}
+              </div>
               {proTab === 'chart' ? chartControl : bookView}
             </div>
           )}
