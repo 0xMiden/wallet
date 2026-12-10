@@ -249,6 +249,27 @@ describe('PredictionsRoot', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
   });
 
+  it('stays on Markets when enabling Predictions after dismissing a quick trade', () => {
+    usePredictionsStore.setState({
+      burners: [],
+      burnerSnapshots: {},
+      hasAnyExposure: false,
+      hasRestoredBurners: false
+    });
+    render(<PredictionsRoot />);
+
+    fireEvent.click(screen.getByTestId('predictions-quick-yes-101'));
+    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('drawer-dismiss-trigger'));
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-enable-trigger'));
+    fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('does not open onboarding prematurely on quick CTA before prefsHydrated settles', () => {
     act(() => {
       usePredictionsStore.setState({
