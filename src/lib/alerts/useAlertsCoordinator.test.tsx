@@ -707,7 +707,7 @@ describe('useAlertsCoordinator', () => {
       expect(useAlertsStore.getState().remoteSyncState.lastError).toBe('sync_failed');
       h1.unmount();
 
-      // Recoverable defaults + inbox item without profileId fallback
+      // Recoverable defaults + redacted inbox item without a response profile
       mockFetchAllMids.mockResolvedValue({ BTC: '90000', sol: '100.5' });
       mockPredFetchMarkets.mockResolvedValue({ outcomes: [{ outcomeId: 5, title: 'Cut', yesPx: '0.7' }], groups: [] });
       mockFetchInbox.mockReset();
@@ -821,10 +821,9 @@ describe('useAlertsCoordinator', () => {
       h4.unmount();
       mockSnapshot = origSnapshot;
 
-      // Cancellation guards mid-flight: fetchAllMids, fetchMarkets, registerDevice, syncRules
+      // Cancel pending market reads before applying either snapshot.
       let resMids!: (v: Record<string, string>) => void;
       let resMarkets!: (v: any) => void;
-      let resReg!: (v: any) => void;
       mockFetchAllMids.mockImplementationOnce(
         () =>
           new Promise(r => {
@@ -837,29 +836,24 @@ describe('useAlertsCoordinator', () => {
             resMarkets = r;
           })
       );
-      mockRegisterDevice.mockImplementationOnce(
-        () =>
-          new Promise(r => {
-            resReg = r;
-          })
-      );
-      useAlertsStore.setState({
-        remoteSyncState: { profileRegistered: false, lastError: null }
-      });
       const h5 = render(<CoordinatorHarness />);
       await act(async () => {
-        jest.advanceTimersByTime(30_100);
+        await jest.advanceTimersByTimeAsync(30_100);
       });
+      expect(resMids).toEqual(expect.any(Function));
+      expect(resMarkets).toEqual(expect.any(Function));
+      const midsBeforeCancel = usePerpsStore.getState().mids;
+      const marketsBeforeCancel = usePredictionsStore.getState().markets;
       h5.unmount();
       await act(async () => {
-        resMids?.({ BTC: '90000' });
-        resMarkets?.({ outcomes: [], groups: [] });
-        resReg?.({ registered: true, deviceId: 'dev_1' });
-        for (let i = 0; i < 6; i++) await Promise.resolve();
+        resMids({ BTC: '99999' });
+        resMarkets({ outcomes: [{ outcomeId: 100, title: 'Stale market', yesPx: '0.7' }], groups: [] });
+        await jest.advanceTimersByTimeAsync(0);
       });
+      expect(usePerpsStore.getState().mids).toBe(midsBeforeCancel);
+      expect(usePredictionsStore.getState().markets).toBe(marketsBeforeCancel);
 
-      // Unmount during syncRules + burner loops + feedStale becoming true mid-fetchAllMids
-      let resSync!: (v: any) => void;
+      // Cancel pending burner reads before applying either snapshot.
       let resBurner!: (v: any) => void;
       let resPredBurner!: (v: any) => void;
       mockFetchAllMids.mockResolvedValue({ BTC: '90000' });
@@ -875,12 +869,6 @@ describe('useAlertsCoordinator', () => {
             resPredBurner = r;
           })
       );
-      mockSyncRules.mockImplementationOnce(
-        () =>
-          new Promise(r => {
-            resSync = r;
-          })
-      );
       usePerpsStore.setState({
         burners: [{ index: 0, address: '0x0' } as any, { index: 1, address: '0x1' } as any],
         hasAnyExposure: true,
@@ -893,28 +881,22 @@ describe('useAlertsCoordinator', () => {
         wsStatus: 'disconnected',
         feedStale: false
       });
-      useAlertsStore.setState({
-        remoteSyncState: {
-          profileRegistered: true,
-          registeredAccountPublicKey: 'pk_coord',
-          deviceId: 'dev_1',
-          lastSyncedPrivacyMode: 'private',
-          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours),
-          lastError: null
-        }
-      });
       const h6 = render(<CoordinatorHarness />);
       await act(async () => {
-        jest.advanceTimersByTime(30_100);
-        for (let i = 0; i < 4; i++) await Promise.resolve();
+        await jest.advanceTimersByTimeAsync(30_100);
       });
+      expect(resBurner).toEqual(expect.any(Function));
+      expect(resPredBurner).toEqual(expect.any(Function));
+      const perpsBurnersBeforeCancel = usePerpsStore.getState().burnerSnapshots;
+      const predictionsBurnersBeforeCancel = usePredictionsStore.getState().burnerSnapshots;
       h6.unmount();
       await act(async () => {
-        resBurner?.({ snapshot: null });
-        resPredBurner?.({ snapshot: null });
-        resSync?.({ synced: 1 });
-        for (let i = 0; i < 6; i++) await Promise.resolve();
+        resBurner({ snapshot: { burnerIndex: 0, accountValueUsd: '99', clearinghouse: null } });
+        resPredBurner({ snapshot: { burnerIndex: 0, outcomeSharesValueUsd: '99', holdings: [] } });
+        await jest.advanceTimersByTimeAsync(0);
       });
+      expect(usePerpsStore.getState().burnerSnapshots).toBe(perpsBurnersBeforeCancel);
+      expect(usePredictionsStore.getState().burnerSnapshots).toBe(predictionsBurnersBeforeCancel);
 
       // feedStale turns true while fetchAllMids is in-flight AND skips subsequent interval
       let resMids2!: (v: Record<string, string>) => void;
@@ -927,14 +909,16 @@ describe('useAlertsCoordinator', () => {
       usePerpsStore.setState({ wsStatus: 'disconnected', feedStale: false, hasAnyExposure: true });
       const h7 = render(<CoordinatorHarness />);
       await act(async () => {
-        jest.advanceTimersByTime(30_100);
+        await jest.advanceTimersByTimeAsync(30_100);
       });
-      usePerpsStore.setState({ feedStale: true });
+      expect(resMids2).toEqual(expect.any(Function));
+      const midsBeforeStale = usePerpsStore.getState().mids;
+      act(() => usePerpsStore.setState({ feedStale: true }));
       await act(async () => {
-        resMids2?.({ BTC: '90000' });
-        jest.advanceTimersByTime(30_100);
-        for (let i = 0; i < 6; i++) await Promise.resolve();
+        resMids2({ BTC: '99998' });
+        await jest.advanceTimersByTimeAsync(30_100);
       });
+      expect(usePerpsStore.getState().mids).toBe(midsBeforeStale);
       h7.unmount();
 
       // Reset sync mock & cover inbox fetch without items + profileRegistered false
@@ -942,6 +926,115 @@ describe('useAlertsCoordinator', () => {
     } finally {
       mockSnapshot = origSnapshot;
       mockPredIncludeDispose = true;
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([
+    { phase: 'registration', registered: false },
+    { phase: 'rule sync', registered: true }
+  ])('does not fetch the inbox after unmounting during pending $phase', async ({ registered }) => {
+    jest.useFakeTimers();
+    try {
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: registered,
+        registrationId: null,
+        registeredAccountPublicKey: 'pk_coord',
+        deviceId: 'dev_1',
+        lastSyncedPrivacyMode: 'private',
+        lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
+      });
+      let completeRequest!: () => void;
+      if (registered) {
+        mockSyncRules.mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              completeRequest = () => resolve({ synced: 1 });
+            })
+        );
+      } else {
+        mockRegisterDevice.mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              completeRequest = () => resolve({ registered: true, deviceId: 'stale_registration' });
+            })
+        );
+      }
+      const { unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(completeRequest).toEqual(expect.any(Function));
+      unmount();
+      const registrationAfterUnmount = useAlertsStore.getState().remoteSyncState;
+      await act(async () => {
+        completeRequest();
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(useAlertsStore.getState().remoteSyncState).toBe(registrationAfterUnmount);
+      expect(mockFetchInbox).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('discards a decrypted inbox item when the wallet locks before decryption completes', async () => {
+    jest.useFakeTimers();
+    try {
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registrationId: null,
+        registeredAccountPublicKey: 'pk_coord',
+        deviceId: 'dev_1',
+        lastSyncedPrivacyMode: 'private',
+        lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
+      });
+      mockFetchInbox.mockResolvedValueOnce({
+        profileId: 'prof_1',
+        items: [
+          {
+            id: 'ev_stale_decrypt',
+            kind: 'price_target',
+            category: 'prices',
+            severity: 'normal',
+            redactedTitle: 'Alert',
+            redactedBody: 'Open',
+            e2eeEnvelope: 'pending_cipher'
+          }
+        ]
+      });
+      let resolveDecrypt!: (payload: Awaited<ReturnType<typeof mockDecrypt>>) => void;
+      mockDecrypt.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveDecrypt = resolve;
+          })
+      );
+      render(<CoordinatorHarness />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(resolveDecrypt).toEqual(expect.any(Function));
+      expect(mockDecrypt).toHaveBeenCalledWith('pending_cipher', {
+        profileId: 'prof_1',
+        deviceId: 'dev_1',
+        eventId: 'ev_stale_decrypt'
+      });
+
+      act(() => useWalletStore.setState({ status: WalletStatus.Locked }));
+      const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+      const inboxAfterLock = useAlertsStore.getState().inboxByScope[scope];
+      await act(async () => {
+        resolveDecrypt({ detailedTitle: 'Stale alert', detailedBody: 'Open', route: '/alerts' });
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(useAlertsStore.getState().inboxByScope[scope]).toBe(inboxAfterLock);
+      expect(mockAckInbox).not.toHaveBeenCalled();
+    } finally {
       jest.useRealTimers();
     }
   });
@@ -1216,7 +1309,6 @@ describe('useAlertsCoordinator', () => {
       mockFetchInbox.mockClear();
       mockAckInbox.mockClear();
       mockFetchInbox.mockResolvedValueOnce({
-        profileId: 'prof_1',
         items: [
           {
             id: 'ev_sync_1',
@@ -1224,7 +1316,8 @@ describe('useAlertsCoordinator', () => {
             category: 'prices',
             severity: 'normal',
             redactedTitle: 'Alert',
-            redactedBody: 'Open'
+            redactedBody: 'Open',
+            e2eeEnvelope: 'cipher_with_no_profile'
           }
         ]
       });
@@ -1274,6 +1367,7 @@ describe('useAlertsCoordinator', () => {
       expect(mockSyncRules).toHaveBeenCalledTimes(1);
       expect(mockFetchInbox).toHaveBeenCalledTimes(1);
       expect(mockAckInbox).toHaveBeenCalledTimes(1);
+      expect(mockDecrypt).not.toHaveBeenCalled();
 
       // Non-triggering price ticks and focusMute changes MUST NOT mutate rulesByScope or restart remote sync
       const rulesRefAfterInit = useAlertsStore.getState().rulesByScope;

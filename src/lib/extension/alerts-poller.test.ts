@@ -177,6 +177,23 @@ describe('extension MV3 alerts poller & notification action router', () => {
     }
   });
 
+  it('uses the redacted inbox item when the response has no authenticated profile', async () => {
+    enableRemoteInbox(true);
+    const item = { ...remoteInboxResponse.items[0]!, e2eeEnvelope: 'cipher_with_no_profile' };
+    const profileSpy = jest.spyOn(sharedAlertsApiClient, 'getProfileId').mockReturnValue('unrelated_profile');
+    const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce({ items: [item] });
+    const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValueOnce(true);
+    try {
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 1 });
+      expect(mockDecryptRemote).not.toHaveBeenCalled();
+      expect(ackSpy).toHaveBeenCalledWith(expect.any(Object), [item.id]);
+    } finally {
+      profileSpy.mockRestore();
+      fetchSpy.mockRestore();
+      ackSpy.mockRestore();
+    }
+  });
+
   it('shares one inbox fetch and acknowledgement across overlapping alarms', async () => {
     enableRemoteInbox(true);
     let completeFetch!: (response: typeof remoteInboxResponse) => void;
@@ -312,7 +329,11 @@ describe('extension MV3 alerts poller & notification action router', () => {
         inboxByScope: Record<string, Array<{ id: string }>>;
       };
       const ids = remoteInboxResponse.items.map(item => item.id);
-      expect(Object.values(saved.inboxByScope).flat().map(item => item.id)).toEqual(ids);
+      expect(
+        Object.values(saved.inboxByScope)
+          .flat()
+          .map(item => item.id)
+      ).toEqual(ids);
       expect(ackSpy).toHaveBeenCalledTimes(1);
       expect(mockNotifCreate).toHaveBeenCalledTimes(1);
 
