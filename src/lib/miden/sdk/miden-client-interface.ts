@@ -2394,7 +2394,8 @@ export class MidenClientInterface {
           client: this.client,
           reconstructed,
           createdAtBlock: link.createdAtBlock,
-          rpcClient
+          rpcClient,
+          assertLive
         });
         assertLive('after importing reconstructed claim packet note');
         importedAny = true;

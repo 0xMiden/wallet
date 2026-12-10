@@ -311,8 +311,9 @@ export async function importReconstructedPacketNote(params: {
   reconstructed: ReconstructedPacketSlot;
   createdAtBlock: number;
   rpcClient?: RpcClient;
+  assertLive?: (step?: string) => void;
 }): Promise<boolean> {
-  const { client, reconstructed, createdAtBlock, rpcClient } = params;
+  const { client, reconstructed, createdAtBlock, rpcClient, assertLive } = params;
   await ensureSdkWasmReady();
 
   let inclusionProof: NoteInclusionProof | undefined;
@@ -330,6 +331,7 @@ export async function importReconstructedPacketNote(params: {
     }
   }
 
+  assertLive?.('before importing reconstructed claim packet note');
   // Keep reconstructed.note unconsumed until one NoteFile is constructed so client.notes.import runs once.
   const noteFile = inclusionProof
     ? NoteFile.fromInputNote(InputNote.authenticated(reconstructed.note, inclusionProof))

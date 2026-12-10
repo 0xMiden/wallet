@@ -124,6 +124,7 @@ export async function buildCreateRedPacketRequest(
     mode === 'individual' ? Array.from({ length: slotCount }, () => generateMasterKey()) : [generateMasterKey()];
 
   const script = await loadClaimPacketScript();
+  assertLive?.('after loading the claim packet script');
   const senderAccount = await client.accounts.get(senderHex);
   assertLive?.('after loading sender account');
 
@@ -180,6 +181,7 @@ export async function buildCreateRedPacketRequest(
 
   const approvedOutputNoteIds = slots.map(s => s.noteId);
   const packId = await computePackId(approvedOutputNoteIds);
+  assertLive?.('before fee-aware create request builder');
   const feeSalt = randomFeeSalt();
   const baseBuilder = await feeAwareRequestBuilder(client, senderHex, feeSalt);
   assertLive?.('after fee-aware create request builder');
@@ -360,6 +362,7 @@ export async function buildConsumeClaimRequestFromLink(params: {
       feeDustFaucetId: link.feeDustFaucetId,
       reclaimHeight: link.reclaimHeight
     });
+    params.assertLive?.('after reconstructing claim packet input');
     // Construct a fresh `Word` per slot because `new NoteAndArgs(...)` moves WASM ownership.
     const noteArgWord = isReclaim
       ? new Word(BigUint64Array.from([0n, 0n, 0n, 0n]))
