@@ -263,6 +263,10 @@ test('samples glyphs around whitespace and skips clipped or covered text', async
         <span style="color:white">Hidden label</span>
         <div aria-hidden="true" style="position:absolute;inset:0;background:white"></div>
       </div>
+      <div data-tabbar-footer="true" style="position:relative">
+        <span style="color:white">Covered by navigation</span>
+        <nav style="position:absolute;inset:0;background:rgba(255,255,255,0.8)"></nav>
+      </div>
     </div>
   `);
   const report = await collectScreenAudit(page, {

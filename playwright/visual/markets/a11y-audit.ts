@@ -318,6 +318,8 @@ export async function collectScreenAudit(
       const stack = document.elementsFromPoint(clampedX, clampedY);
       for (const el of stack) {
         if (el === target || el.contains(target) || target.contains(el)) return false;
+        const footerNav = el.closest('[data-tabbar-footer="true"] nav');
+        if (footerNav && !footerNav.contains(target)) return true;
         const bg = parseRgba(getComputedStyle(el).backgroundColor);
         if (bg[3] >= 0.85) return true;
       }
