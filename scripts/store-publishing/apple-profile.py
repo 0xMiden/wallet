@@ -15,6 +15,7 @@ import uuid
 
 TEAM = 'LHU7B7J5WL'
 BUNDLE = 'com.miden.bread'
+MESSAGES_EXTENSION_BUNDLE = 'com.miden.bread.messages'
 PROFILE_NAME = 'iOS Team Store Provisioning Profile: ' + BUNDLE
 LIMIT = 1024 * 1024
 
@@ -42,15 +43,16 @@ def utc(value):
     return value.replace(tzinfo=dt.timezone.utc) if value.tzinfo is None else value.astimezone(dt.timezone.utc)
 
 
-def validate_profile(profile, identities, now=None):
+def validate_profile(profile, identities, now=None, bundle=BUNDLE):
     now = utc(now or dt.datetime.now(dt.timezone.utc))
     if not isinstance(profile, dict):
         raise ValueError('Invalid profile')
     identifier = str(uuid.UUID(profile.get('UUID', '')))
+    expected_profile_name = 'iOS Team Store Provisioning Profile: ' + bundle
     entitlements = profile.get('Entitlements')
-    if (profile.get('Name') != PROFILE_NAME or profile.get('TeamIdentifier') != [TEAM]
+    if (profile.get('Name') != expected_profile_name or profile.get('TeamIdentifier') != [TEAM]
             or not isinstance(profile.get('Platform'), list) or 'iOS' not in profile['Platform'] or not isinstance(entitlements, dict)
-            or entitlements.get('application-identifier') != TEAM + '.' + BUNDLE
+            or entitlements.get('application-identifier') != TEAM + '.' + bundle
             or entitlements.get('com.apple.developer.team-identifier') != TEAM
             or entitlements.get('get-task-allow') is not False
             or 'ProvisionedDevices' in profile or profile.get('ProvisionsAllDevices', False) is not False
@@ -79,8 +81,9 @@ def write_private(path, data):
         target.write(data)
 
 
-def install_profile(payload, decoded, identities, directory, profiles, now=None):
-    identifier = validate_profile(decoded, identities, now)
+def install_profile(payload, decoded, identities, directory, profiles, now=None,
+                    bundle=BUNDLE, record_name='profile-install.json'):
+    identifier = validate_profile(decoded, identities, now, bundle=bundle)
     if not payload or len(payload) > LIMIT or profiles.is_symlink():
         raise ValueError('Invalid profile payload or destination')
     profiles.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -88,17 +91,17 @@ def install_profile(payload, decoded, identities, directory, profiles, now=None)
     write_private(target, payload)
     try:
         record = {'uuid': identifier, 'sha256': hashlib.sha256(payload).hexdigest()}
-        write_private(directory / 'profile-install.json', json.dumps(record).encode())
+        write_private(directory / record_name, json.dumps(record).encode())
     except Exception:
         target.unlink()
         raise
     return target
 
 
-def remove_profile(directory, profiles):
+def remove_profile(directory, profiles, record_name='profile-install.json'):
     if profiles.is_symlink():
         raise ValueError('Invalid profile destination')
-    record_path = directory / 'profile-install.json'
+    record_path = directory / record_name
     if not record_path.exists():
         return
     record = json.loads(private_bytes(record_path))
@@ -111,25 +114,42 @@ def remove_profile(directory, profiles):
     record_path.unlink()
 
 
-def validate_exported_signing(profile, profile_hash, record, leaf, identities, signed, expected, now=None):
+def validate_exported_signing(profile, profile_hash, record, leaf, identities, signed, expected, now=None,
+                              bundle=BUNDLE):
     if (leaf not in identities or profile_hash != record['sha256']
-            or validate_profile(profile, {leaf}, now) != record['uuid']):
+            or validate_profile(profile, {leaf}, now, bundle=bundle) != record['uuid']):
         raise ValueError('Export must use the verified App Store profile and distribution identity')
-    if (signed.get('application-identifier') != TEAM + '.' + BUNDLE
+    if (signed.get('application-identifier') != TEAM + '.' + bundle
             or signed.get('com.apple.developer.team-identifier') != TEAM
             or signed.get('get-task-allow') is not False):
         raise ValueError('Invalid signed app identity or production entitlements')
-    for key in ('com.apple.developer.associated-domains', 'keychain-access-groups'):
+    required_keys = ('com.apple.developer.associated-domains', 'keychain-access-groups') if bundle == BUNDLE else ()
+    for key in required_keys:
         values = expected.get(key)
         if not isinstance(values, list) or not values or any(not isinstance(value, str) or not value for value in values):
             raise ValueError('Missing required source entitlements')
         expanded = [value.replace('$(AppIdentifierPrefix)', TEAM + '.')
-                         .replace('$(PRODUCT_BUNDLE_IDENTIFIER)', BUNDLE) for value in values]
+                         .replace('$(PRODUCT_BUNDLE_IDENTIFIER)', bundle) for value in values]
         if signed.get(key) != expanded:
             raise ValueError('Exported app is missing required production capabilities')
+    expected_groups = expected.get('com.apple.security.application-groups')
+    if expected_groups is not None:
+        if (not isinstance(expected_groups, list) or not expected_groups
+                or any(not isinstance(value, str) or not value for value in expected_groups)):
+            raise ValueError('Missing required App Group entitlements')
+        if signed.get('com.apple.security.application-groups') != expected_groups:
+            raise ValueError('Exported bundle is missing required App Group capabilities')
 
 
-def verify_ipa(ipa_dir, directory, entitlements_path, identities):
+def validate_extension_bundle_versions(app_info, ext_info):
+    for key in ('CFBundleShortVersionString', 'CFBundleVersion'):
+        app_val = app_info.get(key)
+        ext_val = ext_info.get(key)
+        if not app_val or app_val != ext_val:
+            raise ValueError(f'Messages extension {key} does not match main app')
+
+
+def verify_ipa(ipa_dir, directory, entitlements_path, identities, extension_entitlements_path=None):
     print('Checking exported IPA structure', flush=True)
     packages = list(ipa_dir.glob('*.ipa'))
     if len(packages) != 1 or not packages[0].is_file() or packages[0].is_symlink():
@@ -144,7 +164,8 @@ def verify_ipa(ipa_dir, directory, entitlements_path, identities):
         print('Checking exported app signature and signing certificate', flush=True)
         codesign = '/usr/bin/codesign'
         subprocess.run([codesign, '--verify', '--deep', '--strict', str(app)], capture_output=True, check=True)
-        if plistlib.loads((app / 'Info.plist').read_bytes()).get('CFBundleIdentifier') != BUNDLE:
+        app_info = plistlib.loads((app / 'Info.plist').read_bytes())
+        if app_info.get('CFBundleIdentifier') != BUNDLE:
             raise ValueError('Invalid exported bundle identifier')
         subprocess.run([codesign, '--display', f'--extract-certificates={root / "cert"}', str(app)],
                        capture_output=True, check=True)
@@ -163,6 +184,34 @@ def verify_ipa(ipa_dir, directory, entitlements_path, identities):
         print('Checking exported signing identity and production entitlements', flush=True)
         validate_exported_signing(profile, hashlib.sha256(payload).hexdigest(), record,
                                   hashlib.sha256(certificate).hexdigest(), identities, signed, expected)
+        ext_dir = app / 'PlugIns' / 'BreadMessagesExtension.appex'
+        ext_record_path = directory / 'extension-profile-install.json'
+        if ext_dir.exists() or ext_dir.is_symlink():
+            if not ext_dir.is_dir() or ext_dir.is_symlink():
+                raise ValueError('Invalid exported messages extension bundle')
+            if not ext_record_path.exists():
+                raise ValueError('Messages extension exists in IPA without extension provisioning profile record')
+            ext_info = plistlib.loads((ext_dir / 'Info.plist').read_bytes())
+            if ext_info.get('CFBundleIdentifier') != MESSAGES_EXTENSION_BUNDLE:
+                raise ValueError('Invalid exported messages extension bundle identifier')
+            validate_extension_bundle_versions(app_info, ext_info)
+            ext_embedded = ext_dir / 'embedded.mobileprovision'
+            if ext_embedded.is_symlink() or not ext_embedded.is_file() or ext_embedded.stat().st_size > LIMIT:
+                raise ValueError('Expected an embedded App Store profile for messages extension')
+            ext_payload = ext_embedded.read_bytes()
+            ext_profile = plistlib.loads(subprocess.run(['/usr/bin/security', 'cms', '-D'], input=ext_payload,
+                                                       capture_output=True, check=True).stdout)
+            ext_signed = plistlib.loads(subprocess.run([codesign, '--display', '--entitlements', '-', '--xml', str(ext_dir)],
+                                                      capture_output=True, check=True).stdout)
+            ext_record = json.loads(private_bytes(ext_record_path))
+            resolved_ext_entitlements = extension_entitlements_path
+            if resolved_ext_entitlements is None:
+                candidate = entitlements_path.parent.parent / 'BreadMessagesExtension' / 'BreadMessagesExtension.entitlements'
+                resolved_ext_entitlements = candidate if candidate.exists() else entitlements_path
+            ext_expected = plistlib.loads(resolved_ext_entitlements.read_bytes())
+            validate_exported_signing(ext_profile, hashlib.sha256(ext_payload).hexdigest(), ext_record,
+                                      hashlib.sha256(certificate).hexdigest(), identities, ext_signed, ext_expected,
+                                      bundle=MESSAGES_EXTENSION_BUNDLE)
 
 
 def main():
@@ -172,6 +221,7 @@ def main():
     parser.add_argument('--profiles-directory', type=Path)
     parser.add_argument('--ipa-dir', type=Path)
     parser.add_argument('--entitlements', type=Path)
+    parser.add_argument('--extension-entitlements', type=Path)
     args = parser.parse_args()
     if args.mode == 'verify-ipa':
         if args.ipa_dir is None or args.entitlements is None:
@@ -180,17 +230,26 @@ def main():
         parser.error('install and remove require --profiles-directory')
     if args.mode == 'remove':
         remove_profile(args.directory, args.profiles_directory)
+        remove_profile(args.directory, args.profiles_directory, record_name='extension-profile-install.json')
         return
     identities = distribution_identities(private_bytes(args.directory / 'identities.txt').decode(),
                                            private_bytes(args.directory / 'certificate-fingerprints.txt').decode())
     if args.mode == 'verify-ipa':
-        verify_ipa(args.ipa_dir, args.directory, args.entitlements, identities)
+        verify_ipa(args.ipa_dir, args.directory, args.entitlements, identities,
+                   extension_entitlements_path=args.extension_entitlements)
         print('Verified exported App Store signature and production entitlements')
         return
     payload = private_bytes(args.directory / 'store.mobileprovision')
     decoded = subprocess.run(['/usr/bin/security', 'cms', '-D'], input=payload, capture_output=True, check=True).stdout
     profile = plistlib.loads(decoded)
     install_profile(payload, profile, identities, args.directory, args.profiles_directory)
+    ext_profile_path = args.directory / 'store-messages.mobileprovision'
+    if ext_profile_path.exists():
+        ext_payload = private_bytes(ext_profile_path)
+        ext_decoded = subprocess.run(['/usr/bin/security', 'cms', '-D'], input=ext_payload, capture_output=True, check=True).stdout
+        ext_profile = plistlib.loads(ext_decoded)
+        install_profile(ext_payload, ext_profile, identities, args.directory, args.profiles_directory,
+                        bundle=MESSAGES_EXTENSION_BUNDLE, record_name='extension-profile-install.json')
     print('Verified existing App Store profile installed')
 
 

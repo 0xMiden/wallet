@@ -20,6 +20,7 @@ import {
 } from 'lib/miden/claim-links/pending-claim';
 import { queueClaimRedPacketTransaction } from 'lib/miden/claim-links/queue';
 import { useAccount, useNetwork } from 'lib/miden/front';
+import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
 import { formatPayloadHeadline, isPacketNetworkMismatch } from './format';
@@ -32,7 +33,7 @@ export const ClaimRedPacketScreen: FC = () => {
 
   const [rawInput, setRawInput] = useState(() => pending?.url ?? '');
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
   const [claimedTxId, setClaimedTxId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -51,10 +52,10 @@ export const ClaimRedPacketScreen: FC = () => {
 
   const handleClaim = async () => {
     if (!parsedPayload) {
-      setErrorMsg(t('redPacketsInvalidClaimLink'));
+      setErrorState({ id: 'redPacketsInvalidClaimLink', message: t('redPacketsInvalidClaimLink') });
       return;
     }
-    setErrorMsg(null);
+    setErrorState(null);
     setSubmitting(true);
     try {
       const result = await queueClaimRedPacketTransaction({
@@ -66,13 +67,16 @@ export const ClaimRedPacketScreen: FC = () => {
       setClaimedTxId(result.txId);
     } catch (error) {
       if (error instanceof ClaimPacketAlreadyClaimedError) {
-        setErrorMsg(t('redPacketsErrorAlreadyClaimed'));
+        setErrorState({ id: 'redPacketsErrorAlreadyClaimed', message: t('redPacketsErrorAlreadyClaimed') });
       } else if (error instanceof ClaimPacketSpentError) {
-        setErrorMsg(t('redPacketsErrorAllClaimed'));
+        setErrorState({ id: 'redPacketsErrorAllClaimed', message: t('redPacketsErrorAllClaimed') });
       } else if (error instanceof ClaimPacketExpiredError) {
-        setErrorMsg(t('redPacketsErrorExpired'));
+        setErrorState({ id: 'redPacketsErrorExpired', message: t('redPacketsErrorExpired') });
       } else {
-        setErrorMsg(redactClaimUrl(error instanceof Error ? error.message : t('redPacketsClaimFailed')));
+        setErrorState({
+          id: 'redPacketsClaimFailed',
+          message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsClaimFailed'))
+        });
       }
     } finally {
       setSubmitting(false);
@@ -97,7 +101,7 @@ export const ClaimRedPacketScreen: FC = () => {
             value={rawInput}
             onChange={e => {
               setRawInput(e.target.value);
-              setErrorMsg(null);
+              setErrorState(null);
             }}
             data-testid="claim-link-input"
             className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
@@ -143,9 +147,9 @@ export const ClaimRedPacketScreen: FC = () => {
         )}
       </Card>
 
-      {errorMsg && (
-        <Notice tone="negative" role="alert" data-testid="claim-red-packet-error">
-          {errorMsg}
+      {errorState && (
+        <Notice errorId={errorState.id} tone="negative" role="alert" data-testid="claim-red-packet-error">
+          {errorState.message}
         </Notice>
       )}
 

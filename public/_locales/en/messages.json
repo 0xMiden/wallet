@@ -14390,8 +14390,13 @@
     "englishSource": "Your positions"
   },
   "redPacketsActiveCount": {
-    "message": "{{count}} active",
-    "englishSource": "{{count}} active"
+    "message": "$count$ active",
+    "englishSource": "$count$ active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   },
   "redPacketsAmountPlaceholder": {
     "message": "0.00",
@@ -14466,8 +14471,13 @@
     "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
   "redPacketsExpiryHours": {
-    "message": "{{hours}}h",
-    "englishSource": "{{hours}}h"
+    "message": "$hours$h",
+    "englishSource": "$hours$h",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
   },
   "redPacketsExpiryLabel": {
     "message": "Auto-reclaim after",
@@ -14478,12 +14488,22 @@
     "englishSource": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim"
   },
   "redPacketsGiftNumber": {
-    "message": "Gift #{{index}}",
-    "englishSource": "Gift #{{index}}"
+    "message": "Gift #$index$",
+    "englishSource": "Gift #$index$",
+    "placeholders": {
+      "index": {
+        "content": "$1"
+      }
+    }
   },
   "redPacketsGroupSlotsSummary": {
-    "message": "Group packet ({{count}} gifts)",
-    "englishSource": "Group packet ({{count}} gifts)"
+    "message": "Group packet ($count$ gifts)",
+    "englishSource": "Group packet ($count$ gifts)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   },
   "redPacketsHomeHint": {
     "message": "Private claimable gift links & envelopes",
@@ -14502,8 +14522,13 @@
     "englishSource": "Enter a valid Bread Red Packet link"
   },
   "redPacketsInvalidSlotsError": {
-    "message": "Recipients must be between 1 and {{max}}",
-    "englishSource": "Recipients must be between 1 and {{max}}"
+    "message": "Recipients must be between 1 and $max$",
+    "englishSource": "Recipients must be between 1 and $max$",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
   },
   "redPacketsLinkCopied": {
     "message": "Claim link copied",
@@ -14526,8 +14551,13 @@
     "englishSource": "Best wishes!"
   },
   "redPacketsMemoTooLongError": {
-    "message": "Message must fit within {{max}} bytes",
-    "englishSource": "Message must fit within {{max}} bytes"
+    "message": "Message must fit within $max$ bytes",
+    "englishSource": "Message must fit within $max$ bytes",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
   },
   "redPacketsModeGroup": {
     "message": "Group Link",
@@ -14538,8 +14568,13 @@
     "englishSource": "Individual Links Pack"
   },
   "redPacketsNetworkMismatch": {
-    "message": "This link is for {{network}}. Switch networks before claiming.",
-    "englishSource": "This link is for {{network}}. Switch networks before claiming."
+    "message": "This link is for $network$. Switch networks before claiming.",
+    "englishSource": "This link is for $network$. Switch networks before claiming.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "redPacketsOpenGiftButton": {
     "message": "Open Red Packet",
@@ -14550,8 +14585,16 @@
     "englishSource": "Red Packet link"
   },
   "redPacketsProgressSummary": {
-    "message": "{{claimed}} of {{total}} claimed",
-    "englishSource": "{{claimed}} of {{total}} claimed"
+    "message": "$claimed$ of $total$ claimed",
+    "englishSource": "$claimed$ of $total$ claimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
   },
   "redPacketsQrHint": {
     "message": "Scan in Bread or any camera to claim",

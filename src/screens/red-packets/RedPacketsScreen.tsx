@@ -15,12 +15,14 @@ import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import { getMidenClient } from 'lib/miden/sdk/miden-client';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
+import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
 import { formatPacketBaseUnits, summarizePacketProgress } from './format';
 import { ShareRedPacketSheet } from './ShareRedPacketSheet';
 
 type PacketTab = 'sent' | 'received';
+const PACKET_TABS: readonly PacketTab[] = ['sent', 'received'];
 
 export const RedPacketsScreen: FC = () => {
   const { t } = useTranslation();
@@ -30,7 +32,7 @@ export const RedPacketsScreen: FC = () => {
   const [packets, setPackets] = useState<IClaimPacketRecord[]>([]);
   const [currentBlock, setCurrentBlock] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [reclaimingId, setReclaimingId] = useState<string | null>(null);
   const [shareModal, setShareModal] = useState<{
@@ -53,7 +55,10 @@ export const RedPacketsScreen: FC = () => {
       const list = await syncClaimPacketStatuses({ currentBlockHeight: blockHeight });
       setPackets(list);
     } catch (error) {
-      setErrorMsg(redactClaimUrl(error instanceof Error ? error.message : tRef.current('redPacketsLoadError')));
+      setErrorState({
+        id: 'redPacketsLoadError',
+        message: redactClaimUrl(error instanceof Error ? error.message : tRef.current('redPacketsLoadError'))
+      });
     } finally {
       setLoading(false);
     }
@@ -64,7 +69,7 @@ export const RedPacketsScreen: FC = () => {
   }, [refreshPackets]);
 
   const handleSharePacket = async (packet: IClaimPacketRecord) => {
-    setErrorMsg(null);
+    setErrorState(null);
     setStatusMsg(null);
     try {
       const response = await getIntercom().request({
@@ -72,18 +77,21 @@ export const RedPacketsScreen: FC = () => {
         packId: packet.packId
       });
       if (response.type !== WalletMessageType.GetClaimPacketSecretResponse || !response.bundle) {
-        setErrorMsg(t('redPacketsSecretUnavailable'));
+        setErrorState({ id: 'redPacketsSecretUnavailable', message: t('redPacketsSecretUnavailable') });
         return;
       }
       const urls = buildShareUrlsForSecretBundle(response.bundle);
       setShareModal({ open: true, urls, packet });
     } catch (error) {
-      setErrorMsg(redactClaimUrl(error instanceof Error ? error.message : t('redPacketsSecretUnavailable')));
+      setErrorState({
+        id: 'redPacketsSecretUnavailable',
+        message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsSecretUnavailable'))
+      });
     }
   };
 
   const handleReclaim = async (packet: IClaimPacketRecord) => {
-    setErrorMsg(null);
+    setErrorState(null);
     setStatusMsg(null);
     setReclaimingId(packet.packId);
     try {
@@ -95,7 +103,10 @@ export const RedPacketsScreen: FC = () => {
       setStatusMsg(t('redPacketsReclaimSubmitted'));
       await refreshPackets();
     } catch (error) {
-      setErrorMsg(redactClaimUrl(error instanceof Error ? error.message : t('redPacketsReclaimFailed')));
+      setErrorState({
+        id: 'redPacketsReclaimFailed',
+        message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsReclaimFailed'))
+      });
     } finally {
       setReclaimingId(null);
     }
@@ -136,7 +147,7 @@ export const RedPacketsScreen: FC = () => {
       </div>
 
       <div role="tablist" className="grid grid-cols-2 gap-1 rounded-2xl bg-fill p-1">
-        {(['sent', 'received'] as const).map(item => (
+        {PACKET_TABS.map(item => (
           <button
             key={item}
             type="button"
@@ -153,9 +164,9 @@ export const RedPacketsScreen: FC = () => {
         ))}
       </div>
 
-      {errorMsg && (
-        <Notice tone="negative" role="alert" data-testid="red-packets-error">
-          {errorMsg}
+      {errorState && (
+        <Notice errorId={errorState.id} tone="negative" role="alert" data-testid="red-packets-error">
+          {errorState.message}
         </Notice>
       )}
       {statusMsg && (
@@ -245,6 +256,7 @@ export const RedPacketsScreen: FC = () => {
         <ShareRedPacketSheet
           open={shareModal.open}
           onOpenChange={open => setShareModal(prev => ({ ...prev, open }))}
+          packId={shareModal.packet.packId}
           shareUrls={shareModal.urls}
           mode={shareModal.packet.mode}
           amountDisplay={formatPacketBaseUnits(

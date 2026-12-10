@@ -121,6 +121,16 @@ describe('RedPacketClaimPrompt & Pre-Onboarding Sealed Envelope', () => {
     expect(getPendingClaimLink()).toBeNull();
   });
 
+  it('navigates directly to /red-packets/create when iMessage extension requests creation', async () => {
+    mockWallet = { locked: false, ready: true, hydrated: true };
+    acceptClaimLink('com.miden.wallet://red-packets/new?source=imessage');
+    render(<RedPacketClaimPrompt />);
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith('/red-packets/create');
+    });
+  });
+
   it('does not loop navigation when already on /red-packets/claim', () => {
     mockPathname = '/red-packets/claim';
     acceptClaimLink(LINK);

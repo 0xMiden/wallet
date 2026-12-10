@@ -146,6 +146,57 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PROFILE.validate_profile(valid(), allowed, NOW)
 
+    def test_extension_profile_and_app_group_entitlements_validation(self):
+        ext_bundle = PROFILE.MESSAGES_EXTENSION_BUNDLE
+        base_profile = valid()
+        ext_profile = {
+            **base_profile,
+            'Name': f'iOS Team Store Provisioning Profile: {ext_bundle}',
+            'Entitlements': {
+                'application-identifier': f'LHU7B7J5WL.{ext_bundle}',
+                'com.apple.developer.team-identifier': 'LHU7B7J5WL',
+                'get-task-allow': False,
+            },
+        }
+        profile_uuid = base_profile['UUID']
+        leaf = next(iter(IDENTITIES))
+        self.assertEqual(PROFILE.validate_profile(ext_profile, IDENTITIES, NOW, bundle=ext_bundle), profile_uuid)
+
+        ext_signed = {
+            'application-identifier': f'LHU7B7J5WL.{ext_bundle}',
+            'com.apple.developer.team-identifier': 'LHU7B7J5WL',
+            'get-task-allow': False,
+            'com.apple.security.application-groups': ['group.com.miden.bread'],
+        }
+        ext_expected = {'com.apple.security.application-groups': ['group.com.miden.bread']}
+        ext_hash = 'b' * 64
+        ext_record = {'uuid': profile_uuid, 'sha256': ext_hash}
+        PROFILE.validate_exported_signing(
+            ext_profile, ext_hash, ext_record, leaf,
+            IDENTITIES, ext_signed, ext_expected, NOW, bundle=ext_bundle
+        )
+        with self.assertRaises(ValueError):
+            PROFILE.validate_exported_signing(
+                ext_profile, ext_hash, ext_record, leaf,
+                IDENTITIES, {**ext_signed, 'com.apple.security.application-groups': ['group.wrong']},
+                ext_expected, NOW, bundle=ext_bundle
+            )
+
+        PROFILE.validate_extension_bundle_versions(
+            {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '27'},
+            {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '27'}
+        )
+        with self.assertRaises(ValueError):
+            PROFILE.validate_extension_bundle_versions(
+                {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '27'},
+                {'CFBundleShortVersionString': '1.19.0', 'CFBundleVersion': '27'}
+            )
+        with self.assertRaises(ValueError):
+            PROFILE.validate_extension_bundle_versions(
+                {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '27'},
+                {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '28'}
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

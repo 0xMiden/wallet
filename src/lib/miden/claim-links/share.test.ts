@@ -1,16 +1,25 @@
 /* eslint-disable import/first */
 const mockDetectInstalledApps = jest.fn();
 const mockShareToMessenger = jest.fn();
+const mockStagePacket = jest.fn();
+const mockClearStagedPackets = jest.fn();
 const mockClipboardWrite = jest.fn();
 const mockSharePlugin = jest.fn();
 const mockIsMobile = jest.fn(() => false);
 const mockIsIOS = jest.fn(() => false);
 
 jest.mock('@capacitor/core', () => ({
-  registerPlugin: jest.fn(() => ({
-    detectInstalledApps: (...args: unknown[]) => mockDetectInstalledApps(...args),
-    shareToMessenger: (...args: unknown[]) => mockShareToMessenger(...args)
-  }))
+  registerPlugin: jest.fn((name: string) =>
+    name === 'RedPacketBridge'
+      ? {
+          stagePacket: (...args: unknown[]) => mockStagePacket(...args),
+          clearStagedPackets: (...args: unknown[]) => mockClearStagedPackets(...args)
+        }
+      : {
+          detectInstalledApps: (...args: unknown[]) => mockDetectInstalledApps(...args),
+          shareToMessenger: (...args: unknown[]) => mockShareToMessenger(...args)
+        }
+  )
 }));
 
 jest.mock('@capacitor/clipboard', () => ({
@@ -34,8 +43,10 @@ import { encodeClaimLinkUrl } from './payload';
 import {
   buildMessengerWebShareUrl,
   buildRedPacketShareMessage,
+  clearStagedIMessagePackets,
   detectAvailableShareChannels,
-  shareRedPacket
+  shareRedPacket,
+  stagePacketForIMessage
 } from './share';
 
 const LINK = encodeClaimLinkUrl({
@@ -60,6 +71,8 @@ describe('claim-links Level-1 messenger share engine', () => {
     mockIsIOS.mockReturnValue(false);
     mockDetectInstalledApps.mockReset().mockResolvedValue({ telegram: true, whatsapp: true, signal: true });
     mockShareToMessenger.mockReset().mockResolvedValue({ opened: true });
+    mockStagePacket.mockReset().mockResolvedValue({ staged: true, id: 'pack:0' });
+    mockClearStagedPackets.mockReset().mockResolvedValue({ cleared: true });
     mockClipboardWrite.mockReset().mockResolvedValue(undefined);
     mockSharePlugin.mockReset().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
@@ -106,7 +119,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     mockDetectInstalledApps.mockResolvedValue({ imessage: true, telegram: true, whatsapp: false, signal: false });
     const ios = await detectAvailableShareChannels();
     expect(ios.imessage).toBe(true);
-    expect(ios.signal).toBe(false);
+    expect(ios.signal).toBe(true);
     expect(ios.system).toBe(true);
 
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -170,5 +183,30 @@ describe('claim-links Level-1 messenger share engine', () => {
     await shareRedPacket('system', { url: LINK });
     warnSpy.mockRestore();
     openSpy.mockRestore();
+  });
+
+  it('stages and clears App Group packets only on iOS and redacts plugin errors', async () => {
+    mockIsIOS.mockReturnValue(false);
+    expect(await stagePacketForIMessage({ url: LINK })).toBe(false);
+    await clearStagedIMessagePackets();
+    expect(mockStagePacket).not.toHaveBeenCalled();
+    expect(mockClearStagedPackets).not.toHaveBeenCalled();
+
+    mockIsIOS.mockReturnValue(true);
+    expect(
+      await stagePacketForIMessage({ url: LINK, packId: 'pack-1', slotIndex: 0, amountDisplay: '3', symbol: 'USDCx' })
+    ).toBe(true);
+    await clearStagedIMessagePackets();
+    expect(mockStagePacket).toHaveBeenCalledTimes(1);
+    expect(mockClearStagedPackets).toHaveBeenCalledTimes(1);
+
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockStagePacket.mockRejectedValueOnce(new Error(`fail ${LINK}`));
+    expect(await stagePacketForIMessage({ url: LINK })).toBe(false);
+    expect(warnSpy.mock.calls[0]?.[1]).toContain('[REDACTED]');
+
+    mockClearStagedPackets.mockRejectedValueOnce(new Error('wipe err'));
+    await clearStagedIMessagePackets();
+    warnSpy.mockRestore();
   });
 });

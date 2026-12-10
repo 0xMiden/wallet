@@ -19,10 +19,13 @@ type Listener = () => void;
 
 const listeners = new Set<Listener>();
 let pending: PendingClaimLink | null | undefined;
+let pendingCreateRoute = false;
 let lastUrl: string | null = null;
 let lastAt = 0;
 let stopCapture: (() => void) | null = null;
 let captureRefs = 0;
+
+const SCHEME_CLAIM_REGEX = /^com\.miden\.wallet:\/\/([^/?#]+)([^?#]*)(?:\?[^#]*)?(#.*)?$/i;
 
 function readStorage(key: string): string | null {
   try {
@@ -71,31 +74,59 @@ function unmarkTaken(url: string): void {
   writeStorage(PENDING_CLAIM_TAKEN_KEY, filtered.length > 0 ? JSON.stringify(filtered) : null);
 }
 
+export function isRedPacketsCreateDeepLink(raw: string): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  const match = raw.trim().match(SCHEME_CLAIM_REGEX);
+  if (!match) return false;
+  const host = (match[1] ?? '').toLowerCase();
+  const path = (match[2] ?? '').replace(/\/+$/, '');
+  return host === 'red-packets' && path === '/new';
+}
+
+export function getPendingCreateRedPacketRoute(): boolean {
+  return pendingCreateRoute;
+}
+
+export function clearPendingCreateRedPacketRoute(): void {
+  if (!pendingCreateRoute) return;
+  pendingCreateRoute = false;
+  notify();
+}
+
 /**
  * Parses an incoming universal link (`https://bread.miden.xyz/claim#v=1&p=...`) or custom scheme
  * (`com.miden.wallet://claim#v=1&p=...`), returning the canonical claim URL + decoded payload, or `null`.
- * Query-string payloads and foreign hosts are strictly refused.
+ * Query-string payloads, userinfo/port spoofing, and foreign hosts are strictly refused.
  */
 export function parseIncomingClaimUrl(raw: string): PendingClaimLink | null {
   if (!raw || typeof raw !== 'string') return null;
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(raw.trim());
-  } catch {
-    return null;
-  }
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
 
-  const protocol = parsedUrl.protocol.toLowerCase();
-  if (protocol === 'https:') {
-    if (parsedUrl.hostname.toLowerCase() !== CLAIM_LINK_HOST || parsedUrl.pathname !== '/claim') return null;
-  } else if (protocol === 'com.miden.wallet:') {
-    if (parsedUrl.hostname.toLowerCase() !== 'claim') return null;
-    if (parsedUrl.pathname !== '' && parsedUrl.pathname !== '/') return null;
+  let hash = '';
+  const schemeMatch = trimmed.match(SCHEME_CLAIM_REGEX);
+  if (schemeMatch) {
+    const rawHost = schemeMatch[1] ?? '';
+    const pathname = schemeMatch[2] ?? '';
+    if (rawHost.includes('@') || rawHost.includes(':')) return null;
+    if (rawHost.toLowerCase() !== 'claim') return null;
+    if (pathname !== '' && pathname !== '/') return null;
+    hash = schemeMatch[3] ?? '';
   } else {
-    return null;
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(trimmed);
+    } catch {
+      return null;
+    }
+
+    const protocol = parsedUrl.protocol.toLowerCase();
+    if (protocol !== 'https:') return null;
+    if (parsedUrl.username !== '' || parsedUrl.password !== '' || parsedUrl.port !== '') return null;
+    if (parsedUrl.hostname.toLowerCase() !== CLAIM_LINK_HOST || parsedUrl.pathname !== '/claim') return null;
+    hash = parsedUrl.hash;
   }
 
-  const hash = parsedUrl.hash;
   if (!hash.startsWith('#')) return null;
   const params = new URLSearchParams(hash.slice(1));
   if (params.get('v') !== '1') return null;
@@ -132,8 +163,13 @@ export function subscribePendingClaimLink(listener: Listener): () => void {
   };
 }
 
-/** Accepts an incoming claim URL if valid and not a replay within `DEDUPE_MS`. */
+/** Accepts an incoming claim URL or iMessage composer create URL if valid. */
 export function acceptClaimLink(rawUrl: string, now = Date.now(), options?: { fromLaunch?: boolean }): boolean {
+  if (isRedPacketsCreateDeepLink(rawUrl)) {
+    pendingCreateRoute = true;
+    notify();
+    return true;
+  }
   const parsed = parseIncomingClaimUrl(rawUrl);
   if (!parsed) return false;
 
@@ -243,6 +279,7 @@ export function __resetPendingClaimLinksForTest(): void {
   }
   captureRefs = 0;
   pending = undefined;
+  pendingCreateRoute = false;
   lastUrl = null;
   lastAt = 0;
   listeners.clear();

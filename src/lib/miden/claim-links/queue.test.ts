@@ -2,7 +2,12 @@ import * as Repo from 'lib/miden/repo';
 import { getIntercom } from 'lib/store';
 
 import { clearEphemeralClaimSecrets, peekEphemeralClaimSecret } from './ephemeral-secrets';
-import { ClaimPacketAlreadyClaimedError, ClaimPacketDelegationForbiddenError, ClaimPacketPayloadError, ClaimPacketSpentError } from './errors';
+import {
+  ClaimPacketAlreadyClaimedError,
+  ClaimPacketDelegationForbiddenError,
+  ClaimPacketPayloadError,
+  ClaimPacketSpentError
+} from './errors';
 import {
   queueClaimRedPacketTransaction,
   queueCreateRedPacketTransaction,

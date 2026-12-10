@@ -14,7 +14,10 @@ import {
   acceptClaimLink,
   CLAIM_LINK_HOST,
   clearPendingClaimLink,
+  clearPendingCreateRedPacketRoute,
   getPendingClaimLink,
+  getPendingCreateRedPacketRoute,
+  isRedPacketsCreateDeepLink,
   parseIncomingClaimUrl,
   PENDING_CLAIM_LINK_KEY,
   PENDING_CLAIM_TAKEN_KEY,
@@ -84,6 +87,9 @@ describe('pending-claim link store & capture', () => {
     ['empty string', ''],
     ['invalid url', 'not-a-url'],
     ['foreign host', LINK.replace(CLAIM_LINK_HOST, 'evil.example')],
+    ['userinfo spoofed host', LINK.replace(`https://${CLAIM_LINK_HOST}`, `https://attacker@${CLAIM_LINK_HOST}`)],
+    ['non-default port on https', LINK.replace(`https://${CLAIM_LINK_HOST}`, `https://${CLAIM_LINK_HOST}:8443`)],
+    ['scheme userinfo spoof', SCHEME_LINK.replace('com.miden.wallet://claim', 'com.miden.wallet://attacker@claim')],
     ['wrong https path', LINK.replace('/claim', '/open')],
     ['plain http', LINK.replace('https://', 'http://')],
     ['wrong scheme host', LINK.replace(`https://${CLAIM_LINK_HOST}/claim`, 'com.miden.wallet://open')],
@@ -95,6 +101,16 @@ describe('pending-claim link store & capture', () => {
     ['corrupt payload bytes', `https://${CLAIM_LINK_HOST}/claim#v=1&p=AQID`]
   ])('rejects %s', (_label, candidate) => {
     expect(parseIncomingClaimUrl(candidate)).toBeNull();
+  });
+
+  it('captures com.miden.wallet://red-packets/new create deep links from iMessage extension', () => {
+    expect(isRedPacketsCreateDeepLink('com.miden.wallet://red-packets/new?source=imessage')).toBe(true);
+    expect(isRedPacketsCreateDeepLink('com.miden.wallet://claim#v=1&p=abc')).toBe(false);
+    expect(getPendingCreateRedPacketRoute()).toBe(false);
+    expect(acceptClaimLink('com.miden.wallet://red-packets/new?source=imessage')).toBe(true);
+    expect(getPendingCreateRedPacketRoute()).toBe(true);
+    clearPendingCreateRedPacketRoute();
+    expect(getPendingCreateRedPacketRoute()).toBe(false);
   });
 
   it('stores, dedupes within 2s, clears, and hands over pending link once', () => {

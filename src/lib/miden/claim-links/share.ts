@@ -33,15 +33,62 @@ export interface MessengerSharePlugin {
   }): Promise<{ opened: boolean }>;
 }
 
+interface RedPacketBridgePlugin {
+  stagePacket(options: {
+    packId?: string;
+    shareUrl: string;
+    slotIndex?: number;
+    amountDisplay?: string;
+    symbol?: string;
+    memo?: string;
+    ttlSeconds?: number;
+  }): Promise<{ staged: boolean; id: string }>;
+  clearStagedPackets(): Promise<{ cleared: boolean }>;
+}
+
 const MessengerShare = registerPlugin<MessengerSharePlugin>('MessengerShare');
+const RedPacketBridge = registerPlugin<RedPacketBridgePlugin>('RedPacketBridge');
 
 export interface RedPacketSharePayload {
   url: string;
+  packId?: string;
+  slotIndex?: number;
   amountDisplay?: string;
   symbol?: string;
   memo?: string;
   slotCount?: number;
   mode?: ClaimPacketMode;
+}
+
+const checkIsIOS = (): boolean => typeof isIOS === 'function' && isIOS();
+
+/** Stages a Red Packet summary inside iOS App Group storage (`.completeFileProtection`) for `BreadMessagesExtension`. */
+export async function stagePacketForIMessage(payload: RedPacketSharePayload): Promise<boolean> {
+  if (!checkIsIOS()) return false;
+  try {
+    const res = await RedPacketBridge.stagePacket({
+      packId: payload.packId,
+      shareUrl: payload.url,
+      slotIndex: payload.slotIndex,
+      amountDisplay: payload.amountDisplay,
+      symbol: payload.symbol,
+      memo: payload.memo
+    });
+    return Boolean(res?.staged);
+  } catch (error) {
+    console.warn('[claim-links] stagePacketForIMessage failed:', redactClaimUrl(String(error)));
+    return false;
+  }
+}
+
+/** Wipes App Group staged iMessage Red Packet summaries on wallet lock or reset. */
+export async function clearStagedIMessagePackets(): Promise<void> {
+  if (!checkIsIOS()) return;
+  try {
+    await RedPacketBridge.clearStagedPackets();
+  } catch (error) {
+    console.warn('[claim-links] clearStagedIMessagePackets failed:', redactClaimUrl(String(error)));
+  }
 }
 
 export interface RedPacketShareAvailability {
@@ -107,7 +154,7 @@ export async function detectAvailableShareChannels(): Promise<RedPacketShareAvai
     imessage: ios,
     telegram: true,
     whatsapp: true,
-    signal: mobile ? Boolean(installedApps.signal) || canNavigatorShare : true,
+    signal: true,
     system: mobile || canNavigatorShare,
     copy: true,
     qr: true,
@@ -168,11 +215,14 @@ export async function shareRedPacket(
     return { shared: ok, method: 'copy' };
   }
 
-  if (channel === 'imessage' && !isIOS()) {
+  if (channel === 'imessage' && !checkIsIOS()) {
     return { shared: false, method: 'imessage' };
   }
 
   if (channel === 'imessage' || channel === 'telegram' || channel === 'whatsapp' || channel === 'signal') {
+    if (channel === 'imessage') {
+      await stagePacketForIMessage(payload);
+    }
     if (isMobile()) {
       try {
         const res = await MessengerShare.shareToMessenger({

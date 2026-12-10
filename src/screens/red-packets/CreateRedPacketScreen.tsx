@@ -13,6 +13,7 @@ import { MAX_CLAIM_MEMO_UTF8_BYTES, redactClaimUrl } from 'lib/miden/claim-links
 import { queueCreateRedPacketTransaction } from 'lib/miden/claim-links/queue';
 import type { ClaimPacketDistribution, ClaimPacketMode } from 'lib/miden/claim-links/types';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata, useNetwork } from 'lib/miden/front';
+import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
 import { expiryBlocksFromHours, normalizeClaimPacketNetwork, utf8ByteLength } from './format';
@@ -20,6 +21,8 @@ import { ShareRedPacketSheet } from './ShareRedPacketSheet';
 
 const DEFAULT_FEE_DUST_PER_SLOT = 500n;
 const EXPIRY_OPTIONS = [24, 72, 168] as const;
+const PACKET_MODES = ['group', 'individual'] as const;
+const SPLIT_MODES = ['equal', 'random'] as const;
 
 export const CreateRedPacketScreen: FC = () => {
   const { t } = useTranslation();
@@ -38,9 +41,10 @@ export const CreateRedPacketScreen: FC = () => {
   const [memo, setMemo] = useState('');
   const [includeFeeDust, setIncludeFeeDust] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
   const [shareModal, setShareModal] = useState<{
     open: boolean;
+    packId?: string;
     urls: string[];
     amountDisplay: string;
     symbol: string;
@@ -69,18 +73,24 @@ export const CreateRedPacketScreen: FC = () => {
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    setErrorMsg(null);
+    setErrorState(null);
 
     if (!activeFaucetId) {
-      setErrorMsg(t('redPacketsSelectTokenError'));
+      setErrorState({ id: 'redPacketsSelectTokenError', message: t('redPacketsSelectTokenError') });
       return;
     }
     if (!validSlotCount) {
-      setErrorMsg(t('redPacketsInvalidSlotsError', { max: MAX_RED_PACKET_SLOTS }));
+      setErrorState({
+        id: 'redPacketsInvalidSlotsError',
+        message: t('redPacketsInvalidSlotsError', { max: MAX_RED_PACKET_SLOTS })
+      });
       return;
     }
     if (memoTooLong) {
-      setErrorMsg(t('redPacketsMemoTooLongError', { max: MAX_CLAIM_MEMO_UTF8_BYTES }));
+      setErrorState({
+        id: 'redPacketsMemoTooLongError',
+        message: t('redPacketsMemoTooLongError', { max: MAX_CLAIM_MEMO_UTF8_BYTES })
+      });
       return;
     }
 
@@ -88,11 +98,11 @@ export const CreateRedPacketScreen: FC = () => {
     try {
       totalBaseUnits = stringToBigInt(amountInput.trim(), activeDecimals);
     } catch {
-      setErrorMsg(t('redPacketsInvalidAmountError'));
+      setErrorState({ id: 'redPacketsInvalidAmountError', message: t('redPacketsInvalidAmountError') });
       return;
     }
     if (totalBaseUnits < BigInt(parsedSlots)) {
-      setErrorMsg(t('redPacketsAmountTooSmallError'));
+      setErrorState({ id: 'redPacketsAmountTooSmallError', message: t('redPacketsAmountTooSmallError') });
       return;
     }
 
@@ -119,6 +129,7 @@ export const CreateRedPacketScreen: FC = () => {
       });
       setShareModal({
         open: true,
+        packId: created.packetRecord.packId,
         urls: created.shareUrls,
         amountDisplay: amountInput.trim(),
         symbol: activeSymbol,
@@ -127,7 +138,10 @@ export const CreateRedPacketScreen: FC = () => {
         slotCount: parsedSlots
       });
     } catch (error) {
-      setErrorMsg(redactClaimUrl(error instanceof Error ? error.message : t('redPacketsCreateFailed')));
+      setErrorState({
+        id: 'redPacketsCreateFailed',
+        message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsCreateFailed'))
+      });
     } finally {
       setSubmitting(false);
     }
@@ -155,9 +169,9 @@ export const CreateRedPacketScreen: FC = () => {
       }
       data-testid="create-red-packet-screen"
     >
-      {errorMsg && (
-        <Notice tone="negative" role="alert" data-testid="create-red-packet-error">
-          {errorMsg}
+      {errorState && (
+        <Notice errorId={errorState.id} tone="negative" role="alert" data-testid="create-red-packet-error">
+          {errorState.message}
         </Notice>
       )}
 
@@ -211,7 +225,7 @@ export const CreateRedPacketScreen: FC = () => {
         <div className="flex flex-col gap-1">
           <span className="text-caption-heading font-semibold text-muted">{t('redPacketsLinkModeLabel')}</span>
           <div className="grid grid-cols-2 gap-2">
-            {(['group', 'individual'] as const).map(item => (
+            {PACKET_MODES.map(item => (
               <button
                 key={item}
                 type="button"
@@ -232,7 +246,7 @@ export const CreateRedPacketScreen: FC = () => {
         <div className="flex flex-col gap-1">
           <span className="text-caption-heading font-semibold text-muted">{t('redPacketsSplitModeLabel')}</span>
           <div className="grid grid-cols-2 gap-2">
-            {(['equal', 'random'] as const).map(item => (
+            {SPLIT_MODES.map(item => (
               <button
                 key={item}
                 type="button"
@@ -310,6 +324,7 @@ export const CreateRedPacketScreen: FC = () => {
           setShareModal(prev => ({ ...prev, open }));
           if (!open) navigate('/red-packets');
         }}
+        packId={shareModal.packId}
         shareUrls={shareModal.urls}
         mode={shareModal.mode}
         amountDisplay={shareModal.amountDisplay}

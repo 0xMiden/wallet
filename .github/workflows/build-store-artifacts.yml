@@ -394,6 +394,7 @@ jobs:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_MESSAGES_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_MESSAGES_PROVISIONING_PROFILE_BASE64 }}
           APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -461,7 +462,8 @@ jobs:
           fi
           python3 ../automation/scripts/store-publishing/apple-profile.py verify-ipa \
             --directory "$RUNNER_TEMP/wallet-store-signing" --ipa-dir "$RUNNER_TEMP/wallet-ipa" \
-            --entitlements ios/App/App/App.entitlements
+            --entitlements ios/App/App/App.entitlements \
+            --extension-entitlements ios/App/BreadMessagesExtension/BreadMessagesExtension.entitlements
       - name: Remove Apple signing material and restore keychain search list
         if: ${{ always() }}
         run: |

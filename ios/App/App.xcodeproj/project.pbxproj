@@ -39,6 +39,17 @@
 		A1C4E9D207F1B3A65D2E8430 /* BackgroundExecutionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4E9D207F1B3A65D2E8431 /* BackgroundExecutionPlugin.swift */; };
 		B7EAD0C0FFEE000000000001 /* BreadConnectOpenerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7EAD0C0FFEE000000000002 /* BreadConnectOpenerPlugin.swift */; };
 		A1B2C3D4E5F6000000000001 /* MessengerSharePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000002 /* MessengerSharePlugin.swift */; };
+		B9EA00000000000000000001 /* RedPacketBridgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000002 /* RedPacketBridgePlugin.swift */; };
+		B9EA00000000000000000003 /* ClaimPayloadCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000004 /* ClaimPayloadCodec.swift */; };
+		B9EA00000000000000000005 /* AppGroupRedPacketStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000006 /* AppGroupRedPacketStore.swift */; };
+		B9EA00000000000000000007 /* RedPacketCardRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000008 /* RedPacketCardRenderer.swift */; };
+		B9EA00000000000000000009 /* ClaimPayloadCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000004 /* ClaimPayloadCodec.swift */; };
+		B9EA0000000000000000000A /* AppGroupRedPacketStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000006 /* AppGroupRedPacketStore.swift */; };
+		B9EA0000000000000000000B /* RedPacketCardRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000008 /* RedPacketCardRenderer.swift */; };
+		B9EA0000000000000000000C /* MessagesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA0000000000000000000D /* MessagesViewController.swift */; };
+		B9EA00000000000000000010 /* RedPacketExtensionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000011 /* RedPacketExtensionTests.swift */; };
+		B9EA00000000000000000013 /* BreadMessagesExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000012 /* BreadMessagesExtension.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		B9EA00000000000000000021 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000020 /* Assets.xcassets */; };
 		AABBCCDD0000000000000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AABBCCDD0000000000000001 /* PrivacyInfo.xcprivacy */; };
 		B54E83DC5BCCDB512256423A /* LocalBiometricPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A34DAD709C71D553F88951 /* LocalBiometricPlugin.swift */; };
 		C7D4E92A3F8B1C5D00A2B9E1 /* BarcodeScannerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D4E92B3F8B1C5D00A2B9E2 /* BarcodeScannerPlugin.swift */; };
@@ -52,7 +63,28 @@
 			remoteGlobalIDString = 504EC3031FED79650016851F;
 			remoteInfo = App;
 		};
+		B9EA0000000000000000001B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B9EA00000000000000000016;
+			remoteInfo = BreadMessagesExtension;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		B9EA0000000000000000001A /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B9EA00000000000000000013 /* BreadMessagesExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A81900000000000000000002 /* WalletPaymentsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletPaymentsPlugin.swift; sourceTree = "<group>"; };
@@ -90,10 +122,27 @@
 		A1B2C3D4E5F6000000000002 /* MessengerSharePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MessengerSharePlugin.swift; sourceTree = "<group>"; };
 		AABBCCDD0000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		C7D4E92B3F8B1C5D00A2B9E2 /* BarcodeScannerPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BarcodeScannerPlugin.swift; sourceTree = "<group>"; };
+		B9EA00000000000000000002 /* RedPacketBridgePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RedPacketBridgePlugin.swift; sourceTree = "<group>"; };
+		B9EA00000000000000000004 /* ClaimPayloadCodec.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClaimPayloadCodec.swift; sourceTree = "<group>"; };
+		B9EA00000000000000000006 /* AppGroupRedPacketStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppGroupRedPacketStore.swift; sourceTree = "<group>"; };
+		B9EA00000000000000000008 /* RedPacketCardRenderer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RedPacketCardRenderer.swift; sourceTree = "<group>"; };
+		B9EA0000000000000000000D /* MessagesViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MessagesViewController.swift; sourceTree = "<group>"; };
+		B9EA0000000000000000000E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B9EA0000000000000000000F /* BreadMessagesExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BreadMessagesExtension.entitlements; sourceTree = "<group>"; };
+		B9EA00000000000000000011 /* RedPacketExtensionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedPacketExtensionTests.swift; sourceTree = "<group>"; };
+		B9EA00000000000000000012 /* BreadMessagesExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BreadMessagesExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B9EA00000000000000000020 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		E82100000000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B9EA00000000000000000017 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -119,10 +168,33 @@
 			isa = PBXGroup;
 			children = (
 				504EC3061FED79650016851F /* App */,
+				B9EA00000000000000000014 /* SharedRedPacket */,
+				B9EA00000000000000000015 /* BreadMessagesExtension */,
 				E82100000000000000000008 /* AppTests */,
 				504EC3051FED79650016851F /* Products */,
 				7BF04FDF2F1F799A005E306E /* Recovered References */,
 			);
+			sourceTree = "<group>";
+		};
+		B9EA00000000000000000014 /* SharedRedPacket */ = {
+			isa = PBXGroup;
+			children = (
+				B9EA00000000000000000004 /* ClaimPayloadCodec.swift */,
+				B9EA00000000000000000006 /* AppGroupRedPacketStore.swift */,
+				B9EA00000000000000000008 /* RedPacketCardRenderer.swift */,
+			);
+			path = SharedRedPacket;
+			sourceTree = "<group>";
+		};
+		B9EA00000000000000000015 /* BreadMessagesExtension */ = {
+			isa = PBXGroup;
+			children = (
+				B9EA0000000000000000000D /* MessagesViewController.swift */,
+				B9EA0000000000000000000E /* Info.plist */,
+				B9EA0000000000000000000F /* BreadMessagesExtension.entitlements */,
+				B9EA00000000000000000020 /* Assets.xcassets */,
+			);
+			path = BreadMessagesExtension;
 			sourceTree = "<group>";
 		};
 		504EC3051FED79650016851F /* Products */ = {
@@ -130,6 +202,7 @@
 			children = (
 				504EC3041FED79650016851F /* App.app */,
 				E82100000000000000000006 /* AppTests.xctest */,
+				B9EA00000000000000000012 /* BreadMessagesExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -157,6 +230,7 @@
 				A1C4E9D207F1B3A65D2E8431 /* BackgroundExecutionPlugin.swift */,
 				B7EAD0C0FFEE000000000002 /* BreadConnectOpenerPlugin.swift */,
 				A1B2C3D4E5F6000000000002 /* MessengerSharePlugin.swift */,
+				B9EA00000000000000000002 /* RedPacketBridgePlugin.swift */,
 				A81900000000000000000002 /* WalletPaymentsPlugin.swift */,
 				7BC0FFEF2FAA000000000001 /* HotKeyPlugin.swift */,
 				C7D4E92B3F8B1C5D00A2B9E2 /* BarcodeScannerPlugin.swift */,
@@ -177,6 +251,7 @@
 				BCAD00000000000000000002 /* BreadPresentationTests.swift */,
 				BCAD00000000000000000004 /* BreadAuthTests.swift */,
 				EA1599000000000000000002 /* AppViewControllerTests.swift */,
+				B9EA00000000000000000011 /* RedPacketExtensionTests.swift */,
 			);
 			path = AppTests;
 			sourceTree = "<group>";
@@ -216,10 +291,12 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				B9EA0000000000000000001A /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				B9EA0000000000000000001C /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -232,6 +309,23 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		B9EA00000000000000000016 /* BreadMessagesExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B9EA0000000000000000001D /* Build configuration list for PBXNativeTarget "BreadMessagesExtension" */;
+			buildPhases = (
+				B9EA00000000000000000019 /* Sources */,
+				B9EA00000000000000000017 /* Frameworks */,
+				B9EA00000000000000000018 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BreadMessagesExtension;
+			productName = BreadMessagesExtension;
+			productReference = B9EA00000000000000000012 /* BreadMessagesExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -249,6 +343,10 @@
 					504EC3031FED79650016851F = {
 						CreatedOnToolsVersion = 9.2;
 						LastSwiftMigration = 1100;
+						ProvisioningStyle = Automatic;
+					};
+					B9EA00000000000000000016 = {
+						CreatedOnToolsVersion = 26.0;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -273,6 +371,7 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				B9EA00000000000000000016 /* BreadMessagesExtension */,
 				E82100000000000000000009 /* AppTests */,
 			);
 		};
@@ -283,6 +382,14 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B9EA00000000000000000018 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B9EA00000000000000000021 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -312,6 +419,7 @@
 				BCAD00000000000000000001 /* BreadPresentationTests.swift in Sources */,
 				BCAD00000000000000000003 /* BreadAuthTests.swift in Sources */,
 				EA1599000000000000000001 /* AppViewControllerTests.swift in Sources */,
+				B9EA00000000000000000010 /* RedPacketExtensionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -337,6 +445,21 @@
 				83CCE39C02FD0BF8DD39551F /* AppViewController.swift in Sources */,
 				E82100000000000000000001 /* UpdateAvailabilityLogic.swift in Sources */,
 				E82100000000000000000010 /* UpdateAvailabilityPlugin.swift in Sources */,
+				B9EA00000000000000000001 /* RedPacketBridgePlugin.swift in Sources */,
+				B9EA00000000000000000003 /* ClaimPayloadCodec.swift in Sources */,
+				B9EA00000000000000000005 /* AppGroupRedPacketStore.swift in Sources */,
+				B9EA00000000000000000007 /* RedPacketCardRenderer.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B9EA00000000000000000019 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B9EA00000000000000000009 /* ClaimPayloadCodec.swift in Sources */,
+				B9EA0000000000000000000A /* AppGroupRedPacketStore.swift in Sources */,
+				B9EA0000000000000000000B /* RedPacketCardRenderer.swift in Sources */,
+				B9EA0000000000000000000C /* MessagesViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -347,6 +470,11 @@
 			isa = PBXTargetDependency;
 			target = 504EC3031FED79650016851F /* App */;
 			targetProxy = E82100000000000000000005 /* PBXContainerItemProxy */;
+		};
+		B9EA0000000000000000001C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B9EA00000000000000000016 /* BreadMessagesExtension */;
+			targetProxy = B9EA0000000000000000001B /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -561,6 +689,59 @@
 			};
 			name = Release;
 		};
+		B9EA0000000000000000001E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "iMessage App Icon";
+				CODE_SIGN_ENTITLEMENTS = BreadMessagesExtension/BreadMessagesExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 27;
+				DEVELOPMENT_TEAM = LHU7B7J5WL;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				INFOPLIST_FILE = BreadMessagesExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.19.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.miden.bread.messages;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B9EA0000000000000000001F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "iMessage App Icon";
+				CODE_SIGN_ENTITLEMENTS = BreadMessagesExtension/BreadMessagesExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 27;
+				DEVELOPMENT_TEAM = LHU7B7J5WL;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				INFOPLIST_FILE = BreadMessagesExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.19.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.miden.bread.messages;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -587,6 +768,15 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B9EA0000000000000000001D /* Build configuration list for PBXNativeTarget "BreadMessagesExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B9EA0000000000000000001E /* Debug */,
+				B9EA0000000000000000001F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

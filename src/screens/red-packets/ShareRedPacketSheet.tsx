@@ -18,6 +18,7 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer'
 export interface ShareRedPacketSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  packId?: string;
   shareUrls: readonly string[];
   mode: ClaimPacketMode;
   amountDisplay?: string;
@@ -40,6 +41,7 @@ const DEFAULT_AVAILABILITY: RedPacketShareAvailability = {
 export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
   open,
   onOpenChange,
+  packId,
   shareUrls,
   mode,
   amountDisplay,
@@ -86,6 +88,8 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
     try {
       const res = await shareRedPacket(channel, {
         url: activeUrl,
+        packId,
+        slotIndex: selectedIndex,
         amountDisplay,
         symbol,
         memo,

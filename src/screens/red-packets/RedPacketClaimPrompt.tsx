@@ -9,7 +9,9 @@ import { resolveRootView } from 'app/root-view';
 import { OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
 import {
   clearPendingClaimLink,
+  clearPendingCreateRedPacketRoute,
   getPendingClaimLink,
+  getPendingCreateRedPacketRoute,
   startClaimLinkCapture,
   subscribePendingClaimLink
 } from 'lib/miden/claim-links/pending-claim';
@@ -33,6 +35,11 @@ export const RedPacketClaimPrompt: FC = () => {
   const finishingOnboarding = useOnboardingFinishing();
   const rotationGated = useWalletStore(s => Boolean(s.currentAccount?.requiresHotKeyRotation));
   const pending = useSyncExternalStore(subscribePendingClaimLink, getPendingClaimLink, getPendingClaimLink);
+  const pendingCreateRoute = useSyncExternalStore(
+    subscribePendingClaimLink,
+    getPendingCreateRedPacketRoute,
+    getPendingCreateRedPacketRoute
+  );
 
   useEffect(() => startClaimLinkCapture(), []);
 
@@ -41,15 +48,24 @@ export const RedPacketClaimPrompt: FC = () => {
   const showSealedEnvelope = pending !== null && (rootView === 'welcome' || rootView === 'unlock');
 
   useEffect(() => {
-    if (pending === null || !walletOpen) return;
-    if (pathname === '/red-packets/claim') return;
-    void (async () => {
-      if (dappBrowser?.session) {
-        await dappBrowser.park();
+    if (!walletOpen) return;
+    if (pending !== null) {
+      if (pathname === '/red-packets/claim') return;
+      void (async () => {
+        if (dappBrowser?.session) {
+          await dappBrowser.park();
+        }
+        navigate('/red-packets/claim');
+      })();
+      return;
+    }
+    if (pendingCreateRoute) {
+      clearPendingCreateRedPacketRoute();
+      if (pathname !== '/red-packets/create') {
+        navigate('/red-packets/create');
       }
-      navigate('/red-packets/claim');
-    })();
-  }, [pending, walletOpen, pathname, dappBrowser]);
+    }
+  }, [pending, pendingCreateRoute, walletOpen, pathname, dappBrowser]);
 
   useHideForegroundDappWhileOpen(showSealedEnvelope);
 

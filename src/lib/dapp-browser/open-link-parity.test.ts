@@ -96,7 +96,9 @@ describe('open link declarations', () => {
     const project = read('ios/App/App.xcodeproj/project.pbxproj');
     const teams = new Set(captures(project, /DEVELOPMENT_TEAM = (\w+);/g));
     const bundleIds = new Set(
-      captures(project, /PRODUCT_BUNDLE_IDENTIFIER = ([\w.]+);/g).filter(id => !id.endsWith('.tests'))
+      captures(project, /PRODUCT_BUNDLE_IDENTIFIER = ([\w.]+);/g).filter(
+        id => !id.endsWith('.tests') && !id.endsWith('.messages')
+      )
     );
 
     expect([...teams].flatMap(team => [...bundleIds].map(id => `${team}.${id}`))).toEqual([

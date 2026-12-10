@@ -5,6 +5,7 @@ import { OPEN_LINK_SESSION_KEYS } from 'lib/dapp-browser/open-link-keys';
 import { EXPLORE_CONFIG_FLOOR_KEY } from 'lib/explore-config/floor-key';
 import { preparePlatformCredentialWipeInTurn } from 'lib/miden/back/platform-unlock-store';
 import { clearEphemeralClaimSecrets } from 'lib/miden/claim-links/ephemeral-secrets';
+import { clearStagedIMessagePackets } from 'lib/miden/claim-links/share';
 import { inStorageTurn, rereadStorageCache } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
 import { ENDPOINT_OVERRIDE_STORAGE_KEY, forgetDeveloperNetworkChoice } from 'lib/miden-chain/effective-endpoints';
@@ -131,6 +132,7 @@ function removeSessionStorageExcept(keep: readonly string[]): void {
 export async function clearStorage(clearDb: boolean = true, keep: readonly string[] = PRESERVED_STORAGE_KEYS) {
   await clearPlatformKeyValueStorage(keep);
   clearEphemeralClaimSecrets();
+  void clearStagedIMessagePackets();
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
   if (clearDb) {
@@ -185,6 +187,7 @@ export async function resetStorageDestructive({
   // key-value clear empties localStorage, and the extension's service worker has none.
   if (isMobile()) localStorage.removeItem(BREAD_CONNECT_QUEUE_KEY);
   clearEphemeralClaimSecrets();
+  void clearStagedIMessagePackets();
   await clearPlatformKeyValueStorage(keepEndpointOverride ? PRESERVED_STORAGE_KEYS : DEVELOPER_RESET_KEPT_KEYS);
   try {
     await Repo.db.delete();
@@ -229,6 +232,7 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
 
 export async function clearClientStorage(): Promise<void> {
   clearEphemeralClaimSecrets();
+  void clearStagedIMessagePackets();
   await runClientStorageCleanup(false, false);
   await Repo.perpsTransfers.clear();
   await Repo.predictionsTransfers.clear();
@@ -243,6 +247,7 @@ export async function clearClientStorage(): Promise<void> {
  */
 export async function clearClientStorageAfterRestore(): Promise<void> {
   clearEphemeralClaimSecrets();
+  void clearStagedIMessagePackets();
   await runClientStorageCleanup(isDesktop(), true);
   await Repo.claimPackets.clear();
 }

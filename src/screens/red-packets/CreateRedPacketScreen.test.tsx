@@ -97,7 +97,7 @@ describe('CreateRedPacketScreen', () => {
     jest.clearAllMocks();
     mockQueueCreate.mockResolvedValue({
       txId: 'tx-1',
-      packId: 'pack-1',
+      packetRecord: { packId: 'pack-1' },
       shareUrls: ['https://bread.miden.xyz/claim#v=1&p=created']
     });
   });

@@ -72,7 +72,10 @@ describe('claim-links script loader', () => {
     global.fetch = jest.fn(async () => ({ ok: true, json: async () => null })) as unknown as typeof fetch;
     await expect(loadClaimPacketScript()).rejects.toThrow(ClaimPacketScriptAssetError);
 
-    global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ claimPacket: null }) })) as unknown as typeof fetch;
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ claimPacket: null })
+    })) as unknown as typeof fetch;
     await expect(loadClaimPacketScript()).rejects.toThrow(ClaimPacketScriptAssetError);
 
     global.fetch = jest.fn(async () => ({

@@ -25,7 +25,7 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
                 "imessage": MFMessageComposeViewController.canSendText() || canOpen("sms:"),
                 "telegram": canOpen("tg://msg?text=hi"),
                 "whatsapp": canOpen("whatsapp://send?text=hi"),
-                "signal": canOpen("sgnl://"),
+                "signal": true,
             ])
         }
     }
@@ -48,7 +48,10 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
             case "telegram":
                 self.openScheme(
                     call: call,
-                    nativeUrlString: self.encodedUrl("tg://msg", queryItems: [URLQueryItem(name: "text", value: body)]),
+                    nativeUrlString: self.encodedUrl(
+                        "tg://msg_url",
+                        queryItems: [URLQueryItem(name: "url", value: urlString), URLQueryItem(name: "text", value: text)]
+                    ),
                     fallbackUrlString: self.encodedUrl(
                         "https://t.me/share/url",
                         queryItems: [URLQueryItem(name: "url", value: urlString), URLQueryItem(name: "text", value: text)]
@@ -61,11 +64,7 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
                     fallbackUrlString: self.encodedUrl("https://wa.me/", queryItems: [URLQueryItem(name: "text", value: body)])
                 )
             case "signal":
-                self.openScheme(
-                    call: call,
-                    nativeUrlString: self.encodedUrl("sgnl://compose", queryItems: [URLQueryItem(name: "text", value: body)]),
-                    fallbackUrlString: nil
-                )
+                self.openSystemShareSheet(call: call, body: body, urlString: urlString)
             default:
                 call.reject("Unsupported messenger channel: \(channel)")
             }
@@ -88,11 +87,38 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
             return
         }
 
+        let encodedBody = body.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         openScheme(
             call: call,
-            nativeUrlString: encodedUrl("sms:", queryItems: [URLQueryItem(name: "body", value: body)]),
+            nativeUrlString: URL(string: "sms:&body=\(encodedBody)"),
             fallbackUrlString: nil
         )
+    }
+
+    private func openSystemShareSheet(call: CAPPluginCall, body: String, urlString: String) {
+        guard let presenter = bridge?.viewController else {
+            call.resolve(["opened": false])
+            return
+        }
+        var items: [Any] = [body]
+        if let url = URL(string: urlString) {
+            items = [body, url]
+        }
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX,
+                y: presenter.view.bounds.midY,
+                width: 1,
+                height: 1
+            )
+            popover.permittedArrowDirections = []
+        }
+        sheet.completionWithItemsHandler = { _, completed, _, _ in
+            call.resolve(["opened": completed])
+        }
+        presenter.present(sheet, animated: true)
     }
 
     private func openScheme(call: CAPPluginCall, nativeUrlString: URL?, fallbackUrlString: URL?) {
