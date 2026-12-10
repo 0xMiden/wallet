@@ -249,6 +249,24 @@ describe('PredictionsRoot', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
   });
 
+  it('shows exact equity only while balances are visible', async () => {
+    const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
+    usePredictionsStore.setState({ burnerSnapshots: { 0: { ...snapshot, spotUsdcUsd: '100.125' } } });
+
+    render(<PredictionsRoot />);
+    const equity = screen.getByTestId('predictions-portfolio-equity');
+    expect(equity).toHaveTextContent('$100.12');
+    expect(equity).toHaveAttribute('title', '$100.125');
+
+    await act(async () => {
+      await mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false });
+    });
+
+    expect(screen.getByTestId('predictions-portfolio-equity')).not.toHaveAttribute('title');
+    expect(screen.queryByTitle('$100.125')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-portfolio-equity')).not.toHaveTextContent('$100.12');
+  });
+
   it('stays on Markets when enabling Predictions after dismissing a quick trade', () => {
     usePredictionsStore.setState({
       burners: [],
