@@ -185,6 +185,7 @@ interface ScopePrefSyncState {
   onChangedSeq: number;
   confirmSeq: number;
   lastConfirmedPrefs: PredictionsPersistedPrefs | null;
+  lastConfirmedWithListener: boolean;
   confirmedScalarSeq: Partial<Record<PredictionsScalarPrefKey, number>>;
   confirmedAddressSeq: Record<string, number>;
   dirtyScalarKeys: Set<PredictionsScalarPrefKey>;
@@ -210,6 +211,7 @@ function getScopePrefSync(storageKey: string): ScopePrefSyncState {
       onChangedSeq: 0,
       confirmSeq: 0,
       lastConfirmedPrefs: null,
+      lastConfirmedWithListener: false,
       confirmedScalarSeq: {},
       confirmedAddressSeq: {},
       dirtyScalarKeys: new Set<PredictionsScalarPrefKey>(),
@@ -249,12 +251,14 @@ function resetScopeSyncState(sync: ScopePrefSyncState, confirmDefaults: boolean)
   if (confirmDefaults) {
     sync.confirmSeq += 1;
     sync.lastConfirmedPrefs = clonePrefs(DEFAULT_PREFS);
+    sync.lastConfirmedWithListener = extensionStorageListenerAttached;
     for (const k of SCALAR_PREF_KEYS) {
       sync.confirmedScalarSeq[k] = sync.confirmSeq;
     }
   } else {
     sync.onChangedSeq = 0;
     sync.lastConfirmedPrefs = null;
+    sync.lastConfirmedWithListener = false;
   }
 }
 
@@ -299,6 +303,7 @@ let prefsRetryEpoch = 0;
 let prefsRetryCount = 0;
 const MAX_PREFS_RETRIES = 4;
 const INITIAL_PREFS_RETRY_DELAY_MS = 250;
+const SLOW_PREFS_RETRY_DELAY_MS = 30_000;
 
 function clearPrefsRetry() {
   retryPrefs = undefined;
@@ -311,9 +316,10 @@ function clearPrefsRetry() {
 function confirmPrefsReadiness(
   scopeKey: string,
   sync: ScopePrefSyncState,
-  state: PredictionsStoreState
+  state: PredictionsStoreState,
+  forceRecovery = false
 ): Partial<PredictionsStoreState> {
-  const recovered = prefsRetryScopeKey === scopeKey || sync.hydrationSuperseded;
+  const recovered = prefsRetryScopeKey === scopeKey || sync.hydrationSuperseded || forceRecovery;
   sync.hydrationSuperseded = false;
   clearPrefsRetry();
   prefsDiskHydratedScopeKey = scopeKey;
@@ -362,7 +368,7 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
                 activePrefsEpoch += 1;
                 activePrefsMutationSeq += 1;
                 usePredictionsStore.setState(current => ({
-                  ...confirmPrefsReadiness(changedKey, sync, current),
+                  ...confirmPrefsReadiness(changedKey, sync, current, true),
                   ...clonePrefs(DEFAULT_PREFS)
                 }));
               }
@@ -550,6 +556,7 @@ function promoteConfirmedPrefs(
   }
   prev.builderFeeConsentedByAddress = nextAddresses;
   sync.lastConfirmedPrefs = prev;
+  sync.lastConfirmedWithListener = extensionStorageListenerAttached;
 }
 
 async function persistPrefs(storageKey: string, prefs: PredictionsPersistedPrefs): Promise<boolean> {
@@ -897,7 +904,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         state.prefsHydratedScopeKey === scopeKey &&
         prefsDiskHydratedScopeKey === scopeKey &&
         sync.pendingWrites === 0 &&
-        (!extension || (extensionStorageListenerAttached && extensionVaultBinding !== null))
+        (!extension || (sync.lastConfirmedWithListener && extensionVaultBinding !== null))
       ) {
         return;
       }
@@ -975,31 +982,43 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
           }));
         } catch {
           if (!isCurrent() || sync.writeEpoch !== startWriteEpoch) return;
-          if (sync.lastConfirmedPrefs && (!extension || extensionVaultBinding !== null)) {
+          const canUseConfirmedPrefs = !extension || (sync.lastConfirmedWithListener && extensionVaultBinding !== null);
+          if (sync.lastConfirmedPrefs && canUseConfirmedPrefs) {
             set(current => ({
               ...confirmPrefsReadiness(scopeKey, sync, current),
               ...mergeConfirmedAndPending(sync.lastConfirmedPrefs ?? DEFAULT_PREFS, sync)
             }));
             return;
           }
-          const trusted = get().prefsHydratedScopeKey === scopeKey && prefsDiskHydratedScopeKey === scopeKey;
+          const trusted =
+            get().prefsHydratedScopeKey === scopeKey &&
+            prefsDiskHydratedScopeKey === scopeKey &&
+            canUseConfirmedPrefs;
           if (!trusted) {
+            if (extension && get().prefsHydratedScopeKey === scopeKey) {
+              prefsDiskHydratedScopeKey = null;
+              set({ prefsHydratedScopeKey: null });
+            }
             if (prefsRetryScopeKey !== scopeKey || prefsRetryEpoch !== startEpoch) {
               clearPrefsRetry();
               prefsRetryScopeKey = scopeKey;
               prefsRetryEpoch = startEpoch;
             }
-            if (prefsRetryCount < MAX_PREFS_RETRIES && prefsRetryTimer === undefined) {
+            if (prefsRetryTimer === undefined) {
               retryPrefs = () => {
                 if (
                   prefsRetryTimer !== undefined ||
                   activePrefsEpoch !== startEpoch ||
                   get().prefsScopeKey !== scopeKey ||
-                  prefsRetryCount >= MAX_PREFS_RETRIES
+                  prefsRetryScopeKey !== scopeKey ||
+                  prefsRetryEpoch !== startEpoch
                 )
                   return;
-                const delay = INITIAL_PREFS_RETRY_DELAY_MS * 2 ** prefsRetryCount;
-                prefsRetryCount += 1;
+                const delay =
+                  prefsRetryCount < MAX_PREFS_RETRIES
+                    ? INITIAL_PREFS_RETRY_DELAY_MS * 2 ** prefsRetryCount
+                    : SLOW_PREFS_RETRY_DELAY_MS;
+                prefsRetryCount = Math.min(prefsRetryCount + 1, MAX_PREFS_RETRIES);
                 prefsRetryTimer = setTimeout(() => {
                   prefsRetryTimer = undefined;
                   if (activePrefsEpoch === startEpoch && get().prefsScopeKey === scopeKey) {
