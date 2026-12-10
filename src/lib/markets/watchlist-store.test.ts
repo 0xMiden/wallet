@@ -331,6 +331,44 @@ describe('markets watchlist store', () => {
     });
   });
 
+  it('retains a legacy star when its tombstone-only primary disappears before the locked migration read', async () => {
+    const scope = { accountPublicKey: 'acct-default', networkScope: getEffectiveNetworkName() };
+    const key = buildWatchlistStorageKey(scope.accountPublicKey, scope.networkScope);
+    const legacyKey = `${PREDICTIONS_PREFS_STORAGE_KEY}:${scope.accountPublicKey}:${scope.networkScope}`;
+    const tombstoned = { version: 1, items: [], recentSearches: [], removedLegacyKeys: ['predictions:81'] };
+    const provider = getStorageProvider();
+    await provider.set({ [key]: tombstoned, [legacyKey]: { watchlist: [81] } });
+    mockStorageProvider.get.mockResolvedValueOnce({ [key]: tombstoned }).mockImplementationOnce(async () => {
+      await provider.remove([key]);
+      return { [legacyKey]: { watchlist: [81] } };
+    });
+
+    await useMarketsWatchlistStore.getState().hydrate(scope);
+
+    const persisted = (await provider.get([key]))[key] as
+      | { migratedPredictions?: boolean; items: unknown[] }
+      | undefined;
+    expect(persisted?.migratedPredictions === true && persisted.items.length === 0).toBe(false);
+  });
+
+  it('preserves a pending snapshot when retrying the same provisional legacy membership', async () => {
+    const scope = { accountPublicKey: 'acct-default', networkScope: getEffectiveNetworkName() };
+    const key = buildWatchlistStorageKey(scope.accountPublicKey, scope.networkScope);
+    const legacyKey = `${PREDICTIONS_PREFS_STORAGE_KEY}:${scope.accountPublicKey}:${scope.networkScope}`;
+    const provider = getStorageProvider();
+    await provider.set({ [legacyKey]: { watchlist: [81] } });
+    mockStorageProvider.set.mockRejectedValueOnce(new Error('first migration put failed'));
+    const store = useMarketsWatchlistStore.getState();
+    await store.hydrate(scope);
+    const provisional = useMarketsWatchlistStore.getState().items[0];
+
+    await store.updateSnapshots({ 'predictions:81': { title: 'Refreshed legacy market' } });
+
+    expect((await provider.get([key]))[key]).toMatchObject({
+      items: [{ membershipId: provisional?.membershipId, snapshot: { title: 'Refreshed legacy market' } }]
+    });
+  });
+
   it('keeps a peer replacement snapshot while a refresh waits for watchlist hydration', async () => {
     const scope = { accountPublicKey: 'acct-default', networkScope: getEffectiveNetworkName() };
     const key = buildWatchlistStorageKey(scope.accountPublicKey, scope.networkScope);
@@ -2984,6 +3022,39 @@ describe('markets watchlist store', () => {
           .mockRejectedValueOnce(new Error('search write failed'));
         await isoStore.getState().addRecentSearch('failed-after-peer-unstar');
         expect(isoStore.getState()).toMatchObject({ items: [], recentSearches: [], legacyMigrationPending: false });
+
+        const rollbackScope = { accountPublicKey: 'acct-late-rollback-notification', networkScope: net };
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({
+          status: WS.Ready,
+          currentAccount: { publicKey: rollbackScope.accountPublicKey } as never
+        });
+        const rollbackKey = buildWatchlistStorageKey(rollbackScope.accountPublicKey, net);
+        const staleRecord = { version: 1, items: [], recentSearches: ['old'], migratedPredictions: true };
+        const lockedPeerRecord = {
+          ...staleRecord,
+          items: [{ key: 'perps:PEER', kind: 'perps', id: 'PEER', addedAt: 10 }],
+          recentSearches: ['peer']
+        };
+        disk[rollbackKey] = staleRecord;
+        await isoStore.getState().hydrate(rollbackScope);
+        disk[rollbackKey] = lockedPeerRecord;
+        let rejectRollbackPut!: (error: Error) => void;
+        putMock.mockImplementationOnce(
+          () =>
+            new Promise<void>((_, reject) => {
+              rejectRollbackPut = reject;
+            })
+        );
+        const rollback = isoStore.getState().addRecentSearch('local pending search');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        emitStorage(rollbackKey, staleRecord);
+        rejectRollbackPut(new Error('local write rejected'));
+        await rollback;
+        expect(isoStore.getState()).toMatchObject({
+          items: lockedPeerRecord.items,
+          recentSearches: lockedPeerRecord.recentSearches
+        });
 
         expect({
           optimisticReplacementTitle,
