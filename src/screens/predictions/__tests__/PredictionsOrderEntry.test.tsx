@@ -99,7 +99,10 @@ jest.mock('../usePredictionsRuntime', () => ({
 }));
 
 const TEST_PREFS_SCOPE = { accountPublicKey: 'mid1acct', networkScope: 'testnet' };
-const TEST_PREFS_SCOPE_KEY = buildPredictionsPrefsStorageKey(TEST_PREFS_SCOPE.accountPublicKey, TEST_PREFS_SCOPE.networkScope);
+const TEST_PREFS_SCOPE_KEY = buildPredictionsPrefsStorageKey(
+  TEST_PREFS_SCOPE.accountPublicKey,
+  TEST_PREFS_SCOPE.networkScope
+);
 
 async function hydrateUnacceptedTerms(builderFeeConsentedByAddress: Record<string, number> = {}) {
   await getStorageProvider().set({
