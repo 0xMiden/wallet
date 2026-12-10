@@ -68,6 +68,11 @@ function makeSnapshot(
 }
 
 describe('usePerpsStore', () => {
+  it('requires the Perps market publisher to supply its API URL', () => {
+    // @ts-expect-error applyMarkets requires the configured API URL.
+    usePerpsStore.getState().applyMarkets([]);
+  });
+
   beforeEach(() => {
     useWalletStore.setState({
       status: WalletStatus.Ready,
@@ -421,16 +426,26 @@ describe('usePerpsStore', () => {
     let listener:
       | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
       | null = null;
+    const storedPrefs: Record<string, unknown> = {};
     const mockStorage = {
       local: {
-        get: jest.fn(async (_keys?: string[]) => ({}) as Record<string, unknown>),
-        set: jest.fn(async (_items: Record<string, unknown>) => {}),
+        get: jest.fn(async () => storedPrefs),
+        set: jest.fn(async (items: Record<string, unknown>) => {
+          Object.assign(storedPrefs, items);
+        }),
         remove: jest.fn(async () => {})
       },
       onChanged: {
         addListener: jest.fn(
           (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
-            listener = fn;
+            listener = (changes, areaName) => {
+              if (areaName === 'local' && PERPS_PREFS_STORAGE_KEY in changes) {
+                const newValue = changes[PERPS_PREFS_STORAGE_KEY]?.newValue;
+                if (newValue === undefined) delete storedPrefs[PERPS_PREFS_STORAGE_KEY];
+                else storedPrefs[PERPS_PREFS_STORAGE_KEY] = newValue;
+              }
+              fn(changes, areaName);
+            };
           }
         ),
         removeListener: jest.fn()
@@ -696,11 +711,13 @@ describe('usePerpsStore', () => {
           status: WalletStatus.Ready,
           currentAccount: { publicKey: 'acct-lock-clean' } as never
         });
-        isolatedStore.getState().applyMarkets([{ coin: 'BTC', markPx: '90000' } as never]);
+        isolatedStore.getState().applyMarkets([{ coin: 'BTC', markPx: '90000' } as never], 'https://perps-a.example');
+        expect(isolatedStore.getState().marketsApiUrl).toBe('https://perps-a.example');
         isolatedStore.getState().acceptTerms('v-prelock');
         expect(isolatedStore.getState().markets).toHaveLength(1);
         isolatedWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
         expect(isolatedStore.getState().markets).toEqual([]);
+        expect(isolatedStore.getState().marketsApiUrl).toBeNull();
         expect(isolatedStore.getState().acceptedTermsVersion).toBeUndefined();
         expect(isolatedStore.getState().prefsHydrated).toBe(false);
 
@@ -819,14 +836,19 @@ describe('usePerpsStore', () => {
         | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
         | null = null;
       let releaseGet: ((val: Record<string, unknown>) => void) | null = null;
-      let holdNextGet = false;
+      let signalHeldGet: (() => void) | undefined;
+      const waitForHeldRead = () =>
+        new Promise<void>(resolve => {
+          signalHeldGet = resolve;
+        });
       const disk: Record<string, unknown> = {};
 
       const mockExt = {
         local: {
           get: jest.fn((keys: string[]) => {
-            if (holdNextGet) {
-              holdNextGet = false;
+            if (signalHeldGet) {
+              signalHeldGet();
+              signalHeldGet = undefined;
               return new Promise<Record<string, unknown>>(resolve => {
                 releaseGet = resolve;
               });
@@ -881,9 +903,9 @@ describe('usePerpsStore', () => {
 
         // 1. Pre-hydration write interrupted by Ready->Idle (with currentAccount kept) resets prefs & clears dirty state.
         isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-idle' } as never });
-        holdNextGet = true;
+        const idleReadStarted = waitForHeldRead();
         isoStore.getState().setProMode(true);
-        await Promise.resolve();
+        await idleReadStarted;
         isoWallet.setState({ status: WalletStatus.Idle, currentAccount: { publicKey: 'acct-idle' } as never });
         expect(isoStore.getState().proMode).toBe(false);
         expect(isoStore.getState().prefsHydrated).toBe(false);
@@ -898,9 +920,9 @@ describe('usePerpsStore', () => {
 
         // Next setter must not resurrect aborted dirty patch after currentAccount -> null.
         isoStore.getState().resetPrefs();
-        holdNextGet = true;
+        const nullAccountReadStarted = waitForHeldRead();
         isoStore.getState().setProMode(true);
-        await Promise.resolve();
+        await nullAccountReadStarted;
         isoWallet.setState({ status: WalletStatus.Ready, currentAccount: null });
         expect(isoStore.getState().proMode).toBe(false);
         releaseGet!({});
@@ -1002,6 +1024,253 @@ describe('usePerpsStore', () => {
         expect(addListenerSpy).toHaveBeenCalledTimes(1);
       } finally {
         jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
+  it('preserves remote slippage after the pending local write fails and Pro mode changes', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const prefsKey = PERPS_PREFS_STORAGE_KEY;
+      let disk = { proMode: false, slippageBps: 100 };
+      type PreferenceListener = (changes: Record<string, { newValue?: unknown }>, areaName: string) => void;
+      let onChanged: PreferenceListener | undefined;
+      const storage = {
+        get: jest.fn(async () => ({ [prefsKey]: disk })),
+        set: jest.fn(async (items: Record<string, typeof disk>) => {
+          disk = items[prefsKey]!;
+        }),
+        remove: jest.fn(async () => undefined)
+      };
+      jest.doMock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => true }));
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          runtime: { onMessage: { addListener: jest.fn() } },
+          storage: {
+            onChanged: {
+              addListener: (listener: PreferenceListener) => {
+                onChanged = listener;
+              }
+            }
+          }
+        }
+      }));
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-perps-race' } as never });
+        await store.getState().hydratePrefs();
+        expect(store.getState().slippageBps).toBe(100);
+        expect(onChanged).toBeDefined();
+
+        let rejectWrite!: (error: Error) => void;
+        const writeStarted = new Promise<void>(started => {
+          storage.set.mockImplementationOnce(() => {
+            started();
+            return new Promise<void>((_, reject) => {
+              rejectWrite = reject;
+            });
+          });
+        });
+        store.getState().setSlippageBps(321);
+        await writeStarted;
+        disk = { ...disk, slippageBps: 175 };
+        onChanged?.({ [prefsKey]: { newValue: disk } }, 'local');
+        expect(store.getState().slippageBps).toBe(321);
+
+        rejectWrite(new Error('temporary storage failure'));
+        store.getState().setProMode(true);
+        await store.getState().hydratePrefs();
+
+        expect(disk).toMatchObject({ proMode: true, slippageBps: 175 });
+        expect(store.getState().slippageBps).toBe(175);
+      } finally {
+        jest.dontMock('webextension-polyfill');
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
+  it('preserves a newer durable preference the current tab has not received', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const key = PERPS_PREFS_STORAGE_KEY;
+      let disk = { proMode: false, slippageBps: 100 };
+      const storage = {
+        get: jest.fn(async () => ({ [key]: disk })),
+        set: jest.fn(async (items: Record<string, typeof disk>) => {
+          disk = items[key]!;
+        }),
+        remove: jest.fn(async () => undefined)
+      };
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-perps-peer' } as never });
+        await store.getState().hydratePrefs();
+        expect(store.getState().slippageBps).toBe(100);
+
+        disk = { ...disk, slippageBps: 175 };
+        store.getState().setProMode(true);
+        await store.getState().hydratePrefs();
+
+        expect(disk).toMatchObject({ proMode: true, slippageBps: 175 });
+      } finally {
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
+  it('reads the newest durable Perps prefs after acquiring the shared storage turn', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const key = PERPS_PREFS_STORAGE_KEY;
+      let disk = { proMode: false, slippageBps: 100 };
+      const storage = {
+        get: jest.fn(async () => ({ [key]: disk })),
+        set: jest.fn(async (items: Record<string, typeof disk>) => {
+          disk = items[key]!;
+        }),
+        remove: jest.fn(async () => undefined)
+      };
+      let requestTurn!: () => void;
+      const turnRequested = new Promise<void>(resolve => {
+        requestTurn = resolve;
+      });
+      let finishPeerWrite!: () => void;
+      const peerWrite = new Promise<void>(resolve => {
+        finishPeerWrite = resolve;
+      });
+      const request = jest.fn(async (_name: string, work: () => Promise<void>) => {
+        requestTurn();
+        await peerWrite;
+        await work();
+      });
+      const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-perps-peer' } as never });
+        await store.getState().hydratePrefs();
+        expect(store.getState().slippageBps).toBe(100);
+
+        store.getState().setProMode(true);
+        await turnRequested;
+        disk = { ...disk, slippageBps: 175 };
+        finishPeerWrite();
+        await store.getState().hydratePrefs();
+
+        expect(disk).toMatchObject({ proMode: true, slippageBps: 175 });
+        expect(store.getState().slippageBps).toBe(175);
+
+        request.mockRejectedValueOnce(new Error('storage turn denied'));
+        store.getState().setSlippageBps(450);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(store.getState().slippageBps).toBe(175);
+
+        store.getState().resetPrefs();
+        storage.get.mockRejectedValueOnce(new Error('preference store unavailable after reset'));
+        store.getState().setSlippageBps(450);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(store.getState().slippageBps).toBe(PERPS_SLIPPAGE_DEFAULT_BPS);
+        expect(disk.slippageBps).toBe(175);
+      } finally {
+        if (originalLocks) {
+          Object.defineProperty(navigator, 'locks', originalLocks);
+        } else {
+          Reflect.deleteProperty(navigator, 'locks');
+        }
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
+  it('restores the confirmed preference when two optimistic edits both fail', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const key = PERPS_PREFS_STORAGE_KEY;
+      const disk = { proMode: false, slippageBps: 300 };
+      const storage = {
+        get: jest.fn(async () => ({ [key]: disk })),
+        set: jest.fn(async (_items: Record<string, unknown>) => undefined),
+        remove: jest.fn(async () => undefined)
+      };
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-perps-offline' } as never });
+        await store.getState().hydratePrefs();
+        expect(store.getState().slippageBps).toBe(300);
+
+        storage.get.mockRejectedValue(new Error('storage temporarily unavailable'));
+        storage.set.mockRejectedValue(new Error('storage temporarily unavailable'));
+        store.getState().setSlippageBps(150);
+        store.getState().setSlippageBps(425);
+        expect(store.getState().slippageBps).toBe(425);
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(store.getState().slippageBps).toBe(300);
+      } finally {
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
+  it('restores a successful older write when the newer preference write fails', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const key = PERPS_PREFS_STORAGE_KEY;
+      let disk = { proMode: false, slippageBps: 100 };
+      let releaseWrite!: () => void;
+      let signalWriteStarted!: () => void;
+      const writeStarted = new Promise<void>(resolve => {
+        signalWriteStarted = resolve;
+      });
+      const storage = {
+        get: jest.fn(async () => ({ [key]: disk })),
+        set: jest
+          .fn(async (_items: Record<string, typeof disk>): Promise<void> => {
+            throw new Error('storage temporarily unavailable');
+          })
+          .mockImplementationOnce(
+            items =>
+              new Promise<void>(resolve => {
+                releaseWrite = () => {
+                  disk = items[key]!;
+                  resolve();
+                };
+                signalWriteStarted();
+              })
+          ),
+        remove: jest.fn(async () => undefined)
+      };
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-perps-confirmed' } as never });
+        await store.getState().hydratePrefs();
+
+        store.getState().setSlippageBps(150);
+        await writeStarted;
+        store.getState().setSlippageBps(425);
+        expect(store.getState().slippageBps).toBe(425);
+        storage.get.mockRejectedValue(new Error('storage temporarily unavailable'));
+
+        releaseWrite();
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(disk.slippageBps).toBe(150);
+        expect(store.getState().slippageBps).toBe(150);
+      } finally {
         jest.dontMock('lib/platform/storage-adapter');
       }
     });

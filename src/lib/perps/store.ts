@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
+import { inStorageTurn } from 'lib/miden/front/storage';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import { subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
 import { isExtension } from 'lib/platform';
@@ -21,10 +22,15 @@ export interface PerpsPersistedPrefs {
 }
 
 let perpsLockEpoch = 0;
+let perpsExposureResetEpoch = 0;
 
 /** Returns a monotonic epoch incremented whenever Perps store resets on lock or account switch. */
 export function getPerpsLockEpoch(): number {
   return perpsLockEpoch;
+}
+
+export function getPerpsExposureResetEpoch(): number {
+  return perpsExposureResetEpoch;
 }
 
 const activeWsResetHooks = new Set<() => void>();
@@ -84,6 +90,8 @@ const DEFAULT_PERPS_PREFS: PerpsPrefsSnapshot = {
   hasRestoredBurners: false
 };
 
+let confirmedPrefs: PerpsPrefsSnapshot = { ...DEFAULT_PERPS_PREFS };
+
 const PERPS_PREF_KEYS: readonly PerpsPrefKey[] = [
   'proMode',
   'slippageBps',
@@ -119,6 +127,7 @@ function resetPerpsPrefSyncState(): void {
   prefsResetEpoch += 1;
   pendingPrefsWrites = 0;
   dirtyPrefKeys.clear();
+  confirmedPrefs = { ...DEFAULT_PERPS_PREFS };
   for (const key of PERPS_PREF_KEYS) {
     delete pendingPrefPatch[key];
     lastMutatedSeq[key] = 0;
@@ -148,6 +157,7 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
             } else {
               const normalized = normalizeStoredPrefs(change.newValue);
               const patch: Partial<PerpsPrefsSnapshot> = {};
+              confirmedPrefs = normalized;
               for (const key of PERPS_PREF_KEYS) {
                 if (!dirtyPrefKeys.has(key)) {
                   assignPrefField(patch, normalized, key);
@@ -232,6 +242,32 @@ async function persistPrefs(prefs: PerpsPersistedPrefs): Promise<boolean> {
   }
 }
 
+async function readStoredPrefs(): Promise<PerpsPrefsSnapshot | undefined> {
+  try {
+    const res = await getStorageProvider().get([PERPS_PREFS_STORAGE_KEY]);
+    return normalizeStoredPrefs(res?.[PERPS_PREFS_STORAGE_KEY]);
+  } catch {
+    return undefined;
+  }
+}
+
+function restoreInitiatingPref(
+  key: PerpsPrefKey,
+  callSeq: number,
+  enqueuedEpoch: number,
+  recovery: PerpsPrefsSnapshot | undefined
+): void {
+  if (enqueuedEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+  if (!dirtyPrefKeys.has(key) || lastMutatedSeq[key] !== callSeq) return;
+  const source = recovery ?? confirmedPrefs;
+  const patch: Partial<PerpsPrefsSnapshot> = {};
+  assignPrefField(patch, source, key);
+  assignPrefField(confirmedPrefs, source, key);
+  dirtyPrefKeys.delete(key);
+  delete pendingPrefPatch[key];
+  usePerpsStore.setState(patch);
+}
+
 function clearSettledDirtyPrefs(
   flushedKeys: readonly PerpsPrefKey[],
   seqSnapshot: Partial<Record<PerpsPrefKey, number>>,
@@ -256,8 +292,6 @@ function mutateAndPersistPref(
   set(patch);
   const callSeq = ++prefsMutationSeq;
   lastMutatedSeq[key] = callSeq;
-  const callKeys = [key] as const;
-  const callSeqSnapshot: Partial<Record<PerpsPrefKey, number>> = { [key]: callSeq };
   dirtyPrefKeys.add(key);
   assignPrefField(pendingPrefPatch, extractPrefsFromState(get()), key);
   void ensureExtensionStorageListener();
@@ -272,51 +306,52 @@ function mutateAndPersistPref(
         return;
       }
 
-      let base: PerpsPrefsSnapshot;
-      if (!prefsDiskHydrated) {
-        const startOnChangedSeq = prefsOnChangedSeq;
-        try {
-          const res = await getStorageProvider().get([PERPS_PREFS_STORAGE_KEY]);
-          if (enqueuedEpoch !== prefsResetEpoch) return;
-          if (isPerpsWalletScopeDisallowed()) {
-            clearSettledDirtyPrefs(Array.from(dirtyPrefKeys), { ...lastMutatedSeq }, enqueuedEpoch);
-            return;
-          }
-          base =
-            prefsOnChangedSeq !== startOnChangedSeq
-              ? extractPrefsFromState(get())
-              : normalizeStoredPrefs(res?.[PERPS_PREFS_STORAGE_KEY]);
-        } catch {
-          clearSettledDirtyPrefs(callKeys, callSeqSnapshot, enqueuedEpoch);
+      await inStorageTurn(PERPS_PREFS_STORAGE_KEY, async () => {
+        if (enqueuedEpoch !== prefsResetEpoch || dirtyPrefKeys.size === 0) return;
+        if (isPerpsWalletScopeDisallowed()) {
+          clearSettledDirtyPrefs(Array.from(dirtyPrefKeys), { ...lastMutatedSeq }, enqueuedEpoch);
           return;
         }
-      } else {
-        base = extractPrefsFromState(get());
-      }
 
-      if (enqueuedEpoch !== prefsResetEpoch || dirtyPrefKeys.size === 0) return;
-      if (isPerpsWalletScopeDisallowed()) {
-        clearSettledDirtyPrefs(Array.from(dirtyPrefKeys), { ...lastMutatedSeq }, enqueuedEpoch);
-        return;
-      }
-
-      const seqSnapshot = { ...lastMutatedSeq };
-      const flushedKeys = Array.from(dirtyPrefKeys);
-      const nextPrefs: PerpsPrefsSnapshot = { ...base };
-      const patchSource: PerpsPrefsSnapshot = { ...DEFAULT_PERPS_PREFS, ...pendingPrefPatch };
-      for (const dirtyKey of flushedKeys) {
-        if (dirtyKey in pendingPrefPatch) {
-          assignPrefField(nextPrefs, patchSource, dirtyKey);
+        const startOnChangedSeq = prefsOnChangedSeq;
+        const readSnapshot = await readStoredPrefs();
+        if (enqueuedEpoch !== prefsResetEpoch || dirtyPrefKeys.size === 0) return;
+        if (isPerpsWalletScopeDisallowed()) {
+          clearSettledDirtyPrefs(Array.from(dirtyPrefKeys), { ...lastMutatedSeq }, enqueuedEpoch);
+          return;
         }
-      }
+        if (!readSnapshot) {
+          restoreInitiatingPref(key, callSeq, enqueuedEpoch, undefined);
+          return;
+        }
 
-      const persisted = await persistPrefs(nextPrefs);
-      if (persisted) {
-        clearSettledDirtyPrefs(flushedKeys, seqSnapshot, enqueuedEpoch);
-      } else {
-        clearSettledDirtyPrefs(callKeys, callSeqSnapshot, enqueuedEpoch);
-      }
+        if (prefsOnChangedSeq === startOnChangedSeq) confirmedPrefs = readSnapshot;
+
+        const seqSnapshot = { ...lastMutatedSeq };
+        const flushedKeys = Array.from(dirtyPrefKeys);
+        const nextPrefs: PerpsPrefsSnapshot = { ...confirmedPrefs };
+        const patchSource: PerpsPrefsSnapshot = { ...DEFAULT_PERPS_PREFS, ...pendingPrefPatch };
+        for (const dirtyKey of flushedKeys) {
+          if (dirtyKey in pendingPrefPatch) {
+            assignPrefField(nextPrefs, patchSource, dirtyKey);
+          }
+        }
+
+        const persisted = await persistPrefs(nextPrefs);
+        if (persisted) {
+          if (enqueuedEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+          confirmedPrefs = nextPrefs;
+          clearSettledDirtyPrefs(flushedKeys, seqSnapshot, enqueuedEpoch);
+          return;
+        }
+
+        if (enqueuedEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+        const recoverySeq = prefsOnChangedSeq;
+        const recovery = await readStoredPrefs();
+        restoreInitiatingPref(key, callSeq, enqueuedEpoch, prefsOnChangedSeq === recoverySeq ? recovery : undefined);
+      });
     })
+    .catch(() => restoreInitiatingPref(key, callSeq, enqueuedEpoch, undefined))
     .finally(() => {
       if (enqueuedEpoch === prefsResetEpoch) {
         pendingPrefsWrites = Math.max(0, pendingPrefsWrites - 1);
@@ -355,14 +390,14 @@ export interface PerpsStoreState {
   closeOnly: boolean;
   exposureChecking: boolean;
 
-  hydratePrefs: () => Promise<void>;
+  hydratePrefs: () => Promise<boolean>;
   resetPrefs: () => void;
   setHydratedAccountPublicKey: (publicKey: string | null, apiUrl?: string | null) => void;
   setExposureHydrated: (hydrated: boolean) => void;
   hydrateBurners: (burners: PerpsBurnerMetadata[]) => void;
   setActiveBurner: (index: number) => void;
   applyBurnerSnapshot: (snapshot: PerpsBurnerAccountSnapshot) => void;
-  applyMarkets: (markets: PerpsMarket[], apiUrl?: string | null) => void;
+  applyMarkets: (markets: PerpsMarket[], apiUrl: string) => void;
   applyMids: (mids: Record<string, string>) => void;
   applyOrderBook: (book: L2BookSnapshot) => void;
   applyCandles: (key: string, bars: CandleBar[]) => void;
@@ -411,23 +446,23 @@ export const usePerpsStore = create<PerpsStoreState>()(
     exposureChecking: true,
 
     async hydratePrefs() {
-      if (isPerpsWalletScopeDisallowed()) return;
+      if (isPerpsWalletScopeDisallowed()) return false;
       const resetEpoch = prefsResetEpoch;
       const attachPromise = ensureExtensionStorageListener();
       if (attachPromise) {
         await attachPromise;
-        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return false;
       }
       while (pendingPrefsWrites > 0) {
         await prefsWriteChain;
-        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return false;
       }
       const seqSnapshot = { ...lastMutatedSeq };
 
       const startOnChangedSeq = prefsOnChangedSeq;
       try {
         const res = await getStorageProvider().get([PERPS_PREFS_STORAGE_KEY]);
-        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return false;
         if (prefsOnChangedSeq !== startOnChangedSeq) {
           prefsDiskHydrated = true;
           set({ prefsHydrated: true });
@@ -440,19 +475,22 @@ export const usePerpsStore = create<PerpsStoreState>()(
             if (lastMutatedSeq[key] !== seqSnapshot[key]) continue;
             if (!hasStoredPrefs && !prefsDiskHydrated && lastMutatedSeq[key] > 0) continue;
             assignPrefField(patch, normalized, key);
+            assignPrefField(confirmedPrefs, normalized, key);
           }
           prefsDiskHydrated = true;
           set({ ...patch, prefsHydrated: true });
         }
         while (pendingPrefsWrites > 0) {
           await prefsWriteChain;
-          if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+          if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return false;
         }
+        return true;
       } catch {
         // Settle UI readiness without trusting unhydrated defaults on subsequent writes.
         if (resetEpoch === prefsResetEpoch && !isPerpsWalletScopeDisallowed()) {
           set({ prefsHydrated: true });
         }
+        return false;
       }
     },
 
@@ -520,8 +558,8 @@ export const usePerpsStore = create<PerpsStoreState>()(
       });
     },
 
-    applyMarkets(markets, apiUrl = null) {
-      set({ markets, marketsApiUrl: apiUrl ?? null });
+    applyMarkets(markets, apiUrl) {
+      set({ markets, marketsApiUrl: apiUrl });
     },
 
     applyMids(mids) {
@@ -647,8 +685,13 @@ if (typeof useWalletStore?.subscribe === 'function') {
   );
 }
 
-onStorageCleared(() => {
+function resetPerpsExposure(): void {
+  perpsExposureResetEpoch += 1;
   usePerpsStore.getState().resetOnLock();
+}
+
+onStorageCleared(() => {
+  resetPerpsExposure();
   usePerpsStore.getState().resetPrefs();
   if (!isPerpsWalletScopeDisallowed()) {
     prefsDiskHydrated = true;
@@ -656,8 +699,6 @@ onStorageCleared(() => {
   }
 });
 if (typeof subscribeEffectiveEndpoints === 'function') {
-  subscribeEffectiveEndpoints(() => {
-    usePerpsStore.getState().resetOnLock();
-  });
+  subscribeEffectiveEndpoints(resetPerpsExposure);
 }
 void ensureExtensionStorageListener();
