@@ -623,6 +623,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     ['bound extension', 'locked write'],
     ['bound extension', 'rejected write'],
     ['bound extension', 'concurrent read'],
+    ['bound extension', 'concurrent deletion'],
     ['desktop', 'exhausted retries']
   ])('%s recovers mounted exposure through a %s after a preference read failure', async (runtime, recovery) => {
     const mode = jest.spyOn(platform, 'isExtension').mockReturnValue(runtime !== 'desktop');
@@ -710,7 +711,8 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       const beforeRecovery = usePredictionsStore.getState().prefsRecoveryGeneration;
       let releaseFirstRead!: (value: Record<string, unknown>) => void;
       let releaseSecondRead: ((value: Record<string, unknown>) => void) | undefined;
-      if (recovery === 'concurrent read') {
+      const deleting = recovery === 'concurrent deletion';
+      if (recovery === 'concurrent read' || deleting) {
         getSpy
           .mockImplementationOnce(
             () =>
@@ -751,7 +753,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       } else if (writesPreferences) {
         if (recovery === 'rejected write') put.mockRejectedValueOnce(new Error('preference write rejected'));
         act(() => usePredictionsStore.getState().setProMode(false));
-      } else if (recovery === 'concurrent read') {
+      } else if (recovery === 'concurrent read' || deleting) {
         const screenHydration = usePredictionsStore
           .getState()
           .hydratePrefs({ accountPublicKey: account, networkScope: 'mainnet' });
@@ -760,6 +762,12 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
         });
         if (releaseSecondRead) {
           checkingBeforeCurrentRead = usePredictionsStore.getState().exposureChecking;
+          if (deleting) {
+            expect(checkingBeforeCurrentRead).toBe(true);
+            delete disk[scopeKey];
+            const [notify] = jest.mocked(browser.storage.onChanged.addListener).mock.calls.at(-1)!;
+            act(() => notify({ [scopeKey]: { newValue: undefined } }, 'local'));
+          }
           await act(async () => {
             releaseSecondRead?.(disk);
             await screenHydration;
@@ -769,6 +777,15 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
         }
       } else if (exhausted) {
         await act(async () => jest.advanceTimersByTimeAsync(10_000));
+      }
+      if (deleting) {
+        expect(checkingBeforeCurrentRead).toBe(true);
+        expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(scopeKey);
+        await waitFor(() => expect(usePredictionsStore.getState().exposureChecking).toBe(false), { timeout: 1_000 });
+        expect(usePredictionsStore.getState().hasAnyExposure).toBe(false);
+        expect(predictionsListBurners).not.toHaveBeenCalled();
+        unmount();
+        return;
       }
       await waitFor(() => expect(usePredictionsStore.getState().hasAnyExposure).toBe(!exhausted), { timeout: 2_500 });
       expect(put).toHaveBeenCalledTimes(writesPreferences ? 1 : 0);
