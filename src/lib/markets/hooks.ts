@@ -152,10 +152,10 @@ export function useEnsurePublicMarketQuotes({
     const apiUrl = perpsApiUrl;
     if (inFlightPublicPerpsKeys.has(apiUrl)) return undefined;
     inFlightPublicPerpsKeys.add(apiUrl);
-    const infoClient = buildPerpsInfoClient({ apiUrl });
-    void infoClient
-      .fetchMetaAndAssetCtxs()
-      .then(({ markets }) => {
+    void (async () => {
+      try {
+        const infoClient = buildPerpsInfoClient({ apiUrl });
+        const { markets } = await infoClient.fetchMetaAndAssetCtxs();
         if (useWalletStore.getState().status !== WalletStatus.Ready) return;
         const currentSnapshot = getBridgeConfigSnapshot();
         const currentCfg = selectPerpsConfig(currentSnapshot);
@@ -178,13 +178,12 @@ export function useEnsurePublicMarketQuotes({
         if (stillCanOpen && currentUrl === apiUrl && !alreadyPopulated && markets.length > 0) {
           usePerpsStore.getState().applyMarkets(markets, apiUrl);
         }
-      })
-      .catch(error => {
+      } catch (error) {
         console.warn('[markets] public Perps quote refresh failed:', error);
-      })
-      .finally(() => {
+      } finally {
         inFlightPublicPerpsKeys.delete(apiUrl);
-      });
+      }
+    })();
     return undefined;
   }, [bridgeConfig, canOpenPerps, hasPerpsMarkets, needsPerps, perpsApiUrl, perpsCfg, walletStatus]);
 
@@ -200,14 +199,15 @@ export function useEnsurePublicMarketQuotes({
     const key = `${venueId}|${apiUrl}`;
     if (inFlightPublicPredictionsKeys.has(key)) return undefined;
     inFlightPublicPredictionsKeys.add(key);
-    const venueClient = createPredictionVenueClient(venueId, {
-      apiUrl,
-      wsUrl,
-      signer: buildWalletPredictionsSigner()
-    });
-    void venueClient
-      .fetchMarkets()
-      .then(snap => {
+    void (async () => {
+      let venueClient: ReturnType<typeof createPredictionVenueClient> | undefined;
+      try {
+        venueClient = createPredictionVenueClient(venueId, {
+          apiUrl,
+          wsUrl,
+          signer: buildWalletPredictionsSigner()
+        });
+        const snap = await venueClient.fetchMarkets();
         if (useWalletStore.getState().status !== WalletStatus.Ready) return;
         const currentSnapshot = getBridgeConfigSnapshot();
         const currentCfg = selectPredictionsConfig(currentSnapshot);
@@ -234,14 +234,13 @@ export function useEnsurePublicMarketQuotes({
         if (stillCanOpen && currentKey === key && !alreadyPopulated && snap.outcomes.length > 0) {
           usePredictionsStore.getState().applyMarkets(snap.outcomes, snap.groups, apiUrl);
         }
-      })
-      .catch(error => {
+      } catch (error) {
         console.warn('[markets] public Predictions quote refresh failed:', error);
-      })
-      .finally(() => {
-        venueClient.dispose?.();
+      } finally {
+        venueClient?.dispose?.();
         inFlightPublicPredictionsKeys.delete(key);
-      });
+      }
+    })();
     return undefined;
   }, [
     bridgeConfig,
