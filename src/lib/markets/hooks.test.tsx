@@ -926,7 +926,7 @@ describe('markets privacy & public quote hooks', () => {
     selectPerpsConfig.mockReturnValue(null);
     selectPredictionsConfig.mockReturnValue(null);
     usePerpsStore.getState().applyMarkets([{ coin: 'NULL-NET', markPx: '10' }] as never, null);
-    usePredictionsStore.getState().applyMarkets([{ outcomeId: 888, title: 'Null Net' }] as never, [], null);
+    usePredictionsStore.setState({ markets: [{ outcomeId: 888, title: 'Null Net' }] as never, marketsApiUrl: null });
 
     const nullPub = renderHook(() => usePublicMarketsCatalog());
     const nullPriv = renderHook(() => useMarketsCatalog());
