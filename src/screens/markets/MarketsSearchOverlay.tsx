@@ -7,7 +7,7 @@ import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, SectionHeader } from 'components/ui';
-import { buildCanonicalWatchlistSnapshot, resolvePerpsChange24hPct } from 'lib/markets/selectors';
+import { buildCanonicalWatchlistSnapshot, resolvePerpsChange24hPct, resolvePerpsDisplayPrice } from 'lib/markets/selectors';
 import {
   compareFiniteValues,
   deltaTextToneClass,
@@ -328,7 +328,7 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
                 {perpsGroup.map(({ key, perp }) => {
                   const ticker = t('marketsPerpTicker', { coin: perp.coin });
                   const leverageLabel = t('marketsMaxLeverageBadge', { leverage: perp.maxLeverage });
-                  const priceText = formatPriceOrDash(perp.markPx);
+                  const priceText = formatPriceOrDash(resolvePerpsDisplayPrice(perp));
                   const changePct = resolvePerpsChange24hPct(perp);
                   const deltaText = formatSignedDeltaPct(changePct, 2);
                   const deltaClass = deltaTextToneClass(changePct);
