@@ -284,18 +284,53 @@ describe('alerts persisted store', () => {
       expect(isoStoreMod.useAlertsStore.getState().pendingMismatchAccount).toBe('pk_keep_mismatch');
       expect(isoStoreMod.useAlertsStore.getState().preferences).toBe(prefsBeforeSelfEcho);
 
-      // External realm update ALSO preserves pendingMismatchAccount while applying external data
-      const externalPayload = {
-        ...(savedRaw as Record<string, unknown>),
+      // External realm update omitting pendingMismatchAccount (legacy payload) preserves in-memory pendingMismatchAccount
+      const { pendingMismatchAccount: _omittedMismatch, ...legacySaved } = savedRaw as Record<string, unknown>;
+      const legacyExternalPayload = {
+        ...legacySaved,
         writerId: 'other_realm_writer',
         writeSeq: 999
       };
-      mockStorage.set(ALERTS_STORE_STORAGE_KEY, externalPayload);
+      mockStorage.set(ALERTS_STORE_STORAGE_KEY, legacyExternalPayload);
       for (const listener of isoListeners) {
-        listener({ [ALERTS_STORE_STORAGE_KEY]: { newValue: externalPayload } }, 'local');
+        listener({ [ALERTS_STORE_STORAGE_KEY]: { newValue: legacyExternalPayload } }, 'local');
       }
       for (let i = 0; i < 6; i++) await Promise.resolve();
       expect(isoStoreMod.useAlertsStore.getState().pendingMismatchAccount).toBe('pk_keep_mismatch');
+
+      // External realm update with explicit pendingMismatchAccount: null clears stale in-memory mismatch
+      const clearedExternalPayload = {
+        ...(savedRaw as Record<string, unknown>),
+        pendingMismatchAccount: null,
+        writerId: 'other_realm_writer',
+        writeSeq: 1000
+      };
+      mockStorage.set(ALERTS_STORE_STORAGE_KEY, clearedExternalPayload);
+      for (const listener of isoListeners) {
+        listener({ [ALERTS_STORE_STORAGE_KEY]: { newValue: clearedExternalPayload } }, 'local');
+      }
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(isoStoreMod.useAlertsStore.getState().pendingMismatchAccount).toBeNull();
+
+      // Empty storage hydrate still preserves pendingMismatchAccount set before hydrate completed
+      isoStoreMod.useAlertsStore.getState().setPendingMismatchAccount('pk_before_empty_hydrate');
+      mockStorage.delete(ALERTS_STORE_STORAGE_KEY);
+      await isoStoreMod.useAlertsStore.getState().hydrate();
+      expect(isoStoreMod.useAlertsStore.getState().pendingMismatchAccount).toBe('pk_before_empty_hydrate');
+
+      // Explicit non-empty pendingMismatchAccount from external window updates local state cleanly
+      const updatedExternalPayload = {
+        ...(savedRaw as Record<string, unknown>),
+        pendingMismatchAccount: 'pk_external_set',
+        writerId: 'other_realm_writer',
+        writeSeq: 1001
+      };
+      mockStorage.set(ALERTS_STORE_STORAGE_KEY, updatedExternalPayload);
+      for (const listener of isoListeners) {
+        listener({ [ALERTS_STORE_STORAGE_KEY]: { newValue: updatedExternalPayload } }, 'local');
+      }
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(isoStoreMod.useAlertsStore.getState().pendingMismatchAccount).toBe('pk_external_set');
     });
     if (origChrome !== undefined) (globalThis as { chrome?: unknown }).chrome = origChrome;
     else delete (globalThis as { chrome?: unknown }).chrome;

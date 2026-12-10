@@ -386,10 +386,18 @@ export const useAlertsStore = create<AlertsStoreState>()(
       try {
         const stored = await getStorageProvider().get([ALERTS_STORE_STORAGE_KEY]);
         if (epochAtStart !== lifecycleEpoch) return;
-        const normalized = normalizePersistedPayload(stored?.[ALERTS_STORE_STORAGE_KEY]);
+        const rawStored = stored?.[ALERTS_STORE_STORAGE_KEY];
+        const normalized = normalizePersistedPayload(rawStored);
+        const hasExplicitPendingMismatch = Boolean(
+          rawStored &&
+            typeof rawStored === 'object' &&
+            Object.prototype.hasOwnProperty.call(rawStored, 'pendingMismatchAccount')
+        );
         set(state => ({
           ...normalized,
-          pendingMismatchAccount: normalized.pendingMismatchAccount ?? state.pendingMismatchAccount,
+          pendingMismatchAccount: hasExplicitPendingMismatch
+            ? normalized.pendingMismatchAccount
+            : state.pendingMismatchAccount,
           hydrated: true
         }));
       } catch {
