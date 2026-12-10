@@ -19,7 +19,7 @@ import {
   hasCustomEndpointOverride
 } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
-import { getBridgeConfigSnapshot, subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectRewardsConfig } from 'lib/remote-config/values';
 import { useRewardsStore } from 'lib/rewards/store';
 import { formatRewardsTierLabel, tierForPoints } from 'lib/rewards/tiers';
@@ -42,14 +42,9 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
   );
   const identityCurrent = ready && account?.publicKey === scope.accountId && scopeCurrent;
   const network = identityCurrent ? networks?.find(item => item.id === scope.network) : undefined;
-  const bridgeSnapshot = useSyncExternalStore(subscribeBridgeConfig, () =>
-    typeof getBridgeConfigSnapshot === 'function' ? getBridgeConfigSnapshot() : null
-  );
+  const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const rewardsConfig = selectRewardsConfig(bridgeSnapshot);
-  const hasOverride =
-    typeof hasCustomEndpointOverride === 'function' && typeof getActiveOverride === 'function'
-      ? hasCustomEndpointOverride(getActiveOverride())
-      : false;
+  const hasOverride = hasCustomEndpointOverride(getActiveOverride());
   const rewardsHydrated = useRewardsStore(state => state.isHydrated);
   const rewardsState = useRewardsStore(state => state.state);
   const rewardsQuests = useRewardsStore(state => state.quests);

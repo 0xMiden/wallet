@@ -33,21 +33,23 @@ const networks = [
 ];
 let effectiveNetwork = 'testnet';
 let effectiveRpc = 'https://test.rpc.private';
+let mockCustomEndpointOverride = false;
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => effectiveNetwork,
-  getEffectiveRpcUrl: () => effectiveRpc
+  getEffectiveRpcUrl: () => effectiveRpc,
+  getActiveOverride: () => (mockCustomEndpointOverride ? { rpcUrl: 'https://custom.rpc' } : null),
+  hasCustomEndpointOverride: (override: unknown) => Boolean(override)
 }));
 jest.mock('lib/miden/front/storage', () => ({
   usePassiveStorage: (_key: string, defaultValue: string) => [defaultValue, jest.fn()]
 }));
-const mockBridgeConfigListeners = new Set<() => void>();
-jest.mock('lib/remote-config/runtime', () => ({
-  subscribeBridgeConfig: (listener: () => void) => {
-    mockBridgeConfigListeners.add(listener);
-    return () => {
-      mockBridgeConfigListeners.delete(listener);
-    };
-  }
+let mockRewardsEnabled = true;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBridgeConfigSnapshot: () => ({
+    status: 'ready',
+    network: effectiveNetwork,
+    config: { rewards: { enabled: mockRewardsEnabled } }
+  })
 }));
 let mockHasUnreadActivity = false;
 jest.mock('app/hooks/useHasUnreadActivity', () => ({
@@ -61,7 +63,8 @@ beforeEach(() => {
   mockHasUnreadActivity = false;
   effectiveNetwork = 'testnet';
   effectiveRpc = 'https://test.rpc.private';
-  mockBridgeConfigListeners.clear();
+  mockCustomEndpointOverride = false;
+  mockRewardsEnabled = true;
   useWalletStore.setState({
     status: WalletStatus.Ready,
     currentAccount: personal,
@@ -201,4 +204,49 @@ it('gates command-rewards-pill on Mainnet + rewards store hydration without flas
   const pill = screen.getByTestId('command-rewards-pill');
   expect(pill).toBeInTheDocument();
   expect(pill).toHaveTextContent('rewardsTitleSilver');
+});
+
+it('hides command-rewards-pill after hydration when rewards are disabled or a custom endpoint override is active', () => {
+  effectiveNetwork = 'mainnet';
+  effectiveRpc = 'https://rpc.mainnet.miden.io';
+  const mainnetScope: AccountScope = {
+    accountId: personal.publicKey,
+    network: 'mainnet',
+    rpcUrl: 'https://rpc.mainnet.miden.io'
+  };
+  useWalletStore.setState({
+    status: WalletStatus.Ready,
+    currentAccount: personal,
+    networks: [{ id: 'mainnet', name: 'Mainnet', rpcBaseURL: 'https://rpc.mainnet.miden.io', autoSync: true }],
+    selectedNetworkId: 'mainnet'
+  });
+  useRewardsStore.setState({
+    isHydrated: true,
+    state: { tierId: 'silver', totalPoints: 2500 } as any,
+    quests: []
+  });
+
+  const { rerender } = render(
+    <Dialog.Root>
+      <CommandHeader scope={mainnetScope} />
+    </Dialog.Root>
+  );
+  expect(screen.getByTestId('command-rewards-pill')).toBeInTheDocument();
+
+  mockRewardsEnabled = false;
+  rerender(
+    <Dialog.Root>
+      <CommandHeader scope={mainnetScope} />
+    </Dialog.Root>
+  );
+  expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+
+  mockRewardsEnabled = true;
+  mockCustomEndpointOverride = true;
+  rerender(
+    <Dialog.Root>
+      <CommandHeader scope={mainnetScope} />
+    </Dialog.Root>
+  );
+  expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
 });
