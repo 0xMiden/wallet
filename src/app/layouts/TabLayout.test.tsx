@@ -194,12 +194,12 @@ jest.mock('components/ui', () => ({
     if (mockRealBottomNav) {
       const { BottomNav } = jest.requireActual<typeof import('components/ui/BottomNav')>('components/ui/BottomNav');
       return (
-          <div data-testid="bottom-nav">
-            <BottomNav {...props} />
-          </div>
-        );
-      }
-      return (
+        <div data-testid="bottom-nav">
+          <BottomNav {...props} />
+        </div>
+      );
+    }
+    return (
       <div data-testid="bottom-nav" data-active={activeId} className={className}>
         {items.map((it: any) => (
           <button
