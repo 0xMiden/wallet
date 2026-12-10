@@ -3,6 +3,7 @@ import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { useTranslation } from 'react-i18next';
 
 import { IconName } from 'app/icons/v2';
+import { useTabActive } from 'app/layouts/page-active';
 import { useFlowPresentation, useCommandWorkbenchHeaderSlots } from 'components/flow/FlowPresentation';
 import {
   HeaderRule,
@@ -71,6 +72,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
     return ids;
   }, [perpsAvailable, predictionsAvailable]);
 
+  const tabActive = useTabActive();
   const [localLens, setLocalLens] = useState<MarketLensId>(() => initialLens ?? storedLens);
   const lastInitialLensRef = useRef<MarketLensId | undefined>(undefined);
 
@@ -88,9 +90,9 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
     [availableIds, setStoredLens]
   );
 
-  // Sync explicit route lenses (e.g. /perps or /markets/spot) on mount or route change without locking clicks
+  // Sync explicit route lenses (e.g. /perps or /markets/spot) on mount, route change, or TabLayout tab revisit without resetting across slide overlays
   useEffect(() => {
-    if (initialLens === undefined) {
+    if (!tabActive || initialLens === undefined) {
       lastInitialLensRef.current = undefined;
       return;
     }
@@ -99,7 +101,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
       setLocalLens(initialLens);
       setStoredLens(initialLens);
     }
-  }, [availableIds, initialLens, setStoredLens]);
+  }, [availableIds, initialLens, setStoredLens, tabActive]);
 
   // Tab reset listener (re-tapping active Markets BottomNav tab resets search and returns to default lens)
   useEffect(() => {

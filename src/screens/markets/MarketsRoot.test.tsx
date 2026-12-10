@@ -3,6 +3,7 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
+import { PageActiveContext, TabActiveContext } from 'app/layouts/page-active';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 
 import { MarketsRoot } from './MarketsRoot';
@@ -148,6 +149,62 @@ describe('MarketsRoot', () => {
     expect(screen.getByTestId('mock-perps-root')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('markets-lens-spot'));
     expect(screen.getByTestId('markets-spot-view')).toBeInTheDocument();
+  });
+
+  it('re-applies initialLens on TabLayout revisit while preserving rail selection across detail slide pop', () => {
+    mockCatalog.perpsAvailable = true;
+    mockCatalog.predictionsAvailable = true;
+    const { rerender } = render(
+      <TabActiveContext.Provider value={true}>
+        <PageActiveContext.Provider value={true}>
+          <MarketsRoot initialLens="perps" />
+        </PageActiveContext.Provider>
+      </TabActiveContext.Provider>
+    );
+
+    expect(screen.getByTestId('mock-perps-root')).toBeVisible();
+    expect(useMarketsWatchlistStore.getState().activeLens).toBe('perps');
+    fireEvent.click(screen.getByTestId('markets-lens-spot'));
+    expect(screen.getByTestId('markets-spot-view')).toBeVisible();
+    expect(screen.getByTestId('mock-perps-root')).not.toBeVisible();
+    expect(useMarketsWatchlistStore.getState().activeLens).toBe('spot');
+
+    // Detail slide covers the tab (pageActive false) then pops back (pageActive true) while tab stays active
+    rerender(
+      <TabActiveContext.Provider value={true}>
+        <PageActiveContext.Provider value={false}>
+          <MarketsRoot initialLens="perps" />
+        </PageActiveContext.Provider>
+      </TabActiveContext.Provider>
+    );
+    rerender(
+      <TabActiveContext.Provider value={true}>
+        <PageActiveContext.Provider value={true}>
+          <MarketsRoot initialLens="perps" />
+        </PageActiveContext.Provider>
+      </TabActiveContext.Provider>
+    );
+    expect(screen.getByTestId('markets-spot-view')).toBeVisible();
+    expect(useMarketsWatchlistStore.getState().activeLens).toBe('spot');
+
+    // Switching to another bottom tab and revisiting /perps resets back to initialLens="perps"
+    rerender(
+      <TabActiveContext.Provider value={false}>
+        <PageActiveContext.Provider value={false}>
+          <MarketsRoot initialLens="perps" />
+        </PageActiveContext.Provider>
+      </TabActiveContext.Provider>
+    );
+    rerender(
+      <TabActiveContext.Provider value={true}>
+        <PageActiveContext.Provider value={true}>
+          <MarketsRoot initialLens="perps" />
+        </PageActiveContext.Provider>
+      </TabActiveContext.Provider>
+    );
+    expect(screen.getByTestId('mock-perps-root')).toBeVisible();
+    expect(screen.getByTestId('markets-spot-view')).not.toBeVisible();
+    expect(useMarketsWatchlistStore.getState().activeLens).toBe('perps');
   });
 
   it('keeps MarketLensPanes mounted during search and supports desktop /, 1-4 (ignoring modifiers), and 2-step Esc', () => {
