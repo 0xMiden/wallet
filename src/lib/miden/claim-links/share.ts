@@ -5,7 +5,7 @@ import { Share } from '@capacitor/share';
 import { openUrlInNewTab } from 'app/env';
 import { isDesktop, isExtension, isIOS, isMobile } from 'lib/platform';
 
-import { parseClaimLinkUrl, redactClaimUrl, sanitizeClaimMemo } from './payload';
+import { parseClaimLinkUrl, sanitizeClaimMemo } from './payload';
 import type { ClaimPacketMode } from './types';
 
 export type RedPacketShareChannel = 'imessage' | 'telegram' | 'whatsapp' | 'signal' | 'system' | 'copy' | 'qr';
@@ -63,8 +63,8 @@ export async function stagePacketForIMessage(payload: RedPacketSharePayload): Pr
       memo: sanitizeClaimMemo(payload.memo)
     });
     return Boolean(res?.staged);
-  } catch (error) {
-    console.warn('[claim-links] stagePacketForIMessage failed:', redactClaimUrl(String(error)));
+  } catch {
+    console.warn('[claim-links] stagePacketForIMessage failed');
     return false;
   }
 }
@@ -74,8 +74,8 @@ export async function clearStagedIMessagePackets(): Promise<void> {
   if (!checkIsIOS()) return;
   try {
     await RedPacketBridge.clearStagedPackets();
-  } catch (error) {
-    console.warn('[claim-links] clearStagedIMessagePackets failed:', redactClaimUrl(String(error)));
+  } catch {
+    console.warn('[claim-links] clearStagedIMessagePackets failed');
   }
 }
 
@@ -84,8 +84,8 @@ export async function unstageIMessagePacket(packId: string): Promise<void> {
   if (!checkIsIOS() || !packId) return;
   try {
     await RedPacketBridge.unstagePacket({ packId });
-  } catch (error) {
-    console.warn('[claim-links] unstageIMessagePacket failed:', redactClaimUrl(String(error)));
+  } catch {
+    console.warn('[claim-links] unstageIMessagePacket failed');
   }
 }
 
@@ -99,10 +99,11 @@ export interface RedPacketShareAvailability {
   qr: boolean;
 }
 
-function resolveAmountHeadline(input: Pick<RedPacketSharePayload, 'url' | 'amountDisplay' | 'symbol'>): {
+function resolveAmountHeadline(input: Pick<RedPacketSharePayload, 'url' | 'amountDisplay' | 'symbol' | 'mode'>): {
   amountDisplay?: string;
   symbol?: string;
 } {
+  if (input.mode === 'individual' && !input.amountDisplay) return {};
   if (input.amountDisplay || input.symbol) {
     return { amountDisplay: input.amountDisplay, symbol: input.symbol };
   }
@@ -175,7 +176,7 @@ async function tryNativeShareSheet(
     return 'shared';
   } catch (error) {
     if (isShareCancellation(error)) return 'cancelled';
-    console.warn('[claim-links] native Share.share failed:', redactClaimUrl(String(error)));
+    console.warn('[claim-links] native Share.share failed');
     return 'unavailable';
   }
 }
@@ -193,7 +194,7 @@ async function tryNavigatorShare(
     return 'shared';
   } catch (error) {
     if (isShareCancellation(error)) return 'cancelled';
-    console.warn('[claim-links] navigator.share failed:', redactClaimUrl(String(error)));
+    console.warn('[claim-links] navigator.share failed');
     return 'unavailable';
   }
 }
@@ -204,16 +205,16 @@ async function copyText(value: string): Promise<boolean> {
       await Clipboard.write({ string: value });
       return true;
     }
-  } catch (error) {
-    console.warn('[claim-links] native clipboard failed:', redactClaimUrl(String(error)));
+  } catch {
+    console.warn('[claim-links] native clipboard failed');
   }
 
   if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     try {
       await navigator.clipboard.writeText(value);
       return true;
-    } catch (error) {
-      console.warn('[claim-links] web clipboard failed:', redactClaimUrl(String(error)));
+    } catch {
+      console.warn('[claim-links] web clipboard failed');
     }
   }
   return false;
@@ -224,8 +225,9 @@ async function openExternalShareUrl(shareUrl: string): Promise<boolean> {
     try {
       await openUrlInNewTab(shareUrl);
       return true;
-    } catch (error) {
-      console.warn('[claim-links] openUrlInNewTab failed:', redactClaimUrl(String(error)));
+    } catch {
+      console.warn('[claim-links] openUrlInNewTab failed');
+      return false;
     }
   }
 
@@ -234,20 +236,17 @@ async function openExternalShareUrl(shareUrl: string): Promise<boolean> {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('plugin:shell|open', { path: shareUrl });
       return true;
-    } catch (error) {
-      console.warn('[claim-links] tauri shell open failed:', redactClaimUrl(String(error)));
+    } catch {
+      console.warn('[claim-links] tauri shell open failed');
     }
   }
 
-  if (typeof window === 'undefined' || typeof window.open !== 'function') return false;
-  window.open(shareUrl, '_blank', 'noopener,noreferrer');
-  return true;
+  return false;
 }
 
 /**
  * Dispatches Level-1 Red Packet sharing to iMessage (iOS), Telegram, WhatsApp, Signal,
- * System Share Sheet, or Copy Clipboard. Errors are redacted before logging so link secrets
- * never hit telemetry or console logs.
+ * System Share Sheet, or Copy Clipboard. Logs contain only fixed diagnostics.
  */
 export async function shareRedPacket(
   channel: RedPacketShareChannel,
@@ -289,8 +288,8 @@ export async function shareRedPacket(
         if (res.opened) {
           return { shared: true, method: channel };
         }
-      } catch (error) {
-        console.warn('[claim-links] native shareToMessenger failed:', redactClaimUrl(String(error)));
+      } catch {
+        console.warn('[claim-links] native shareToMessenger failed');
       }
     }
 
