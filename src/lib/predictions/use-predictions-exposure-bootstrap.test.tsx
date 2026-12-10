@@ -1,10 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Address } from 'viem';
+import browser from 'webextension-polyfill';
 
 import * as Repo from 'lib/miden/repo';
 import { applyEndpointOverride, clearEndpointOverride } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { resetUserRoleRateLimiterForTests } from 'lib/perps/user-role-rate-limiter';
+import * as platform from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
@@ -16,6 +18,11 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { WalletStatus } from 'lib/shared/types';
 import { storageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
+
+jest.mock('lib/platform', () => {
+  const actual = jest.requireActual('lib/platform');
+  return { ...actual, isExtension: jest.fn(actual.isExtension) };
+});
 
 import {
   fetchPredictionBurnerAccountSnapshot,
@@ -30,6 +37,12 @@ jest.mock('lib/predictions/signing', () => ({
 jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
   createPredictionVenueClient: jest.fn()
 }));
+
+jest.mock('webextension-polyfill', () => {
+  const mock = jest.requireActual('../../../__mocks__/webextension-polyfill').default;
+  const storage = { ...mock.storage, onChanged: { addListener: jest.fn() } };
+  return { ...mock, __esModule: true, default: { ...mock, storage }, storage };
+});
 
 jest.mock('lib/miden/repo', () => {
   const rows: Array<Record<string, unknown>> = [];
@@ -602,105 +615,186 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     }
   });
 
-  it('recovers mounted exposure after a preference read failure and clears it on wallet wipe', async () => {
-    const account = 'acc-storage-clear';
-    const scopeKey = buildPredictionsPrefsStorageKey(account, 'mainnet');
-    const disk: Record<string, unknown> = {
-      [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a',
-      [scopeKey]: {
-        proMode: true,
-        acceptedTermsVersion: '2026-12-01'
-      }
-    };
-    const getSpy = jest.spyOn(getStorageProvider(), 'get').mockImplementation(async keys => {
-      const out: Record<string, unknown> = {};
-      for (const k of Array.isArray(keys) ? keys : [keys]) {
-        if (k in disk) out[k] = disk[k];
-      }
-      return out;
-    });
-
-    const predictionsListBurners = jest.fn(async () => [
-      { index: 0, address: BURNER.address, alias: 'Predictions 1', createdAt: 1 }
-    ]);
-    const dispose = jest.fn();
-    const mockClient = {
-      fetchClearinghouseState: jest.fn(async () => ({
-        marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
-        crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
-        crossMaintenanceMarginUsed: '0',
-        withdrawable: '12',
-        assetPositions: [],
-        time: 1
-      })),
-      fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [] })),
-      fetchFrontendOpenOrders: jest.fn(async () => []),
-      fetchUserRole: jest.fn(async () => 'missing' as const),
-      fetchSettledOutcomesForHoldings: jest.fn(async () => ({})),
-      fetchMarkets: jest.fn(async () => ({ outcomes: [], groups: [] })),
-      dispose
-    } as unknown as PredictionVenueClient;
-
-    (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
-    (createPredictionVenueClient as jest.Mock).mockReturnValue(mockClient);
-
-    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: account } as never });
-    const snapshot = {
-      status: 'ready',
-      network: 'mainnet',
-      config: {
-        features: { predictions: true },
-        geo: {},
-        predictions: {
-          venue: 'hyperliquid-hip4',
-          apiUrl: 'https://api.example',
-          wsBaseUrl: 'wss://api.example/ws',
-          isTestnet: false,
-          platforms: { ios: true, android: true, extension: true, desktop: true },
-          maxBuilderFeeBps: 5,
-          minOrderNotionalUsd: 10,
-          termsVersion: '2026-12-01'
+  it.each([
+    ['extension', 'timer'],
+    ['desktop', 'timer'],
+    ['bound extension', 'timer'],
+    ['bound extension', 'notification'],
+    ['bound extension', 'locked write'],
+    ['bound extension', 'rejected write'],
+    ['bound extension', 'concurrent read'],
+    ['desktop', 'exhausted retries']
+  ])('%s recovers mounted exposure through a %s after a preference read failure',
+    async (runtime, recovery) => {
+      const mode = jest.spyOn(platform, 'isExtension').mockReturnValue(runtime !== 'desktop');
+      const account = 'acc-storage-clear';
+      const scopeKey = buildPredictionsPrefsStorageKey(account, 'mainnet');
+      const disk: Record<string, unknown> = {
+        [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a',
+        [scopeKey]: {
+          proMode: true,
+          acceptedTermsVersion: '2026-12-01'
         }
-      },
-      derived: null,
-      lastFetch: null,
-      geo: { state: 'ready', allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true } }
-    } as unknown as BridgeConfigSnapshot;
-
-    try {
-      storageCleared();
-      const beforeRecovery = usePredictionsStore.getState().prefsRecoveryGeneration;
-      getSpy.mockRejectedValueOnce(new Error('temporary wallet preference read failure'));
-      const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, account, snapshot));
-      await act(async () => {
-        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      };
+      const getSpy = jest.spyOn(getStorageProvider(), 'get').mockImplementation(async keys => {
+        const out: Record<string, unknown> = {};
+        for (const k of Array.isArray(keys) ? keys : [keys]) {
+          if (k in disk) out[k] = disk[k];
+        }
+        return out;
       });
 
-      expect(getSpy).toHaveBeenCalledTimes(1);
-      expect(predictionsListBurners).not.toHaveBeenCalled();
-      await waitFor(() => expect(usePredictionsStore.getState().hasAnyExposure).toBe(true));
-      expect(usePredictionsStore.getState().prefsRecoveryGeneration).toBe(beforeRecovery + 1);
-      expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('2026-12-01');
-      expect(usePredictionsStore.getState().burnerSnapshots[0]?.perpWithdrawableUsd).toBe('12');
-      expect(usePredictionsStore.getState().exposureChecking).toBe(false);
+      const predictionsListBurners = jest.fn(async () => [
+        { index: 0, address: BURNER.address, alias: 'Predictions 1', createdAt: 1 }
+      ]);
+      const dispose = jest.fn();
+      const mockClient = {
+        fetchClearinghouseState: jest.fn(async () => ({
+          marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+          crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+          crossMaintenanceMarginUsed: '0',
+          withdrawable: '12',
+          assetPositions: [],
+          time: 1
+        })),
+        fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [] })),
+        fetchFrontendOpenOrders: jest.fn(async () => []),
+        fetchUserRole: jest.fn(async () => 'missing' as const),
+        fetchSettledOutcomesForHoldings: jest.fn(async () => ({})),
+        fetchMarkets: jest.fn(async () => ({ outcomes: [], groups: [] })),
+        dispose
+      } as unknown as PredictionVenueClient;
 
-      delete disk[scopeKey];
-      await act(async () => {
+      (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
+      (createPredictionVenueClient as jest.Mock).mockReturnValue(mockClient);
+
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: account } as never });
+      const snapshot = {
+        status: 'ready',
+        network: 'mainnet',
+        config: {
+          features: { predictions: true },
+          geo: {},
+          predictions: {
+            venue: 'hyperliquid-hip4',
+            apiUrl: 'https://api.example',
+            wsBaseUrl: 'wss://api.example/ws',
+            isTestnet: false,
+            platforms: { ios: true, android: true, extension: true, desktop: true },
+            maxBuilderFeeBps: 5,
+            minOrderNotionalUsd: 10,
+            termsVersion: '2026-12-01'
+          }
+        },
+        derived: null,
+        lastFetch: null,
+        geo: { state: 'ready', allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true } }
+      } as unknown as BridgeConfigSnapshot;
+
+      const put = jest.spyOn(getStorageProvider(), 'set');
+      try {
         storageCleared();
-        for (let i = 0; i < 10; i += 1) await Promise.resolve();
-      });
+        if (runtime === 'bound extension') {
+          const previousAccount = 'acct-initial-binding';
+          useWalletStore.setState({
+            status: WalletStatus.Ready,
+            currentAccount: { publicKey: previousAccount } as never
+          });
+          await usePredictionsStore
+            .getState()
+            .hydratePrefs({ accountPublicKey: previousAccount, networkScope: 'mainnet' });
+          useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: account } as never });
+          getSpy.mockClear();
+        }
+        const beforeRecovery = usePredictionsStore.getState().prefsRecoveryGeneration;
+        let releaseFirstRead!: (value: Record<string, unknown>) => void;
+        let releaseSecondRead!: (value: Record<string, unknown>) => void;
+        if (recovery === 'concurrent read') {
+          getSpy
+            .mockImplementationOnce(() => new Promise(resolve => { releaseFirstRead = resolve; }))
+            .mockImplementationOnce(() => new Promise(resolve => { releaseSecondRead = resolve; }));
+        } else {
+          getSpy.mockRejectedValueOnce(new Error('temporary wallet preference read failure'));
+        }
+        if (recovery === 'timer') {
+          getSpy.mockRejectedValueOnce(new Error('temporary wallet preference retry failure'));
+        } else if (recovery === 'exhausted retries') {
+          jest.useFakeTimers();
+          getSpy.mockRejectedValue(new Error('preference storage is still unavailable'));
+        }
+        const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, account, snapshot));
+        await act(async () => {
+          for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        });
 
-      expect(usePredictionsStore.getState().exposureChecking).toBe(false);
-      expect(usePredictionsStore.getState().prefsScopeKey).toBe(scopeKey);
-      expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
-      expect(usePredictionsStore.getState().hydratedAccountPublicKey).toBe(account);
-      expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+        expect(getSpy).toHaveBeenCalledTimes(1);
+        expect(predictionsListBurners).not.toHaveBeenCalled();
+        const prematureReady = usePredictionsStore.getState().prefsHydratedScopeKey;
+        if (recovery === 'notification') {
+          getSpy.mockRejectedValue(new Error('preference reads still unavailable'));
+          const [notify] = jest.mocked(browser.storage.onChanged.addListener).mock.calls.at(-1)!;
+          act(() => notify({ [scopeKey]: { newValue: disk[scopeKey] } }, 'local'));
+        } else if (recovery === 'locked write' || recovery === 'rejected write') {
+          if (recovery === 'rejected write') put.mockRejectedValueOnce(new Error('preference write rejected'));
+          act(() => usePredictionsStore.getState().setProMode(false));
+          await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+        } else if (recovery === 'concurrent read') {
+          const screenHydration = usePredictionsStore.getState().hydratePrefs({ accountPublicKey: account, networkScope: 'mainnet' });
+          await act(async () => {
+            releaseFirstRead({ ...disk, ...(releaseSecondRead ? { [scopeKey]: undefined } : {}) });
+          });
+          if (releaseSecondRead) {
+            expect(usePredictionsStore.getState().exposureChecking).toBe(true);
+            await act(async () => {
+              releaseSecondRead(disk);
+              await screenHydration;
+            });
+          } else {
+            await screenHydration;
+          }
+        } else if (recovery === 'exhausted retries') {
+          await act(async () => jest.advanceTimersByTimeAsync(10_000));
+          expect(usePredictionsStore.getState().exposureChecking).toBe(true);
+          expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBeNull();
+          expect(predictionsListBurners).not.toHaveBeenCalled();
+          unmount();
+          return;
+        }
+        await waitFor(() => expect(usePredictionsStore.getState().hasAnyExposure).toBe(true), { timeout: 2_500 });
+        expect(prematureReady).toBeNull();
+        const expectedRecovery = recovery === 'concurrent read' && !releaseSecondRead ? 0 : 1;
+        expect(usePredictionsStore.getState().prefsRecoveryGeneration).toBe(beforeRecovery + expectedRecovery);
+        expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('2026-12-01');
+        if (recovery === 'rejected write') expect(usePredictionsStore.getState().proMode).toBe(true);
+        expect(usePredictionsStore.getState().burnerSnapshots[0]?.perpWithdrawableUsd).toBe('12');
+        expect(usePredictionsStore.getState().exposureChecking).toBe(false);
 
-      unmount();
-    } finally {
-      getSpy.mockRestore();
+        if (recovery === 'notification') {
+          getSpy.mockResolvedValue({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
+        }
+        delete disk[scopeKey];
+        await act(async () => {
+          storageCleared();
+          for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        });
+
+        expect(usePredictionsStore.getState().exposureChecking).toBe(false);
+        expect(usePredictionsStore.getState().prefsScopeKey).toBe(scopeKey);
+        expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
+        expect(usePredictionsStore.getState().hydratedAccountPublicKey).toBe(account);
+        expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+        expect(usePredictionsStore.getState().burnerSnapshots).toEqual({});
+        expect(usePredictionsStore.getState().hasAnyExposure).toBe(false);
+
+        unmount();
+      } finally {
+        jest.useRealTimers();
+        put.mockRestore();
+        mode.mockRestore();
+        getSpy.mockRestore();
+      }
     }
-  });
+  );
 
   it('launches only one storage read and bootstrap attempt after internal scope mismatch reset', async () => {
     const account = 'acc-internal-reset';

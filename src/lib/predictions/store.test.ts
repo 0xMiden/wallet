@@ -1,3 +1,5 @@
+import { waitFor } from '@testing-library/react';
+
 import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
@@ -45,10 +47,16 @@ describe('Predictions Zustand store', () => {
         .hydratePrefs({ accountPublicKey: 'acct-pred-default', networkScope: 'mainnet' });
 
       expect(usePredictionsStore.getState()).toMatchObject({
-        prefsHydratedScopeKey: 'predictions_prefs_v1:acct-pred-default:mainnet',
+        prefsHydratedScopeKey: null,
         acceptedTermsVersion: undefined,
         proMode: false
       });
+      await usePredictionsStore
+        .getState()
+        .hydratePrefs({ accountPublicKey: 'acct-pred-default', networkScope: 'mainnet' });
+      expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(
+        'predictions_prefs_v1:acct-pred-default:mainnet'
+      );
     } finally {
       read.mockRestore();
     }
@@ -135,6 +143,94 @@ describe('Predictions Zustand store', () => {
     }
   });
 
+  it.each(['preference update', 'vault deletion', 'read failure'])(
+    'rejects stale cold hydration after a %s',
+    async event => {
+      await jest.isolateModulesAsync(async () => {
+        const accountPublicKey = 'acct-cold-prefs';
+        const scope = { accountPublicKey, networkScope: 'mainnet' };
+        const key = buildPredictionsPrefsStorageKey(scope.accountPublicKey, scope.networkScope);
+        const disk: Record<string, unknown> = { ...fixtureProtector, [key]: { acceptedTermsVersion: 'v-stale' } };
+        const read = async (keys: string[]) => Object.fromEntries(keys.map(name => [name, disk[name]]));
+        let release!: () => void;
+        let started!: () => void;
+        const held = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        const reading = new Promise<void>(resolve => {
+          started = resolve;
+        });
+        const storage = { get: jest.fn(read), set: jest.fn() };
+        if (event !== 'read failure') {
+          storage.get.mockImplementationOnce(async keys => {
+            const captured = await read(keys);
+            started();
+            await held;
+            return captured;
+          });
+        }
+        const addListener = jest.fn<
+          unknown,
+          [(changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void]
+        >();
+        jest.doMock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => true }));
+        jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+        jest.doMock('webextension-polyfill', () => ({
+          __esModule: true,
+          default: {
+            storage: { onChanged: { addListener } },
+            runtime: { id: 'ext-pred-cold', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+          }
+        }));
+        try {
+          const { usePredictionsStore: store } = await import('./store');
+          const { useWalletStore: wallet } = await import('lib/store');
+          wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: accountPublicKey } as never });
+          if (event === 'read failure') {
+            storage.get.mockRejectedValueOnce(new Error('temporary cold preference read failure'));
+            await store.getState().hydratePrefs(scope);
+            expect(store.getState().prefsHydratedScopeKey).toBeNull();
+            store.getState().acceptTerms('v-unverified');
+            expect(store.getState().acceptedTermsVersion).toBeUndefined();
+            expect(storage.set).not.toHaveBeenCalled();
+            store.getState().resetOnLock();
+            return;
+          }
+          const hydration = store.getState().hydratePrefs(scope);
+          await reading;
+          const [notify] = addListener.mock.calls[0]!;
+          if (event === 'vault deletion') {
+            delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
+            delete disk[key];
+            notify(
+              { [VAULT_KEY_PASSWORD_STORAGE_KEY]: { oldValue: fixtureProtector[VAULT_KEY_PASSWORD_STORAGE_KEY] } },
+              'local'
+            );
+          } else {
+            disk[key] = { acceptedTermsVersion: 'v-current' };
+            notify({ [key]: { newValue: disk[key] } }, 'local');
+          }
+          release();
+          await hydration;
+          expect(store.getState().acceptedTermsVersion).not.toBe('v-stale');
+          if (event === 'vault deletion') {
+            expect(store.getState().prefsHydratedScopeKey).toBeNull();
+            store.getState().acceptTerms('v-unverified');
+            expect(storage.set).not.toHaveBeenCalled();
+          } else {
+            await waitFor(() => expect(store.getState().acceptedTermsVersion).toBe('v-current'));
+          }
+          store.getState().resetOnLock();
+        } finally {
+          release();
+          jest.dontMock('lib/platform');
+          jest.dontMock('lib/platform/storage-adapter');
+          jest.dontMock('webextension-polyfill');
+        }
+      });
+    }
+  );
+
   it('rejects an extension preference write during a wipe before any deletion notification', async () => {
     await jest.isolateModulesAsync(async () => {
       const disk: Record<string, unknown> = { [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' };
@@ -166,6 +262,30 @@ describe('Predictions Zustand store', () => {
         wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: accountPublicKey } as never });
         await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
 
+        const showExposure = () => {
+          store.getState().applyBurnerSnapshot({
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            spotUsdcUsd: '0',
+            perpWithdrawableUsd: '12',
+            perpAccountValueUsd: '12',
+            outcomeSharesValueUsd: '0',
+            clearinghouse: null,
+            spotBalances: [],
+            holdings: [],
+            openOrders: [],
+            updatedAt: 100
+          });
+          expect(store.getState().hasAnyExposure).toBe(true);
+        };
+        const expectExposureCleared = () => {
+          expect(store.getState().burnerSnapshots).toEqual({});
+          expect(store.getState().hasAnyExposure).toBe(false);
+        };
+
+        showExposure();
         await turn(BADGE_STORAGE_KEY, async () => {
           delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
           store.getState().acceptTerms('v-before-wipe');
@@ -174,17 +294,27 @@ describe('Predictions Zustand store', () => {
         expect(disk[key]).toBeUndefined();
         expect(storage.set).not.toHaveBeenCalled();
         expect(store.getState().acceptedTermsVersion).toBeUndefined();
+        expectExposureCleared();
 
         disk[VAULT_KEY_PASSWORD_STORAGE_KEY] = 'vault-b';
+        await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
+        showExposure();
+        delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
+        await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'testnet' });
+        expectExposureCleared();
+
+        disk[VAULT_KEY_PASSWORD_STORAGE_KEY] = 'vault-c';
         disk[key] = { acceptedTermsVersion: 'v-current-wallet' };
         await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
         expect(store.getState().acceptedTermsVersion).toBe('v-current-wallet');
         expect(addListener).toHaveBeenCalledTimes(1);
+        showExposure();
         delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
         const [notify] = addListener.mock.calls[0]!;
-        notify({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: { oldValue: 'vault-b' } }, 'local');
+        notify({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: { oldValue: 'vault-c' } }, 'local');
         expect(store.getState().acceptedTermsVersion).toBeUndefined();
         expect(store.getState().prefsScopeKey).toBeNull();
+        expectExposureCleared();
       } finally {
         jest.dontMock('lib/platform');
         jest.dontMock('lib/platform/storage-adapter');
@@ -780,12 +910,13 @@ describe('Predictions Zustand store', () => {
       expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('v-local');
       expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(scopeKey);
 
-      // 3. Storage read error still settles prefsHydratedScopeKey for the current scope
+      // 3. Storage read error leaves the current scope unconfirmed
       usePredictionsStore.getState().resetOnLock();
       throwOnRead = true;
       await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctRace', networkScope: 'testnet' });
-      expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(scopeKey);
+      expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBeNull();
       throwOnRead = false;
+      usePredictionsStore.getState().resetOnLock();
     } finally {
       getSpy.mockRestore();
     }
