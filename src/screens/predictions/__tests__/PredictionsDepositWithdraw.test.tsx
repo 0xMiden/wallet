@@ -3,7 +3,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { usePredictionsStore } from 'lib/predictions/store';
-import { navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PredictionsDeposit } from '../PredictionsDeposit';
 import { PredictionsWithdraw } from '../PredictionsWithdraw';
@@ -18,8 +18,12 @@ let mockNativeAssetId: string | null = null;
 jest.mock('lib/miden-chain/native-asset', () => ({
   getNativeAssetIdSync: () => mockNativeAssetId
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
-jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  navigate: jest.fn(),
+  goBack: jest.fn()
+}));
 jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => 'mobile',
   useRegisterCommandFlowBack: jest.fn(),
@@ -1121,5 +1125,17 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       await Promise.resolve();
     });
     expect(mockSyncTransfers).toHaveBeenCalledWith('mid1acct', 29);
+  });
+
+  it('falls back to /markets/predictions on cold-open back for PredictionsDeposit and PredictionsWithdraw', () => {
+    const { unmount } = render(<PredictionsDeposit />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/predictions', HistoryAction.Replace);
+    unmount();
+
+    jest.clearAllMocks();
+    render(<PredictionsWithdraw />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/predictions', HistoryAction.Replace);
   });
 });

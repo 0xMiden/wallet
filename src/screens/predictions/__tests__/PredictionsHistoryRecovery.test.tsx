@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { scanPredictionsBurners } from 'lib/predictions/recovery/scanner';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { usePredictionsStore } from 'lib/predictions/store';
-import { navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PredictionsHistory } from '../PredictionsHistory';
 import { PredictionsRecovery } from '../PredictionsRecovery';
@@ -16,8 +16,12 @@ jest.mock('react-i18next', () => ({
     i18n: { resolvedLanguage: 'fr' }
   })
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
-jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  navigate: jest.fn(),
+  goBack: jest.fn()
+}));
 jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => 'mobile',
   useRegisterCommandFlowBack: jest.fn(),
@@ -474,5 +478,11 @@ describe('PredictionsHistory & PredictionsRecovery', () => {
       resolveHydrateRefresh();
       await Promise.resolve();
     });
+  });
+
+  it('falls back to /markets/predictions on cold-open back for PredictionsHistory', () => {
+    render(<PredictionsHistory />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenCalledWith('/markets/predictions', HistoryAction.Replace);
   });
 });

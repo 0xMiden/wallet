@@ -32,7 +32,7 @@ export interface PredictionsPositionDetailProps {
 export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ encoding }) => {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? 'en';
-  const handleBack = useBackWithFallback('/predictions');
+  const handleBack = useBackWithFallback('/markets/predictions');
   const hideBalances = useHideBalances();
 
   const { closeOnly, accountPublicKey, venueClient, refreshSnapshot } = usePredictionsRuntime();

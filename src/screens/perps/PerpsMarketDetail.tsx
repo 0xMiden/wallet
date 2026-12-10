@@ -3,6 +3,7 @@ import React, { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { useCommandWorkbenchHeaderSlots, useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
@@ -26,7 +27,7 @@ import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, CandleInterval, L2BookSnapshot } from 'lib/perps/types';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 import { cn } from 'lib/ui/util';
-import { goBack, navigate } from 'lib/woozie';
+import { navigate } from 'lib/woozie';
 import { RelatedMarketsSection } from 'screens/markets/RelatedMarketsSection';
 import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
 
@@ -71,6 +72,7 @@ export interface PerpsMarketDetailProps {
  * Mode (CandlestickChart + tap-to-fill L2 OrderBook), adapting <560px tabs to >=560px 62/38 split.
  */
 export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
+  const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
   const { closeOnly, perpsConfig, infoClient } = usePerpsRuntime();
   const command = useFlowPresentation() === 'command';
@@ -408,7 +410,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
       data-coin={coin}
       title={<span className="whitespace-nowrap">{t('perpsMarketTitle', { coin })}</span>}
       commandTitle={t('perpsMarketTitle', { coin })}
-      onBack={goBack}
+      onBack={handleBack}
       footer={footer}
       headerActions={!command ? watchAction : undefined}
     >

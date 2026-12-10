@@ -6,6 +6,7 @@ import { mutate } from 'swr';
 import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
+import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsPositionDetail } from '../PerpsPositionDetail';
 
@@ -14,7 +15,12 @@ jest.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-jest.mock('lib/woozie', () => ({ goBack: jest.fn(), navigate: jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  goBack: jest.fn(),
+  navigate: jest.fn()
+}));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
   hapticSelection: jest.fn(),
@@ -148,5 +154,18 @@ describe('PerpsPositionDetail', () => {
     await waitFor(() => {
       expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
     });
+  });
+
+  it('falls back to /markets/perps on cold-open back for both missing and active positions', () => {
+    const { unmount } = render(<PerpsPositionDetail coin="UNKNOWN" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    unmount();
+
+    jest.clearAllMocks();
+    render(<PerpsPositionDetail coin="BTC" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    expect(goBack).not.toHaveBeenCalled();
   });
 });

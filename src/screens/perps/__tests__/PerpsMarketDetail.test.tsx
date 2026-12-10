@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
-import { navigate } from 'lib/woozie';
+import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsMarketDetail } from '../PerpsMarketDetail';
 
@@ -44,7 +44,12 @@ jest.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  navigate: jest.fn(),
+  goBack: jest.fn()
+}));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
   hapticSelection: jest.fn(),
@@ -247,5 +252,12 @@ describe('PerpsMarketDetail', () => {
     });
     fireEvent.click(screen.getByTestId('perps-open-short-cta'));
     expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
+  });
+
+  it('falls back to /markets/perps on cold-open back', () => {
+    render(<PerpsMarketDetail coin="BTC" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenCalledWith('/markets/perps', HistoryAction.Replace);
+    expect(goBack).not.toHaveBeenCalled();
   });
 });

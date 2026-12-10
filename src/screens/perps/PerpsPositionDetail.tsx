@@ -2,6 +2,7 @@ import React, { FC, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, MetricCard, Notice, Pill, PositionHealthBar } from 'components/ui';
@@ -11,7 +12,6 @@ import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { classifyPositionHealth, computeDistanceToLiqPct } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
 import { cn } from 'lib/ui/util';
-import { goBack } from 'lib/woozie';
 
 import { AddRemoveMarginDrawer } from './AddRemoveMarginDrawer';
 import { ClosePositionDrawer } from './ClosePositionDrawer';
@@ -31,6 +31,7 @@ export interface PerpsPositionDetailProps {
  * TP/SL editing, and privacy-preserving Canvas2D PnL sharing.
  */
 export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
+  const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
   const { closeOnly, accountPublicKey, exchangeClient, refreshSnapshot } = usePerpsRuntime();
   const command = useFlowPresentation() === 'command';
@@ -66,7 +67,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         data-testid="perps-position"
         data-coin={coin}
         title={t('perpsPositionTitle', { coin })}
-        onBack={goBack}
+        onBack={handleBack}
       >
         <div className="rounded-2xl bg-fill p-6 text-center text-body-sm text-muted">
           {t('perpsPositionNotFound', { coin })}
@@ -105,7 +106,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
       data-testid="perps-position"
       data-coin={coin}
       title={t('perpsPositionTitle', { coin })}
-      onBack={goBack}
+      onBack={handleBack}
       headerActions={command ? undefined : shareButton}
     >
       {closeOnly && (

@@ -46,7 +46,7 @@ export const PredictionsDeposit: FC = () => {
   const hideBalances = useHideBalances();
   const tRef = useRef(t);
   tRef.current = t;
-  const handleBack = useBackWithFallback('/predictions');
+  const handleBack = useBackWithFallback('/markets/predictions');
 
   const { closeOnly, snapshot, predictionsConfig, accountPublicKey, fundingAdapters, refreshSnapshot } =
     usePredictionsRuntime();

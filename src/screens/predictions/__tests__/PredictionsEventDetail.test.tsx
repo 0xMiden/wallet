@@ -6,15 +6,19 @@ import { PageActiveContext } from 'app/layouts/page-active';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
-import { navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PredictionsEventDetail } from '../PredictionsEventDetail';
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { resolvedLanguage: 'en' } })
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
-jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  navigate: jest.fn(),
+  goBack: jest.fn()
+}));
 jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => 'mobile',
   useRegisterCommandFlowBack: jest.fn(),
@@ -332,5 +336,11 @@ describe('PredictionsEventDetail', () => {
     fireEvent.click(screen.getByTestId('predictions-detail-buy-yes'));
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
     expect(navigate).toHaveBeenCalledWith('/predictions/trade/103?side=0&action=buy');
+  });
+
+  it('falls back to /markets/predictions on cold-open back', () => {
+    render(<PredictionsEventDetail eventId={103} />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenCalledWith('/markets/predictions', HistoryAction.Replace);
   });
 });

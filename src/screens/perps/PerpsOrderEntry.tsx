@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
@@ -100,6 +101,7 @@ export interface PerpsOrderEntryProps {
  * stale-feed protection, explicit $1 unactivated burner warning, and a docked Liquidation Risk Ribbon.
  */
 export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
+  const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
   const hideBalances = useHideBalances();
   const location = useLocation();
@@ -587,7 +589,12 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
   if (!termsAccepted) {
     return (
-      <SubPageLayout data-testid="perps-trade" data-coin={coin} title={t('perpsTradeTitle', { coin })} onBack={goBack}>
+      <SubPageLayout
+        data-testid="perps-trade"
+        data-coin={coin}
+        title={t('perpsTradeTitle', { coin })}
+        onBack={handleBack}
+      >
         {!prefsHydrated ? (
           <Skeleton className="h-32 w-full rounded-2xl" />
         ) : (
@@ -602,7 +609,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       data-testid="perps-trade"
       data-coin={coin}
       title={t('perpsTradeTitle', { coin })}
-      onBack={goBack}
+      onBack={handleBack}
       footer={riskRibbonFooter}
       headerActions={command ? undefined : activationBadge}
     >

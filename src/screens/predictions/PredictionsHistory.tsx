@@ -38,7 +38,7 @@ export const PredictionsHistory: FC = () => {
   const { t, i18n } = useTranslation();
   const hideBalances = useHideBalances();
   const locale = i18n.resolvedLanguage ?? 'en';
-  const handleBack = useBackWithFallback('/predictions');
+  const handleBack = useBackWithFallback('/markets/predictions');
 
   const { accountPublicKey, venueClient } = usePredictionsRuntime();
   const burners = usePredictionsStore(s => s.burners);

@@ -2,6 +2,7 @@ import React, { FC, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ErrorLine, Notice, Pill, Skeleton } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
@@ -23,6 +24,7 @@ import { usePerpsRuntime } from './usePerpsRuntime';
 import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
 
 export const PerpsDeposit: FC = () => {
+  const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
   const { closeOnly, snapshot, accountPublicKey, exchangeClient, infoClient, refreshSnapshot } = usePerpsRuntime();
 
@@ -138,7 +140,7 @@ export const PerpsDeposit: FC = () => {
 
   if (!termsAccepted) {
     return (
-      <SubPageLayout data-testid="perps-deposit" title={t('perpsDepositTitle')} onBack={goBack}>
+      <SubPageLayout data-testid="perps-deposit" title={t('perpsDepositTitle')} onBack={handleBack}>
         {!prefsHydrated ? (
           <Skeleton className="h-32 w-full rounded-2xl" />
         ) : (
@@ -152,7 +154,7 @@ export const PerpsDeposit: FC = () => {
     <SubPageLayout
       data-testid="perps-deposit"
       title={t('perpsDepositTitle')}
-      onBack={goBack}
+      onBack={handleBack}
       footer={
         <Button
           accent="perps"

@@ -2,6 +2,9 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { CommandFlowBackProvider, FlowPresentationProvider } from 'components/flow/FlowPresentation';
+import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { HistoryAction, navigate } from 'lib/woozie';
 
 import { CommandWorkbench } from './CommandWorkbench';
@@ -11,24 +14,6 @@ let mockHistoryPosition = 0;
 const mockGoBack = jest.fn();
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
-jest.mock('components/flow/FlowPresentation', () => {
-  const actual = jest.requireActual<typeof import('components/flow/FlowPresentation')>(
-    'components/flow/FlowPresentation'
-  );
-  return {
-    ...actual,
-    useCommandFlowBack: () => null,
-    useCommandWorkbenchSlotsState: () => ({
-      owner: null,
-      headerOwner: null,
-      setFooterHost: jest.fn(),
-      setSummaryHost: jest.fn(),
-      setHeaderCenterHost: jest.fn(),
-      setHeaderActionsHost: jest.fn(),
-      slotContextValue: { registerFooter: jest.fn(), registerHeader: jest.fn(), registerSlots: jest.fn() }
-    })
-  };
-});
 jest.mock('components/flow/WorkbenchLayout', () => ({
   WorkbenchLayout: ({ title, onBack, children }: { title: string; onBack?: () => void; children: React.ReactNode }) => (
     <div>
@@ -86,5 +71,28 @@ describe('CommandWorkbench back resolution', () => {
     );
     fireEvent.click(screen.getByTestId('workbench-back'));
     expect(navigate).toHaveBeenCalledWith('/', HistoryAction.Replace);
+  });
+
+  it.each([
+    ['/perps/market/BTC', '/markets/perps'],
+    ['/predictions/event/101', '/markets/predictions']
+  ])('uses the registered subpage fallback for cold-open %s', (pathname, fallback) => {
+    mockPathname = pathname;
+    const Subpage = () => (
+      <SubPageLayout title="Subpage" onBack={useBackWithFallback(fallback)}>
+        <div>Details</div>
+      </SubPageLayout>
+    );
+    render(
+      <FlowPresentationProvider value="command">
+        <CommandFlowBackProvider>
+          <CommandWorkbench route={{ kind: 'flow', action: 'markets' }} container={null}>
+            <Subpage />
+          </CommandWorkbench>
+        </CommandFlowBackProvider>
+      </FlowPresentationProvider>
+    );
+    fireEvent.click(screen.getByTestId('workbench-back'));
+    expect(navigate).toHaveBeenCalledWith(fallback, HistoryAction.Replace);
   });
 });

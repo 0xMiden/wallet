@@ -2,6 +2,7 @@ import React, { FC, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine, Notice } from 'components/ui';
@@ -26,6 +27,7 @@ import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
  * Spot <-> Perp transfers, accessible even when Close-Only Safe Mode is active.
  */
 export const PerpsWithdraw: FC = () => {
+  const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
   const hideBalances = useHideBalances();
   const { snapshot, perpsConfig, accountPublicKey, exchangeClient, infoClient, refreshSnapshot } = usePerpsRuntime();
@@ -161,7 +163,7 @@ export const PerpsWithdraw: FC = () => {
     <SubPageLayout
       data-testid="perps-withdraw"
       title={t('perpsWithdrawTitle')}
-      onBack={goBack}
+      onBack={handleBack}
       footer={
         <Button
           accent="perps"

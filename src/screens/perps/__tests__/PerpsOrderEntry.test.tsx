@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
 import { reportOperation } from 'lib/telemetry/report-operation';
+import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsOrderEntry } from '../PerpsOrderEntry';
 
@@ -15,6 +16,8 @@ jest.mock('react-i18next', () => ({
 }));
 let mockLocationSearch = '';
 jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
   navigate: jest.fn(),
   goBack: jest.fn(),
   useLocation: () => ({ pathname: '/perps/trade/BTC', search: mockLocationSearch })
@@ -815,5 +818,19 @@ describe('PerpsOrderEntry', () => {
         })
       );
     });
+  });
+
+  it('falls back to /markets/perps on cold-open back with or without accepted terms', () => {
+    usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+    const first = render(<PerpsOrderEntry coin="BTC" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    first.unmount();
+
+    jest.clearAllMocks();
+    act(() => usePerpsStore.setState({ acceptedTermsVersion: 'v1' }));
+    render(<PerpsOrderEntry coin="BTC" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
   });
 });
