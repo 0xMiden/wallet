@@ -829,6 +829,9 @@ describe('storage utilities', () => {
         });
         expect(result.current).toBe(true);
 
+        const later = renderHook(() => useNonSuspendingStorage(key, false, true));
+        expect(later.result.current).toBe(true);
+
         await act(async () => {
           pending.resolve({ [key]: false });
           await olderRead;
