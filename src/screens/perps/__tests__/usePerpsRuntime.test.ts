@@ -1056,6 +1056,27 @@ describe('usePerpsRuntime', () => {
     expect(mockPerpsListBurners).toHaveBeenCalledTimes(publicOnly ? 0 : 2);
   });
 
+  it.each(['market', 'snapshot'])('rejects a retained %s refresh after deactivation', async kind => {
+    const { result, rerender } = renderHook(({ active }) => usePerpsRuntime({ active }), {
+      initialProps: { active: true }
+    });
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+    });
+
+    const refresh = kind === 'market' ? result.current.refreshMarkets : result.current.refreshSnapshot;
+    const fetch = kind === 'market' ? mockFetchMetaAndAssetCtxs : mockFetchClearinghouseState;
+    const previousCalls = fetch.mock.calls.length;
+    rerender({ active: false });
+    expect(result.current.infoClient).toBeNull();
+
+    await act(async () => {
+      await refresh();
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(previousCalls);
+  });
+
   it('stops Perps WebSocket, burner polling, and reconcile/fill timers when PageActiveContext turns false', async () => {
     jest.useFakeTimers();
     try {
