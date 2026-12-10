@@ -44,6 +44,8 @@ export interface AlertsRemoteSyncState {
 
 interface PersistedAlertsPayload {
   version: 1;
+  writerId?: string;
+  writeSeq?: number;
   preferences: AlertPreferences;
   rulesByScope: Record<string, AlertRule[]>;
   inboxByScope: Record<string, AlertInboxItem[]>;
@@ -114,6 +116,8 @@ export interface AlertsStoreState {
 const MAX_DEDUP_ENTRIES = 400;
 const DEDUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 let alertsStorageListenerReady = false;
+const alertsStorageWriterId = `writer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+let alertsStorageWriteSeq = 0;
 
 const SEVERITY_RANK: Record<AlertSeverity, number> = {
   silent: 0,
@@ -243,6 +247,8 @@ function sanitizeInboxItem(raw: unknown): AlertInboxItem | null {
 function snapshotForPersist(state: AlertsStoreState): PersistedAlertsPayload {
   return {
     version: 1,
+    writerId: alertsStorageWriterId,
+    writeSeq: ++alertsStorageWriteSeq,
     preferences: state.preferences,
     rulesByScope: state.rulesByScope,
     inboxByScope: state.inboxByScope,
@@ -375,7 +381,7 @@ export const useAlertsStore = create<AlertsStoreState>()(
         const stored = await getStorageProvider().get([ALERTS_STORE_STORAGE_KEY]);
         if (epochAtStart !== lifecycleEpoch) return;
         const normalized = normalizePersistedPayload(stored?.[ALERTS_STORE_STORAGE_KEY]);
-        set({ ...normalized, pendingMismatchAccount: null, hydrated: true });
+        set(state => ({ ...normalized, pendingMismatchAccount: state.pendingMismatchAccount, hydrated: true }));
       } catch {
         if (epochAtStart === lifecycleEpoch) {
           set({ hydrated: true });
@@ -668,6 +674,15 @@ export function ensureAlertsStorageListener(): void {
     ).chrome?.storage?.onChanged;
     extStorage?.addListener?.((changes, area) => {
       if (area === 'local' && ALERTS_STORE_STORAGE_KEY in changes) {
+        const value = changes[ALERTS_STORE_STORAGE_KEY] as { newValue?: PersistedAlertsPayload } | undefined;
+        const payload = value?.newValue;
+        if (
+          payload?.writerId === alertsStorageWriterId &&
+          typeof payload.writeSeq === 'number' &&
+          payload.writeSeq <= alertsStorageWriteSeq
+        ) {
+          return;
+        }
         void useAlertsStore.getState().hydrate();
       }
     });

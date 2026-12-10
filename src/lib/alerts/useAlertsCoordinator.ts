@@ -240,10 +240,6 @@ function applyRuleEvaluationOutcome(
     patch.status = outcome.nextStatus;
     dirty = true;
   }
-  if (typeof outcome.observedPrice === 'number' && outcome.observedPrice !== rule.lastObservedPrice) {
-    patch.lastObservedPrice = outcome.observedPrice;
-    dirty = true;
-  }
   if (outcome.dispatch) {
     patch.lastTriggeredAt = nowMs;
     patch.triggerCount = rule.triggerCount + 1;
@@ -430,6 +426,7 @@ export function useAlertsCoordinator(): void {
   );
   const currentRules = useMemo(() => rulesByScope[scope] ?? [], [rulesByScope, scope]);
   const rulesSignature = useMemo(() => stableRulesSignature(effectiveSyncRules), [effectiveSyncRules]);
+  const remotePreferencesSignature = JSON.stringify({ ...preferences, focusMuteUntilMs: null });
   const hasActivePerpsRules = useMemo(
     () => currentRules.some(r => r.category === 'perps' && r.status === 'active'),
     [currentRules]
@@ -730,12 +727,13 @@ export function useAlertsCoordinator(): void {
           if (cancelled) return;
         }
         const tokenHash = effectiveToken ? hashPushTokenForState(platform, effectiveToken) : undefined;
+        const currentRemote = useAlertsStore.getState().remoteSyncState;
         const needsRegister =
-          !remoteSyncState.profileRegistered ||
-          remoteSyncState.registeredAccountPublicKey !== accountPublicKey ||
-          remoteSyncState.lastSyncedPrivacyMode !== preferences.privacyMode ||
-          remoteSyncState.lastSyncedQuietHoursJson !== quietJson ||
-          Boolean(tokenHash && remoteSyncState.pushTokenHash !== tokenHash);
+          !currentRemote.profileRegistered ||
+          currentRemote.registeredAccountPublicKey !== accountPublicKey ||
+          currentRemote.lastSyncedPrivacyMode !== preferences.privacyMode ||
+          currentRemote.lastSyncedQuietHoursJson !== quietJson ||
+          Boolean(tokenHash && currentRemote.pushTokenHash !== tokenHash);
         if (needsRegister) {
           await sharedAlertsApiClient.registerDevice(context, {
             platform,
@@ -799,15 +797,8 @@ export function useAlertsCoordinator(): void {
     accountPublicKey,
     network,
     snapshot,
-    preferences,
-    remoteSyncState.profileRegistered,
-    remoteSyncState.registeredAccountPublicKey,
-    remoteSyncState.deviceId,
-    remoteSyncState.pushTokenHash,
-    remoteSyncState.lastSyncedPrivacyMode,
-    remoteSyncState.lastSyncedQuietHoursJson,
+    remotePreferencesSignature,
     mobilePushToken,
-    rulesSignature,
-    effectiveSyncRules
+    rulesSignature
   ]);
 }

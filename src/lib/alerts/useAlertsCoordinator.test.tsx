@@ -1118,4 +1118,117 @@ describe('useAlertsCoordinator', () => {
       jest.useRealTimers();
     }
   });
+
+  it('completes register -> syncRules -> ackInbox without self-cancelling and avoids sync churn on price ticks', async () => {
+    jest.useFakeTimers();
+    try {
+      mockRegisterDevice.mockClear();
+      mockRegisterDevice.mockImplementationOnce(async () => {
+        useAlertsStore.getState().setRemoteSyncState({
+          profileRegistered: true,
+          registeredAccountPublicKey: 'pk_storm',
+          deviceId: 'dev_storm_1',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
+        });
+        return { registered: true, deviceId: 'dev_storm_1' };
+      });
+      mockSyncRules.mockClear();
+      mockFetchInbox.mockClear();
+      mockAckInbox.mockClear();
+      mockFetchInbox.mockResolvedValueOnce({
+        profileId: 'prof_1',
+        items: [
+          {
+            id: 'ev_sync_1',
+            kind: 'price_target',
+            category: 'prices',
+            severity: 'normal',
+            redactedTitle: 'Alert',
+            redactedBody: 'Open'
+          }
+        ]
+      });
+
+      const scope = buildAlertScopeKey('pk_storm', 'mainnet');
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'pk_storm', name: 'Storm' } as any
+      });
+      useAlertsStore.setState({
+        hydrated: true,
+        remoteSyncState: { profileRegistered: false, lastError: null }
+      });
+      useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+      useAlertsStore.getState().addRule({
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_storm',
+        params: { symbol: 'MIDEN', direction: 'above', targetPrice: '999' }
+      });
+      useWalletStore.setState({
+        tokenPrices: { MIDEN: { price: 1.0, percentageChange24h: 0 } } as any
+      });
+
+      mockRegisterDevice.mockImplementationOnce(async () => {
+        const prefs = useAlertsStore.getState().preferences;
+        useAlertsStore.getState().setRemoteSyncState({
+          profileRegistered: true,
+          deviceId: 'dev_storm',
+          registeredAccountPublicKey: 'pk_storm',
+          lastSyncedPrivacyMode: prefs.privacyMode,
+          lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours)
+        });
+        return { registered: true, deviceId: 'dev_storm' };
+      });
+
+      const { rerender, unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 12; i++) await Promise.resolve();
+      });
+
+      // Must complete registerDevice -> syncRules -> fetchInbox -> ackInbox in ONE pass without cancelling itself
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockSyncRules).toHaveBeenCalledTimes(1);
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+      expect(mockAckInbox).toHaveBeenCalledTimes(1);
+
+      // Non-triggering price ticks and focusMute changes MUST NOT mutate rulesByScope or restart remote sync
+      const rulesRefAfterInit = useAlertsStore.getState().rulesByScope;
+      for (const px of [1.1, 1.2, 1.3]) {
+        act(() => {
+          useWalletStore.setState({
+            tokenPrices: { MIDEN: { price: px, percentageChange24h: 0 } } as any
+          });
+        });
+        rerender(<CoordinatorHarness />);
+      }
+      act(() => {
+        useAlertsStore.getState().setPreferences({ focusMuteUntilMs: Date.now() + 15 * 60_000 });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+
+      expect(useAlertsStore.getState().rulesByScope).toBe(rulesRefAfterInit);
+      expect(mockSyncRules).toHaveBeenCalledTimes(1);
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+
+      // 60s inbox poll interval must read fresh remoteSyncState instead of re-registering with stale closure
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+        for (let i = 0; i < 12; i++) await Promise.resolve();
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(2);
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(scope).toContain('pk_storm');
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

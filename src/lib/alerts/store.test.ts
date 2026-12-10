@@ -1,4 +1,4 @@
-import { MAX_ALERT_RULES_PER_SCOPE, MAX_INBOX_EVENTS_PER_SCOPE } from './constants';
+import { ALERTS_STORE_STORAGE_KEY, MAX_ALERT_RULES_PER_SCOPE, MAX_INBOX_EVENTS_PER_SCOPE } from './constants';
 import {
   buildAlertScopeKey,
   ensureAlertsStorageListener,
@@ -256,8 +256,47 @@ describe('alerts persisted store', () => {
         onChanged: { addListener: (fn: (c: Record<string, unknown>, a: string) => void) => listeners.push(fn) }
       }
     };
-    // ensureAlertsStorageListener already registered once, also test direct chrome listener registration works without crash
+    // ensureAlertsStorageListener already registered once, also verify real chrome.storage.onChanged behavior in isolated module
     expect(() => ensureAlertsStorageListener()).not.toThrow();
+    await jest.isolateModulesAsync(async () => {
+      const isoListeners: Array<(changes: Record<string, unknown>, area: string) => void> = [];
+      (globalThis as { chrome?: unknown }).chrome = {
+        storage: {
+          onChanged: {
+            addListener: (fn: (c: Record<string, unknown>, a: string) => void) => isoListeners.push(fn)
+          }
+        }
+      };
+      const isoStoreMod = require('./store') as typeof import('./store');
+      isoStoreMod.ensureAlertsStorageListener();
+      await isoStoreMod.useAlertsStore.getState().hydrate();
+      isoStoreMod.useAlertsStore.getState().setPreferences({ privacyMode: 'rich' });
+      await isoStoreMod.flushAlertsPersistence();
+      isoStoreMod.useAlertsStore.getState().setPendingMismatchAccount('pk_keep_mismatch');
+      const prefsBeforeSelfEcho = isoStoreMod.useAlertsStore.getState().preferences;
+      const savedRaw = mockStorage.get(ALERTS_STORE_STORAGE_KEY);
+
+      expect(isoListeners.length).toBeGreaterThan(0);
+      for (const listener of isoListeners) {
+        listener({ [ALERTS_STORE_STORAGE_KEY]: { newValue: savedRaw } }, 'local');
+      }
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(isoStoreMod.useAlertsStore.getState().pendingMismatchAccount).toBe('pk_keep_mismatch');
+      expect(isoStoreMod.useAlertsStore.getState().preferences).toBe(prefsBeforeSelfEcho);
+
+      // External realm update ALSO preserves pendingMismatchAccount while applying external data
+      const externalPayload = {
+        ...(savedRaw as Record<string, unknown>),
+        writerId: 'other_realm_writer',
+        writeSeq: 999
+      };
+      mockStorage.set(ALERTS_STORE_STORAGE_KEY, externalPayload);
+      for (const listener of isoListeners) {
+        listener({ [ALERTS_STORE_STORAGE_KEY]: { newValue: externalPayload } }, 'local');
+      }
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(isoStoreMod.useAlertsStore.getState().pendingMismatchAccount).toBe('pk_keep_mismatch');
+    });
     if (origChrome !== undefined) (globalThis as { chrome?: unknown }).chrome = origChrome;
     else delete (globalThis as { chrome?: unknown }).chrome;
 
