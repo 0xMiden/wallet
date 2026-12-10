@@ -5,7 +5,7 @@ import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { PageActiveContext } from 'app/layouts/page-active';
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
-import type { buildPerpsWsManager } from 'lib/perps/ws-manager';
+import type { buildPerpsWsManager, PerpsWsManager } from 'lib/perps/ws-manager';
 import { storageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 
@@ -31,10 +31,18 @@ let capturedAlertNotify: ((payload: { idOffset: number; title: string; body: str
 const mockShowPerpsAlertNotification = jest.fn();
 const mockWsReset = jest.fn();
 type WsOptions = Parameters<typeof buildPerpsWsManager>[0];
-const mockBuildPerpsWsManager = jest.fn((_options: WsOptions) => ({
-  subscribe: () => jest.fn(),
-  reset: mockWsReset
-}));
+function createMockWsManager(subscribe: PerpsWsManager['subscribe'] = () => jest.fn()): PerpsWsManager {
+  return {
+    subscribe,
+    pause: jest.fn(),
+    resume: jest.fn(),
+    reset: mockWsReset,
+    isFeedStale: () => false,
+    getLastMidUpdateAt: () => null,
+    getStatus: () => 'disconnected'
+  };
+}
+const mockBuildPerpsWsManager = jest.fn((_options: WsOptions) => createMockWsManager());
 let mockAccountPublicKey: string | null = 'mid1acct';
 
 function setMockAccountPublicKey(key: string | null): void {
@@ -1230,13 +1238,12 @@ describe('usePerpsRuntime', () => {
   ])('revokes the old $mode WebSocket feed when only its URL changes', ({ publicOnly }) => {
     const publishes: Array<(payload: unknown) => void> = [];
     const recordedBuild = mockBuildPerpsWsManager.getMockImplementation();
-    mockBuildPerpsWsManager.mockImplementation(() => ({
-      subscribe: (_channel: unknown, publish: (payload: unknown) => void) => {
+    mockBuildPerpsWsManager.mockImplementation(() =>
+      createMockWsManager((_channel, publish) => {
         publishes.push(publish);
         return jest.fn();
-      },
-      reset: mockWsReset
-    }));
+      })
+    );
     const originalAvailability = mockAvailabilityValue;
     const capture = jest.fn();
     const { rerender } = renderHook(
