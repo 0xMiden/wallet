@@ -14,12 +14,17 @@ import {
 import {
   type MarketKind,
   type MarketSearchResult,
+  type PerpsCatalogMarket,
   type PulseMoverItem,
   type RelatedMarketItem,
   type SpotMarketRow,
   type WatchlistItem,
   type WatchlistSnapshot
 } from './types';
+
+export function resolvePerpsDisplayPrice(market: PerpsCatalogMarket): string {
+  return market.liveMidPrice ?? market.markPx;
+}
 
 export function resolvePerpsChange24hPct(
   market: Pick<PerpsMarket, 'markPx' | 'prevDayPx'> & { change24hPct?: number }
@@ -100,7 +105,7 @@ function keywordsForSymbol(symbolOrCoin: string): string[] {
 
 export function selectPulseMovers(
   spot: readonly SpotMarketRow[],
-  perps: readonly PerpsMarket[],
+  perps: readonly PerpsCatalogMarket[],
   { perpsAvailable, limit = 8 }: { perpsAvailable: boolean; limit?: number }
 ): PulseMoverItem[] {
   const candidates: PulseMoverItem[] = [];
@@ -141,6 +146,7 @@ export function selectPulseMovers(
         symbol: normalizeBaseCoin(market.coin),
         title: `${market.coin} Perp`,
         priceUsd: price,
+        ...(market.liveMidPrice === undefined ? {} : { displayPriceUsd: Number(market.liveMidPrice) }),
         change24hPct: changePct,
         sparklineSymbol: normalizeBaseCoin(market.coin),
         route: `/perps/market/${encodeURIComponent(market.coin)}`,
@@ -279,7 +285,7 @@ export function selectRelatedMarkets(
     limit = 6
   }: {
     spot: readonly SpotMarketRow[];
-    perps: readonly PerpsMarket[];
+    perps: readonly PerpsCatalogMarket[];
     predictions: readonly PredictionOutcomeMarket[];
     limit?: number;
   } & VenueVisibility
@@ -345,7 +351,7 @@ export function selectRelatedMarkets(
     for (const market of perps) {
       const coinKw = keywordsForSymbol(market.coin);
       if (!coinKw.some(kw => baseKeywords.has(kw))) continue;
-      const px = Number(market.markPx);
+      const px = Number(resolvePerpsDisplayPrice(market));
       related.push({
         kind: 'perps',
         key: `perps:${market.coin}`,
@@ -477,7 +483,7 @@ export interface ResolvedWatchlistEntry {
 export interface ResolveWatchlistEntriesOptions {
   items: readonly WatchlistItem[];
   spotRows: readonly SpotMarketRow[];
-  perpsMarkets: readonly PerpsMarket[];
+  perpsMarkets: readonly PerpsCatalogMarket[];
   predictionMarkets: readonly PredictionOutcomeMarket[];
   perpsAvailable: boolean;
   predictionsAvailable: boolean;
@@ -574,7 +580,7 @@ export function resolveWatchlistEntries({
           id: item.id,
           title,
           subtitle: includePerpsVenueInSubtitle ? canonicalSubtitle : leverageText,
-          priceLabel: canonicalSnap.priceText ?? EMPTY_METRIC_DASH,
+          priceLabel: formatPriceOrDash(resolvePerpsDisplayPrice(p)),
           deltaPct: canonicalSnap.changePct,
           route: `/perps/market/${encodeURIComponent(p.coin)}`
         });
