@@ -408,12 +408,20 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openPredictionsTab(page);
 
+    const enableTrigger = page.getByTestId('predictions-enable-trigger');
+    const onboarding = page.getByTestId('predictions-onboarding');
+    const depositBtn = page.getByTestId('predictions-deposit-btn');
     const predictionsRoot = page.getByTestId('predictions-root');
     await expect(predictionsRoot).toBeVisible({ timeout: 20_000 });
-    const burnerBadge = page.getByTestId('predictions-burner-address');
-    await expect(burnerBadge).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 20_000 });
-    const burnerAddress = (await burnerBadge.getAttribute('data-address'))!;
+    await expect(predictionsRoot).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 20_000 });
+    const burnerAddress = (await predictionsRoot.getAttribute('data-address'))!;
     summary.burnerAddress = burnerAddress;
+
+    await expect(enableTrigger.or(onboarding).or(depositBtn).first()).toBeVisible({ timeout: 20_000 });
+    if (await enableTrigger.isVisible().catch(() => false)) {
+      await enableTrigger.click();
+    }
+    await acceptPredictionsOnboardingIfShown(page, depositBtn);
 
     const preHl = await readHyperliquidPredictionsBurnerState(burnerAddress);
     summary.preHlSpotUsd = preHl.spotAvailable;
