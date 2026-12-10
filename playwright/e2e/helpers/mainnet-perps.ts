@@ -66,8 +66,6 @@ export interface HlFill {
 export interface HyperliquidBurnerState {
   perp: HlClearinghouseState;
   spot: HlSpotClearinghouseState;
-  role: string;
-  openOrders: HlFrontendOrder[];
   perpEquity: number;
   withdrawable: number;
   spotAvailable: number;
@@ -110,13 +108,11 @@ export async function hlMainnetInfo<T>(body: Record<string, unknown>): Promise<T
   return (await response.json()) as T;
 }
 
-/** Read Perp margin, Spot available USDC, account role, open orders, and open positions for `address`. */
+/** Read Perp margin, Spot available USDC, and open positions for `address`. */
 export async function readHyperliquidBurnerState(address: string): Promise<HyperliquidBurnerState> {
-  const [perp, spot, role, openOrders] = await Promise.all([
+  const [perp, spot] = await Promise.all([
     hlMainnetInfo<HlClearinghouseState>({ type: 'clearinghouseState', user: address }),
-    hlMainnetInfo<HlSpotClearinghouseState>({ type: 'spotClearinghouseState', user: address }),
-    hlMainnetInfo<{ role: string }>({ type: 'userRole', user: address }),
-    hlMainnetInfo<HlFrontendOrder[]>({ type: 'frontendOpenOrders', user: address })
+    hlMainnetInfo<HlSpotClearinghouseState>({ type: 'spotClearinghouseState', user: address })
   ]);
   const spotUsdc = spot.balances.find(balance => balance.coin.toUpperCase() === 'USDC');
   const perpEquity = Number(perp.marginSummary?.accountValue ?? '0');
@@ -126,8 +122,6 @@ export async function readHyperliquidBurnerState(address: string): Promise<Hyper
   return {
     perp,
     spot,
-    role: role.role,
-    openOrders,
     perpEquity,
     withdrawable,
     spotAvailable,
@@ -198,10 +192,7 @@ export function assertPerpsDepositQuoteInBounds(summaryText: string): {
 
 /** Parse the rendered Perps Withdraw quote summary's estimated arrival USD, or null when unavailable. */
 export function parsePerpsWithdrawEstimatedArrival(summaryText: string): number | null {
-  return parseLabeledUsd(
-    summaryText,
-    /Estimated arrival(?:\s*\(USDC\))?\s*[-−]?\$?([0-9][0-9,]*(?:\.[0-9]+)?)/i
-  );
+  return parseLabeledUsd(summaryText, /Estimated arrival(?:\s*\(USDC\))?\s*[-−]?\$?([0-9][0-9,]*(?:\.[0-9]+)?)/i);
 }
 
 /**
