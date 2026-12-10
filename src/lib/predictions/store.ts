@@ -972,12 +972,18 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
 
     applyMarkets(markets, questionGroups, apiUrl) {
       set(state => {
-        const { nextSnapshots, changed } = remarkBurnerSnapshots(state.burnerSnapshots, markets, state.settledOutcomes);
+        const nextQuestionGroups =
+          questionGroups ??
+          (state.marketsApiUrl === null || state.marketsApiUrl === apiUrl ? state.questionGroups : []);
+        const { nextSnapshots, changed } =
+          !state.hydratedApiUrl || state.hydratedApiUrl === apiUrl
+            ? remarkBurnerSnapshots(state.burnerSnapshots, markets, state.settledOutcomes)
+            : { nextSnapshots: state.burnerSnapshots, changed: false };
         if (!changed) {
           return {
             markets,
             marketsApiUrl: apiUrl,
-            questionGroups: questionGroups ?? state.questionGroups
+            questionGroups: nextQuestionGroups
           };
         }
 
@@ -985,7 +991,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         return {
           markets,
           marketsApiUrl: apiUrl,
-          questionGroups: questionGroups ?? state.questionGroups,
+          questionGroups: nextQuestionGroups,
           burnerSnapshots: nextSnapshots,
           hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
           totalExposureUsd: rollup.totalExposureUsd

@@ -410,6 +410,166 @@ describe('Predictions Zustand store', () => {
       }
     });
     expect(usePredictionsStore.getState().burnerSnapshots[0]!.holdings[0]!.markPx).toBe('0.25');
+
+    // applyMarkets for API B must not re-mark API A snapshots or leak API A questionGroups when groups are omitted.
+    const apiAGroup = { groupKey: 'g-a', title: 'Group A', outcomes: [] } as never;
+    usePredictionsStore.getState().resetOnLock();
+    usePredictionsStore.getState().setHydratedAccountPublicKey('acct-cross-2', 'https://api-a.example');
+    usePredictionsStore.getState().applyMarkets([], [apiAGroup], 'https://api-a.example');
+    usePredictionsStore.getState().applyMarkets([], undefined, 'https://api-a.example');
+    expect(usePredictionsStore.getState().questionGroups).toEqual([apiAGroup]);
+    usePredictionsStore.getState().applyBurnerSnapshot({
+      burnerIndex: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      userRole: 'user',
+      activated: true,
+      spotUsdcUsd: '0',
+      perpWithdrawableUsd: '0',
+      perpAccountValueUsd: '0',
+      outcomeSharesValueUsd: '2.5000',
+      clearinghouse: null,
+      spotBalances: [{ coin: '+50', token: 50, total: '10', hold: '0' }],
+      holdings: [
+        {
+          outcomeId: 5,
+          side: 0,
+          encoding: 50,
+          balanceCoin: '+50',
+          coin: '#50',
+          assetId: 100_000_050,
+          shares: '10',
+          holdShares: '0',
+          availableShares: '10',
+          markPx: '0.25',
+          marketValueUsd: '2.5000'
+        }
+      ],
+      openOrders: [],
+      updatedAt: 202
+    });
+    usePredictionsStore.getState().applyMarkets(
+      [
+        {
+          venue: 'hyperliquid-hip4',
+          outcomeId: 5,
+          title: 'API B Market 5',
+          shortLabel: 'B5',
+          description: '',
+          category: 'crypto',
+          sideSpecs: [
+            {
+              side: 0,
+              label: 'Yes',
+              shortLabel: 'Yes',
+              encoding: 50,
+              coin: '#50',
+              balanceCoin: '+50',
+              assetId: 100_000_050
+            },
+            {
+              side: 1,
+              label: 'No',
+              shortLabel: 'No',
+              encoding: 51,
+              coin: '#51',
+              balanceCoin: '+51',
+              assetId: 100_000_051
+            }
+          ],
+          yesPx: '0.75',
+          noPx: '0.25',
+          prevYesPx: '0.5',
+          change24hPct: 50,
+          dayNtlVlm: '100',
+          midPx: '0.75',
+          markPx: '0.75',
+          settled: false
+        }
+      ],
+      undefined,
+      'https://api-b.example'
+    );
+    expect(usePredictionsStore.getState().marketsApiUrl).toBe('https://api-b.example');
+    expect(usePredictionsStore.getState().questionGroups).toEqual([]);
+    expect(usePredictionsStore.getState().burnerSnapshots[0]!.holdings[0]!.markPx).toBe('0.25');
+    expect(usePredictionsStore.getState().totalExposureUsd).toBe(2.5);
+
+    // Same-API switch from API A -> API B when holdings actually re-mark (hydratedApiUrl === null) must also clear omitted API A groups.
+    usePredictionsStore.getState().resetOnLock();
+    usePredictionsStore.getState().applyMarkets([], [apiAGroup], 'https://api-a.example');
+    usePredictionsStore.getState().applyBurnerSnapshot({
+      burnerIndex: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      userRole: 'user',
+      activated: true,
+      spotUsdcUsd: '0',
+      perpWithdrawableUsd: '0',
+      perpAccountValueUsd: '0',
+      outcomeSharesValueUsd: '2.5000',
+      clearinghouse: null,
+      spotBalances: [{ coin: '+50', token: 50, total: '10', hold: '0' }],
+      holdings: [
+        {
+          outcomeId: 5,
+          side: 0,
+          encoding: 50,
+          balanceCoin: '+50',
+          coin: '#50',
+          assetId: 100_000_050,
+          shares: '10',
+          holdShares: '0',
+          availableShares: '10',
+          markPx: '0.25',
+          marketValueUsd: '2.5000'
+        }
+      ],
+      openOrders: [],
+      updatedAt: 203
+    });
+    usePredictionsStore.getState().applyMarkets(
+      [
+        {
+          venue: 'hyperliquid-hip4',
+          outcomeId: 5,
+          title: 'API B Market 5',
+          shortLabel: 'B5',
+          description: '',
+          category: 'crypto',
+          sideSpecs: [
+            {
+              side: 0,
+              label: 'Yes',
+              shortLabel: 'Yes',
+              encoding: 50,
+              coin: '#50',
+              balanceCoin: '+50',
+              assetId: 100_000_050
+            },
+            {
+              side: 1,
+              label: 'No',
+              shortLabel: 'No',
+              encoding: 51,
+              coin: '#51',
+              balanceCoin: '+51',
+              assetId: 100_000_051
+            }
+          ],
+          yesPx: '0.75',
+          noPx: '0.25',
+          prevYesPx: '0.5',
+          change24hPct: 50,
+          dayNtlVlm: '100',
+          midPx: '0.75',
+          markPx: '0.75',
+          settled: false
+        }
+      ],
+      undefined,
+      'https://api-b.example'
+    );
+    expect(usePredictionsStore.getState().questionGroups).toEqual([]);
+    expect(usePredictionsStore.getState().burnerSnapshots[0]!.holdings[0]!.markPx).toBe('0.75');
   });
 
   it('guards hydratePrefs against resetOnLock races, preserves concurrent mutations, and handles extension storage changes', async () => {
