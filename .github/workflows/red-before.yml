@@ -146,7 +146,8 @@ jobs:
 
       - name: Type-check Worker and run deployment guard tests
         run: |
-          yarn --cwd services/alerts-push build
+          ./node_modules/.bin/tsc --noEmit -p services/alerts-push/tsconfig.json
+          ./node_modules/.bin/tsc --noEmit -p services/alerts-push/tsconfig.test.json
           node --test services/alerts-push/check-deployment.test.mjs
 
       - name: Run the selected tests
