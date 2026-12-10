@@ -142,6 +142,9 @@ export interface SeasonArchive {
 export interface RewardsPersistedState {
   version: 1;
   seasonId: string;
+  seasonNumber?: number;
+  seasonStartsAt?: number;
+  seasonEndsAt?: number;
   highWaterNowMs: number;
   totalPoints: number;
   receiptPoints: number;

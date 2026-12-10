@@ -1122,4 +1122,32 @@ describe('rewards/calculator (economics & anti-Sybil proofs)', () => {
     });
     expect(resZeroCap.state.estimatedFeesSavedUsd).toBe(0);
   });
+
+  it('persists resolved seasonNumber, seasonStartsAt, and seasonEndsAt on RewardsPersistedState for custom overrides', () => {
+    const customStart = Date.UTC(2027, 2, 1, 0, 0, 0);
+    const customEnd = Date.UTC(2027, 4, 1, 0, 0, 0);
+    const customRes = computeSeasonalRewards({
+      events: [
+        {
+          kind: 'swap',
+          id: 'sw-custom-9',
+          accountId: 'acc1',
+          offeredFaucetId: '0xA',
+          requestedFaucetId: '0xB',
+          notionalUsd: 1_000,
+          settledAt: customStart + ONE_HOUR
+        }
+      ],
+      nowMs: customStart + 2 * ONE_HOUR,
+      highWaterNowMs: 0,
+      claimedQuestKeys: {},
+      questPointsInSeason: 0,
+      remoteSeasonOverride: { id: 'season-custom-9', number: 9, startsAt: customStart, endsAt: customEnd }
+    });
+
+    expect(customRes.state.seasonId).toBe('season-custom-9');
+    expect(customRes.state.seasonNumber).toBe(9);
+    expect(customRes.state.seasonStartsAt).toBe(customStart);
+    expect(customRes.state.seasonEndsAt).toBe(customEnd);
+  });
 });

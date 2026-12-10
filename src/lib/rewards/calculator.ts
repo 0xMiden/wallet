@@ -1317,6 +1317,9 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
   const state: RewardsPersistedState = {
     version: 1,
     seasonId: season.id,
+    seasonNumber: season.number,
+    seasonStartsAt: season.startsAt,
+    seasonEndsAt: season.endsAt,
     highWaterNowMs,
     totalPoints,
     receiptPoints,

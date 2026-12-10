@@ -311,7 +311,12 @@ describe('rewards/engine', () => {
     // Season 1 archived cleanly and Season 2 receives Bronze carryover grace!
     const archives = storage.get(REWARDS_ARCHIVES_STORAGE_KEY) as any[];
     expect(archives).toHaveLength(1);
-    expect(archives[0]?.seasonId).toBe('season-1');
+    expect(archives[0]).toMatchObject({
+      seasonId: 'season-1',
+      seasonNumber: 1,
+      startsAt: SEASON_1_START_MS,
+      endsAt: SEASON_1_START_MS + SEASON_DURATION_MS
+    });
     expect(useRewardsStore.getState().state?.seasonId).toBe('season-2');
     expect(useRewardsStore.getState().state?.feeTierId).toBe('bronze');
 
@@ -1603,5 +1608,86 @@ describe('rewards/engine', () => {
     expect(latestReceipts.find(r => r.id === 'pred:0xsec:0xh602:60:602')?.statusReason).toBe('credited');
     expect(latestReceipts.find(r => r.id === 'pred:0xsec:0xh603:60:603')?.statusReason).toBe('credited');
     e3.stop();
+  });
+
+  it('preserves custom remote seasonNumber and dates across rollover archives for next-season carryover', async () => {
+    const s9Start = Date.UTC(2027, 0, 1, 0, 0, 0);
+    const s9End = Date.UTC(2027, 1, 15, 0, 0, 0);
+    const s10Start = s9End;
+    const s10End = Date.UTC(2027, 4, 15, 0, 0, 0);
+    let nowMs = s9Start + 60_000;
+    let override = { id: 'season-custom-9', number: 9, startsAt: s9Start, endsAt: s9End };
+    const storage = new Map<string, unknown>();
+
+    const deps = {
+      now: () => nowMs,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1', evmAddress: '0xevm1' }],
+      getBridgeSnapshot: () => ({
+        ...makeBridgeSnapshot(),
+        config: {
+          ...makeBridgeSnapshot().config,
+          rewards: { enabled: true, season: override }
+        }
+      }),
+      readMidenEvents: async () =>
+        Array.from({ length: 5 }, (_, i) => ({
+          kind: 'swap' as const,
+          id: `sw-s9-d${i}`,
+          accountId: 'acc1',
+          offeredFaucetId: '0xA',
+          requestedFaucetId: '0xB',
+          notionalUsd: 10_000,
+          settledAt: s9Start + i * 24 * 60 * 60_000 + 10_000,
+          verifyTxIds: [`0x${String(i + 1).repeat(64)}`]
+        })),
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchBurnerFills: async () => [],
+      canVerifyWasm: () => true,
+      verifyChainTxCommitted: async () => true,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async (k: string) => storage.get(k) ?? null,
+      putStorage: async (k: string, v: unknown) => {
+        storage.set(k, v);
+      },
+      inTurn: async (_k: string, op: () => Promise<any>) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    };
+
+    const e1 = createRewardsEngine(deps);
+    await e1.refresh();
+    expect(useRewardsStore.getState().state).toMatchObject({
+      seasonId: 'season-custom-9',
+      seasonNumber: 9,
+      seasonStartsAt: s9Start,
+      seasonEndsAt: s9End
+    });
+    e1.stop();
+
+    // Rollover from season-custom-9 (number 9) to season 10 -> archive MUST retain number 9 & dates + grant carryover!
+    nowMs = s10Start + 10_000;
+    override = { id: 'season-10', number: 10, startsAt: s10Start, endsAt: s10End };
+    const e2 = createRewardsEngine(deps);
+    await e2.refresh();
+
+    const archives = storage.get(REWARDS_ARCHIVES_STORAGE_KEY) as any[];
+    expect(archives).toHaveLength(1);
+    expect(archives[0]).toMatchObject({
+      seasonId: 'season-custom-9',
+      seasonNumber: 9,
+      startsAt: s9Start,
+      endsAt: s9End,
+      peakTierId: 'silver'
+    });
+    expect(useRewardsStore.getState().state?.carryoverTierId).toBe('bronze');
+    expect(useRewardsStore.getState().state?.feeTierId).toBe('bronze');
+    e2.stop();
   });
 });

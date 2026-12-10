@@ -40,6 +40,34 @@ describe('rewards/store', () => {
     expect(sanitizeRewardsState({ version: 2, seasonId: 'season-1' })).toBeNull();
     const valid = sanitizeRewardsState({ version: 1, seasonId: 'season-1', totalPoints: 600, tierId: 'bronze' });
     expect(valid?.feeTierId).toBe('bronze');
+    expect(valid?.seasonNumber).toBeUndefined();
+
+    const withSeasonMeta = sanitizeRewardsState({
+      version: 1,
+      seasonId: 'season-custom-9',
+      seasonNumber: 9,
+      seasonStartsAt: 1_800_000_000_000,
+      seasonEndsAt: 1_805_000_000_000,
+      totalPoints: 2_500,
+      tierId: 'silver'
+    });
+    expect(withSeasonMeta).toMatchObject({
+      seasonId: 'season-custom-9',
+      seasonNumber: 9,
+      seasonStartsAt: 1_800_000_000_000,
+      seasonEndsAt: 1_805_000_000_000
+    });
+
+    const invalidSeasonMeta = sanitizeRewardsState({
+      version: 1,
+      seasonId: 'season-custom-9',
+      seasonNumber: 0,
+      seasonStartsAt: Number.NaN,
+      seasonEndsAt: -10
+    });
+    expect(invalidSeasonMeta?.seasonNumber).toBeUndefined();
+    expect(invalidSeasonMeta?.seasonStartsAt).toBeUndefined();
+    expect(invalidSeasonMeta?.seasonEndsAt).toBeUndefined();
 
     expect(sanitizeRewardsPrefs(null)).toEqual(DEFAULT_REWARDS_PREFS);
     expect(sanitizeRewardsPrefs({ notificationsEnabled: false, lastViewedAt: 123 })).toEqual({

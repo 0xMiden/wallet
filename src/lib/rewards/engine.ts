@@ -326,14 +326,17 @@ function createDefaultDeps(getBridge: () => RewardsRuntimeBridge): RewardsEngine
 
 function buildSeasonArchive(prevState: RewardsPersistedState, archivedAt: number): SeasonArchive | null {
   const match = /^season-(\d+)$/.exec(prevState.seasonId);
-  const seasonNumber = match ? Number(match[1]) : 1;
-  const season = resolveActiveSeason(SEASON_1_START_MS + Math.max(0, seasonNumber - 1) * 90 * 24 * 60 * 60 * 1000);
+  const fallbackSeasonNumber = match ? Number(match[1]) : 1;
+  const seasonNumber = prevState.seasonNumber ?? fallbackSeasonNumber;
+  const fallbackSeason = resolveActiveSeason(
+    SEASON_1_START_MS + Math.max(0, fallbackSeasonNumber - 1) * 90 * 24 * 60 * 60 * 1000
+  );
   const peakTierId = tierForPoints(prevState.totalPoints).id;
   return {
     seasonId: prevState.seasonId,
     seasonNumber,
-    startsAt: season.startsAt,
-    endsAt: season.endsAt,
+    startsAt: prevState.seasonStartsAt ?? fallbackSeason.startsAt,
+    endsAt: prevState.seasonEndsAt ?? fallbackSeason.endsAt,
     totalPoints: prevState.totalPoints,
     volumePoints: prevState.receiptPoints,
     questPoints: prevState.questPoints,
