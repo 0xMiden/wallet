@@ -1031,7 +1031,8 @@ export const useNetwork = () => ({ id: 'testnet', name: 'Testnet' });
 export const useSetNetworkId = () => () => undefined;
 export const useAllAccounts = () => [{ publicKey: ACCOUNT_PUB, name: 'Main Wallet' }];
 export const request = async () => ({});
-export const useStorage = <T,>(_k: string, fallback: T) => [fallback, async () => undefined] as const;
+export const useStorage = <T,>(key: string, fallback: T) =>
+  [useNonSuspendingStorage(key, fallback), async () => undefined] as const;
 export const useLocalStorage = <T,>(_k: string, fallback: T) => [fallback, () => undefined] as const;
 export const readLocalStorage = () => null;
 export const writeLocalStorage = () => undefined;
