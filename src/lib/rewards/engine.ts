@@ -30,7 +30,7 @@ import {
 } from './evidence';
 import { dispatchRewardsNotifications, evaluatePendingRewardsNotifications } from './notifications';
 import { evaluateQuests, questClaimKey } from './quests';
-import { resolveActiveSeason, SEASON_1_START_MS } from './seasons';
+import { DAY_MS, resolveActiveSeason, SEASON_1_START_MS } from './seasons';
 import {
   registerRewardsResetHook,
   sanitizeRewardsPrefs,
@@ -692,7 +692,17 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       rawCursors && typeof rawCursors === 'object' ? (rawCursors as RewardsCursorsMap) : {};
 
     const season = resolveActiveSeason(Math.max(nowMs, prevState?.highWaterNowMs ?? 0), rewardsCfg?.season);
-    const persistedReceipts = await deps.readPersistedSeasonReceipts(season.id);
+    const priorSeasonIds = new Set<string>(
+      archives.filter(a => a.seasonId !== season.id && a.endsAt >= season.startsAt - 365 * DAY_MS).map(a => a.seasonId)
+    );
+    if (prevState && prevState.seasonId !== season.id) {
+      priorSeasonIds.add(prevState.seasonId);
+    }
+    const [persistedReceipts, ...priorReceiptLists] = await Promise.all([
+      deps.readPersistedSeasonReceipts(season.id),
+      ...[...priorSeasonIds].map(id => deps.readPersistedSeasonReceipts(id))
+    ]);
+    const priorReceipts = priorReceiptLists.flat();
     const { cursors: nextCursors, updated: cursorsUpdated } = await pollSecondaryBurners(
       nowMs,
       season.startsAt,
@@ -735,7 +745,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
     const combinedEvents: RewardsCandidateEvent[] = [
       ...verifiedMidenEvents,
-      ...mergeHyperCoreEvents(persistedReceipts),
+      ...mergeHyperCoreEvents([...persistedReceipts, ...priorReceipts]),
       ...legacyBadgeEvents
     ];
 

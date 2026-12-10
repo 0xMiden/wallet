@@ -1690,4 +1690,134 @@ describe('rewards/engine', () => {
     expect(useRewardsStore.getState().state?.feeTierId).toBe('bronze');
     e2.stop();
   });
+
+  it('retains prior-season HyperCore-only streak continuity across rollover after engine restart', async () => {
+    const w51Tue = Date.UTC(2026, 11, 15, 12, 0, 0);
+    const w52Tue = Date.UTC(2026, 11, 22, 12, 0, 0);
+    const w53Thu = Date.UTC(2026, 11, 31, 12, 0, 0); // In season-2 (starts 2026-12-30)
+
+    const storage = new Map<string, unknown>();
+    const receiptsBySeason = new Map<string, any[]>();
+    let nowMs = w52Tue + 60_000;
+
+    const makeDeps = () => ({
+      now: () => nowMs,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1', evmAddress: '0xevm1' }],
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async (seasonId: string) => receiptsBySeason.get(seasonId) ?? [],
+      getSecondaryBurners: () => [],
+      fetchBurnerFills: async () => [],
+      canVerifyWasm: () => true,
+      verifyChainTxCommitted: async () => true,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async (k: string) => storage.get(k) ?? null,
+      putStorage: async (k: string, v: unknown) => {
+        storage.set(k, v);
+      },
+      inTurn: async (_k: string, op: () => Promise<any>) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async (seasonId: string, rows: any[]) => {
+        receiptsBySeason.set(seasonId, rows);
+      },
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+
+    // Season 1: HyperCore-only activity in consecutive weeks W51 (Perps) & W52 (Predictions)
+    const e1 = createRewardsEngine(makeDeps());
+    e1.ingestPerpsSnapshot({
+      accountId: 'acc1',
+      burnerAddress: '0xb0',
+      fills: [
+        {
+          coin: 'ETH',
+          px: '2000',
+          sz: '0.5',
+          side: 'B',
+          time: w51Tue,
+          oid: 701,
+          fee: '0.5',
+          tid: 701,
+          hash: '0xh701',
+          dir: 'Open Long',
+          startPosition: '0',
+          closedPnl: '0',
+          crossed: true
+        }
+      ],
+      isTestnet: false
+    });
+    e1.ingestPredictionsSnapshot({
+      accountId: 'acc1',
+      burnerAddress: '0xb0',
+      fills: [
+        {
+          coin: outcomeCoin(encodeOutcome(14, 0)),
+          px: '0.5',
+          sz: '100',
+          side: 'B',
+          time: w52Tue,
+          oid: 702,
+          fee: '0.05',
+          tid: 702,
+          hash: '0xh702',
+          dir: 'Buy',
+          startPosition: '0',
+          closedPnl: '0',
+          crossed: true
+        }
+      ],
+      isTestnet: false
+    });
+    await e1.refresh();
+    expect(useRewardsStore.getState().state?.streak.currentWeeks).toBe(2);
+    expect(receiptsBySeason.get('season-1')?.length).toBeGreaterThanOrEqual(2);
+    e1.stop();
+
+    // Restart engine in Season 2 (W53) with empty in-memory fills -> must recover W51+W52 from season-1 receipts!
+    nowMs = w53Thu + 60_000;
+    const e2 = createRewardsEngine(makeDeps());
+    e2.ingestPerpsSnapshot({
+      accountId: 'acc1',
+      burnerAddress: '0xb0',
+      fills: [
+        {
+          coin: 'ETH',
+          px: '2000',
+          sz: '0.5',
+          side: 'B',
+          time: w53Thu,
+          oid: 703,
+          fee: '0.5',
+          tid: 703,
+          hash: '0xh703',
+          dir: 'Open Long',
+          startPosition: '0',
+          closedPnl: '0',
+          crossed: true
+        }
+      ],
+      isTestnet: false
+    });
+    await e2.refresh();
+
+    expect(useRewardsStore.getState().state?.seasonId).toBe('season-2');
+    expect(useRewardsStore.getState().state?.streak.currentWeeks).toBe(3);
+    expect(receiptsBySeason.get('season-1')?.length).toBeGreaterThanOrEqual(2);
+    e2.stop();
+
+    // Restart AGAIN after rollover archive already persisted (prevState.seasonId === 'season-2', archives has 'season-1')
+    useRewardsStore.getState().resetMemory();
+    const e3 = createRewardsEngine(makeDeps());
+    await e3.refresh();
+    expect(useRewardsStore.getState().state?.seasonId).toBe('season-2');
+    expect(useRewardsStore.getState().state?.streak.currentWeeks).toBe(3);
+    expect(receiptsBySeason.get('season-1')?.length).toBeGreaterThanOrEqual(2);
+    e3.stop();
+  });
 });
