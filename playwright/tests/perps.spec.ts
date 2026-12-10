@@ -1,6 +1,7 @@
 import type { BrowserContext, Page } from '@playwright/test';
 import http from 'node:http';
 
+import { PERPS_STALE_PRICE_MS } from '../../src/lib/perps/config';
 import { startFakeHyperliquidServer, type FakeHyperliquidServer } from '../e2e/helpers/fake-hyperliquid';
 import {
   eligibilityFixtureUrl,
@@ -304,8 +305,10 @@ test('perps full lifecycle: eligibility, onboarding, burners, trading, PnL, with
   await page.goto(`chrome-extension://${extensionId}/fullpage.html#/perps`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('perps-position-row-BTC')).toBeVisible({ timeout: 15_000 });
 
+  const staleFeedBanner = page.getByTestId('perps-stale-feed-banner');
+  await expect(staleFeedBanner).toBeHidden();
   await postControl('/_control/fault', { staleMode: true });
-  await expect(page.getByTestId('perps-stale-feed-banner')).toBeVisible({ timeout: 12_000 });
+  await expect(staleFeedBanner).toBeVisible({ timeout: PERPS_STALE_PRICE_MS + 5_000 });
   await postControl('/_control/fault', { staleMode: false });
 
   await setEligibilityFixtureState('allowed', { wallet: true, earn: true, swap: true, perps: false });
