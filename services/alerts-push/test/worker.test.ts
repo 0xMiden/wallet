@@ -3366,7 +3366,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
   });
 
   describe('C-11: versioned alert rule mutations', () => {
-    const deviceId = 'dev_c11';
+    const deviceId = 'dev_c11_target';
     const ruleId = 'r_c11_target';
     const rulePath = `/v1/rules/${ruleId}`;
 
