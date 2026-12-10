@@ -766,7 +766,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
         deviceId,
         eventId: item.id
       })
-    ).toMatchObject({ title: 'Test alert', body: 'This is a test alert.' });
+    ).toMatchObject({ detailedTitle: 'Test alert', detailedBody: 'This is a test alert.' });
   });
 
   it('honors server quiet hours (normal suppressed, urgent allowed), cron overlap lease, and Kraken Spot fallback', async () => {

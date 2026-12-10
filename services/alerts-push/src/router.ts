@@ -863,9 +863,9 @@ export async function routeRequest(
           category: 'wallet',
           severity: 'normal',
           redactedTitle: 'Bread',
-          redactedBody: 'Your encrypted push notifications are active.',
-          detailedTitle: 'Test notification verified',
-          detailedBody: 'End-to-end encrypted push delivery is configured.',
+          redactedBody: 'Open Bread to view your test alert.',
+          detailedTitle: 'Test alert',
+          detailedBody: 'This is a test alert.',
           route: '/settings/notifications'
         },
         nowMs,
