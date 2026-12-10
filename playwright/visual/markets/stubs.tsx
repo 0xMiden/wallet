@@ -27,6 +27,8 @@ import type {
   PredictionSettledOutcome
 } from '../../../src/lib/predictions/types';
 import type { KlineSeries, TokenPriceInfo, TokenPrices } from '../../../src/lib/prices/binance';
+import type { BridgeConfigSnapshot } from '../../../src/lib/remote-config/runtime';
+import type { PerpsConfig, PredictionsConfig } from '../../../src/lib/remote-config/schema';
 
 export type VisualFixtureMode =
   | 'active'
@@ -1140,10 +1142,38 @@ export const hasSentToRecipient = async () => false;
 export const useSwapPickerTokens = () => FIXTURE_SWAP_TOKENS;
 export const swapAvailability = () => ({ enabled: true });
 
-export const STATIC_BRIDGE_SNAPSHOT = {
+const fixtureVenueConfig = {
+  isTestnet: true,
+  platforms: { ios: true, android: true, extension: true, desktop: true },
+  maxBuilderFeeBps: 0,
+  termsVersion: '1'
+};
+export const FIXTURE_PERPS_CONFIG: PerpsConfig = {
+  ...fixtureVenueConfig,
+  apiUrl: 'https://perps.fixture.test',
+  wsBaseUrl: 'wss://perps.fixture.test/ws',
+  maxLeverage: 40
+};
+export const FIXTURE_PREDICTIONS_CONFIG: PredictionsConfig = {
+  ...fixtureVenueConfig,
+  apiUrl: 'https://predictions.fixture.test',
+  wsBaseUrl: 'wss://predictions.fixture.test/ws',
+  venue: 'hyperliquid-hip4',
+  minOrderNotionalUsd: 10
+};
+
+export const STATIC_BRIDGE_SNAPSHOT: BridgeConfigSnapshot = {
   status: 'ready',
   network: 'testnet',
-  config: null,
+  config: {
+    network: 'testnet',
+    version: 1,
+    'bridge-providers': { epoch: {}, agglayer: {}, usdcx: {} },
+    supportedEvmChains: {},
+    features: { earn: false, nearIntents: false, perps: true, predictions: true },
+    perps: FIXTURE_PERPS_CONFIG,
+    predictions: FIXTURE_PREDICTIONS_CONFIG
+  },
   derived: null,
   lastFetch: null
 };

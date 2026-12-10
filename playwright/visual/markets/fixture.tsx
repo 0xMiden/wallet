@@ -8,9 +8,11 @@ import {
   FIXTURE_GROUPS,
   FIXTURE_MARKETS,
   FIXTURE_PERPS_ACTIVE_SNAPSHOT,
+  FIXTURE_PERPS_CONFIG,
   FIXTURE_PERPS_EMPTY_SNAPSHOT,
   FIXTURE_PERPS_MARKETS,
   FIXTURE_PERPS_MIDS,
+  FIXTURE_PREDICTIONS_CONFIG,
   getVisualFixtureMode,
   NOW_MS,
   SPOT_FAUCET_MIDEN,
@@ -55,6 +57,7 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
     hasAnyExposure: !onboarding && !loading,
     totalExposureUsd: onboarding || loading ? 0 : 1485.4,
     markets: FIXTURE_PERPS_MARKETS,
+    marketsApiUrl: FIXTURE_PERPS_CONFIG.apiUrl,
     mids: FIXTURE_PERPS_MIDS,
     feedStale: false
   });
@@ -73,6 +76,7 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
     activeBurnerIndex: 0,
     burnerSnapshots: onboarding || predictionsLoading ? {} : { 0: ACTIVE_PREDICTIONS_SNAPSHOT },
     markets: FIXTURE_MARKETS,
+    marketsApiUrl: FIXTURE_PREDICTIONS_CONFIG.apiUrl,
     questionGroups: FIXTURE_GROUPS,
     settledOutcomes: {},
     orderBooks: {
