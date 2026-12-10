@@ -2745,6 +2745,17 @@ describe('TokenDetail market discovery (?from=markets)', () => {
     expect(mockNavigate).toHaveBeenCalledWith(`/swap?to=${encodeURIComponent(TOKEN_ID)}`);
   });
 
+  it('shows the exact market quote for a token absent from wallet balance rows', () => {
+    mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?from=markets' };
+    renderPage({ balances: [] });
+
+    const marketPrice = screen.getByTestId('token-detail-market-price');
+    expect(marketPrice).toHaveTextContent('$2,000.00');
+    expect(screen.queryByTestId('token-detail-send')).not.toBeInTheDocument();
+    expect(screen.getByTestId('token-detail-swap')).toBeEnabled();
+    expect(marketPrice).toHaveAttribute('title', '$2,000');
+  });
+
   it('masks recent activity when hideBalances is active, gates Swap with isSwapEnabled, preserves warning notices, and falls back to /markets', () => {
     mockHistoryPosition = 0;
     mockHideBalances = true;
