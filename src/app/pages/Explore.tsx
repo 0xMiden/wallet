@@ -738,20 +738,13 @@ interface HiddenAssetsProps {
   tokens: TokenBalanceData[];
   tokenPrices: TokenPrices;
   liveTokenPrices: TokenPrices;
-  hideBalances?: boolean;
+  hideBalances: boolean;
   onUnhide: (tokenId: string) => Promise<boolean>;
   assetListRef: RefObject<HTMLDivElement>;
 }
 
 /** The held tokens the user hid (#813), folded under the asset list: each opens its page or comes back. */
-const HiddenAssets: FC<HiddenAssetsProps> = ({
-  tokens,
-  tokenPrices,
-  liveTokenPrices,
-  hideBalances = false,
-  onUnhide,
-  assetListRef
-}) => {
+const HiddenAssets: FC<HiddenAssetsProps> = ({ tokens, tokenPrices, liveTokenPrices, hideBalances, onUnhide, assetListRef }) => {
   const { t } = useTranslation();
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const [open, setOpen] = useState(false);
