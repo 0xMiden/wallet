@@ -158,14 +158,14 @@ final class RedPacketExtensionTests: XCTestCase {
         }
     }
 
-    func testInsertionRejectsAStalePacketAfterRemovalOrExpiry() throws {
+    func testInsertionOnlyMarksAnActivePacketPendingAfterSuccess() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rp-insert-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let store = AppGroupRedPacketStore(baseDirectory: tempDir)
         let packet = StagedRedPacket(
             id: "fixture:0",
             packId: "fixture",
-            shareUrl: "https://bread.miden.xyz/claim\(Self.tsGoldenGroupFragment)",
+            shareUrl: "https://example.invalid/claim#synthetic-fixture",
             mode: "group",
             network: "testnet",
             slotCount: 3,
@@ -178,18 +178,39 @@ final class RedPacketExtensionTests: XCTestCase {
             expiresAtEpochSec: 1_100
         )
 
+        var attempts: [StagedRedPacket] = []
+        var pendingIds: [String] = []
+        var finishInsertion: ((Error?) -> Void)?
+        let insert: (StagedRedPacket, @escaping (Error?) -> Void) -> Void = { packet, finish in
+            attempts.append(packet)
+            finishInsertion = finish
+        }
+        let markPending: (String) -> Void = { pendingIds.append($0) }
+
+        XCTAssertFalse(store.withPacketForInsertion(packet, now: 1_000, insert: insert, didInsert: markPending))
+        XCTAssertTrue(attempts.isEmpty)
+
         try store.stage(packet, now: 1_000)
         let captured = try XCTUnwrap(store.listActive(now: 1_050).first)
-        var inserted: [StagedRedPacket] = []
-        XCTAssertTrue(store.withPacketForInsertion(captured, now: 1_050) { inserted.append($0) })
+        XCTAssertTrue(store.withPacketForInsertion(captured, now: 1_050, insert: insert, didInsert: markPending))
+        XCTAssertEqual(attempts, [packet])
+        XCTAssertTrue(pendingIds.isEmpty)
+        let failInsertion = try XCTUnwrap(finishInsertion)
+        failInsertion(CocoaError(.fileWriteNoPermission))
+        XCTAssertTrue(pendingIds.isEmpty)
+        XCTAssertEqual(store.listActive(now: 1_050), [packet])
 
         try store.remove(id: packet.id, now: 1_075)
-        XCTAssertFalse(store.withPacketForInsertion(captured, now: 1_075) { inserted.append($0) })
+        XCTAssertFalse(store.withPacketForInsertion(captured, now: 1_075, insert: insert, didInsert: markPending))
 
         try store.stage(packet, now: 1_080)
-        XCTAssertTrue(store.withPacketForInsertion(captured, now: 1_099) { inserted.append($0) })
-        XCTAssertFalse(store.withPacketForInsertion(captured, now: 1_100) { inserted.append($0) })
-        XCTAssertEqual(inserted, [packet, packet])
+        XCTAssertTrue(store.withPacketForInsertion(captured, now: 1_099, insert: insert, didInsert: markPending))
+        XCTAssertTrue(pendingIds.isEmpty)
+        let succeedInsertion = try XCTUnwrap(finishInsertion)
+        succeedInsertion(nil)
+        XCTAssertEqual(pendingIds, [packet.id])
+        XCTAssertFalse(store.withPacketForInsertion(captured, now: 1_100, insert: insert, didInsert: markPending))
+        XCTAssertEqual(attempts, [packet, packet])
     }
 
     private final class UnavailableAppGroupFileManager: FileManager, @unchecked Sendable {
@@ -244,9 +265,14 @@ final class RedPacketExtensionTests: XCTestCase {
         try staleData.write(to: stagedFile, options: .completeFileProtection)
         let extensionStore = AppGroupRedPacketStore(baseDirectory: tempDir)
         XCTAssertTrue(extensionStore.listActive(now: 1_020).isEmpty)
-        XCTAssertFalse(extensionStore.withPacketForInsertion(packet, now: 1_020) { _ in
-            XCTFail("A revoked Messages card must never reach the insertion callback")
-        })
+        XCTAssertFalse(
+            extensionStore.withPacketForInsertion(
+                packet,
+                now: 1_020,
+                insert: { _, _ in XCTFail("A revoked Messages card must never reach the inserter") },
+                didInsert: { _ in XCTFail("A revoked Messages card must never be marked pending") }
+            )
+        )
 
         let fresh = StagedRedPacket(
             id: "new:0",

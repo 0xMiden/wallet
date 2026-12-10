@@ -136,22 +136,27 @@ public final class AppGroupRedPacketStore {
     func withPacketForInsertion(
         _ packet: StagedRedPacket,
         now: TimeInterval? = nil,
-        insert: (StagedRedPacket) -> Void
+        insert: (StagedRedPacket, @escaping (Error?) -> Void) -> Void,
+        didInsert: @escaping (String) -> Void
     ) -> Bool {
         guard let url = try? storeFileURL(), fileManager.fileExists(atPath: url.path) else { return false }
-        var inserted = false
+        var authorized = false
         do {
             try coordinateRead(at: url) { coordinatedURL in
                 let checkedAt = now ?? Date().timeIntervalSince1970
                 if let current = readValidUnlocked(from: coordinatedURL, now: checkedAt).first(where: { $0 == packet }) {
-                    insert(current)
-                    inserted = true
+                    let packetId = current.id
+                    insert(current) { error in
+                        guard error == nil else { return }
+                        didInsert(packetId)
+                    }
+                    authorized = true
                 }
             }
         } catch {
             return false
         }
-        return inserted
+        return authorized
     }
 
     public func remove(id: String, now: TimeInterval = Date().timeIntervalSince1970) throws {

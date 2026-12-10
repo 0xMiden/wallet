@@ -452,7 +452,7 @@ public final class MessagesViewController: MSMessagesAppViewController {
         slotsLabel: String
     ) {
         guard let conversation = activeConversation else { return }
-        let inserted = store.withPacketForInsertion(stagedPacket) { packet in
+        let authorized = store.withPacketForInsertion(stagedPacket) { packet, completion in
             guard let shareUrl = URL(string: packet.shareUrl) else { return }
 
             let session = conversation.selectedMessage?.session ?? MSSession()
@@ -466,15 +466,14 @@ public final class MessagesViewController: MSMessagesAppViewController {
             message.url = shareUrl
             message.summaryText = String(format: localized("red_packets_summary_prefix"), headline)
 
-            conversation.insert(message) { [weak self] error in
-                guard error == nil else { return }
-                DispatchQueue.main.async {
-                    self?.pendingSendPacketId = packet.id
-                    self?.requestPresentationStyle(.compact)
-                }
+            conversation.insert(message, completionHandler: completion)
+        } didInsert: { [weak self] packetId in
+            DispatchQueue.main.async {
+                self?.pendingSendPacketId = packetId
+                self?.requestPresentationStyle(.compact)
             }
         }
-        if !inserted {
+        if !authorized {
             stagedPackets = store.listActive()
             rebuildUI(for: conversation)
         }
