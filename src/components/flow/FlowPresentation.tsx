@@ -163,7 +163,7 @@ export function useCommandWorkbenchSlots(footer: React.ReactNode, summary?: Reac
 export function useCommandWorkbenchHeaderSlots(
   headerCenter: React.ReactNode,
   headerActions?: React.ReactNode
-): { portaled: boolean; node: React.ReactNode } {
+): { node: React.ReactNode } {
   const slots = useContext(SlotContext);
   const owner = useRef(Symbol('command-workbench-header-slots'));
   const hasCenter = headerCenter != null;
@@ -176,7 +176,6 @@ export function useCommandWorkbenchHeaderSlots(
 
   if (!slots) {
     return {
-      portaled: false,
       node: (
         <>
           {headerCenter}
@@ -186,10 +185,9 @@ export function useCommandWorkbenchHeaderSlots(
     };
   }
   if (slots.activeHeader !== owner.current) {
-    return { portaled: true, node: null };
+    return { node: null };
   }
   return {
-    portaled: true,
     node: (
       <>
         {hasCenter && slots.headerCenterHost && createPortal(headerCenter, slots.headerCenterHost)}

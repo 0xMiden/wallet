@@ -68,6 +68,22 @@ describe('OrderBook', () => {
     expect(onSelectPrice).toHaveBeenCalledWith('95120');
   });
 
+  it('names price and size in read-only order book rows', () => {
+    render(
+      <OrderBook
+        book={BOOK}
+        szDecimals={4}
+        priceLabel="Price"
+        sizeLabel="Size (BTC)"
+        spreadLabel="Spread"
+        emptyLabel="Book unavailable"
+      />
+    );
+
+    expect(screen.getByRole('group', { name: '95120 0.8' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /95120/ })).not.toBeInTheDocument();
+  });
+
   it('rounds float-noise level sizes cleanly without 3.59999 artifacts', () => {
     const noisyBook: L2BookSnapshot = {
       coin: 'BTC',

@@ -10,8 +10,6 @@ export interface WorkbenchLayoutProps {
   composition?: React.ReactNode;
   summary?: React.ReactNode;
   footer?: React.ReactNode;
-  headerCenter?: React.ReactNode;
-  headerActions?: React.ReactNode;
   summaryOutlet?: (node: HTMLDivElement | null) => void;
   footerOutlet?: (node: HTMLElement | null) => void;
   headerCenterOutlet?: (node: HTMLDivElement | null) => void;
@@ -27,8 +25,6 @@ export function WorkbenchLayout({
   composition,
   summary,
   footer,
-  headerCenter,
-  headerActions,
   summaryOutlet,
   footerOutlet,
   headerCenterOutlet,
@@ -39,7 +35,7 @@ export function WorkbenchLayout({
   children
 }: WorkbenchLayoutProps): React.ReactElement {
   const { t } = useTranslation();
-  const centerActive = hasHeaderCenter ?? headerCenter != null;
+  const centerActive = Boolean(hasHeaderCenter);
   return (
     <section
       className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden rounded-[1.625rem] border border-accent-tint-ink/30 border-t-accent-tint-ink/55 bg-page bg-linear-to-br from-fill via-page to-fill/70 text-ink shadow-2xl ring-1 ring-inset ring-ink/5"
@@ -57,18 +53,14 @@ export function WorkbenchLayout({
         <h1 className={centerActive ? 'min-w-0 flex-1 text-title-tab lg:flex-none' : 'min-w-0 flex-1 text-title-tab'}>
           {title}
         </h1>
-        {(headerCenter || headerCenterOutlet) && (
+        {headerCenterOutlet && (
           <div
             ref={headerCenterOutlet}
             className="order-last flex basis-full justify-center empty:hidden lg:order-none lg:min-w-0 lg:flex-1 lg:basis-auto"
-          >
-            {headerCenter}
-          </div>
+          />
         )}
-        {(headerActions || headerActionsOutlet) && (
-          <div ref={headerActionsOutlet} className="flex shrink-0 items-center gap-2 empty:hidden">
-            {headerActions}
-          </div>
+        {headerActionsOutlet && (
+          <div ref={headerActionsOutlet} className="flex shrink-0 items-center gap-2 empty:hidden" />
         )}
         {onMinimize && (
           <IconButton

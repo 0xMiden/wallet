@@ -44,41 +44,39 @@ const BUBBLE_INSET_Y = 4;
 const SIZE_TOLERANCE_PX = 1;
 const LENS_PRESS_SCALE = 0.96;
 
+const ACTIVE_INK_BY_ID = {
+  pulse: 'text-ink',
+  spot: 'text-accent-tint-ink',
+  perps: 'text-accent-perps-ink',
+  predictions: 'text-accent-predictions-ink'
+} satisfies Record<MarketLensId, string>;
+
 const LENS_OPTICS: ReadonlyArray<{
   id: MarketLensId;
   sheenClass: string;
   rimClass: string;
-  activeInkClass: string;
 }> = [
   {
     id: 'pulse',
     sheenClass: 'lens-sheen-pulse',
-    rimClass: 'ring-hairline',
-    activeInkClass: 'text-ink'
+    rimClass: 'ring-hairline'
   },
   {
     id: 'spot',
     sheenClass: 'lens-sheen-spot',
-    rimClass: 'ring-accent-primary/25 dark:ring-accent-primary/30',
-    activeInkClass: 'text-accent-tint-ink'
+    rimClass: 'ring-accent-primary/25 dark:ring-accent-primary/30'
   },
   {
     id: 'perps',
     sheenClass: 'lens-sheen-perps',
-    rimClass: 'ring-accent-perps/25 dark:ring-accent-perps/30',
-    activeInkClass: 'text-accent-perps-ink'
+    rimClass: 'ring-accent-perps/25 dark:ring-accent-perps/30'
   },
   {
     id: 'predictions',
     sheenClass: 'lens-sheen-predictions',
-    rimClass: 'ring-accent-predictions/25 dark:ring-accent-predictions/30',
-    activeInkClass: 'text-accent-predictions-ink'
+    rimClass: 'ring-accent-predictions/25 dark:ring-accent-predictions/30'
   }
 ];
-
-const ACTIVE_INK_BY_ID: Readonly<Record<MarketLensId, string>> = Object.fromEntries(
-  LENS_OPTICS.map(entry => [entry.id, entry.activeInkClass])
-) as Record<MarketLensId, string>;
 
 function slideFrame(first: DOMRect, last: { x: number; y: number; width: number; height: number }) {
   const dx = first.left + first.width / 2 - (last.x + last.width / 2);
@@ -103,6 +101,7 @@ function slideFrame(first: DOMRect, last: { x: number; y: number; width: number;
 interface LensButtonProps {
   option: MarketLensOption;
   active: boolean;
+  tabbable: boolean;
   variant: 'compact' | 'command';
   searchMode: boolean;
   onSelect: (id: MarketLensId) => void;
@@ -114,6 +113,7 @@ interface LensButtonProps {
 const LensButton: React.FC<LensButtonProps> = ({
   option,
   active,
+  tabbable,
   variant,
   searchMode,
   onSelect,
@@ -156,16 +156,10 @@ const LensButton: React.FC<LensButtonProps> = ({
       role="radio"
       aria-checked={active}
       aria-label={accessibleLabel}
-      tabIndex={active ? 0 : -1}
+      tabIndex={tabbable ? 0 : -1}
       disabled={option.disabled}
       data-testid={option['data-testid'] ?? `markets-lens-${option.id}`}
       onClick={handleClick}
-      onKeyDown={e => {
-        if ((e.key === 'Enter' || e.key === ' ') && !option.disabled) {
-          e.preventDefault();
-          handleClick();
-        }
-      }}
       onPointerDown={e => {
         if (option.disabled || !isPrimaryPress(e)) return;
         buttonPress.onPointerDown(e);
@@ -264,7 +258,7 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
   const mouseDrag = useMouseDragScroll(scrollRef, edges.left || edges.right);
 
   const placeSlot = useCallback(
-    (animateSlide: boolean) => {
+    (animateSlide: boolean, skipUnchanged = false) => {
       const slot = slotRef.current;
       const el = bubbleRef.current;
       const track = trackRef.current;
@@ -276,10 +270,11 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
         return;
       }
 
-      const slides = animateSlide && shownAt.current !== null && shownAt.current !== value && !reduceMotion;
+      const lensChanged = shownAt.current !== null && shownAt.current !== value;
+      const slides = animateSlide && lensChanged && !reduceMotion;
       const first = slides ? el.getBoundingClientRect() : null;
+      if (lensChanged) setPressed(false);
       if (first) {
-        setPressed(false);
         cancelSpring(slot);
         slot.style.removeProperty('transform');
       }
@@ -296,6 +291,18 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
         trackRect.height > 0
           ? (target.top + target.bottom) / 2 - trackRect.top - height / 2
           : tab.offsetTop + BUBBLE_INSET_Y;
+      if (
+        skipUnchanged &&
+        !reduceMotion &&
+        !slot.hidden &&
+        Math.abs(parseFloat(slot.style.left) - left) <= SIZE_TOLERANCE_PX &&
+        Math.abs(parseFloat(slot.style.top) - top) <= SIZE_TOLERANCE_PX &&
+        Math.abs(parseFloat(slot.style.width) - width) <= SIZE_TOLERANCE_PX &&
+        Math.abs(parseFloat(slot.style.height) - height) <= SIZE_TOLERANCE_PX
+      ) {
+        return;
+      }
+
       slot.hidden = false;
       slot.style.left = `${left}px`;
       slot.style.top = `${top}px`;
@@ -348,8 +355,8 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
     const track = trackRef.current;
     if (!track || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(() => {
-      placeSlot(false);
       syncScrollEdges();
+      placeSlot(false, true);
     });
     observer.observe(track);
     if (scrollRef.current) observer.observe(scrollRef.current);
@@ -381,6 +388,9 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
     hapticSelection();
     onChange(nextOption.id);
   };
+
+  const tabStop =
+    options.find(option => option.id === value && !option.disabled) ?? options.find(option => !option.disabled);
 
   return (
     <div
@@ -450,6 +460,7 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
               key={option.id}
               option={option}
               active={option.id === value}
+              tabbable={option.id === tabStop?.id}
               variant={variant}
               searchMode={searchMode}
               onSelect={onChange}
