@@ -57,19 +57,24 @@ jest.mock('lib/miden/repo', () => ({
   }
 }));
 
+const mockReadyWalletStatus = WalletStatus.Ready;
 let mockWalletBalances: Array<{ tokenId: string; balance: number; metadata?: { symbol?: string } }> | undefined;
 let mockWalletBalancesByAccount:
   | Record<string, Array<{ tokenId: string; balance: number; metadata?: { symbol?: string } }> | undefined>
   | undefined;
 jest.mock('lib/store', () => {
   const getState = () => ({
-    status: WalletStatus.Ready,
+    status: mockReadyWalletStatus,
     currentAccount: { publicKey: mockAccountPublicKey },
     balances:
       mockWalletBalancesByAccount ??
       (mockWalletBalances !== undefined ? { [mockAccountPublicKey || 'mid1acct']: mockWalletBalances } : undefined)
   });
-  return { useWalletStore: Object.assign((selector: (state: ReturnType<typeof getState>) => unknown) => selector(getState()), { getState }) };
+  return {
+    useWalletStore: Object.assign((selector: (state: ReturnType<typeof getState>) => unknown) => selector(getState()), {
+      getState
+    })
+  };
 });
 
 jest.mock('lib/ui/drawer', () => ({
