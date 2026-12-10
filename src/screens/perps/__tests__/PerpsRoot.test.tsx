@@ -277,12 +277,12 @@ describe('PerpsRoot', () => {
 
   it('resets filter and scroll position on markets-tab-reset without standalone header or search', () => {
     const scrollToSpy = jest.fn();
-    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });
     render(
       <div className="overflow-y-auto" data-testid="perps-scroll-host">
         <PerpsRoot />
       </div>
     );
+    Object.defineProperty(screen.getByTestId('perps-scroll-host'), 'scrollTo', { value: scrollToSpy });
 
     expect(screen.queryByTestId('perps-market-search')).not.toBeInTheDocument();
     expect(screen.getByTestId('perps-settings-trigger')).toBeInTheDocument();
