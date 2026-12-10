@@ -802,6 +802,37 @@ describe('storage utilities', () => {
       expect(result.current).toBe(true);
     });
 
+    it('redacts after a failed direct refresh until a newer read confirms the stored preference', async () => {
+      const key = 'privacy-direct-refresh-key';
+      mockUseRetryableSWR.mockImplementation(actualUseRetryableSWR);
+      mockStorage.local.get.mockResolvedValue({ [key]: false });
+      const { result } = renderHook(() => useNonSuspendingStorage(key, false, true));
+      await waitFor(() => expect(result.current).toBe(false));
+
+      const pending = deferred<Record<string, boolean>>();
+      mockStorage.local.get.mockReturnValueOnce(pending.promise);
+      const olderRead = preloadStorage([key]);
+      try {
+        mockStorage.local.get.mockRejectedValueOnce(new Error('direct read failed'));
+        await act(async () => {
+          await expect(preloadStorage([key])).rejects.toThrow('direct read failed');
+        });
+        expect(result.current).toBe(true);
+
+        await act(async () => {
+          pending.resolve({ [key]: false });
+          await olderRead;
+        });
+        expect(result.current).toBe(true);
+
+        await act(() => preloadStorage([key]));
+        expect(result.current).toBe(false);
+      } finally {
+        pending.resolve({ [key]: false });
+        await olderRead;
+      }
+    });
+
     it('retries a transient privacy preference read and displays the confirmed setting', async () => {
       const key = 'privacy-retry-key';
       mockUseRetryableSWR.mockImplementation(actualUseRetryableSWR);
