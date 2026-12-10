@@ -675,6 +675,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         claimableNotes={claimableNotes}
         fundingNotes={fundingNotes}
         tokenPrices={tokenPrices}
+        maskMonetaryValues={hideBalances}
       />
 
       <div data-home-reveal="" className="empty:hidden">
