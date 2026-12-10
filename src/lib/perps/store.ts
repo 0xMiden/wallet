@@ -21,10 +21,15 @@ export interface PerpsPersistedPrefs {
 }
 
 let perpsLockEpoch = 0;
+let perpsExposureResetEpoch = 0;
 
 /** Returns a monotonic epoch incremented whenever Perps store resets on lock or account switch. */
 export function getPerpsLockEpoch(): number {
   return perpsLockEpoch;
+}
+
+export function getPerpsExposureResetEpoch(): number {
+  return perpsExposureResetEpoch;
 }
 
 const activeWsResetHooks = new Set<() => void>();
@@ -647,8 +652,13 @@ if (typeof useWalletStore?.subscribe === 'function') {
   );
 }
 
-onStorageCleared(() => {
+function resetPerpsExposure(): void {
+  perpsExposureResetEpoch += 1;
   usePerpsStore.getState().resetOnLock();
+}
+
+onStorageCleared(() => {
+  resetPerpsExposure();
   usePerpsStore.getState().resetPrefs();
   if (!isPerpsWalletScopeDisallowed()) {
     prefsDiskHydrated = true;
@@ -656,8 +666,6 @@ onStorageCleared(() => {
   }
 });
 if (typeof subscribeEffectiveEndpoints === 'function') {
-  subscribeEffectiveEndpoints(() => {
-    usePerpsStore.getState().resetOnLock();
-  });
+  subscribeEffectiveEndpoints(resetPerpsExposure);
 }
 void ensureExtensionStorageListener();
