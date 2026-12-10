@@ -41,8 +41,9 @@ import type { SpotTokenListSnapshot } from './metadata-fallback';
 import { buildSpotCatalog } from './spot-catalog';
 import type { MarketLensId, PerpsCatalogMarket } from './types';
 
+export { formatPrivateAmount, REDACTED_AMOUNT_TEXT } from 'lib/i18n/amount-display';
+
 export const HIDE_BALANCES_STORAGE_KEY = 'command_hide_balances';
-export const REDACTED_AMOUNT_TEXT = '••••••';
 
 /**
  * Non-suspending privacy toggle reader safe for Mobile, Sidepanel, and Desktop Command screens.
@@ -51,10 +52,6 @@ export const REDACTED_AMOUNT_TEXT = '••••••';
  */
 export function useHideBalances(): boolean {
   return useNonSuspendingStorage<boolean>(HIDE_BALANCES_STORAGE_KEY, false, true);
-}
-
-export function formatPrivateAmount(displayValue: string, hidden: boolean): string {
-  return hidden ? REDACTED_AMOUNT_TEXT : displayValue;
 }
 
 /**
