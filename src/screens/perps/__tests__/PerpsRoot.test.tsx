@@ -46,8 +46,21 @@ jest.mock('lib/telemetry', () => ({
   beginFlow: jest.fn(() => ({ complete: jest.fn(), cancel: jest.fn(), fail: jest.fn(), step: jest.fn() }))
 }));
 jest.mock('lib/ui/drawer', () => ({
-  Drawer: ({ open, children }: { open?: boolean; children: React.ReactNode }) =>
-    open ? <div data-testid="drawer">{children}</div> : null,
+  Drawer: ({
+    open,
+    onOpenChange,
+    children
+  }: {
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    children: React.ReactNode;
+  }) =>
+    open ? (
+      <div data-testid="drawer">
+        <button type="button" data-testid="drawer-dismiss-trigger" onClick={() => onOpenChange?.(false)} />
+        {children}
+      </div>
+    ) : null,
   DrawerContent: ({ children, 'data-testid': testId }: { children: React.ReactNode; 'data-testid'?: string }) => (
     <div data-testid={testId}>{children}</div>
   ),
@@ -203,6 +216,38 @@ describe('PerpsRoot', () => {
     expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
   });
 
+  it('stays on Markets when enabling Perps after dismissing a quick trade', () => {
+    usePerpsStore.setState({
+      acceptedTermsVersion: undefined,
+      burners: [],
+      burnerSnapshots: {},
+      hasAnyExposure: false,
+      hasRestoredBurners: false
+    });
+    render(<PerpsRoot />);
+
+    fireEvent.click(screen.getByTestId('perps-quick-trade-BTC'));
+    expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('drawer-dismiss-trigger'));
+    expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('perps-enable-trigger'));
+    fireEvent.click(screen.getByTestId('perps-onboarding-consent'));
+    fireEvent.click(screen.getByTestId('perps-onboarding-continue'));
+
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('resumes the quick trade when Perps consent is accepted directly', () => {
+    usePerpsStore.setState({ acceptedTermsVersion: undefined });
+    render(<PerpsRoot />);
+
+    fireEvent.click(screen.getByTestId('perps-quick-trade-BTC'));
+    fireEvent.click(screen.getByTestId('perps-onboarding-consent'));
+    fireEvent.click(screen.getByTestId('perps-onboarding-continue'));
+    expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=long');
+  });
+
   it('begins perps telemetry flow, filters markets, opens switcher/orders/settings, and navigates to market/position', () => {
     render(<PerpsRoot />);
 
@@ -230,12 +275,12 @@ describe('PerpsRoot', () => {
 
   it('resets filter and scroll position on markets-tab-reset without standalone header or search', () => {
     const scrollToSpy = jest.fn();
-    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });
     render(
       <div className="overflow-y-auto" data-testid="perps-scroll-host">
         <PerpsRoot />
       </div>
     );
+    Object.defineProperty(screen.getByTestId('perps-scroll-host'), 'scrollTo', { value: scrollToSpy });
 
     expect(screen.queryByTestId('perps-market-search')).not.toBeInTheDocument();
     expect(screen.getByTestId('perps-settings-trigger')).toBeInTheDocument();
@@ -430,6 +475,27 @@ describe('PerpsRoot', () => {
     expect(rowCoins()).toEqual(['BTC', 'ETH', 'SOL']);
     expect(headerSort('perps-sort-change')).toHaveAttribute('aria-sort', 'none');
   });
+
+  it.each([{ column: 'price' }, { column: 'oi' }])(
+    'sorts $column in both directions using the displayed live mids',
+    ({ column }) => {
+      usePerpsStore.setState({ mids: { BTC: '1', ETH: '1000' } });
+      render(<PerpsRoot />);
+      const rowOrder = () => screen.getAllByTestId(/^perps-market-row-/).map(row => row.dataset.testid);
+
+      fireEvent.click(screen.getByTestId(`perps-sort-${column}`));
+      expect(rowOrder()).toEqual(['perps-market-row-ETH', 'perps-market-row-BTC']);
+
+      act(() => {
+        usePerpsStore.setState({ mids: { ETH: '10' } });
+      });
+      expect(rowOrder()).toEqual(['perps-market-row-BTC', 'perps-market-row-ETH']);
+      expect(screen.getByTestId('perps-market-row-BTC')).toHaveTextContent('$98,000.00');
+
+      fireEvent.click(screen.getByTestId(`perps-sort-${column}`));
+      expect(rowOrder()).toEqual(['perps-market-row-ETH', 'perps-market-row-BTC']);
+    }
+  );
 
   it('keeps non-finite and missing values behind finite rows across filters and ascending/descending sorts', () => {
     const template = usePerpsStore.getState().markets[0]!;

@@ -3,13 +3,13 @@ import React, { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { UsdAmount } from 'components/ui';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { usePerpsStore } from 'lib/perps/store';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
-import { formatSignedUsd } from './formatters';
+import { formatGroupedSignedUsd } from './formatters';
 
 export interface PerpsHomeStripProps {
   reveal?: boolean;
@@ -44,7 +44,7 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
   }
 
   const pnlPositive = totalUnrealizedPnl >= 0;
-  const pnlText = formatSignedUsd(totalUnrealizedPnl);
+  const hiddenAmountText = formatPrivateAmount('', true);
 
   return (
     <div data-home-reveal={reveal ? '' : undefined}>
@@ -64,9 +64,11 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-          <span className="text-value text-ink">
-            {formatPrivateAmount(formatUsdDisplay(totalExposureUsd), hideBalances)}
-          </span>
+          {hideBalances ? (
+            <span className="text-value text-ink">{hiddenAmountText}</span>
+          ) : (
+            <UsdAmount className="text-value text-ink" amount={totalExposureUsd} />
+          )}
           <span
             className={cn(
               'rounded-full px-1.5 py-0.5 text-badge font-semibold',
@@ -77,7 +79,7 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
                   : 'bg-negative-tint text-negative-tint-ink'
             )}
           >
-            {formatPrivateAmount(pnlText, hideBalances)}
+            {hideBalances ? hiddenAmountText : formatGroupedSignedUsd(totalUnrealizedPnl)}
           </span>
         </div>
       </button>
