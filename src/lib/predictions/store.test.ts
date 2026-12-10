@@ -731,6 +731,45 @@ describe('Predictions Zustand store', () => {
       expect(extStorage.local.set.mock.calls.length).toBe(setCountBeforeQueue);
       expect(disk[k]).toBeUndefined();
       expect(store.getState().acceptedTermsVersion).toBeUndefined();
+
+      // 5. Pre-hydration storage.get rejection inside mutateAndPersistPrefs aborts instead of overwriting disk with DEFAULT_PREFS.
+      store.getState().resetOnLock();
+      const setCallsBeforeReadFail = extStorage.local.set.mock.calls.length;
+      extStorage.local.get.mockRejectedValueOnce(new Error('read offline'));
+      store.setState({ prefsScopeKey: k, prefsHydratedScopeKey: null });
+      store.getState().setProMode(true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(extStorage.local.set.mock.calls.length).toBe(setCallsBeforeReadFail);
+
+      // 6. Switching network scope A -> B -> A bumps activePrefsEpoch so slow stale scope-A read V1 cannot overwrite V2.
+      store.getState().resetOnLock();
+      const scopeA = buildKey('AcctRoundTrip', 'testnet');
+      const scopeB = buildKey('AcctRoundTrip', 'mainnet');
+      disk[scopeA] = { proMode: false, acceptedTermsVersion: 'v1-stale', slippageBps: 100 };
+      disk[scopeB] = { proMode: true, acceptedTermsVersion: 'v2-b', slippageBps: 150 };
+      let releaseStaleScopeA!: (val: Record<string, unknown>) => void;
+      extStorage.local.get.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            releaseStaleScopeA = resolve;
+          })
+      );
+      const staleHydrateA = store
+        .getState()
+        .hydratePrefs({ accountPublicKey: 'AcctRoundTrip', networkScope: 'testnet' });
+      await Promise.resolve();
+      await store.getState().hydratePrefs({ accountPublicKey: 'AcctRoundTrip', networkScope: 'mainnet' });
+      disk[scopeA] = { proMode: true, acceptedTermsVersion: 'v2-fresh', slippageBps: 300 };
+      await store.getState().hydratePrefs({ accountPublicKey: 'AcctRoundTrip', networkScope: 'testnet' });
+      expect(store.getState().acceptedTermsVersion).toBe('v2-fresh');
+      releaseStaleScopeA({ [scopeA]: { proMode: false, acceptedTermsVersion: 'v1-stale', slippageBps: 100 } });
+      await staleHydrateA;
+      expect(store.getState()).toMatchObject({
+        prefsScopeKey: scopeA,
+        acceptedTermsVersion: 'v2-fresh',
+        proMode: true,
+        slippageBps: 300
+      });
     });
   });
 });

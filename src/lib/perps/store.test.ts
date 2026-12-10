@@ -472,6 +472,122 @@ describe('usePerpsStore', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
       listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: { slippageBps: 175 } } }, 'local');
       expect(isolatedStore.getState().slippageBps).toBe(175);
+
+      // 1. Pre-hydration mutation whose write runs AFTER hydratePrefs settles uses live hydrated state instead of callSnapshot.
+      isolatedStore.getState().resetPrefs();
+      mockStorage.local.get.mockResolvedValueOnce({
+        [PERPS_PREFS_STORAGE_KEY]: {
+          proMode: true,
+          slippageBps: 200,
+          builderFeeConsentedBps: 8,
+          acceptedTermsVersion: 'v-disk-live',
+          hasRestoredBurners: true
+        }
+      });
+      await isolatedStore.getState().hydratePrefs();
+      expect(isolatedStore.getState().acceptedTermsVersion).toBe('v-disk-live');
+
+      isolatedStore.getState().resetPrefs();
+      let resolveHydrate!: (val: Record<string, unknown>) => void;
+      mockStorage.local.get.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            resolveHydrate = resolve;
+          })
+      );
+      const pendingHydrate = isolatedStore.getState().hydratePrefs();
+      await Promise.resolve();
+      let releaseQueuedWrite!: () => void;
+      mockStorage.local.set.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            releaseQueuedWrite = resolve;
+          })
+      );
+      mockStorage.local.get.mockResolvedValueOnce({
+        [PERPS_PREFS_STORAGE_KEY]: {
+          proMode: false,
+          slippageBps: 100,
+          builderFeeConsentedBps: 9,
+          acceptedTermsVersion: 'v-hydrated',
+          hasRestoredBurners: true
+        }
+      });
+      isolatedStore.getState().setSlippageBps(300);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      // Queue second write BEFORE hydratePrefs/onChanged flips proMode & hydrated state.
+      isolatedStore.getState().setSlippageBps(350);
+      resolveHydrate({
+        [PERPS_PREFS_STORAGE_KEY]: {
+          proMode: false,
+          slippageBps: 100,
+          builderFeeConsentedBps: 9,
+          acceptedTermsVersion: 'v-hydrated',
+          hasRestoredBurners: true
+        }
+      });
+      await Promise.resolve();
+      listener!(
+        {
+          [PERPS_PREFS_STORAGE_KEY]: {
+            newValue: {
+              proMode: true,
+              slippageBps: 100,
+              builderFeeConsentedBps: 9,
+              acceptedTermsVersion: 'v-hydrated',
+              hasRestoredBurners: true
+            }
+          }
+        },
+        'local'
+      );
+      releaseQueuedWrite();
+      await pendingHydrate;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const lastPersisted = mockStorage.local.set.mock.calls.at(-1)?.[0]?.[PERPS_PREFS_STORAGE_KEY] as
+        | Record<string, unknown>
+        | undefined;
+      expect(lastPersisted).toMatchObject({
+        proMode: true,
+        slippageBps: 350,
+        acceptedTermsVersion: 'v-hydrated',
+        hasRestoredBurners: true
+      });
+
+      // 2. Cross-tab onChanged arriving while hydratePrefs() is awaiting stale disk read is preserved.
+      isolatedStore.getState().resetPrefs();
+      let releaseStaleHydrate!: (val: Record<string, unknown>) => void;
+      mockStorage.local.get.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            releaseStaleHydrate = resolve;
+          })
+      );
+      const staleHydratePromise = isolatedStore.getState().hydratePrefs();
+      await Promise.resolve();
+      listener!(
+        {
+          [PERPS_PREFS_STORAGE_KEY]: {
+            newValue: { proMode: true, acceptedTermsVersion: 'v-remote' }
+          }
+        },
+        'local'
+      );
+      releaseStaleHydrate({ [PERPS_PREFS_STORAGE_KEY]: { proMode: false, acceptedTermsVersion: 'v-stale' } });
+      await staleHydratePromise;
+      expect(isolatedStore.getState()).toMatchObject({
+        prefsHydrated: true,
+        proMode: true,
+        acceptedTermsVersion: 'v-remote'
+      });
+
+      // 3. Pre-hydration storage.get rejection inside mutateAndPersistPref aborts instead of overwriting disk with DEFAULT_PERPS_PREFS.
+      isolatedStore.getState().resetPrefs();
+      const setCountBeforeGetErr = mockStorage.local.set.mock.calls.length;
+      mockStorage.local.get.mockRejectedValueOnce(new Error('disk offline'));
+      isolatedStore.getState().setSlippageBps(222);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(mockStorage.local.set.mock.calls.length).toBe(setCountBeforeGetErr);
     });
   });
 

@@ -94,6 +94,7 @@ const PERPS_PREF_KEYS: readonly PerpsPrefKey[] = [
 let prefsHydrated = false;
 let prefsResetEpoch = 0;
 let prefsMutationSeq = 0;
+let prefsOnChangedSeq = 0;
 const lastMutatedSeq: Record<PerpsPrefKey, number> = {
   proMode: 0,
   slippageBps: 0,
@@ -120,6 +121,7 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
       if (onChanged && typeof onChanged.addListener === 'function' && !extensionStorageListenerAttached) {
         onChanged.addListener((changes, areaName) => {
           if (areaName === 'local' && PERPS_PREFS_STORAGE_KEY in changes) {
+            prefsOnChangedSeq += 1;
             const change = changes[PERPS_PREFS_STORAGE_KEY];
             if (change?.newValue === undefined) {
               usePerpsStore.getState().resetPrefs();
@@ -212,6 +214,20 @@ async function persistPrefs(prefs: PerpsPersistedPrefs): Promise<boolean> {
   }
 }
 
+function clearSettledDirtyPrefs(
+  flushedKeys: readonly PerpsPrefKey[],
+  seqSnapshot: Record<PerpsPrefKey, number>,
+  enqueuedEpoch: number
+): void {
+  if (enqueuedEpoch !== prefsResetEpoch) return;
+  for (const flushedKey of flushedKeys) {
+    if (lastMutatedSeq[flushedKey] === seqSnapshot[flushedKey]) {
+      dirtyPrefKeys.delete(flushedKey);
+      delete pendingPrefPatch[flushedKey];
+    }
+  }
+}
+
 function mutateAndPersistPref(
   key: PerpsPrefKey,
   patch: Partial<PerpsPrefsSnapshot>,
@@ -219,10 +235,9 @@ function mutateAndPersistPref(
   get: () => PerpsStoreState
 ): void {
   set(patch);
-  const callSnapshot = extractPrefsFromState(get());
   lastMutatedSeq[key] = ++prefsMutationSeq;
   dirtyPrefKeys.add(key);
-  assignPrefField(pendingPrefPatch, callSnapshot, key);
+  assignPrefField(pendingPrefPatch, extractPrefsFromState(get()), key);
   void ensureExtensionStorageListener();
 
   const enqueuedEpoch = prefsResetEpoch;
@@ -233,16 +248,18 @@ function mutateAndPersistPref(
 
       let base: PerpsPrefsSnapshot;
       if (!prefsHydrated) {
+        const readSeqSnapshot = { ...lastMutatedSeq };
+        const readKeys = Array.from(dirtyPrefKeys);
         try {
           const res = await getStorageProvider().get([PERPS_PREFS_STORAGE_KEY]);
           if (enqueuedEpoch !== prefsResetEpoch) return;
           base = normalizeStoredPrefs(res?.[PERPS_PREFS_STORAGE_KEY]);
         } catch {
-          if (enqueuedEpoch !== prefsResetEpoch) return;
-          base = { ...DEFAULT_PERPS_PREFS };
+          clearSettledDirtyPrefs(readKeys, readSeqSnapshot, enqueuedEpoch);
+          return;
         }
       } else {
-        base = callSnapshot;
+        base = extractPrefsFromState(get());
       }
 
       if (enqueuedEpoch !== prefsResetEpoch || dirtyPrefKeys.size === 0) return;
@@ -258,14 +275,7 @@ function mutateAndPersistPref(
       }
 
       await persistPrefs(nextPrefs);
-      if (enqueuedEpoch === prefsResetEpoch) {
-        for (const flushedKey of flushedKeys) {
-          if (lastMutatedSeq[flushedKey] === seqSnapshot[flushedKey]) {
-            dirtyPrefKeys.delete(flushedKey);
-            delete pendingPrefPatch[flushedKey];
-          }
-        }
-      }
+      clearSettledDirtyPrefs(flushedKeys, seqSnapshot, enqueuedEpoch);
     })
     .finally(() => {
       pendingPrefsWrites -= 1;
@@ -365,20 +375,26 @@ export const usePerpsStore = create<PerpsStoreState>()(
         if (resetEpoch !== prefsResetEpoch) return;
       }
 
+      const startOnChangedSeq = prefsOnChangedSeq;
       try {
         const res = await getStorageProvider().get([PERPS_PREFS_STORAGE_KEY]);
         if (resetEpoch !== prefsResetEpoch) return;
-        const raw = res?.[PERPS_PREFS_STORAGE_KEY];
-        const hasStoredPrefs = raw !== null && raw !== undefined && typeof raw === 'object';
-        const normalized = normalizeStoredPrefs(raw);
-        const patch: Partial<PerpsPrefsSnapshot> = {};
-        for (const key of PERPS_PREF_KEYS) {
-          if (lastMutatedSeq[key] !== seqSnapshot[key]) continue;
-          if (!hasStoredPrefs && !prefsHydrated && lastMutatedSeq[key] > 0) continue;
-          assignPrefField(patch, normalized, key);
+        if (prefsOnChangedSeq !== startOnChangedSeq) {
+          prefsHydrated = true;
+          set({ prefsHydrated: true });
+        } else {
+          const raw = res?.[PERPS_PREFS_STORAGE_KEY];
+          const hasStoredPrefs = raw !== null && raw !== undefined && typeof raw === 'object';
+          const normalized = normalizeStoredPrefs(raw);
+          const patch: Partial<PerpsPrefsSnapshot> = {};
+          for (const key of PERPS_PREF_KEYS) {
+            if (lastMutatedSeq[key] !== seqSnapshot[key]) continue;
+            if (!hasStoredPrefs && !prefsHydrated && lastMutatedSeq[key] > 0) continue;
+            assignPrefField(patch, normalized, key);
+          }
+          prefsHydrated = true;
+          set({ ...patch, prefsHydrated: true });
         }
-        prefsHydrated = true;
-        set({ ...patch, prefsHydrated: true });
         if (pendingPrefsWrites > 0) {
           await prefsWriteChain;
         }

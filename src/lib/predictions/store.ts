@@ -294,6 +294,21 @@ async function persistPrefs(storageKey: string, prefs: PredictionsPersistedPrefs
   }
 }
 
+function clearSettledDirtyPrefs(
+  sync: ScopePrefSyncState,
+  flushedKeys: readonly PredictionsPrefKey[],
+  seqSnapshot: Partial<Record<PredictionsPrefKey, number>>,
+  enqueuedEpoch: number
+): void {
+  if (enqueuedEpoch !== sync.writeEpoch) return;
+  for (const flushedKey of flushedKeys) {
+    if (sync.lastMutatedSeq[flushedKey] === seqSnapshot[flushedKey]) {
+      sync.dirtyPrefKeys.delete(flushedKey);
+      delete sync.pendingPatch[flushedKey];
+    }
+  }
+}
+
 function mutateAndPersistPrefs(
   keys: readonly PredictionsPrefKey[],
   set: (
@@ -325,18 +340,22 @@ function mutateAndPersistPrefs(
     if (latestState.prefsScopeKey === storageKey && latestState.prefsHydratedScopeKey === storageKey) {
       base = extractPrefsFromState(latestState);
     } else {
+      const readSeqSnapshot = { ...sync.lastMutatedSeq };
+      const readKeys = Array.from(sync.dirtyPrefKeys);
       try {
         const res = await getStorageProvider().get([storageKey]);
-        if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0 || isPredictionsWalletScopeDisallowed()) {
+        if (
+          enqueuedEpoch !== sync.writeEpoch ||
+          sync.dirtyPrefKeys.size === 0 ||
+          isPredictionsWalletScopeDisallowed()
+        ) {
           return;
         }
         const raw = res?.[storageKey];
         base = isRecord(raw) ? normalizePredictionsPrefs(raw) : { ...DEFAULT_PREFS };
       } catch {
-        if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0 || isPredictionsWalletScopeDisallowed()) {
-          return;
-        }
-        base = { ...DEFAULT_PREFS };
+        clearSettledDirtyPrefs(sync, readKeys, readSeqSnapshot, enqueuedEpoch);
+        return;
       }
     }
     const seqSnapshot = { ...sync.lastMutatedSeq };
@@ -349,14 +368,7 @@ function mutateAndPersistPrefs(
       }
     }
     await persistPrefs(storageKey, nextPrefs);
-    if (enqueuedEpoch === sync.writeEpoch) {
-      for (const flushedKey of flushedKeys) {
-        if (sync.lastMutatedSeq[flushedKey] === seqSnapshot[flushedKey]) {
-          sync.dirtyPrefKeys.delete(flushedKey);
-          delete sync.pendingPatch[flushedKey];
-        }
-      }
-    }
+    clearSettledDirtyPrefs(sync, flushedKeys, seqSnapshot, enqueuedEpoch);
   });
 }
 
@@ -456,8 +468,8 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       const scopeKey = buildPredictionsPrefsStorageKey(scope?.accountPublicKey, scope?.networkScope);
       const state = get();
       if (state.prefsHydratedScopeKey === scopeKey) return;
-      const startEpoch = activePrefsEpoch;
       if (state.prefsScopeKey !== null && state.prefsScopeKey !== scopeKey) {
+        activePrefsEpoch += 1;
         set({
           prefsScopeKey: scopeKey,
           prefsHydratedScopeKey: null,
@@ -466,10 +478,15 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       } else if (state.prefsScopeKey === null) {
         set({ prefsScopeKey: scopeKey });
       }
+      const startEpoch = activePrefsEpoch;
       const sync = getScopePrefSync(scopeKey);
       if (sync.dirtyPrefKeys.size > 0) {
         await sync.writeChain;
-        if (activePrefsEpoch !== startEpoch || get().prefsScopeKey !== scopeKey || isPredictionsWalletScopeDisallowed()) {
+        if (
+          activePrefsEpoch !== startEpoch ||
+          get().prefsScopeKey !== scopeKey ||
+          isPredictionsWalletScopeDisallowed()
+        ) {
           return;
         }
       }
@@ -477,7 +494,11 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       const keySeqSnapshot = { ...sync.lastMutatedSeq };
       try {
         const res = await getStorageProvider().get([scopeKey]);
-        if (activePrefsEpoch !== startEpoch || get().prefsScopeKey !== scopeKey || isPredictionsWalletScopeDisallowed()) {
+        if (
+          activePrefsEpoch !== startEpoch ||
+          get().prefsScopeKey !== scopeKey ||
+          isPredictionsWalletScopeDisallowed()
+        ) {
           return;
         }
         if (sync.onChangedSeq !== startOnChangedSeq) {
@@ -499,7 +520,11 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
           ...patch
         });
       } catch {
-        if (activePrefsEpoch === startEpoch && get().prefsScopeKey === scopeKey && !isPredictionsWalletScopeDisallowed()) {
+        if (
+          activePrefsEpoch === startEpoch &&
+          get().prefsScopeKey === scopeKey &&
+          !isPredictionsWalletScopeDisallowed()
+        ) {
           set({ prefsHydratedScopeKey: scopeKey });
         }
       }
