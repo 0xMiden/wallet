@@ -660,7 +660,7 @@ describe('alerts API client & triple-gate zero egress', () => {
     await client.syncRules(ctx, [watchRule]);
     const body1 = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
       deviceId?: string;
-      rules: Array<{ id: string; updatedAt: number }>;
+      rules: Array<{ id: string; updatedAt: number; clientRevision: number }>;
     };
     expect(body1.deviceId).toBe('dev_alpha_1111');
     expect(body1.rules[0]!.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
@@ -676,11 +676,31 @@ describe('alerts API client & triple-gate zero egress', () => {
     ]);
     const body2 = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
       deviceId?: string;
-      rules: Array<{ id: string; updatedAt: number; params: { outcomeIds?: number[] } }>;
+      rules: Array<{ id: string; updatedAt: number; clientRevision: number; params: { outcomeIds?: number[] } }>;
     };
     expect(body2.deviceId).toBe('dev_alpha_1111');
     expect(body2.rules[0]!.updatedAt).toBeGreaterThan(body1.rules[0]!.updatedAt);
+    expect(body2.rules[0]!.clientRevision).toBe(body1.rules[0]!.clientRevision + 1);
     expect(body2.rules[0]!.params.outcomeIds).toEqual([101, 205]);
+
+    const restartedClient = new AlertsApiClient({
+      signer,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      nowMs: () => fixedClock - 60_000
+    });
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n_m2' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ accessToken: 'jwt_m2', expiresIn: 600, profileId: 'prof_m' })
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    await restartedClient.syncRules(ctx, [watchRule]);
+    const restartedBody = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as typeof body2;
+    expect(restartedBody.rules[0]!.id).toBe(body2.rules[0]!.id);
+    expect(restartedBody.rules[0]!.updatedAt).toBeLessThan(body2.rules[0]!.updatedAt);
+    expect(restartedBody.rules[0]!.clientRevision).toBe(body2.rules[0]!.clientRevision + 1);
 
     // Second device gets distinct watch rule ID
     mockStorage.set('wallet_alerts_device_id:v1', 'dev_beta_2222');

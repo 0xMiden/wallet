@@ -10,7 +10,7 @@ import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
 import { alertsLoginMessage } from './alert-key';
-import { ALERTS_DEVICE_ID_KEY, REMOTE_SYNCABLE_KINDS } from './constants';
+import { ALERTS_DEVICE_ID_KEY, ALERTS_WATCH_REV_KEY, REMOTE_SYNCABLE_KINDS } from './constants';
 import { useAlertsStore } from './store';
 import type {
   AlertInboxItem,
@@ -104,6 +104,7 @@ export interface RegisterDeviceParams {
 export interface RemoteInboxRawItem {
   id: string;
   ruleId?: string;
+  ruleArmRev?: number;
   kind: AlertInboxItem['kind'];
   category: AlertInboxItem['category'];
   severity: AlertInboxItem['severity'];
@@ -253,6 +254,26 @@ export function getOrCreateAlertsDeviceId(): Promise<string> {
   return pendingDeviceIdPromise;
 }
 
+let watchRevisionQueue: Promise<unknown> = Promise.resolve();
+
+function reserveWatchRevision(deviceId: string): Promise<number> {
+  const key = `${ALERTS_WATCH_REV_KEY}:${deviceId}`;
+  const reserve = async () => {
+    const storage = getStorageProvider();
+    const previous = (await storage.get([key]))?.[key];
+    const revision = typeof previous === 'number' && Number.isSafeInteger(previous) ? previous + 1 : 1;
+    await storage.set({ [key]: revision });
+    return revision;
+  };
+  const next = watchRevisionQueue.then(() =>
+    typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function'
+      ? navigator.locks.request(key, reserve)
+      : reserve()
+  );
+  watchRevisionQueue = next.catch(() => undefined);
+  return next;
+}
+
 export function createIntercomAlertsVaultSigner(): AlertsVaultSigner {
   return {
     async getPublicKey() {
@@ -305,9 +326,12 @@ export function createIntercomAlertsVaultSigner(): AlertsVaultSigner {
   };
 }
 
-function serializeRemoteRule(rule: AlertRule, syncTimestamp: number): Record<string, unknown> {
+function serializeRemoteRule(rule: AlertRule, syncTimestamp: number, watchRevision?: number): Record<string, unknown> {
   const updatedAt =
-    rule.id.startsWith('watch_') || rule.updatedAt <= 0 ? Math.max(rule.updatedAt, syncTimestamp) : rule.updatedAt;
+    rule.id.startsWith('watch_') || rule.updatedAt <= 0
+      ? Math.max(rule.updatedAt, syncTimestamp)
+      : (rule.editedAt ?? rule.updatedAt);
+  const clientRevision = rule.id.startsWith('watch_') ? watchRevision : rule.clientRevision;
   return {
     id: rule.id,
     kind: rule.kind,
@@ -319,6 +343,8 @@ function serializeRemoteRule(rule: AlertRule, syncTimestamp: number): Record<str
     ...(typeof rule.expiresAt === 'number' ? { expiresAt: rule.expiresAt } : {}),
     ...(typeof rule.snoozedUntilMs === 'number' ? { snoozedUntilMs: rule.snoozedUntilMs } : {}),
     ...(typeof rule.reactivatedAt === 'number' ? { reactivatedAt: rule.reactivatedAt } : {}),
+    ...(clientRevision === undefined ? {} : { clientRevision }),
+    ...(rule.armRevision === undefined ? {} : { armRevision: rule.armRevision }),
     updatedAt
   };
 }
@@ -779,6 +805,10 @@ export class AlertsApiClient {
     const checkRequest = () => allowedPreferences(context, platform);
     try {
       const deviceId = await getOrCreateAlertsDeviceId();
+      checkRequest();
+      const watchRevision = rules.some(rule => rule.id.startsWith('watch_'))
+        ? await reserveWatchRevision(deviceId)
+        : undefined;
       const syncTimestamp = Math.max(1, this.now(), this.lastRuleSyncAt + 1);
       this.lastRuleSyncAt = syncTimestamp;
       let synced = 0;
@@ -791,7 +821,7 @@ export class AlertsApiClient {
           const latestRules = scopeWatchRulesForDevice(
             rules.filter(rule => syncableKindSet.has(rule.kind) && isRuleAllowedByPreferences(rule, preferences)),
             deviceId
-          ).map(rule => serializeRemoteRule(rule, syncTimestamp));
+          ).map(rule => serializeRemoteRule(rule, syncTimestamp, watchRevision));
           synced = latestRules.length;
           return { deviceId, rules: latestRules };
         },
@@ -821,13 +851,21 @@ export class AlertsApiClient {
     return true;
   }
 
-  async snoozeRule(context: RemoteAlertsEligibilityInput, ruleId: string, durationMs: number): Promise<boolean> {
+  async snoozeRule(
+    context: RemoteAlertsEligibilityInput,
+    ruleId: string,
+    durationMs: number,
+    clientRevision?: number,
+    expectedArmRevision?: number
+  ): Promise<boolean> {
     const platform = context.platform ?? detectPerpsPlatform();
     if (!isRemoteAlertsEligible({ ...context, platform })) return false;
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
     if (!baseUrl) return false;
     await this.requestAuthed(baseUrl, 'POST', `/v1/rules/${encodeURIComponent(ruleId)}/snooze`, {
-      durationMs
+      durationMs,
+      ...(clientRevision === undefined ? {} : { clientRevision }),
+      ...(expectedArmRevision === undefined ? {} : { expectedArmRevision })
     });
     return true;
   }
@@ -835,18 +873,20 @@ export class AlertsApiClient {
   async reactivateRule(
     context: RemoteAlertsEligibilityInput,
     ruleId: string,
-    reactivatedAt?: number
+    reactivatedAt?: number,
+    revision?: Pick<AlertRule, 'clientRevision' | 'armRevision'>
   ): Promise<boolean> {
     const platform = context.platform ?? detectPerpsPlatform();
     if (!isRemoteAlertsEligible({ ...context, platform })) return false;
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
     if (!baseUrl) return false;
-    await this.requestAuthed(
-      baseUrl,
-      'POST',
-      `/v1/rules/${encodeURIComponent(ruleId)}/reactivate`,
-      typeof reactivatedAt === 'number' && Number.isFinite(reactivatedAt) && reactivatedAt > 0 ? { reactivatedAt } : {}
-    );
+    await this.requestAuthed(baseUrl, 'POST', `/v1/rules/${encodeURIComponent(ruleId)}/reactivate`, {
+      ...(typeof reactivatedAt === 'number' && Number.isFinite(reactivatedAt) && reactivatedAt > 0
+        ? { reactivatedAt }
+        : {}),
+      ...(revision?.clientRevision === undefined ? {} : { clientRevision: revision.clientRevision }),
+      ...(revision?.armRevision === undefined ? {} : { armRevision: revision.armRevision })
+    });
     return true;
   }
 

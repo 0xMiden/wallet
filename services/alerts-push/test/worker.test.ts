@@ -2957,6 +2957,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       insertRule('ak_oc', 'one_click_settlement', 'wallet', { depositAddress: 'near_ok_1' });
       insertRule('ak_nt', 'miden_notetag_wakeup', 'wallet', { prefix: 7 });
       insertRule('ak_sp_rearm', 'spot_price_target', 'prices', { symbol: 'BTC', direction: 'above', targetPrice: '200000', repeat: true }, { armed: 0 });
+      insertRule('ak_sp_fire', 'spot_price_target', 'prices', { symbol: 'BTC', direction: 'above', targetPrice: '80000' });
       insertRule('ak_sp_pct', 'spot_pct_move_24h', 'prices', { symbol: 'BTC', direction: 'up', thresholdPct: '5' });
       insertRule('ak_pp_fire', 'perps_price_target', 'perps', { coin: 'ETH', direction: 'above', targetPrice: '2000' });
       insertRule('ak_pp_rearm', 'perps_price_target', 'perps', { coin: 'ETH', direction: 'above', targetPrice: '9000', repeat: true }, { armed: 0 });
@@ -2965,74 +2966,48 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       insertRule('ak_pm_rec', 'perps_margin_health', 'perps', { burnerAddress: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' });
       insertRule('ak_po_fire', 'prediction_odds_target', 'predictions', { outcomeId: 41, side: 0, direction: 'above', targetProbability: '50' });
       insertRule('ak_po_rearm', 'prediction_odds_target', 'predictions', { outcomeId: 41, side: 0, direction: 'above', targetProbability: '95', repeat: true }, { armed: 0 });
+      insertRule('ak_perp_fill', 'perps_fill', 'perps', { burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
       insertRule('ak_pf', 'prediction_fill', 'predictions', { burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
       insertRule('ak_ps', 'prediction_settlement', 'predictions', { outcomeIds: [41] });
     };
-    seedAllKinds(authAll1.profileId, nowMs + 100);
-    d1.db
-      .prepare(
-        "INSERT OR REPLACE INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, 'ak_pm_rec', 'caution', ?, ?)"
-      )
-      .run(`${authAll1.profileId}:mainnet:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`, authAll1.profileId, nowMs, nowMs + 100_000);
-
-    let allKindsRecreated = false;
-    const allKindsFetch = (async () => {
-      if (!allKindsRecreated) {
-        allKindsRecreated = true;
-        await req('DELETE', '/v1/profile', undefined, authAll1.accessToken);
-        const authAll2 = await loginAs(id);
-        await req(
-          'PUT',
-          '/v1/devices',
-          {
-            deviceId: 'dev_cron_race',
-            platform: 'ios',
-            privacyMode: 'private',
-            e2eePublicKey: dev.publicKeyB64Url,
-            pushToken: VALID_APNS_TOKEN_A
-          },
-          authAll2.accessToken
-        );
-        seedAllKinds(authAll1.profileId, nowMs + 200);
-        d1.db
-          .prepare(
-            "INSERT OR REPLACE INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, 'ak_pm_rec', 'caution', ?, ?)"
-          )
-          .run(`${authAll1.profileId}:mainnet:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`, authAll1.profileId, nowMs, nowMs + 100_000);
-      }
-      return new Response(JSON.stringify([{ symbol: 'BTCUSDT', lastPrice: '95000', priceChangePercent: '10.0' }]), { status: 200 });
-    }) as unknown as typeof fetch;
+    const recoveredMarginKey = `${authAll1.profileId}:mainnet:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`;
+    const seedRuleState = (t: number) => {
+      seedAllKinds(authAll1.profileId, t);
+      d1.db
+        .prepare(
+          "INSERT OR REPLACE INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, 'ak_pm_rec', 'caution', ?, ?)"
+        )
+        .run(recoveredMarginKey, authAll1.profileId, nowMs, nowMs + 100_000);
+    };
+    seedRuleState(nowMs + 100);
 
     const envAllKinds: Env = {
       ...env,
       ONE_CLICK_API_URL: 'https://oneclick.invalid',
       MIDEN_NOTE_TAG_API_URL: 'https://miden.invalid'
     };
-    // Seed overrides via wrapper? Instead drive with overrides=undefined and mock fetch per endpoint!
-    const allKindsEndpointFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = decodeURIComponent(String(input));
-      if (!allKindsRecreated) {
-        await allKindsFetch(input, init);
+    const allKindsEndpointFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'oneclick.invalid') {
+        const terminal = url.searchParams.get('depositAddress') === 'near_ok_1';
+        return Response.json({ status: terminal ? 'SUCCESS' : 'PROCESSING' });
       }
-      if (url.includes('oneclick')) {
-        return new Response(JSON.stringify({ items: [{ depositAddress: 'near_ok_1', status: 'SUCCESS' }] }), { status: 200 });
-      }
-      if (url.includes('miden.invalid')) {
+      if (url.hostname === 'miden.invalid') {
         return new Response(JSON.stringify({ matchedPrefixes: [7] }), { status: 200 });
       }
-      if (url.includes('binance.vision')) {
+      if (url.hostname.endsWith('binance.vision')) {
         return new Response(JSON.stringify([{ symbol: 'BTCUSDT', lastPrice: '95000', priceChangePercent: '10.0' }]), { status: 200 });
       }
-      if (url.includes('hyperliquid')) {
+      if (url.hostname.includes('hyperliquid')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as { type?: string; user?: string };
         if (body.type === 'spotMetaAndAssetCtxs') {
-          return new Response(JSON.stringify([{ universe: [{ tokens: [1, 0], index: 0 }] }, [{ midPx: '0.65' }]]), { status: 200 });
+          return new Response(JSON.stringify([{ tokens: [{ index: 1, name: '+410' }, { index: 0, name: 'USDC' }], universe: [{ tokens: [1, 0], index: 0 }] }, [{ midPx: '0.65' }]]), { status: 200 });
         }
         if (body.type === 'outcomeMeta') {
           return new Response(
             JSON.stringify({
               outcomes: [{ outcome: 41, name: 'Test', description: 'Outcome', sideSpecs: [{ name: 'Yes' }, { name: 'No' }] }],
-              questions: []
+              questions: [{ settledNamedOutcomes: [41] }]
             }),
             { status: 200 }
           );
@@ -3047,17 +3022,72 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
           return new Response(JSON.stringify({ assetPositions: [{ position: { coin: 'SOL', szi: '1', entryPx: '100', liquidationPx: '50' } }] }), { status: 200 });
         }
         if (body.type === 'userFillsByTime') {
-          return new Response(JSON.stringify([{ coin: '#410', tid: 808 }]), { status: 200 });
+          return new Response(JSON.stringify([{ coin: '#410', tid: 808 }, { coin: 'ETH', tid: 809 }]), { status: 200 });
         }
         if (body.type === 'userRole') {
           return new Response(JSON.stringify({ role: 'user' }), { status: 200 });
         }
       }
       return new Response('{}', { status: 200 });
-    }) as unknown as typeof fetch;
+    };
+
+    const inboxRuleIds = () =>
+      d1.db
+        .prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ? ORDER BY rule_id')
+        .all(authAll1.profileId)
+        .map(row => row.rule_id);
+    const ruleState = (ruleId: string) =>
+      d1.db.prepare('SELECT status, armed FROM rules WHERE profile_id = ? AND rule_id = ?').get(authAll1.profileId, ruleId);
 
     apnsCalls.length = 0;
-    const allKindsRes = await evaluateActiveRules(d1, envAllKinds, undefined, nowMs + 15_000, transports, allKindsEndpointFetch);
+    const positiveControl = await evaluateActiveRules(d1, envAllKinds, undefined, nowMs + 10_000, transports, allKindsEndpointFetch);
+    const firingRules = [
+      'ak_nt', 'ak_oc', 'ak_perp_fill', 'ak_pf', 'ak_pm_urg', 'ak_po_fire',
+      'ak_pp_fire', 'ak_pp_pct', 'ak_ps', 'ak_sp_fire', 'ak_sp_pct'
+    ];
+    expect(inboxRuleIds()).toEqual(firingRules);
+    expect(positiveControl.triggered).toBe(firingRules.length);
+    expect(positiveControl.hardDeleted).toBe(2);
+    expect(ruleState('ak_exp_oc')).toBeUndefined();
+    expect(ruleState('ak_oc')).toBeUndefined();
+    expect(ruleState('ak_exp_sp')).toMatchObject({ status: 'expired' });
+    for (const ruleId of ['ak_sp_rearm', 'ak_pp_rearm', 'ak_po_rearm']) {
+      expect(ruleState(ruleId)).toMatchObject({ armed: 1 });
+    }
+    expect(d1.db.prepare('SELECT 1 FROM deliveries WHERE delivery_key = ?').get(recoveredMarginKey)).toBeUndefined();
+
+    d1.db.prepare('DELETE FROM inbox_events WHERE profile_id = ?').run(authAll1.profileId);
+    d1.db.prepare('DELETE FROM deliveries WHERE profile_id = ?').run(authAll1.profileId);
+    seedRuleState(nowMs + 100);
+
+    let recreation: Promise<void> | undefined;
+    const recreateProfile = async () => {
+      await req('DELETE', '/v1/profile', undefined, authAll1.accessToken);
+      const authAll2 = await loginAs(id);
+      await req(
+        'PUT',
+        '/v1/devices',
+        {
+          deviceId: 'dev_cron_race',
+          platform: 'ios',
+          privacyMode: 'private',
+          e2eePublicKey: dev.publicKeyB64Url,
+          pushToken: VALID_APNS_TOKEN_A
+        },
+        authAll2.accessToken
+      );
+      seedRuleState(nowMs + 200);
+    };
+    const allKindsRaceFetch: typeof fetch = async (input, init) => {
+      recreation ??= recreateProfile();
+      await recreation;
+      return allKindsEndpointFetch(input, init);
+    };
+    apnsCalls.length = 0;
+    const allKindsRes = await evaluateActiveRules(d1, envAllKinds, undefined, nowMs + 15_000, transports, allKindsRaceFetch);
+    expect(recreation).toBeDefined();
+    expect(inboxRuleIds()).toEqual([]);
+    expect(ruleState('ak_oc')).toMatchObject({ status: 'active', armed: 1 });
     expect(allKindsRes.triggered).toBe(0);
     expect(allKindsRes.hardDeleted).toBe(0);
     expect(apnsCalls).toHaveLength(0);
@@ -3083,9 +3113,9 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     ).toEqual({ severity: 'caution' });
 
     // Shared fallback budget stops per-symbol fan-out for BOTH Binance and Kraken using default SPOT_FALLBACK_BUDGET_MS + empty-cursor wrap-around + mid-page soft-deadline save
-    let budgetCalls = 0;
+    let fallbackStarted = false;
     const baseWall = Date.now();
-    const dateNowSpy = jest.spyOn(Date, 'now').mockImplementation(() => baseWall + (budgetCalls > 2 ? 20_000 : 0));
+    const dateNowSpy = jest.spyOn(Date, 'now').mockImplementation(() => baseWall + (fallbackStarted ? 20_000 : 0));
     try {
       const budgetRules: any[] = ['BTC', 'ETH', 'SOL', 'DOGE', 'AVAX', 'LINK', 'ADA', 'XRP', 'DOT', 'ATOM'].map(
         (symbol, idx) => ({
@@ -3106,31 +3136,29 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
           updated_at: nowMs
         })
       );
-      const binanceBudgetFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-        budgetCalls += 1;
-        expect(init?.signal).toBeInstanceOf(AbortSignal);
-        const u = decodeURIComponent(String(input));
-        if (u.includes('binance.vision') && u.includes('symbols=')) {
-          return new Response(JSON.stringify({ code: -1121, msg: 'Invalid symbol.' }), { status: 400 });
+      for (const provider of ['binance', 'kraken']) {
+        fallbackStarted = false;
+        const requests: Array<{ single: boolean; signal: RequestInit['signal'] }> = [];
+        const budgetFetch: typeof fetch = async (input, init) => {
+          const url = new URL(String(input));
+          const isBinance = url.hostname.endsWith('binance.vision');
+          if (isBinance && provider === 'kraken') return new Response('blocked', { status: 451 });
+          const single = isBinance ? url.searchParams.has('symbol') : !url.searchParams.get('pair')?.includes(',');
+          requests.push({ single, signal: init?.signal });
+          fallbackStarted ||= single;
+          return isBinance
+            ? Response.json({ code: -1121, msg: 'Invalid symbol.' }, { status: 400 })
+            : Response.json({ error: ['EQuery:Unknown asset pair'] });
+        };
+        await resolveCronMarketData(budgetRules, budgetFetch, env, nowMs);
+        expect(requests.some(request => !request.single)).toBe(true);
+        const singles = requests.filter(request => request.single);
+        expect(singles.length).toBeGreaterThan(0);
+        expect(singles.length).toBeLessThan(budgetRules.length);
+        for (const { signal } of singles) {
+          expect(signal).toBeInstanceOf(AbortSignal);
         }
-        return new Response('err', { status: 503 });
-      }) as unknown as typeof fetch;
-      await resolveCronMarketData(budgetRules, binanceBudgetFetch, env, nowMs);
-      expect(budgetCalls).toBeLessThan(budgetRules.length + 2);
-
-      budgetCalls = 0;
-      const krakenBudgetFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-        budgetCalls += 1;
-        expect(init?.signal).toBeInstanceOf(AbortSignal);
-        const u = decodeURIComponent(String(input));
-        if (u.includes('binance.vision')) return new Response('blocked', { status: 451 });
-        if (u.includes('api.kraken.com') && u.includes('XBTUSD,ETHUSD')) {
-          return new Response(JSON.stringify({ error: ['EQuery:Unknown asset pair'] }), { status: 200 });
-        }
-        return new Response(JSON.stringify({ error: ['EQuery:Unknown asset pair'] }), { status: 200 });
-      }) as unknown as typeof fetch;
-      await resolveCronMarketData(budgetRules, krakenBudgetFetch, env, nowMs);
-      expect(budgetCalls).toBeLessThan(budgetRules.length + 2);
+      }
     } finally {
       dateNowSpy.mockRestore();
     }
@@ -3363,6 +3391,133 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(row.status).toBe('active');
     expect(row.armed).toBe(1);
     expect(row.last_fired_at).toBeNull();
+  });
+
+  describe('C-11: versioned alert rule mutations', () => {
+    const deviceId = 'dev_c11_target';
+    const ruleId = 'r_c11_target';
+    const rulePath = `/v1/rules/${ruleId}`;
+
+    async function setupRule(status = 'active', clientRevision = 1, armRevision = 1) {
+      const auth = await loginAs(makeIdentity(120));
+      const device = await req(
+        'PUT',
+        '/v1/devices',
+        { deviceId, platform: 'ios', privacyMode: 'private', e2eePublicKey: makeDeviceE2eeKeyPair().publicKeyB64Url },
+        auth.accessToken
+      );
+      expect(device.status).toBe(200);
+      const rule = {
+        id: ruleId,
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        status,
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+        updatedAt: nowMs - 1000,
+        clientRevision,
+        armRevision
+      };
+      const sendRule = (next: typeof rule) =>
+        req('PUT', '/v1/rules/sync', { deviceId, rules: [next] }, auth.accessToken);
+      expect((await sendRule(rule)).status).toBe(200);
+      const storedRule = () =>
+        d1.db
+          .prepare('SELECT status, snoozed_until FROM rules WHERE profile_id = ? AND rule_id = ?')
+          .get(auth.profileId, ruleId);
+      expect(storedRule()).toMatchObject({ status, snoozed_until: null });
+      return { auth, rule, sendRule, storedRule };
+    }
+
+    it('honors a newer explicit pause while the rule is snoozed despite client clock skew', async () => {
+      const { auth, rule, sendRule, storedRule } = await setupRule();
+      const snooze = await req(
+        'POST',
+        `${rulePath}/snooze`,
+        { durationMs: 60_000, clientRevision: 2 },
+        auth.accessToken
+      );
+      expect(snooze.status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'active', snoozed_until: nowMs + 60_000 });
+
+      const pause = await sendRule({ ...rule, status: 'paused', updatedAt: nowMs - 500, clientRevision: 3 });
+      expect(pause.status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'paused' });
+      const afterSnooze = await evaluateActiveRules(
+        d1,
+        env,
+        { spotPrices: { BTC: { price: 110_000 } } },
+        nowMs + 61_000,
+        transports
+      );
+      expect(afterSnooze.triggered).toBe(0);
+    });
+
+    it.each([
+      { action: 'reactivate', body: { reactivatedAt: 20_000, armRevision: 2 } },
+      { action: 'snooze', body: { durationMs: 60_000 } }
+    ])('ignores delayed $action after a newer rule revision has paused the rule', async ({ action, body }) => {
+      const { auth, storedRule } = await setupRule('paused', 3, 2);
+      await req('POST', `${rulePath}/${action}`, { ...body, clientRevision: 2 }, auth.accessToken);
+      expect(storedRule()).toMatchObject({ status: 'paused', snoozed_until: null });
+    });
+
+    it('applies a full rule snapshot after a partial mutation at the same revision', async () => {
+      const { auth, rule, sendRule, storedRule } = await setupRule();
+      const snooze = await req(
+        'POST',
+        `${rulePath}/snooze`,
+        { durationMs: 60_000, clientRevision: 3 },
+        auth.accessToken
+      );
+      expect(snooze.status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'active', snoozed_until: nowMs + 60_000 });
+
+      const paused = { ...rule, status: 'paused', clientRevision: 3 };
+      expect((await sendRule(paused)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'paused' });
+      expect((await sendRule({ ...paused, status: 'active' })).status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'paused' });
+    });
+
+    it('snoozes a remote-only rule for the current inbox arm and rejects an older arm', async () => {
+      const { auth, storedRule } = await setupRule('active', 4, 3);
+      const snoozeFromInbox = (expectedArmRevision: number) =>
+        req('POST', `${rulePath}/snooze`, { durationMs: 60_000, expectedArmRevision }, auth.accessToken);
+
+      await snoozeFromInbox(2);
+      expect(storedRule()).toMatchObject({ snoozed_until: null });
+      expect((await snoozeFromInbox(3)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ snoozed_until: nowMs + 60_000 });
+    });
+
+    it('keeps an explicit snooze bundled with a newer threshold arm', async () => {
+      const { rule, sendRule, storedRule } = await setupRule();
+      const newerRule = {
+        ...rule,
+        params: { ...rule.params, targetPrice: '120000' },
+        clientRevision: 3,
+        armRevision: 2,
+        snoozedUntilMs: nowMs + 60_000
+      };
+      expect((await sendRule(newerRule)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'active', snoozed_until: nowMs + 60_000 });
+    });
+
+    it('returns the fired arm revision with the inbox event', async () => {
+      const { auth } = await setupRule('active', 4, 3);
+      const evaluation = await evaluateActiveRules(
+        d1,
+        env,
+        { spotPrices: { BTC: { price: 110_000 } } },
+        nowMs + 1000,
+        transports
+      );
+      expect(evaluation.triggered).toBe(1);
+      const inbox = await req('GET', `/v1/inbox?deviceId=${deviceId}`, undefined, auth.accessToken);
+      expect(inbox.status).toBe(200);
+      expect(inbox.json.items).toEqual([expect.objectContaining({ ruleId, ruleArmRev: 3 })]);
+    });
   });
 
   it('C-08: isolates perps_margin_health delivery keys by network and matches Kraken USD pairs strictly', async () => {

@@ -388,6 +388,8 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
       : 300;
   const updatedAt =
     typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt > 0 ? obj.updatedAt : nowMs;
+  const clientRevision = parseRuleRevision(obj.clientRevision);
+  const armRevision = parseRuleRevision(obj.armRevision);
 
   return {
     id,
@@ -404,6 +406,16 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
     ...(typeof obj.reactivatedAt === 'number' && Number.isFinite(obj.reactivatedAt) && obj.reactivatedAt > 0
       ? { reactivatedAt: obj.reactivatedAt }
       : {}),
+    ...(clientRevision === null ? {} : { clientRevision }),
+    ...(armRevision === null ? {} : { armRevision }),
     updatedAt
   };
+}
+
+export function parseRuleRevision(value: unknown): number | null {
+  if (value === undefined) return null;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new HttpError(400, 'invalid_rule_revision', 'Alert rule revision must be a positive integer');
+  }
+  return value;
 }

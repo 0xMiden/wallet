@@ -13,7 +13,7 @@ import { formatAlertTimestamp } from './alert-formatting';
 export interface AlertInboxCardProps {
   item: AlertInboxItem;
   onMarkRead: (id: string) => void;
-  onSnoozeRule?: (ruleId: string) => void;
+  onSnoozeRule?: (ruleId: string, ruleArmRev?: number) => void;
 }
 
 export const AlertInboxCard: FC<AlertInboxCardProps> = ({ item, onMarkRead, onSnoozeRule }) => {
@@ -107,7 +107,7 @@ export const AlertInboxCard: FC<AlertInboxCardProps> = ({ item, onMarkRead, onSn
               data-testid={`alert-inbox-snooze-${item.id}`}
               onClick={() => {
                 onMarkRead(item.id);
-                onSnoozeRule(item.ruleId!);
+                onSnoozeRule(item.ruleId!, item.ruleArmRev);
               }}
             >
               {t('alertsSnooze24h')}
