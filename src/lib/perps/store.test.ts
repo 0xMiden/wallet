@@ -68,9 +68,14 @@ function makeSnapshot(
 }
 
 describe('usePerpsStore', () => {
-  it('requires the Perps market publisher to supply its API URL', () => {
-    // @ts-expect-error applyMarkets requires the configured API URL.
-    usePerpsStore.getState().applyMarkets([]);
+  it('requires and retains the source API URL even for an empty market list', () => {
+    const { applyMarkets } = usePerpsStore.getState();
+    type PublishArgs = Parameters<typeof applyMarkets>;
+    const apiUrl: PublishArgs extends [unknown, string] ? string : never = 'https://perps-a.example';
+
+    applyMarkets([], apiUrl);
+
+    expect(usePerpsStore.getState()).toMatchObject({ markets: [], marketsApiUrl: apiUrl });
   });
 
   it('replaces Perps mids when either source endpoint changes', () => {

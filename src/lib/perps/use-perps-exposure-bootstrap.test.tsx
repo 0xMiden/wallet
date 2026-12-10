@@ -752,7 +752,9 @@ describe('usePerpsExposureBootstrap', () => {
       mockFetchSpotClearinghouseState.mockResolvedValue({ balances: [] });
       mockFetchFrontendOpenOrders.mockResolvedValue([]);
       mockFetchUserRole.mockResolvedValue('missing');
-      mockDexieTransfers = [{ id: 't-active', accountId: 'miden-acc-1', status: 'submitted', restoredFromBackup: false }];
+      mockDexieTransfers = [
+        { id: 't-active', accountId: 'miden-acc-1', status: 'submitted', restoredFromBackup: false }
+      ];
 
       renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-1', readySnapshot(true)));
       await waitFor(() => {

@@ -318,8 +318,7 @@ function resolveExternalMarketAvailability(
   const recoveryAvailable = snapshot.config?.[feature] !== undefined;
   const settled = !geoPending && !options.exposureChecking && !options.accountMismatch && !options.apiUrlMismatch;
   const configResolved =
-    snapshot.status === 'ready' &&
-    (tradeAvailable || settled || (feature === 'predictions' && !recoveryAvailable));
+    snapshot.status === 'ready' && (tradeAvailable || settled || (feature === 'predictions' && !recoveryAvailable));
   return {
     tradeAvailability,
     closeOnlyAvailability,

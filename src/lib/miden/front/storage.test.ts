@@ -857,7 +857,9 @@ describe('storage utilities', () => {
     it('retries a transient privacy preference read and displays the confirmed setting', async () => {
       const key = 'privacy-retry-key';
       mockUseRetryableSWR.mockImplementation(actualUseRetryableSWR);
-      mockStorage.local.get.mockRejectedValueOnce(new Error('storage unavailable')).mockResolvedValueOnce({ [key]: false });
+      mockStorage.local.get
+        .mockRejectedValueOnce(new Error('storage unavailable'))
+        .mockResolvedValueOnce({ [key]: false });
       jest.useFakeTimers();
       try {
         const { result } = renderHook(() => useNonSuspendingStorage(key, false, true));
