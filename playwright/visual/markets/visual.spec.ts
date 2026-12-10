@@ -129,6 +129,83 @@ for (const route of [
   });
 }
 
+test('holds Perps and Predictions balances until their burner snapshots arrive', async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const venue of ['perps', 'predictions'] as const) {
+    const state = venue === 'perps' ? 'loading' : 'predictions-loading';
+    const skeletonId = venue === 'perps' ? 'perps-root-loading' : 'predictions-cash-skeleton';
+    await page.goto(`/?screen=${venue}-loading&state=${state}&surface=mobile&dark=1`);
+    const root = page.getByTestId(`${venue}-root`);
+    const banner = page.getByTestId(`${venue}-enable-banner`);
+    await expect(page.getByTestId(skeletonId)).toBeVisible();
+
+    await root.evaluate((element, market) => {
+      const flashes: string[] = [];
+      const bannerSelector = `[data-testid="${market}-enable-banner"]`;
+      const record = (node: Node) => {
+        if (node.textContent?.includes('$0.00')) flashes.push('zero balance');
+        if (node instanceof Element && (node.matches(bannerSelector) || node.querySelector(bannerSelector))) {
+          flashes.push('onboarding');
+        }
+      };
+      const observer = new MutationObserver(records => {
+        for (const mutation of records) {
+          record(mutation.target);
+          mutation.addedNodes.forEach(record);
+        }
+      });
+      record(element);
+      observer.observe(element, { childList: true, characterData: true, subtree: true });
+      Object.assign(window, {
+        stopMarketsFlashAudit: () => {
+          observer.disconnect();
+          return flashes;
+        }
+      });
+    }, venue);
+
+    await page.clock.fastForward(650);
+    await page.evaluate(
+      () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    );
+    await expect(
+      page.getByTestId(skeletonId),
+      'fixture remains loading without a test-triggered advance'
+    ).toBeVisible();
+    await expect(banner).toHaveCount(0);
+    await expect(root).not.toContainText('$0.00');
+
+    await page.evaluate(market => {
+      const fixture = window.__marketsVisual!;
+      if (market === 'perps') fixture.setPerpsPhase('pending');
+      else fixture.setPredictionsPhase('pending');
+    }, venue);
+    await expect(root).toHaveAttribute('data-address', /^0x[0-9a-f]{40}$/i);
+    await expect(banner).toHaveCount(0);
+    await expect(root).not.toContainText('$0.00');
+    if (venue === 'predictions') await expect(page.getByTestId(skeletonId)).toBeVisible();
+    else await expect(page.getByTestId('perps-equity-value')).toHaveCount(0);
+
+    const flashes = await page.evaluate(() =>
+      (window as unknown as { stopMarketsFlashAudit: () => string[] }).stopMarketsFlashAudit()
+    );
+    expect(flashes).toEqual([]);
+
+    await page.evaluate(market => {
+      const fixture = window.__marketsVisual!;
+      if (market === 'perps') fixture.setPerpsPhase('resolved');
+      else fixture.setPredictionsPhase('resolved');
+    }, venue);
+    if (venue === 'predictions') {
+      await expect(page.getByTestId(skeletonId)).toHaveCount(0);
+      await expect(root).toContainText('$140.00');
+    } else {
+      await expect(page.getByTestId('perps-equity-value')).toContainText('$1,485.40');
+    }
+  }
+});
+
 test('captures unified Markets visual matrix and runs Grader v2.0 mechanical audit', async ({ page }) => {
   await installClsObserver(page);
   page.on('pageerror', err => console.error('[pageerror]', err.message));
@@ -499,17 +576,6 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     theme: 'dark'
   });
 
-  // Mechanical check: Perps loading state at t=0ms and t=+400ms must NEVER flash $0.00 or onboarding banner
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto('/?screen=perps-loading&state=loading&surface=mobile&dark=1');
-  await expect(page.getByTestId('perps-root-loading')).toBeVisible();
-  await expect(page.getByTestId('perps-enable-banner')).toHaveCount(0);
-  expect(await page.getByTestId('perps-root').textContent()).not.toContain('$0.00');
-  await page.waitForTimeout(400);
-  await expect(page.getByTestId('perps-root-loading')).toBeVisible();
-  await expect(page.getByTestId('perps-enable-banner')).toHaveCount(0);
-  expect(await page.getByTestId('perps-root').textContent()).not.toContain('$0.00');
-
   // Compare each balance branch against its visible fixture value.
   for (const { viewport, url, balances } of [
     {
@@ -553,12 +619,7 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await expect(mobileHome).toContainText('••••••', { useInnerText: true });
   await expect(mobileHome).not.toContainText('$5,460.00', { useInnerText: true });
 
-  // Mechanical check: Predictions loading & browse-first onboarding state (real loaded=false + prefsHydrated=true)
-  await page.goto('/?screen=predictions-loading&state=predictions-loading&surface=mobile&dark=1');
-  await expect(page.getByTestId('predictions-root')).toBeVisible();
-  await expect(page.getByTestId('predictions-cash-skeleton')).toBeVisible();
-  expect(await page.getByTestId('predictions-root').textContent()).not.toContain('$0.00');
-
+  // Check the separate browse-first Predictions onboarding fixture.
   await page.goto('/?screen=markets-mobile&lens=predictions&state=onboarding&surface=mobile&dark=1');
   await expect(page.getByTestId('predictions-enable-banner')).toBeVisible();
 

@@ -20,6 +20,17 @@ import { buildWatchlistStorageKey, useMarketsWatchlistStore } from '../../../src
 import { usePerpsStore } from '../../../src/lib/perps/store';
 import { buildPredictionsPrefsStorageKey, usePredictionsStore } from '../../../src/lib/predictions/store';
 
+type SnapshotPhase = 'pending' | 'resolved';
+
+declare global {
+  interface Window {
+    __marketsVisual?: {
+      setPerpsPhase: (phase: SnapshotPhase) => void;
+      setPredictionsPhase: (phase: SnapshotPhase) => void;
+    };
+  }
+}
+
 export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixtureMode()): void {
   const onboarding = mode === 'onboarding';
   const loading = mode === 'loading';
@@ -66,8 +77,8 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
     exposureChecking: false,
     burnerLoadError: null,
     closeOnly,
-    acceptedTermsVersion: onboarding ? undefined : '1',
-    burners: onboarding
+    acceptedTermsVersion: onboarding || predictionsLoading ? undefined : '1',
+    burners: onboarding || predictionsLoading
       ? []
       : [{ index: 0, address: BURNER_0, alias: 'Predictions 1', createdAt: NOW_MS - 7 * DAY_MS }],
     activeBurnerIndex: 0,
@@ -92,14 +103,32 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
     feedStale: false
   });
 
-  if (loading) {
-    window.setTimeout(() => {
-      usePerpsStore.setState({
-        loaded: true,
-        prefsHydrated: true,
-        acceptedTermsVersion: '1',
-        burnerSnapshots: { 0: FIXTURE_PERPS_ACTIVE_SNAPSHOT }
-      });
-    }, 600);
+  if (loading || predictionsLoading) {
+    window.__marketsVisual = {
+      setPerpsPhase: phase => {
+        const resolved = phase === 'resolved';
+        usePerpsStore.setState({
+          loaded: true,
+          prefsHydrated: true,
+          acceptedTermsVersion: resolved ? '1' : undefined,
+          burners: [{ index: 0, address: BURNER_0, alias: 'Perps 1', createdAt: NOW_MS - 7 * DAY_MS }],
+          burnerSnapshots: resolved ? { 0: FIXTURE_PERPS_ACTIVE_SNAPSHOT } : {},
+          hasAnyExposure: resolved,
+          totalExposureUsd: resolved ? 1485.4 : 0
+        });
+      },
+      setPredictionsPhase: phase => {
+        const resolved = phase === 'resolved';
+        usePredictionsStore.setState({
+          loaded: true,
+          prefsHydratedScopeKey: predPrefsKey,
+          acceptedTermsVersion: resolved ? '1' : undefined,
+          burners: [{ index: 0, address: BURNER_0, alias: 'Predictions 1', createdAt: NOW_MS - 7 * DAY_MS }],
+          burnerSnapshots: resolved ? { 0: ACTIVE_PREDICTIONS_SNAPSHOT } : {},
+          hasAnyExposure: resolved,
+          totalExposureUsd: resolved ? 247 : 0
+        });
+      }
+    };
   }
 }
