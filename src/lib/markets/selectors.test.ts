@@ -104,6 +104,29 @@ const PREDICTIONS: PredictionOutcomeMarket[] = [
 ];
 
 describe('markets selectors', () => {
+  it('shows Perps mids without replacing the stored watchlist price or mover basis', () => {
+    const perps = [{ ...PERPS[0]!, liveMidPrice: '3600' }];
+    expect(selectPulseMovers([], perps, { perpsAvailable: true })).toEqual([
+      expect.objectContaining({ priceUsd: 3500, displayPriceUsd: 3600, change24hPct: 4.48 })
+    ]);
+    const related = selectRelatedMarkets(
+      { kind: 'spot', id: 'faucet-eth', symbol: 'ETH' },
+      { spot: [], perps, predictions: [], perpsAvailable: true, predictionsAvailable: false }
+    );
+    expect(related[0]?.metricLabel).toBe('$3,600.00');
+    const { entries, liveSnapshots } = resolveWatchlistEntries({
+      items: [{ key: 'perps:ETH', id: 'ETH', kind: 'perps', addedAt: 1 }],
+      spotRows: [],
+      perpsMarkets: perps,
+      predictionMarkets: [],
+      perpsAvailable: true,
+      predictionsAvailable: false,
+      venueLabels: { spot: 'Spot', perps: 'Perps', predictions: 'Predictions' }
+    });
+    expect(entries[0]?.priceLabel).toBe('$3,600.00');
+    expect(liveSnapshots['perps:ETH']?.priceText).toBe('$3,500.00');
+  });
+
   it('converts base-coin openInterest to USD and formats signed funding rate per 1h', () => {
     expect(computePerpsOpenInterestUsd('100', '3500')).toBe(350_000);
     expect(computePerpsOpenInterestUsd('bad', '3500')).toBe(0);
