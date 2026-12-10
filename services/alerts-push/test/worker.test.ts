@@ -1343,4 +1343,61 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(mainnetFillCalls).toBe(1);
     expect(testnetFillCalls).toBe(1);
   });
+
+  it('polls configured MIDEN_NOTE_TAG_API_URL in cron resolver without overrides to trigger silent NoteTag wakeups', async () => {
+    const id = makeIdentity(95);
+    const auth = await loginAs(id);
+    const dev = makeDeviceE2eeKeyPair();
+
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'nt_dev_ios',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: dev.publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      },
+      auth.accessToken
+    );
+
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        rules: [
+          {
+            id: 'watch_nt_cfg_1',
+            kind: 'miden_notetag_wakeup',
+            category: 'wallet',
+            network: 'mainnet',
+            status: 'active',
+            params: { prefix: 314, bitLength: 14 },
+            cooldownSec: 60,
+            updatedAt: nowMs
+          }
+        ]
+      },
+      auth.accessToken
+    );
+
+    apnsCalls.length = 0;
+    const ntEnv = { ...env, MIDEN_NOTE_TAG_API_URL: 'https://notetag-indexer.test' } as typeof env & {
+      MIDEN_NOTE_TAG_API_URL?: string;
+    };
+    const ntFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('https://notetag-indexer.test/v1/matched-notetags')) {
+        return new Response(JSON.stringify({ matchedPrefixes: [314] }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    const evalRes = await evaluateActiveRules(d1, ntEnv, undefined, nowMs + 100_000, transports, ntFetch);
+    expect(evalRes.triggered).toBe(1);
+    const silentPush = apnsCalls.find(c => c.body.ruleId === 'watch_nt_cfg_1');
+    expect(silentPush?.body.aps?.['content-available']).toBe(1);
+    expect(silentPush?.headers['apns-priority']).toBe('5');
+  });
 });

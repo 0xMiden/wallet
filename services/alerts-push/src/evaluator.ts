@@ -123,6 +123,7 @@ export async function resolveCronMarketData(
   const fillBurnersByNet = new Map<string, Set<string>>();
   const predNetworks = new Set<string>();
   const oneClickAddrs = new Set<string>();
+  const noteTagPrefixes = new Set<number>();
 
   for (const rule of rules) {
     let p: Record<string, unknown>;
@@ -161,6 +162,9 @@ export async function resolveCronMarketData(
     } else if (rule.kind === 'one_click_settlement') {
       const addr = String(p.depositAddress ?? '').trim();
       if (addr) oneClickAddrs.add(addr);
+    } else if (rule.kind === 'miden_notetag_wakeup') {
+      const prefix = Number(p.prefix);
+      if (Number.isInteger(prefix) && prefix >= 0 && prefix < 2 ** 14) noteTagPrefixes.add(prefix);
     }
   }
 
@@ -398,6 +402,28 @@ export async function resolveCronMarketData(
       } catch {
         // Non-fatal 1Click status error
       }
+    }
+  }
+
+  if (noteTagPrefixes.size > 0 && env.MIDEN_NOTE_TAG_API_URL) {
+    try {
+      const base = env.MIDEN_NOTE_TAG_API_URL.replace(/\/+$/, '');
+      const prefixes = [...noteTagPrefixes].sort((a, b) => a - b).join(',');
+      const res = await boundedFetch(
+        fetchImpl,
+        `${base}/v1/matched-notetags?prefixes=${encodeURIComponent(prefixes)}`
+      );
+      if (res.ok) {
+        const body = (await res.json()) as { matchedPrefixes?: unknown };
+        const validPrefixes = new Set(noteTagPrefixes);
+        out.matchedNoteTagPrefixes = Array.isArray(body.matchedPrefixes)
+          ? body.matchedPrefixes.filter(
+              (prefix): prefix is number => typeof prefix === 'number' && validPrefixes.has(prefix)
+            )
+          : [];
+      }
+    } catch {
+      // Non-fatal NoteTag indexer error
     }
   }
 

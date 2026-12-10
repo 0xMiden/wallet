@@ -31,6 +31,7 @@ export interface Env {
   FCM_PROJECT_ID?: string;
   FCM_SERVICE_ACCOUNT_JSON?: string;
   ONE_CLICK_API_URL?: string;
+  MIDEN_NOTE_TAG_API_URL?: string;
   ALLOWED_ORIGINS?: string;
   REVISION?: string;
 }
