@@ -435,6 +435,7 @@ describe('MarketsRoot', () => {
     renderOverrides.length = 0;
     fireEvent.click(screen.getByTestId('markets-search-toggle'));
     expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
+    expect(renderOverrides).not.toHaveLength(0);
     expect(renderOverrides.every(ov => ov?.pathname === '/markets' && ov.lens === 'perps')).toBe(true);
     view1.unmount();
 
