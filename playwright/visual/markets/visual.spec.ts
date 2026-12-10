@@ -581,12 +581,12 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     {
       viewport: { width: 375, height: 812 },
       url: '/?screen=markets-mobile&lens=spot&surface=mobile&dark=1',
-      balances: { MIDEN: '1.85K', ETH: '0.45' }
+      balances: { MIDEN: '$2,627.00', ETH: 'ETH • 0.45' }
     },
     {
       viewport: { width: 1440, height: 900 },
       url: '/?screen=markets-desktop&lens=spot&surface=command&dark=1',
-      balances: { MIDEN: '2,627', ETH: '1,584' }
+      balances: { MIDEN: '$2,627.00', ETH: '$1,584.00' }
     }
   ]) {
     await page.setViewportSize(viewport);
