@@ -232,5 +232,47 @@ describe('claim-links recovery reconciliation', () => {
     expect(noArgsRes).toHaveLength(3);
     const beforeExpiryRpc = await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 10 });
     expect(beforeExpiryRpc.find(p => p.packId === 'pack-claimed-role')?.slots[0]?.status).toBe('unclaimed');
+
+    // Terminal reclaimed slot remains unchanged & sent unclaimed slot reconciles spent via RPC
+    await Repo.claimPackets.put(
+      makePacket('pack-reclaimed-role', {
+        role: 'sent',
+        txId: 'tx-completed-noop',
+        reclaimHeight: 500,
+        slots: [
+          {
+            index: 0,
+            noteId: '0xnote0',
+            nullifier: '0xnull0',
+            serialHex: '0x1',
+            digestHex: '0x2',
+            tag: 1,
+            amount: '100',
+            status: 'reclaimed'
+          },
+          {
+            index: 1,
+            noteId: '0xnote1',
+            nullifier: '0xnull1',
+            serialHex: '0x3',
+            digestHex: '0x4',
+            tag: 2,
+            amount: '100',
+            status: 'unclaimed'
+          }
+        ]
+      })
+    );
+    const { checkPacketSlotStatuses } = jest.requireMock('./transport') as { checkPacketSlotStatuses: jest.Mock };
+    checkPacketSlotStatuses.mockResolvedValueOnce(
+      new Map([
+        ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true }],
+        ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: true, spentAtBlock: 15 }]
+      ])
+    );
+    const syncedClaimed = await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 20 });
+    const updatedPack = syncedClaimed.find(p => p.packId === 'pack-reclaimed-role');
+    expect(updatedPack?.slots[0]?.status).toBe('reclaimed');
+    expect(updatedPack?.slots[1]?.status).toBe('claimed');
   });
 });

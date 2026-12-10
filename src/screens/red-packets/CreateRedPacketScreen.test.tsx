@@ -134,7 +134,10 @@ describe('CreateRedPacketScreen', () => {
     fireEvent.change(screen.getByTestId('red-packet-slots-input'), { target: { value: '4' } });
     fireEvent.click(screen.getByTestId('red-packet-mode-individual'));
     fireEvent.click(screen.getByTestId('red-packet-split-random'));
+    fireEvent.click(screen.getByTestId('red-packet-expiry-72h'));
     fireEvent.click(screen.getByTestId('red-packet-expiry-24h'));
+    fireEvent.click(screen.getByTestId('red-packet-fee-dust-toggle'));
+    fireEvent.click(screen.getByTestId('red-packet-fee-dust-toggle'));
     fireEvent.click(screen.getByTestId('create-red-packet-submit'));
 
     await waitFor(() => {
@@ -157,6 +160,18 @@ describe('CreateRedPacketScreen', () => {
 
     fireEvent.click(screen.getByTestId('close-create-share'));
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
+
+    // Empty memo & dust disabled path
+    fireEvent.change(screen.getByTestId('red-packet-memo-input'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByTestId('red-packet-fee-dust-toggle'));
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    await waitFor(() => {
+      expect(mockQueueCreate).toHaveBeenCalledTimes(2);
+    });
+    const lastCreateArg = mockQueueCreate.mock.calls[1]?.[0];
+    expect(lastCreateArg?.feeDustFaucetId).toBeUndefined();
+    expect(lastCreateArg?.feeDustPerSlot).toBeUndefined();
+    expect(lastCreateArg?.memo).toBeUndefined();
   });
 
   it('hides fee-dust toggle for native token, validates slots & tiny amount, and redacts queue errors', async () => {

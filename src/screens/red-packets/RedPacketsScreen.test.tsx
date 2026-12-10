@@ -199,11 +199,17 @@ describe('RedPacketsScreen', () => {
     fireEvent.click(screen.getAllByTestId('reclaim-packet-pack-sent-1')[0]!);
     await waitFor(() => expect(screen.getByTestId('red-packets-error')).toHaveTextContent('reclaim failed'));
 
-    mockSyncClaimPacketStatuses.mockRejectedValueOnce(new Error('db failed'));
-    render(<RedPacketsScreen />);
-    await waitFor(() => expect(screen.getAllByTestId('red-packets-error').length).toBeGreaterThanOrEqual(1));
+    mockQueueReclaim.mockRejectedValueOnce('reclaim non-error');
+    fireEvent.click(screen.getAllByTestId('reclaim-packet-pack-sent-1')[0]!);
+    await waitFor(() => expect(screen.getByTestId('red-packets-error')).toHaveTextContent('redPacketsReclaimFailed'));
 
-    // Additional fallback branches: missing decimals/symbol, reclaimHeight=0, non-Error throws
+    mockSyncClaimPacketStatuses.mockRejectedValueOnce(new Error('db failed'));
+    online.unmount();
+    const dbErrView = render(<RedPacketsScreen />);
+    await waitFor(() => expect(screen.getAllByTestId('red-packets-error').length).toBeGreaterThanOrEqual(1));
+    dbErrView.unmount();
+
+    // Additional fallback branches: missing decimals/symbol, reclaimHeight=0, non-Error throws, empty claimed tab
     mockSyncClaimPacketStatuses.mockResolvedValueOnce([
       {
         ...PACKETS[0]!,
@@ -216,13 +222,26 @@ describe('RedPacketsScreen', () => {
       }
     ]);
     mockIntercomRequest.mockRejectedValueOnce('ipc non-error');
-    mockQueueReclaim.mockRejectedValueOnce('reclaim non-error');
     const bareView = render(<RedPacketsScreen />);
     await waitFor(() =>
       expect(bareView.getByTestId('packet-card-pack-bare')).toHaveTextContent('redPacketsUnknownToken')
     );
     fireEvent.click(bareView.getByTestId('share-packet-pack-bare'));
     await waitFor(() => expect(bareView.getAllByTestId('red-packets-error').length).toBeGreaterThanOrEqual(1));
+
+    mockIntercomRequest.mockResolvedValueOnce({
+      type: WalletMessageType.GetClaimPacketSecretResponse,
+      bundle: { packId: 'pack-bare' }
+    });
+    fireEvent.click(bareView.getByTestId('share-packet-pack-bare'));
+    await waitFor(() =>
+      expect(bareView.getByTestId('mock-share-sheet')).toHaveTextContent('https://bread.miden.xyz/claim#v=1&p=test')
+    );
+
+    fireEvent.click(bareView.getByTestId('red-packets-tab-received'));
+    expect(bareView.getByTestId('red-packets-empty')).toBeInTheDocument();
+    bareView.unmount();
+
     mockSyncClaimPacketStatuses.mockRejectedValueOnce('load non-error');
     render(<RedPacketsScreen />);
     await waitFor(() => expect(screen.getAllByTestId('red-packets-error').length).toBeGreaterThanOrEqual(1));

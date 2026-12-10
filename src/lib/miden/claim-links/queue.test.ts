@@ -417,5 +417,45 @@ describe('claim-links queue orchestration', () => {
         currentBlockHeight: 200
       })
     ).rejects.toThrow(ClaimPacketSpentError);
+
+    // Omitted display metadata & feeDust in claim packet, and default delegateTransaction/blockHeight in reclaim
+    const plainClaim = await queueClaimRedPacketTransaction({
+      accountId: '0xclaimer4',
+      payload: {
+        version: 1,
+        mode: 'group',
+        network: 'testnet',
+        equalSplit: true,
+        slotCount: 1,
+        slotIndex: 0,
+        createdAtBlock: 10,
+        reclaimHeight: 50,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        amounts: [100n],
+        keyBytes: new Uint8Array(16).fill(3)
+      }
+    });
+    expect(plainClaim.txId).toBeTruthy();
+
+    const noDustReclaim = await queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet: {
+        ...dustPacket,
+        reclaimHeight: 50,
+        feeDustFaucetId: undefined,
+        slots: [{ ...dustPacket.slots[0]!, feeDustAmount: undefined, status: 'unclaimed' }]
+      },
+      currentBlockHeight: 50
+    });
+    expect(noDustReclaim.txId).toBeTruthy();
+
+    await expect(
+      queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet: { ...dustPacket, reclaimHeight: 0 },
+        currentBlockHeight: 0
+      })
+    ).rejects.toThrow(ClaimPacketPayloadError);
   });
 });

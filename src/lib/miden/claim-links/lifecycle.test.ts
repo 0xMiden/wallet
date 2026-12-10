@@ -455,7 +455,10 @@ describe('claim-links lifecycle & transport', () => {
     expect(await checkPacketSlotStatuses({ slots: [], createdAtBlock: 10 })).toEqual(new Map());
 
     const plainRpc = {
-      getNullifierCommitHeights: jest.fn(async () => [{ nullifier: { toHex: () => slot0.nullifier }, block_num: 33 }]),
+      getNullifierCommitHeights: jest.fn(async () => [
+        { nullifier: { toHex: () => slot0.nullifier }, block_num: 33 },
+        { nullifier: undefined, blockNum: 12 }
+      ]),
       getNotesById: jest.fn(async () => [{ noteId: { toString: () => slot1.noteId } }])
     } as unknown as RpcClient;
     const plainStatuses = await checkPacketSlotStatuses({
@@ -645,5 +648,61 @@ describe('claim-links lifecycle & transport', () => {
       currentBlockHeight: 50
     });
     expect(reclaimWithClient.noteIds).toHaveLength(1);
+
+    // Minimal backup header, omitted optional feeDust/memo/symbol paths, and out-of-range/spent candidate slots
+    const minimalHeader = toClaimPacketBackupHeader({
+      ...created.packetRecord,
+      feeDustFaucetId: undefined,
+      feeDustPerSlot: undefined,
+      memo: undefined,
+      displaySymbol: undefined
+    });
+    expect(minimalHeader.memo).toBeUndefined();
+
+    expect(() =>
+      buildShareUrlsForSecretBundle({
+        ...created.secretBundle,
+        slotCount: 0,
+        slotAmounts: [],
+        slotKeysHex: []
+      })
+    ).toThrow(ClaimPacketPayloadError);
+
+    const noMetaUrls = buildShareUrlsForSecretBundle({
+      ...created.secretBundle,
+      memo: undefined,
+      displaySymbol: undefined,
+      displayDecimals: undefined,
+      feeDustFaucetIdHex: undefined,
+      feeDustPerSlot: undefined
+    });
+    expect(noMetaUrls).toHaveLength(1);
+
+    const reclaimNoDust = await buildReclaimPacketRequest({
+      accountId: SENDER,
+      packet: {
+        ...created.packetRecord,
+        feeDustFaucetId: undefined,
+        slots: [{ ...slot0, feeDustAmount: undefined }]
+      },
+      currentBlockHeight: 50
+    });
+    expect(reclaimNoDust.noteIds).toHaveLength(1);
+
+    const minimalClaim = await buildClaimPacketSlotRequest({
+      payload: parseClaimLinkUrl(noMetaUrls[0]!)!,
+      candidateSlotIndices: [0]
+    });
+    expect(minimalClaim.slotIndex).toBe(0);
+    expect(minimalClaim.requestBytes.length).toBeGreaterThan(0);
+
+    await expect(
+      buildClaimPacketSlotRequest({
+        payload: { ...claimPayload, slotCount: 2, amounts: [10n] },
+        candidateSlotIndices: [1],
+        alreadyClaimedPack: false,
+        accountId: SENDER
+      })
+    ).rejects.toThrow('Missing amount for slot 1');
   });
 });

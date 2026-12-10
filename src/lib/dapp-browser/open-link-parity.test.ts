@@ -97,7 +97,7 @@ describe('open link declarations', () => {
     const teams = new Set(captures(project, /DEVELOPMENT_TEAM = (\w+);/g));
     const bundleIds = new Set(
       captures(project, /PRODUCT_BUNDLE_IDENTIFIER = ([\w.]+);/g).filter(
-        id => !id.endsWith('.tests') && !id.endsWith('.messages')
+        id => !id.endsWith('.tests') && !id.endsWith('.messages') && !id.endsWith('.uitests')
       )
     );
 

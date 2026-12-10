@@ -280,6 +280,28 @@ describe('claim-links binary payload codec & URL parser', () => {
     expect(parseClaimLinkUrl('not-a-claim-link')).toBeNull();
     // Truncated decoded buffer
     expect(parseClaimLinkUrl('https://bread.miden.xyz/claim#v=1&p=AQID')).toBeNull();
+    // Invalid base64 padding (len % 4 === 1 -> atob catch)
+    expect(parseClaimLinkUrl('https://bread.miden.xyz/claim#v=1&p=A')).toBeNull();
+    // Slot count 0 & equal-split zero slot amount
+    const eqEncoded = encodeClaimPayload({
+      mode: 'group',
+      network: 'testnet',
+      slotCount: 2,
+      slotIndex: 0,
+      createdAtBlock: 1,
+      reclaimHeight: 0,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      amounts: [10n, 10n],
+      keyBytes: KEY
+    });
+    const zeroCount = eqEncoded.slice();
+    zeroCount[2] = 0;
+    expect(() => decodeClaimPayload(zeroCount)).toThrow(ClaimPacketPayloadError);
+    const zeroEqAmount = eqEncoded.slice();
+    // Header(4)+created(4)+reclaim(4)+sender(15)+faucet(15) = 42..50 is equal u64 amount
+    zeroEqAmount.fill(0, 42, 50);
+    expect(() => decodeClaimPayload(zeroEqAmount)).toThrow(ClaimPacketPayloadError);
 
     // Invalid slotCount / amounts mismatch / keyBytes length
     for (const badInput of [

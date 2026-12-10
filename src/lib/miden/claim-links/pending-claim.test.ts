@@ -220,6 +220,10 @@ describe('pending-claim link store & capture', () => {
     acceptClaimLink(LINK, 1_000);
     acceptClaimLink(LINK_2, 1_100);
     expect(parseIncomingClaimUrl('   ')).toBeNull();
+    expect(parseIncomingClaimUrl('not a valid url')).toBeNull();
+    expect(parseIncomingClaimUrl('https://user:pass@bread.miden.xyz/claim#v=1&p=AQID')).toBeNull();
+    expect(parseIncomingClaimUrl('https://bread.miden.xyz:8443/claim#v=1&p=AQID')).toBeNull();
+    expect(parseIncomingClaimUrl('https://bread.miden.xyz/claim#v=1&p=bad')).toBeNull();
     expect(parseIncomingClaimUrl('com.miden.wallet://claim/bad#v=1&p=AQID')).toBeNull();
     expect(parseIncomingClaimUrl('com.miden.wallet://claim')).toBeNull();
     takePendingClaimLink();

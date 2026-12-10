@@ -53,6 +53,7 @@
 		AABBCCDD0000000000000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AABBCCDD0000000000000001 /* PrivacyInfo.xcprivacy */; };
 		B54E83DC5BCCDB512256423A /* LocalBiometricPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A34DAD709C71D553F88951 /* LocalBiometricPlugin.swift */; };
 		C7D4E92A3F8B1C5D00A2B9E1 /* BarcodeScannerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D4E92B3F8B1C5D00A2B9E2 /* BarcodeScannerPlugin.swift */; };
+		C9F100000000000000000001 /* BreadRedPacketUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9F100000000000000000002 /* BreadRedPacketUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -69,6 +70,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = B9EA00000000000000000016;
 			remoteInfo = BreadMessagesExtension;
+		};
+		C9F100000000000000000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 504EC3031FED79650016851F;
+			remoteInfo = App;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -132,6 +140,8 @@
 		B9EA00000000000000000011 /* RedPacketExtensionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedPacketExtensionTests.swift; sourceTree = "<group>"; };
 		B9EA00000000000000000012 /* BreadMessagesExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BreadMessagesExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B9EA00000000000000000020 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		C9F100000000000000000002 /* BreadRedPacketUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BreadRedPacketUITests.swift; sourceTree = "<group>"; };
+		C9F100000000000000000004 /* BreadRedPacketUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BreadRedPacketUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -161,6 +171,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C9F100000000000000000005 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -171,6 +188,7 @@
 				B9EA00000000000000000014 /* SharedRedPacket */,
 				B9EA00000000000000000015 /* BreadMessagesExtension */,
 				E82100000000000000000008 /* AppTests */,
+				C9F100000000000000000006 /* BreadRedPacketUITests */,
 				504EC3051FED79650016851F /* Products */,
 				7BF04FDF2F1F799A005E306E /* Recovered References */,
 			);
@@ -197,12 +215,21 @@
 			path = BreadMessagesExtension;
 			sourceTree = "<group>";
 		};
+		C9F100000000000000000006 /* BreadRedPacketUITests */ = {
+			isa = PBXGroup;
+			children = (
+				C9F100000000000000000002 /* BreadRedPacketUITests.swift */,
+			);
+			path = BreadRedPacketUITests;
+			sourceTree = "<group>";
+		};
 		504EC3051FED79650016851F /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
 				E82100000000000000000006 /* AppTests.xctest */,
 				B9EA00000000000000000012 /* BreadMessagesExtension.appex */,
+				C9F100000000000000000004 /* BreadRedPacketUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -327,6 +354,24 @@
 			productReference = B9EA00000000000000000012 /* BreadMessagesExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		C9F100000000000000000010 /* BreadRedPacketUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C9F100000000000000000007 /* Build configuration list for PBXNativeTarget "BreadRedPacketUITests" */;
+			buildPhases = (
+				C9F100000000000000000008 /* Sources */,
+				C9F100000000000000000005 /* Frameworks */,
+				C9F100000000000000000009 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C9F10000000000000000000A /* PBXTargetDependency */,
+			);
+			name = BreadRedPacketUITests;
+			productName = BreadRedPacketUITests;
+			productReference = C9F100000000000000000004 /* BreadRedPacketUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -337,6 +382,10 @@
 				LastUpgradeCheck = 0920;
 				TargetAttributes = {
 					E82100000000000000000009 = {
+						CreatedOnToolsVersion = 26.0;
+						TestTargetID = 504EC3031FED79650016851F;
+					};
+					C9F100000000000000000010 = {
 						CreatedOnToolsVersion = 26.0;
 						TestTargetID = 504EC3031FED79650016851F;
 					};
@@ -373,6 +422,7 @@
 				504EC3031FED79650016851F /* App */,
 				B9EA00000000000000000016 /* BreadMessagesExtension */,
 				E82100000000000000000009 /* AppTests */,
+				C9F100000000000000000010 /* BreadRedPacketUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -404,6 +454,13 @@
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 				AABBCCDD0000000000000002 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C9F100000000000000000009 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -463,6 +520,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C9F100000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C9F100000000000000000001 /* BreadRedPacketUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -475,6 +540,11 @@
 			isa = PBXTargetDependency;
 			target = B9EA00000000000000000016 /* BreadMessagesExtension */;
 			targetProxy = B9EA0000000000000000001B /* PBXContainerItemProxy */;
+		};
+		C9F10000000000000000000A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 504EC3031FED79650016851F /* App */;
+			targetProxy = C9F100000000000000000003 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -527,6 +597,40 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+			};
+			name = Release;
+		};
+		C9F10000000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = LHU7B7J5WL;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.miden.bread.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = App;
+				USES_XCTRUNNER = YES;
+			};
+			name = Debug;
+		};
+		C9F10000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = LHU7B7J5WL;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.miden.bread.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = App;
+				USES_XCTRUNNER = YES;
 			};
 			name = Release;
 		};
@@ -777,6 +881,15 @@
 			buildConfigurations = (
 				B9EA0000000000000000001E /* Debug */,
 				B9EA0000000000000000001F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C9F100000000000000000007 /* Build configuration list for PBXNativeTarget "BreadRedPacketUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C9F10000000000000000000B /* Debug */,
+				C9F10000000000000000000C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
