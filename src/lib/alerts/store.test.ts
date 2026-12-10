@@ -80,10 +80,11 @@ describe('alerts persisted store', () => {
       params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
     });
     await flushAlertsPersistence();
-    let sidePanel!: typeof useAlertsStore;
+    let panelStore!: typeof import('./store');
     jest.isolateModules(() => {
-      sidePanel = jest.requireActual<typeof import('./store')>('./store').useAlertsStore;
+      panelStore = jest.requireActual<typeof import('./store')>('./store');
     });
+    const sidePanel = panelStore.useAlertsStore;
     await sidePanel.getState().hydrate();
 
     useAlertsStore.getState().updateRule(scope, initial.id, {
@@ -99,6 +100,19 @@ describe('alerts persisted store', () => {
     const panelRule = sidePanel.getState().rulesByScope[scope]![0]!;
     expect(popupRule.clientRevision).not.toBe(panelRule.clientRevision);
     expect(popupRule.armRevision).not.toBe(panelRule.armRevision);
+
+    const newerIsPopup = popupRule.clientRevision! > panelRule.clientRevision!;
+    const newerStore = newerIsPopup ? useAlertsStore : sidePanel;
+    const olderStore = newerIsPopup ? sidePanel : useAlertsStore;
+    const flushOlder = newerIsPopup ? panelStore.flushAlertsPersistence : flushAlertsPersistence;
+    olderStore.getState().setRearmed(initial.id, false);
+    await flushOlder();
+    await newerStore.getState().hydrate();
+    expect(newerStore.getState().rulesByScope[scope]![0]).toMatchObject({
+      params: newerIsPopup ? popupRule.params : panelRule.params,
+      armRevision: Math.max(popupRule.armRevision!, panelRule.armRevision!)
+    });
+    expect(newerStore.getState().isRuleArmed(initial.id)).toBe(true);
   });
 
   it('isolates rules and inbox items per (account, network) scope and enforces 50-rule / 100-inbox caps', async () => {
