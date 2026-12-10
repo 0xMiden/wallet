@@ -13,7 +13,7 @@ import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import { MAX_CLAIM_MEMO_UTF8_BYTES, redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import { queueCreateRedPacketTransaction } from 'lib/miden/claim-links/queue';
 import type { ClaimPacketDistribution, ClaimPacketMode } from 'lib/miden/claim-links/types';
-import { FEE_RESERVE_MULTIPLE } from 'lib/miden/fees/spendable';
+import { redPacketClaimFeeDustBaseUnits } from 'lib/miden/fees/spendable';
 import {
   useAccount,
   useAllBalances,
@@ -52,10 +52,8 @@ export const CreateRedPacketScreen: FC = () => {
   const { data: balances = [] } = useAllBalances(account.publicKey, allTokensMetadata);
   const nativeFeeFaucetId = useNativeFeeFaucetId();
   const verificationBaseFee = useVerificationBaseFee();
-  const feeDustPerSlot =
-    verificationBaseFee !== null && Number.isFinite(verificationBaseFee) && verificationBaseFee > 0
-      ? BigInt(Math.ceil(verificationBaseFee)) * BigInt(FEE_RESERVE_MULTIPLE)
-      : DEFAULT_FEE_DUST_PER_SLOT;
+  const dynamicFeeDust = redPacketClaimFeeDustBaseUnits(verificationBaseFee);
+  const feeDustPerSlot = dynamicFeeDust > 0n ? dynamicFeeDust : DEFAULT_FEE_DUST_PER_SLOT;
 
   const [selectedFaucetId, setSelectedFaucetId] = useState<string>('');
   const [amountInput, setAmountInput] = useState('');

@@ -1,3 +1,4 @@
+import { ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
@@ -251,11 +252,41 @@ describe('claim-links queue orchestration', () => {
       })
     );
 
+    // Pending in-flight claim must also block a duplicate Group claim before settlement
+    await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload })).rejects.toThrow(
+      ClaimPacketAlreadyClaimedError
+    );
+    expect(await inspectClaimPacketAvailability(payload)).toEqual({
+      state: 'already-claimed',
+      remainingSlots: 0,
+      totalSlots: 2
+    });
+
+    // If the first attempt fails cleanly, retrying onto another slot upserts it into slots
+    await Repo.transactions.update(claim.txId, { status: ITransactionStatus.Failed });
+    const { buildClaimPacketSlotRequest } = jest.requireMock('./lifecycle') as {
+      buildClaimPacketSlotRequest: jest.Mock;
+    };
+    buildClaimPacketSlotRequest.mockResolvedValueOnce({
+      slotIndex: 1,
+      noteId: '0xnote1',
+      nullifierHex: '0xnull1',
+      serialHex: '0xserial1',
+      digestHex: '0xdigest1',
+      tag: 2,
+      amount: 100n,
+      secretWordBytes32: new Uint8Array(32).fill(8)
+    });
+    const retriedClaim = await queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload });
+    expect(retriedClaim.slotIndex).toBe(1);
+    const packAfterRetry = await Repo.claimPackets.get(claim.packId);
+    expect(packAfterRetry?.claimedSlotIndex).toBe(1);
+    expect(packAfterRetry?.slots.map(s => s.index)).toEqual([0, 1]);
+
     // Mark claimed and verify 1-claim-per-wallet guard and inspectClaimPacketAvailability
-    const storedPack = await Repo.claimPackets.get(claim.packId);
     await Repo.claimPackets.put({
-      ...storedPack!,
-      slots: storedPack!.slots.map(s => ({ ...s, status: 'claimed' as const }))
+      ...packAfterRetry!,
+      slots: packAfterRetry!.slots.map(s => ({ ...s, status: 'claimed' as const }))
     });
     await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload })).rejects.toThrow(
       ClaimPacketAlreadyClaimedError
@@ -529,6 +560,7 @@ describe('claim-links queue orchestration', () => {
     );
 
     // Claim Dexie failure cleans up staged ephemeral secret over Intercom
+    await Repo.claimPackets.clear();
     const txPutSpy = jest.spyOn(Repo.transactions, 'add').mockRejectedValueOnce(new Error('dexie down'));
     await expect(
       queueClaimRedPacketTransaction({

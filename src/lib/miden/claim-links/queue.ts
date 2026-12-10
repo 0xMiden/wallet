@@ -2,7 +2,7 @@ import { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 import { v4 as uuid } from 'uuid';
 
 import { requestSWTransactionProcessing } from 'lib/miden/activity';
-import { ConsumeTransaction, SendTransaction } from 'lib/miden/db/types';
+import { ConsumeTransaction, ITransactionStatus, SendTransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { getRpcEndpoint } from 'lib/miden-chain/constants';
@@ -26,6 +26,7 @@ import type {
   ClaimPacketMode,
   ClaimPacketNetwork,
   IClaimPacketRecord,
+  IClaimPacketSlotRecord,
   IConsumeClaimPacketLink,
   ParsedClaimLinkPayload
 } from './types';
@@ -97,6 +98,16 @@ export async function getClaimPacketSyncHeight(): Promise<number> {
   return 0;
 }
 
+async function hasActiveOrCompletedLocalClaim(existingPack: IClaimPacketRecord | undefined): Promise<boolean> {
+  if (existingPack?.claimedSlotIndex === undefined) return false;
+  const claimedSlot = existingPack.slots.find(s => s.index === existingPack.claimedSlotIndex);
+  if (!claimedSlot) return false;
+  if (claimedSlot.status === 'claimed') return true;
+  if (claimedSlot.status !== 'pending' || !claimedSlot.txId) return false;
+  const txRow = await Repo.transactions.where({ id: claimedSlot.txId }).first();
+  return Boolean(txRow && txRow.status !== ITransactionStatus.Failed);
+}
+
 export async function inspectClaimPacketAvailability(
   payload: ParsedClaimLinkPayload
 ): Promise<ClaimPacketAvailability> {
@@ -107,10 +118,7 @@ export async function inspectClaimPacketAvailability(
   const packId = await computePackId(reconstructedSlots.map(s => s.noteId));
 
   const existingPack = await Repo.claimPackets.get(packId);
-  const alreadyClaimedHere =
-    existingPack?.claimedSlotIndex !== undefined &&
-    existingPack.slots.some(s => s.index === existingPack.claimedSlotIndex && s.status === 'claimed');
-  if (alreadyClaimedHere) {
+  if (await hasActiveOrCompletedLocalClaim(existingPack)) {
     return { state: 'already-claimed', remainingSlots: 0, totalSlots: payload.slotCount };
   }
 
@@ -275,10 +283,7 @@ export async function queueClaimRedPacketTransaction(params: {
   const packId = await computePackId(noteIds);
 
   const existingPack = await Repo.claimPackets.get(packId);
-  const alreadyClaimedHere =
-    existingPack?.claimedSlotIndex !== undefined &&
-    existingPack.slots.some(s => s.index === existingPack.claimedSlotIndex && s.status === 'claimed');
-  if (alreadyClaimedHere) {
+  if (await hasActiveOrCompletedLocalClaim(existingPack)) {
     throw new ClaimPacketAlreadyClaimedError();
   }
 
@@ -345,12 +350,26 @@ export async function queueClaimRedPacketTransaction(params: {
   };
 
   const now = Date.now();
+  const claimedSlotRecord: IClaimPacketSlotRecord = {
+    index: built.slotIndex,
+    noteId: built.noteId,
+    nullifier: built.nullifierHex,
+    serialHex: built.serialHex,
+    digestHex: built.digestHex,
+    tag: built.tag,
+    amount: built.amount.toString(),
+    ...(built.feeDustAmount !== undefined ? { feeDustAmount: built.feeDustAmount.toString() } : {}),
+    status: 'pending',
+    txId
+  };
   const nextRecord: IClaimPacketRecord = existingPack
     ? {
         ...existingPack,
         updatedAt: now,
         claimedSlotIndex: built.slotIndex,
-        slots: existingPack.slots.map(s => (s.index === built.slotIndex ? { ...s, status: 'pending', txId } : s))
+        slots: existingPack.slots.some(s => s.index === built.slotIndex)
+          ? existingPack.slots.map(s => (s.index === built.slotIndex ? { ...s, ...claimedSlotRecord } : s))
+          : [...existingPack.slots, claimedSlotRecord]
       }
     : {
         packId,
@@ -373,20 +392,7 @@ export async function queueClaimRedPacketTransaction(params: {
         ...(params.displayDecimals !== undefined ? { displayDecimals: params.displayDecimals } : {}),
         txId,
         claimedSlotIndex: built.slotIndex,
-        slots: [
-          {
-            index: built.slotIndex,
-            noteId: built.noteId,
-            nullifier: built.nullifierHex,
-            serialHex: built.serialHex,
-            digestHex: built.digestHex,
-            tag: built.tag,
-            amount: built.amount.toString(),
-            ...(built.feeDustAmount !== undefined ? { feeDustAmount: built.feeDustAmount.toString() } : {}),
-            status: 'pending',
-            txId
-          }
-        ]
+        slots: [claimedSlotRecord]
       };
 
   const secretBase64 = u8ToB64(built.secretWordBytes32);
