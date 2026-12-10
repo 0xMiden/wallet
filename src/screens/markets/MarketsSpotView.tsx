@@ -53,6 +53,8 @@ function compareSpotBalances(a: SpotMarketRow, b: SpotMarketRow, direction: 'asc
   return compareFiniteValues(entryA.value, entryB.value, direction);
 }
 
+const HELD_AMOUNT_OPTIONS = { rounding: 'down', grouping: true } as const;
+
 const SPOT_TAB_ACTIVE_CLASS = 'bg-accent-tint text-accent-tint-ink';
 const SPOT_TAB_IDLE_CLASS =
   'bg-transparent text-muted [@media(hover:hover)]:hover:bg-fill [@media(hover:hover)]:hover:text-ink';
@@ -272,7 +274,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
             const duplicateSymbol = row.title.trim().toUpperCase() === row.symbol.trim().toUpperCase();
             const hasHeld = row.scaleKnown !== false && typeof row.balance === 'number' && row.balance > 0;
             const heldTokenText = hasHeld
-              ? formatAmountDisplay(row.balance!, { rounding: 'down', grouping: true, symbol: row.symbol })
+              ? formatAmountDisplay(row.balance!, { ...HELD_AMOUNT_OPTIONS, symbol: row.symbol })
               : EMPTY_METRIC_DASH;
             const heldDesktopText =
               row.scaleKnown === false
