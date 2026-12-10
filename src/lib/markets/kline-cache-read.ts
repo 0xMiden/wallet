@@ -12,8 +12,11 @@ import { isRecord } from 'lib/update/guards';
 
 const STORAGE_KEY = 'display_klines_v1';
 const MAX_POINTS = 1_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const EMPTY_SPARKLINES_MAP = new Map<string, KlineSeries>();
 const validatedSeries = new WeakMap<object, KlineSeries | null>();
+const visiblePrefixes = new WeakMap<KlineSeries, Map<number, KlineSeries>>();
+const comparedVisiblePrefixes = new WeakMap<KlineSeries, Map<number, WeakMap<KlineSeries, boolean>>>();
 
 function mapsEqualByReference(a: Map<string, KlineSeries>, b: Map<string, KlineSeries>): boolean {
   if (a === b) return true;
@@ -22,6 +25,39 @@ function mapsEqualByReference(a: Map<string, KlineSeries>, b: Map<string, KlineS
     if (b.get(key) !== series) return false;
   }
   return true;
+}
+
+function visibleSeriesEqual(series: KlineSeries, prefixLength: number, previous: KlineSeries): boolean {
+  let byPrefix = comparedVisiblePrefixes.get(series);
+  if (!byPrefix) {
+    byPrefix = new Map();
+    comparedVisiblePrefixes.set(series, byPrefix);
+  }
+  let byPrevious = byPrefix.get(prefixLength);
+  if (!byPrevious) {
+    byPrevious = new WeakMap();
+    byPrefix.set(prefixLength, byPrevious);
+  }
+  const cached = byPrevious.get(previous);
+  if (cached !== undefined) return cached;
+  const equal = isEqual(previous, series);
+  byPrevious.set(previous, equal);
+  return equal;
+}
+
+function visiblePrefix(series: KlineSeries, prefixLength: number): KlineSeries {
+  if (prefixLength === series.points.length) return series;
+  let byPrefix = visiblePrefixes.get(series);
+  if (!byPrefix) {
+    byPrefix = new Map();
+    visiblePrefixes.set(series, byPrefix);
+  }
+  let visible = byPrefix.get(prefixLength);
+  if (!visible) {
+    visible = { ...series, points: series.points.slice(0, prefixLength) };
+    byPrefix.set(prefixLength, visible);
+  }
+  return visible;
 }
 
 interface SavedSeries {
@@ -85,7 +121,7 @@ function parseSavedSeries(
   const futureAt = series.points[firstFuture]!.time;
   if (futureAt < expiresAt) trackDeadline(futureAt);
   if (firstFuture === 0) return undefined;
-  return { fetchedAt, series: { ...series, points: series.points.slice(0, firstFuture) } };
+  return { fetchedAt, series: visiblePrefix(series, firstFuture) };
 }
 
 function cacheKey(symbol: string, provider: PriceProvider | undefined): string {
@@ -140,7 +176,7 @@ export function useCachedSpotSparklines(
   const visible = new Map<string, KlineSeries>();
   let nextDeadline = Infinity;
   const trackDeadline = (time: number) => {
-    nextDeadline = Math.min(nextDeadline, time);
+    if (time > now && time - now <= MAX_TIMEOUT_MS) nextDeadline = Math.min(nextDeadline, time);
   };
   if (isRecord(data)) {
     for (const request of requestedBySymbol.values()) {
@@ -148,7 +184,11 @@ export function useCachedSpotSparklines(
       if (!record) continue;
       trackDeadline(record.fetchedAt + DISPLAY_QUOTE_MAX_AGE_MS + 1);
       const previous = prevMapRef.current?.get(request.symbol);
-      visible.set(request.symbol, previous && isEqual(previous, record.series) ? previous : record.series);
+      const prefixLength = record.series.points.length;
+      visible.set(
+        request.symbol,
+        previous && visibleSeriesEqual(record.series, prefixLength, previous) ? previous : record.series
+      );
     }
   }
   useQuoteClock(Number.isFinite(nextDeadline) ? nextDeadline : undefined);
