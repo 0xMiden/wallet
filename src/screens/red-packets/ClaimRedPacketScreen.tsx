@@ -12,7 +12,7 @@ import {
   ClaimPacketExpiredError,
   ClaimPacketSpentError
 } from 'lib/miden/claim-links/errors';
-import { parseClaimLinkUrl, redactClaimUrl } from 'lib/miden/claim-links/payload';
+import { extractClaimFragmentParams, parseClaimLinkUrl, redactClaimUrl } from 'lib/miden/claim-links/payload';
 import {
   clearPendingClaimLink,
   getPendingClaimLink,
@@ -46,8 +46,15 @@ export const ClaimRedPacketScreen: FC = () => {
     result: ClaimPacketAvailability;
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
-  const [claimedTxId, setClaimedTxId] = useState<string | null>(null);
+  const claimInput = useMemo(() => ({ rawInput, networkId }), [rawInput, networkId]);
+  const [submissionResult, setSubmissionResult] = useState<{
+    input: typeof claimInput;
+    txId?: string;
+    error?: { id: UserErrorId; message: string };
+  } | null>(null);
+  const currentSubmission = submissionResult?.input === claimInput ? submissionResult : null;
+  const claimedTxId = currentSubmission?.txId;
+  const errorState = currentSubmission?.error;
 
   useEffect(() => {
     if (pending?.url) {
@@ -105,34 +112,48 @@ export const ClaimRedPacketScreen: FC = () => {
 
   const handleClaim = async () => {
     if (networkMismatch) return;
+    const showError = (id: UserErrorId, message: string) => {
+      setSubmissionResult({ input: claimInput, error: { id, message } });
+    };
     if (!parsedPayload) {
-      setErrorState({ id: 'redPacketsInvalidClaimLink', message: t('redPacketsInvalidClaimLink') });
+      showError('redPacketsInvalidClaimLink', t('redPacketsInvalidClaimLink'));
       return;
     }
+    const pendingAtSubmit = getPendingClaimLink();
+    const submittedPacketParam = new URLSearchParams(extractClaimFragmentParams(rawInput) ?? '').get('p');
     hapticMedium();
     setUnwrapped(true);
-    setErrorState(null);
+    setSubmissionResult(null);
     setSubmitting(true);
     try {
       const result = await queueClaimRedPacketTransaction({
         accountId: account.publicKey,
         payload: parsedPayload,
+        ...(parsedPayload.previewSymbol && parsedPayload.previewDecimals !== undefined
+          ? { displaySymbol: parsedPayload.previewSymbol, displayDecimals: parsedPayload.previewDecimals }
+          : {}),
         delegateTransaction: false
       });
-      clearPendingClaimLink();
-      setClaimedTxId(result.txId);
+      if (
+        pendingAtSubmit &&
+        getPendingClaimLink() === pendingAtSubmit &&
+        new URLSearchParams(extractClaimFragmentParams(pendingAtSubmit.url) ?? '').get('p') === submittedPacketParam
+      ) {
+        clearPendingClaimLink();
+      }
+      setSubmissionResult({ input: claimInput, txId: result.txId });
     } catch (error) {
       if (error instanceof ClaimPacketAlreadyClaimedError) {
-        setErrorState({ id: 'redPacketsErrorAlreadyClaimed', message: t('redPacketsErrorAlreadyClaimed') });
+        showError('redPacketsErrorAlreadyClaimed', t('redPacketsErrorAlreadyClaimed'));
       } else if (error instanceof ClaimPacketSpentError) {
-        setErrorState({ id: 'redPacketsErrorAllClaimed', message: t('redPacketsErrorAllClaimed') });
+        showError('redPacketsErrorAllClaimed', t('redPacketsErrorAllClaimed'));
       } else if (error instanceof ClaimPacketExpiredError) {
-        setErrorState({ id: 'redPacketsErrorExpired', message: t('redPacketsErrorExpired') });
+        showError('redPacketsErrorExpired', t('redPacketsErrorExpired'));
       } else {
-        setErrorState({
-          id: 'redPacketsClaimFailed',
-          message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsClaimFailed'))
-        });
+        showError(
+          'redPacketsClaimFailed',
+          redactClaimUrl(error instanceof Error ? error.message : t('redPacketsClaimFailed'))
+        );
       }
     } finally {
       setSubmitting(false);
@@ -159,10 +180,7 @@ export const ClaimRedPacketScreen: FC = () => {
             type="text"
             placeholder={t('redPacketsClaimPlaceholder')}
             value={rawInput}
-            onChange={e => {
-              setRawInput(e.target.value);
-              setErrorState(null);
-            }}
+            onChange={e => setRawInput(e.target.value)}
             data-testid="claim-link-input"
             className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
           />
