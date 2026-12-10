@@ -2061,10 +2061,14 @@ describe('a throw after the leaf resolved', () => {
     await runLoopAgainstOffscreen({ buildClaimPacketConsumeRequest, newTransaction });
 
     expect(buildClaimPacketConsumeRequest).toHaveBeenCalledTimes(2);
-    expect(buildClaimPacketConsumeRequest.mock.calls[0]?.[1]?.[0]?.noteId).toBe('0xnote0');
+    expect(
+      (buildClaimPacketConsumeRequest.mock.calls[0]?.[1] as Array<{ noteId?: string }> | undefined)?.[0]?.noteId
+    ).toBe('0xnote0');
     expect(seenSecrets[0]).toEqual(new Uint8Array(32).fill(0x11));
     expect(buildClaimPacketConsumeRequest.mock.calls[0]?.[2]).toEqual(new Uint8Array(32).fill(0x00));
-    expect(buildClaimPacketConsumeRequest.mock.calls[1]?.[1]?.[0]?.noteId).toBe('0xnote1');
+    expect(
+      (buildClaimPacketConsumeRequest.mock.calls[1]?.[1] as Array<{ noteId?: string }> | undefined)?.[0]?.noteId
+    ).toBe('0xnote1');
     expect(seenSecrets[1]).toEqual(new Uint8Array(32).fill(0x22));
     expect(buildClaimPacketConsumeRequest.mock.calls[1]?.[2]).toEqual(new Uint8Array(32).fill(0x00));
     expect(newTransaction).toHaveBeenCalledTimes(1);

@@ -13,7 +13,7 @@ jest.mock('lib/miden/front', () => ({
 }));
 
 const mockQueueClaim = jest.fn();
-const mockInspectAvailability = jest.fn(async () => ({
+const mockInspectAvailability = jest.fn(async (..._args: unknown[]) => ({
   state: 'available' as 'available' | 'already-claimed' | 'all-claimed' | 'expired',
   remainingSlots: 2,
   totalSlots: 2

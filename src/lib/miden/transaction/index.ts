@@ -2805,13 +2805,14 @@ const generateTransactionWithProvider = async (
                   if (nextCandidate) {
                     nextCandidate.secretWordBytes32.fill(0);
                     claimPacketSlots = [nextCandidate.link];
-                    transaction.extraInputs = {
-                      ...transaction.extraInputs,
+                    const consumeTx = transaction as ConsumeTransaction;
+                    consumeTx.extraInputs = {
+                      ...consumeTx.extraInputs,
                       claimPacketClaim: nextCandidate.link
                     };
-                    (transaction as ConsumeTransaction).noteId = nextCandidate.link.noteId;
-                    (transaction as ConsumeTransaction).noteIds = [nextCandidate.link.noteId];
-                    transaction.amount = BigInt(nextCandidate.link.amount);
+                    consumeTx.noteId = nextCandidate.link.noteId;
+                    consumeTx.noteIds = [nextCandidate.link.noteId];
+                    consumeTx.amount = BigInt(nextCandidate.link.amount);
                     await Repo.transactions
                       .where({ id: transaction.id })
                       .modify(t => {
