@@ -87,6 +87,45 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     usePredictionsStore.getState().resetOnLock();
   });
 
+  it('recovers the mounted preference listener after a successful first read without it', async () => {
+    const mode = jest.spyOn(platform, 'isExtension').mockReturnValue(true);
+    const attach = jest.mocked(browser.storage.onChanged.addListener);
+    attach.mockImplementationOnce(() => {
+      throw new Error('Extension storage listener is temporarily unavailable');
+    });
+    const account = 'acc-listener-recovery';
+    const key = buildPredictionsPrefsStorageKey(account, 'mainnet');
+    await getStorageProvider().set({ [key]: { acceptedTermsVersion: '2026-12-01' } });
+    const snapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      config: { predictions: { venue: 'hyperliquid-hip4', apiUrl: 'https://api.example', termsVersion: '2026-12-01' } },
+      geo: { state: 'ready', allowed: { predictions: true } }
+    } as unknown as BridgeConfigSnapshot;
+    jest.mocked(buildWalletPredictionsSigner).mockReturnValue({
+      predictionsListBurners: jest.fn().mockResolvedValue([])
+    } as never);
+    jest.mocked(createPredictionVenueClient).mockReturnValue({ dispose: jest.fn() } as never);
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: account } as never });
+
+    jest.useFakeTimers();
+    try {
+      const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, account, snapshot));
+      await act(async () => jest.advanceTimersByTimeAsync(10));
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('2026-12-01');
+      expect(attach).toHaveBeenCalledTimes(1);
+
+      await getStorageProvider().remove([key]);
+      await act(async () => jest.advanceTimersByTimeAsync(45_000));
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
+      expect(attach).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      jest.useRealTimers();
+      mode.mockRestore();
+    }
+  });
+
   it('syncs hasActiveTransfers from Repo.predictionsTransfers while ignoring restored backup rows', async () => {
     const rows = (Repo as unknown as { __predRows: Array<Record<string, unknown>> }).__predRows;
     rows.push({ id: 'restored', accountId: 'acc1', status: 'pending', restoredFromBackup: true });
