@@ -280,20 +280,35 @@ describe('markets watchlist store', () => {
     ).toBeUndefined();
   });
 
-  it('aborts all six mutators after await if resetOnLock runs during suspended hydrate', async () => {
-    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-race' } as never });
+  it('aborts all six mutators after await if resetOnLock runs during suspended storage read', async () => {
+    const scopeKey = 'markets_watchlist_v1:acct-race:testnet';
     const mutatorActions: Array<() => Promise<unknown>> = [
-      () => useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'DOGE'),
+      () => useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'NEW_COIN'),
       () => useMarketsWatchlistStore.getState().removeMany('perps', ['DOGE']),
-      () => useMarketsWatchlistStore.getState().seedStarterWatchlist([{ kind: 'perps', id: 'DOGE' }]),
-      () => useMarketsWatchlistStore.getState().updateSnapshots({ 'perps:DOGE': { title: 'DOGE' } }),
+      () => useMarketsWatchlistStore.getState().seedStarterWatchlist([{ kind: 'perps', id: 'SEED_COIN' }]),
+      () => useMarketsWatchlistStore.getState().updateSnapshots({ 'perps:DOGE': { title: 'DOGE Updated' } }),
       () => useMarketsWatchlistStore.getState().addRecentSearch('DOGE'),
       () => useMarketsWatchlistStore.getState().clearRecentSearches()
     ];
     for (const runMutator of mutatorActions) {
+      localStorage.clear();
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-race' } as never });
+      useMarketsWatchlistStore.getState().resetPrefs();
+      await getStorageProvider().set({
+        [scopeKey]: {
+          version: 1,
+          items: [{ key: 'perps:DOGE', kind: 'perps', id: 'DOGE', addedAt: 10 }],
+          recentSearches: ['OLD'],
+          migratedPredictions: true
+        }
+      });
+      await rereadStorageCache();
       await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-race', networkScope: 'testnet' });
+
+      // Clear storage cache and force the write turn's fetchFromStorage to suspend on mockStorageProvider.get.
+      await rereadStorageCache();
+      mockStorageProvider.set.mockClear();
       let releaseMutatorRead!: (v: Record<string, unknown>) => void;
-      useMarketsWatchlistStore.setState({ hydrated: false });
       mockStorageProvider.get.mockImplementationOnce(
         () =>
           new Promise(resolve => {
@@ -301,11 +316,10 @@ describe('markets watchlist store', () => {
           })
       );
       const pending = runMutator();
-      await Promise.resolve();
-      useWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
+      await new Promise(resolve => setTimeout(resolve, 350));
       useMarketsWatchlistStore.getState().resetOnLock();
       releaseMutatorRead({
-        'markets_watchlist_v1:acct-race:testnet': {
+        [scopeKey]: {
           version: 1,
           items: [{ key: 'perps:DOGE', kind: 'perps', id: 'DOGE', addedAt: 10 }],
           recentSearches: ['OLD'],
@@ -315,10 +329,7 @@ describe('markets watchlist store', () => {
       await pending;
       expect(useMarketsWatchlistStore.getState().items).toEqual([]);
       expect(useMarketsWatchlistStore.getState().recentSearches).toEqual([]);
-      expect(
-        (await getStorageProvider().get([MARKETS_WATCHLIST_STORAGE_KEY]))[MARKETS_WATCHLIST_STORAGE_KEY]
-      ).toBeUndefined();
-      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-race' } as never });
+      expect(mockStorageProvider.set).not.toHaveBeenCalled();
     }
   });
 
@@ -358,7 +369,7 @@ describe('markets watchlist store', () => {
     expect(useMarketsWatchlistStore.getState().items).toEqual([]);
     expect(useMarketsWatchlistStore.getState().hydrated).toBe(false);
 
-    // Transitioning directly to Locked while fetchFromStorage is suspended aborts without resetOnLock
+    // Transitioning directly to Locked while fetchFromStorage is suspended aborts cleanly via subscriber and post-read check.
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-suspend' } as never });
     let releaseRead!: (v: Record<string, unknown>) => void;
     mockStorageProvider.get.mockImplementationOnce(
@@ -383,6 +394,50 @@ describe('markets watchlist store', () => {
     await pendingHydrate;
     expect(useMarketsWatchlistStore.getState().items).toEqual([]);
     expect(useMarketsWatchlistStore.getState().hydrated).toBe(false);
+
+    // Isolate the post-read check without subscriber-triggered resetOnLock().
+    try {
+      await jest.isolateModulesAsync(async () => {
+        let walletState = { status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-post-read' } };
+        jest.doMock('lib/store', () => ({
+          useWalletStore: Object.assign(() => walletState, {
+            getState: () => walletState,
+            subscribe: () => () => undefined
+          })
+        }));
+        let releaseIsolatedRead!: (v: unknown) => void;
+        jest.doMock('lib/miden/front/storage', () => ({
+          fetchFromStorage: jest.fn(
+            () =>
+              new Promise(resolve => {
+                releaseIsolatedRead = resolve;
+              })
+          ),
+          inStorageTurn: jest.fn(async (_k: string, fn: () => Promise<void>) => fn()),
+          onStorageChanged: jest.fn(() => Object.assign(() => undefined, { attached: Promise.resolve(true) })),
+          putToStorage: jest.fn(),
+          registerStorageReread: jest.fn(() => () => undefined)
+        }));
+        const { useMarketsWatchlistStore: isolatedStore } = await import('./watchlist-store');
+        const isolatedHydrate = isolatedStore
+          .getState()
+          .hydrate({ accountPublicKey: 'acct-post-read', networkScope: 'testnet' });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        walletState = { status: WalletStatus.Locked, currentAccount: { publicKey: 'acct-post-read' } };
+        releaseIsolatedRead({
+          version: 1,
+          items: [{ key: 'perps:SOL', kind: 'perps', id: 'SOL', addedAt: 5 }],
+          recentSearches: ['SOL'],
+          migratedPredictions: true
+        });
+        await isolatedHydrate;
+        expect(isolatedStore.getState().items).toEqual([]);
+        expect(isolatedStore.getState().hydrated).toBe(false);
+      });
+    } finally {
+      jest.dontMock('lib/store');
+      jest.dontMock('lib/miden/front/storage');
+    }
   });
 
   it('resets watchlist on live in-place effective network switch and writes mutations to the new network key', async () => {
@@ -1268,11 +1323,12 @@ describe('markets watchlist store', () => {
       attachOutcomes.push(false, false, true);
       await isoStore.getState().hydrate({ accountPublicKey: 'acct-f74-overlap', networkScope: net });
       expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:704']);
+      // Reset to unmigrated disk state while holding the storage turn lock so the unstar overlaps live migration.
       disk[ovlScope] = {
         version: 1,
-        items: [{ key: 'predictions:704', kind: 'predictions', id: '704', addedAt: 1 }],
+        items: [],
         recentSearches: [],
-        migratedPredictions: true
+        migratedPredictions: false
       };
       holdNextTurn = true;
       fetchMock.mockClear();
@@ -1994,6 +2050,385 @@ describe('markets watchlist store', () => {
       releaseF97Legacy!(disk[f97LegLegacy]);
       await h97Leg;
       expect(isoStore.getState().legacyMigrationPending).toBe(true);
+    });
+  });
+
+  it('F1-F5 state-machine invariants: concurrent same-field composition, failure rollback, aborted hydrate catches, fresh-account migration flag, and outcome 0', async () => {
+    const disk: Record<string, unknown> = {};
+    const listeners = new Map<string, Set<(val: unknown) => void>>();
+    const turnQueues = new Map<string, Promise<unknown>>();
+    let rereadListener: (() => void | Promise<void>) | null = null;
+    let holdNextTurnResolve: (() => void) | null = null;
+    let holdNextTurn = false;
+
+    const emitStorage = (key: string, val: unknown) => {
+      for (const cb of listeners.get(key) ?? []) cb(val);
+    };
+
+    const enqueueTurn = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+      const prev = turnQueues.get(key) ?? Promise.resolve();
+      const next = prev
+        .catch(() => undefined)
+        .then(async () => {
+          if (holdNextTurn) {
+            holdNextTurn = false;
+            await new Promise<void>(resolve => {
+              holdNextTurnResolve = resolve;
+            });
+          }
+          return fn();
+        });
+      turnQueues.set(key, next);
+      return next;
+    };
+
+    await jest.isolateModulesAsync(async () => {
+      const fetchMock = jest.fn(async (key: string) => (key in disk ? disk[key] : null));
+      const putMock = jest.fn(async (key: string, val: unknown) => {
+        disk[key] = val;
+      });
+      jest.doMock('lib/miden/front/storage', () => ({
+        fetchFromStorage: fetchMock,
+        inStorageTurn: jest.fn((key: string, fn: () => Promise<unknown>) => enqueueTurn(key, fn)),
+        onStorageChanged: jest.fn((key: string, cb: (val: unknown) => void) => {
+          const set = listeners.get(key) ?? new Set();
+          set.add(cb);
+          listeners.set(key, set);
+          return Object.assign(() => set.delete(cb), { attached: Promise.resolve(true) });
+        }),
+        putToStorage: putMock,
+        registerStorageReread: jest.fn((cb: () => void | Promise<void>) => {
+          rereadListener = cb;
+          return () => {
+            rereadListener = null;
+          };
+        })
+      }));
+
+      const { useMarketsWatchlistStore: isoStore } = await import('./watchlist-store');
+      const { useWalletStore: isoWallet } = await import('lib/store');
+      const { WalletStatus: WS } = await import('lib/shared/types');
+      const net = getEffectiveNetworkName();
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      try {
+        // F5: outcome ID 0 is preserved during legacy prediction watchlist migration.
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f5-zero' } as never });
+        const f5Scope = `markets_watchlist_v1:acct-f5-zero:${net}`;
+        const f5Legacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f5-zero:${net}`;
+        disk[f5Legacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [0, 7] };
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f5-zero', networkScope: net });
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:0', 'predictions:7']);
+        expect((disk[f5Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+          'predictions:0',
+          'predictions:7'
+        ]);
+
+        // F4: fresh empty account first write records migratedPredictions: true and triggers no redundant re-hydrate write.
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f4-fresh' } as never });
+        const f4Scope = `markets_watchlist_v1:acct-f4-fresh:${net}`;
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f4-fresh', networkScope: net });
+        expect(disk[f4Scope]).toBeUndefined();
+        await isoStore.getState().toggleWatchlist('perps', 'BTC');
+        expect((disk[f4Scope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(true);
+        const putsAfterFirstWrite = putMock.mock.calls.length;
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f4-fresh', networkScope: net });
+        expect(putMock.mock.calls.length).toBe(putsAfterFirstWrite);
+
+        // F1: concurrent same-field mutations & stale-local remove/seed/clear intents merge onto disk cleanly.
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f1-merge' } as never });
+        const f1Scope = `markets_watchlist_v1:acct-f1-merge:${net}`;
+        disk[f1Scope] = {
+          version: 1,
+          items: [{ key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 1 }],
+          recentSearches: [],
+          migratedPredictions: true
+        };
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f1-merge', networkScope: net });
+        // Simulate another surface adding perps:EXT to disk before onStorageChanged delivers it here,
+        // while two overlapping mutators run concurrently in this surface.
+        disk[f1Scope] = {
+          version: 1,
+          items: [
+            { key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 1 },
+            { key: 'perps:EXT', kind: 'perps', id: 'EXT', addedAt: 2 }
+          ],
+          recentSearches: ['ext-query'],
+          migratedPredictions: true
+        };
+        holdNextTurn = true;
+        const tA = isoStore.getState().toggleWatchlist('perps', 'AAA');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const tB = isoStore.getState().toggleWatchlist('perps', 'BBB');
+        holdNextTurnResolve!();
+        await Promise.all([tA, tB]);
+        expect((disk[f1Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+          'perps:BBB',
+          'perps:AAA',
+          'spot:faucet-eth',
+          'perps:EXT'
+        ]);
+        holdNextTurn = true;
+        const sA = isoStore.getState().addRecentSearch('ALPHA');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const sB = isoStore.getState().addRecentSearch('BETA');
+        holdNextTurnResolve!();
+        await Promise.all([sA, sB]);
+        expect((disk[f1Scope] as { recentSearches: string[] }).recentSearches).toEqual(['BETA', 'ALPHA', 'ext-query']);
+        // Stale-local removeMany, seedStarterWatchlist, and clearRecentSearches still update disk when local state lags disk.
+        disk[f1Scope] = {
+          version: 1,
+          items: [
+            { key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 1 },
+            { key: 'perps:DEL', kind: 'perps', id: 'DEL', addedAt: 2 }
+          ],
+          recentSearches: ['stale-disk-search'],
+          migratedPredictions: true
+        };
+        isoStore.setState({
+          items: [{ key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 1 }],
+          recentSearches: []
+        });
+        await isoStore.getState().removeMany('perps', ['DEL']);
+        expect((disk[f1Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual(['spot:faucet-eth']);
+        isoStore.setState({
+          items: [{ key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 1 }],
+          recentSearches: []
+        });
+        await isoStore.getState().seedStarterWatchlist([{ kind: 'spot', id: 'faucet-eth' }]);
+        expect((disk[f1Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual(['spot:faucet-eth']);
+        await isoStore.getState().seedStarterWatchlist([{ kind: 'perps', id: 'SOL' }]);
+        expect((disk[f1Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+          'spot:faucet-eth',
+          'perps:SOL'
+        ]);
+        await isoStore.getState().clearRecentSearches();
+        expect((disk[f1Scope] as { recentSearches: string[] }).recentSearches).toEqual([]);
+
+        // F2: failed persistence rolls back optimistic state, logs console.warn, returns actual membership, and lets snapshot retry.
+        warnSpy.mockClear();
+        putMock.mockRejectedValueOnce(new Error('disk full'));
+        const addFailed = await isoStore.getState().toggleWatchlist('perps', 'FAIL_ADD');
+        expect(addFailed).toBe(false);
+        expect(isoStore.getState().items.map(i => i.key)).not.toContain('perps:FAIL_ADD');
+        expect(warnSpy).toHaveBeenCalled();
+
+        warnSpy.mockClear();
+        putMock.mockRejectedValueOnce(new Error('search fail'));
+        await isoStore.getState().addRecentSearch('FAIL_Q');
+        expect(isoStore.getState().recentSearches).toEqual([]);
+        expect(warnSpy).toHaveBeenCalled();
+
+        warnSpy.mockClear();
+        fetchMock.mockRejectedValueOnce(new Error('read before persist fail'));
+        const readFailToggle = await isoStore.getState().toggleWatchlist('perps', 'FAIL_READ_ADD');
+        expect(readFailToggle).toBe(false);
+        expect(isoStore.getState().items.map(i => i.key)).not.toContain('perps:FAIL_READ_ADD');
+        expect(warnSpy).toHaveBeenCalled();
+
+        warnSpy.mockClear();
+        await isoStore.getState().toggleWatchlist('perps', 'SNAP_RETRY');
+        putMock.mockRejectedValueOnce(new Error('snap fail'));
+        await isoStore.getState().updateSnapshots({ 'perps:SNAP_RETRY': { title: 'V1' } });
+        expect(isoStore.getState().items.find(i => i.key === 'perps:SNAP_RETRY')?.snapshot).toBeUndefined();
+        expect(warnSpy).toHaveBeenCalled();
+        await isoStore.getState().updateSnapshots({ 'perps:SNAP_RETRY': { title: 'V1' } });
+        expect(isoStore.getState().items.find(i => i.key === 'perps:SNAP_RETRY')?.snapshot).toEqual({ title: 'V1' });
+
+        // F2 + 3p2: failed hydrate migration write preserves migration retry while honoring unstarring before retry.
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-mig-retry' } as never });
+        const migScope = `markets_watchlist_v1:acct-mig-retry:${net}`;
+        const migLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-mig-retry:${net}`;
+        disk[migLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [10, 20] };
+        putMock.mockRejectedValueOnce(new Error('initial migrate write fail'));
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-mig-retry', networkScope: net });
+        expect(isoStore.getState().legacyMigrationPending).toBe(true);
+        await isoStore.getState().toggleWatchlist('predictions', '10');
+        await isoStore.getState().addRecentSearch('retry-trigger');
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-mig-retry', networkScope: net });
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:20']);
+        expect((disk[migScope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual(['predictions:20']);
+
+        // F3 + 3p: aborted read rejections never mutate new epoch/scope state; deletion clears instead of replaying ops.
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f3-a' } as never });
+        let rejectA!: (err: Error) => void;
+        fetchMock.mockImplementationOnce(
+          () =>
+            new Promise((_, rej) => {
+              rejectA = rej;
+            })
+        );
+        const hA = isoStore.getState().hydrate({ accountPublicKey: 'acct-f3-a', networkScope: net });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f3-b' } as never });
+        const f3B = `markets_watchlist_v1:acct-f3-b:${net}`;
+        disk[f3B] = {
+          version: 1,
+          items: [{ key: 'spot:faucet-miden', kind: 'spot', id: 'faucet-miden', addedAt: 5 }],
+          recentSearches: [],
+          migratedPredictions: true
+        };
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f3-b', networkScope: net });
+        warnSpy.mockClear();
+        rejectA(new Error('stale A primary failed'));
+        await hA;
+        expect(warnSpy).not.toHaveBeenCalled();
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:faucet-miden']);
+        expect(isoStore.getState().legacyMigrationPending).toBe(false);
+
+        // Non-aborted hydrate primary failure logs console.warn and preserves clean retry.
+        warnSpy.mockClear();
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-primary-err' } as never });
+        fetchMock.mockRejectedValueOnce(new Error('hydrate primary boom'));
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-primary-err', networkScope: net });
+        expect(warnSpy).toHaveBeenCalledWith('Failed to read markets watchlist during hydrate', expect.any(Error));
+        // Switching back A -> B -> A re-hydrates A cleanly without poisoned targetSync flags.
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f3-a' } as never });
+        const f3A = `markets_watchlist_v1:acct-f3-a:${net}`;
+        disk[f3A] = {
+          version: 1,
+          items: [{ key: 'perps:A_ITEM', kind: 'perps', id: 'A_ITEM', addedAt: 9 }],
+          recentSearches: [],
+          migratedPredictions: true
+        };
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f3-a', networkScope: net });
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['perps:A_ITEM']);
+
+        // Storage deletion (null) aborts in-flight writes and clears pending ops cleanly.
+        let resolveSlowPut!: () => void;
+        putMock.mockImplementationOnce(
+          () =>
+            new Promise<void>(resolve => {
+              resolveSlowPut = resolve;
+            })
+        );
+        const wipedWrite = isoStore.getState().toggleWatchlist('perps', 'WIPED_OP');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        delete disk[f3A];
+        emitStorage(f3A, null);
+        expect(isoStore.getState().items).toEqual([]);
+        resolveSlowPut();
+        await wipedWrite;
+        expect(isoStore.getState().items).toEqual([]);
+        expect(rereadListener).not.toBeNull();
+
+        // Non-migrated onStorageChanged after a failed migration clears stale pendingMigrationCandidates,
+        // and hydrate waits for activeWrites before reading primary storage.
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-mig-revert' } as never });
+        const revScope = `markets_watchlist_v1:acct-mig-revert:${net}`;
+        const revLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-mig-revert:${net}`;
+        disk[revLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [99] };
+        putMock.mockRejectedValueOnce(new Error('fail first mig'));
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-mig-revert', networkScope: net });
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:99']);
+        const nonMigRemote = {
+          version: 1,
+          items: [{ key: 'spot:OTHER', kind: 'spot', id: 'OTHER', addedAt: 1 }],
+          recentSearches: [],
+          migratedPredictions: false
+        };
+        disk[revScope] = nonMigRemote;
+        emitStorage(revScope, nonMigRemote);
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:OTHER']);
+
+        // Mid-commitScopeWrite revert inside fetchFromStorage aborts migration write; hydrate waits on activeWrites.
+        let resolveMigRead!: (val: unknown) => void;
+        const origFetchImpl = fetchMock.getMockImplementation()!;
+        let pausedMigRead = false;
+        const migReadPaused = new Promise<void>(resolveReady => {
+          fetchMock.mockImplementation(async (key: string) => {
+            if (key === revScope && pausedMigRead) {
+              pausedMigRead = false;
+              resolveReady();
+              return new Promise(resolve => {
+                resolveMigRead = resolve;
+              });
+            }
+            const res = await origFetchImpl(key);
+            if (key === revLegacy) pausedMigRead = true;
+            return res;
+          });
+        });
+        const migReadHydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-mig-revert', networkScope: net });
+        await migReadPaused;
+        emitStorage(revScope, 'corrupt');
+        resolveMigRead(nonMigRemote);
+        await migReadHydrate;
+        fetchMock.mockImplementation(origFetchImpl);
+        expect((disk[revScope] as { migratedPredictions: boolean }).migratedPredictions).toBe(false);
+
+        // hydrate() waits for already-active write (activeWrites > 0) before starting fetchFromStorage.
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-wait-active' } as never });
+        const waitScope = `markets_watchlist_v1:acct-wait-active:${net}`;
+        const waitLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-wait-active:${net}`;
+        disk[waitScope] = {
+          version: 1,
+          items: [{ key: 'spot:BASE', kind: 'spot', id: 'BASE', addedAt: 1 }],
+          recentSearches: [],
+          migratedPredictions: false
+        };
+        warnSpy.mockClear();
+        fetchMock.mockImplementationOnce(async () => origFetchImpl(waitScope));
+        fetchMock.mockRejectedValueOnce(new Error('legacy wait-active fail'));
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-wait-active', networkScope: net });
+        expect(warnSpy).toHaveBeenCalledWith(
+          'Failed to read legacy prediction watchlist during hydrate',
+          expect.any(Error)
+        );
+        expect(isoStore.getState().legacyMigrationPending).toBe(true);
+        disk[waitLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [] };
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-wait-active', networkScope: net });
+        expect(isoStore.getState().legacyMigrationPending).toBe(false);
+        let releaseWritePut!: () => void;
+        putMock.mockImplementationOnce(
+          async (key: string, val: unknown) =>
+            new Promise<void>(resolve => {
+              releaseWritePut = () => {
+                disk[key] = val;
+                resolve();
+              };
+            })
+        );
+        const activeToggle = isoStore.getState().toggleWatchlist('perps', 'WAIT_ME');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        isoStore.setState({ storageListenerPending: true });
+        const fetchesBeforeHydrate = fetchMock.mock.calls.filter(call => call[0] === waitScope).length;
+        const waitedHydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-wait-active', networkScope: net });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(fetchMock.mock.calls.filter(call => call[0] === waitScope).length).toBe(fetchesBeforeHydrate);
+        releaseWritePut();
+        await Promise.all([activeToggle, waitedHydrate]);
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['perps:WAIT_ME', 'spot:BASE']);
+
+        // Write queued behind an active write skips fetchFromStorage if resetOnLock() runs before its turn.
+        let releaseFirstPut!: () => void;
+        putMock.mockImplementationOnce(
+          async (key: string, val: unknown) =>
+            new Promise<void>(resolve => {
+              releaseFirstPut = () => {
+                disk[key] = val;
+                resolve();
+              };
+            })
+        );
+        const firstQueued = isoStore.getState().toggleWatchlist('perps', 'HOLD_QUEUE');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const fetchesBeforeAbortedWrite = fetchMock.mock.calls.filter(call => call[0] === waitScope).length;
+        const staleQueued = isoStore.getState().toggleWatchlist('perps', 'SKIP_READ');
+        isoStore.getState().resetOnLock();
+        releaseFirstPut();
+        await Promise.all([firstQueued, staleQueued]);
+        expect(fetchMock.mock.calls.filter(call => call[0] === waitScope).length).toBe(fetchesBeforeAbortedWrite);
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
   });
 });
