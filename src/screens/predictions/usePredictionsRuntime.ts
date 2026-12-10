@@ -433,17 +433,23 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
                   return;
                 }
                 const liveFills = fills.filter(f => f.time >= session.alertSinceMs);
+                const hasSettledHolding = result.snapshot.holdings.some(
+                  h => Number(h.shares) > 0 && Boolean(latestStore.settledOutcomes[h.outcomeId])
+                );
                 if (liveFills.length > 0) {
                   const maxTime = liveFills.reduce((max, item) => Math.max(max, item.time), sinceMs);
                   session.sinceByBurner.set(addrKey, maxTime + 1);
                   session.monitor.evaluateFills(liveFills);
+                }
+                if (liveFills.length > 0 || hasSettledHolding) {
                   rewardsEngine.ingestPredictionsSnapshot({
                     accountId: accountPublicKey,
                     burnerAddress: burner.address,
                     fills: liveFills,
                     holdings: result.snapshot.holdings,
                     settledOutcomes: latestStore.settledOutcomes,
-                    isTestnet: predictionsConfig?.isTestnet !== false
+                    isTestnet: predictionsConfig?.isTestnet !== false,
+                    minOrderNotionalUsd: predictionsConfig?.minOrderNotionalUsd
                   });
                 }
               } catch {
@@ -468,7 +474,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
       venueEntry.snapshotInFlight.set(flightKey, entry);
       await waitWithSignal(entry);
     },
-    [accountPublicKey, predictionsConfig?.isTestnet, venueEntry]
+    [accountPublicKey, predictionsConfig?.isTestnet, predictionsConfig?.minOrderNotionalUsd, venueEntry]
   );
 
   // Hydrate persisted prefs scoped by account and network

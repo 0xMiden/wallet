@@ -1315,37 +1315,37 @@ export const initiateBridgedSendTransaction = async (
     dbTransaction.noteType = NoteTypeEnum.Public;
   }
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
-  const rowWithProvenance = { ...dbTransaction, badgeNetwork: provenBadgeNetwork() };
+  (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
   try {
     if ((operation && walletScope) || epochReviewedOutput !== undefined) {
       await queueOutgoingTransaction(
-        rowWithProvenance,
-        spendsOf(rowWithProvenance),
+        dbTransaction,
+        spendsOf(dbTransaction),
         spendingLimitAuthorization,
         undefined,
         async () => {
           if (operation && walletScope) {
-            rowWithProvenance.extraInputs.bridgeOperation = await prepareBridgeOperation(
-              rowWithProvenance,
+            dbTransaction.extraInputs.bridgeOperation = await prepareBridgeOperation(
+              dbTransaction,
               operation,
               walletScope
             );
           }
           if (epochReviewedOutput !== undefined) {
-            assertEpochReviewedOutput(rowWithProvenance.extraInputs.epochReviewedOutput);
-            if (!operation) assertCompactEpochScope(rowWithProvenance.extraInputs.epochReviewedOutput);
+            assertEpochReviewedOutput(dbTransaction.extraInputs.epochReviewedOutput);
+            if (!operation) assertCompactEpochScope(dbTransaction.extraInputs.epochReviewedOutput);
           }
         }
       );
     } else {
-      await queueOutgoingTransaction(rowWithProvenance, spendsOf(rowWithProvenance), spendingLimitAuthorization);
+      await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
     }
   } catch (error) {
     if (error instanceof BridgeOperationAlreadyAdmittedError) return error.rowId;
     throw error;
   }
 
-  return rowWithProvenance.id;
+  return dbTransaction.id;
 };
 
 /**
@@ -1388,9 +1388,9 @@ export const initiateEarnDepositTransaction = async (
   );
   dbTransaction.extraInputs.epochAllocatorUrl = epochAllocatorUrl;
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
-  const rowWithProvenance = { ...dbTransaction, badgeNetwork: provenBadgeNetwork() };
-  await queueOutgoingTransaction(rowWithProvenance, spendsOf(rowWithProvenance), spendingLimitAuthorization);
-  return rowWithProvenance.id;
+  (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
+  await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
+  return dbTransaction.id;
 };
 
 export interface InitiateRegisterNameArgs {
@@ -1571,7 +1571,8 @@ export const initiateEarnWithdrawTransaction = async (
     protocol,
     chainId
   );
-  await Repo.transactions.add({ ...dbTransaction, badgeNetwork: provenBadgeNetwork() });
+  (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
+  await Repo.transactions.add(dbTransaction);
   return dbTransaction.id;
 };
 

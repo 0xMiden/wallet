@@ -400,7 +400,9 @@ export const TierUpBanner: React.FC<TierUpBannerProps> = ({
 
   const tierDef = tierUp ? REWARDS_TIER_BY_ID[tierUp.nextTierId] : null;
   const tierStyle = tierUp ? TIER_VISUAL_STYLES[tierUp.nextTierId] : null;
-  const feeDiscountPct = tierDef ? Math.round(tierDef.discountBps / 100) : 0;
+  const effectiveDiscountBps =
+    tierUp?.nextTierId === 'obsidian' && feeVisibility.obsidianOmitsBuilder ? 10_000 : (tierDef?.discountBps ?? 0);
+  const feeDiscountPct = Math.round(effectiveDiscountBps / 100);
   const showFeePerk = Boolean(
     tierUp && isMainnet && feeVisibility.hasAnyFeeDiscount && tierUp.effectiveFeeTierUpgraded && feeDiscountPct > 0
   );

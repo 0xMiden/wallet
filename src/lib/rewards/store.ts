@@ -105,8 +105,6 @@ export function sanitizeRewardsState(raw: unknown): RewardsPersistedState | null
       typeof r.estimatedFeesSavedUsd === 'number' && Number.isFinite(r.estimatedFeesSavedUsd)
         ? r.estimatedFeesSavedUsd
         : 0,
-    dailyUsage: r.dailyUsage && typeof r.dailyUsage === 'object' ? { ...r.dailyUsage } : {},
-    legacyCreditGranted: Boolean(r.legacyCreditGranted),
     legacyBadgesCredited: Array.isArray(r.legacyBadgesCredited) ? r.legacyBadgesCredited : [],
     pendingCount: typeof r.pendingCount === 'number' && Number.isFinite(r.pendingCount) ? r.pendingCount : 0,
     updatedAt: typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt) ? r.updatedAt : 0
@@ -233,10 +231,14 @@ export const useRewardsStore = create<RewardsStoreState>()(
     async setPrefs(patch) {
       const merged = sanitizeRewardsPrefs({ ...get().prefs, ...patch });
       set({ prefs: merged });
-      await inStorageTurn(BADGE_STORAGE_KEY, async () => {
-        if (!(await isStored('vault_check'))) return;
-        await putToStorage(REWARDS_PREFS_STORAGE_KEY, merged);
-      });
+      try {
+        await inStorageTurn(BADGE_STORAGE_KEY, async () => {
+          if (!(await isStored('vault_check'))) return;
+          await putToStorage(REWARDS_PREFS_STORAGE_KEY, merged);
+        });
+      } catch (err) {
+        set({ lastError: err instanceof Error ? err.message : String(err) });
+      }
     },
 
     async setNotificationsEnabled(enabled) {

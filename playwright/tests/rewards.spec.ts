@@ -10,7 +10,12 @@ test.describe.configure({ mode: 'serial' });
 test.use({ actionTimeout: 20_000, extensionHeadless: true });
 
 const BUILDER_ADDRESS = '0x1111111111111111111111111111111111111111';
-const REWARDS_KV_KEYS = ['rewards_state_v1', 'rewards_archives_v1', 'rewards_cursors_v1', 'rewards_prefs_v1'] as const;
+const REWARDS_KV_KEYS = [
+  'rewards_state:v1:mainnet',
+  'rewards_prefs:v1',
+  'rewards_archives:v1:mainnet',
+  'rewards_cursors:v1:mainnet'
+] as const;
 
 interface MainnetConfigState {
   version: number;
@@ -217,10 +222,10 @@ async function switchToMainnet(page: Page): Promise<void> {
     await chrome.storage.local.remove([
       'bridge_config_v1:mainnet',
       'bridge_config_derived_v2:mainnet',
-      'rewards_state_v1',
-      'rewards_archives_v1',
-      'rewards_cursors_v1',
-      'rewards_prefs_v1'
+      'rewards_state:v1:mainnet',
+      'rewards_prefs:v1',
+      'rewards_archives:v1:mainnet',
+      'rewards_cursors:v1:mainnet'
     ]);
     await new Promise<void>(resolve => {
       try {

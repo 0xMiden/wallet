@@ -566,4 +566,427 @@ describe('rewards/calculator (economics & anti-Sybil proofs)', () => {
     expect(antiWashRes.metrics.activePillarsInSeason.filter(p => p === 'predictions')).toHaveLength(1);
     expect(antiWashRes.metrics.activePillarsInSeason).toHaveLength(3); // swap, predictions, bridge-in
   });
+
+  it('covers remaining vertical caps, unpriced fail-closed guards, FIFO earn tranches, carryover starter, questPointsInSeason fallback, and streak decay paths', () => {
+    expect(streakBonusBpsForWeeks(0)).toBe(0);
+    expect(streakBonusBpsForWeeks(Number.NaN)).toBe(0);
+
+    const w1 = S1 + 12 * ONE_HOUR;
+    const w2 = w1 + 7 * DAY_MS;
+
+    // Prior-season qualifying events of every kind + gap >= 2 + season-2 carryover with starter prevArchive (0 shields)
+    const s2Time = S1 + SEASON_DURATION_MS + DAY_MS;
+    const allPriorRes = computeSeasonalRewards({
+      events: [
+        { kind: 'legacy-badge', id: 'lb-ignored-s2', accountId: 'acc1', badgeId: 'first-swap', settledAt: s2Time },
+        { kind: 'bridge-out', id: 'prior-bo', accountId: 'acc1', notionalUsd: 500, settledAt: s2Time - 3 * DAY_MS },
+        { kind: 'earn-deposit', id: 'prior-ed', accountId: 'acc1', notionalUsd: 200, settledAt: s2Time - 10 * DAY_MS },
+        { kind: 'earn-withdraw', id: 'prior-ew', accountId: 'acc1', notionalUsd: 50, settledAt: s2Time - 9 * DAY_MS },
+        {
+          kind: 'perps-fill',
+          id: 'pr-p',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          oid: 1,
+          coin: 'BTC',
+          side: 'B',
+          dir: 'Open Long',
+          notionalUsd: 20,
+          feeUsd: 0.1,
+          settledAt: s2Time - 25 * DAY_MS
+        },
+        {
+          kind: 'pred-fill',
+          id: 'pr-pr',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          oid: 2,
+          outcomeId: 1,
+          outcomeSide: 0,
+          action: 'buy',
+          notionalUsd: 10,
+          settledAt: s2Time - 25 * DAY_MS
+        },
+        { kind: 'bridge-in', id: 'pr-bi', accountId: 'acc1', notionalUsd: 50, settledAt: s2Time - 18 * DAY_MS },
+        {
+          kind: 'send',
+          id: 'pr-sn',
+          accountId: 'acc1',
+          recipientKey: '0xr',
+          notionalUsd: 10,
+          settledAt: s2Time - 18 * DAY_MS
+        },
+        { kind: 'miden-name', id: 'pr-mn', accountId: 'acc1', settledAt: s2Time - 3 * DAY_MS },
+        { kind: 'arcade-gc', id: 'pr-gc', accountId: 'acc1', notionalUsd: 10, settledAt: s2Time - 3 * DAY_MS },
+        // In Season 2: unpriced/below-floor/net-zero/caps/sell & obsidianOmitsBuilder
+        {
+          kind: 'pred-fill',
+          id: 's2-pr-sell',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          oid: 3,
+          outcomeId: 2,
+          outcomeSide: 1,
+          action: 'sell',
+          notionalUsd: 100,
+          settledAt: s2Time
+        },
+        {
+          kind: 'pred-fill',
+          id: 's2-pr-whale',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          oid: 4,
+          outcomeId: 2,
+          outcomeSide: 0,
+          action: 'buy',
+          notionalUsd: 1_000_000,
+          settledAt: s2Time + 1000
+        },
+        {
+          kind: 'pred-fill',
+          id: 's2-pr-cap',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          oid: 5,
+          outcomeId: 2,
+          outcomeSide: 0,
+          action: 'buy',
+          notionalUsd: 100,
+          settledAt: s2Time + 2000
+        },
+        {
+          kind: 'pred-outcome',
+          id: 's2-pw-zero-cost',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          outcomeId: 9,
+          totalCostUsd: 0,
+          netProfitUsd: 5,
+          settledAt: s2Time + 3000
+        },
+        {
+          kind: 'pred-outcome',
+          id: 's2-pw-1',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          outcomeId: 10,
+          totalCostUsd: 10,
+          netProfitUsd: 5,
+          settledAt: s2Time + 3100
+        },
+        {
+          kind: 'pred-outcome',
+          id: 's2-pw-2',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          outcomeId: 11,
+          totalCostUsd: 10,
+          netProfitUsd: 5,
+          settledAt: s2Time + 3200
+        },
+        {
+          kind: 'pred-outcome',
+          id: 's2-pw-daycap',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          outcomeId: 12,
+          totalCostUsd: 10,
+          netProfitUsd: 5,
+          settledAt: s2Time + 3300
+        },
+        {
+          kind: 'pred-outcome',
+          id: 's2-pw-3',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          outcomeId: 13,
+          totalCostUsd: 10,
+          netProfitUsd: 5,
+          settledAt: s2Time + DAY_MS
+        },
+        {
+          kind: 'pred-outcome',
+          id: 's2-pw-4',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          outcomeId: 14,
+          totalCostUsd: 10,
+          netProfitUsd: 5,
+          settledAt: s2Time + DAY_MS + 100
+        },
+        {
+          kind: 'pred-outcome',
+          id: 's2-pw-5',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          outcomeId: 15,
+          totalCostUsd: 10,
+          netProfitUsd: 5,
+          settledAt: s2Time + 2 * DAY_MS
+        },
+        {
+          kind: 'pred-outcome',
+          id: 's2-pw-6',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          outcomeId: 16,
+          totalCostUsd: 10,
+          netProfitUsd: 5,
+          settledAt: s2Time + 2 * DAY_MS + 100
+        },
+        {
+          kind: 'pred-outcome',
+          id: 's2-pw-7',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          outcomeId: 17,
+          totalCostUsd: 10,
+          netProfitUsd: 5,
+          settledAt: s2Time + 3 * DAY_MS
+        },
+        {
+          kind: 'pred-outcome',
+          id: 's2-pw-weekcap',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          outcomeId: 18,
+          totalCostUsd: 10,
+          netProfitUsd: 5,
+          settledAt: s2Time + 3 * DAY_MS + 100
+        },
+        {
+          kind: 'swap',
+          id: 's2-sw-unpriced',
+          accountId: 'acc1',
+          offeredFaucetId: '0xA',
+          requestedFaucetId: '0xB',
+          notionalUsd: 0,
+          settledAt: s2Time + 4000
+        },
+        {
+          kind: 'swap',
+          id: 's2-sw-whale',
+          accountId: 'acc1',
+          offeredFaucetId: '0xA',
+          requestedFaucetId: '0xC',
+          notionalUsd: 1_000_000,
+          settledAt: s2Time + 5000
+        },
+        {
+          kind: 'swap',
+          id: 's2-sw-cap',
+          accountId: 'acc1',
+          offeredFaucetId: '0xD',
+          requestedFaucetId: '0xE',
+          notionalUsd: 500,
+          settledAt: s2Time + 6000
+        },
+        { kind: 'earn-deposit', id: 's2-ed-zero', accountId: 'acc1', notionalUsd: 0, settledAt: s2Time + 7000 },
+        {
+          kind: 'earn-deposit',
+          id: 's2-ed-whale',
+          accountId: 'acc1',
+          notionalUsd: 1_000_000,
+          settledAt: s2Time + 8000
+        },
+        { kind: 'earn-deposit', id: 's2-ed-cap', accountId: 'acc1', notionalUsd: 500, settledAt: s2Time + 9000 },
+        {
+          kind: 'earn-withdraw',
+          id: 's2-ew-big',
+          accountId: 'acc1',
+          notionalUsd: 2_000_000,
+          settledAt: s2Time + 10_000
+        },
+        { kind: 'bridge-in', id: 's2-bi-zero', accountId: 'acc1', notionalUsd: 0, settledAt: s2Time + 11_000 },
+        { kind: 'bridge-in', id: 's2-bi-floor', accountId: 'acc1', notionalUsd: 1, settledAt: s2Time + 11_500 },
+        { kind: 'bridge-in', id: 's2-bi-netzero', accountId: 'acc1', notionalUsd: 200, settledAt: s2Time + 12_000 },
+        { kind: 'bridge-in', id: 's2-bi-whale', accountId: 'acc1', notionalUsd: 1_000_000, settledAt: s2Time + 13_000 },
+        { kind: 'bridge-in', id: 's2-bi-cap', accountId: 'acc1', notionalUsd: 500, settledAt: s2Time + 14_000 },
+        {
+          kind: 'send',
+          id: 's2-sn-zero',
+          accountId: 'acc1',
+          recipientKey: '0xr1',
+          notionalUsd: 0,
+          settledAt: s2Time + 15_000
+        },
+        {
+          kind: 'send',
+          id: 's2-sn-floor',
+          accountId: 'acc1',
+          recipientKey: '0xr2',
+          notionalUsd: 1,
+          settledAt: s2Time + 15_500
+        },
+        { kind: 'miden-name', id: 's2-mn-1', accountId: 'acc1', settledAt: s2Time + 16_000 },
+        { kind: 'miden-name', id: 's2-mn-dup', accountId: 'acc1', settledAt: s2Time + 17_000 },
+        { kind: 'arcade-gc', id: 's2-gc-1', accountId: 'acc1', notionalUsd: 20, settledAt: s2Time + 18_000 },
+        { kind: 'arcade-gc', id: 's2-gc-2', accountId: 'acc1', notionalUsd: 20, settledAt: s2Time + 19_000 },
+        { kind: 'arcade-gc', id: 's2-gc-cap', accountId: 'acc1', notionalUsd: 20, settledAt: s2Time + 20_000 },
+        {
+          kind: 'perps-fill',
+          id: 's2-obs-fee',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          oid: 9,
+          coin: 'BTC',
+          side: 'B',
+          dir: 'Open Long',
+          notionalUsd: 1_000,
+          feeUsd: 0.5,
+          settledAt: s2Time + 26_000
+        }
+      ],
+      nowMs: s2Time + 14 * DAY_MS,
+      highWaterNowMs: 0,
+      claimedQuestKeys: { 'season-2:q1': s2Time + 500, 'season-2:q2': s2Time + 25_000 },
+      claimedQuestPointsByKey: { 'season-2:q1': 200_000, 'season-2:q2': 100 },
+      questPointsInSeason: 200_100,
+      perpsMaxBuilderFeeBps: 5,
+      predictionsMaxBuilderFeeBps: 5,
+      obsidianOmitsBuilder: true,
+      prevSeasonArchive: {
+        seasonId: 'season-1',
+        seasonNumber: 1,
+        startsAt: S1,
+        endsAt: S1 + SEASON_DURATION_MS,
+        totalPoints: 100,
+        volumePoints: 100,
+        questPoints: 0,
+        bonusPoints: 0,
+        peakTierId: 'starter',
+        longestStreakWeeks: 1,
+        estimatedFeesSavedUsd: 0,
+        archivedAt: S1 + SEASON_DURATION_MS
+      }
+    });
+
+    expect(allPriorRes.state.carryoverTierId).toBeNull();
+    expect(allPriorRes.receipts.some(r => r.id === 'lb-ignored-s2')).toBe(false);
+    expect(allPriorRes.receipts.find(r => r.id === 's2-pr-cap')?.statusReason).toBe('daily-cap');
+    expect(allPriorRes.receipts.find(r => r.id === 'pred-win:12')?.statusReason).toBe('daily-cap');
+    expect(allPriorRes.receipts.find(r => r.id === 'pred-win:18')?.statusReason).toBe('weekly-cap');
+    expect(allPriorRes.receipts.find(r => r.id === 's2-sw-cap')?.statusReason).toBe('daily-cap');
+    expect(allPriorRes.receipts.find(r => r.id === 's2-ed-cap')?.statusReason).toBe('daily-cap');
+    expect(allPriorRes.receipts.find(r => r.id === 's2-bi-netzero')?.statusReason).toBe('net-flow-zero');
+    expect(allPriorRes.receipts.find(r => r.id === 's2-bi-cap')?.statusReason).toBe('daily-cap');
+    expect(allPriorRes.receipts.find(r => r.id === 's2-mn-dup')?.statusReason).toBe('weekly-cap');
+    expect(allPriorRes.receipts.find(r => r.id === 's2-gc-cap')?.statusReason).toBe('weekly-cap');
+
+    // FIFO earn tranche partial + multi-tranche consume across weeks, shield freeze (gap=2 w/ shield), dist>=3 reset, & quest claim decay
+    const w3 = w1 + 14 * DAY_MS;
+    const w7 = w3 + 21 * DAY_MS;
+    const shieldRes = computeSeasonalRewards({
+      events: [
+        { kind: 'earn-deposit', id: 'e-t2', accountId: 'acc1', notionalUsd: 300, settledAt: w1 + 200 },
+        { kind: 'earn-deposit', id: 'e-t1', accountId: 'acc1', notionalUsd: 200, settledAt: w1 + 100 },
+        { kind: 'earn-withdraw', id: 'e-w1', accountId: 'acc1', notionalUsd: 50, settledAt: w1 + 300 },
+        { kind: 'earn-withdraw', id: 'e-w2', accountId: 'acc1', notionalUsd: 250, settledAt: w2 + 100 },
+        {
+          kind: 'perps-fill',
+          id: 'split-p-1',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          oid: 50,
+          coin: 'ETH',
+          side: 'B',
+          dir: 'Open Long',
+          notionalUsd: 6,
+          feeUsd: 0.1,
+          settledAt: w1 - 21 * DAY_MS
+        },
+        {
+          kind: 'perps-fill',
+          id: 'split-p-2',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          oid: 50,
+          coin: 'ETH',
+          side: 'B',
+          dir: 'Open Long',
+          notionalUsd: 6,
+          feeUsd: 0.1,
+          settledAt: w1 - 21 * DAY_MS + 100
+        },
+        {
+          kind: 'pred-fill',
+          id: 'split-pr-1',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          oid: 51,
+          outcomeId: 5,
+          outcomeSide: 0,
+          action: 'buy',
+          notionalUsd: 4,
+          settledAt: w1 - 14 * DAY_MS
+        },
+        {
+          kind: 'pred-fill',
+          id: 'split-pr-2',
+          accountId: 'acc1',
+          burnerLower: '0xb',
+          oid: 51,
+          outcomeId: 5,
+          outcomeSide: 0,
+          action: 'buy',
+          notionalUsd: 4,
+          settledAt: w1 - 14 * DAY_MS + 100
+        },
+        {
+          kind: 'swap',
+          id: 'sw-streak-a',
+          accountId: 'acc1',
+          offeredFaucetId: '0xA',
+          requestedFaucetId: '0xB',
+          notionalUsd: 500,
+          settledAt: w1
+        },
+        {
+          kind: 'swap',
+          id: 'sw-streak-freeze',
+          accountId: 'acc1',
+          offeredFaucetId: '0xA',
+          requestedFaucetId: '0xD',
+          notionalUsd: 500,
+          settledAt: w3
+        },
+        {
+          kind: 'swap',
+          id: 'sw-streak-b',
+          accountId: 'acc1',
+          offeredFaucetId: '0xA',
+          requestedFaucetId: '0xC',
+          notionalUsd: 500,
+          settledAt: w7
+        }
+      ],
+      nowMs: w7 + 14 * DAY_MS,
+      highWaterNowMs: 0,
+      claimedQuestKeys: { 'season-1:q-early': w1 + 50, 'season-1:q-late': w7 + 14 * DAY_MS - 1_000 },
+      questPointsInSeason: 510
+    });
+    expect(shieldRes.state.streak.longestWeeks).toBe(1);
+    expect(shieldRes.state.streak.currentWeeks).toBe(1);
+
+    // Without claimedQuestPointsByKey when claimedQuestKeys exists: quests claimed after trade do not boost earlier trade
+    const afterClaimNoMap = computeSeasonalRewards({
+      events: [
+        {
+          kind: 'swap',
+          id: 'sw-pre-claim',
+          accountId: 'acc1',
+          offeredFaucetId: '0xA',
+          requestedFaucetId: '0xB',
+          notionalUsd: 1_000,
+          settledAt: w1
+        }
+      ],
+      nowMs: w1 + DAY_MS,
+      highWaterNowMs: 0,
+      claimedQuestKeys: { 'season-1:late': w1 + ONE_HOUR },
+      questPointsInSeason: 5_000
+    });
+    expect(afterClaimNoMap.receipts.find(r => r.id === 'sw-pre-claim')?.creditedPoints).toBe(250);
+  });
 });

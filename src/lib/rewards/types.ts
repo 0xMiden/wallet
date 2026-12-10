@@ -10,12 +10,6 @@ export const REWARDS_PREFS_STORAGE_KEY = 'rewards_prefs:v1';
 export const REWARDS_ARCHIVES_STORAGE_KEY = 'rewards_archives:v1:mainnet';
 export const REWARDS_CURSORS_STORAGE_KEY = 'rewards_cursors:v1:mainnet';
 
-export const REWARDS_KV_PURGE_KEYS: readonly string[] = [
-  REWARDS_STATE_STORAGE_KEY,
-  REWARDS_ARCHIVES_STORAGE_KEY,
-  REWARDS_CURSORS_STORAGE_KEY
-];
-
 export const REWARDS_ALL_KV_KEYS: readonly string[] = [
   REWARDS_STATE_STORAGE_KEY,
   REWARDS_PREFS_STORAGE_KEY,
@@ -108,14 +102,6 @@ export interface PendingRewardsActivity {
   notionalUsd?: number;
 }
 
-export interface DailyCategoryUsage {
-  perps: number;
-  predictions: number;
-  swap: number;
-  earnDeposit: number;
-  bridgeIn: number;
-}
-
 export interface StreakState {
   currentWeeks: number;
   longestWeeks: number;
@@ -169,8 +155,6 @@ export interface RewardsPersistedState {
   notifiedKeys: Record<string, number>;
   seasonEarnPeakUsd: number;
   estimatedFeesSavedUsd: number;
-  dailyUsage: Record<string, DailyCategoryUsage>;
-  legacyCreditGranted: boolean;
   legacyBadgesCredited: string[];
   pendingCount: number;
   updatedAt: number;
@@ -186,6 +170,7 @@ export interface RewardsPrefs {
 export interface BurnerFillCursor {
   lastFillTimeMs: number;
   updatedAt: number;
+  accountId?: string;
 }
 
 export type RewardsCursorsMap = Record<string, BurnerFillCursor>;

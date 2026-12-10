@@ -1,11 +1,71 @@
 import { BADGE_STORAGE_KEY } from 'lib/badges/types';
+import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
+import { ITransactionStatus } from 'lib/miden/db/types';
+import * as storageMod from 'lib/miden/front/storage';
+import * as syncFuseMod from 'lib/miden/front/sync-fuse';
+import * as Repo from 'lib/miden/repo';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
+import { buildPerpsInfoClient } from 'lib/perps/info-client';
 import { encodeOutcome, outcomeCoin } from 'lib/predictions/venues/hyperliquid-hip4/encoding';
+import { buildHip4InfoClient } from 'lib/predictions/venues/hyperliquid-hip4/info-client';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
-import { createRewardsEngine } from './engine';
+import { createRewardsEngine, reconstructHyperCoreEvents } from './engine';
+import * as notificationsMod from './notifications';
 import { SEASON_1_START_MS, SEASON_DURATION_MS } from './seasons';
 import { useRewardsStore } from './store';
 import { REWARDS_ARCHIVES_STORAGE_KEY, REWARDS_CURSORS_STORAGE_KEY, REWARDS_STATE_STORAGE_KEY } from './types';
+
+jest.mock('lib/miden/front/storage', () => ({
+  fetchFromStorage: jest.fn(async () => null),
+  putToStorage: jest.fn(async () => {}),
+  inStorageTurn: jest.fn(async (_key: string, op: () => Promise<unknown>) => op()),
+  onStorageChanged: jest.fn(),
+  registerStorageReread: jest.fn()
+}));
+jest.mock('lib/miden/front/sync-fuse', () => ({
+  isSyncFused: jest.fn(() => false),
+  noteProbeFailure: jest.fn(),
+  noteSyncSuccess: jest.fn()
+}));
+jest.mock('./notifications', () => {
+  const actual = jest.requireActual('./notifications');
+  return {
+    ...actual,
+    dispatchRewardsNotifications: jest.fn(actual.dispatchRewardsNotifications)
+  };
+});
+jest.mock('lib/miden/sdk/miden-client', () => ({
+  withWasmClientLock: jest.fn(async (op: () => Promise<unknown>) => op())
+}));
+jest.mock('lib/miden/back/miden-client-proxy', () => ({
+  midenClientProxy: {
+    getTransactionCommitState: jest.fn(async () => 'committed')
+  }
+}));
+jest.mock('lib/miden/back/safe-storage', () => ({
+  isStored: jest.fn(async () => true)
+}));
+jest.mock('lib/perps/info-client', () => ({
+  buildPerpsInfoClient: jest.fn(() => ({ fetchUserFillsByTime: jest.fn(async () => []) }))
+}));
+jest.mock('lib/predictions/venues/hyperliquid-hip4/info-client', () => ({
+  buildHip4InfoClient: jest.fn(() => ({ fetchUserFillsByTime: jest.fn(async () => []) }))
+}));
+jest.mock('lib/remote-config/runtime', () => ({
+  getBridgeConfigSnapshot: jest.fn(() => ({
+    network: 'mainnet',
+    status: 'ready',
+    geo: { decision: 'allowed' },
+    config: {
+      network: 'mainnet',
+      features: { earn: true, nearIntents: true, arcadeGcPurchase: true, perps: true, predictions: true },
+      perps: { apiUrl: 'https://api.hl', isTestnet: false, maxBuilderFeeBps: 5 },
+      predictions: { apiUrl: 'https://api.hl', isTestnet: false, maxBuilderFeeBps: 5, minOrderNotionalUsd: 5 },
+      rewards: { enabled: true }
+    }
+  }))
+}));
 
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getActiveOverride: jest.fn(() => null),
@@ -211,8 +271,6 @@ describe('rewards/engine', () => {
           notifiedKeys: {},
           seasonEarnPeakUsd: 0,
           estimatedFeesSavedUsd: 12.5,
-          dailyUsage: {},
-          legacyCreditGranted: false,
           legacyBadgesCredited: [],
           pendingCount: 0,
           updatedAt: SEASON_1_START_MS + 1000
@@ -442,5 +500,831 @@ describe('rewards/engine', () => {
     expect(useRewardsStore.getState().state?.questPoints).toBe(100);
     expect(useRewardsStore.getState().state?.totalPoints).toBeGreaterThan(initialPts);
     engine.stop();
+  });
+
+  it('does not double-count persisted pred-win receipts alongside live pred-outcome holdings across restarts', async () => {
+    const persistedOutcomeReceipt = {
+      id: 'pred-win:77',
+      seasonId: 'season-1',
+      accountId: 'acc1',
+      vertical: 'pred-win' as const,
+      settledAt: SEASON_1_START_MS + 5_000,
+      utcDay: '2026-09-25',
+      utcWeek: '2026-W39',
+      notionalUsd: 5,
+      rawPoints: 0,
+      creditedPoints: 0,
+      meta: { outcomeId: 77, totalCostUsd: 5, netProfitUsd: 1.5 }
+    };
+    const latestReceipts: any[] = [];
+    const engine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 10_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1', evmAddress: '0x1111111111111111111111111111111111111111' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: true }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [persistedOutcomeReceipt],
+      getSecondaryBurners: () => [],
+      fetchBurnerFills: async () => [],
+      canVerifyWasm: () => false,
+      verifyChainTxCommitted: async () => null,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async () => null,
+      putStorage: async () => {},
+      inTurn: async (_n, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async (_s, receipts) => {
+        latestReceipts.splice(0, latestReceipts.length, ...receipts);
+      },
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+
+    engine.ingestPredictionsSnapshot({
+      accountId: 'acc1',
+      burnerAddress: '0xb1',
+      fills: [],
+      holdings: [
+        {
+          outcomeId: 77,
+          side: 0,
+          encoding: 770,
+          balanceCoin: '#770',
+          coin: '#770',
+          assetId: 77,
+          shares: '6.5',
+          holdShares: '0',
+          availableShares: '6.5',
+          markPx: '1',
+          entryNtlUsd: '5',
+          marketValueUsd: '6.5'
+        }
+      ],
+      settledOutcomes: {
+        77: {
+          outcomeId: 77,
+          settledPxBySide: ['1', '0'],
+          settleFractionSide0: 1,
+          winningSide: 0
+        }
+      },
+      isTestnet: false
+    });
+    await engine.refresh();
+
+    // $1.50 profit is below $2 floor -> must stay 0 pts (NOT double-counted to $3.00 -> 25 pts)
+    const predWinReceipt = latestReceipts.find(r => r.id === 'pred-win:77');
+    expect(predWinReceipt?.creditedPoints ?? 0).toBe(0);
+    engine.stop();
+  });
+
+  it('ingests empty-fill settled prediction holdings and passes minOrderNotionalUsd on active & secondary flows', async () => {
+    const latestReceipts: any[] = [];
+    const storage = new Map<string, unknown>();
+    const engine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 20_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1', evmAddress: '0x1111111111111111111111111111111111111111' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: true }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchBurnerFills: async () => [],
+      canVerifyWasm: () => false,
+      verifyChainTxCommitted: async () => null,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async k => storage.get(k) ?? null,
+      putStorage: async (k, v) => {
+        storage.set(k, v);
+      },
+      inTurn: async (_n, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async (_s, receipts) => {
+        latestReceipts.splice(0, latestReceipts.length, ...receipts);
+      },
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+
+    engine.ingestPredictionsSnapshot({
+      accountId: 'acc1',
+      burnerAddress: '0xb1',
+      fills: [
+        {
+          coin: outcomeCoin(encodeOutcome(12, 0)),
+          px: '0.5',
+          sz: '12',
+          side: 'B',
+          time: SEASON_1_START_MS + 5_000,
+          oid: 101,
+          fee: '0.01',
+          tid: 101,
+          hash: '0xh101',
+          dir: 'Buy',
+          startPosition: '0',
+          closedPnl: '0',
+          crossed: true
+        }
+      ],
+      holdings: [
+        {
+          outcomeId: 12,
+          side: 0,
+          encoding: 120,
+          balanceCoin: '#120',
+          coin: '#120',
+          assetId: 12,
+          shares: '10',
+          holdShares: '0',
+          availableShares: '10',
+          markPx: '1',
+          entryNtlUsd: '5',
+          marketValueUsd: '10'
+        }
+      ],
+      settledOutcomes: {
+        12: {
+          outcomeId: 12,
+          settledPxBySide: ['1', '0'],
+          settleFractionSide0: 1,
+          winningSide: 0
+        }
+      },
+      isTestnet: false,
+      minOrderNotionalUsd: 10
+    });
+    await engine.refresh();
+
+    // $6 fill < custom $10 minOrderNotionalUsd -> below floor; $5 profit >= $2 win floor -> pred-win credited
+    expect(latestReceipts.find(r => r.vertical === 'predictions')?.creditedPoints ?? 0).toBe(0);
+    expect(latestReceipts.find(r => r.id === 'pred-win:12')?.creditedPoints).toBe(25);
+    engine.stop();
+  });
+
+  it('backfills active Perps burner history without a cursor and keeps polling unselected account burners', async () => {
+    const storage = new Map<string, unknown>();
+    let selectedAccount = 'acc1';
+    const fetchBurnerFills = jest.fn(async (_v: any, _u: string, address: string) => {
+      if (address.toLowerCase() === '0xperps_acc1') {
+        return [
+          {
+            coin: 'BTC',
+            px: '50000',
+            sz: '0.002',
+            side: 'B' as const,
+            time: SEASON_1_START_MS + 5_000,
+            oid: 501,
+            fee: '0.05',
+            tid: 501,
+            hash: '0xp501',
+            dir: 'Open Long',
+            startPosition: '0',
+            closedPnl: '0',
+            crossed: true
+          }
+        ];
+      }
+      return [];
+    });
+
+    const engine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 100_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1', 'acc2'],
+      getAccountMetas: () => [
+        { publicKey: 'acc1', evmAddress: '0x1111' },
+        { publicKey: 'acc2', evmAddress: '0x2222' }
+      ],
+      getExposureFlags: () => ({ hasPerpsExposure: true, hasPredictionsExposure: false }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () =>
+        selectedAccount === 'acc1'
+          ? [
+              {
+                venue: 'perps',
+                accountId: 'acc1',
+                address: '0xPerps_Acc1',
+                apiUrl: 'https://api.hl',
+                activated: true,
+                isTestnet: false,
+                hasEvmKey: true,
+                isActiveBurner: true
+              }
+            ]
+          : [],
+      fetchBurnerFills,
+      canVerifyWasm: () => false,
+      verifyChainTxCommitted: async () => null,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async k => storage.get(k) ?? null,
+      putStorage: async (k, v) => {
+        storage.set(k, v);
+      },
+      inTurn: async (_n, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+
+    // Empty livePerps snapshot on mount + activePerps fill -> no cursor exists yet, so Season 1 backfill still runs!
+    engine.ingestPerpsSnapshot({ accountId: 'acc1', burnerAddress: '0xPerps_Acc1', fills: [], isTestnet: false });
+    await engine.refresh({ forceSecondaryPoll: true });
+    expect(fetchBurnerFills).toHaveBeenCalledWith('perps', 'https://api.hl', '0xPerps_Acc1', SEASON_1_START_MS);
+    const savedCursors = storage.get(REWARDS_CURSORS_STORAGE_KEY) as Record<string, { accountId?: string }>;
+    expect(savedCursors['perps:0xperps_acc1']?.accountId).toBe('acc1');
+
+    // Switch active account to acc2: getSecondaryBurners() now returns [], yet cached knownBurners still polls acc1's burner!
+    fetchBurnerFills.mockClear();
+    selectedAccount = 'acc2';
+    await engine.refresh({ forceSecondaryPoll: true });
+    expect(fetchBurnerFills).toHaveBeenCalledWith('perps', 'https://api.hl', '0xPerps_Acc1', SEASON_1_START_MS + 5_001);
+    engine.stop();
+  });
+
+  it('reconstructs perps, predictions, and pred-win receipts while skipping malformed meta', () => {
+    const reconstructed = reconstructHyperCoreEvents([
+      {
+        id: 'missing-meta',
+        seasonId: 'season-1',
+        accountId: 'acc1',
+        vertical: 'perps',
+        settledAt: SEASON_1_START_MS,
+        utcDay: '2026-09-25',
+        utcWeek: '2026-W39',
+        notionalUsd: 100,
+        rawPoints: 10,
+        creditedPoints: 10
+      },
+      {
+        id: 'perps-fill:1',
+        seasonId: 'season-1',
+        accountId: 'acc1',
+        vertical: 'perps',
+        settledAt: SEASON_1_START_MS,
+        utcDay: '2026-09-25',
+        utcWeek: '2026-W39',
+        notionalUsd: 200,
+        rawPoints: 20,
+        creditedPoints: 20,
+        meta: { coin: 'BTC', oid: 1, side: 'A', dir: 'Close Long', burnerLower: '0xab', feeUsd: 0.2 }
+      },
+      {
+        id: 'pred-fill:2',
+        seasonId: 'season-1',
+        accountId: 'acc1',
+        vertical: 'predictions',
+        settledAt: SEASON_1_START_MS,
+        utcDay: '2026-09-25',
+        utcWeek: '2026-W39',
+        notionalUsd: 50,
+        rawPoints: 10,
+        creditedPoints: 10,
+        meta: { outcomeId: 8, oid: 2, outcomeSide: 1, action: 'sell', burnerLower: '0xcd' }
+      },
+      {
+        id: 'pred-win:8',
+        seasonId: 'season-1',
+        accountId: 'acc1',
+        vertical: 'pred-win',
+        settledAt: SEASON_1_START_MS,
+        utcDay: '2026-09-25',
+        utcWeek: '2026-W39',
+        notionalUsd: 50,
+        rawPoints: 25,
+        creditedPoints: 25,
+        meta: { outcomeId: 8, totalCostUsd: 50, netProfitUsd: 30 }
+      }
+    ]);
+    expect(reconstructed.map(e => e.id)).toEqual(['perps-fill:1', 'pred-fill:2', 'pred-win:8']);
+  });
+
+  it('exercises default deps bridge, claimQuest guards, WASM failure verdicts, and off-mainnet kill switch', async () => {
+    const defaultEngine = createRewardsEngine({
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      replaceSeasonReceipts: async () => {},
+      fetchStorage: async () => null,
+      putStorage: async () => {},
+      inTurn: async (_n, op) => op(),
+      notify: async () => ({})
+    });
+    defaultEngine.setRuntimeBridge({
+      getWalletAccounts: () => [{ publicKey: 'acc1', evmAddress: '0x1111' }],
+      getPerpsState: () => ({
+        hydratedAccountPublicKey: 'acc1',
+        burnerLoadError: null,
+        activeBurnerIndex: 0,
+        hasAnyExposure: true,
+        burnerSnapshots: { 0: { address: '0xPerps1', activated: true } }
+      }),
+      getPredictionsState: () => ({
+        hydratedAccountPublicKey: 'acc1',
+        burnerLoadError: null,
+        activeBurnerIndex: 0,
+        hasAnyExposure: true,
+        burnerSnapshots: { 0: { address: '0xPred1', activated: true } }
+      })
+    });
+
+    await defaultEngine.refresh({ forceSecondaryPoll: true });
+    expect(useRewardsStore.getState().isHydrated).toBe(true);
+
+    // Non-existent / unclaimable / stopped claimQuest returns false cleanly
+    expect(await defaultEngine.claimQuest('does-not-exist')).toBe(false);
+    defaultEngine.stop();
+    expect(await defaultEngine.claimQuest('pioneer-first-swap')).toBe(false);
+    defaultEngine.start();
+
+    // Off-mainnet / kill-switch fails closed and purges store
+    const { getEffectiveNetworkName } = jest.requireMock('lib/miden-chain/effective-endpoints');
+    getEffectiveNetworkName.mockReturnValueOnce('testnet');
+    const gatedEngine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 1000,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
+      getBridgeSnapshot: () => makeBridgeSnapshot({ config: { rewards: { enabled: false } } })
+    });
+    await gatedEngine.refresh();
+    expect(useRewardsStore.getState().eligibility?.isMainnet).toBe(false);
+    gatedEngine.stop();
+  });
+
+  it('exercises full createDefaultDeps (Repo, storage, sync-fuse, chain commit verdict, notifications) and fallback paths', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(SEASON_1_START_MS + 10_000);
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+    const kv = new Map<string, unknown>([[BADGE_STORAGE_KEY, ['first-deposit', 'first-send']]]);
+    const txHash = '0x' + 'c'.repeat(64);
+    const bulkPut = jest.fn(async () => undefined);
+    const del = jest.fn(async () => 0);
+
+    const origFetchStorage = jest.mocked(storageMod.fetchFromStorage).getMockImplementation();
+    const origPutStorage = jest.mocked(storageMod.putToStorage).getMockImplementation();
+    const origInTurn = jest.mocked(storageMod.inStorageTurn).getMockImplementation();
+    const origFused = jest.mocked(syncFuseMod.isSyncFused).getMockImplementation();
+    const origDispatch = jest.mocked(notificationsMod.dispatchRewardsNotifications).getMockImplementation();
+
+    jest.mocked(storageMod.fetchFromStorage).mockImplementation(async (k: string) => (kv.get(k) ?? null) as any);
+    jest.mocked(storageMod.putToStorage).mockImplementation(async (k: string, v: unknown) => {
+      kv.set(k, v);
+    });
+    jest.mocked(storageMod.inStorageTurn).mockImplementation(async (_n: string, op: () => Promise<unknown>) => op());
+    jest.mocked(syncFuseMod.isSyncFused).mockReturnValue(false);
+    jest.mocked(syncFuseMod.noteSyncSuccess).mockClear();
+    jest.mocked(syncFuseMod.noteProbeFailure).mockClear();
+    jest.mocked(notificationsMod.dispatchRewardsNotifications).mockResolvedValue({ 'streak-at-risk': Date.now() });
+
+    jest.spyOn(Repo.transactions, 'where').mockImplementation((() => ({
+      anyOf: (keys: readonly unknown[]) => ({
+        toArray: async () =>
+          Array.isArray(keys) && keys.some(k => Array.isArray(k) && k[1] === ITransactionStatus.Completed)
+            ? [
+                {
+                  id: 'rn-1',
+                  type: 'register-name',
+                  accountId: 'acc1',
+                  status: ITransactionStatus.Completed,
+                  badgeNetwork: 'mainnet',
+                  initiatedAt: SEASON_1_START_MS + 1000,
+                  completedAt: SEASON_1_START_MS + 2000,
+                  transactionId: txHash,
+                  extraInputs: { phase: 'owned' }
+                }
+              ]
+            : []
+      })
+    })) as any);
+    jest.spyOn(Repo.perpsTransfers, 'toArray').mockResolvedValue([]);
+    jest.spyOn(Repo.predictionsTransfers, 'toArray').mockResolvedValue([]);
+    jest.spyOn(Repo.rewardsReceipts, 'where').mockImplementation((() => ({
+      equals: () => ({
+        toArray: async () => [],
+        delete: del
+      })
+    })) as any);
+    jest.spyOn(Repo.rewardsReceipts, 'bulkPut').mockImplementation(bulkPut as any);
+    jest
+      .spyOn(Repo.db, 'transaction')
+      .mockImplementation((async (_mode: any, _table: any, cb: () => Promise<unknown>) => cb()) as any);
+
+    const perpsFetch = jest.fn(async () => []);
+    const predFetch = jest.fn(async () => []);
+    jest.mocked(buildPerpsInfoClient).mockReturnValue({ fetchUserFillsByTime: perpsFetch } as any);
+    jest.mocked(buildHip4InfoClient).mockReturnValue({ fetchUserFillsByTime: predFetch } as any);
+
+    try {
+      const pureEngine = createRewardsEngine();
+      // Empty runtime bridge -> 0 accounts early exit
+      await pureEngine.refresh();
+
+      // Bridge with missing-address burner entry + non-0x address normalization + notifications
+      pureEngine.setRuntimeBridge({
+        getWalletAccounts: () => [{ publicKey: 'acc1', evmAddress: '0x1111' }],
+        getPerpsState: () => ({
+          hydratedAccountPublicKey: 'acc1',
+          burnerLoadError: null,
+          activeBurnerIndex: 0,
+          hasAnyExposure: true,
+          burnerSnapshots: {
+            0: { address: 'abcd1234', activated: true },
+            1: { activated: true }
+          }
+        }),
+        getPredictionsState: () => ({
+          hydratedAccountPublicKey: 'acc1',
+          burnerLoadError: null,
+          activeBurnerIndex: 0,
+          hasAnyExposure: true,
+          burnerSnapshots: {
+            0: { address: '0xef56', activated: true },
+            1: { activated: true }
+          }
+        })
+      });
+
+      await pureEngine.refresh({ forceSecondaryPoll: true });
+      expect(perpsFetch).toHaveBeenCalledWith('0xabcd1234', expect.any(Number));
+      expect(predFetch).toHaveBeenCalledWith('0xef56', expect.any(Number));
+      expect(syncFuseMod.noteSyncSuccess).toHaveBeenCalledWith('rewards-verdict');
+      expect(bulkPut).toHaveBeenCalled();
+
+      // Second refresh hits alreadyCommittedReceiptIds & committedTxIds fast-skip + ingest debounce clear
+      pureEngine.ingestPerpsSnapshot({ accountId: 'acc1', burnerAddress: '0xabcd1234', fills: [], isTestnet: false });
+      pureEngine.ingestPerpsSnapshot({ accountId: 'acc1', burnerAddress: '0xabcd1234', fills: [], isTestnet: false });
+      await pureEngine.refresh();
+
+      // WASM probe rejection -> noteProbeFailure branch; syncFuse=true -> canVerifyWasm()===false
+      const txHash2 = '0x' + 'd'.repeat(64);
+      jest.spyOn(Repo.transactions, 'where').mockImplementation((() => ({
+        anyOf: (keys: readonly unknown[]) => ({
+          toArray: async () =>
+            Array.isArray(keys) && keys.some(k => Array.isArray(k) && k[1] === ITransactionStatus.Completed)
+              ? [
+                  {
+                    id: 'rn-2',
+                    type: 'register-name',
+                    accountId: 'acc1',
+                    status: ITransactionStatus.Completed,
+                    badgeNetwork: 'mainnet',
+                    initiatedAt: SEASON_1_START_MS + 3000,
+                    completedAt: SEASON_1_START_MS + 4000,
+                    transactionId: txHash2,
+                    extraInputs: { phase: 'owned' }
+                  }
+                ]
+              : []
+        })
+      })) as any);
+      jest.mocked(midenClientProxy.getTransactionCommitState).mockRejectedValueOnce(new Error('wasm dead'));
+      await pureEngine.refresh();
+      expect(syncFuseMod.noteProbeFailure).toHaveBeenCalledWith('rewards-verdict', expect.any(Error));
+
+      jest.mocked(syncFuseMod.isSyncFused).mockReturnValue(true);
+      await pureEngine.refresh();
+
+      // Stopped engine ignores ingest/claim
+      pureEngine.stop();
+      pureEngine.ingestPerpsSnapshot({ accountId: 'acc1', burnerAddress: '0x1', fills: [], isTestnet: false });
+      pureEngine.ingestPredictionsSnapshot({
+        accountId: 'acc1',
+        burnerAddress: '0x2',
+        fills: [],
+        holdings: [],
+        settledOutcomes: {},
+        isTestnet: false
+      });
+    } finally {
+      jest.mocked(storageMod.fetchFromStorage).mockImplementation(origFetchStorage ?? (async () => null));
+      jest.mocked(storageMod.putToStorage).mockImplementation(origPutStorage ?? (async () => {}));
+      jest.mocked(storageMod.inStorageTurn).mockImplementation(origInTurn ?? (async (_k, op) => op()));
+      jest.mocked(syncFuseMod.isSyncFused).mockImplementation(origFused ?? (() => false));
+      if (origDispatch) {
+        jest.mocked(notificationsMod.dispatchRewardsNotifications).mockImplementation(origDispatch);
+      }
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('covers reconstructHyperCoreEvents fallbacks, persisted cursor upgrade/errors, custom season archive, fingerprint bailout, and claim guards', async () => {
+    // reconstructHyperCoreEvents fallback branches (missing meta fields)
+    const fallbackEvents = reconstructHyperCoreEvents([
+      {
+        id: 'perps-fill:fallback',
+        seasonId: 'season-1',
+        accountId: 'acc1',
+        vertical: 'perps',
+        settledAt: SEASON_1_START_MS,
+        utcDay: '2026-10-01',
+        utcWeek: '2026-W40',
+        notionalUsd: 50,
+        rawPoints: 5,
+        creditedPoints: 5,
+        meta: { coin: 'BTC', oid: 1 }
+      },
+      {
+        id: 'pred-fill:fallback',
+        seasonId: 'season-1',
+        accountId: 'acc1',
+        vertical: 'predictions',
+        settledAt: SEASON_1_START_MS,
+        utcDay: '2026-10-01',
+        utcWeek: '2026-W40',
+        notionalUsd: 25,
+        rawPoints: 5,
+        creditedPoints: 5,
+        meta: { outcomeId: 4, oid: 2 }
+      }
+    ]);
+    expect(fallbackEvents[0]).toMatchObject({ burnerLower: '0x', dir: '', feeUsd: 0 });
+    expect(fallbackEvents[1]).toMatchObject({ burnerLower: '0x', outcomeSide: 0, action: 'buy' });
+
+    // Persisted cursor recovery (missing accountId upgrade, unknown prefix, testnet skip, fetch error, full page pagination)
+    const storage = new Map<string, unknown>([
+      [
+        REWARDS_STATE_STORAGE_KEY,
+        { version: 1, seasonId: 'custom-season', totalPoints: 100, streak: { currentWeeks: 0 } }
+      ],
+      [
+        REWARDS_CURSORS_STORAGE_KEY,
+        {
+          'perps:0xOldUpper': { lastFillMs: SEASON_1_START_MS, lastPolledAt: 0 },
+          'perps:0xBroken': { lastFillMs: 0, lastPolledAt: 0, accountId: '' },
+          'other:0xIgnorable': { lastFillMs: 0, lastPolledAt: 0, accountId: 'acc1' },
+          'pred:0xPredCached': { lastFillMs: SEASON_1_START_MS, lastPolledAt: 0, accountId: 'acc1' }
+        }
+      ]
+    ]);
+    const bigPage = Array.from({ length: 2000 }, (_, i) => ({
+      coin: 'ETH',
+      px: '100',
+      sz: '0.2',
+      side: 'B' as const,
+      time: SEASON_1_START_MS + 10_000 + i,
+      oid: 100 + i,
+      fee: '0.01',
+      tid: 100 + i,
+      hash: `0xpage${i}`,
+      dir: 'Open Long',
+      startPosition: '0',
+      closedPnl: '0',
+      crossed: true
+    }));
+    const fetchBurnerFills = jest.fn(async (venue: string, _url: string, addr: string) => {
+      if (venue === 'perps' && addr === '0xOldUpper') {
+        throw new Error('upstream 500');
+      }
+      if (venue === 'pred' || venue === 'predictions') {
+        return bigPage.length === 2000 && addr === '0xPredCached'
+          ? (() => {
+              // return 2000 first time only? keep finite by advancing lastFillMs >= highWater; stop after 1st full page? Wait engine loops while batch.length === 2000 -> make second call return []!
+              return [];
+            })()
+          : [];
+      }
+      return [];
+    });
+
+    let accountsCall = 0;
+    const snapTestnetPred = makeBridgeSnapshot({
+      config: {
+        network: MIDEN_NETWORK_NAME.MAINNET,
+        features: { earn: true, nearIntents: true, arcadeGcPurchase: true, perps: true, predictions: true },
+        perps: { apiUrl: 'https://api.hl', isTestnet: false, maxBuilderFeeBps: 0 },
+        predictions: { apiUrl: 'https://api.hl', isTestnet: true, maxBuilderFeeBps: 0 },
+        rewards: { enabled: true }
+      }
+    });
+
+    const cursorEngine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 50_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1', evmAddress: '0x1' }],
+      getExposureFlags: () => ({ hasPerpsExposure: true, hasPredictionsExposure: false }),
+      getBridgeSnapshot: () => snapTestnetPred,
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [
+        {
+          venue: 'perps',
+          accountId: 'acc1',
+          address: '0xOldUpper',
+          apiUrl: 'https://api.hl',
+          activated: true,
+          isTestnet: false,
+          hasEvmKey: true,
+          isActiveBurner: false
+        }
+      ],
+      fetchBurnerFills,
+      canVerifyWasm: () => false,
+      verifyChainTxCommitted: async () => null,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async k => storage.get(k) ?? null,
+      putStorage: async (k, v) => {
+        storage.set(k, v);
+      },
+      inTurn: async (_n, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+
+    await cursorEngine.refresh({ forceSecondaryPoll: true });
+    expect(storage.get(REWARDS_ARCHIVES_STORAGE_KEY)).toBeDefined();
+
+    // Multi-page fill pagination + stop mid-poll branch
+    const pagedStorage = new Map<string, unknown>();
+    let pageCalls = 0;
+    const pagedEngine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 60_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1', evmAddress: '0x1' }],
+      getExposureFlags: () => ({ hasPerpsExposure: true, hasPredictionsExposure: false }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [
+        {
+          venue: 'perps',
+          accountId: 'acc1',
+          address: '0xpaged',
+          apiUrl: 'https://api.hl',
+          activated: true,
+          isTestnet: false,
+          hasEvmKey: true,
+          isActiveBurner: false
+        }
+      ],
+      fetchBurnerFills: async () => {
+        pageCalls += 1;
+        return pageCalls === 1 ? bigPage : [];
+      },
+      canVerifyWasm: () => false,
+      verifyChainTxCommitted: async () => null,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async k => pagedStorage.get(k) ?? null,
+      putStorage: async (k, v) => {
+        pagedStorage.set(k, v);
+      },
+      inTurn: async (_n, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+    await pagedEngine.refresh({ forceSecondaryPoll: true });
+    expect(pageCalls).toBe(2);
+
+    // Fingerprint change bailout, refresh error catch, and claimQuest guards
+    const flakyEngine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 70_000,
+      isMainnet: () => true,
+      getAccounts: () => (accountsCall++ === 0 ? ['acc1'] : ['acc1', 'acc2']),
+      getAccountMetas: () => [{ publicKey: 'acc1' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchBurnerFills: async () => [],
+      canVerifyWasm: () => false,
+      verifyChainTxCommitted: async () => null,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async () => null,
+      putStorage: async () => {},
+      inTurn: async (_n, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+    await flakyEngine.refresh();
+
+    const errorEngine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 70_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => {
+        throw new Error('dexie offline');
+      },
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchBurnerFills: async () => [],
+      canVerifyWasm: () => false,
+      verifyChainTxCommitted: async () => null,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async () => null,
+      putStorage: async () => {},
+      inTurn: async (_n, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+    await errorEngine.refresh();
+    expect(useRewardsStore.getState().lastError).toBe('dexie offline');
+    errorEngine.stop();
+
+    useRewardsStore.setState({ quests: [] });
+    expect(await flakyEngine.claimQuest('pioneer-first-swap')).toBe(false);
+
+    // Already-claimed & missing-prevState & !isWalletStored inTurn bailouts
+    let prevStored: any = { version: 1, seasonId: 'season-1', claimedQuestKeys: { 'season-1:pioneer-first-swap': 1 } };
+    let walletStored = true;
+    const claimPutSpy = jest.fn(async () => {});
+    const claimEngine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 80_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchBurnerFills: async () => [],
+      canVerifyWasm: () => false,
+      verifyChainTxCommitted: async () => null,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async k => (k === REWARDS_STATE_STORAGE_KEY ? prevStored : null),
+      putStorage: claimPutSpy,
+      inTurn: async (_n, op) => op(),
+      isWalletStored: async () => walletStored,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+    useRewardsStore.setState({
+      quests: [
+        {
+          id: 'pioneer-first-swap',
+          category: 'pioneer',
+          periodKey: 'season-1',
+          titleKey: 't',
+          descriptionKey: 'd',
+          points: 100,
+          current: 1,
+          target: 1,
+          completed: true,
+          claimed: false,
+          actionTarget: 'swap',
+          actionRoute: '/swap'
+        }
+      ]
+    });
+    await claimEngine.claimQuest('pioneer-first-swap');
+    expect((storage.get(REWARDS_STATE_STORAGE_KEY) as any)?.claimedQuestKeys?.['season-1:pioneer-first-swap']).not.toBe(
+      SEASON_1_START_MS + 80_000
+    );
+
+    prevStored = null;
+    await claimEngine.claimQuest('pioneer-first-swap');
+    expect(
+      claimPutSpy.mock.calls.some(
+        ([k, v]: any) =>
+          k === REWARDS_STATE_STORAGE_KEY &&
+          v?.claimedQuestKeys?.['season-1:pioneer-first-swap'] === SEASON_1_START_MS + 80_000
+      )
+    ).toBe(false);
+
+    walletStored = false;
+    await claimEngine.claimQuest('pioneer-first-swap');
+
+    // Fingerprint mid-refresh check
+    expect(getBridgeConfigSnapshot()).toBeDefined();
+    cursorEngine.stop();
+    pagedEngine.stop();
+    flakyEngine.stop();
+    claimEngine.stop();
   });
 });

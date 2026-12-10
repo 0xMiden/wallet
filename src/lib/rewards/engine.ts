@@ -276,7 +276,8 @@ function createDefaultDeps(getBridge: () => RewardsRuntimeBridge): RewardsEngine
             activated: Boolean(burnerSnap.activated),
             isTestnet: predCfg.isTestnet === true,
             hasEvmKey,
-            isActiveBurner: idx === predState.activeBurnerIndex
+            isActiveBurner: idx === predState.activeBurnerIndex,
+            minOrderNotionalUsd: predCfg.minOrderNotionalUsd
           });
         }
       }
@@ -353,11 +354,43 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
   // In-memory normalized HyperCore delta cache (always merged on top of persisted Repo.rewardsReceipts).
   const activeIngestedEvents = new Map<string, RewardsCandidateEvent[]>();
   const polledSecondaryEvents = new Map<string, RewardsCandidateEvent[]>();
+  const knownBurners = new Map<string, { venue: 'perps' | 'predictions'; accountId: string; address: string }>();
   const committedTxIds = new Set<string>();
 
+  function mergeEventBucket(
+    bucket: Map<string, RewardsCandidateEvent[]>,
+    key: string,
+    events: readonly RewardsCandidateEvent[]
+  ): void {
+    const prev = bucket.get(key) ?? [];
+    if (prev.length === 0) {
+      bucket.set(key, [...events]);
+      return;
+    }
+    const merged = new Map<string, RewardsCandidateEvent>();
+    for (const ev of prev) merged.set(ev.id, ev);
+    for (const ev of events) merged.set(ev.id, ev);
+    bucket.set(key, [...merged.values()]);
+  }
+
   function mergeHyperCoreEvents(persistedReceipts: readonly IRewardsReceipt[]): RewardsCandidateEvent[] {
+    const livePredOutcomeIds = new Set<number>();
+    for (const list of polledSecondaryEvents.values()) {
+      for (const ev of list) {
+        if (ev.kind === 'pred-outcome') livePredOutcomeIds.add(ev.outcomeId);
+      }
+    }
+    for (const list of activeIngestedEvents.values()) {
+      for (const ev of list) {
+        if (ev.kind === 'pred-outcome') livePredOutcomeIds.add(ev.outcomeId);
+      }
+    }
+
     const byId = new Map<string, RewardsCandidateEvent>();
     for (const ev of reconstructHyperCoreEvents(persistedReceipts)) {
+      if (ev.kind === 'pred-outcome' && ev.id === `pred-win:${ev.outcomeId}` && livePredOutcomeIds.has(ev.outcomeId)) {
+        continue;
+      }
       byId.set(ev.id, ev);
     }
     for (const list of polledSecondaryEvents.values()) {
@@ -387,7 +420,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       perpsFills: input.fills,
       perpsIsTestnet: false
     });
-    activeIngestedEvents.set(key, events);
+    mergeEventBucket(activeIngestedEvents, key, events);
     scheduleRefresh();
   }
 
@@ -403,7 +436,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       predictionsIsTestnet: false,
       minPredOrderNotionalUsd: input.minOrderNotionalUsd
     });
-    activeIngestedEvents.set(key, events);
+    mergeEventBucket(activeIngestedEvents, key, events);
     scheduleRefresh();
   }
 
@@ -413,22 +446,84 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     existingCursors: RewardsCursorsMap,
     force: boolean
   ): Promise<{ cursors: RewardsCursorsMap; updated: boolean }> {
-    if (!force && nowMs - lastSecondaryPollAt < SECONDARY_POLL_MIN_INTERVAL_MS) {
-      return { cursors: existingCursors, updated: false };
-    }
-    lastSecondaryPollAt = nowMs;
+    const bridgeSnap = deps.getBridgeSnapshot();
+    const perpsCfg = selectPerpsConfig(bridgeSnap);
+    const predCfg = selectPredictionsConfig(bridgeSnap);
+    const evmAccountIds = new Set(
+      deps
+        .getAccountMetas()
+        .filter(a => Boolean(a.evmAddress))
+        .map(a => a.publicKey)
+    );
 
-    const descriptors = deps.getSecondaryBurners().filter(b => {
-      if (!b.hasEvmKey || !b.activated || b.isTestnet || b.address.trim().length === 0) return false;
-      const k = `${b.venue === 'predictions' ? 'pred' : 'perps'}:${b.address.trim().toLowerCase()}`;
-      // Avoid duplicate live fetch on the active burner ONLY if live ingestion already populated this session.
-      if (b.isActiveBurner && activeIngestedEvents.has(k)) return false;
-      return true;
-    });
-    if (descriptors.length === 0) return { cursors: existingCursors, updated: false };
+    for (const [cursorKey, cursor] of Object.entries(existingCursors)) {
+      if (!cursor?.accountId || knownBurners.has(cursorKey)) continue;
+      const sep = cursorKey.indexOf(':');
+      if (sep <= 0) continue;
+      const prefix = cursorKey.slice(0, sep);
+      const addrLower = cursorKey.slice(sep + 1).trim();
+      if (!addrLower) continue;
+      const venue = prefix === 'pred' ? 'predictions' : prefix === 'perps' ? 'perps' : null;
+      if (!venue) continue;
+      knownBurners.set(cursorKey, { venue, accountId: cursor.accountId, address: addrLower });
+    }
+
+    const liveDescriptors = deps.getSecondaryBurners();
+    const combinedByKey = new Map<string, SecondaryBurnerDescriptor>();
+    for (const b of liveDescriptors) {
+      const addrLower = b.address.trim().toLowerCase();
+      if (!b.hasEvmKey || !b.activated || b.isTestnet || !addrLower) continue;
+      const k = `${b.venue === 'predictions' ? 'pred' : 'perps'}:${addrLower}`;
+      knownBurners.set(k, { venue: b.venue, accountId: b.accountId, address: b.address.trim() });
+      combinedByKey.set(k, b);
+    }
+
+    for (const [k, cached] of knownBurners.entries()) {
+      if (combinedByKey.has(k) || !evmAccountIds.has(cached.accountId)) continue;
+      const cfg = cached.venue === 'predictions' ? predCfg : perpsCfg;
+      if (!cfg?.apiUrl || cfg.isTestnet === true) continue;
+      combinedByKey.set(k, {
+        venue: cached.venue,
+        accountId: cached.accountId,
+        address: cached.address,
+        apiUrl: cfg.apiUrl,
+        activated: true,
+        isTestnet: false,
+        hasEvmKey: true,
+        isActiveBurner: false,
+        ...(cached.venue === 'predictions' ? { minOrderNotionalUsd: predCfg?.minOrderNotionalUsd } : {})
+      });
+    }
 
     const nextCursors: RewardsCursorsMap = { ...existingCursors };
     let anyUpdated = false;
+
+    for (const [k, b] of combinedByKey.entries()) {
+      const existing = nextCursors[k];
+      if (!existing && b.isActiveBurner && !activeIngestedEvents.has(k)) {
+        // Leave missing so backfill runs below when throttled check allows.
+      } else if (existing && !existing.accountId) {
+        nextCursors[k] = { ...existing, accountId: b.accountId };
+        anyUpdated = true;
+      }
+    }
+
+    if (!force && nowMs - lastSecondaryPollAt < SECONDARY_POLL_MIN_INTERVAL_MS) {
+      return { cursors: nextCursors, updated: anyUpdated };
+    }
+    lastSecondaryPollAt = nowMs;
+
+    const descriptors = [...combinedByKey.entries()]
+      .filter(
+        ([k, b]) =>
+          !(
+            b.isActiveBurner &&
+            activeIngestedEvents.has(k) &&
+            ((activeIngestedEvents.get(k)?.length ?? 0) > 0 || existingCursors[k] !== undefined)
+          )
+      )
+      .map(([, b]) => b);
+    if (descriptors.length === 0) return { cursors: nextCursors, updated: anyUpdated };
 
     for (let i = 0; i < descriptors.length; i++) {
       if (stopped) break;
@@ -436,7 +531,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       const burnerLower = b.address.trim().toLowerCase();
       const cursorKey = `${b.venue === 'predictions' ? 'pred' : 'perps'}:${burnerLower}`;
       const existing = nextCursors[cursorKey];
-      let startTime = existing ? existing.lastFillTimeMs + 1 : seasonStartsAt;
+      let startTime =
+        existing && existing.lastFillTimeMs >= seasonStartsAt ? existing.lastFillTimeMs + 1 : seasonStartsAt;
 
       const accumulatedFills: PerpsUserFill[] = [];
       let page = 0;
@@ -475,14 +571,17 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
           predictionsIsTestnet: b.isTestnet,
           minPredOrderNotionalUsd: b.minOrderNotionalUsd
         });
-        const prevList = polledSecondaryEvents.get(cursorKey) ?? [];
-        const mergedMap = new Map<string, RewardsCandidateEvent>();
-        for (const ev of prevList) mergedMap.set(ev.id, ev);
-        for (const ev of events) mergedMap.set(ev.id, ev);
-        polledSecondaryEvents.set(cursorKey, [...mergedMap.values()]);
+        mergeEventBucket(polledSecondaryEvents, cursorKey, events);
 
-        const cursor: BurnerFillCursor = { lastFillTimeMs: maxTime, updatedAt: nowMs };
+        const cursor: BurnerFillCursor = { lastFillTimeMs: maxTime, updatedAt: nowMs, accountId: b.accountId };
         nextCursors[cursorKey] = cursor;
+        anyUpdated = true;
+      } else if (!existing) {
+        nextCursors[cursorKey] = {
+          lastFillTimeMs: Math.max(0, seasonStartsAt - 1),
+          updatedAt: nowMs,
+          accountId: b.accountId
+        };
         anyUpdated = true;
       }
     }
@@ -815,6 +914,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
   function resetMemory(): void {
     activeIngestedEvents.clear();
     polledSecondaryEvents.clear();
+    knownBurners.clear();
     committedTxIds.clear();
     lastSecondaryPollAt = 0;
     if (debounceTimer) {

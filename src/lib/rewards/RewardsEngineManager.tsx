@@ -40,7 +40,7 @@ function isMainnetEnvironment(): boolean {
  * incremental recomputes on indexed transaction mutations, remote-config changes, and burner catch-up.
  */
 export function RewardsEngineManager(): null {
-  const { accounts } = useMidenContext();
+  const { accounts = [] } = useMidenContext();
   const accountKey = accounts
     .map(a => a.publicKey)
     .sort()

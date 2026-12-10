@@ -145,10 +145,124 @@ describe('QuestCelebration primitives', () => {
     expect(screen.queryByText('rewardsTierUpShieldOne')).toBeNull();
     expect(screen.getByTestId('rewards-tier-up-fee-perk')).toHaveTextContent('rewardsTierUpFeeDiscount(pct=40)');
 
+    // Obsidian with obsidianOmitsBuilder displays 100% fee waiver when active fees exist
+    rerender(
+      <TierUpBanner
+        tierUp={{ ...SAMPLE_TIER_UP, prevTierId: 'gold', nextTierId: 'obsidian', effectiveFeeTierUpgraded: true }}
+        isMainnet
+        feeVisibility={{ ...ACTIVE_FEE_VISIBILITY, obsidianOmitsBuilder: true }}
+        onShare={onShare}
+        onDismiss={onDismiss}
+      />
+    );
+    expect(screen.getByTestId('rewards-tier-up-fee-perk')).toHaveTextContent('rewardsTierUpFeeDiscount(pct=100)');
+
     fireEvent.click(screen.getByTestId('rewards-tier-up-share'));
     expect(onShare).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId('rewards-tier-up-dismiss'));
     expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    // Plural shields & hover pause callbacks
+    const onHoverChange = jest.fn();
+    rerender(
+      <TierUpBanner
+        tierUp={{ ...SAMPLE_TIER_UP, shieldsGained: 2 }}
+        isMainnet
+        feeVisibility={ZERO_FEE_VISIBILITY}
+        onShare={onShare}
+        onDismiss={onDismiss}
+        onHoverChange={onHoverChange}
+      />
+    );
+    const updatedBanner = screen.getByTestId('rewards-tier-up-banner');
+    expect(updatedBanner).toHaveTextContent('rewardsTierUpShieldPlural(count=2)');
+    fireEvent.mouseEnter(updatedBanner);
+    fireEvent.mouseLeave(updatedBanner);
+    expect(onHoverChange).toHaveBeenNthCalledWith(1, true);
+    expect(onHoverChange).toHaveBeenNthCalledWith(2, false);
+  });
+
+  it('computes burst origin from bounding rects, adapts to narrow viewports, and respects reduced motion on QuestClaimAction', () => {
+    const fakeEl = {
+      getBoundingClientRect: () => ({ left: 40, top: 80, width: 100, height: 40 })
+    } as unknown as HTMLElement;
+    expect(computeSafeBurstOrigin(fakeEl)).toEqual({ x: 90, y: 100 });
+
+    const origInnerWidth = window.innerWidth;
+    const origInnerHeight = window.innerHeight;
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 700 });
+      const midOrigin = computeSafeBurstOrigin(null);
+      expect(midOrigin.x).toBeCloseTo(180);
+      expect(midOrigin.y).toBeCloseTo(245);
+
+      const { rerender } = render(<QuestCelebrationPortal bursts={[SAMPLE_BURST]} privacyHidden={false} />);
+      expect(screen.getByTestId('rewards-celebration-portal')).toBeInTheDocument();
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 0 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 0 });
+      expect(computeSafeBurstOrigin(null)).toEqual({ x: 195, y: 295.4 });
+      rerender(<QuestCelebrationPortal bursts={[{ ...SAMPLE_BURST, upgradedTier: true }]} privacyHidden />);
+      expect(screen.getByTestId('rewards-celebration-portal')).toHaveTextContent('rewardsQuestClaimed');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight });
+    }
+
+    mockReduceMotion = true;
+    const onClaim = jest.fn();
+    const onNavigate = jest.fn();
+    const { rerender } = render(
+      <QuestClaimAction
+        questId="q-rm"
+        claimKey="season-1:q-rm"
+        claimed
+        completed
+        isClaiming={false}
+        justClaimed
+        actionTarget="rewards"
+        actionRoute="/rewards"
+        actionCtaLabel="Open"
+        onClaim={onClaim}
+        onNavigateAction={onNavigate}
+      />
+    );
+    expect(screen.getByTestId('rewards-quest-claimed-q-rm')).toBeInTheDocument();
+
+    rerender(
+      <QuestClaimAction
+        questId="q-rm"
+        claimKey="season-1:q-rm"
+        claimed={false}
+        completed
+        isClaiming={false}
+        justClaimed={false}
+        actionTarget="rewards"
+        actionRoute="/rewards"
+        actionCtaLabel="Open"
+        onClaim={onClaim}
+        onNavigateAction={onNavigate}
+      />
+    );
+    expect(screen.getByTestId('rewards-claim-quest-q-rm')).toBeInTheDocument();
+
+    rerender(
+      <QuestClaimAction
+        questId="q-rm"
+        claimKey="season-1:q-rm"
+        claimed={false}
+        completed={false}
+        isClaiming={false}
+        justClaimed={false}
+        actionTarget="rewards"
+        actionRoute="/rewards"
+        actionCtaLabel="Open"
+        onClaim={onClaim}
+        onNavigateAction={onNavigate}
+      />
+    );
+    expect(screen.queryByTestId('rewards-go-quest-q-rm')).toBeNull();
   });
 
   it('handles QuestClaimAction transitions and ClaimFeedbackHud privacy masking', () => {

@@ -8,6 +8,8 @@ import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
 import { isMobile } from 'lib/platform';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectRewardsConfig } from 'lib/remote-config/values';
 import { formatCountdownParts, resolveActiveSeason } from 'lib/rewards/seasons';
 import { REWARDS_TIER_BY_ID, formatRewardsTierLabel } from 'lib/rewards/tiers';
 import type { RewardsPersistedState, RewardsTierId } from 'lib/rewards/types';
@@ -140,7 +142,9 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
   const tierDef = REWARDS_TIER_BY_ID[tierId];
   const streak = state?.streak;
   const nowMs = state?.highWaterNowMs && state.highWaterNowMs > 0 ? state.highWaterNowMs : Date.now();
-  const season = resolveActiveSeason(nowMs);
+  const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
+  const remoteSeason = selectRewardsConfig(bridgeSnapshot)?.season;
+  const season = resolveActiveSeason(nowMs, remoteSeason);
   const countdown = formatCountdownParts(Math.max(0, season.endsAt - nowMs));
   const totalPoints = state?.totalPoints ?? 0;
   const streakWeeks = streak?.currentWeeks ?? 0;
@@ -278,7 +282,13 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
           )}
 
           {status && (
-            <Notice variant="inline" tone={status.tone} role="status" data-testid="rewards-share-status">
+            <Notice
+              variant="inline"
+              tone={status.tone}
+              role="status"
+              errorId={status.tone === 'negative' ? 'rewardsShareActionFailed' : null}
+              data-testid="rewards-share-status"
+            >
               {status.text}
             </Notice>
           )}

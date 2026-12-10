@@ -14,7 +14,7 @@ import { DESKTOP_STORAGE_PREFIX } from 'lib/platform/storage-adapter';
 import { PLATFORM_CREDENTIALS_STORAGE_KEY, PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
 import { bridgeConfigDerivedKey } from 'lib/remote-config/derived-snapshot';
 import { BRIDGE_CONFIG_FLOOR_KEY, bridgeConfigCacheKey } from 'lib/remote-config/source';
-import { REWARDS_ALL_KV_KEYS, REWARDS_KV_PURGE_KEYS } from 'lib/rewards/types';
+import { REWARDS_ALL_KV_KEYS } from 'lib/rewards/types';
 import { storageCleared } from 'lib/storage-cleared';
 
 const BRIDGE_CONFIG_DOCUMENT_KEYS: readonly string[] = Object.values(MIDEN_NETWORK_NAME).flatMap(network => [
@@ -132,7 +132,7 @@ export async function clearStorage(clearDb: boolean = true, keep: readonly strin
   await clearPlatformKeyValueStorage(keep);
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
-  await Repo.rewardsReceipts.clear();
+  await Repo.rewardsReceipts?.clear();
   if (clearDb) {
     await Repo.replaceTransactionHistory();
     // The spend history and the caps computed from it go together. Recovery from the same mnemonic
@@ -195,7 +195,7 @@ export async function resetStorageDestructive({
     await Repo.predictionsTransfers.clear().catch(() => {});
     await Repo.portfolioObservations.clear().catch(() => {});
     await Repo.positionEvents.clear().catch(() => {});
-    await Repo.rewardsReceipts.clear().catch(() => {});
+    await Repo.rewardsReceipts?.clear().catch(() => {});
     throw err;
   }
   await resetNativeAssetCache();
@@ -218,12 +218,12 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
       } else {
         if (isMobile()) {
           const { Preferences } = await import('@capacitor/preferences');
-          for (const key of REWARDS_KV_PURGE_KEYS) {
+          for (const key of REWARDS_ALL_KV_KEYS) {
             await Preferences.remove({ key }).catch(() => {});
           }
         } else if (isExtension()) {
           const browser = await import('webextension-polyfill');
-          await browser.default.storage.local.remove([...REWARDS_KV_PURGE_KEYS]).catch(() => {});
+          await browser.default.storage.local.remove([...REWARDS_ALL_KV_KEYS]).catch(() => {});
         }
       }
       removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS]);
@@ -238,7 +238,7 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
   });
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
-  await Repo.rewardsReceipts.clear();
+  await Repo.rewardsReceipts?.clear();
 }
 
 export async function clearClientStorage(): Promise<void> {

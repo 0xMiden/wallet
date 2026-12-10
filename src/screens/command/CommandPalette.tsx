@@ -8,6 +8,8 @@ import { IconButton } from 'components/ui/IconButton';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectRewardsConfig } from 'lib/remote-config/values';
 import { navigate } from 'lib/woozie';
 
 import type { CommandAction } from './command-routes';
@@ -25,6 +27,8 @@ export function CommandPalette({
   const { t } = useTranslation();
   const { canOpenPerps } = usePerpsAvailability();
   const { canOpenPredictions } = usePredictionsAvailability();
+  const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
+  const rewardsEnabled = selectRewardsConfig(bridgeSnapshot)?.enabled !== false;
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
@@ -33,7 +37,7 @@ export function CommandPalette({
     ...COMMAND_ACTION_ICONS,
     ...(canOpenPerps ? [['perps', IconName.Perps] as const] : []),
     ...(canOpenPredictions ? [['predictions', IconName.Predictions] as const] : []),
-    ['rewards', IconName.ProfileBadge],
+    ...(rewardsEnabled ? [['rewards', IconName.ProfileBadge] as const] : []),
     ['explore', IconName.Explore]
   ];
   const labelForAction = (action: CommandAction | 'rewards' | 'explore') => {

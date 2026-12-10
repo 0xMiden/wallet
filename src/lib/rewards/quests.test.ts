@@ -1,5 +1,7 @@
+import { ARCADE_COINS_PATH } from 'lib/arcade';
+
 import { computeSeasonalRewards } from './calculator';
-import { claimableQuestPointsMap, evaluateQuests, questClaimKey } from './quests';
+import { REWARDS_ARCADE_COINS_PATH, claimableQuestPointsMap, evaluateQuests, questClaimKey } from './quests';
 import { DAY_MS, SEASON_1_START_MS } from './seasons';
 import type { RewardsEligibility } from './types';
 
@@ -179,5 +181,38 @@ describe('rewards/quests (capability filtering & arithmetically guaranteed winna
     expect(sendOnly.quests.filter(q => q.category === 'pioneer')).toHaveLength(3);
     expect(sendOnly.weeklySlots.reduce((s, q) => s + q.points, 0) + (sendOnly.weeklySweep?.points ?? 0)).toBe(250);
     expect(sendOnly.weeklySlots.some(q => q.id === 'wk-earn-hold')).toBe(false);
+    expect(REWARDS_ARCADE_COINS_PATH).toBe(ARCADE_COINS_PATH);
+
+    // Earn deposit pioneer quest + earn-hold canonical pillar + duplicate/non-matching weekly claim keys
+    const earnRes = computeSeasonalRewards({
+      events: [
+        { kind: 'earn-deposit', id: 'ed-1', accountId: 'acc1', notionalUsd: 600, settledAt: w40Time - 8 * 86_400_000 },
+        {
+          kind: 'earn-deposit',
+          id: 'ed-hold',
+          accountId: 'acc1',
+          notionalUsd: 600,
+          settledAt: w40Time + 8 * 86_400_000
+        }
+      ],
+      nowMs: w41Time + 8 * 86_400_000,
+      highWaterNowMs: 0,
+      claimedQuestKeys: {},
+      questPointsInSeason: 0
+    });
+    expect(earnRes.receipts.some(r => r.vertical === 'earn-hold')).toBe(true);
+    const earnEval = evaluateQuests({
+      result: earnRes,
+      eligibility: { ...FULL_ELIG, swapAvailable: false, predictionsTradeAvailable: false, perpsTradeAvailable: false },
+      nowMs: w41Time + 8 * 86_400_000,
+      claimedQuestKeys: {
+        'other-season:wk-swap-1:2026-W39': w40Time,
+        'season-1:wk-swap-1:2026-W40': w40Time,
+        'season-1:wk-send-1:2026-W40': w40Time + 1000,
+        'season-1:wk-bridge-1:2026-W40': w40Time + 2000
+      }
+    });
+    expect(earnEval.quests.find(q => q.id === 'pioneer-first-earn')?.completed).toBe(true);
+    expect(earnEval.quests.some(q => q.id === 'wk-earn-50' || q.id === 'wk-earn-25')).toBe(true);
   });
 });

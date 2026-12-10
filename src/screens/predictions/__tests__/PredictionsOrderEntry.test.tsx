@@ -81,7 +81,7 @@ const BASE_RUNTIME_CONFIG = {
   termsVersion: '1'
 };
 
-let mockRuntime = {
+let mockRuntime: any = {
   closeOnly: false,
   predictionsConfig: BASE_RUNTIME_CONFIG,
   accountPublicKey: 'mid1acct',
@@ -502,7 +502,37 @@ describe('PredictionsOrderEntry', () => {
       const vSell = render(<PredictionsOrderEntry outcomeId={101} />);
       expect(screen.queryByTestId('predictions-fee-tier-pill')).not.toBeInTheDocument();
       vSell.unmount();
+
+      // 4. Obsidian with obsidianOmitsBuilder omits builder AND skips approveBuilderFee on unconsented burner
+      mockOrderSearch = '?side=0&action=buy';
+      mockRuntime.snapshot = { config: { rewards: { enabled: true, obsidianOmitsBuilder: true } } };
+      act(() => {
+        usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+        useRewardsStore.setState({
+          state: { feeTierId: 'obsidian', tierId: 'obsidian' } as any,
+          eligibility: { isMainnet: true } as any
+        });
+      });
+      mockApproveBuilderFee.mockClear();
+      mockPlaceOrder.mockClear();
+
+      const vObs = render(<PredictionsOrderEntry outcomeId={101} />);
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+      });
+      await waitFor(() =>
+        expect(mockPlaceOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            isBuy: true,
+            builder: null
+          })
+        )
+      );
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+      vObs.unmount();
     } finally {
+      delete mockRuntime.snapshot;
       mockRuntime = { ...mockRuntime, predictionsConfig: prevConfig };
       useRewardsStore.getState().resetMemory();
     }

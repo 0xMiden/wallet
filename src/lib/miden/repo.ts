@@ -36,7 +36,7 @@ import {
   storedSendRecipientAddress
 } from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
-import { type IRewardsReceipt, REWARDS_KV_PURGE_KEYS } from '../rewards/types';
+import { type IRewardsReceipt, REWARDS_ALL_KV_KEYS } from '../rewards/types';
 
 export enum Table {
   Transactions = 'transactions',
@@ -1320,7 +1320,7 @@ export async function importDb(dump: string): Promise<void> {
       import('lib/storage-cleared')
     ]);
   const purgeRewardsKv = async () => {
-    await getStorageProvider().remove([...REWARDS_KV_PURGE_KEYS]);
+    await getStorageProvider().remove([...REWARDS_ALL_KV_KEYS]);
     await storageMod.rereadStorageCache?.();
     if (!isExtension()) storageCleared();
   };

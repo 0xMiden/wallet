@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import type { RewardsPersistedState } from 'lib/rewards/types';
 
@@ -26,8 +26,9 @@ jest.mock('@capacitor/share', () => ({
   Share: { share: jest.fn() }
 }));
 
+let mockMobilePlatform = false;
 jest.mock('lib/platform', () => ({
-  isMobile: () => false
+  isMobile: () => mockMobilePlatform
 }));
 
 // Simulate Radix/Vaul Portal attaching DrawerContent on a deferred tick after open=true.
@@ -114,8 +115,6 @@ describe('SeasonShareDrawer', () => {
       shieldGrantedKeys: {},
       notifiedKeys: {},
       seasonEarnPeakUsd: 0,
-      dailyUsage: {},
-      legacyCreditGranted: false,
       legacyBadgesCredited: [],
       pendingCount: 0,
       updatedAt: Date.UTC(2026, 11, 9, 12, 0, 0)
@@ -152,5 +151,90 @@ describe('SeasonShareDrawer', () => {
     expect(screen.getByTestId('rewards-share-privacy-notice')).toBeTruthy();
     const renderedTexts = fillText.mock.calls.map(c => String(c[0]));
     expect(renderedTexts).toContain('••••');
+  });
+
+  it('copies text summary and downloads PNG on web with graceful error handling', async () => {
+    const mockCtx = createMockCanvasContext();
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx);
+    const toDataUrlSpy = jest
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue('data:image/png;base64,AAAA');
+    const writeText = jest.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    render(<SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={null} />);
+    act(() => {
+      jest.runAllTimers();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('rewards-share-status')).toHaveTextContent('rewardsShareCopySummaryDone');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rewards-share-download-btn'));
+    });
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('rewards-share-status')).toHaveTextContent('rewardsShareDownloaded');
+
+    toDataUrlSpy.mockImplementationOnce(() => {
+      throw new Error('canvas tainted');
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rewards-share-download-btn'));
+    });
+    expect(screen.getByTestId('rewards-share-status')).toHaveTextContent('rewardsShareActionFailed');
+
+    clickSpy.mockRestore();
+    toDataUrlSpy.mockRestore();
+  });
+
+  it('handles missing roundRect, fonts.ready redraw, clipboard write failure, and mobile empty-base64 failure', async () => {
+    const rect = jest.fn();
+    const fallbackCtx = {
+      ...createMockCanvasContext(jest.fn(), jest.fn()),
+      roundRect: undefined,
+      rect
+    } as unknown as CanvasRenderingContext2D;
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fallbackCtx);
+    const toDataUrlSpy = jest.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,');
+
+    const prevFonts = (document as any).fonts;
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { ready: Promise.resolve() }
+    });
+    const prevClipboard = navigator.clipboard;
+    Object.assign(navigator, {
+      clipboard: { writeText: jest.fn(async () => Promise.reject(new Error('denied'))) }
+    });
+
+    mockMobilePlatform = true;
+    try {
+      render(<SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={null} />);
+      await act(async () => {
+        jest.runAllTimers();
+        await Promise.resolve();
+      });
+      expect(rect).toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
+      });
+      expect(screen.getByTestId('rewards-share-status')).toHaveTextContent('rewardsShareActionFailed');
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-share-download-btn'));
+      });
+      expect(screen.getByTestId('rewards-share-status')).toHaveTextContent('rewardsShareActionFailed');
+    } finally {
+      mockMobilePlatform = false;
+      toDataUrlSpy.mockRestore();
+      Object.assign(navigator, { clipboard: prevClipboard });
+      Object.defineProperty(document, 'fonts', { configurable: true, value: prevFonts });
+    }
   });
 });

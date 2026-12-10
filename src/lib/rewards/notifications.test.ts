@@ -48,8 +48,6 @@ function makeState(overrides: Partial<RewardsPersistedState> = {}): RewardsPersi
     notifiedKeys: {},
     seasonEarnPeakUsd: 0,
     estimatedFeesSavedUsd: 0,
-    dailyUsage: {},
-    legacyCreditGranted: false,
     legacyBadgesCredited: [],
     pendingCount: 0,
     updatedAt: SEASON_1_START_MS + 1_000,
@@ -130,6 +128,53 @@ describe('rewards/notifications', () => {
     const extDispatched = await dispatchRewardsNotifications(cands, SEASON_1_START_MS + 1_000);
     expect(extDispatched).toEqual({});
     expect(requestPermission).not.toHaveBeenCalled();
+
+    // Empty candidate list returns empty map early
+    expect(await dispatchRewardsNotifications([], SEASON_1_START_MS + 1_000)).toEqual({});
+
+    // Already-granted extension permission without chrome.notifications uses web Notification fallback
+    const webNotifCtor = jest.fn();
+    (webNotifCtor as any).permission = 'granted';
+    (globalThis as any).Notification = webNotifCtor;
+    const prevChrome = (globalThis as any).chrome;
+    (globalThis as any).chrome = undefined;
+    const webGranted = await dispatchRewardsNotifications(cands.slice(0, 1), SEASON_1_START_MS + 1_000);
+    expect(Object.keys(webGranted)).toHaveLength(1);
+    expect(webNotifCtor).toHaveBeenCalled();
+
+    // Cover fallback notification copy branch for unknown/custom season id & atRisk=true inside final week
+    const customRecap = evaluatePendingRewardsNotifications({
+      state: makeState({
+        tierId: 'starter',
+        carriedOver: undefined as any,
+        streak: { ...makeState().streak, atRisk: true }
+      } as any),
+      notifiedKeys: {},
+      prefs: { notificationsEnabled: true },
+      nowMs: SEASON_1_START_MS + SEASON_DURATION_MS - FINAL_WEEK_WINDOW_MS + 1_000
+    });
+    expect(customRecap.some(c => c.kind === 'streak-at-risk')).toBe(true);
+
+    const chromeCreate = jest.fn();
+    (globalThis as any).chrome = {
+      runtime: { getURL: (p: string) => `chrome-extension://id/${p}` },
+      notifications: { create: chromeCreate }
+    };
+    const extGranted = await dispatchRewardsNotifications(cands.slice(0, 1), SEASON_1_START_MS + 2_000);
+    expect(Object.keys(extGranted)).toHaveLength(1);
+    expect(chromeCreate).toHaveBeenCalledWith(
+      expect.stringMatching(/^rewards-/),
+      expect.objectContaining({ type: 'basic', iconUrl: 'chrome-extension://id/misc/logo-white-bg-128.png' })
+    );
+
+    // Chrome notification failure is swallowed without interrupting
+    chromeCreate.mockImplementationOnce(() => {
+      throw new Error('blocked');
+    });
+    const failed = await dispatchRewardsNotifications(cands.slice(0, 1), SEASON_1_START_MS + 3_000);
+    expect(failed).toEqual({});
+
+    (globalThis as any).chrome = prevChrome;
     delete (globalThis as any).Notification;
   });
 });

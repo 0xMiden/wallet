@@ -1,8 +1,9 @@
-import { ARCADE_COINS_PATH } from 'lib/arcade';
-
 import type { ComputeRewardsResult } from './calculator';
 import { getIsoWeekInfo } from './seasons';
 import type { QuestActionTarget, QuestCategory, RewardsEligibility, RewardsQuestProgress } from './types';
+
+/** Must match `ARCADE_COINS_PATH` in `src/lib/arcade.ts`; inlined here so UI icon/catalog graphs stay out of provider bundles. */
+export const REWARDS_ARCADE_COINS_PATH = '/arcade/coins';
 
 export interface EvaluateQuestsInput {
   result: ComputeRewardsResult;
@@ -568,7 +569,7 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
       current: metrics.arcadeGcCountInSeason,
       target: 1,
       actionTarget: 'arcade',
-      actionRoute: ARCADE_COINS_PATH,
+      actionRoute: REWARDS_ARCADE_COINS_PATH,
       eligible: eligibility.arcadeGcAvailable
     }
   ];

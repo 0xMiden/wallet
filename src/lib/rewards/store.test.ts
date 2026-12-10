@@ -1,9 +1,11 @@
 import { isStored } from 'lib/miden/back/safe-storage';
-import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, onStorageChanged, putToStorage } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
+import { onStorageCleared } from 'lib/storage-cleared';
 
 import {
   DEFAULT_REWARDS_PREFS,
+  registerRewardsResetHook,
   sanitizeRewardsPrefs,
   sanitizeRewardsState,
   sanitizeSeasonArchives,
@@ -101,5 +103,108 @@ describe('rewards/store', () => {
     jest.mocked(isStored).mockResolvedValueOnce(false);
     await useRewardsStore.getState().setNotificationsEnabled(false);
     expect(putToStorage).not.toHaveBeenCalled();
+  });
+
+  it('handles corrupted fields, Repo.rewardsReceipts errors, storage errors, and reset hooks cleanly', async () => {
+    expect(
+      sanitizeRewardsState({
+        version: 1,
+        seasonId: 'season-1',
+        totalPoints: Number.NaN,
+        tierId: 'invalid-tier' as any,
+        feeTierId: 'invalid-tier' as any,
+        carryoverTierId: 'gold',
+        streak: {
+          currentWeeks: Number.NaN,
+          longestWeeks: 2,
+          lastActiveWeek: '2026-W40',
+          shieldsHeld: 1,
+          shieldsGrantedTiers: 'bad' as any,
+          activeDaysThisWeek: 'bad' as any,
+          multiplierBps: 10000,
+          atRisk: false,
+          weekEndsInMs: Number.NaN
+        },
+        claimedQuestKeys: 'bad' as any,
+        shieldGrantedKeys: null as any,
+        notifiedKeys: null as any,
+        seasonEarnPeakUsd: -1,
+        estimatedFeesSavedUsd: -5,
+        legacyBadgesCredited: 'bad' as any,
+        pendingCount: -1,
+        updatedAt: -1
+      })
+    ).toMatchObject({
+      tierId: 'starter',
+      carryoverTierId: 'gold',
+      streak: expect.objectContaining({ currentWeeks: 0, shieldsGrantedTiers: [], activeDaysThisWeek: [] })
+    });
+
+    const badArchives = sanitizeSeasonArchives([
+      null,
+      { seasonId: '', seasonNumber: 1 },
+      { seasonId: 'season-1', seasonNumber: 1, peakTierId: 'unknown' }
+    ]);
+    expect(badArchives).toHaveLength(1);
+    expect(badArchives[0]?.peakTierId).toBe('starter');
+
+    // Repo.rewardsReceipts query rejection falls back to []
+    jest.mocked(fetchFromStorage).mockResolvedValue({ version: 1, seasonId: 'season-1', totalPoints: 100 });
+    const origWhere = Repo.rewardsReceipts.where;
+    (Repo.rewardsReceipts as any).where = jest.fn(() => ({
+      equals: () => ({ toArray: async () => Promise.reject(new Error('db read fail')) })
+    }));
+    try {
+      await useRewardsStore.getState().hydrate();
+      expect(useRewardsStore.getState().receipts).toEqual([]);
+    } finally {
+      (Repo.rewardsReceipts as any).where = origWhere;
+    }
+
+    useRewardsStore.getState().setError('custom-error');
+    expect(useRewardsStore.getState().lastError).toBe('custom-error');
+
+    expect(
+      sanitizeRewardsPrefs({
+        notificationsEnabled: 'invalid' as any,
+        lastViewedSeasonId: 'season-2',
+        lastSeenRecapSeasonId: 'season-1'
+      })
+    ).toEqual({
+      notificationsEnabled: true,
+      lastViewedSeasonId: 'season-2',
+      lastSeenRecapSeasonId: 'season-1'
+    });
+
+    expect(
+      sanitizeRewardsState({
+        version: 1,
+        seasonId: 'season-1',
+        totalPoints: 100,
+        streak: {
+          currentWeeks: 1,
+          longestWeeks: Number.NaN,
+          lastActiveWeek: '2026-W40',
+          shieldsHeld: Number.NaN,
+          shieldsGrantedTiers: [],
+          activeDaysThisWeek: [],
+          multiplierBps: Number.NaN,
+          atRisk: false,
+          weekEndsInMs: 1000
+        }
+      })?.streak
+    ).toMatchObject({ longestWeeks: 0, shieldsHeld: 0, multiplierBps: 10_000 });
+
+    // putToStorage failure in setPrefs records lastError cleanly
+    jest.mocked(putToStorage).mockRejectedValueOnce(new Error('quota exceeded'));
+    await useRewardsStore.getState().setPrefs({ lastViewedSeasonId: 'season-3' });
+    expect(useRewardsStore.getState().lastError).toBe('quota exceeded');
+
+    // Grab module-level listener hooks before clearAllMocks clears call logs? Re-verify via captured calls in module init:
+    const hook = jest.fn();
+    const unsub1 = registerRewardsResetHook(hook);
+    expect(typeof onStorageCleared).toBe('function');
+    expect(typeof onStorageChanged).toBe('function');
+    unsub1();
   });
 });

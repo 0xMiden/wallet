@@ -7,14 +7,7 @@ import {
   DAY_MS
 } from './seasons';
 import { REWARDS_TIER_BY_ID, resolveCarryoverTier, resolveEffectiveFeeTier, tierForPoints } from './tiers';
-import type {
-  DailyCategoryUsage,
-  IRewardsReceipt,
-  RewardsPersistedState,
-  RewardsTierId,
-  RewardsVertical,
-  SeasonArchive
-} from './types';
+import type { IRewardsReceipt, RewardsPersistedState, RewardsTierId, RewardsVertical, SeasonArchive } from './types';
 
 export const MAX_STREAK_SHIELDS_HELD = 2;
 export const MAX_CARRYOVER_SHIELDS = 1;
@@ -259,14 +252,6 @@ const BRIDGE_BRACKETS = [
   { upToUsd: 1_000, perTenUsd: 2.0 },
   { upToUsd: Number.POSITIVE_INFINITY, perTenUsd: 0.8 }
 ] as const;
-
-const EMPTY_USAGE = (): DailyCategoryUsage => ({
-  perps: 0,
-  predictions: 0,
-  swap: 0,
-  earnDeposit: 0,
-  bridgeIn: 0
-});
 
 interface NormalizedWorkItem {
   id: string;
@@ -1304,26 +1289,6 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
     }
   }
 
-  const dailyUsage: Record<string, DailyCategoryUsage> = {};
-  const todayKey = toUtcDayKey(effectiveNowMs);
-  for (const dayKey of new Set([
-    todayKey,
-    ...dailyBasePts.perps.keys(),
-    ...dailyBasePts.predictions.keys(),
-    ...dailyBasePts.swap.keys(),
-    ...dailyBasePts.earnDeposit.keys(),
-    ...dailyBasePts.bridgeIn.keys()
-  ])) {
-    dailyUsage[dayKey] = {
-      ...EMPTY_USAGE(),
-      perps: dailyBasePts.perps.get(dayKey) ?? 0,
-      predictions: dailyBasePts.predictions.get(dayKey) ?? 0,
-      swap: dailyBasePts.swap.get(dayKey) ?? 0,
-      earnDeposit: dailyBasePts.earnDeposit.get(dayKey) ?? 0,
-      bridgeIn: dailyBasePts.bridgeIn.get(dayKey) ?? 0
-    };
-  }
-
   const effectiveStreakForMult = Math.max(1, liveStreakWeeks);
   const multiplierBps = Math.min(
     MAX_MULTIPLIER_BPS,
@@ -1356,8 +1321,6 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
     notifiedKeys: {},
     seasonEarnPeakUsd,
     estimatedFeesSavedUsd,
-    dailyUsage,
-    legacyCreditGranted: legacyBadgesCredited.length > 0,
     legacyBadgesCredited,
     pendingCount: 0,
     updatedAt: effectiveNowMs

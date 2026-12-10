@@ -271,6 +271,10 @@ describe('MidenProvider', () => {
         'network_id',
         'wallet_badges:v1:mainnet',
         'wallet_badges_seen:v1:mainnet',
+        'rewards_state:v1:mainnet',
+        'rewards_prefs:v1',
+        'rewards_archives:v1:mainnet',
+        'rewards_cursors:v1:mainnet',
         'seed_backup_required_v1',
         'wallet_prompts_v1'
       ],

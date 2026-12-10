@@ -77,7 +77,6 @@ export const RewardsRulesDrawer: React.FC<RewardsRulesDrawerProps> = ({
 
           <Card surface="outline" padding="none">
             <ListRow
-              htmlFor="rewards-notifications-toggle"
               title={t('rewardsNotifToggleTitle')}
               subtitle={t('rewardsNotifToggleSubtitle')}
               trailing={
@@ -85,6 +84,7 @@ export const RewardsRulesDrawer: React.FC<RewardsRulesDrawerProps> = ({
                   id="rewards-notifications-toggle"
                   checked={notificationsEnabled}
                   onCheckedChange={onToggleNotifications}
+                  aria-label={t('rewardsNotifToggleTitle')}
                   data-testid="rewards-notifications-toggle"
                 />
               }

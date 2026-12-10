@@ -340,7 +340,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     setErrorMsg(null);
     try {
       const approvalConfig =
-        ceilingBuilderFeeBps > 0 && predictionsConfig?.builderAddress
+        feeSummary.builderEnabled && ceilingBuilderFeeBps > 0 && predictionsConfig?.builderAddress
           ? { address: predictionsConfig.builderAddress, feeBps: ceilingBuilderFeeBps }
           : null;
       const orderBuilder =

@@ -470,11 +470,19 @@ describe('native-notifications', () => {
           description: 'Privacy-preserving margin and order execution alerts'
         })
       );
-      expect(LocalNotifications.createChannel).toHaveBeenLastCalledWith(
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'miden_predictions_alerts',
           name: 'Prediction Alerts',
           description: 'Privacy-preserving outcome settlement and order alerts'
+        })
+      );
+      expect(LocalNotifications.createChannel).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: 'miden_rewards_alerts',
+          name: 'Seasonal Rewards',
+          description: 'Privacy-preserving seasonal tier, streak, and recap alerts',
+          visibility: 0
         })
       );
     });

@@ -47,7 +47,7 @@ const mockApproveBuilderFee = jest.fn().mockResolvedValue({ ok: true });
 const mockPlaceOrder = jest.fn();
 const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
 
-const mockRuntime = {
+const mockRuntime: any = {
   closeOnly: false,
   snapshot: { network: 'mainnet', status: 'ready' as const, config: null, derived: null, lastFetch: null },
   perpsConfig: {
@@ -869,5 +869,50 @@ describe('PerpsOrderEntry', () => {
         })
       );
     });
+  });
+
+  it('omits builder AND skips L1 approveBuilderFee on an unconsented burner when Obsidian waives builder fee', async () => {
+    const prevPerpsConfig = mockRuntime.perpsConfig;
+    const prevSnapshot = mockRuntime.snapshot;
+    mockRuntime.perpsConfig = {
+      ...prevPerpsConfig,
+      maxBuilderFeeBps: 5,
+      builderAddress: '0x2222222222222222222222222222222222222222'
+    };
+    mockRuntime.snapshot = {
+      ...prevSnapshot,
+      config: {
+        rewards: { enabled: true, obsidianOmitsBuilder: true }
+      }
+    };
+    act(() => {
+      usePerpsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      useRewardsStore.setState({
+        state: { feeTierId: 'obsidian', tierId: 'obsidian' } as any,
+        eligibility: { isMainnet: true } as any
+      });
+    });
+    mockApproveBuilderFee.mockClear();
+    mockPlaceOrder.mockClear();
+
+    try {
+      render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+      await waitFor(() =>
+        expect(mockPlaceOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            builder: null
+          })
+        )
+      );
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+    } finally {
+      mockRuntime.perpsConfig = prevPerpsConfig;
+      mockRuntime.snapshot = prevSnapshot;
+      useRewardsStore.getState().resetMemory();
+    }
   });
 });

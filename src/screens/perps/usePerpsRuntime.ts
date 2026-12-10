@@ -352,12 +352,14 @@ function usePerpsRuntimeInternal({
           const nextSince = Math.max(prevSince, maxFillTime >= 0 ? maxFillTime + 1 : prevSince, pollStartedAt - 5_000);
           session.sinceByBurner.set(burnerKey, nextSince);
           session.monitor.evaluateFills(fills);
-          rewardsEngine.ingestPerpsSnapshot({
-            accountId: accountPublicKey,
-            burnerAddress: snap.address,
-            fills,
-            isTestnet: perpsConfig?.isTestnet !== false
-          });
+          if (fills.length > 0) {
+            rewardsEngine.ingestPerpsSnapshot({
+              accountId: accountPublicKey,
+              burnerAddress: snap.address,
+              fills,
+              isTestnet: perpsConfig?.isTestnet !== false
+            });
+          }
         } catch {
           // Ignore transient fill polling failures; next interval will retry.
         } finally {

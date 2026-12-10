@@ -110,4 +110,52 @@ describe('rewards/RewardsEngineManager', () => {
     expect(rewardsEngine.stop).toHaveBeenCalledTimes(1);
     expect(useRewardsStore.getState().resetMemory).toHaveBeenCalledTimes(1);
   });
+
+  it('forwards runtime bridge getters, handles liveQuery error, bridge config updates, and 60s poll interval', async () => {
+    jest.useFakeTimers();
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const observerError: Array<(err: unknown) => void> = [];
+    jest.mocked(liveQuery).mockImplementationOnce(
+      (_querier: any) =>
+        ({
+          subscribe: (observer: any) => {
+            observerError.push(observer.error);
+            return { unsubscribe: jest.fn() };
+          }
+        }) as any
+    );
+
+    const configCbs: Array<() => void> = [];
+    jest.mocked(subscribeBridgeConfig).mockImplementation(cb => {
+      configCbs.push(cb);
+      return jest.fn();
+    });
+
+    const { unmount } = render(<RewardsEngineManager />);
+    await waitFor(() => expect(rewardsEngine.setRuntimeBridge).toHaveBeenCalled());
+
+    const bridgeArg = jest.mocked(rewardsEngine.setRuntimeBridge).mock.calls.at(-1)?.[0];
+    expect(Array.isArray(bridgeArg?.getWalletAccounts())).toBe(true);
+    expect(bridgeArg?.getPerpsState()).not.toBeNull();
+    expect(bridgeArg?.getPredictionsState()).not.toBeNull();
+
+    // Execute Dexie liveQuery querier + error handler
+    const querierFn = jest.mocked(liveQuery).mock.calls[0]?.[0];
+    await querierFn?.();
+    observerError.forEach(fn => fn(new Error('dexie transient')));
+    expect(warnSpy).toHaveBeenCalled();
+
+    // Config change triggers refresh
+    jest.mocked(rewardsEngine.refresh).mockClear();
+    configCbs.forEach(cb => cb());
+    expect(rewardsEngine.refresh).toHaveBeenCalled();
+
+    // 60s poll interval triggers forceSecondaryPoll: true
+    jest.advanceTimersByTime(60_000);
+    expect(rewardsEngine.refresh).toHaveBeenCalledWith({ forceSecondaryPoll: true });
+
+    unmount();
+    warnSpy.mockRestore();
+    jest.useRealTimers();
+  });
 });

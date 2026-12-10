@@ -673,10 +673,6 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       />
 
       <div data-home-reveal="" className="empty:hidden">
-        <RewardsHomeStrip reveal={reveal} />
-      </div>
-
-      <div data-home-reveal="" className="empty:hidden">
         <ArcadeBanner />
       </div>
 
@@ -725,6 +721,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         />
       )}
       <WalletPostQuantumBadge account={account} />
+      <RewardsHomeStrip reveal={reveal} />
     </>
   );
 };

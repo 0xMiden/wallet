@@ -477,6 +477,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
       const grouping: HyperliquidOrderGrouping = hasTpsl ? 'normalTpsl' : 'na';
       const needsBuilderApproval =
+        feeSummary.builderEnabled &&
         ceilingBuilderFeeBps > 0 &&
         Boolean(perpsConfig?.builderAddress) &&
         !reduceOnly &&

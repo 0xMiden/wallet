@@ -16,8 +16,11 @@ import { Skeleton } from 'components/ui/Skeleton';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { useNetwork } from 'lib/miden/front';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
+import { getActiveOverride, hasCustomEndpointOverride } from 'lib/miden-chain/effective-endpoints';
 import { hapticError, hapticMedium, hapticSuccess } from 'lib/mobile/haptics';
 import { isDesktop } from 'lib/platform';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectRewardsConfig } from 'lib/remote-config/values';
 import { rewardsEngine } from 'lib/rewards/engine';
 import { questClaimKey } from 'lib/rewards/quests';
 import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
@@ -67,7 +70,12 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   const flowPresentation = useFlowPresentation();
   const isCommand = flowPresentation === 'command';
   const network = useNetwork();
-  const isMainnet = network.id === MIDEN_NETWORK_NAME.MAINNET;
+  const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
+  const rewardsConfig = selectRewardsConfig(bridgeSnapshot);
+  const isMainnet =
+    network.id === MIDEN_NETWORK_NAME.MAINNET &&
+    !hasCustomEndpointOverride(getActiveOverride()) &&
+    rewardsConfig?.enabled !== false;
   const privacyHidden = useRewardsPrivacyHidden();
   const feeVisibility = useRewardsFeeVisibility();
 
@@ -384,7 +392,13 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
       </div>
 
       {claimFeedback?.tone === 'negative' && (
-        <Notice variant="inline" tone="negative" role="alert" data-testid="rewards-claim-feedback">
+        <Notice
+          variant="inline"
+          tone="negative"
+          role="alert"
+          errorId="rewardsQuestClaimFailed"
+          data-testid="rewards-claim-feedback"
+        >
           {claimFeedback.text}
         </Notice>
       )}

@@ -12,7 +12,13 @@ import { IconButton } from 'components/ui/IconButton';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import { springs } from 'lib/animation';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
-import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import {
+  getActiveOverride,
+  getEffectiveNetworkName,
+  getEffectiveRpcUrl,
+  hasCustomEndpointOverride
+} from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { getBridgeConfigSnapshot, subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import { selectRewardsConfig } from 'lib/remote-config/values';
 import { useRewardsStore } from 'lib/rewards/store';
@@ -36,9 +42,16 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
   );
   const identityCurrent = ready && account?.publicKey === scope.accountId && scopeCurrent;
   const network = identityCurrent ? networks?.find(item => item.id === scope.network) : undefined;
-  const bridgeSnapshot = useSyncExternalStore(subscribeBridgeConfig, getBridgeConfigSnapshot);
+  const bridgeSnapshot = useSyncExternalStore(subscribeBridgeConfig, () =>
+    typeof getBridgeConfigSnapshot === 'function' ? getBridgeConfigSnapshot() : null
+  );
   const rewardsConfig = selectRewardsConfig(bridgeSnapshot);
-  const showRewardsPill = identityCurrent && rewardsConfig?.enabled !== false;
+  const hasOverride =
+    typeof hasCustomEndpointOverride === 'function' && typeof getActiveOverride === 'function'
+      ? hasCustomEndpointOverride(getActiveOverride())
+      : false;
+  const showRewardsPill =
+    identityCurrent && scope.network === MIDEN_NETWORK_NAME.MAINNET && !hasOverride && rewardsConfig?.enabled !== false;
   const rewardsState = useRewardsStore(state => state.state);
   const rewardsQuests = useRewardsStore(state => state.quests);
   const rewardsPoints = rewardsState?.totalPoints ?? 0;
@@ -78,7 +91,7 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
             data-testid="command-rewards-pill"
             aria-label={t('rewardsCommandAria')}
             onClick={() => navigate('/rewards')}
-            className="relative inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-page px-3 text-pill text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint-ink dark:focus-visible:ring-accent-primary"
+            className="relative hidden h-11 shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-page px-3 text-pill text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint-ink sm:inline-flex dark:focus-visible:ring-accent-primary"
           >
             <Icon name={IconName.ProfileBadge} size="sm" className={rewardsTierStyle.inkClass} aria-hidden="true" />
             <span>{t('rewardsTitle')}</span>

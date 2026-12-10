@@ -16,12 +16,6 @@ export interface PointsReceiptDrawerProps {
 
 export const PointsReceiptDrawer: React.FC<PointsReceiptDrawerProps> = ({ receipt, onClose, privacyHidden }) => {
   const { t } = useTranslation();
-  const txIdMeta =
-    receipt?.meta && typeof receipt.meta.txId === 'string' && receipt.meta.txId
-      ? receipt.meta.txId
-      : receipt?.meta && typeof receipt.meta.verifyTxIds === 'string' && receipt.meta.verifyTxIds
-        ? receipt.meta.verifyTxIds
-        : null;
 
   return (
     <Drawer
@@ -59,13 +53,6 @@ export const PointsReceiptDrawer: React.FC<PointsReceiptDrawerProps> = ({ receip
               {typeof receipt.penaltyFactor === 'number' && receipt.penaltyFactor < 1 && (
                 <DetailRow label={t('rewardsReceiptFactorLabel')}>
                   {t('rewardsPercent', { pct: Math.round(receipt.penaltyFactor * 100) })}
-                </DetailRow>
-              )}
-              {txIdMeta && (
-                <DetailRow label={t('rewardsReceiptTxIdLabel')} stacked>
-                  <span className="select-text break-all text-caption text-muted" data-testid="rewards-receipt-txid">
-                    {txIdMeta}
-                  </span>
                 </DetailRow>
               )}
             </DetailCard>

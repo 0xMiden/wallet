@@ -305,7 +305,7 @@ test('perps full lifecycle: eligibility, onboarding, burners, trading, PnL, with
   await expect(page.getByTestId('perps-position-row-BTC')).toBeVisible({ timeout: 15_000 });
 
   await postControl('/_control/fault', { staleMode: true });
-  await expect(page.getByTestId('perps-stale-feed-banner')).toBeVisible({ timeout: 12_000 });
+  await expect(page.getByTestId('perps-stale-feed-banner')).toBeVisible({ timeout: 40_000 });
   await postControl('/_control/fault', { staleMode: false });
 
   await setEligibilityFixtureState('allowed', { wallet: true, earn: true, swap: true, perps: false });

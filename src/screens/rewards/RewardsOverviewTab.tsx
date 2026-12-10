@@ -15,6 +15,8 @@ import { TextAction } from 'components/ui/TextAction';
 import { durations, easings, springs, usePreset } from 'lib/animation';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectRewardsConfig } from 'lib/remote-config/values';
 import { questClaimKey } from 'lib/rewards/quests';
 import { DAY_MS, formatCountdownParts, resolveActiveSeason } from 'lib/rewards/seasons';
 import { REWARDS_TIER_BY_ID, formatRewardsTierLabel, nextTierFor } from 'lib/rewards/tiers';
@@ -123,7 +125,9 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
   const multiplierText = formatPointsMultiplier(tierDef.tierBonusBps, streak?.multiplierBps ?? 10_000);
 
   const nowMs = state?.highWaterNowMs && state.highWaterNowMs > 0 ? state.highWaterNowMs : Date.now();
-  const season = useMemo(() => resolveActiveSeason(nowMs), [nowMs]);
+  const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
+  const remoteSeason = selectRewardsConfig(bridgeSnapshot)?.season;
+  const season = useMemo(() => resolveActiveSeason(nowMs, remoteSeason), [nowMs, remoteSeason]);
   const seasonCountdown = useMemo(
     () => formatCountdownParts(Math.max(0, season.endsAt - nowMs)),
     [season.endsAt, nowMs]

@@ -2,9 +2,16 @@ import React from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { SEASON_1_START_MS, SEASON_DURATION_MS } from 'lib/rewards/seasons';
 import { DEFAULT_REWARDS_PREFS, useRewardsStore } from 'lib/rewards/store';
 import { REWARDS_TIERS } from 'lib/rewards/tiers';
-import type { IRewardsReceipt, RewardsPersistedState, RewardsQuestProgress, SeasonArchive } from 'lib/rewards/types';
+import type {
+  IRewardsReceipt,
+  PendingRewardsActivity,
+  RewardsPersistedState,
+  RewardsQuestProgress,
+  SeasonArchive
+} from 'lib/rewards/types';
 import { navigate } from 'lib/woozie';
 
 import { ArcadeQuestStrip } from '../ArcadeQuestStrip';
@@ -101,10 +108,19 @@ jest.mock('@capacitor/share', () => ({
 }));
 
 let mockMobilePlatform = false;
+let mockDesktopPlatform = false;
+let mockReduceMotion = false;
 jest.mock('lib/platform', () => ({
   isMobile: () => mockMobilePlatform,
-  isDesktop: () => false
+  isDesktop: () => mockDesktopPlatform
 }));
+jest.mock('framer-motion', () => {
+  const actual = jest.requireActual('framer-motion');
+  return {
+    ...actual,
+    useReducedMotion: () => mockReduceMotion
+  };
+});
 
 jest.mock('lib/i18n/core', () => ({
   getNumberSymbols: () => ({ group: ',', decimal: '.' })
@@ -116,7 +132,17 @@ jest.mock('app/icons/v2', () => ({
 }));
 
 jest.mock('lib/ui/drawer', () => ({
-  Drawer: ({ open, children }: React.PropsWithChildren<{ open?: boolean }>) => (open ? <div>{children}</div> : null),
+  Drawer: ({
+    open,
+    onOpenChange,
+    children
+  }: React.PropsWithChildren<{ open?: boolean; onOpenChange?: (open: boolean) => void }>) =>
+    open ? (
+      <div>
+        <button type="button" data-testid="mock-drawer-close" onClick={() => onOpenChange?.(false)} />
+        {children}
+      </div>
+    ) : null,
   DrawerContent: ({ children, ...rest }: React.PropsWithChildren<Record<string, unknown>>) => (
     <div data-testid={rest['data-testid'] as string}>{children}</div>
   ),
@@ -154,8 +180,6 @@ function makeState(overrides: Partial<RewardsPersistedState> = {}): RewardsPersi
     notifiedKeys: {},
     seasonEarnPeakUsd: 0,
     estimatedFeesSavedUsd: 4.25,
-    dailyUsage: {},
-    legacyCreditGranted: false,
     legacyBadgesCredited: [],
     pendingCount: 0,
     updatedAt: now,
@@ -176,8 +200,7 @@ function makeReceipts(count = 2): IRewardsReceipt[] {
     rawPoints: 50,
     creditedPoints: idx === 1 ? 25 : 50,
     penaltyFactor: idx === 1 ? 0.5 : 1,
-    statusReason: idx === 1 ? 'wash-penalty' : 'credited',
-    meta: idx === 0 ? { txId: '0xdeadbeef123456' } : undefined
+    statusReason: idx === 1 ? 'wash-penalty' : 'credited'
   }));
 }
 
@@ -248,6 +271,7 @@ function seedStore(
     state?: RewardsPersistedState | null;
     receipts?: IRewardsReceipt[];
     quests?: RewardsQuestProgress[];
+    pending?: PendingRewardsActivity[];
     archives?: SeasonArchive[];
     lastSeenRecapSeasonId?: string;
   } = {}
@@ -257,7 +281,9 @@ function seedStore(
     state: opts.state === undefined ? makeState() : opts.state,
     receipts: opts.receipts ?? makeReceipts(),
     quests: opts.quests ?? makeQuests(),
-    pending: [{ id: 'p-1', vertical: 'bridge-in', startedAt: Date.now(), titleKey: 'rewardsPendingBridgeIn' }],
+    pending: opts.pending ?? [
+      { id: 'p-1', vertical: 'bridge-in', startedAt: Date.now(), titleKey: 'rewardsPendingBridgeIn' }
+    ],
     archives: opts.archives ?? [],
     prefs: { ...DEFAULT_REWARDS_PREFS, lastSeenRecapSeasonId: opts.lastSeenRecapSeasonId },
     eligibility: {
@@ -371,7 +397,7 @@ describe('RewardsRoot & satellite components', () => {
     // Inspect receipt drawer
     fireEvent.click(screen.getByTestId('rewards-receipt-row-rcpt-0'));
     expect(screen.getByTestId('rewards-receipt-drawer')).toBeInTheDocument();
-    expect(screen.getByTestId('rewards-receipt-txid')).toHaveTextContent('0xdeadbeef123456');
+    expect(screen.getByTestId('rewards-receipt-credited')).toHaveTextContent('50');
 
     // Quests tab & Badges tab
     fireEvent.click(screen.getByTestId('rewards-tab-quests'));
@@ -663,5 +689,416 @@ describe('RewardsRoot & satellite components', () => {
       'rewardsTierUpAnnouncementMasked(tier=Silver)'
     );
     expect(screen.getByTestId('rewards-celebration-live').textContent).not.toContain('100');
+  });
+
+  it('exercises claim failure, non-tier-up claim, receipt expand, pending list, empty quests, recap dismiss, and home/arcade strips', async () => {
+    jest.useFakeTimers();
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = jest.fn(
+      () => null
+    ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    const setPrefsSpy = jest.fn(async () => {});
+    const origState = makeState({
+      totalPoints: 2000,
+      tierId: 'bronze',
+      feeTierId: 'bronze',
+      carryoverTierId: null,
+      streak: {
+        currentWeeks: 1,
+        longestWeeks: 1,
+        lastActiveWeek: '2026-W42',
+        shieldsHeld: 0,
+        shieldsGrantedTiers: [],
+        activeDaysThisWeek: ['2026-10-12'],
+        multiplierBps: 10_000,
+        atRisk: true,
+        weekEndsInMs: 2 * 3600_000
+      }
+    });
+
+    const tenReceipts: IRewardsReceipt[] = Array.from({ length: 8 }, (_, idx) => ({
+      id: `r-${idx}`,
+      seasonId: 'season-1',
+      accountId: '0xabc',
+      vertical: 'swap',
+      settledAt: Date.UTC(2026, 9, 15, 11, 0, 0) - idx * 86_400_000 * 2,
+      utcDay: `2026-10-0${idx + 1}`,
+      utcWeek: '2026-W42',
+      notionalUsd: 50,
+      rawPoints: 50,
+      creditedPoints: idx === 7 ? 0 : 50,
+      penaltyFactor: 1,
+      statusReason: idx === 7 ? 'below-floor' : 'credited'
+    }));
+
+    seedStore({
+      state: origState,
+      receipts: tenReceipts,
+      pending: [{ id: 'p-1', vertical: 'swap', startedAt: 1, titleKey: 'rewardsPendingSwap' }],
+      archives: [
+        {
+          seasonId: 'season-0',
+          seasonNumber: 0,
+          startsAt: 1,
+          endsAt: 2,
+          totalPoints: 900,
+          volumePoints: 700,
+          questPoints: 200,
+          bonusPoints: 0,
+          peakTierId: 'bronze',
+          longestStreakWeeks: 2,
+          estimatedFeesSavedUsd: 0,
+          archivedAt: 2
+        }
+      ]
+    });
+    act(() => {
+      useRewardsStore.setState({ setPrefs: setPrefsSpy });
+    });
+
+    try {
+      const { rerender } = render(<RewardsRoot />);
+
+      // Recap drawer open & dismiss
+      expect(screen.getByTestId('rewards-recap-drawer')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('rewards-recap-dismiss-btn'));
+      expect(setPrefsSpy).toHaveBeenCalledWith({ lastSeenRecapSeasonId: 'season-0' });
+
+      // Streak at-risk & pending activity visible; Show all / Show less receipts
+      expect(screen.getByTestId('rewards-pending-section')).toBeInTheDocument();
+      expect(screen.getByText('rewardsStreakAtRiskPill')).toBeInTheDocument();
+      expect(screen.getByTestId('rewards-toggle-receipts')).toHaveTextContent('rewardsShowAll');
+      fireEvent.click(screen.getByTestId('rewards-toggle-receipts'));
+      expect(screen.getByTestId('rewards-toggle-receipts')).toHaveTextContent('rewardsShowLess');
+
+      // Claim failure returning false shows negative notice
+      mockClaimQuest.mockResolvedValueOnce(false);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+      });
+      expect(screen.getByTestId('rewards-claim-feedback')).toHaveTextContent('rewardsQuestClaimFailed');
+
+      // Claim throwing error shows negative notice
+      mockClaimQuest.mockRejectedValueOnce(new Error('storage busy'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+      });
+      expect(screen.getByTestId('rewards-claim-feedback')).toHaveTextContent('rewardsQuestClaimFailed');
+
+      // Non-upgrading claim shows positive HUD feedback and auto-clears
+      mockClaimQuest.mockResolvedValueOnce(true);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+      });
+      expect(screen.getByTestId('rewards-claim-feedback')).toHaveTextContent('rewardsQuestClaimSuccess');
+
+      // Quests tab: navigate action + empty quests state
+      fireEvent.click(screen.getByTestId('rewards-tab-quests'));
+      fireEvent.click(screen.getByTestId('rewards-go-quest-wk-send-1'));
+      expect(navigate).toHaveBeenCalledWith('/send');
+
+      act(() => {
+        useRewardsStore.setState({ quests: [] });
+      });
+      expect(screen.getByTestId('rewards-quests-empty')).toBeInTheDocument();
+
+      // Home strip singular claimable & default branches + ArcadeQuestStrip hint branch
+      act(() => {
+        seedStore({
+          state: makeState({ streak: { ...makeState().streak, currentWeeks: 0 } }),
+          quests: [makeQuests()[0]!]
+        });
+      });
+      rerender(
+        <>
+          <RewardsHomeStrip />
+          <ArcadeQuestStrip />
+        </>
+      );
+      expect(screen.getByTestId('rewards-home-strip')).toHaveTextContent('rewardsHomeStripClaimableOne');
+
+      act(() => {
+        seedStore({
+          state: makeState({ streak: { ...makeState().streak, currentWeeks: 0 } }),
+          quests: [{ ...makeQuests()[2]!, completed: false, claimed: false }]
+        });
+      });
+      expect(screen.getByTestId('rewards-home-strip')).toHaveTextContent('rewardsHomeStripDefault');
+      expect(screen.getByTestId('arcade-quest-strip')).toHaveTextContent('rewardsArcadeQuestHint');
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      jest.useRealTimers();
+    }
+  });
+
+  it('closes all remaining handlers, drawers, overview states, obsidian cap, reduced motion, and strips', async () => {
+    jest.useFakeTimers();
+    mockPerpsMaxBps = 5;
+    mockPredictionsMaxBps = 5;
+    mockDesktopPlatform = true;
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = jest.fn(
+      () => null
+    ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+
+    try {
+      // 1. State=null fallback + bogus initialTab + desktop container + seen recap skipped
+      seedStore({
+        state: null,
+        receipts: [],
+        quests: [
+          {
+            ...makeQuests()[0]!,
+            id: 'wk-custom-target',
+            category: 'weekly',
+            actionTarget: 'swap',
+            completed: true,
+            claimed: false
+          }
+        ],
+        archives: [
+          {
+            seasonId: 'season-0',
+            seasonNumber: 0,
+            startsAt: 1,
+            endsAt: 2,
+            totalPoints: 100,
+            volumePoints: 100,
+            questPoints: 0,
+            bonusPoints: 0,
+            peakTierId: 'bronze',
+            longestStreakWeeks: 1,
+            estimatedFeesSavedUsd: 0,
+            archivedAt: 3
+          }
+        ],
+        lastSeenRecapSeasonId: 'season-0'
+      });
+
+      const { rerender, unmount } = render(<RewardsRoot initialTab="bogus" />);
+      expect(screen.queryByTestId('rewards-recap-drawer')).toBeNull();
+      expect(screen.getByTestId('rewards-overview-tab')).toBeInTheDocument();
+
+      // View all quests handler -> switches to quests tab and claims quest directly from Quests tab
+      fireEvent.click(screen.getByTestId('rewards-view-all-quests'));
+      expect(screen.getByTestId('rewards-quests-tab')).toBeInTheDocument();
+      mockClaimQuest.mockResolvedValueOnce(true);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-wk-custom-target'));
+      });
+
+      // Switch back to overview, test unseen recap onOpenChange(false) + Obsidian max tier + wash/miden-name receipt drawer
+      act(() => {
+        seedStore({
+          state: makeState({
+            tierId: 'obsidian',
+            feeTierId: 'obsidian',
+            totalPoints: 250_000,
+            estimatedFeesSavedUsd: 25,
+            highWaterNowMs: SEASON_1_START_MS + SEASON_DURATION_MS - 3_600_000,
+            streak: {
+              currentWeeks: 6,
+              longestWeeks: 6,
+              lastActiveWeek: '2026-W42',
+              shieldsHeld: 3,
+              shieldsGrantedTiers: ['bronze', 'silver', 'gold', 'platinum', 'diamond'],
+              activeDaysThisWeek: ['2026-10-15'],
+              multiplierBps: 12_000,
+              atRisk: false,
+              weekEndsInMs: 3_600_000
+            }
+          }),
+          receipts: [
+            {
+              id: 'wash-1',
+              seasonId: 'season-1',
+              accountId: 'acc1',
+              vertical: 'swap',
+              settledAt: SEASON_1_START_MS + 1000,
+              utcDay: '2026-10-01',
+              utcWeek: '2026-W40',
+              notionalUsd: 0,
+              rawPoints: 40,
+              creditedPoints: 48,
+              penaltyFactor: 0.25,
+              statusReason: 'wash-penalty'
+            },
+            {
+              id: 'mname-1',
+              seasonId: 'season-1',
+              accountId: 'acc1',
+              vertical: 'miden-name',
+              settledAt: SEASON_1_START_MS + 2000,
+              utcDay: '2026-10-01',
+              utcWeek: '2026-W40',
+              notionalUsd: 0,
+              rawPoints: 50,
+              creditedPoints: 50,
+              statusReason: 'credited'
+            }
+          ],
+          quests: [
+            { ...makeQuests()[0]!, id: 'q-upgrade-1', points: 250_000, completed: true, claimed: false },
+            { ...makeQuests()[0]!, id: 'q-upgrade-2', points: 250_000, completed: true, claimed: false }
+          ],
+          archives: [
+            {
+              seasonId: 'season-0',
+              seasonNumber: 0,
+              startsAt: 1,
+              endsAt: 2,
+              totalPoints: 100,
+              volumePoints: 100,
+              questPoints: 0,
+              bonusPoints: 0,
+              peakTierId: 'bronze',
+              longestStreakWeeks: 1,
+              estimatedFeesSavedUsd: 0,
+              archivedAt: 3
+            }
+          ]
+        });
+      });
+
+      fireEvent.click(screen.getByTestId('rewards-tab-overview'));
+      expect(screen.getByText('rewardsMaxTierReached')).toBeInTheDocument();
+      expect(screen.getByText('rewardsShieldProtectionActivePlural(count=3)')).toBeInTheDocument();
+      expect(screen.getByTestId('rewards-recap-drawer')).toBeInTheDocument();
+
+      // Close SeasonRecapDrawer via onOpenChange(false)
+      const recapCloseButtons = screen.getAllByTestId('mock-drawer-close');
+      fireEvent.click(recapCloseButtons[recapCloseButtons.length - 1]!);
+
+      // Open wash-penalty receipt -> verify drawer + close via onOpenChange(false) -> open miden-name under privacyHidden
+      fireEvent.click(screen.getByTestId('rewards-receipt-row-wash-1'));
+      expect(screen.getByTestId('rewards-receipt-drawer')).toBeInTheDocument();
+      expect(screen.getByTestId('rewards-receipt-drawer')).toHaveTextContent('rewardsReasonWashPenalty');
+      fireEvent.click(screen.getAllByTestId('mock-drawer-close')[0]!);
+      expect(screen.queryByTestId('rewards-receipt-drawer')).toBeNull();
+
+      mockPrivacyHidden = true;
+      rerender(<RewardsRoot initialTab="overview" />);
+      expect(screen.getByTestId('rewards-fees-saved-card')).toHaveTextContent('••••');
+      fireEvent.click(screen.getByTestId('rewards-receipt-row-mname-1'));
+      expect(screen.getByTestId('rewards-receipt-drawer')).toHaveTextContent('••••');
+      fireEvent.click(screen.getAllByTestId('mock-drawer-close')[0]!);
+
+      // Tier-up banner accumulation, ceiling-reset stage animation, hover pause, dismiss, and reduced-motion branch
+      act(() => {
+        seedStore({
+          state: makeState({
+            tierId: 'bronze',
+            feeTierId: 'bronze',
+            totalPoints: 600,
+            streak: { ...makeState().streak, shieldsHeld: 0 }
+          }),
+          quests: [
+            { ...makeQuests()[0]!, id: 'q-up-a', points: 2500, completed: true, claimed: false },
+            { ...makeQuests()[0]!, id: 'q-up-b', points: 2500, completed: true, claimed: false }
+          ]
+        });
+      });
+      mockClaimQuest.mockImplementationOnce(async () => {
+        act(() => {
+          seedStore({
+            state: makeState({
+              tierId: 'silver',
+              feeTierId: 'silver',
+              totalPoints: 3100,
+              streak: { ...makeState().streak, shieldsHeld: 1 }
+            }),
+            quests: [
+              { ...makeQuests()[0]!, id: 'q-up-a', points: 2500, completed: true, claimed: true },
+              { ...makeQuests()[0]!, id: 'q-up-b', points: 2500, completed: true, claimed: false }
+            ]
+          });
+        });
+        return true;
+      });
+      mockClaimQuest.mockImplementationOnce(async () => {
+        act(() => {
+          seedStore({
+            state: makeState({
+              tierId: 'gold',
+              feeTierId: 'gold',
+              totalPoints: 5600,
+              streak: { ...makeState().streak, shieldsHeld: 2 }
+            }),
+            quests: [
+              { ...makeQuests()[0]!, id: 'q-up-a', points: 2500, completed: true, claimed: true },
+              { ...makeQuests()[0]!, id: 'q-up-b', points: 2500, completed: true, claimed: true }
+            ]
+          });
+        });
+        return true;
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-q-up-a'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-q-up-b'));
+      });
+      act(() => {
+        jest.advanceTimersByTime(290);
+      });
+      act(() => {
+        jest.advanceTimersByTime(60);
+      });
+      const banners = screen.getAllByTestId('rewards-tier-up-banner');
+      const banner = banners[banners.length - 1]!;
+      fireEvent.mouseEnter(banner);
+      fireEvent.mouseLeave(banner);
+      fireEvent.click(screen.getAllByTestId('rewards-tier-up-dismiss').pop()!);
+
+      // Reduced motion overview & initialTab='quests' render
+      mockReduceMotion = true;
+      rerender(<RewardsRoot initialTab="quests" />);
+      expect(screen.getByTestId('rewards-quests-tab')).toBeInTheDocument();
+
+      // HomeStrip null state, plural claimable, privacyHidden, streak-active & ArcadeQuestStrip unhydrated branches
+      act(() => {
+        seedStore({ state: null, quests: [] });
+      });
+      rerender(<RewardsHomeStrip />);
+      expect(screen.getByTestId('rewards-home-strip')).toHaveTextContent('rewardsHomeStripDefault');
+
+      act(() => {
+        seedStore({ hydrated: false });
+      });
+      rerender(<ArcadeQuestStrip />);
+      expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+
+      act(() => {
+        seedStore({
+          state: makeState({ streak: { ...makeState().streak, currentWeeks: 3 } }),
+          quests: [
+            { ...makeQuests()[0]!, id: 'c1', completed: true, claimed: false },
+            { ...makeQuests()[0]!, id: 'c2', completed: true, claimed: false }
+          ]
+        });
+      });
+      rerender(<RewardsHomeStrip />);
+      expect(screen.getByTestId('rewards-home-strip')).toHaveTextContent('rewardsHomeStripClaimablePlural');
+
+      mockPrivacyHidden = false;
+      act(() => {
+        seedStore({
+          state: makeState({ streak: { ...makeState().streak, currentWeeks: 4 } }),
+          quests: [{ ...makeQuests()[0]!, completed: false, claimed: false }]
+        });
+      });
+      rerender(<RewardsHomeStrip />);
+      expect(screen.getByTestId('rewards-home-strip')).toHaveTextContent('rewardsHomeStripStreak(weeks=4)');
+
+      unmount();
+    } finally {
+      mockReduceMotion = false;
+      mockDesktopPlatform = false;
+      mockPrivacyHidden = false;
+      mockPerpsMaxBps = 0;
+      mockPredictionsMaxBps = 0;
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      jest.useRealTimers();
+    }
   });
 });
