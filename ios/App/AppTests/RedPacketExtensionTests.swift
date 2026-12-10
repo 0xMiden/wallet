@@ -374,6 +374,31 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertEqual(store.listActive(now: 1_050).first?.id, "cap-24:0")
     }
 
+    func testSendingAnEarlierDraftOnlyRemovesItsMatchingStagedPacket() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppGroupRedPacketStore(baseDirectory: directory)
+        let firstUrl = try XCTUnwrap(URL(string: "https://example.test/share#packet=first"))
+        let secondUrl = try XCTUnwrap(URL(string: "https://example.test/share#packet=second"))
+
+        for (id, url) in [("first", firstUrl), ("second", secondUrl)] {
+            try store.stage(StagedRedPacket(
+                id: id, packId: id, shareUrl: url.absoluteString, mode: "single", network: "testnet",
+                slotCount: 1, slotIndex: 0, amountDisplay: nil, symbol: nil, memo: nil, hasFeeDust: false,
+                createdAtEpochSec: 1_000, expiresAtEpochSec: 2_000
+            ), now: 1_000)
+        }
+
+        try store.removeSentPacket(matching: firstUrl, now: 1_100)
+        XCTAssertEqual(store.listActive(now: 1_100).map(\.id), ["second"])
+
+        try store.removeSentPacket(matching: firstUrl, now: 1_100)
+        XCTAssertEqual(store.listActive(now: 1_100).map(\.id), ["second"])
+
+        try store.removeSentPacket(matching: secondUrl, now: 1_100)
+        XCTAssertTrue(store.listActive(now: 1_100).isEmpty)
+    }
+
     func testCoreGraphicsRendererProducesValidPngCard() throws {
         let image = RedPacketCardRenderer.renderCardImage(
             headline: "5 USDCx",
