@@ -115,6 +115,16 @@ const pendingPrefPatch: Partial<PerpsPrefsSnapshot> = {};
 let prefsWriteChain: Promise<void> = Promise.resolve();
 let pendingPrefsWrites = 0;
 
+function resetPerpsPrefSyncState(): void {
+  prefsResetEpoch += 1;
+  pendingPrefsWrites = 0;
+  dirtyPrefKeys.clear();
+  for (const key of PERPS_PREF_KEYS) {
+    delete pendingPrefPatch[key];
+    lastMutatedSeq[key] = 0;
+  }
+}
+
 let extensionStorageListenerAttached = false;
 let extensionStorageListenerPromise: Promise<void> | null = null;
 
@@ -132,9 +142,9 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
             prefsOnChangedSeq += 1;
             const change = changes[PERPS_PREFS_STORAGE_KEY];
             if (change?.newValue === undefined) {
-              usePerpsStore.getState().resetPrefs();
+              resetPerpsPrefSyncState();
               prefsDiskHydrated = true;
-              usePerpsStore.setState({ prefsHydrated: true });
+              usePerpsStore.setState({ ...DEFAULT_PERPS_PREFS, prefsHydrated: true });
             } else {
               const normalized = normalizeStoredPrefs(change.newValue);
               const patch: Partial<PerpsPrefsSnapshot> = {};
@@ -264,6 +274,7 @@ function mutateAndPersistPref(
 
       let base: PerpsPrefsSnapshot;
       if (!prefsDiskHydrated) {
+        const startOnChangedSeq = prefsOnChangedSeq;
         try {
           const res = await getStorageProvider().get([PERPS_PREFS_STORAGE_KEY]);
           if (enqueuedEpoch !== prefsResetEpoch) return;
@@ -271,7 +282,10 @@ function mutateAndPersistPref(
             clearSettledDirtyPrefs(Array.from(dirtyPrefKeys), { ...lastMutatedSeq }, enqueuedEpoch);
             return;
           }
-          base = normalizeStoredPrefs(res?.[PERPS_PREFS_STORAGE_KEY]);
+          base =
+            prefsOnChangedSeq !== startOnChangedSeq
+              ? extractPrefsFromState(get())
+              : normalizeStoredPrefs(res?.[PERPS_PREFS_STORAGE_KEY]);
         } catch {
           clearSettledDirtyPrefs(callKeys, callSeqSnapshot, enqueuedEpoch);
           return;
@@ -304,7 +318,9 @@ function mutateAndPersistPref(
       }
     })
     .finally(() => {
-      pendingPrefsWrites -= 1;
+      if (enqueuedEpoch === prefsResetEpoch) {
+        pendingPrefsWrites = Math.max(0, pendingPrefsWrites - 1);
+      }
     });
 }
 
@@ -441,13 +457,8 @@ export const usePerpsStore = create<PerpsStoreState>()(
     },
 
     resetPrefs() {
-      prefsResetEpoch += 1;
+      resetPerpsPrefSyncState();
       prefsDiskHydrated = false;
-      dirtyPrefKeys.clear();
-      for (const key of PERPS_PREF_KEYS) {
-        delete pendingPrefPatch[key];
-        lastMutatedSeq[key] = 0;
-      }
       set({ ...DEFAULT_PERPS_PREFS, prefsHydrated: false });
     },
 

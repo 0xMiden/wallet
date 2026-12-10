@@ -1272,7 +1272,7 @@ describe('markets watchlist store', () => {
         version: 1,
         items: [{ key: 'predictions:704', kind: 'predictions', id: '704', addedAt: 1 }],
         recentSearches: [],
-        migratedPredictions: false
+        migratedPredictions: true
       };
       holdNextTurn = true;
       fetchMock.mockClear();
@@ -1630,6 +1630,187 @@ describe('markets watchlist store', () => {
       await f85Toggle;
       expect((disk[f85Scope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(false);
       expect(isoStore.getState().legacyMigrationPending).toBe(true);
+
+      // 15. Cross-tab reverts while putToStorage/fetchFromStorage are suspended + stale disk unmigrated check (F89).
+      // 15a. Malformed payload arriving while migration putToStorage is in flight preserves legacyMigrationPending=true.
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f89-mig' } as never });
+      const f89MigScope = `markets_watchlist_v1:acct-f89-mig:${net}`;
+      const f89MigLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f89-mig:${net}`;
+      disk[f89MigScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: false };
+      disk[f89MigLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [906] };
+      let releaseMigPut!: () => void;
+      putMock.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            releaseMigPut = resolve;
+          })
+      );
+      const migH = isoStore.getState().hydrate({ accountPublicKey: 'acct-f89-mig', networkScope: net });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(releaseMigPut).toBeDefined();
+      extListener!({ [f89MigScope]: { newValue: 'corrupt-mid-put' } }, 'local');
+      releaseMigPut!();
+      await migH;
+      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f89-mig', networkScope: net });
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:906']);
+
+      // 15a-bis. Valid unmigrated payload arriving while field-write putToStorage is in flight preserves legacyMigrationPending=true.
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f89-put' } as never });
+      const f89PutScope = `markets_watchlist_v1:acct-f89-put:${net}`;
+      const f89PutLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f89-put:${net}`;
+      disk[f89PutScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: true };
+      disk[f89PutLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [907] };
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f89-put', networkScope: net });
+      let releaseFieldPut!: () => void;
+      putMock.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            releaseFieldPut = resolve;
+          })
+      );
+      const fieldPutToggle = isoStore.getState().toggleWatchlist('spot', 'inFlightStar');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(releaseFieldPut).toBeDefined();
+      extListener!(
+        {
+          [f89PutScope]: {
+            newValue: { version: 1, items: [], recentSearches: [], migratedPredictions: false }
+          }
+        },
+        'local'
+      );
+      releaseFieldPut!();
+      await fieldPutToggle;
+      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+      disk[f89PutScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: false };
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f89-put', networkScope: net });
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:907']);
+
+      // 15b. Direct unmigrated disk state (without onStorageChanged) prevents addRecentSearch from stamping migratedPredictions=true.
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f89-disk' } as never });
+      const f89DiskScope = `markets_watchlist_v1:acct-f89-disk:${net}`;
+      disk[f89DiskScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: true };
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f89-disk', networkScope: net });
+      disk[f89DiskScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: false };
+      await isoStore.getState().addRecentSearch('q1');
+      expect((disk[f89DiskScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(false);
+      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+
+      // 15c. Cross-tab onStorageChanged during suspended fetchFromStorage inside toggleWatchlist preserves crossTabSearch & unmigrated state.
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f89-fetch' } as never });
+      const f89FetchScope = `markets_watchlist_v1:acct-f89-fetch:${net}`;
+      disk[f89FetchScope] = { version: 1, items: [], recentSearches: ['staleSearch'], migratedPredictions: true };
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f89-fetch', networkScope: net });
+      let releaseF89Fetch!: (val: unknown) => void;
+      fetchMock.mockImplementationOnce(
+        () =>
+          new Promise<unknown>(resolve => {
+            releaseF89Fetch = resolve;
+          })
+      );
+      const toggle89 = isoStore.getState().toggleWatchlist('spot', 'localStar');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(releaseF89Fetch).toBeDefined();
+      extListener!(
+        {
+          [f89FetchScope]: {
+            newValue: {
+              version: 1,
+              items: [],
+              recentSearches: ['crossTabSearch'],
+              migratedPredictions: false
+            }
+          }
+        },
+        'local'
+      );
+      releaseF89Fetch!({
+        version: 1,
+        items: [],
+        recentSearches: ['staleSearch'],
+        migratedPredictions: true
+      });
+      await toggle89;
+      expect(disk[f89FetchScope]).toMatchObject({
+        recentSearches: ['crossTabSearch'],
+        migratedPredictions: false
+      });
+      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+
+      // 16. updateSnapshots debounces bursts and merges only metadata without clobbering cross-tab membership edits (F92).
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f92' } as never });
+      const f92Scope = `markets_watchlist_v1:acct-f92:${net}`;
+      disk[f92Scope] = {
+        version: 1,
+        items: [{ key: 'spot:btc', kind: 'spot', id: 'btc', addedAt: 1, snapshot: { title: 'BTC', priceText: '$1' } }],
+        recentSearches: [],
+        migratedPredictions: true
+      };
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f92', networkScope: net });
+      putMock.mockClear();
+      const s1 = isoStore.getState().updateSnapshots({ 'spot:btc': { title: 'BTC', priceText: '$10' } });
+      expect(isoStore.getState().items[0].snapshot?.priceText).toBe('$10');
+      const s2 = isoStore.getState().updateSnapshots({ 'spot:btc': { title: 'BTC', priceText: '$20' } });
+      const s3 = isoStore.getState().updateSnapshots({ 'spot:btc': { title: 'BTC', priceText: '$30' } });
+      expect(isoStore.getState().items[0].snapshot?.priceText).toBe('$30');
+      await Promise.all([s1, s2, s3]);
+      expect(putMock).toHaveBeenCalledTimes(1);
+      expect(
+        (disk[f92Scope] as { items: Array<{ snapshot?: { priceText?: string } }> }).items[0].snapshot?.priceText
+      ).toBe('$30');
+
+      // Cross-tab membership edit arriving while updateSnapshots fetchFromStorage is suspended must survive merge
+      let releaseF92Fetch!: (val: unknown) => void;
+      fetchMock.mockImplementationOnce(
+        () =>
+          new Promise<unknown>(resolve => {
+            releaseF92Fetch = resolve;
+          })
+      );
+      const s4 = isoStore.getState().updateSnapshots({ 'spot:btc': { title: 'BTC', priceText: '$40' } });
+      await new Promise(resolve => setTimeout(resolve, 180));
+      expect(releaseF92Fetch).toBeDefined();
+      const crossTabItems = [
+        { key: 'spot:cross', kind: 'spot', id: 'cross', addedAt: 2 },
+        { key: 'spot:btc', kind: 'spot', id: 'btc', addedAt: 1, snapshot: { title: 'BTC', priceText: '$30' } }
+      ];
+      disk[f92Scope] = { version: 1, items: crossTabItems, recentSearches: [], migratedPredictions: true };
+      extListener!(
+        {
+          [f92Scope]: {
+            newValue: { version: 1, items: crossTabItems, recentSearches: [], migratedPredictions: true }
+          }
+        },
+        'local'
+      );
+      releaseF92Fetch!(disk[f92Scope]);
+      await s4;
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:cross', 'spot:btc']);
+      expect(isoStore.getState().items.find(i => i.key === 'spot:btc')?.snapshot?.priceText).toBe('$40');
+      expect((disk[f92Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+        'spot:cross',
+        'spot:btc'
+      ]);
+
+      // 17. Explicit networkScope: null resets cached networkScope to getEffectiveNetworkName() cleanly (F93).
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f93' } as never });
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f93', networkScope: 'mainnet' });
+      expect(isoStore.getState().storageKey).toBe('markets_watchlist_v1:acct-f93:mainnet');
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f93', networkScope: null });
+      expect(isoStore.getState().storageKey).toBe(`markets_watchlist_v1:acct-f93:${net}`);
+      const registeredReread = (frontStorage.registerStorageReread as jest.Mock).mock.calls.at(-1)?.[0] as
+        | (() => Promise<void>)
+        | undefined;
+      expect(registeredReread).toBeDefined();
+      await registeredReread!();
+      expect(isoStore.getState().storageKey).toBe(`markets_watchlist_v1:acct-f93:${net}`);
     });
   });
 });

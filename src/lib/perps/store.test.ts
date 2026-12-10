@@ -1131,4 +1131,132 @@ describe('usePerpsStore', () => {
       }
     });
   });
+
+  it('merges cross-tab onChanged during pre-hydration write and avoids prefsHydrated false dip on deletion (F89 / F91)', async () => {
+    await jest.isolateModulesAsync(async () => {
+      let extListener:
+        | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+        | null = null;
+      const disk: Record<string, unknown> = {};
+      let holdGet!: (val: Record<string, unknown>) => void;
+      let holdNextGet = false;
+      const storageMock = {
+        local: {
+          get: jest.fn(async (keys: string[]) => {
+            if (holdNextGet) {
+              holdNextGet = false;
+              return new Promise<Record<string, unknown>>(resolve => {
+                holdGet = resolve;
+              });
+            }
+            const out: Record<string, unknown> = {};
+            for (const k of keys) if (k in disk) out[k] = disk[k];
+            return out;
+          }),
+          set: jest.fn(async (items: Record<string, unknown>) => {
+            Object.assign(disk, items);
+          }),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(
+            (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+              extListener = fn;
+            }
+          ),
+          removeListener: jest.fn()
+        }
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: storageMock,
+          runtime: { id: 'ext-perps-f89-f91', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      try {
+        const { usePerpsStore: isoStore } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-f89-perps' } as never });
+
+        storageMock.local.get.mockRejectedValueOnce(new Error('initial hydrate failed'));
+        await isoStore.getState().hydratePrefs();
+        expect(extListener).not.toBeNull();
+
+        // F89: Suspended write get preserves concurrent cross-tab onChanged updates
+        holdNextGet = true;
+        isoStore.getState().setProMode(true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(holdGet).toBeDefined();
+
+        extListener!(
+          {
+            [PERPS_PREFS_STORAGE_KEY]: {
+              newValue: { proMode: false, slippageBps: 333, acceptedTermsVersion: 'v-remote-perps' }
+            }
+          },
+          'local'
+        );
+        holdGet({ [PERPS_PREFS_STORAGE_KEY]: { proMode: false, slippageBps: 50, acceptedTermsVersion: '' } });
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(disk[PERPS_PREFS_STORAGE_KEY]).toMatchObject({
+          proMode: true,
+          slippageBps: 333,
+          acceptedTermsVersion: 'v-remote-perps'
+        });
+
+        // F91: Suspended pre-deletion write + newValue: undefined never flashes prefsHydrated=false and never blocks hydratePrefs
+        let releaseStalledGet!: (val: Record<string, unknown>) => void;
+        isoStore.getState().resetPrefs();
+        storageMock.local.get.mockRejectedValueOnce(new Error('leave prefsDiskHydrated false'));
+        await isoStore.getState().hydratePrefs();
+
+        const observedHydrated: boolean[] = [];
+        const unsub = isoStore.subscribe(s => {
+          observedHydrated.push(s.prefsHydrated);
+        });
+
+        storageMock.local.get.mockImplementationOnce(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              releaseStalledGet = resolve;
+            })
+        );
+        isoStore.getState().setSlippageBps(222);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(releaseStalledGet).toBeDefined();
+
+        delete disk[PERPS_PREFS_STORAGE_KEY];
+        extListener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: { slippageBps: 333 }, newValue: undefined } }, 'local');
+        unsub();
+        expect(observedHydrated.some(v => v === false)).toBe(false);
+        expect(isoStore.getState().prefsHydrated).toBe(true);
+        expect(isoStore.getState().slippageBps).toBe(PERPS_SLIPPAGE_DEFAULT_BPS);
+
+        // hydratePrefs resolves immediately even while releaseStalledGet has not settled yet
+        await isoStore.getState().hydratePrefs();
+        expect(isoStore.getState().prefsHydrated).toBe(true);
+
+        // Later settling of the superseded pre-deletion get cannot corrupt subsequent write tracking
+        releaseStalledGet({});
+        await new Promise(resolve => setTimeout(resolve, 0));
+        isoStore.getState().setSlippageBps(444);
+        await isoStore.getState().hydratePrefs();
+        expect(disk[PERPS_PREFS_STORAGE_KEY]).toMatchObject({ slippageBps: 444 });
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
 });

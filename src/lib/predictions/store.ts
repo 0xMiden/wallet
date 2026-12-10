@@ -434,6 +434,7 @@ function mutateAndPersistPrefs(
       ) {
         base = extractPrefsFromState(latestState);
       } else {
+        const startOnChangedSeq = sync.onChangedSeq;
         try {
           const res = await getStorageProvider().get([storageKey]);
           if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0) {
@@ -443,8 +444,12 @@ function mutateAndPersistPrefs(
             clearSettledDirtyPrefs(sync, Array.from(sync.dirtyPrefKeys), { ...sync.lastMutatedSeq }, enqueuedEpoch);
             return;
           }
-          const raw = res?.[storageKey];
-          base = isRecord(raw) ? normalizePredictionsPrefs(raw) : { ...DEFAULT_PREFS };
+          if (sync.onChangedSeq !== startOnChangedSeq) {
+            base = extractPrefsFromState(get());
+          } else {
+            const raw = res?.[storageKey];
+            base = isRecord(raw) ? normalizePredictionsPrefs(raw) : { ...DEFAULT_PREFS };
+          }
         } catch {
           clearSettledDirtyPrefs(sync, callKeys, callSeqSnapshot, enqueuedEpoch);
           return;

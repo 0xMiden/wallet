@@ -1135,8 +1135,39 @@ describe('Predictions Zustand store', () => {
         expect(isoPred.getState().slippageBps).toBe(100);
         expect(isoPred.getState().acceptedTermsVersion).toBe('v-cross');
 
-        // Also cover async writeChain mismatch guard (F87 / F78): enqueue while active on acct-f71, switch before storage.set
+        // Also cover async writeChain mismatch guard (F87 / F78 / F90):
+        // (1) Pre-storage.get abort (hydrated queue barrier -> switch wallet before second write starts)
         walletSpy.mockRestore();
+        let releaseBarrier!: () => void;
+        storageMock.local.set.mockImplementationOnce(
+          () =>
+            new Promise<void>(resolve => {
+              releaseBarrier = resolve;
+            })
+        );
+        isoPred.setState({ prefsScopeKey: keyF71, prefsHydratedScopeKey: keyF71, slippageBps: 100 });
+        isoPred.getState().setProMode(false);
+        isoPred.getState().setSlippageBps(222);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(releaseBarrier).toBeDefined();
+        const preGetSwitchSpy = jest.spyOn(isoWallet, 'getState').mockReturnValue({
+          ...isoWallet.getState(),
+          status: WS.Ready,
+          currentAccount: { publicKey: 'acct-other' } as never
+        });
+        try {
+          releaseBarrier();
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(storageMock.local.set).toHaveBeenCalledTimes(1);
+        } finally {
+          preGetSwitchSpy.mockRestore();
+        }
+        // After restoring acct-f71, dirtyPrefKeys must have been cleared so onChanged updates slippageBps.
+        capturedListener!({ [keyF71]: { newValue: { slippageBps: 555 } } }, 'local');
+        expect(isoPred.getState().slippageBps).toBe(555);
+
+        // (2) Post-storage.get abort: enqueue while active on acct-f71, switch before storage.set
+        storageMock.local.set.mockClear();
         let holdAsyncWriteGet!: (val: Record<string, unknown>) => void;
         storageMock.local.get.mockImplementationOnce(
           () =>
@@ -1160,6 +1191,9 @@ describe('Predictions Zustand store', () => {
         } finally {
           midWriteWalletSpy.mockRestore();
         }
+        // Restoring acct-f71 must allow subsequent onChanged events to update slippageBps (clearSettledDirtyPrefs).
+        capturedListener!({ [keyF71]: { newValue: { slippageBps: 777 } } }, 'local');
+        expect(isoPred.getState().slippageBps).toBe(777);
       } finally {
         walletSpy.mockRestore();
       }
@@ -1259,7 +1293,7 @@ describe('Predictions Zustand store', () => {
       let extListener:
         | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
         | null = null;
-      let releaseW1!: () => void;
+      let pendingRelease: (() => void) | null = null;
       const disk: Record<string, unknown> = {};
       const storageMock = {
         local: {
@@ -1270,9 +1304,9 @@ describe('Predictions Zustand store', () => {
           }),
           set: jest.fn((items: Record<string, unknown>) => {
             Object.assign(disk, items);
-            if (!releaseW1) {
+            if (pendingRelease === null) {
               return new Promise<void>(resolve => {
-                releaseW1 = resolve;
+                pendingRelease = resolve;
               });
             }
             return Promise.resolve();
@@ -1312,27 +1346,62 @@ describe('Predictions Zustand store', () => {
         const keyB = buildKey('acct-f84', 'mainnet');
         disk[keyA] = { proMode: false, slippageBps: 100 };
 
+        // Phase 1 (activePrefsEpoch += 1): Ensure hydrateConcurrent bypasses fast-path return (prefsDiskHydratedScopeKey !== keyA)
+        // and genuinely waits in while (sync.pendingWrites > 0), then verify extListener deletion aborts it without reading stale disk.
         isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f84' } as never });
+        storageMock.local.get.mockRejectedValueOnce(new Error('transient initial hydrate read failure'));
         await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' });
         expect(extListener).not.toBeNull();
+        expect(isoPred.getState().prefsScopeKey).toBe(keyA);
 
         isoPred.getState().setProMode(true);
         await new Promise(resolve => setTimeout(resolve, 0));
-        expect(releaseW1).toBeDefined();
+        expect(pendingRelease).not.toBeNull();
+        const releaseW1 = pendingRelease!;
 
         const hydrateConcurrent = isoPred
           .getState()
           .hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' });
-        delete disk[keyA];
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        // Leave stale { proMode: true } on disk; if activePrefsEpoch did NOT increment on deletion,
+        // hydrateConcurrent would resume after releaseW1 and clobber proMode back to true.
+        disk[keyA] = { proMode: true, slippageBps: 500 };
+        const getsBeforeRelease = storageMock.local.get.mock.calls.length;
         extListener!({ [keyA]: { oldValue: { proMode: false }, newValue: undefined } }, 'local');
         releaseW1();
         await hydrateConcurrent;
 
+        expect(storageMock.local.get).toHaveBeenCalledTimes(getsBeforeRelease);
         expect(isoPred.getState().proMode).toBe(false);
+
+        // Phase 2 (sync.pendingWrites = 0 + epoch-gated finally):
+        // Park a second write W2 on set, delete via extListener while W2 is still suspended,
+        // and verify keyB -> keyA hydratePrefs resolves BEFORE W2 ever finishes.
+        pendingRelease = null;
+        isoPred.getState().setProMode(true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(pendingRelease).not.toBeNull();
+        const releaseW2 = pendingRelease!;
+
+        delete disk[keyA];
+        extListener!({ [keyA]: { oldValue: { proMode: true }, newValue: undefined } }, 'local');
+        expect(isoPred.getState().proMode).toBe(false);
+
         await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'mainnet' });
         expect(isoPred.getState().prefsHydratedScopeKey).toBe(keyB);
         await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' });
         expect(isoPred.getState().prefsHydratedScopeKey).toBe(keyA);
+        expect(isoPred.getState().proMode).toBe(false);
+
+        // Allow superseded W2 to settle, then ensure a fresh post-deletion write still drains before hydratePrefs.
+        releaseW2();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        isoPred.getState().setSlippageBps(275);
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'mainnet' });
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' });
+        expect(isoPred.getState().slippageBps).toBe(275);
+        expect(disk[keyA]).toMatchObject({ slippageBps: 275 });
       } finally {
         jest.dontMock('lib/platform');
         jest.dontMock('lib/platform/storage-adapter');
@@ -1387,6 +1456,96 @@ describe('Predictions Zustand store', () => {
         await new Promise(resolve => setTimeout(resolve, 0));
 
         expect(disk[scopeKey]).toMatchObject({ slippageBps: 425 });
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
+  it('merges onChanged updates arriving while mutateAndPersistPrefs storage.get is suspended (F89)', async () => {
+    await jest.isolateModulesAsync(async () => {
+      let extListener:
+        | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+        | null = null;
+      const disk: Record<string, unknown> = {};
+      let holdGet!: (val: Record<string, unknown>) => void;
+      let holdNextGet = false;
+      const storageMock = {
+        local: {
+          get: jest.fn(async (keys: string[]) => {
+            if (holdNextGet) {
+              holdNextGet = false;
+              return new Promise<Record<string, unknown>>(resolve => {
+                holdGet = resolve;
+              });
+            }
+            const out: Record<string, unknown> = {};
+            for (const k of keys) if (k in disk) out[k] = disk[k];
+            return out;
+          }),
+          set: jest.fn(async (items: Record<string, unknown>) => {
+            Object.assign(disk, items);
+          }),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(
+            (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+              extListener = fn;
+            }
+          ),
+          removeListener: jest.fn()
+        }
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: storageMock,
+          runtime: { id: 'ext-pred-f89', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      try {
+        const { usePredictionsStore: isoPred, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        const { WalletStatus: WS } = await import('lib/shared/types');
+        const scopeKey = buildKey('acct-f89-pred', 'mainnet');
+
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f89-pred' } as never });
+        storageMock.local.get.mockRejectedValueOnce(new Error('initial hydrate failed'));
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f89-pred', networkScope: 'mainnet' });
+        expect(extListener).not.toBeNull();
+
+        holdNextGet = true;
+        isoPred.getState().setProMode(true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(holdGet).toBeDefined();
+
+        extListener!(
+          {
+            [scopeKey]: {
+              newValue: { proMode: false, slippageBps: 275, acceptedTermsVersion: 'v-remote' }
+            }
+          },
+          'local'
+        );
+        holdGet({ [scopeKey]: { proMode: false, slippageBps: 100, acceptedTermsVersion: '' } });
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(disk[scopeKey]).toMatchObject({
+          proMode: true,
+          slippageBps: 275,
+          acceptedTermsVersion: 'v-remote'
+        });
       } finally {
         jest.dontMock('lib/platform');
         jest.dontMock('lib/platform/storage-adapter');
