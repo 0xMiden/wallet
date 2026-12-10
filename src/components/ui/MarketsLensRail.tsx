@@ -278,10 +278,11 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
         return;
       }
 
-      const slides = animateSlide && shownAt.current !== null && shownAt.current !== value && !reduceMotion;
+      const lensChanged = shownAt.current !== null && shownAt.current !== value;
+      const slides = animateSlide && lensChanged && !reduceMotion;
       const first = slides ? el.getBoundingClientRect() : null;
+      if (lensChanged) setPressed(false);
       if (first) {
-        setPressed(false);
         cancelSpring(slot);
         slot.style.removeProperty('transform');
       }
