@@ -524,7 +524,7 @@ describe('PredictionsRoot', () => {
     expect(mockRuntime.refreshMarkets).toHaveBeenCalled();
   });
 
-  it('rounds portfolio equity and available Spot cash down cleanly without .toFixed(2) inflation', () => {
+  it('rounds portfolio equity and available Spot cash down cleanly without .toFixed(2) inflation', async () => {
     act(() => {
       const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
       usePredictionsStore.setState({
