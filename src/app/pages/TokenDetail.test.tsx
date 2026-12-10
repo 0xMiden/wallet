@@ -1498,32 +1498,34 @@ describe('TokenDetail', () => {
     });
 
     it('switches timeframes, firing haptics and re-running the kline query', () => {
+      const latestKlineQuery = () =>
+        mockUseRetryableSWR.mock.calls.filter(([key]) => Array.isArray(key) && key[0] === 'display-klines').at(-1);
       renderPage();
 
       // Default active timeframe is 1D.
-      expect(mockUseRetryableSWR).toHaveBeenLastCalledWith(
+      expect(latestKlineQuery()).toEqual([
         ['display-klines', '1D', null, 'ETH:binance'],
         expect.any(Function),
         expect.objectContaining({ dedupingInterval: 60_000 })
-      );
+      ]);
 
       // 1H -> covers the `tf === '1H'` branch of formatTooltipTime on re-render.
       fireEvent.click(screen.getByRole('radio', { name: '1H' }));
       expect(mockHapticSelection).toHaveBeenCalledTimes(1);
-      expect(mockUseRetryableSWR).toHaveBeenLastCalledWith(
+      expect(latestKlineQuery()).toEqual([
         ['display-klines', '1H', null, 'ETH:binance'],
         expect.any(Function),
         expect.anything()
-      );
+      ]);
 
       // 1W -> covers the else branch of formatTooltipTime (dd MMM).
       fireEvent.click(screen.getByRole('radio', { name: '1W' }));
       expect(mockHapticSelection).toHaveBeenCalledTimes(2);
-      expect(mockUseRetryableSWR).toHaveBeenLastCalledWith(
+      expect(latestKlineQuery()).toEqual([
         ['display-klines', '1W', null, 'ETH:binance'],
         expect.any(Function),
         expect.anything()
-      );
+      ]);
 
       // Every timeframe chip is present.
       for (const tf of ['1H', '1D', '1W', '1M', 'YTD']) {
