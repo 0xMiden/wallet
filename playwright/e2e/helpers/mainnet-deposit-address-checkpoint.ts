@@ -4,7 +4,8 @@
  * the spec broadcasts it. The next run restores the newest record and first finishes what it holds:
  *
  * - `funding-authorized`: the transfer may or may not be on chain. The chain decides: mined → `funded`; the nonce
- *   taken by another transaction or still free with no pending transfer → `unspent`.
+ *   used by another mined transaction → `unspent`; the nonce still free → it stays blocking, because the signed
+ *   transfer can still be included. Any transaction of the key at that nonce on that chain releases it.
  * - `funded`: the funds are at the relay address, and no batch moved them. The wallet cannot send them back from the
  *   relay address: the only way out is the bridge. Recovery opens the deposit-address form again and finishes the
  *   bridge.
@@ -357,9 +358,10 @@ export function carryDepositAddressCheckpoint(
  * The state of a `funding-authorized` leg on chain. `receipt` is the receipt status of the recorded hash (`missing`
  * when the chain has none); the nonces are the latest and pending transaction counts of the funder.
  * - a successful receipt: `funded`;
- * - a reverted receipt, or no receipt while a mined transaction holds the nonce: `unspent`;
- * - no receipt and no transaction of the funder pending at or above the nonce: `unspent` (the transfer was dropped);
- * - no receipt while the funder has a pending transaction: `pending` (read again later; send nothing new).
+ * - a reverted receipt, or no receipt while another mined transaction used the nonce: `unspent`;
+ * - no receipt while the nonce is not used: `pending` (the signed transfer can still be included, even when no node
+ *   holds it as pending; read again later, send nothing new).
+ * Read the nonces before the receipt, so that a transfer mined between the two reads is seen as `funded`.
  */
 export function fundingDisposition(args: {
   receipt: 'success' | 'reverted' | 'missing';
@@ -373,8 +375,7 @@ export function fundingDisposition(args: {
     case 'reverted':
       return 'unspent';
     case 'missing':
-      if (args.latestNonce > args.nonce) return 'unspent';
-      return args.pendingNonce > args.latestNonce ? 'pending' : 'unspent';
+      return args.latestNonce > args.nonce ? 'unspent' : 'pending';
   }
 }
 

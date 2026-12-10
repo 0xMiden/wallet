@@ -175,7 +175,7 @@ const FUNDING_CASES: FundingCase[] = [
   [{ receipt: 'success', nonce: 7, latestNonce: 8, pendingNonce: 8 }, 'funded'],
   [{ receipt: 'reverted', nonce: 7, latestNonce: 8, pendingNonce: 8 }, 'unspent'],
   [{ receipt: 'missing', nonce: 7, latestNonce: 8, pendingNonce: 8 }, 'unspent'],
-  [{ receipt: 'missing', nonce: 7, latestNonce: 7, pendingNonce: 7 }, 'unspent'],
+  [{ receipt: 'missing', nonce: 7, latestNonce: 7, pendingNonce: 7 }, 'pending'],
   [{ receipt: 'missing', nonce: 7, latestNonce: 7, pendingNonce: 8 }, 'pending']
 ];
 

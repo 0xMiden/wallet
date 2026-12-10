@@ -358,7 +358,9 @@ test('bridges one inbound leg of each relay route through the deposit address', 
     night.legs.push(entry);
     record();
     if (legOf(hash).phase === 'funding-authorized') {
-      const [receipt, nonces] = await Promise.all([readReceiptStatus(access, hash), readNonces(access, funder)]);
+      // In this order: a transfer mined between the reads then has a receipt, and is not taken for a replaced one.
+      const nonces = await readNonces(access, funder);
+      const receipt = await readReceiptStatus(access, hash);
       const disposition = fundingDisposition({
         receipt,
         nonce: open.funding.nonce,
@@ -367,7 +369,12 @@ test('bridges one inbound leg of each relay route through the deposit address', 
       });
       switch (disposition) {
         case 'pending':
+          // The signed transfer can still be included until its nonce is used. Nothing settles it here: the night
+          // names the nonce, and any transaction of the key at that nonce on that chain releases the leg.
           entry.outcome = 'funding transfer still pending';
+          entry.problems = [
+            `the funding transfer at nonce ${open.funding.nonce} on chain ${open.chainId} is not mined and its nonce is unused`
+          ];
           record();
           continue;
         case 'unspent':
