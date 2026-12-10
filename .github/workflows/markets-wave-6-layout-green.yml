@@ -17,6 +17,7 @@ jobs:
         with:
           ref: 7082c84c3895633dd65506042db284683d3c5c21
           persist-credentials: false
+          fetch-depth: 3
       - name: Verify frozen Markets source
         run: test "$(git rev-parse HEAD)" = "7082c84c3895633dd65506042db284683d3c5c21"
       - name: Use Node 22
