@@ -21,7 +21,7 @@ run-name: Red-before (${{ 'green' }}) ${{ 'a91ac12e962353dfadead6e82937c61221751
 
 on:
   push:
-    branches: [ci/bread-markets-w3-home-account-switch-20261210]
+    branches: [ci/bread-markets-w3-home-account-switch-20261210-v2]
 
 permissions:
   contents: read
@@ -238,7 +238,7 @@ jobs:
           // (a kill, a timeout) leaves no verdict even beside a JSON that names failures.
           let ok;
           if (loadErrors > 0 || missing.length > 0 || extra.length > 0) ok = false;
-          else if (process.env.EXPECT === 'green') ok = jestExit === 1 && r.numFailedTests > 0 && namedMatch;
+          else if (process.env.EXPECT === 'red') ok = jestExit === 1 && r.numFailedTests > 0 && namedMatch;
           else ok = jestExit === 0 && r.numFailedTests === 0 && r.numPassedTests > 0;
           out(ok ? 'Outcome matches the expectation.' : 'Outcome does NOT match the expectation.');
           process.exit(ok ? 0 : 1);
