@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 
+import { completePerpsOnboarding } from '../../e2e/helpers/perps-onboarding';
+
 import { collectScreenAudit, installClsObserver, markClsPhase, type ScreenAuditReport } from './a11y-audit';
 
 const OUTPUT_DIR = 'test-results/markets-visual';
@@ -16,6 +18,34 @@ async function snap(page: Page, filename: string): Promise<void> {
   const buffer = await page.screenshot({ path: outPath, animations: 'disabled', caret: 'hide' });
   await sharp(buffer).resize(1800, 1800, { fit: 'inside', withoutEnlargement: true }).toFile(outPath);
 }
+
+test('waits for late Perps onboarding on a fresh burner', async ({ page }) => {
+  await page.setContent(`
+    <main data-testid="perps-root">Loading</main>
+    <script>
+      const root = document.querySelector('main');
+      setTimeout(() => {
+        root.innerHTML = '<button data-testid="perps-enable-trigger">Enable</button>';
+        root.firstElementChild.onclick = () => {
+          root.innerHTML = '<div data-testid="perps-onboarding">' +
+            '<button data-testid="perps-onboarding-consent">Consent</button>' +
+            '<button data-testid="perps-onboarding-continue" disabled>Continue</button></div>';
+          const consent = root.querySelector('[data-testid="perps-onboarding-consent"]');
+          const submit = root.querySelector('[data-testid="perps-onboarding-continue"]');
+          consent.onclick = () => { submit.disabled = false; };
+          submit.onclick = () => {
+            root.innerHTML = '<span data-testid="perps-equity-value">$0.00</span>' +
+              '<button data-testid="perps-action-deposit">Deposit</button>';
+          };
+        };
+      }, 1_000);
+    </script>
+  `);
+  await completePerpsOnboarding(page);
+  await expect(page.getByTestId('perps-action-deposit'), 'late Perps onboarding accepted').toBeEnabled({
+    timeout: 2_000
+  });
+});
 
 test('captures unified Markets visual matrix and runs Grader v2.0 mechanical audit', async ({ page }) => {
   await installClsObserver(page);
