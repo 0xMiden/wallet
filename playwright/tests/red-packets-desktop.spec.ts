@@ -51,7 +51,7 @@ async function startDesktopStaticServer(distDir: string): Promise<{ url: string;
     const target =
       candidate.startsWith(root) && existsSync(candidate) && statSync(candidate).isFile()
         ? candidate
-        : join(root, 'index.html');
+        : join(root, 'desktop.html');
     const ext = extname(target).toLowerCase();
     res.writeHead(200, {
       'content-type': MIME_TYPES[ext] ?? 'application/octet-stream'
