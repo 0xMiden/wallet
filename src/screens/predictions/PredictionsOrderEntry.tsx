@@ -139,6 +139,8 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
 
   const outcome = useMemo(() => markets.find(m => m.outcomeId === outcomeId), [markets, outcomeId]);
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
+  const activeBurnerAddressRef = useRef(activeBurner?.address);
+  activeBurnerAddressRef.current = activeBurner?.address;
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
 
   useEffect(() => {
@@ -336,6 +338,11 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     if (!canSubmit || !venueClient || !activeBurner || !outcome || !accountPublicKey || submittingRef.current) return;
 
     const capturedAccountKey = accountPublicKey;
+    const capturedBurnerAddress = activeBurner.address;
+    const isStillCurrent = () =>
+      mountedRef.current &&
+      accountPublicKeyRef.current === capturedAccountKey &&
+      activeBurnerAddressRef.current === capturedBurnerAddress;
     submittingRef.current = true;
     setSubmitting(true);
     setErrorId(null);
@@ -369,7 +376,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
           approvalConfig.address,
           approvalConfig.feeBps
         );
-        if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+        if (!isStillCurrent()) return;
         setBuilderFeeConsent(approvalConfig.feeBps, activeBurner.address);
       }
 
@@ -387,13 +394,13 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
         closeOnly,
         builder: orderBuilder
       });
-      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      if (!isStillCurrent()) return;
 
       await refreshSnapshot(activeBurner.index, undefined, { force: true }).catch(() => undefined);
-      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      if (!isStillCurrent()) return;
       navigate('/predictions');
     } catch (err) {
-      if (mountedRef.current && accountPublicKeyRef.current === capturedAccountKey) {
+      if (isStillCurrent()) {
         const classified = classifyPredictionsError(err);
         setErrorId(classified.userErrorId);
         setErrorMsg(t(classified.userErrorId));

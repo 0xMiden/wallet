@@ -417,6 +417,143 @@ describe('PredictionsOrderEntry', () => {
     });
     expect(mockRefreshSnapshot).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
+
+    // Switching activeBurner while approveBuilderFee is pending blocks builder consent, placeOrder, refreshSnapshot, and navigate
+    jest.clearAllMocks();
+    act(() => {
+      usePredictionsStore.setState(prev => ({
+        ...prev,
+        burners: [
+          { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 },
+          { index: 1, address: '0x3333333333333333333333333333333333333333', alias: 'Alt', createdAt: 2 }
+        ],
+        activeBurnerIndex: 0,
+        burnerSnapshots: {
+          ...prev.burnerSnapshots,
+          1: {
+            ...prev.burnerSnapshots[0]!,
+            burnerIndex: 1,
+            address: '0x3333333333333333333333333333333333333333'
+          }
+        },
+        builderFeeConsentedBps: 0,
+        builderFeeConsentedByAddress: {}
+      }));
+    });
+    let resolveBurnerApprove!: () => void;
+    mockApproveBuilderFee.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveBurnerApprove = resolve;
+        })
+    );
+    const burnerApproveView = render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    const submit4 = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit4).toBeEnabled());
+    fireEvent.click(submit4, { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 1 });
+    });
+    await act(async () => {
+      resolveBurnerApprove();
+      await Promise.resolve();
+    });
+    expect(usePredictionsStore.getState().builderFeeConsentedByAddress).toEqual({});
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    burnerApproveView.unmount();
+
+    // Switching activeBurner while placeOrder is pending skips refreshSnapshot and navigate
+    jest.clearAllMocks();
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 0, builderFeeConsentedBps: 10 });
+    });
+    let resolveBurnerPlace!: (res: { status: string }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveBurnerPlace = resolve;
+        })
+    );
+    const burnerPlaceView = render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    const submit5 = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit5).toBeEnabled());
+    fireEvent.click(submit5, { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 1 });
+    });
+    await act(async () => {
+      resolveBurnerPlace({ status: 'ok' });
+      await Promise.resolve();
+    });
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    burnerPlaceView.unmount();
+
+    // Switching activeBurner while refreshSnapshot is pending suppresses navigate, and rejection while stale suppresses error UI
+    jest.clearAllMocks();
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 0, builderFeeConsentedBps: 10 });
+    });
+    let resolveBurnerRefresh!: () => void;
+    mockRefreshSnapshot.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveBurnerRefresh = resolve;
+        })
+    );
+    const burnerRefreshView = render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    const submit6 = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit6).toBeEnabled());
+    fireEvent.click(submit6, { detail: 0 });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledTimes(1));
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 1 });
+    });
+    await act(async () => {
+      resolveBurnerRefresh();
+      await Promise.resolve();
+    });
+    expect(navigate).not.toHaveBeenCalled();
+    burnerRefreshView.unmount();
+
+    jest.clearAllMocks();
+    act(() => {
+      usePredictionsStore.setState({
+        activeBurnerIndex: 0,
+        builderFeeConsentedBps: 0,
+        builderFeeConsentedByAddress: {}
+      });
+    });
+    let rejectBurnerApprove!: (err: Error) => void;
+    mockApproveBuilderFee.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectBurnerApprove = reject;
+        })
+    );
+    const burnerErrView = render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    const submit7 = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit7).toBeEnabled());
+    fireEvent.click(submit7, { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 1 });
+    });
+    await act(async () => {
+      rejectBurnerApprove(new Error('network blip'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('predictionsOrderSubmitFailed')).toBeNull();
+    burnerErrView.unmount();
   });
 
   it('unsubscribes L2 orderBook WS on pageActive=false and re-fetches plus re-subscribes on resume (F33)', async () => {
