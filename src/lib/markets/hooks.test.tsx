@@ -975,7 +975,9 @@ describe('markets privacy & public quote hooks', () => {
     expect(result.current.map(markets => markets[0]?.liveMidPrice)).toEqual(['120', '120']);
 
     for (const invalidMid of ['0', '-12', 'Infinity', 'unavailable']) {
-      act(() => usePerpsStore.getState().applyMids({ ETH: invalidMid }, { apiUrl, wsUrl: PERPS_DEFAULT_MAINNET_WS_URL }));
+      act(() =>
+        usePerpsStore.getState().applyMids({ ETH: invalidMid }, { apiUrl, wsUrl: PERPS_DEFAULT_MAINNET_WS_URL })
+      );
       expect(result.current).toEqual([[market], [market]]);
     }
     act(() => usePerpsStore.getState().applyMids({ ETH: '120' }, { apiUrl, wsUrl: PERPS_DEFAULT_MAINNET_WS_URL }));
