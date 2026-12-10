@@ -12,7 +12,7 @@ import { getIntercom } from 'lib/store';
 import { computePackId, limbsToBytes32 } from './crypto';
 import {
   ClaimPacketAlreadyClaimedError,
-  ClaimPacketDelegationForbiddenError,
+  ClaimPacketExpiredError,
   ClaimPacketPayloadError,
   ClaimPacketSpentError
 } from './errors';
@@ -102,6 +102,47 @@ async function hasActiveOrCompletedLocalClaim(existingPack: IClaimPacketRecord |
   return Boolean(txRow && txRow.status !== ITransactionStatus.Failed);
 }
 
+async function resolvePacketSlotAvailability(
+  reconstructedSlots: readonly ReconstructedPacketSlot[],
+  createdAtBlock: number,
+  reclaimHeight: number
+) {
+  const totalSlots = reconstructedSlots.length;
+  const statuses = await withClaimRpcClient(rpcClient =>
+    rpcClient
+      ? checkPacketSlotStatuses({
+          slots: reconstructedSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifierHex })),
+          createdAtBlock,
+          rpcClient
+        })
+      : Promise.resolve(undefined)
+  );
+
+  if (statuses && statuses.size > 0) {
+    const remainingSlots = reconstructedSlots.filter(s => !statuses.get(s.noteId.toLowerCase())?.isSpent).length;
+    if (remainingSlots > 0) {
+      // claim_packet.masm allows recipients to consume unspent notes even past reclaimHeight until reclaimed.
+      return { availability: { state: 'available', remainingSlots, totalSlots }, statuses };
+    }
+    const allSpentBeforeExpiry =
+      reclaimHeight > 0 &&
+      reconstructedSlots.every(s => {
+        const spentAt = statuses.get(s.noteId.toLowerCase())?.spentAtBlock;
+        return typeof spentAt === 'number' && spentAt < reclaimHeight;
+      });
+    if (!allSpentBeforeExpiry && reclaimHeight > 0 && (await getClaimPacketSyncHeight()) >= reclaimHeight) {
+      return { availability: { state: 'expired', remainingSlots: 0, totalSlots }, statuses };
+    }
+    return { availability: { state: 'all-claimed', remainingSlots: 0, totalSlots }, statuses };
+  }
+
+  if (reclaimHeight > 0 && (await getClaimPacketSyncHeight()) >= reclaimHeight) {
+    return { availability: { state: 'expired', remainingSlots: 0, totalSlots }, statuses };
+  }
+
+  return { availability: { state: 'available', remainingSlots: totalSlots, totalSlots }, statuses };
+}
+
 export async function inspectClaimPacketAvailability(
   payload: ParsedClaimLinkPayload
 ): Promise<ClaimPacketAvailability> {
@@ -116,31 +157,12 @@ export async function inspectClaimPacketAvailability(
     return { state: 'already-claimed', remainingSlots: 0, totalSlots: payload.slotCount };
   }
 
-  let remainingSlots = payload.slotCount;
-  const statuses = await withClaimRpcClient(rpcClient =>
-    rpcClient
-      ? checkPacketSlotStatuses({
-          slots: reconstructedSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifierHex })),
-          createdAtBlock: payload.createdAtBlock,
-          rpcClient
-        })
-      : Promise.resolve(undefined)
+  const { availability } = await resolvePacketSlotAvailability(
+    reconstructedSlots,
+    payload.createdAtBlock,
+    payload.reclaimHeight
   );
-  if (statuses) {
-    remainingSlots = reconstructedSlots.filter(s => !statuses.get(s.noteId.toLowerCase())?.isSpent).length;
-    if (remainingSlots === 0) {
-      return { state: 'all-claimed', remainingSlots: 0, totalSlots: payload.slotCount };
-    }
-  }
-
-  if (payload.reclaimHeight > 0) {
-    const syncHeight = await getClaimPacketSyncHeight();
-    if (syncHeight >= payload.reclaimHeight) {
-      return { state: 'expired', remainingSlots: 0, totalSlots: payload.slotCount };
-    }
-  }
-
-  return { state: 'available', remainingSlots, totalSlots: payload.slotCount };
+  return availability;
 }
 
 function toConsumeClaimLink(
@@ -260,7 +282,6 @@ export async function queueClaimRedPacketTransaction(params: {
   payload: ParsedClaimLinkPayload;
   displaySymbol?: string;
   displayDecimals?: number;
-  delegateTransaction?: boolean;
 }): Promise<{
   txId: string;
   packId: string;
@@ -268,10 +289,6 @@ export async function queueClaimRedPacketTransaction(params: {
   noteId: string;
   amount: bigint;
 }> {
-  if (params.delegateTransaction === true) {
-    throw new ClaimPacketDelegationForbiddenError();
-  }
-
   const reconstructedSlots = [];
   for (let i = 0; i < params.payload.slotCount; i++) {
     reconstructedSlots.push(await reconstructPacketSlotFromPayload(params.payload, i));
@@ -284,17 +301,21 @@ export async function queueClaimRedPacketTransaction(params: {
     throw new ClaimPacketAlreadyClaimedError();
   }
 
-  const statuses = await withClaimRpcClient(rpcClient =>
-    checkPacketSlotStatuses({
-      slots: reconstructedSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifierHex })),
-      createdAtBlock: params.payload.createdAtBlock,
-      rpcClient
-    })
+  const { availability, statuses } = await resolvePacketSlotAvailability(
+    reconstructedSlots,
+    params.payload.createdAtBlock,
+    params.payload.reclaimHeight
   );
+  if (availability.state === 'expired') {
+    throw new ClaimPacketExpiredError();
+  }
+  if (availability.state === 'all-claimed') {
+    throw new ClaimPacketSpentError();
+  }
 
-  const unclaimedIndices = reconstructedSlots
-    .filter(s => !statuses.get(s.noteId.toLowerCase())?.isSpent)
-    .map(s => s.slotIndex);
+  const unclaimedIndices = statuses
+    ? reconstructedSlots.filter(s => !statuses.get(s.noteId.toLowerCase())?.isSpent).map(s => s.slotIndex)
+    : reconstructedSlots.map(s => s.slotIndex);
 
   if (unclaimedIndices.length === 0) {
     throw new ClaimPacketSpentError();

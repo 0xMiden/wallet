@@ -126,9 +126,8 @@ describe('ClaimRedPacketScreen', () => {
     mockQueueClaim.mockResolvedValueOnce({ txId: 'claim-tx-1', packId: 'pack-1' });
     fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
     await waitFor(() => {
-      expect(mockQueueClaim).toHaveBeenLastCalledWith(
-        expect.objectContaining({ accountId: '0xclaimer', delegateTransaction: false })
-      );
+      expect(mockQueueClaim).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: '0xclaimer' }));
+      expect(mockQueueClaim.mock.calls.at(-1)?.[0]).not.toHaveProperty('delegateTransaction');
       expect(getPendingClaimLink()).toBeNull();
       expect(screen.getByTestId('claim-red-packet-success')).toBeInTheDocument();
     });

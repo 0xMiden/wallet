@@ -6,7 +6,7 @@ import { getIntercom } from 'lib/store';
 import { clearEphemeralClaimSecrets } from './ephemeral-secrets';
 import {
   ClaimPacketAlreadyClaimedError,
-  ClaimPacketDelegationForbiddenError,
+  ClaimPacketExpiredError,
   ClaimPacketPayloadError,
   ClaimPacketSpentError
 } from './errors';
@@ -138,7 +138,20 @@ jest.mock('./transport', () => ({
     amount: 100n,
     secretWord: { toU64s: () => [BigInt(i + 1), 2n, 3n, 4n] }
   })),
-  checkPacketSlotStatuses: jest.fn(async () => new Map()),
+  checkPacketSlotStatuses: jest.fn(
+    async ({ slots }: { slots: { noteId: string; nullifierHex: string }[] }) =>
+      new Map(
+        slots.map(s => [
+          s.noteId.toLowerCase(),
+          {
+            noteId: s.noteId.toLowerCase(),
+            nullifierHex: s.nullifierHex.toLowerCase(),
+            isCommitted: true,
+            isSpent: false
+          }
+        ])
+      )
+  ),
   withClaimRpcClient: <T>(read: (rpcClient: unknown) => Promise<T>) =>
     jest.requireActual<typeof import('./transport')>('./transport').withClaimRpcClient(read)
 }));
@@ -205,14 +218,6 @@ describe('claim-links queue orchestration', () => {
       keyBytes: new Uint8Array(16).fill(1)
     };
 
-    await expect(
-      queueClaimRedPacketTransaction({
-        accountId: '0xclaimer',
-        payload,
-        delegateTransaction: true
-      })
-    ).rejects.toThrow(ClaimPacketDelegationForbiddenError);
-
     const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.99);
     let claim;
     try {
@@ -256,8 +261,8 @@ describe('claim-links queue orchestration', () => {
     await Repo.transactions.update(claim.txId, { status: ITransactionStatus.Failed });
     jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
       new Map([
-        ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isSpent: true }],
-        ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isSpent: false }]
+        ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true }],
+        ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: false }]
       ])
     );
     const retriedClaim = await queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload });
@@ -334,7 +339,34 @@ describe('claim-links queue orchestration', () => {
     });
     expect(createdMainnet.packetRecord.packId).toBeTruthy();
 
+    // Invalid endpoint falls back gracefully when inspecting packet availability
+    expect(
+      await inspectClaimPacketAvailability({
+        version: 1,
+        mode: 'group',
+        network: 'mainnet',
+        equalSplit: true,
+        slotCount: 2,
+        slotIndex: 0,
+        createdAtBlock: 100,
+        reclaimHeight: 200,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        feeDustFaucetIdHex: FAUCET,
+        feeDustPerSlot: 20n,
+        amounts: [100n, 100n],
+        keyBytes: new Uint8Array(16).fill(2),
+        previewSymbol: 'USDCx',
+        previewDecimals: 6
+      })
+    ).toEqual({
+      state: 'available',
+      remainingSlots: 2,
+      totalSlots: 2
+    });
+
     // When RPC reports all slots spent, claiming throws ClaimPacketSpentError
+    mockGetRpcEndpoint.mockReturnValue('https://rpc.testnet.miden.io');
     (checkPacketSlotStatuses as jest.Mock).mockResolvedValueOnce(
       new Map([
         ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true }],
@@ -599,7 +631,7 @@ describe('claim-links queue orchestration', () => {
           slotCount: 1,
           slotIndex: 0,
           createdAtBlock: 10,
-          reclaimHeight: 50,
+          reclaimHeight: 200,
           senderAccountIdHex: SENDER,
           faucetIdHex: FAUCET,
           feeDustFaucetIdHex: '0x8888',
@@ -737,9 +769,7 @@ describe('claim-links queue orchestration', () => {
     order.length = 0;
     const queued = await queueClaimRedPacketTransaction({
       accountId: '0x111111111111111111111111111111',
-      payload: samplePayload,
-      rawSecretBytes: new Uint8Array(32).fill(5),
-      delegateTransaction: false
+      payload: samplePayload
     });
     expect([0, 1]).toContain(queued.slotIndex);
     expect(order).toEqual(['wasm-ready', 'rpc-new', 'rpc-free']);
@@ -782,5 +812,95 @@ describe('claim-links queue orchestration', () => {
       })
     ).rejects.toThrow('rpc transient read error');
     expect(order).toEqual(['wasm-ready', 'rpc-new', 'rpc-free']);
+  });
+
+  it('distinguishes expired/reclaimed from all-claimed and allows claiming RPC-confirmed unspent slots past reclaimHeight', async () => {
+    const expiryPayload = {
+      version: 1 as const,
+      mode: 'group' as const,
+      network: 'testnet' as const,
+      equalSplit: true,
+      slotCount: 2,
+      slotIndex: 0,
+      createdAtBlock: 100,
+      reclaimHeight: 200,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      amounts: [100n, 100n],
+      keyBytes: new Uint8Array(16).fill(18)
+    };
+
+    const slotEntry = (noteId: string, nullifierHex: string, isSpent: boolean, spentAtBlock?: number) => ({
+      noteId,
+      nullifierHex,
+      isCommitted: true,
+      isSpent,
+      ...(spentAtBlock === undefined ? {} : { spentAtBlock })
+    });
+
+    // Sync height is past reclaimHeight (250 >= 200), yet RPC reports 1 slot still unspent -> available per claim_packet.masm
+    mockIntercomRequest.mockResolvedValue({
+      type: WalletMessageType.GetClaimPacketSyncHeightResponse,
+      syncHeight: 250
+    } as never);
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
+      new Map([
+        ['0xnote0', slotEntry('0xnote0', '0xnull0', true, 150)],
+        ['0xnote1', slotEntry('0xnote1', '0xnull1', false)]
+      ])
+    );
+    expect(await inspectClaimPacketAvailability(expiryPayload)).toEqual({
+      state: 'available',
+      remainingSlots: 1,
+      totalSlots: 2
+    });
+
+    // All slots spent BEFORE reclaimHeight -> all-claimed even after reclaimHeight passes
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
+      new Map([
+        ['0xnote0', slotEntry('0xnote0', '0xnull0', true, 150)],
+        ['0xnote1', slotEntry('0xnote1', '0xnull1', true, 199)]
+      ])
+    );
+    expect(await inspectClaimPacketAvailability(expiryPayload)).toEqual({
+      state: 'all-claimed',
+      remainingSlots: 0,
+      totalSlots: 2
+    });
+
+    // Any slot spent AT/AFTER reclaimHeight (reclaimed) -> expired in both inspect and queueClaim
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
+      new Map([
+        ['0xnote0', slotEntry('0xnote0', '0xnull0', true, 150)],
+        ['0xnote1', slotEntry('0xnote1', '0xnull1', true, 200)]
+      ])
+    );
+    expect(await inspectClaimPacketAvailability(expiryPayload)).toEqual({
+      state: 'expired',
+      remainingSlots: 0,
+      totalSlots: 2
+    });
+
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
+      new Map([
+        ['0xnote0', slotEntry('0xnote0', '0xnull0', true, 150)],
+        ['0xnote1', slotEntry('0xnote1', '0xnull1', true, 200)]
+      ])
+    );
+    await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload: expiryPayload })).rejects.toThrow(
+      ClaimPacketExpiredError
+    );
+
+    // Offline (MIDEN_USE_MOCK_CLIENT=true) past reclaimHeight -> ClaimPacketExpiredError
+    const prevMock = process.env.MIDEN_USE_MOCK_CLIENT;
+    process.env.MIDEN_USE_MOCK_CLIENT = 'true';
+    try {
+      await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload: expiryPayload })).rejects.toThrow(
+        ClaimPacketExpiredError
+      );
+    } finally {
+      if (prevMock === undefined) delete process.env.MIDEN_USE_MOCK_CLIENT;
+      else process.env.MIDEN_USE_MOCK_CLIENT = prevMock;
+    }
   });
 });

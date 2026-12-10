@@ -103,8 +103,7 @@ export const ClaimRedPacketScreen: FC = () => {
     try {
       const result = await queueClaimRedPacketTransaction({
         accountId: account.publicKey,
-        payload: parsedPayload,
-        delegateTransaction: false
+        payload: parsedPayload
       });
       clearPendingClaimLink();
       setClaimedTxId(result.txId);
