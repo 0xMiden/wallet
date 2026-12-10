@@ -1643,6 +1643,30 @@
     "message": "Cor do cartão",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Design do cartão",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Liso",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Gravado",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Escovado",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Fosco",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Logo",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Trava",
     "englishSource": "Lock"

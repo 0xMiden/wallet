@@ -1643,6 +1643,30 @@
     "message": "カードの色",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "カードのデザイン",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "無地",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "エッチング",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "ヘアライン",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "フロスト",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "ロゴ",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "ロック",
     "englishSource": "Lock"

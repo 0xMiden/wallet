@@ -1643,6 +1643,30 @@
     "message": "Kart Rengi",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Kart tasarımı",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Düz",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Gravürlü",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Fırçalanmış",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Buzlu",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Logo",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Kilit",
     "englishSource": "Lock"

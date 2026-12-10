@@ -1643,6 +1643,30 @@
     "message": "卡片颜色",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "卡片设计",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "纯色",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "蚀刻",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "拉丝",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "磨砂",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "标志",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "锁",
     "englishSource": "Lock"

@@ -1644,6 +1644,30 @@
     "message": "Kartenfarbe",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Kartendesign",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Schlicht",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Graviert",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Gebürstet",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Mattiert",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Logo",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Schloss",
     "englishSource": "Lock"

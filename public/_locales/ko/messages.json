@@ -1643,6 +1643,30 @@
     "message": "카드 색상",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "카드 디자인",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "기본",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "에칭",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "브러시드",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "프로스트",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "로고",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "잠금",
     "englishSource": "Lock"

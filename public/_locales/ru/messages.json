@@ -1645,6 +1645,30 @@
     "message": "Цвет карты",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Дизайн карты",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Без узора",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Гравировка",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Шлифовка",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Матовая",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Логотип",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Блокировка",
     "englishSource": "Lock"

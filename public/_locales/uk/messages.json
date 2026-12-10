@@ -1643,6 +1643,30 @@
     "message": "Колір картки",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Дизайн картки",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Без візерунка",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Гравіювання",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Шліфування",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Матова",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Логотип",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Замок",
     "englishSource": "Lock"

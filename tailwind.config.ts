@@ -258,6 +258,11 @@ export default {
       backgroundImage: {
         // The balance card's top-left light, over the card's own color.
         'balance-glow': 'var(--surface-balance-glow)',
+        'balance-etch': 'var(--surface-balance-etch)',
+        'balance-sheen': 'var(--surface-balance-sheen)',
+        'balance-brushed': 'var(--surface-balance-brushed)',
+        'balance-frost': 'var(--surface-balance-frost)',
+        'balance-grain': 'var(--surface-balance-grain)',
         // The chunky key's gloss, over its page color.
         'chunky-gloss': 'var(--ds-chunky-gloss)'
       },

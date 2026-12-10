@@ -4,7 +4,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import { hapticLight } from 'lib/mobile/haptics';
 import { setCardColor, useCardColor } from 'lib/settings/card-color';
-import { CARD_COLORS } from 'lib/settings/constants';
+import { setCardDesign, useCardDesign } from 'lib/settings/card-design';
+import { CARD_COLORS, CARD_DESIGNS } from 'lib/settings/constants';
 import { navigate } from 'lib/woozie';
 
 import AccountsDrawerDefault, { AccountsDrawer } from './AccountsDrawer';
@@ -36,6 +37,11 @@ jest.mock('lib/settings/card-color', () => ({
   useCardColor: jest.fn(() => 'slate')
 }));
 
+jest.mock('lib/settings/card-design', () => ({
+  setCardDesign: jest.fn(),
+  useCardDesign: jest.fn(() => 'etched')
+}));
+
 // CARD_COLOR_BG is a plain className map shared with the BalanceCard; mock the
 // module so the whole BalanceCard render tree isn't dragged in.
 jest.mock('./BalanceCard', () => ({
@@ -45,7 +51,8 @@ jest.mock('./BalanceCard', () => ({
     blue: 'bg-card-blue',
     green: 'bg-card-green',
     purple: 'bg-card-purple'
-  }
+  },
+  CardDesignLayers: ({ design }: { design: string }) => <span data-testid="design-layers" data-design={design} />
 }));
 
 jest.mock('lib/ui/drawer', () => ({
@@ -71,6 +78,14 @@ jest.mock('lib/ui/drawer', () => ({
 }));
 
 const mockedUseCardColor = useCardColor as jest.Mock;
+const mockedUseCardDesign = useCardDesign as jest.Mock;
+const DESIGN_LABEL: Record<string, string> = {
+  blank: 'cardDesignBlank',
+  etched: 'cardDesignEtched',
+  brushed: 'cardDesignBrushed',
+  frosted: 'cardDesignFrosted',
+  logo: 'cardDesignLogo'
+};
 
 const renderDrawer = (props: Partial<React.ComponentProps<typeof AccountsDrawer>> = {}) =>
   render(<AccountsDrawer open onOpenChange={jest.fn()} {...props} />);
@@ -107,11 +122,12 @@ describe('AccountsDrawer', () => {
     expect(screen.getByTestId('drawer').getAttribute('data-open')).toBe('false');
   });
 
-  it('renders the title, card-color label, and the Settings action only', () => {
+  it('renders the title, card-color and card-design labels, and the Settings action only', () => {
     renderDrawer();
 
     expect(screen.getByTestId('drawer-title').textContent).toBe('accounts');
     expect(screen.getByText('cardColor')).toBeTruthy();
+    expect(screen.getByText('cardDesign')).toBeTruthy();
     expect(screen.getByText('settings')).toBeTruthy();
     // The wallet holds one account, so the private-key import row is gone.
     expect(screen.queryByText('importAccount')).toBeNull();
@@ -142,20 +158,63 @@ describe('AccountsDrawer', () => {
     });
   });
 
-  it('marks only the selected color as pressed and shows its checkmark', () => {
+  it('marks only the selected color as pressed and rings it', () => {
     mockedUseCardColor.mockReturnValue('blue');
     renderDrawer();
 
     const selected = screen.getByRole('button', { name: 'blue' });
     expect(selected.getAttribute('aria-pressed')).toBe('true');
-    // The checkmark icon lives inside the selected swatch only.
-    expect(selected.querySelector('[data-name="Checkmark"]')).not.toBeNull();
+    expect(selected.className).toContain('ring-ink');
 
     CARD_COLORS.filter(c => c !== 'blue').forEach(color => {
       const other = screen.getByRole('button', { name: color });
       expect(other.getAttribute('aria-pressed')).toBe('false');
-      expect(other.querySelector('[data-name="Checkmark"]')).toBeNull();
+      expect(other.className).not.toContain('ring-ink');
     });
+  });
+
+  it('renders one named design tile per card design, in the picked color, wearing its design', () => {
+    mockedUseCardColor.mockReturnValue('green');
+    renderDrawer();
+
+    CARD_DESIGNS.forEach(design => {
+      const tile = screen.getByRole('button', { name: DESIGN_LABEL[design] });
+      expect(tile.textContent).toContain(DESIGN_LABEL[design]);
+      expect(tile.querySelector('.bg-card-green')).not.toBeNull();
+      expect(tile.querySelector(`[data-design="${design}"]`)).not.toBeNull();
+    });
+  });
+
+  it('marks only the selected design as pressed and rings its card', () => {
+    mockedUseCardDesign.mockReturnValue('logo');
+    renderDrawer();
+
+    CARD_DESIGNS.forEach(design => {
+      const tile = screen.getByRole('button', { name: DESIGN_LABEL[design] });
+      const selected = design === 'logo';
+      expect(tile.getAttribute('aria-pressed')).toBe(String(selected));
+      expect(tile.querySelector('.ring-ink') !== null).toBe(selected);
+    });
+  });
+
+  it('does nothing when the already-selected design is clicked', () => {
+    mockedUseCardDesign.mockReturnValue('etched');
+    renderDrawer();
+
+    fireEvent.click(screen.getByRole('button', { name: 'cardDesignEtched' }));
+
+    expect(hapticLight).not.toHaveBeenCalled();
+    expect(setCardDesign).not.toHaveBeenCalled();
+  });
+
+  it('persists the design and fires haptics when a new design is clicked', () => {
+    mockedUseCardDesign.mockReturnValue('etched');
+    renderDrawer();
+
+    fireEvent.click(screen.getByRole('button', { name: 'cardDesignBlank' }));
+
+    expect(hapticLight).toHaveBeenCalledTimes(1);
+    expect(setCardDesign).toHaveBeenCalledWith('blank');
   });
 
   it('does nothing when the already-selected color is clicked', () => {

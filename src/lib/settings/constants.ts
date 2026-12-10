@@ -40,6 +40,12 @@ export type CardColor = 'slate' | 'orange' | 'blue' | 'green' | 'purple';
 export const CARD_COLORS: CardColor[] = ['slate', 'orange', 'blue', 'green', 'purple'];
 export const DEFAULT_CARD_COLOR: CardColor = 'slate';
 
+/** The balance card's finish, picked beside its colour in the Accounts sheet. */
+export const CARD_DESIGN_STORAGE_KEY = 'balance_card_design';
+export type CardDesign = 'blank' | 'etched' | 'brushed' | 'frosted' | 'logo';
+export const CARD_DESIGNS: CardDesign[] = ['blank', 'etched', 'brushed', 'frosted', 'logo'];
+export const DEFAULT_CARD_DESIGN: CardDesign = 'etched';
+
 /**
  * Which view the Activity tab opens in: the flat, date-grouped feed, or one row per counterparty
  * or category. A per-device display preference, like the theme and the balance card's colour, so
