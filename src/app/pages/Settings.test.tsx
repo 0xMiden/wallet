@@ -698,7 +698,7 @@ describe('Settings page - root menu (non-guardian)', () => {
 
     expect(mockOpenExternalUrl).toHaveBeenCalledTimes(1);
     expect(mockOpenExternalUrl).toHaveBeenCalledWith({
-      url: 'https://cmuv78o9w003x5ebpyha3cf6p.zapier.app/page',
+      url: 'https://support.miden.xyz/contact/',
       title: 'Send feedback'
     });
   });
