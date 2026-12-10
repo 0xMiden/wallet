@@ -1,8 +1,5 @@
 /* eslint-disable no-empty-pattern -- Playwright parses the fixture function's source and requires
    the object destructuring pattern in its first argument; `async ({}, use)` is the required idiom. */
-import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import {
   type Address,
   createPublicClient,
@@ -18,6 +15,11 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { sepolia } from 'viem/chains';
 
 import { expect, test as base } from './two-wallets';
+import {
+  defaultExtensionPath,
+  extensionIdForDirectory,
+  extensionOrigin as harnessExtensionOrigin
+} from '../harness/wallet-api-dev-server';
 import { FakeBridgeConfig, fetchPublishedDocument } from '../helpers/fake-bridge-config';
 import { type LocalEvmRelay, startLocalEvmRelay } from '../helpers/local-evm-relay';
 import {
@@ -50,7 +52,6 @@ export const RELAY_PORT = 8788;
 
 /** The public Sepolia node. `E2E_SEPOLIA_RPC_URL` replaces it for the relay and the Node reads, not for the wallet. */
 const PUBLIC_SEPOLIA_RPC_URL = 'https://ethereum-sepolia-rpc.publicnode.com';
-const ROOT_DIR = path.resolve(__dirname, '../../..');
 
 /** The Sepolia RPC of the relay and of the Node reads. It can hold an API key, so no log shows it. */
 function sepoliaRpcUrl(): string {
@@ -58,25 +59,11 @@ function sepoliaRpcUrl(): string {
 }
 
 /**
- * Chrome's id of the unpacked extension that the two-wallet fixture loads. With a manifest `key`, the id comes from the
- * key; without one, from the absolute path of the folder (symbolic links resolved). Each 4-bit value of the first 16
- * bytes of the SHA-256 becomes a letter from a to p. The relay must allow this origin before a wallet starts.
+ * The extension origin that the relay allows, from the folder that the two-wallet fixture loads. The id rule is the
+ * harness's own (`wallet-api-dev-server.ts`), which the multi-device Worker uses too; the build has no manifest `key`.
  */
-export function unpackedExtensionId(extensionPath: string): string {
-  const manifest: unknown = JSON.parse(fs.readFileSync(path.join(extensionPath, 'manifest.json'), 'utf8'));
-  const key = typeof manifest === 'object' && manifest !== null ? Reflect.get(manifest, 'key') : undefined;
-  const source = typeof key === 'string' ? Buffer.from(key, 'base64') : Buffer.from(fs.realpathSync(extensionPath));
-  return createHash('sha256')
-    .update(source)
-    .digest('hex')
-    .slice(0, 32)
-    .replace(/[0-9a-f]/g, digit => String.fromCharCode(parseInt(digit, 16) + 97));
-}
-
-/** The extension origin that the relay allows, from the folder that the two-wallet fixture loads. */
 export function extensionOrigin(): string {
-  const extensionPath = process.env.EXTENSION_DIST ?? path.join(ROOT_DIR, 'dist', 'chrome_unpacked');
-  return `chrome-extension://${unpackedExtensionId(extensionPath)}`;
+  return harnessExtensionOrigin(extensionIdForDirectory(defaultExtensionPath()));
 }
 
 /** The account of the suite key on Sepolia. The key stays in the fixture. */
