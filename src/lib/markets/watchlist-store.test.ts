@@ -141,6 +141,56 @@ describe('markets watchlist store', () => {
     }
   );
 
+  it('does not finish a pending legacy migration from a removed primary baseline', async () => {
+    const accountPublicKey = 'acct-default';
+    const networkScope = getEffectiveNetworkName();
+    const key = buildWatchlistStorageKey(accountPublicKey, networkScope);
+    const legacyKey = `${PREDICTIONS_PREFS_STORAGE_KEY}:${accountPublicKey}:${networkScope}`;
+    const provider = getStorageProvider();
+    const previous = { key: 'predictions:81', kind: 'predictions', id: '81', addedAt: 100 };
+    await provider.set({
+      [legacyKey]: { watchlist: [81, 82] },
+      [key]: { version: 1, items: [previous], recentSearches: [], migratedPredictions: false }
+    });
+    mockStorageProvider.set.mockRejectedValueOnce(new Error('migration write failed'));
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey, networkScope });
+    expect(useMarketsWatchlistStore.getState().legacyMigrationPending).toBe(true);
+    expect(useMarketsWatchlistStore.getState().items.map(item => item.key)).toEqual([
+      'predictions:81',
+      'predictions:82'
+    ]);
+    mockStorageProvider.set.mockImplementationOnce(async () => {
+      await provider.remove([key]);
+      throw new Error('migration retry failed');
+    });
+    await useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'BTC');
+    expect((await provider.get([key]))[key]).toMatchObject({ migratedPredictions: false });
+  });
+
+  it.each(['deleted', 'replaced'])('restores the %s disk baseline when a watchlist put fails', async change => {
+    const accountPublicKey = 'acct-default';
+    const networkScope = getEffectiveNetworkName();
+    const key = buildWatchlistStorageKey(accountPublicKey, networkScope);
+    const provider = getStorageProvider();
+    const oldItem = { key: 'perps:OLD', kind: 'perps', id: 'OLD', addedAt: 100 };
+    const peerItem = { key: 'perps:PEER', kind: 'perps', id: 'PEER', addedAt: 100 };
+    await provider.set({ [key]: { version: 1, items: [oldItem], recentSearches: [], migratedPredictions: true } });
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey, networkScope });
+    if (change === 'deleted') await provider.remove([key]);
+    else
+      await provider.set({
+        [key]: { version: 1, items: [peerItem], recentSearches: ['peer'], migratedPredictions: false }
+      });
+
+    mockStorageProvider.set.mockRejectedValueOnce(new Error('local search put failed'));
+    await useMarketsWatchlistStore.getState().addRecentSearch('unpersisted');
+    expect(useMarketsWatchlistStore.getState()).toMatchObject({
+      items: change === 'deleted' ? [] : [peerItem],
+      recentSearches: change === 'deleted' ? [] : ['peer'],
+      legacyMigrationPending: true
+    });
+  });
+
   it('leaves migration pending when a previously persisted watchlist disappears without a notification', async () => {
     const accountPublicKey = 'acct-default';
     const networkScope = getEffectiveNetworkName();
@@ -181,6 +231,49 @@ describe('markets watchlist store', () => {
     await hydration;
     expect(useMarketsWatchlistStore.getState().isWatchlisted('perps', 'BTC')).toBe(true);
     expect(useMarketsWatchlistStore.getState().legacyMigrationPending).toBe(true);
+  });
+
+  it('keeps the locked rollback baseline when an older listener-retry read completes afterward', async () => {
+    const scope = { accountPublicKey: 'acct-default', networkScope: getEffectiveNetworkName() };
+    const key = buildWatchlistStorageKey(scope.accountPublicKey, scope.networkScope);
+    const stale = {
+      version: 1,
+      migratedPredictions: true,
+      items: [{ key: 'perps:OLD', kind: 'perps', id: 'OLD', addedAt: 100 }],
+      recentSearches: ['old']
+    };
+    const replacement = {
+      ...stale,
+      migratedPredictions: false,
+      items: [{ key: 'perps:NEW', kind: 'perps', id: 'NEW', addedAt: 200 }],
+      recentSearches: ['new']
+    };
+    const provider = getStorageProvider();
+    await provider.set({ [key]: stale });
+    const store = useMarketsWatchlistStore.getState();
+    await store.hydrate(scope);
+    useMarketsWatchlistStore.setState({ storageListenerPending: true });
+    let releaseRead!: (value: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseRead = resolve;
+        })
+    );
+    const hydration = store.hydrate(scope);
+    expect(releaseRead).toBeDefined();
+
+    await provider.set({ [key]: replacement });
+    mockStorageProvider.set.mockRejectedValueOnce(new Error('local search write rejected'));
+    await store.addRecentSearch('unpersisted');
+    releaseRead({ [key]: stale });
+    await hydration;
+
+    expect(useMarketsWatchlistStore.getState()).toMatchObject({
+      items: replacement.items,
+      recentSearches: replacement.recentSearches,
+      legacyMigrationPending: true
+    });
   });
 
   it('keeps a peer replacement snapshot while a refresh waits for watchlist hydration', async () => {
