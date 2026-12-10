@@ -8,6 +8,7 @@ import {
   perpsCloseOnlyAvailability,
   perpsTradeAvailability,
   predictionsTradeAvailability,
+  resolvePerpsAvailability,
   resolvePredictionsAvailability,
   type FeatureAvailability
 } from './availability';
@@ -578,6 +579,35 @@ describe('Predictions dual availability (trade vs Close-Only & resolvePrediction
       recoveryAvailable: false,
       configResolved: true
     });
+  });
+
+  it('pins missing-section configResolved and omits Perps recoveryAvailable', () => {
+    const perps = marketReady('perps', true);
+    const predictions = marketReady('predictions', true);
+    if (!perps.config || !predictions.config) throw new Error('missing config');
+    delete perps.config.perps;
+    delete predictions.config.predictions;
+
+    const checking = { hasAnyExposure: true, exposureChecking: true, platform: 'extension' } as const;
+    const unavailable = {
+      tradeAvailability: { state: 'unavailable', reason: 'not-configured' },
+      closeOnlyAvailability: { state: 'unavailable', reason: 'not-configured' },
+      tradeAvailable: false,
+      closeOnly: false
+    };
+    const perpsChecking = resolvePerpsAvailability(perps, checking);
+    const perpsResolved = resolvePerpsAvailability(perps, { ...checking, exposureChecking: false });
+
+    expect(perpsChecking).toMatchObject({ ...unavailable, canOpenPerps: false, configResolved: false });
+    expect(perpsResolved).toMatchObject({ ...unavailable, canOpenPerps: false, configResolved: true });
+    expect(resolvePredictionsAvailability(predictions, checking)).toMatchObject({
+      ...unavailable,
+      canOpenPredictions: false,
+      recoveryAvailable: false,
+      configResolved: true
+    });
+    expect(perpsResolved).not.toHaveProperty('recoveryAvailable');
+    expect(perpsChecking).not.toHaveProperty('recoveryAvailable');
   });
 
   it('guards configResolved and closeOnly independently without geoPending masking', () => {
