@@ -14,7 +14,7 @@ import { buildPerpsInfoClient } from 'lib/perps/info-client';
 import { computeDistanceToLiqPct } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
 import { fetchBurnerAccountSnapshot } from 'lib/perps/use-perps-exposure-bootstrap';
-import { isExtension, isMobile } from 'lib/platform';
+import { isDesktop, isExtension, isMobile } from 'lib/platform';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { fetchPredictionBurnerAccountSnapshot } from 'lib/predictions/use-predictions-exposure-bootstrap';
@@ -45,7 +45,12 @@ import {
   PERPS_URGENT_DISTANCE_PCT
 } from './constants';
 import { tAlert } from './copy';
-import { dispatchAlertEvent, ingestRemoteInboxItem, setAlertsRuntimeContext } from './dispatcher';
+import {
+  dispatchAlertEvent,
+  ingestRemoteInboxItem,
+  notifyIngestedAlertEvent,
+  setAlertsRuntimeContext
+} from './dispatcher';
 import {
   buildMarginHealthDispatch,
   evaluatePerpsPctRule,
@@ -522,9 +527,11 @@ export function useAlertsCoordinator(): void {
 
     const infoClient = buildPerpsInfoClient({ apiUrl: perpsConfig.apiUrl });
     let cancelled = false;
+    let inFlight = false;
 
     const pollOnce = async () => {
-      if (cancelled || usePerpsStore.getState().feedStale) return;
+      if (cancelled || inFlight || usePerpsStore.getState().feedStale) return;
+      inFlight = true;
       try {
         const mids = await infoClient.fetchAllMids();
         if (cancelled || usePerpsStore.getState().feedStale) return;
@@ -564,6 +571,8 @@ export function useAlertsCoordinator(): void {
         }
       } catch {
         // Non-fatal off-tab background poll failure
+      } finally {
+        inFlight = false;
       }
     };
 
@@ -606,14 +615,16 @@ export function useAlertsCoordinator(): void {
       signer: buildWalletPredictionsSigner()
     });
     let cancelled = false;
+    let inFlight = false;
 
     const pollOnce = async () => {
-      if (cancelled) return;
+      if (cancelled || inFlight) return;
+      inFlight = true;
       try {
         const marketSnap = await client.fetchMarkets();
         if (cancelled) return;
+        usePredictionsStore.getState().applyMarkets(marketSnap.outcomes, marketSnap.groups);
         const predStore = usePredictionsStore.getState();
-        predStore.applyMarkets(marketSnap.outcomes, marketSnap.groups);
         if (predictionsHasExposure && predStore.burners.length > 0) {
           for (const burner of predStore.burners.slice(0, MAX_OFF_TAB_BURNERS)) {
             if (cancelled) break;
@@ -659,6 +670,8 @@ export function useAlertsCoordinator(): void {
         }
       } catch {
         // Non-fatal off-tab background poll failure
+      } finally {
+        inFlight = false;
       }
     };
 
@@ -692,12 +705,12 @@ export function useAlertsCoordinator(): void {
     const eligible = isRemoteAlertsEligible(context);
 
     if (!eligible) {
-      if (remoteSyncState.profileRegistered && remoteSyncState.deviceId) {
+      if (snapshot.status === 'ready' && remoteSyncState.profileRegistered && remoteSyncState.deviceId) {
         const deviceId = remoteSyncState.deviceId;
         void sharedAlertsApiClient
           .unregisterDevice(snapshot, deviceId, platform)
-          .catch(() => false)
-          .finally(() => {
+          .then(unregistered => {
+            if (!unregistered) return;
             sharedAlertsApiClient.clearSession();
             useAlertsStore.getState().setRemoteSyncState({
               profileRegistered: false,
@@ -706,14 +719,18 @@ export function useAlertsCoordinator(): void {
               lastSyncedPrivacyMode: undefined,
               lastSyncedQuietHoursJson: undefined
             });
-          });
+          })
+          .catch(() => {});
       }
       return;
     }
 
     let cancelled = false;
+    let inFlight = false;
     const quietJson = JSON.stringify(preferences.quietHours);
     const syncRemote = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
       try {
         let effectiveToken: string | undefined;
         if (isMobile()) {
@@ -763,7 +780,13 @@ export function useAlertsCoordinator(): void {
               eventId: rawItem.id
             });
           }
-          ingestRemoteInboxItem(rawItem, decrypted, { accountPublicKey, network });
+          const item = ingestRemoteInboxItem(rawItem, decrypted, { accountPublicKey, network });
+          if (isDesktop()) {
+            await notifyIngestedAlertEvent(item, {
+              bypassQuietHours: true,
+              isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds'
+            });
+          }
           ackIds.push(rawItem.id);
         }
         if (ackIds.length > 0 && !cancelled) {
@@ -775,6 +798,8 @@ export function useAlertsCoordinator(): void {
             lastError: err instanceof Error ? err.message : 'sync_failed'
           });
         }
+      } finally {
+        inFlight = false;
       }
     };
 

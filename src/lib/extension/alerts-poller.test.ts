@@ -494,4 +494,88 @@ describe('extension MV3 alerts poller & notification action router', () => {
     browserPoly.notifications.create = origCreate;
     browserPoly.notifications.clear = origClear;
   });
+
+  it('resolves toolbar badge across network scopes when remotePushOptIn is false and honors explicit active account switch', async () => {
+    const { getEffectiveNetworkName } = jest.requireActual('lib/miden-chain/effective-endpoints') as {
+      getEffectiveNetworkName: () => string;
+    };
+    const net = getEffectiveNetworkName();
+    const otherNet = net === 'testnet' ? 'mainnet' : 'testnet';
+
+    useAlertsStore.setState({
+      hydrated: true,
+      preferences: { ...useAlertsStore.getState().preferences, remotePushOptIn: false },
+      remoteSyncState: { profileRegistered: false },
+      inboxByScope: {
+        [buildAlertScopeKey('pk_local', net)]: [
+          {
+            id: 'loc_1',
+            notificationId: 1,
+            dedupKey: 'k1',
+            kind: 'price_target',
+            category: 'prices',
+            severity: 'urgent',
+            network: net,
+            redactedTitle: 'T1',
+            redactedBody: 'B1',
+            detailedTitle: 'T1',
+            detailedBody: 'B1',
+            route: '/alerts',
+            createdAt: 10
+          },
+          {
+            id: 'loc_2',
+            notificationId: 2,
+            dedupKey: 'k2',
+            kind: 'price_target',
+            category: 'prices',
+            severity: 'normal',
+            network: net,
+            redactedTitle: 'T2',
+            redactedBody: 'B2',
+            detailedTitle: 'T2',
+            detailedBody: 'B2',
+            route: '/alerts',
+            createdAt: 20
+          }
+        ],
+        [buildAlertScopeKey('pk_local', otherNet)]: [
+          {
+            id: 'other_net_1',
+            notificationId: 3,
+            dedupKey: 'k3',
+            kind: 'price_target',
+            category: 'prices',
+            severity: 'normal',
+            network: otherNet,
+            redactedTitle: 'O1',
+            redactedBody: 'O1',
+            detailedTitle: 'O1',
+            detailedBody: 'O1',
+            route: '/alerts',
+            createdAt: 30
+          }
+        ]
+      }
+    });
+
+    await (syncExtensionBadgeFromStore as (accountPublicKey?: string) => Promise<void>)();
+    expect(mockBadgeText).toHaveBeenLastCalledWith({ text: '2' });
+    expect(mockBadgeColor).toHaveBeenLastCalledWith({ color: '#DC2626' });
+
+    // Switching active account to pk_clean clears badge even when stale registeredAccountPublicKey holds pk_local;
+    // and remotePushOptIn=false ignores stale registeredAccountPublicKey so pk_local unread count still surfaces
+    useAlertsStore.setState({
+      remoteSyncState: { profileRegistered: true, registeredAccountPublicKey: 'pk_local' }
+    });
+    await (syncExtensionBadgeFromStore as (accountPublicKey?: string) => Promise<void>)('pk_clean');
+    expect(mockBadgeText).toHaveBeenLastCalledWith({ text: '' });
+
+    useAlertsStore.setState({
+      preferences: { ...useAlertsStore.getState().preferences, remotePushOptIn: false },
+      remoteSyncState: { profileRegistered: false, registeredAccountPublicKey: 'pk_stale_empty' }
+    });
+    await (syncExtensionBadgeFromStore as (accountPublicKey?: string) => Promise<void>)();
+    expect(mockBadgeText).toHaveBeenLastCalledWith({ text: '2' });
+  });
 });

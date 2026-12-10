@@ -136,16 +136,29 @@ export function updateExtensionToolbarBadge(unreadCount: number, hasUrgent: bool
   }
 }
 
-export async function syncExtensionBadgeFromStore(): Promise<void> {
+export async function syncExtensionBadgeFromStore(accountPublicKey?: string): Promise<void> {
   const store = useAlertsStore.getState();
   if (!store.hydrated) {
     await store.hydrate();
   }
   const latest = useAlertsStore.getState();
   const network = getEffectiveNetworkName();
-  const accountPublicKey = latest.remoteSyncState.registeredAccountPublicKey;
-  const scope = buildAlertScopeKey(accountPublicKey, network);
-  updateExtensionToolbarBadge(selectUnreadAlertCount(latest, scope), selectUrgentUnreadCount(latest, scope) > 0);
+  const activeAccount =
+    accountPublicKey ??
+    (latest.preferences.remotePushOptIn && latest.remoteSyncState.profileRegistered
+      ? latest.remoteSyncState.registeredAccountPublicKey
+      : undefined);
+  if (activeAccount) {
+    const scope = buildAlertScopeKey(activeAccount, network);
+    updateExtensionToolbarBadge(selectUnreadAlertCount(latest, scope), selectUrgentUnreadCount(latest, scope) > 0);
+    return;
+  }
+
+  const networkSuffix = `:${network}`;
+  const scopes = Object.keys(latest.inboxByScope).filter(scope => scope.endsWith(networkSuffix));
+  const unreadCount = scopes.reduce((total, scope) => total + selectUnreadAlertCount(latest, scope), 0);
+  const hasUrgent = scopes.some(scope => selectUrgentUnreadCount(latest, scope) > 0);
+  updateExtensionToolbarBadge(unreadCount, hasUrgent);
 }
 
 async function createChromeOrBrowserNotification(

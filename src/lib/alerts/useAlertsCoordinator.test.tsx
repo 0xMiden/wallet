@@ -95,7 +95,7 @@ let pushRefreshSubscriber: ((tok: string) => void) | null = null;
 
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile,
-  isDesktop: () => false,
+  isDesktop: () => Boolean((globalThis as { __mockCoordIsDesktop?: boolean }).__mockCoordIsDesktop),
   isExtension: () => Boolean((globalThis as { __mockCoordIsExtension?: boolean }).__mockCoordIsExtension)
 }));
 jest.mock('lib/mobile/native-notifications', () => ({
@@ -136,7 +136,8 @@ jest.mock('lib/predictions/signing', () => ({
   buildWalletPredictionsSigner: () => ({})
 }));
 jest.mock('lib/predictions/use-predictions-exposure-bootstrap', () => ({
-  fetchPredictionBurnerAccountSnapshot: () => mockPredFetchBurner()
+  fetchPredictionBurnerAccountSnapshot: (...args: unknown[]) =>
+    (mockPredFetchBurner as (...a: unknown[]) => unknown)(...args)
 }));
 jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
   createPredictionVenueClient: () => {
@@ -177,6 +178,7 @@ describe('useAlertsCoordinator', () => {
     mockPredOpen = false;
     mockReady = true;
     mockIsMobile = false;
+    delete (globalThis as { __mockCoordIsDesktop?: boolean }).__mockCoordIsDesktop;
     mockCachedPushToken = null;
     pushRefreshSubscriber = null;
     localStorage.clear();
@@ -1228,6 +1230,222 @@ describe('useAlertsCoordinator', () => {
       expect(scope).toContain('pk_storm');
       unmount();
     } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('guards cold-start unregister, preserves state on failed unregister, serializes pollers with fresh markets, and notifies on desktop', async () => {
+    const prevSnapshot = mockSnapshot;
+    const sink = jest.fn();
+    registerPlatformNotificationSink(sink);
+    jest.useFakeTimers();
+    try {
+      // 1) Cold-start loading remote config must NOT unregister or wipe existing remote registration
+      mockSnapshot = { ...prevSnapshot, status: 'loading', config: null };
+      useAlertsStore.setState({
+        hydrated: true,
+        remoteSyncState: {
+          profileRegistered: true,
+          deviceId: 'dev_cold',
+          registeredAccountPublicKey: 'pk_coord',
+          lastSyncedPrivacyMode: 'private'
+        }
+      });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+
+      const { rerender, unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      expect(mockUnregisterDevice).not.toHaveBeenCalled();
+      expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(true);
+      expect(useAlertsStore.getState().remoteSyncState.deviceId).toBe('dev_cold');
+
+      // 2) Ready snapshot + opt-out calls unregister, and preserves registration state if server unregister fails
+      mockSnapshot = prevSnapshot;
+      mockUnregisterDevice.mockResolvedValueOnce(false);
+      act(() => {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockUnregisterDevice).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(true);
+      expect(useAlertsStore.getState().remoteSyncState.deviceId).toBe('dev_cold');
+
+      // Rejected unregister must be caught silently and preserve registration state
+      mockUnregisterDevice.mockRejectedValueOnce(new Error('network_down'));
+      act(() => {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+      });
+      rerender(<CoordinatorHarness />);
+      act(() => {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(true);
+      expect(useAlertsStore.getState().remoteSyncState.deviceId).toBe('dev_cold');
+
+      // 3) Off-tab Perps & Predictions pollers serialize overlapping ticks and read fresh markets after applyMarkets
+      mockPerpsAvailState = 'available';
+      mockPredOpen = true;
+      act(() => {
+        usePerpsStore.setState({
+          wsStatus: 'disconnected',
+          feedStale: false,
+          hasAnyExposure: true,
+          burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111' } as any],
+          burnerSnapshots: {}
+        });
+        usePredictionsStore.setState({
+          wsStatus: 'disconnected',
+          hasAnyExposure: true,
+          markets: {},
+          settledOutcomes: {},
+          burners: [{ index: 0, address: '0x2222222222222222222222222222222222222222' } as any],
+          burnerSnapshots: {},
+          applyMarkets: (outcomes: any[]) => {
+            const next: Record<string, any> = {};
+            for (const o of outcomes) next[String(o.outcomeId)] = o;
+            usePredictionsStore.setState({ markets: next });
+          }
+        });
+      });
+
+      let resolveMids!: (val: Record<string, string>) => void;
+      mockFetchAllMids.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, string>>(resolve => {
+            resolveMids = resolve;
+          })
+      );
+      let resolveMarkets!: (val: { outcomes: any[]; groups: any[] }) => void;
+      mockPredFetchMarkets.mockImplementationOnce(
+        () =>
+          new Promise<{ outcomes: any[]; groups: any[] }>(resolve => {
+            resolveMarkets = resolve;
+          })
+      );
+
+      rerender(<CoordinatorHarness />);
+      // Tick 1 starts both pollers and waits
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      expect(mockFetchAllMids).toHaveBeenCalledTimes(1);
+      expect(mockPredFetchMarkets).toHaveBeenCalledTimes(1);
+
+      // Tick 2 while Tick 1 is still in flight MUST NOT start overlapping fetches
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      expect(mockFetchAllMids).toHaveBeenCalledTimes(1);
+      expect(mockPredFetchMarkets).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        resolveMids({ BTC: '90000' });
+        resolveMarkets({ outcomes: [{ outcomeId: 99, title: 'Fresh', yesPx: '0.8' }], groups: [] });
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+      expect(mockPredFetchBurner).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ '99': expect.objectContaining({ outcomeId: 99 }) }),
+        undefined
+      );
+
+      // Next interval AFTER completion must run again (finally resets inFlight = false)
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+      expect(mockFetchAllMids).toHaveBeenCalledTimes(2);
+      expect(mockPredFetchMarkets).toHaveBeenCalledTimes(2);
+
+      // 4) Desktop remote inbox ingestion triggers notifyIngestedAlertEvent (urgent bypasses quietHours),
+      //    and syncRemote inFlight guard serializes overlapping 60s polls then releases in finally
+      sink.mockClear();
+      (globalThis as { __mockCoordIsDesktop?: boolean }).__mockCoordIsDesktop = true;
+      mockFetchInbox.mockClear();
+      act(() => {
+        useAlertsStore.setState({
+          remoteSyncState: {
+            profileRegistered: true,
+            deviceId: 'dev_desk',
+            registeredAccountPublicKey: 'pk_coord',
+            lastSyncedPrivacyMode: 'private',
+            lastSyncedQuietHoursJson: JSON.stringify({
+              enabled: true,
+              startMin: 0,
+              endMin: 1439,
+              allowUrgent: false,
+              timezone: 'UTC'
+            })
+          }
+        });
+        useAlertsStore.getState().setPreferences({
+          remotePushOptIn: true,
+          quietHours: { enabled: true, startMin: 0, endMin: 1439, allowUrgent: false, timezone: 'UTC' }
+        });
+      });
+
+      let resolveSlowInbox!: (val: { profileId?: string; items: unknown[] }) => void;
+      mockFetchInbox.mockImplementationOnce(
+        () =>
+          new Promise<{ profileId?: string; items: unknown[] }>(resolve => {
+            resolveSlowInbox = resolve;
+          })
+      );
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+
+      // 60s timer tick while first syncRemote is still awaiting fetchInbox MUST NOT start overlapping fetchInbox
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        resolveSlowInbox({
+          profileId: 'prof_desk',
+          items: [
+            {
+              id: 'ev_desk_1',
+              kind: 'price_target',
+              category: 'prices',
+              severity: 'urgent',
+              redactedTitle: 'Bread Alert',
+              redactedBody: 'Open Bread'
+            }
+          ]
+        });
+        for (let i = 0; i < 12; i++) await Promise.resolve();
+      });
+      expect(sink).toHaveBeenCalledWith(expect.objectContaining({ alertId: 'ev_desk_1' }));
+
+      // Next 60s poll after resolve must run again (finally resets syncRemote inFlight = false)
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(2);
+
+      unmount();
+    } finally {
+      mockSnapshot = prevSnapshot;
+      delete (globalThis as { __mockCoordIsDesktop?: boolean }).__mockCoordIsDesktop;
       jest.useRealTimers();
     }
   });
