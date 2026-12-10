@@ -71,21 +71,18 @@ describe('claim-links binary payload codec & URL parser', () => {
   });
 
   it('round-trips group lucky-split packet and individual link mode across networks', () => {
-    const groupRandomUrl = encodeClaimLinkUrl(
-      {
-        mode: 'group',
-        network: 'mainnet',
-        slotCount: 3,
-        slotIndex: 0,
-        createdAtBlock: 999,
-        reclaimHeight: 0,
-        senderAccountIdHex: SENDER,
-        faucetIdHex: FAUCET,
-        amounts: [100n, 250n, 650n],
-        keyBytes: KEY
-      },
-      'miden://claim'
-    );
+    const groupRandomUrl = encodeClaimLinkUrl({
+      mode: 'group',
+      network: 'mainnet',
+      slotCount: 3,
+      slotIndex: 0,
+      createdAtBlock: 999,
+      reclaimHeight: 0,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      amounts: [100n, 250n, 650n],
+      keyBytes: KEY
+    });
     const parsedRandom = parseClaimLinkUrl(groupRandomUrl);
     expect(parsedRandom?.network).toBe('mainnet');
     expect(parsedRandom?.equalSplit).toBe(false);

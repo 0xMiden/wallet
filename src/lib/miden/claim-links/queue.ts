@@ -23,6 +23,7 @@ import {
   checkPacketSlotStatuses,
   type ReconstructedPacketSlot,
   reconstructPacketSlotFromPayload,
+  type SlotStatusCheckResult,
   withClaimRpcClient
 } from './transport';
 import type {
@@ -106,7 +107,7 @@ async function resolvePacketSlotAvailability(
   reconstructedSlots: readonly ReconstructedPacketSlot[],
   createdAtBlock: number,
   reclaimHeight: number
-) {
+): Promise<{ availability: ClaimPacketAvailability; statuses: Map<string, SlotStatusCheckResult> | undefined }> {
   const totalSlots = reconstructedSlots.length;
   const statuses = await withClaimRpcClient(rpcClient =>
     rpcClient

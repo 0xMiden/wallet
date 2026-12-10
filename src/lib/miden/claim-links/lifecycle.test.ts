@@ -16,7 +16,7 @@ import * as transportModule from './transport';
 import { checkPacketSlotStatuses, importReconstructedPacketNote } from './transport';
 
 const mockRpcFree = jest.fn();
-const mockRpcClientCtor = jest.fn(() => ({ free: mockRpcFree }));
+const mockRpcClientCtor = jest.fn((..._args: unknown[]) => ({ free: mockRpcFree }));
 
 const SENDER = '0x112233445566778899001122334455';
 const FAUCET = '0x998877665544332211009988776655';
@@ -111,6 +111,9 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
       readonly script: unknown,
       readonly storage: FakeNoteStorage
     ) {}
+    serialNum(): FakeWord {
+      return this.serial;
+    }
   }
   class FakeNoteDetails {
     constructor(
@@ -495,11 +498,13 @@ describe('claim-links lifecycle & transport', () => {
     });
     const lastInputArgs = mockBuilderChain.withInputNotes.mock.calls.at(-1)?.[0] as {
       items: Array<{
-        note: { recipient(): { serial: { toU64s(): BigUint64Array } } };
+        note: { recipient(): { serialNum(): { toU64s(): BigUint64Array } } };
         args?: { toU64s(): BigUint64Array };
       }>;
     };
-    expect(lastInputArgs.items[0]!.note.recipient().serial.toU64s()).toEqual(rec.note.recipient().serial.toU64s());
+    expect(lastInputArgs.items[0]!.note.recipient().serialNum().toU64s()).toEqual(
+      rec.note.recipient().serialNum().toU64s()
+    );
     expect(lastInputArgs.items[0]!.args?.toU64s()).toEqual(BigUint64Array.from([...secretLimbs]));
 
     // reconstructPacketSlotFromPayload missing slot & same-faucet dust dedup
