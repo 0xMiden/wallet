@@ -429,6 +429,9 @@ export const useAlertsStore = create<AlertsStoreState>()(
               const local = localRules.get(rule.id);
               if (local && (local.clientRevision ?? 0) > (rule.clientRevision ?? 0)) {
                 retainedNewerRule = true;
+                const localArmed = state.rearmState[rule.id];
+                if (localArmed === undefined) delete normalized.rearmState[rule.id];
+                else normalized.rearmState[rule.id] = localArmed;
                 return local;
               }
               return rule;

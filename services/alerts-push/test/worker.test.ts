@@ -3504,6 +3504,33 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       expect(storedRule()).toMatchObject({ status: 'active', snoozed_until: nowMs + 60_000 });
     });
 
+    it('keeps a Worker inbox snooze on an unchanged versioned watch after refresh', async () => {
+      const { auth } = await setupRule();
+      const watchId = 'watch_margin_c11';
+      const watchRule = {
+        id: watchId,
+        kind: 'perps_margin_health',
+        category: 'perps',
+        network: 'mainnet',
+        status: 'active',
+        params: { burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+        armRevision: 1234
+      };
+      const syncWatch = (clientRevision: number) =>
+        req('PUT', '/v1/rules/sync', { deviceId, rules: [{ ...watchRule, clientRevision }] }, auth.accessToken);
+      expect((await syncWatch(2)).status).toBe(200);
+      expect(
+        (await req(
+          'POST', `/v1/rules/${watchId}/snooze`, { durationMs: 60_000, expectedArmRevision: 1234 }, auth.accessToken
+        )).status
+      ).toBe(200);
+      expect((await syncWatch(3)).status).toBe(200);
+      const storedRule = d1.db
+        .prepare('SELECT snoozed_until FROM rules WHERE profile_id = ? AND rule_id = ?')
+        .get(auth.profileId, watchId);
+      expect(storedRule).toEqual({ snoozed_until: nowMs + 60_000 });
+    });
+
     it('returns the fired arm revision with the inbox event', async () => {
       const { auth } = await setupRule('active', 4, 3);
       const evaluation = await evaluateActiveRules(

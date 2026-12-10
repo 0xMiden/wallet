@@ -352,7 +352,9 @@ export async function routeRequest(
                cooldown_sec = excluded.cooldown_sec,
                expires_at = excluded.expires_at,
                snoozed_until = CASE
-                 WHEN excluded.client_rev IS NULL AND rules.snoozed_until > ? AND ${sameRuleSql} THEN rules.snoozed_until
+                 WHEN (excluded.client_rev IS NULL OR substr(excluded.rule_id, 1, 6) = 'watch_')
+                   AND rules.snoozed_until > ? AND ${sameRuleSql} AND NOT ${armChangedSql}
+                   THEN rules.snoozed_until
                  ELSE excluded.snoozed_until
                END,
                armed = CASE

@@ -265,11 +265,12 @@ function reserveWatchRevision(deviceId: string): Promise<number> {
     await storage.set({ [key]: revision });
     return revision;
   };
-  const next = watchRevisionQueue.then(() =>
-    typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function'
-      ? navigator.locks.request(key, reserve)
-      : reserve()
-  );
+  const next = watchRevisionQueue.then(async () => {
+    if (typeof navigator === 'undefined' || typeof navigator.locks?.request !== 'function') return reserve();
+    const revision = await navigator.locks.request(key, reserve);
+    if (revision === undefined) throw new Error('Could not reserve the Watch rule revision');
+    return revision;
+  });
   watchRevisionQueue = next.catch(() => undefined);
   return next;
 }
@@ -327,11 +328,13 @@ export function createIntercomAlertsVaultSigner(): AlertsVaultSigner {
 }
 
 function serializeRemoteRule(rule: AlertRule, syncTimestamp: number, watchRevision?: number): Record<string, unknown> {
+  const isWatch = rule.id.startsWith('watch_');
   const updatedAt =
-    rule.id.startsWith('watch_') || rule.updatedAt <= 0
-      ? Math.max(rule.updatedAt, syncTimestamp)
-      : (rule.editedAt ?? rule.updatedAt);
-  const clientRevision = rule.id.startsWith('watch_') ? watchRevision : rule.clientRevision;
+    isWatch || rule.updatedAt <= 0 ? Math.max(rule.updatedAt, syncTimestamp) : (rule.editedAt ?? rule.updatedAt);
+  const clientRevision = isWatch ? watchRevision : rule.clientRevision;
+  const armRevision = isWatch
+    ? Number.parseInt(bytesToHex(sha256(utf8ToBytes(JSON.stringify(rule.params)))).slice(0, 13), 16) + 1
+    : rule.armRevision;
   return {
     id: rule.id,
     kind: rule.kind,
@@ -344,7 +347,7 @@ function serializeRemoteRule(rule: AlertRule, syncTimestamp: number, watchRevisi
     ...(typeof rule.snoozedUntilMs === 'number' ? { snoozedUntilMs: rule.snoozedUntilMs } : {}),
     ...(typeof rule.reactivatedAt === 'number' ? { reactivatedAt: rule.reactivatedAt } : {}),
     ...(clientRevision === undefined ? {} : { clientRevision }),
-    ...(rule.armRevision === undefined ? {} : { armRevision: rule.armRevision }),
+    ...(armRevision === undefined ? {} : { armRevision }),
     updatedAt
   };
 }

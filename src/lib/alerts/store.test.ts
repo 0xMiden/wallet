@@ -103,13 +103,16 @@ describe('alerts persisted store', () => {
 
     const newerIsPopup = popupRule.clientRevision! > panelRule.clientRevision!;
     const newerStore = newerIsPopup ? useAlertsStore : sidePanel;
+    const olderStore = newerIsPopup ? sidePanel : useAlertsStore;
     const flushOlder = newerIsPopup ? panelStore.flushAlertsPersistence : flushAlertsPersistence;
+    olderStore.getState().setRearmed(initial.id, false);
     await flushOlder();
     await newerStore.getState().hydrate();
     expect(newerStore.getState().rulesByScope[scope]![0]).toMatchObject({
       params: newerIsPopup ? popupRule.params : panelRule.params,
       armRevision: Math.max(popupRule.armRevision!, panelRule.armRevision!)
     });
+    expect(newerStore.getState().isRuleArmed(initial.id)).toBe(true);
   });
 
   it('isolates rules and inbox items per (account, network) scope and enforces 50-rule / 100-inbox caps', async () => {
