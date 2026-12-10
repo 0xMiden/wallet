@@ -2070,7 +2070,7 @@ export function deleteClaimPacketSecret(packId: string): Promise<void> {
 }
 
 export function stageEphemeralClaimSecret(txId: string, secretBase64: string): Promise<void> {
-  return withUnlocked(() => {
+  return withUnlocked(async () => {
     if (!txId || typeof txId !== 'string') {
       throw new PublicError('Invalid ephemeral claim secret token');
     }

@@ -8,7 +8,6 @@ import * as Repo from 'lib/miden/repo';
 import { getMidenClient } from 'lib/miden/sdk/miden-client';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { getRpcEndpoint } from 'lib/miden-chain/constants';
-import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { isExtension } from 'lib/platform';
 import { u8ToB64 } from 'lib/shared/helpers';
 import { WalletMessageType, WalletStatus } from 'lib/shared/types';
@@ -78,7 +77,7 @@ async function triggerRedPacketTransactionProcessing(): Promise<void> {
 
 function createSafeRpcClient(): RpcClient | undefined {
   try {
-    if (getEffectiveNetworkName() === 'mock') return undefined;
+    if (process.env.MIDEN_USE_MOCK_CLIENT === 'true') return undefined;
     return new RpcClient(getRpcEndpoint());
   } catch {
     return undefined;

@@ -17,7 +17,6 @@ import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
 import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import { getMidenClient } from 'lib/miden/sdk/miden-client';
 import { getRpcEndpoint } from 'lib/miden-chain/constants';
-import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -65,7 +64,7 @@ export const RedPacketsScreen: FC = () => {
 
       let rpcClient: RpcClient | undefined;
       try {
-        if (getEffectiveNetworkName() !== 'mock') {
+        if (process.env.MIDEN_USE_MOCK_CLIENT !== 'true') {
           rpcClient = new RpcClient(getRpcEndpoint());
         }
       } catch {

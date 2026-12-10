@@ -662,7 +662,7 @@ describe('claim-links lifecycle & transport', () => {
     expect(() =>
       buildShareUrlsForSecretBundle({
         ...created.secretBundle,
-        slotAmounts: [],
+        amounts: [],
         slotKeysHex: []
       })
     ).toThrow(ClaimPacketPayloadError);

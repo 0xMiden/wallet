@@ -394,7 +394,7 @@ describe('claim-links binary payload codec & URL parser', () => {
 
     // Uncorrected bit flip fails CRC check
     const crcFlipped = twoSlot.slice();
-    crcFlipped[8] ^= 0x01;
+    crcFlipped[8] = (crcFlipped[8] ?? 0) ^ 0x01;
     expect(() => decodeClaimPayload(crcFlipped)).toThrow(/checksum mismatch/);
 
     const indBadCount = twoSlot.slice();

@@ -314,11 +314,7 @@ export const updateTransactionStatus = async <K extends keyof ITransaction>(
       logOperationEnd('swap', 'completed', elapsedMsSince(tx.initiatedAt));
     }
   }
-  if (
-    status === ITransactionStatus.Completed ||
-    status === ITransactionStatus.Failed ||
-    status === ITransactionStatus.Cancelled
-  ) {
+  if (status === ITransactionStatus.Completed || status === ITransactionStatus.Failed) {
     deleteEphemeralClaimSecret(id);
   }
   if (!isLiveTransaction({ status }) && !tx.restoredFromBackup) signalTransactionCompleted();

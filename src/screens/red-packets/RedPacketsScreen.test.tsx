@@ -31,12 +31,7 @@ jest.mock('lib/miden-chain/constants', () => ({
   getRpcEndpoint: jest.fn(() => 'https://rpc.testnet.miden.io')
 }));
 
-let mockEffectiveNetwork = 'testnet';
-jest.mock('lib/miden-chain/effective-endpoints', () => ({
-  getEffectiveNetworkName: () => mockEffectiveNetwork
-}));
-
-const mockUnstageIMessagePacket = jest.fn(async () => undefined);
+const mockUnstageIMessagePacket = jest.fn<Promise<void>, [string]>(async () => undefined);
 jest.mock('lib/miden/claim-links/share', () => ({
   unstageIMessagePacket: (packId: string) => mockUnstageIMessagePacket(packId)
 }));
@@ -201,7 +196,6 @@ describe('RedPacketsScreen', () => {
   it('handles missing Vault secrets, offline SDK, reclaim/load errors gracefully', async () => {
     mockGetProxySyncHeight.mockReset().mockResolvedValue(250);
     mockGetSyncHeight.mockReset().mockResolvedValue(250);
-    mockEffectiveNetwork = 'testnet';
     mockUnstageIMessagePacket.mockClear();
     mockGetProxySyncHeight.mockRejectedValueOnce(new Error('proxy offline'));
     mockGetSyncHeight.mockRejectedValueOnce(new Error('offline'));
