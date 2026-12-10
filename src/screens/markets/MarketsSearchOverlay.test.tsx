@@ -305,4 +305,26 @@ describe('MarketsSearchOverlay', () => {
       .filter(btn => ['FIN2M', 'FIN100K', 'INF', 'BAD'].includes(btn.textContent?.trim() ?? ''));
     expect(chips.map(c => c.textContent?.trim())).toEqual(['FIN2M', 'FIN100K', 'BAD', 'INF']);
   });
+
+  it('keeps the highlighted market selected when a live result above it disappears', () => {
+    const view = (results: MarketSearchResult[]) => (
+      <MarketsSearchOverlay
+        query="btc"
+        activeLens="pulse"
+        results={results}
+        onPickRecent={jest.fn()}
+        onClearSearch={jest.fn()}
+      />
+    );
+    const { rerender } = render(view(RESULTS));
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(screen.getByTestId('search-result-perps-BTC')).toHaveAttribute('data-highlighted', 'true');
+
+    rerender(view(RESULTS.slice(1)));
+    fireEvent.keyDown(window, { key: 'Enter' });
+
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith('/perps/market/BTC');
+  });
 });
