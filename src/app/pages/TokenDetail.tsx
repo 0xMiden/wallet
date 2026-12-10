@@ -41,7 +41,7 @@ import { TextAction } from 'components/ui/TextAction';
 import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
 import { UnverifiedTokenSheet } from 'components/UnverifiedTokenSheet';
 import { isSwapEnabled } from 'lib/feature-flags';
-import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { findMetadataByFaucetId, resolveSpotTokenMetadata } from 'lib/markets/metadata-fallback';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
@@ -454,7 +454,6 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const marketDeltaTone: PillTone =
     marketDeltaClass === 'positive' ? 'positive' : marketDeltaClass === 'negative' ? 'negative' : 'neutral';
   const marketDeltaText = change24hPct !== null ? formatSignedDeltaPct(change24hPct, 2) : null;
-  const marketPriceText = quoteVisible && quote ? formatUsdDisplay(quote.price) : EMPTY_METRIC_DASH;
   const hiddenAmountText = formatPrivateAmount('', true);
   const watchRow = spotRows.find(row => row.canonicalTokenId === canonicalTokenId);
   const watchVenue = t('marketsVenueSpot');
@@ -569,9 +568,13 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
               marketDiscovery ? (
                 <div className="flex flex-col items-center gap-1">
                   <span className="text-caption font-normal text-muted">{t('tokenDetailMarketPrice')}</span>
-                  <span className="tabular-nums" data-testid="token-detail-market-price">
-                    {marketPriceText}
-                  </span>
+                  {quoteVisible && quote ? (
+                    <UsdAmount amount={quote.price} className="tabular-nums" data-testid="token-detail-market-price" />
+                  ) : (
+                    <span className="tabular-nums" data-testid="token-detail-market-price">
+                      {EMPTY_METRIC_DASH}
+                    </span>
+                  )}
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-1">
