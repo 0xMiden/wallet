@@ -794,5 +794,31 @@ describe('storage utilities', () => {
       const absent = renderHook(() => useNonSuspendingStorage('command_hide_balances', false, true));
       expect(absent.result.current).toBe(false);
     });
+
+    it('redacts after a failed refresh even when the cache holds a visible balance preference', () => {
+      mockUseRetryableSWR.mockReturnValue({ data: false, error: new Error('read failed'), mutate: jest.fn() });
+      const { result } = renderHook(() => useNonSuspendingStorage('command_hide_balances', false, true));
+      expect(result.current).toBe(true);
+    });
+
+    it('retries a transient privacy preference read and displays the confirmed setting', async () => {
+      const key = 'privacy-retry-key';
+      const { useRetryableSWR } = jest.requireActual<typeof import('lib/swr')>('lib/swr');
+      mockUseRetryableSWR.mockImplementation(useRetryableSWR);
+      mockStorage.local.get.mockRejectedValueOnce(new Error('storage unavailable')).mockResolvedValueOnce({ [key]: false });
+      jest.useFakeTimers();
+      try {
+        const { result } = renderHook(() => useNonSuspendingStorage(key, false, true));
+        await act(() => jest.advanceTimersByTimeAsync(0));
+        expect(result.current).toBe(true);
+        expect(mockStorage.local.get).toHaveBeenCalledTimes(1);
+
+        await act(() => jest.advanceTimersByTimeAsync(30_000));
+        expect(result.current).toBe(false);
+        expect(mockStorage.local.get).toHaveBeenCalledTimes(2);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 });
