@@ -4437,6 +4437,34 @@ const generateGuardianTransactionOnFreshState = async (
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
   guardianProvider: GuardianAccountProvider
 ): Promise<void> => {
+  const claimPacketSlots = transaction.type === 'consume' ? claimPacketConsumeSlotsOf(transaction) : undefined;
+  if (claimPacketSlots && claimPacketSlots.length > 0) {
+    const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
+    if (!isReclaim && transaction.delegateTransaction === true) {
+      throw new ClaimPacketDelegationForbiddenError();
+    }
+    let cachedService: MultisigService | undefined;
+    try {
+      await runWithClaimPacketSlotRetry(
+        transaction,
+        claimPacketSlots,
+        isReclaim,
+        (currentSlots, secretBytes32) =>
+          generateGuardianTransaction(transaction, signCallback, guardianProvider, {
+            slots: currentSlots,
+            secretBytes32,
+            cachedService,
+            onServiceResolved: resolved => {
+              cachedService = resolved;
+            }
+          }),
+        () => clearClaimPacketRequestBytesIfNeeded(transaction)
+      );
+    } finally {
+      clearClaimPacketRequestBytesIfNeeded(transaction);
+    }
+    return;
+  }
   try {
     await generateGuardianTransaction(transaction, signCallback, guardianProvider);
     endSwapAttempt(transaction);
@@ -4906,7 +4934,13 @@ export const guardianCandidateRelease = (guardianProvider: GuardianAccountProvid
 const generateGuardianTransaction = async (
   transaction: ITransaction,
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
-  guardianProvider: GuardianAccountProvider
+  guardianProvider: GuardianAccountProvider,
+  claimPacketAttempt?: {
+    slots: readonly IConsumeClaimPacketLink[];
+    secretBytes32: Uint8Array | undefined;
+    cachedService?: MultisigService;
+    onServiceResolved?: (service: MultisigService) => void;
+  }
 ): Promise<void> => {
   // Gate ordinary guardian-signed ops while the stored endpoint is untrustworthy.
   // 'switch-guardian' is exempt: it's the deliberate, user-initiated provider
@@ -5029,25 +5063,20 @@ const generateGuardianTransaction = async (
     }
     case 'consume': {
       const consumeTx = transaction as ConsumeTransaction;
-      const claimPacketSlots = claimPacketConsumeSlotsOf(transaction);
-      if (claimPacketSlots && claimPacketSlots.length > 0) {
-        const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
-        if (!isReclaim && transaction.delegateTransaction === true) {
-          throw new ClaimPacketDelegationForbiddenError();
-        }
-        service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
+      if (claimPacketAttempt) {
+        service =
+          claimPacketAttempt.cachedService ??
+          (await getOrCreateMultisigService(transaction.accountId, guardianProvider));
+        claimPacketAttempt.onServiceResolved?.(service);
         await releaseUnabandonedCandidate(transaction, service);
         await assertPriorCandidateSettled(transaction, service);
-        proposalResult = await runWithClaimPacketSlotRetry(
-          transaction,
-          claimPacketSlots,
-          isReclaim,
-          (currentSlots, secretBytes32) =>
-            service.createClaimPacketConsumeProposal(currentSlots, secretBytes32, bytes => {
-              // Keep secret-bearing request bytes strictly in RAM for co-signing; never persist to Dexie.
-              transaction.requestBytes = bytes;
-            }),
-          () => clearClaimPacketRequestBytesIfNeeded(transaction)
+        proposalResult = await service.createClaimPacketConsumeProposal(
+          claimPacketAttempt.slots,
+          claimPacketAttempt.secretBytes32,
+          bytes => {
+            // Keep secret-bearing request bytes strictly in RAM for co-signing; never persist to Dexie.
+            transaction.requestBytes = bytes;
+          }
         );
         break;
       }
