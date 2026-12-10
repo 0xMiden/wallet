@@ -418,6 +418,8 @@ describe('RewardsRoot & satellite components', () => {
   it('shows non-mainnet notice and respects privacy masking on hero & ShareCard Canvas2D', async () => {
     mockNetworkId = 'testnet';
     mockPrivacyHidden = true;
+    mockPerpsMaxBps = 5;
+    mockPredictionsMaxBps = 3;
     seedStore();
     render(<RewardsRoot />);
 
@@ -450,9 +452,14 @@ describe('RewardsRoot & satellite components', () => {
       HTMLCanvasElement.prototype.toDataURL = origToDataURL;
     }
 
-    // Off-mainnet Tiers hides fee-discount pills cleanly
+    // Off-mainnet Tiers hides base and discounted fee pills even when venue caps are positive
     fireEvent.click(screen.getByTestId('rewards-tab-tiers'));
-    expect(screen.getByTestId('rewards-tier-card-bronze').textContent).not.toContain('rewardsTierPerpsDiscount');
+    const starterText = screen.getByTestId('rewards-tier-card-starter').textContent ?? '';
+    expect(starterText).not.toContain('rewardsTierPerpsBase');
+    expect(starterText).not.toContain('rewardsTierPredictionsBase');
+    const bronzeText = screen.getByTestId('rewards-tier-card-bronze').textContent ?? '';
+    expect(bronzeText).not.toContain('rewardsTierPerpsDiscount');
+    expect(bronzeText).not.toContain('rewardsTierPredictionsDiscount');
   });
 
   it('auto-opens unseen SeasonRecapDrawer and persists dismissal', () => {
