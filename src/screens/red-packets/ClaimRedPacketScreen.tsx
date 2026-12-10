@@ -254,7 +254,7 @@ export const ClaimRedPacketScreen: FC = () => {
             role="status"
             data-testid="claim-status-banner"
           >
-            {t(blockedStatusErrorId ?? 'redPacketsClaimStatusUnavailable')}
+            {t(blockedStatusErrorId ?? 'tryAgain')}
           </Notice>
         )}
 

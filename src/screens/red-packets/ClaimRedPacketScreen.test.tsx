@@ -167,7 +167,7 @@ describe('ClaimRedPacketScreen', () => {
     });
 
     expect(mockInspectAvailability).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId('claim-status-banner')).toHaveTextContent(/unavailable|retry|tryAgain/i);
+    expect(screen.queryByTestId('claim-status-banner')).toHaveTextContent('tryAgain');
     expect(screen.getByTestId('claim-red-packet-submit')).toBeEnabled();
     expect(mockQueueClaim).not.toHaveBeenCalled();
     expect(getPendingClaimLink()?.url).toBe(LINK);
