@@ -19,6 +19,7 @@ export interface WatchlistItem {
   kind: MarketKind;
   id: string;
   addedAt: number;
+  membershipId?: string;
   snapshot?: WatchlistSnapshot;
 }
 

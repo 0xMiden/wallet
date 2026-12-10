@@ -65,6 +65,35 @@ describe('spot catalog', () => {
     expect(build(false).find(row => row.symbol === 'ETH')?.swappable).toBe(false);
   });
 
+  it('marks tokens non-swappable when swap is blocked or pending by geo policy', () => {
+    const buildWithGeo = (geo: BridgeConfigSnapshot['geo']) =>
+      buildSpotCatalog({
+        swapTokens: [{ symbol: 'ETH', faucetId: 'faucet-eth', decimals: 8 }],
+        tokenPrices: {},
+        bridgeConfig: { ...BRIDGE_CONFIG, geo },
+        network: 'mainnet'
+      });
+
+    expect(
+      buildWithGeo({
+        state: 'ready',
+        network: 'mainnet',
+        version: 1,
+        allowed: { wallet: true, earn: true, swap: false, perps: true, predictions: true }
+      }).find(row => row.symbol === 'ETH')?.swappable
+    ).toBe(false);
+    expect(buildWithGeo({ state: 'loading' }).find(row => row.symbol === 'ETH')?.swappable).toBe(false);
+    expect(buildWithGeo({ state: 'failed' }).find(row => row.symbol === 'ETH')?.swappable).toBe(false);
+    expect(
+      buildWithGeo({
+        state: 'ready',
+        network: 'mainnet',
+        version: 1,
+        allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true }
+      }).find(row => row.symbol === 'ETH')?.swappable
+    ).toBe(true);
+  });
+
   it('merges balances, swap pairs, verified tokens, and display quotes sorted held-first', () => {
     const rows = buildSpotCatalog({
       balances: [
@@ -301,5 +330,27 @@ describe('spot catalog', () => {
     expect(
       filterSpotCatalog([infRow, negInfRow, finiteGain, finiteLose], 'losers', () => false).map(r => r.symbol)
     ).toEqual(['LOSE']);
+  });
+
+  it('prefers explicit tokenList snapshot values over synchronous runtime peeks', () => {
+    const rows = buildSpotCatalog({
+      swapTokens: [],
+      tokenPrices: {},
+      bridgeConfig: BRIDGE_CONFIG,
+      network: 'mainnet',
+      tokenList: {
+        verifiedFaucetIds: new Set(['faucet-override']),
+        logos: new Map([['faucet-override', 'https://example.test/override.png']]),
+        symbols: new Map([['faucet-override', 'OVR']]),
+        decimals: new Map([['faucet-override', 7]])
+      }
+    });
+    const row = rows.find(item => item.tokenId === 'faucet-override');
+    expect(row).toMatchObject({
+      symbol: 'OVR',
+      decimals: 7,
+      logoUrl: 'https://example.test/override.png',
+      verified: true
+    });
   });
 });

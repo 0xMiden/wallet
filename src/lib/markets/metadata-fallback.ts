@@ -4,10 +4,18 @@ import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import type { SwapToken } from 'lib/miden/swap/tokens';
 import { peekTokenDecimals, peekTokenSymbols } from 'lib/token-list/runtime';
 
+export interface SpotTokenListSnapshot {
+  verifiedFaucetIds?: Set<string> | null;
+  logos?: Map<string, string> | null;
+  decimals?: Map<string, number> | null;
+  symbols?: Map<string, string> | null;
+}
+
 export interface SpotMetadataLookupInput {
   balanceMeta?: AssetMetadata;
   allTokensMetadata?: Record<string, AssetMetadata>;
   swapTokens?: readonly SwapToken[];
+  tokenList?: SpotTokenListSnapshot;
   network: string;
 }
 
@@ -45,7 +53,7 @@ export function findMapValueByFaucetId<V>(
  */
 export function resolveSpotTokenMetadata(
   tokenId: string,
-  { balanceMeta, allTokensMetadata, swapTokens, network }: SpotMetadataLookupInput
+  { balanceMeta, allTokensMetadata, swapTokens, network, tokenList }: SpotMetadataLookupInput
 ): AssetMetadata | undefined {
   if (!tokenId) return undefined;
   const canonicalId = normalizedFaucetId(tokenId);
@@ -64,9 +72,13 @@ export function resolveSpotTokenMetadata(
     };
   }
 
-  const listSymbol = findMapValueByFaucetId(peekTokenSymbols(network), tokenId, canonicalId);
+  const listSymbol = findMapValueByFaucetId(tokenList?.symbols ?? peekTokenSymbols(network), tokenId, canonicalId);
   if (listSymbol) {
-    const listDecimals = findMapValueByFaucetId(peekTokenDecimals(network), tokenId, canonicalId);
+    const listDecimals = findMapValueByFaucetId(
+      tokenList?.decimals ?? peekTokenDecimals(network),
+      tokenId,
+      canonicalId
+    );
     const decimalsKnown = typeof listDecimals === 'number' && Number.isFinite(listDecimals);
     return {
       symbol: listSymbol,
