@@ -1,0 +1,25 @@
+name: Alerts mobile listener regression
+on:
+  push:
+    branches: [ci/alerts-2592-native-js-green-20261210]
+permissions:
+  contents: read
+jobs:
+  listener:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 19cbb8adc2a020f04d53876e9166e9a6e868f595
+          persist-credentials: false
+      - name: Verify source
+        run: test "$(git rev-parse HEAD)" = 19cbb8adc2a020f04d53876e9166e9a6e868f595
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Run mobile notification tests
+        run: yarn jest --ci --maxWorkers=2 --runTestsByPath src/lib/mobile/native-notifications.test.ts src/app/providers/DappBrowserProvider.visibility.test.tsx
+      - name: Check formatting
+        run: yarn prettier --check src/lib/mobile/native-notifications.ts src/lib/mobile/native-notifications.test.ts src/app/providers/DappBrowserProvider.visibility.test.tsx
