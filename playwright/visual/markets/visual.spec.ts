@@ -17,6 +17,26 @@ async function snap(page: Page, filename: string): Promise<void> {
   await sharp(buffer).resize(1800, 1800, { fit: 'inside', withoutEnlargement: true }).toFile(outPath);
 }
 
+test('detects contrast against the painted active lens', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&dark=1');
+  const pulse = page.getByTestId('markets-lens-pulse');
+  await expect(pulse).toHaveAttribute('aria-checked', 'true');
+  const label = pulse.getByText('Pulse', { exact: true });
+  const ink = await label.evaluate(node => getComputedStyle(node).color);
+  await page.addStyleTag({
+    content:
+      '.bg-lens-raised { background: ' + ink + ' !important; } .bg-lens-raised > span { display: none !important; }'
+  });
+  await expect(page.locator('[data-testid="markets-lens-rail"] .bg-lens-raised')).toHaveCSS('background-color', ink);
+  const report = await collectScreenAudit(page, {
+    screen: 'active-lens-contrast',
+    viewport: { width: 375, height: 812 },
+    theme: 'dark'
+  });
+  expect(report.compositedContrastFailures.some(row => row.text === 'Pulse'), 'painted active label contrast').toBe(true);
+});
+
 test('captures unified Markets visual matrix and runs Grader v2.0 mechanical audit', async ({ page }) => {
   await installClsObserver(page);
   page.on('pageerror', err => console.error('[pageerror]', err.message));
