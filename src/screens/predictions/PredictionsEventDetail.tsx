@@ -20,6 +20,7 @@ import {
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
+import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { classifyMarketDelta } from 'lib/markets/sparkline';
 import { computeImpliedScalarValue } from 'lib/predictions/math';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -246,6 +247,11 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       kind="predictions"
       id={String(currentOutcomeId)}
       label={outcome?.shortLabel || outcome?.title || t('predictionsEventDetailTitle')}
+      snapshot={
+        outcome
+          ? buildCanonicalWatchlistSnapshot({ kind: 'predictions', market: outcome, venueLabel: t('marketsVenuePredict') })
+          : undefined
+      }
       data-testid="predictions-detail-watchlist-btn"
     />
   );
