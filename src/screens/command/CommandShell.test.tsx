@@ -873,16 +873,6 @@ it('tracks palette selection by action ID when Rewards, Perps, or Predictions av
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith('/browser');
 
-    // Editing search input resets a cleared selection back to default first-match activation.
-    fireEvent.click(screen.getByRole('button', { name: 'commandSearch' }));
-    const resetInput = screen.getByRole('combobox', { name: 'commandSearch' });
-    fireEvent.keyDown(resetInput, { key: 'ArrowDown' });
-    fireEvent.change(resetInput, { target: { value: 'explore' } });
-    fireEvent.keyDown(resetInput, { key: 'Enter' });
-    expect(navigate).toHaveBeenCalledTimes(2);
-    expect(navigate).toHaveBeenLastCalledWith('/browser');
-    jest.mocked(navigate).mockClear();
-
     // Re-open with all flags enabled; select each dynamic feature and disable it live -> clears selection cleanly and Enter neither throws nor activates another option.
     for (const [label, disable] of [
       [
@@ -937,7 +927,10 @@ it('tracks palette selection by action ID when Rewards, Perps, or Predictions av
       fireEvent.keyDown(paletteInput, { key: 'Enter' });
       expect(navigate).not.toHaveBeenCalled();
 
-      fireEvent.keyDown(document, { key: 'Escape' });
+      fireEvent.change(paletteInput, { target: { value: 'explore' } });
+      fireEvent.keyDown(paletteInput, { key: 'Enter' });
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenCalledWith('/browser');
     }
   } finally {
     mockPerpsCanOpen = undefined;
