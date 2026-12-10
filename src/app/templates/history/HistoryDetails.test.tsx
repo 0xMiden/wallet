@@ -1144,6 +1144,50 @@ describe('HistoryDetails', () => {
       ...(bridgedSend ? { secondaryAccountId: 'mm1depositaddress' } : {})
     });
   };
+  it.each([
+    ['KNOWN_DEPOSIT_TX', 'known-deposit-tx', 'oneClickStatusKnownDepositTx'],
+    ['REFUNDED', 'refunded', 'oneClickStatusRefunded'],
+    ['FAILED', 'failed', 'oneClickStatusFailed']
+  ] as const)('shows the saved %s provider outcome for a deposit', async (providerStatus, phase, statusLabel) => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(ONE_CLICK_FIXTURE_DEADLINE - 1);
+    try {
+      const refundReason = 'Deposit amount did not meet the minimum';
+      setOneClickHistoryRow('eth', 'miden', 'evm-to-miden', phase, undefined, false, {
+        oneClick: {
+          providerStatus,
+          ...(providerStatus === 'REFUNDED'
+            ? {
+                statusResponse: {
+                  correlationId: 'correlation',
+                  status: providerStatus,
+                  swapDetails: {
+                    refundedAmount: '400000',
+                    refundReason,
+                    originChainTxHashes: [],
+                    destinationChainTxHashes: []
+                  }
+                }
+              }
+            : {})
+        }
+      });
+
+      await renderAndLoad({ transactionId: 'one-click-history' });
+
+      expect(rowByLabel('oneClickProviderStatus')).toHaveTextContent(statusLabel);
+      const openDeposit = screen.queryByTestId('history-near-intents-deposit-button');
+      expect(openDeposit !== null).toBe(providerStatus === 'KNOWN_DEPOSIT_TX');
+      expect(rowByLabel('oneClickRefundAmount')?.textContent?.includes('0.4 USDC') ?? false).toBe(
+        providerStatus === 'REFUNDED'
+      );
+      expect(rowByLabel('oneClickFailureReason')?.textContent?.includes(refundReason) ?? false).toBe(
+        providerStatus === 'REFUNDED'
+      );
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('formats persisted 1Click amounts with their asset decimals and shows the friendly origin network name', async () => {
     setOneClickHistoryRow();
     (formatAmount as jest.Mock).mockClear();
@@ -2009,6 +2053,51 @@ describe('HistoryDetails', () => {
       expect(mockGetTokenMetadata).toHaveBeenCalledTimes(1);
       expect(mockGetTokenMetadata).toHaveBeenCalledWith('fee-faucet');
     });
+
+    it.each(['resolves', 'rejects'] as const)(
+      'keeps the visible fee when the previous transaction’s fee metadata %s',
+      async outcome => {
+        let resolvePrevious!: (metadata: AssetMetadata) => void;
+        let rejectPrevious!: (error: Error) => void;
+        const oldFee = new Promise<AssetMetadata>((resolve, reject) => {
+          resolvePrevious = resolve;
+          rejectPrevious = reject;
+        });
+        mockWalletStore.setState({ assetsMetadata: { 'faucet-1': resolved, 'current-fee': feeMetadata } });
+        mockGetTokenMetadata.mockImplementation((id: string) =>
+          id === 'old-fee' ? oldFee : Promise.resolve(DEFAULT_TOKEN_METADATA)
+        );
+        setMockRow({ ...baseSendTx, feeAmount: 1_250n, feeFaucetId: 'old-fee' });
+        const { rerender } = await renderAndLoad();
+        expect(mockGetTokenMetadata).toHaveBeenCalledWith('old-fee');
+
+        setMockRow({
+          ...baseSendTx,
+          id: 'tx-2',
+          transactionId: 'ext-tx-2',
+          feeAmount: 2_500n,
+          feeFaucetId: 'current-fee'
+        });
+        rerender(<HistoryDetails transactionId="tx-2" />);
+        await flush();
+        expect(rowByLabel('networkFee')).toHaveTextContent('2.5 FEE');
+        expect(rowByLabel('txIdLabel')).toHaveTextContent('ext-tx-2');
+
+        await act(async () => {
+          if (outcome === 'resolves') {
+            resolvePrevious({ name: 'Old fee', symbol: 'OLD', decimals: 3 });
+          } else {
+            rejectPrevious(new Error('Previous fee lookup failed'));
+          }
+        });
+        await flush();
+
+        expect(rowByLabel('networkFee')).toHaveTextContent('2.5 FEE');
+        expect(rowByLabel('txIdLabel')).toHaveTextContent('ext-tx-2');
+        expect(screen.queryByText('1.25 OLD')).not.toBeInTheDocument();
+        expect(screen.queryByText('Previous fee lookup failed')).not.toBeInTheDocument();
+      }
+    );
 
     it('updates the requested swap quote and settled amount without changing the order row', async () => {
       mockWalletStore.setState({ assetsMetadata: { 'faucet-1': { name: 'Offer', symbol: 'OFFER', decimals: 6 } } });

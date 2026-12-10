@@ -29,7 +29,7 @@ const defaultSettled104 = {
   outcomeId: 104,
   settledPxBySide: ['1', '0'] as [string, string],
   settleFractionSide0: 1,
-  winningSide: 0,
+  winningSide: 0 as const,
   settledAt: 1_700_000_000_000
 };
 const mockFetchSettledOutcome = jest.fn(async (outcomeId: number) => (outcomeId === 104 ? defaultSettled104 : null));
@@ -149,6 +149,114 @@ describe('PredictionsPositionDetail', () => {
         }
       });
     });
+  });
+
+  it('values a live No holding from its cached mark, then from the newly loaded market', async () => {
+    const { burnerSnapshots, markets } = usePredictionsStore.getState();
+    const snapshot = burnerSnapshots[0]!;
+    const holding = {
+      ...snapshot.holdings[0]!,
+      side: 1 as const,
+      encoding: 1011,
+      balanceCoin: '+1011',
+      coin: '#1011',
+      assetId: 100_001_011,
+      markPx: '0.36',
+      marketValueUsd: '18'
+    };
+    const market = {
+      ...markets[0]!,
+      yesPx: '0.5',
+      noPx: '0.5',
+      scalarBounds: { isScalar: true, low: 80_000, high: 120_000, unit: 'USD' }
+    };
+    act(() =>
+      usePredictionsStore.setState({
+        activeBurnerIndex: 99,
+        markets: [],
+        burnerSnapshots: { 0: { ...snapshot, holdings: [holding] } }
+      })
+    );
+
+    render(<PredictionsPositionDetail encoding={1011} />);
+    const detail = screen.getByTestId('predictions-position-detail');
+    expect(detail).toHaveTextContent('predictionsNo');
+    expect(detail).toHaveTextContent('-$7.00 (-28.0%)');
+    expect(screen.getByText('$18.00')).toBeInTheDocument();
+    expect(screen.queryByText('predictionsOpenOrdersTitle')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'predictionsOutcomeFallbackTitle' }));
+    expect(navigate).toHaveBeenCalledWith('/predictions/event/101');
+
+    act(() => usePredictionsStore.setState({ markets: [market] }));
+    expect(detail).toHaveTextContent('BTC > $100k');
+    expect(detail).toHaveTextContent('$25.00');
+    expect(detail).not.toHaveTextContent('-28.0%');
+    expect(detail).toHaveTextContent('predictionsScalarRangeLabel');
+
+    act(() =>
+      usePredictionsStore.setState({
+        markets: [{ ...market, noPx: 'unavailable' }],
+        burnerSnapshots: { 0: { ...snapshot, holdings: [{ ...holding, entryNtlUsd: undefined }] } }
+      })
+    );
+    expect(screen.getByText('$18.00')).toBeInTheDocument();
+    expect(screen.queryByText('predictionsAvgEntry')).not.toBeInTheDocument();
+    expect(screen.queryByText('predictionsUnrealizedPnl')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('predictions-position-sell-btn'));
+    expect(navigate).toHaveBeenLastCalledWith('/predictions/trade/101?side=1&action=sell');
+  });
+
+  it('reconstructs a losing No settlement without carrying fills over from the previous position', async () => {
+    const fill = {
+      coin: '#1041',
+      side: 'B',
+      sz: '10',
+      px: '0.25',
+      time: 20,
+      closedPnl: '0',
+      hash: '0x1',
+      oid: 1,
+      crossed: true,
+      fee: '0',
+      startPosition: '0',
+      dir: 'Open Long',
+      tid: 1
+    };
+    let resolveOldFills!: (fills: Array<typeof fill>) => void;
+    mockFetchUserFillsByTime
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveOldFills = resolve;
+          })
+      )
+      .mockResolvedValueOnce([
+        { ...fill, side: 'A', sz: '4', time: 30, tid: 4 },
+        { ...fill, side: 'A', sz: '2', time: 10, tid: 2 },
+        { ...fill, sz: 'invalid', time: 15, tid: 3 },
+        fill
+      ]);
+    act(() => usePredictionsStore.setState({ settledOutcomes: { 104: defaultSettled104 } }));
+
+    const view = render(<PredictionsPositionDetail encoding={1051} />);
+    await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+    const oldSignal = mockFetchUserFillsByTime.mock.calls[0]![3] as AbortSignal;
+    view.rerender(<PredictionsPositionDetail encoding={1041} />);
+    const receipt = await screen.findByTestId('predictions-settled-receipt');
+    await waitFor(() => expect(receipt).toHaveTextContent('-$1.50'));
+    expect(receipt).toHaveTextContent('predictionsOutcomeResolved');
+    expect(receipt).toHaveTextContent('predictionsNo');
+    expect(receipt).toHaveTextContent('predictionsSettledPayoutLabel');
+    expect(receipt).toHaveTextContent('$0.00');
+    expect(oldSignal.aborted).toBe(true);
+
+    await act(async () => {
+      resolveOldFills([{ ...fill, coin: '#1051', sz: '100' }]);
+    });
+    expect(receipt).toHaveTextContent('-$1.50');
+    expect(receipt).toHaveTextContent('predictionsRealizedPnlLabel');
+    fireEvent.click(screen.getByRole('button', { name: 'predictionsHistoryTitle' }));
+    expect(navigate).toHaveBeenCalledWith('/predictions/history');
   });
 
   it('shows live holding, cancels open order, and navigates to sell even in closeOnly', async () => {

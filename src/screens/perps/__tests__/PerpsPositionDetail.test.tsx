@@ -3,6 +3,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { mutate } from 'swr';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
@@ -146,6 +147,65 @@ describe('PerpsPositionDetail', () => {
 
     expect(screen.getByTestId('perps-position-reverse-btn')).toBeDisabled();
     expect(screen.getByTestId('perps-position-close-btn')).not.toBeDisabled();
+  });
+
+  it('shows the missing position without trading actions when there is no trading address', () => {
+    usePerpsStore.setState({ burners: [], burnerSnapshots: {} });
+
+    render(<PerpsPositionDetail coin="BTC" />);
+
+    expect(screen.getByText('perpsPositionNotFound:{"coin":"BTC"}')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-position-close-btn')).not.toBeInTheDocument();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('shows a losing cross-margin short in command view and keeps Close available on a stale feed', () => {
+    const snapshot = usePerpsStore.getState().burnerSnapshots[0]!;
+    const clearinghouse = snapshot.clearinghouse!;
+    const assetPosition = clearinghouse.assetPositions[0]!;
+    usePerpsStore.setState({
+      activeBurnerIndex: 99,
+      feedStale: true,
+      mids: {},
+      burnerSnapshots: {
+        0: {
+          ...snapshot,
+          clearinghouse: {
+            ...clearinghouse,
+            assetPositions: [
+              {
+                ...assetPosition,
+                position: {
+                  ...assetPosition.position,
+                  szi: '-0.01',
+                  leverage: { type: 'cross', value: 10 },
+                  liquidationPx: null,
+                  unrealizedPnl: '-30',
+                  returnOnEquity: '-0.3',
+                  cumFunding: undefined
+                }
+              }
+            ]
+          }
+        }
+      }
+    });
+
+    render(
+      <FlowPresentationProvider value="command">
+        <PerpsPositionDetail coin="BTC" />
+      </FlowPresentationProvider>
+    );
+
+    expect(screen.getByText('perpsShort 10x')).toBeInTheDocument();
+    expect(screen.getByText('-$30.00')).toBeInTheDocument();
+    expect(screen.getAllByText('perpsNoLiqRisk').length).toBeGreaterThan(0);
+    expect(screen.getByText('+$0.00')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-position-share-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-position-margin-btn')).not.toBeInTheDocument();
+    expect(screen.getByTestId('perps-position-reverse-btn')).toBeDisabled();
+    expect(screen.getByTestId('perps-position-close-btn')).toBeEnabled();
+    expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
   });
 
   it('refreshes active burner snapshot on mount so position PnL and telemetry stay current under shared PerpsRuntimeProvider', async () => {

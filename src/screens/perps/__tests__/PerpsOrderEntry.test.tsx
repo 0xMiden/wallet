@@ -2,8 +2,9 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { usePerpsStore } from 'lib/perps/store';
-import type { PerpsMarket } from 'lib/perps/types';
+import type { PerpsMarket, PerpsOrderDraft } from 'lib/perps/types';
 import { reportOperation } from 'lib/telemetry/report-operation';
 import { HistoryAction, navigate } from 'lib/woozie';
 
@@ -14,13 +15,18 @@ jest.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-let mockLocationSearch = '';
+let mockSearch = '';
 jest.mock('lib/woozie', () => ({
   ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
   createLocationState: () => ({ href: '/', historyPosition: 0 }),
   navigate: jest.fn(),
   goBack: jest.fn(),
-  useLocation: () => ({ pathname: '/perps/trade/BTC', search: mockLocationSearch })
+  useLocation: () => ({ pathname: '/perps/trade/BTC', search: mockSearch })
+}));
+let mockDraft: PerpsOrderDraft | undefined;
+jest.mock('screens/command/command-drafts', () => ({
+  useOptionalCommandDrafts: () =>
+    mockDraft ? { readDraft: (action: string) => (action === 'perps' ? mockDraft : undefined) } : null
 }));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
@@ -104,7 +110,9 @@ describe('PerpsOrderEntry', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockKeyboardOpen = false;
-    mockLocationSearch = '';
+    mockSearch = '';
+    mockDraft = undefined;
+    mockRuntime.closeOnly = false;
     mockPlaceOrder.mockResolvedValue({
       ok: true,
       reconciled: false,
@@ -276,6 +284,90 @@ describe('PerpsOrderEntry', () => {
     });
     render(<PerpsOrderEntry coin="BTC" />);
     expect(screen.getByText('perpsOnlyIsolatedNotice')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['stopMarket', true],
+    ['stopLimit', false]
+  ] as const)('prefills a short %s and submits only once its trigger is valid', async (orderType, isMarket) => {
+    mockSearch = `?side=short&orderType=${orderType}&price=101000`;
+    usePerpsStore.setState({ proMode: true });
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    expect(screen.getByRole('radio', { name: 'perpsShort' })).toHaveAttribute('aria-checked', 'true');
+    const limitInput = screen.queryByTestId('perps-limit-price-input') as HTMLInputElement | null;
+    expect(limitInput?.value).toBe(isMarket ? undefined : '101000');
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.005' } });
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('perps-trigger-price-input'), { target: { value: '100000' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+
+    expect(mockPlaceOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orders: [
+          expect.objectContaining({
+            isBuy: false,
+            size: '0.005',
+            orderType: { trigger: { isMarket, triggerPx: '100000', tpsl: 'sl' } }
+          })
+        ],
+        grouping: 'na'
+      })
+    );
+  });
+
+  it('restores command order fields and leaves another market untouched', () => {
+    mockDraft = {
+      coin: 'BTC',
+      side: 'short',
+      orderType: 'stopLimit',
+      tif: 'Ioc',
+      reduceOnly: true,
+      marginMode: 'isolated',
+      leverage: 5,
+      size: '0.005',
+      limitPrice: '101000',
+      triggerPrice: '100000',
+      takeProfit: '90000',
+      stopLoss: '110000'
+    };
+    usePerpsStore.setState({ proMode: true });
+    const view = render(
+      <FlowPresentationProvider value="command">
+        <PerpsOrderEntry coin="BTC" />
+      </FlowPresentationProvider>
+    );
+
+    expect(screen.getByRole('radio', { name: 'perpsMarginIsolated' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('slider', { name: 'perpsLeverageLabel' })).toHaveAttribute('aria-valuenow', '5');
+    expect(screen.getByTestId('perps-size-input')).toHaveValue('0.005');
+    expect(screen.getByTestId('perps-limit-price-input')).toHaveValue('101000');
+    expect(screen.getByTestId('perps-trigger-price-input')).toHaveValue('100000');
+    expect(screen.getByTestId('perps-tp-input')).toHaveValue('90000');
+    expect(screen.getByTestId('perps-sl-input')).toHaveValue('110000');
+    expect(screen.getByRole('radio', { name: 'perpsTifIoc' })).toHaveAttribute('aria-checked', 'true');
+
+    view.unmount();
+    render(<PerpsOrderEntry coin="ETH" />);
+
+    expect(screen.getByTestId('perps-size-input')).toHaveValue('');
+    expect(screen.queryByTestId('perps-limit-price-input')).not.toBeInTheDocument();
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+  });
+
+  it('reports unavailable margin and prevents submission when a burner snapshot has not loaded', () => {
+    usePerpsStore.setState({ burnerSnapshots: {} });
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    fireEvent.click(screen.getByRole('button', { name: '50%' }));
+    expect(screen.getByTestId('perps-size-input')).toHaveValue('');
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    expect(screen.getByText('perpsInsufficientMarginTitle')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
   });
 
   it('reports errored telemetry and renders ErrorLine when placeOrder rejects', async () => {
@@ -654,7 +746,7 @@ describe('PerpsOrderEntry', () => {
   });
 
   it('initializes from URL query params, validates min notional & closeOnly, and computes One-Way preview variants', () => {
-    mockLocationSearch = '?side=short&orderType=limit&price=95000';
+    mockSearch = '?side=short&orderType=limit&price=95000';
     usePerpsStore.setState({
       proMode: true,
       burnerSnapshots: {

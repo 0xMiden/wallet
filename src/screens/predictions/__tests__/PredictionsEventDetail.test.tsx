@@ -22,8 +22,9 @@ jest.mock('lib/woozie', () => ({
   navigate: jest.fn(),
   goBack: jest.fn()
 }));
+let mockPresentation: 'mobile' | 'command' = 'mobile';
 jest.mock('components/flow/FlowPresentation', () => ({
-  useFlowPresentation: () => 'mobile',
+  useFlowPresentation: () => mockPresentation,
   useRegisterCommandFlowBack: jest.fn(),
   useRegisterCommandFlowTitle: jest.fn(),
   useCommandWorkbenchSlots: (footer: React.ReactNode) => footer,
@@ -101,6 +102,7 @@ describe('PredictionsEventDetail', () => {
     jest.clearAllMocks();
     mockCloseOnly = false;
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
+    mockPresentation = 'mobile';
     act(() => {
       usePredictionsStore.setState({
         prefsScopeKey: 'mid1acct:testnet',
@@ -297,6 +299,109 @@ describe('PredictionsEventDetail', () => {
     });
     rerender(<PredictionsEventDetail eventId={103} />);
     expect(screen.getByText(/\$32\.00 ·/)).toBeInTheDocument();
+  });
+
+  it('routes a settled No holding to its receipt and offers Withdraw after the holding is gone', async () => {
+    const { markets } = usePredictionsStore.getState();
+    const address = '0x1111111111111111111111111111111111111111';
+    act(() => {
+      usePredictionsStore.setState({
+        markets: [{ ...markets[0]!, settled: true, scalarBounds: undefined }],
+        feedStale: true,
+        activeBurnerIndex: 0,
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address,
+            userRole: 'user',
+            activated: true,
+            spotUsdcUsd: '0',
+            perpWithdrawableUsd: '0',
+            perpAccountValueUsd: '0',
+            outcomeSharesValueUsd: '5',
+            clearinghouse: null,
+            spotBalances: [],
+            openOrders: [],
+            updatedAt: 1,
+            holdings: [
+              {
+                outcomeId: 103,
+                side: 1,
+                encoding: 1031,
+                balanceCoin: '+1031',
+                coin: '#1031',
+                assetId: 100_001_031,
+                shares: '5',
+                holdShares: '0',
+                availableShares: '5',
+                markPx: '1',
+                marketValueUsd: '5'
+              }
+            ]
+          }
+        }
+      });
+    });
+
+    render(<PredictionsEventDetail eventId={103} />);
+    expect(screen.getByText('predictionsSettledBadge')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-stale-feed-banner')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-detail-buy-no')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'predictionsWithdraw' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'predictionsManagePosition' }));
+    expect(navigate).toHaveBeenCalledWith('/predictions/position/1031');
+
+    act(() => usePredictionsStore.setState({ burnerSnapshots: {}, feedStale: false }));
+    expect(screen.queryByRole('button', { name: 'predictionsManagePosition' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'predictionsWithdraw' }));
+    expect(navigate).toHaveBeenLastCalledWith('/predictions/withdraw');
+    await screen.findByTestId('predictions-candlestick-chart');
+  });
+
+  it('keeps the command event usable when chart history fails and routes an order-book price into the limit form', async () => {
+    mockPresentation = 'command';
+    let rejectHistory!: (error: Error) => void;
+    mockVenueClient.fetchOutcomeCandles.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectHistory = reject;
+        })
+    );
+    const market = usePredictionsStore.getState().markets[0]!;
+    act(() =>
+      usePredictionsStore.setState({
+        markets: [
+          {
+            ...market,
+            sideSpecs: [
+              { ...market.sideSpecs[0]!, shortLabel: '' },
+              { ...market.sideSpecs[1]!, shortLabel: '' }
+            ]
+          }
+        ]
+      })
+    );
+
+    const view = render(<PredictionsEventDetail eventId={103} />);
+    expect(screen.queryByTestId('predictions-candlestick-chart')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('predictions-detail-watchlist-btn'));
+    expect(usePredictionsStore.getState().watchlist).toContain(103);
+    expect(screen.getByTestId('predictions-detail-buy-no')).toHaveTextContent('predictionsNo');
+    const price = await screen.findByRole('button', { name: '45¢ 20' });
+
+    await act(async () => {
+      rejectHistory(new Error('chart history unavailable'));
+    });
+    expect(await screen.findByTestId('predictions-candlestick-chart')).toHaveTextContent(
+      'predictionsChartInsufficientHistory'
+    );
+    fireEvent.click(price);
+    expect(navigate).toHaveBeenLastCalledWith('/predictions/trade/103?side=0&action=buy&px=0.45');
+
+    mockCloseOnly = true;
+    view.rerender(<PredictionsEventDetail eventId={103} />);
+    fireEvent.click(screen.getByRole('button', { name: '45¢ 20' }));
+    expect(navigate).toHaveBeenCalledTimes(1);
   });
 
   it('unsubscribes WS streams on pageActive=false and re-fetches plus re-subscribes on resume (F33)', async () => {
