@@ -51,8 +51,7 @@ export function useNonSuspendingStorage<T = any>(key: string, fallback: T, unres
   const { data } = useRetryableSWR<T | null>(key, readThrough<T>, {
     suspense: false,
     revalidateOnFocus: false,
-    revalidateOnReconnect: false,
-    shouldRetryOnError: false
+    revalidateOnReconnect: false
   });
   if (newestReadFailed || data === undefined) {
     return unresolvedFallback ?? fallback;
