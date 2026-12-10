@@ -757,7 +757,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                     decimals={metadata.decimals}
                     symbol={metadata.symbol}
                     quote={liveQuote?.kind === 'nominal' ? undefined : liveQuote}
-                    hideBalances={hideBalances}
+                    hideBalances={false}
                   />
                   <SectionDivider />
                 </>
