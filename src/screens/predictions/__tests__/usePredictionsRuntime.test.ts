@@ -3,12 +3,14 @@ import React, { StrictMode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { deterministicNotificationId } from 'lib/alerts/engine';
 import { usePredictionsStore } from 'lib/predictions/store';
 
 import { usePredictionsRuntime } from '../usePredictionsRuntime';
 
 const mockShowNotification = jest.fn();
 let mockAccountPublicKey = 'mid1acct';
+let mockHasPredictionsConfig = true;
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: mockAccountPublicKey })
 }));
@@ -18,8 +20,8 @@ jest.mock('lib/mobile/native-notifications', () => ({
 jest.mock('lib/predictions/use-predictions-availability', () => ({
   usePredictionsAvailability: () => ({
     closeOnly: false,
-    tradeAvailable: true,
-    canOpenPredictions: true,
+    tradeAvailable: mockHasPredictionsConfig,
+    canOpenPredictions: mockHasPredictionsConfig,
     snapshot: {
       status: 'ready',
       network: 'testnet',
@@ -27,16 +29,18 @@ jest.mock('lib/predictions/use-predictions-availability', () => ({
         network: 'testnet',
         version: 1,
         features: { predictions: true },
-        predictions: {
-          venue: 'hyperliquid-hip4',
-          apiUrl: 'https://api.example',
-          wsBaseUrl: 'wss://ws.example',
-          isTestnet: true,
-          platforms: { ios: true, android: true, extension: true, desktop: true },
-          maxBuilderFeeBps: 0,
-          minOrderNotionalUsd: 1,
-          termsVersion: '1'
-        }
+        predictions: mockHasPredictionsConfig
+          ? {
+              venue: 'hyperliquid-hip4',
+              apiUrl: 'https://api.example',
+              wsBaseUrl: 'wss://ws.example',
+              isTestnet: true,
+              platforms: { ios: true, android: true, extension: true, desktop: true },
+              maxBuilderFeeBps: 0,
+              minOrderNotionalUsd: 1,
+              termsVersion: '1'
+            }
+          : undefined
       },
       derived: null,
       lastFetch: null
@@ -103,6 +107,7 @@ const mockFetchCh = jest.fn().mockResolvedValue({
   withdrawable: '0',
   assetPositions: []
 });
+const mockFetchSettledOutcomes = jest.fn().mockResolvedValue({});
 const mockFetchOpenOrders = jest.fn().mockResolvedValue([]);
 const mockReconcilePendingOrders = jest.fn().mockResolvedValue(undefined);
 const mockFetchUserFillsByTime = jest.fn().mockResolvedValue([]);
@@ -120,7 +125,7 @@ jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
       fetchFrontendOpenOrders: mockFetchOpenOrders,
       reconcilePendingOrders: mockReconcilePendingOrders,
       fetchUserRole: jest.fn().mockResolvedValue('user'),
-      fetchSettledOutcomesForHoldings: jest.fn().mockResolvedValue({}),
+      fetchSettledOutcomesForHoldings: mockFetchSettledOutcomes,
       fetchUserFillsByTime: mockFetchUserFillsByTime,
       getWsConnection: () => ({ reset: mockResetWs }),
       ...(mockDispose ? { dispose: mockDispose } : {})
@@ -134,6 +139,8 @@ describe('usePredictionsRuntime', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockAccountPublicKey = 'mid1acct';
+    mockHasPredictionsConfig = true;
+    mockFetchSettledOutcomes.mockResolvedValue({});
     mockListBurners.mockResolvedValue([{ index: 0, address: '0x1111111111111111111111111111111111111111' }]);
     mockFetchSpot.mockResolvedValue({ balances: [{ coin: 'USDC', total: '20', hold: '0' }] });
     mockFetchCh.mockResolvedValue({
@@ -155,6 +162,129 @@ describe('usePredictionsRuntime', () => {
         questionGroups: []
       });
     });
+  });
+
+  it('does not fetch markets or balances with no configured venue', async () => {
+    mockHasPredictionsConfig = false;
+    const { result } = renderHook(() => usePredictionsRuntime());
+
+    await act(async () => {
+      await result.current.refreshMarkets();
+      await result.current.refreshSnapshot();
+    });
+    expect(mockFetchMarkets).not.toHaveBeenCalled();
+    expect(mockFetchSpot).not.toHaveBeenCalled();
+    expect(mockListBurners).toHaveBeenCalledTimes(1);
+    expect(mockListBurners).toHaveBeenCalledWith('mid1acct');
+    expect(result.current).toMatchObject({
+      venueClient: null,
+      marketsError: false,
+      fundingAdapters: [],
+      marketsLoading: false
+    });
+  });
+
+  it('does not fetch markets or balances with no selected account', async () => {
+    mockAccountPublicKey = '';
+    const { result } = renderHook(() => usePredictionsRuntime());
+    act(() => {
+      usePredictionsStore.setState({
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }]
+      });
+    });
+
+    await act(async () => {
+      await result.current.refreshMarkets();
+      await result.current.refreshSnapshot(0, undefined, { force: true });
+    });
+    expect(mockFetchMarkets).not.toHaveBeenCalled();
+    expect(mockFetchCh).not.toHaveBeenCalled();
+    expect(mockFetchSpot).not.toHaveBeenCalled();
+    expect(mockFetchOpenOrders).not.toHaveBeenCalled();
+    expect(mockListBurners).not.toHaveBeenCalled();
+    expect(result.current.venueClient).not.toBeNull();
+    expect(result.current.marketsError).toBe(false);
+  });
+
+  it('retains cached markets on refresh failure and reports a missing signing key separately', async () => {
+    mockListBurners.mockRejectedValueOnce(new Error('Account has no EVM key'));
+    const { result } = renderHook(() => usePredictionsRuntime());
+
+    await waitFor(() => expect(usePredictionsStore.getState().burnerLoadError).toBe('no-evm-key'));
+    await waitFor(() => expect(usePredictionsStore.getState().markets[0]?.outcomeId).toBe(101));
+    expect(mockFetchSpot).not.toHaveBeenCalled();
+
+    let rejectRefresh!: (err: Error) => void;
+    mockFetchMarkets.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectRefresh = reject;
+        })
+    );
+    let refresh!: Promise<void>;
+    act(() => {
+      refresh = result.current.refreshMarkets();
+    });
+    expect(mockFetchMarkets).toHaveBeenCalledTimes(2);
+    expect(result.current.marketsLoading).toBe(false);
+
+    await act(async () => {
+      rejectRefresh(new Error('venue temporarily unavailable'));
+      await refresh;
+    });
+    expect(usePredictionsStore.getState().markets[0]?.outcomeId).toBe(101);
+    expect(result.current.marketsError).toBe(false);
+  });
+
+  it('notifies on held settlements and fresh fills, advancing the cursor without replaying older fills', async () => {
+    mockAccountPublicKey = 'mid1alerts';
+    mockFetchSpot.mockResolvedValue({
+      balances: [
+        { coin: 'USDC', total: '20', hold: '0' },
+        { coin: '+1010', total: '5', hold: '0' }
+      ]
+    });
+    mockFetchSettledOutcomes.mockResolvedValue({
+      101: { outcomeId: 101, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+    });
+    mockFetchUserFillsByTime.mockRejectedValueOnce(new Error('fill history unavailable'));
+
+    const { result } = renderHook(() => usePredictionsRuntime());
+    await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+    const [address, cursor] = mockFetchUserFillsByTime.mock.calls[0]! as [string, number];
+    expect(mockShowNotification).toHaveBeenCalledTimes(1);
+    expect(mockShowNotification).toHaveBeenCalledWith(
+      deterministicNotificationId('predictions:settled:101') % 1_000_000_000,
+      expect.any(String),
+      expect.any(String),
+      '/predictions/event/101'
+    );
+    expect(usePredictionsStore.getState().settledOutcomes[101]?.outcomeId).toBe(101);
+
+    const fill = { coin: '#1010', tid: 22, time: cursor + 1 };
+    mockFetchUserFillsByTime.mockResolvedValue([fill, { ...fill, tid: 23, time: cursor - 1 }]);
+    await act(async () => {
+      await result.current.refreshSnapshot();
+    });
+    expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, cursor, undefined, expect.any(AbortSignal));
+    expect(mockShowNotification).toHaveBeenCalledTimes(2);
+    expect(mockShowNotification).toHaveBeenLastCalledWith(
+      deterministicNotificationId('predictions:fill:22:101') % 1_000_000_000,
+      expect.any(String),
+      expect.any(String),
+      '/predictions/event/101'
+    );
+
+    await act(async () => {
+      await result.current.refreshSnapshot();
+    });
+    expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(
+      address,
+      fill.time + 1,
+      undefined,
+      expect.any(AbortSignal)
+    );
+    expect(mockShowNotification).toHaveBeenCalledTimes(2);
   });
 
   it('hydrates burners, fetches markets & snapshot, and resets WS on unmount', async () => {

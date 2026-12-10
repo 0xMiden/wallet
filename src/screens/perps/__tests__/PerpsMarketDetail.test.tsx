@@ -2,12 +2,14 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
 import { navigate } from 'lib/woozie';
 
 import { PerpsMarketDetail } from '../PerpsMarketDetail';
 
+const mockCreatePriceLine = jest.fn(() => ({}));
 jest.mock(
   'lightweight-charts',
   () => ({
@@ -16,7 +18,7 @@ jest.mock(
     createChart: jest.fn(() => ({
       addSeries: jest.fn(() => ({
         setData: jest.fn(),
-        createPriceLine: jest.fn(() => ({})),
+        createPriceLine: mockCreatePriceLine,
         removePriceLine: jest.fn()
       })),
       applyOptions: jest.fn(),
@@ -244,5 +246,86 @@ describe('PerpsMarketDetail', () => {
       expect(mockFetchCandleSnapshot).toHaveBeenCalled();
     });
     expect(screen.getByText(/\$123\.45/)).toBeInTheDocument();
+  });
+
+  it('disables opening orders while a market is missing and tolerates an unavailable candle response', async () => {
+    mockFetchCandleSnapshot.mockRejectedValueOnce(new Error('Candles unavailable'));
+    render(<PerpsMarketDetail coin="UNKNOWN" />);
+
+    await act(async () => {
+      expect(mockFetchCandleSnapshot).toHaveBeenCalledWith(
+        'UNKNOWN',
+        '1h',
+        expect.any(Number),
+        expect.any(Number),
+        expect.any(AbortSignal)
+      );
+    });
+    expect(screen.getByTestId('perps-market-price')).toHaveTextContent('$0.00');
+    expect(screen.getByText('perpsChartEmpty')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-open-long-cta')).toBeDisabled();
+    expect(screen.getByTestId('perps-open-short-cta')).toBeDisabled();
+  });
+
+  it('toggles Pro Mode in the command flow and displays entry and liquidation levels', async () => {
+    usePerpsStore.setState({
+      mids: {},
+      markets: [{ ...BTC_MARKET, change24hPct: -2, fundingRate: 'unavailable' }],
+      burnerSnapshots: {
+        0: {
+          burnerIndex: 0,
+          address: '0x1111111111111111111111111111111111111111',
+          userRole: 'user',
+          activated: true,
+          accountValueUsd: '500',
+          withdrawableUsd: '450',
+          spotUsdcUsd: '0',
+          clearinghouse: {
+            marginSummary: { accountValue: '500', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '50' },
+            crossMarginSummary: { accountValue: '500', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '50' },
+            crossMaintenanceMarginUsed: '1',
+            withdrawable: '450',
+            time: 1,
+            assetPositions: [
+              {
+                type: 'oneWay',
+                position: {
+                  coin: 'BTC',
+                  szi: '0.01',
+                  leverage: { type: 'cross', value: 10 },
+                  entryPx: '94000',
+                  positionValue: '950',
+                  unrealizedPnl: '10',
+                  returnOnEquity: '0.1',
+                  liquidationPx: '85000',
+                  marginUsed: '50',
+                  maxLeverage: 40
+                }
+              }
+            ]
+          },
+          openOrders: [],
+          updatedAt: 1
+        }
+      }
+    });
+    render(
+      <FlowPresentationProvider value="command">
+        <PerpsMarketDetail coin="BTC" />
+      </FlowPresentationProvider>
+    );
+
+    expect(screen.getByTestId('perps-market-price')).toHaveTextContent('$95,000.00');
+    expect(screen.getByText('-2.00%')).toBeInTheDocument();
+    expect(screen.getByText('0.0000%')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-market-pro-toggle'));
+    });
+    expect(screen.getByTestId('perps-candlestick-chart')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(mockCreatePriceLine).toHaveBeenCalledWith(expect.objectContaining({ price: 94000 }));
+      expect(mockCreatePriceLine).toHaveBeenCalledWith(expect.objectContaining({ price: 85000 }));
+    });
   });
 });

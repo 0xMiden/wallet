@@ -4,6 +4,7 @@ import { hashAuthorization, recoverAuthorizationAddress } from 'viem/utils';
 import type { Runtime } from 'webextension-polyfill';
 
 import { MidenDAppMessageType, type MidenDAppRequest } from 'lib/adapter/types';
+import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import type { BackupSignalReason } from 'lib/backup/adopt-signal';
 import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch';
 import {
@@ -1193,7 +1194,8 @@ describe('actions', () => {
             registerNewWallet(WalletType.Guardian, password, 'words', false, undefined, 'secretCode12')
           ).rejects.toThrow('Node unavailable');
           expect(stored[PENDING_ADMISSION_STORAGE_KEY]).toEqual(['final-account']);
-          const storedKeys = Object.keys(stored);
+          const storedKeys = Object.keys(stored).filter(key => key !== ALERTS_STORE_STORAGE_KEY);
+          const previousAlertsFence = stored[ALERTS_STORE_STORAGE_KEY];
           if (admitted === undefined) mockAdmitted.mockRejectedValueOnce(new Error('Node unavailable'));
           else mockAdmitted.mockResolvedValueOnce(admitted);
 
@@ -1209,6 +1211,12 @@ describe('actions', () => {
           expect(removed).toEqual(
             admitted === false ? everyStoredKey : admitted ? [PENDING_ADMISSION_STORAGE_KEY] : []
           );
+          const resetFence = {
+            version: 1,
+            storageEpoch: expect.stringMatching(/^[a-f0-9]{32}$/),
+            pendingMismatchAccount: null
+          };
+          expect(stored[ALERTS_STORE_STORAGE_KEY]).toEqual(admitted === false ? resetFence : previousAlertsFence);
         }
       );
 
