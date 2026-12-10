@@ -88,9 +88,10 @@ export function usePassiveStorage<T = any>(key: string, fallback?: T): [T, Dispa
 }
 
 /**
- * Ends an `onStorageChanged` subscription. On the extension `attached` settles once the listener is attached, or once
- * attaching has failed (logged), so a read issued after it hears every change committed after that read; off the
- * extension the key is re-read on this document's own wipes and there is no `attached`.
+ * Ends an `onStorageChanged` subscription. On the extension `attached` settles `true` when the listener is attached,
+ * and a read issued after that `true` result hears every change committed after that read. `false` means attaching
+ * failed and was logged, or the subscription was cancelled before the listener was added, and the listener is not
+ * attached. Off the extension the key is re-read on this document's own wipes and there is no `attached`.
  */
 export type StorageChangeSubscription = (() => void) & { attached?: Promise<boolean | void> };
 

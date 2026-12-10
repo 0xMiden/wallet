@@ -389,6 +389,14 @@ describe('storage utilities', () => {
         warnSpy.mockRestore();
       }
     });
+
+    it('resolves attached to false when cleanup precedes extension listener attachment', async () => {
+      const stop = onStorageChanged('my-key', jest.fn());
+      stop();
+
+      await expect(stop.attached).resolves.toBe(false);
+      expect(mockStorage.onChanged.addListener).not.toHaveBeenCalled();
+    });
   });
 
   describe('inStorageTurn', () => {
