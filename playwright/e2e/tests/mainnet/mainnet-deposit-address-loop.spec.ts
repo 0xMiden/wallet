@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatUnits, zeroAddress } from 'viem';
@@ -261,13 +262,14 @@ test('bridges one inbound leg of each relay route through the deposit address', 
    * what the form asked for. The leg stays `funded`, with its outcome, when no batch comes.
    */
   const finishOnWallet = async (
+    form: Page,
     hash: string,
     access: ChainAccess,
     typed: bigint,
     entry: DepositAddressNightLeg
   ): Promise<void> => {
     const state = legOf(hash);
-    const shown = await waitForDepositStart(page, START_MS);
+    const shown = await waitForDepositStart(form, START_MS);
     const row = shown === 'processing' || shown === 'success' ? await waitForBatchRow(state.chainId) : undefined;
     if (row?.evmTxHash === undefined) {
       const left = await readTokenBalance(access, state.token.address, relayAddress);
@@ -400,14 +402,18 @@ test('bridges one inbound leg of each relay route through the deposit address', 
             amountBaseUnits: balance,
             amountText: formatUnits(balance, open.token.decimals)
           };
-          await openDepositAddressForm(walletA);
-          await reviewDepositAddressLeg(page, leg, leg.amountText);
-          // A guard of the recovery, not a check of the run: the recovery stops before it signs for another address.
-          const shown = await shownDepositAddress(page);
-          if (shown !== relayAddress) {
-            throw new Error(`The wallet shows the deposit address ${shown}, not the relay address ${relayAddress}`);
+          const form = await openDepositAddressForm(walletA);
+          try {
+            await reviewDepositAddressLeg(form, leg, leg.amountText);
+            // A guard of the recovery, not a check of the run: the recovery stops before it signs for another address.
+            const shown = await shownDepositAddress(form);
+            if (shown !== relayAddress) {
+              throw new Error(`The wallet shows the deposit address ${shown}, not the relay address ${relayAddress}`);
+            }
+            await finishOnWallet(form, hash, access, balance, entry);
+          } finally {
+            await form.close();
           }
-          await finishOnWallet(hash, access, balance, entry);
           break;
         }
       }
@@ -499,79 +505,85 @@ test('bridges one inbound leg of each relay route through the deposit address', 
     }
 
     // The wallet's review, then the address it shows and the pending deposit it stored.
-    await openDepositAddressForm(walletA);
-    await reviewDepositAddressLeg(page, leg, leg.amountText);
-    expect(await shownDepositAddress(page)).toBe(relayAddress);
-    const pending = (await storedPendingDeposits(page, publicKey)).filter(
-      item =>
-        item.address === relayAddress &&
-        item.chainId === leg.chainId &&
-        item.route === leg.route &&
-        item.tokenAddress === leg.token.address &&
-        item.amountBaseUnits === leg.amountBaseUnits.toString()
-    );
-    expect(pending).toHaveLength(1);
-    entry.feeReserveBaseUnits = pending[0]?.feeReserveBaseUnits;
+    const form = await openDepositAddressForm(walletA);
+    // The tab closes on every way out of the leg, the skips included: a tab left on the address step could take a
+    // later leg's funds as its own.
+    try {
+      await reviewDepositAddressLeg(form, leg, leg.amountText);
+      expect(await shownDepositAddress(form)).toBe(relayAddress);
+      const pending = (await storedPendingDeposits(page, publicKey)).filter(
+        item =>
+          item.address === relayAddress &&
+          item.chainId === leg.chainId &&
+          item.route === leg.route &&
+          item.tokenAddress === leg.token.address &&
+          item.amountBaseUnits === leg.amountBaseUnits.toString()
+      );
+      expect(pending).toHaveLength(1);
+      entry.feeReserveBaseUnits = pending[0]?.feeReserveBaseUnits;
 
-    // The portfolio before the leg: the key's token and gas on the chain, and the account's holding on Miden.
-    const native = leg.token.address === zeroAddress;
-    const [tokenSample, gasSample] = legSampleIdentities(leg);
-    await addSample(tokenSample, priceOf(leg.token.symbol), async () => ({
-      baseUnits: await readTokenBalance(access, leg.token.address, funder),
-      decimals: leg.token.decimals
-    }));
-    if (gasSample !== undefined) {
-      await addSample(gasSample, prices.ETH, async () => ({
-        baseUnits: await readTokenBalance(access, zeroAddress, funder),
-        decimals: 18
+      // The portfolio before the leg: the key's token and gas on the chain, and the account's holding on Miden.
+      const native = leg.token.address === zeroAddress;
+      const [tokenSample, gasSample] = legSampleIdentities(leg);
+      await addSample(tokenSample, priceOf(leg.token.symbol), async () => ({
+        baseUnits: await readTokenBalance(access, leg.token.address, funder),
+        decimals: leg.token.decimals
       }));
-    }
-    const midenSymbol = MIDEN_SYMBOL[leg.route];
-    await addSample(`miden:${midenSymbol.toLowerCase()}`, priceOf(leg.token.symbol), () =>
-      vaultHolding(page, midenSymbol)
-    );
+      if (gasSample !== undefined) {
+        await addSample(gasSample, prices.ETH, async () => ({
+          baseUnits: await readTokenBalance(access, zeroAddress, funder),
+          decimals: 18
+        }));
+      }
+      const midenSymbol = MIDEN_SYMBOL[leg.route];
+      await addSample(`miden:${midenSymbol.toLowerCase()}`, priceOf(leg.token.symbol), () =>
+        vaultHolding(page, midenSymbol)
+      );
 
-    // Sign, record, upload the record, then send.
-    const signed = await signFunding({
-      access,
-      key,
-      token: leg.token.address,
-      to: relayAddress,
-      amount: leg.amountBaseUnits
-    });
-    const gas = await readTokenBalance(access, zeroAddress, funder);
-    if (gas < signed.maxGasCost + (native ? leg.amountBaseUnits : 0n)) {
-      skip('the EVM key holds too little native coin for the gas');
-      continue;
-    }
-    save(
-      authorizeDepositLeg(checkpoint, {
-        route: leg.route,
-        runId: RUN_ID,
-        chainId: leg.chainId,
-        tokenKey: leg.tokenKey,
-        token: leg.token,
-        amountBaseUnits: leg.amountBaseUnits.toString(),
-        amountText: leg.amountText,
-        funding: { nonce: signed.nonce, hash: signed.hash }
-      })
-    );
-    reserved += worst;
-    entry.fundingHash = signed.hash;
-    record();
-    await awaitMainnetLoopAuthorization(CHECKPOINT, fundingGate(CHECKPOINT, leg.route), signal);
-    const status = await broadcastFunding(access, signed);
-    if (status !== 'success') {
-      save(updateDepositLeg(checkpoint, signed.hash, { phase: 'unspent', outcome: 'unspent' }));
-      entry.outcome = 'skipped';
-      entry.problems = ['the funding transfer reverted'];
+      // Sign, record, upload the record, then send.
+      const signed = await signFunding({
+        access,
+        key,
+        token: leg.token.address,
+        to: relayAddress,
+        amount: leg.amountBaseUnits
+      });
+      const gas = await readTokenBalance(access, zeroAddress, funder);
+      if (gas < signed.maxGasCost + (native ? leg.amountBaseUnits : 0n)) {
+        skip('the EVM key holds too little native coin for the gas');
+        continue;
+      }
+      save(
+        authorizeDepositLeg(checkpoint, {
+          route: leg.route,
+          runId: RUN_ID,
+          chainId: leg.chainId,
+          tokenKey: leg.tokenKey,
+          token: leg.token,
+          amountBaseUnits: leg.amountBaseUnits.toString(),
+          amountText: leg.amountText,
+          funding: { nonce: signed.nonce, hash: signed.hash }
+        })
+      );
+      reserved += worst;
+      entry.fundingHash = signed.hash;
       record();
-      continue;
+      await awaitMainnetLoopAuthorization(CHECKPOINT, fundingGate(CHECKPOINT, leg.route), signal);
+      const status = await broadcastFunding(access, signed);
+      if (status !== 'success') {
+        save(updateDepositLeg(checkpoint, signed.hash, { phase: 'unspent', outcome: 'unspent' }));
+        entry.outcome = 'skipped';
+        entry.problems = ['the funding transfer reverted'];
+        record();
+        continue;
+      }
+      save(updateDepositLeg(checkpoint, signed.hash, { phase: 'funded' }));
+      entry.outcome = 'funded';
+      record();
+      await finishOnWallet(form, signed.hash, access, leg.amountBaseUnits, entry);
+    } finally {
+      await form.close();
     }
-    save(updateDepositLeg(checkpoint, signed.hash, { phase: 'funded' }));
-    entry.outcome = 'funded';
-    record();
-    await finishOnWallet(signed.hash, access, leg.amountBaseUnits, entry);
     // A later leg can share this leg's token and relay address: it waits for this leg's batch.
     if (checkpoint.legs.some(blocksSpending)) break;
   }

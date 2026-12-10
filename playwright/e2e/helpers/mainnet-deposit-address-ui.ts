@@ -4,6 +4,7 @@
  */
 import { expect, type Page } from '@playwright/test';
 
+import { openDepositPage } from './deposit-address-ui';
 import { readTransactionRowsWithBytes, type JsonValue } from './history';
 import type { DepositAddressLeg } from './mainnet-deposit-address-plan';
 import type { GuardianAwareWalletPage } from '../fixtures/two-wallets';
@@ -74,10 +75,12 @@ export class DepositAddressUnavailableError extends Error {
   }
 }
 
-/** Opens the Deposit page and waits for the deposit-address form. */
-export async function openDepositAddressForm(wallet: GuardianAwareWalletPage): Promise<void> {
-  await wallet.navigateTo('/bridge/deposit');
-  const page = wallet.page;
+/**
+ * Opens the Deposit page in a new side panel tab, waits for the deposit-address form and returns the tab. Every step of
+ * the form runs on it, and the caller closes it. On the extension's full page `/bridge/deposit` is the Command bridge.
+ */
+export async function openDepositAddressForm(wallet: GuardianAwareWalletPage): Promise<Page> {
+  const page = await openDepositPage(wallet);
   const flow = page.getByTestId('deposit-relay-flow');
   const unavailable = page.getByTestId('deposit-unavailable');
   await expect(flow.or(unavailable)).toBeVisible({ timeout: STEP_MS });
@@ -85,6 +88,7 @@ export async function openDepositAddressForm(wallet: GuardianAwareWalletPage): P
     throw new DepositAddressUnavailableError((await unavailable.getAttribute('data-cause')) ?? 'unknown');
   }
   await expect(page.getByTestId('deposit-amount-input')).toBeVisible({ timeout: STEP_MS });
+  return page;
 }
 
 /**
