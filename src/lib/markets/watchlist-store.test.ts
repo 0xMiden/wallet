@@ -113,6 +113,45 @@ describe('markets watchlist store', () => {
     expect(useMarketsWatchlistStore.getState().items).toHaveLength(2);
   });
 
+  it.each([true, false])('keeps a replacement record unmigrated after a completed migration (wrote=%s)', async wrote => {
+    const networkScope = getEffectiveNetworkName();
+    const accountPublicKey = 'acct-default';
+    const key = buildWatchlistStorageKey(accountPublicKey, networkScope);
+    const legacyKey = `${PREDICTIONS_PREFS_STORAGE_KEY}:${accountPublicKey}:${networkScope}`;
+    if (wrote) await getStorageProvider().set({ [legacyKey]: { watchlist: [81] } });
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey, networkScope });
+    expect(useMarketsWatchlistStore.getState().legacyMigrationPending).toBe(false);
+    expect(useMarketsWatchlistStore.getState().items).toHaveLength(wrote ? 1 : 0);
+
+    await getStorageProvider().set({
+      [legacyKey]: { watchlist: [82, 83] },
+      [key]: { version: 1, migratedPredictions: false, removedLegacyKeys: ['predictions:82'], items: [], recentSearches: [] }
+    });
+    await useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'BTC');
+    const stored = await getStorageProvider().get([key]);
+    expect(stored[key]).toMatchObject({ migratedPredictions: false, removedLegacyKeys: ['predictions:82'] });
+  });
+
+  it('does not replace a committed watchlist change with a stale listener-retry read', async () => {
+    const networkScope = getEffectiveNetworkName();
+    const accountPublicKey = 'acct-default';
+    const key = buildWatchlistStorageKey(accountPublicKey, networkScope);
+    const empty = { version: 1, migratedPredictions: true, items: [], recentSearches: [] };
+    await getStorageProvider().set({ [key]: empty });
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey, networkScope });
+    useMarketsWatchlistStore.setState({ storageListenerPending: true });
+
+    let releaseRead!: (value: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(() => new Promise(resolve => { releaseRead = resolve; }));
+    const hydration = useMarketsWatchlistStore.getState().hydrate({ accountPublicKey, networkScope });
+    expect(releaseRead).toBeDefined();
+    await expect(useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'BTC')).resolves.toBe(true);
+    expect(useMarketsWatchlistStore.getState().isWatchlisted('perps', 'BTC')).toBe(true);
+    releaseRead({ [key]: empty });
+    await hydration;
+    expect(useMarketsWatchlistStore.getState().isWatchlisted('perps', 'BTC')).toBe(true);
+  });
+
   it('caps recent searches cleanly and clears on demand', async () => {
     const store = useMarketsWatchlistStore.getState();
     for (const term of ['btc', 'eth', 'sol', 'miden', 'fed', 'gold', 'ETH']) {
