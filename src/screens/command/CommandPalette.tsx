@@ -171,7 +171,7 @@ function CommandPaletteContent({
               }
               if (event.key === 'ArrowUp' && entries.length) {
                 event.preventDefault();
-                const entry = entries[(selected + entries.length - 1) % entries.length];
+                const entry = entries[selected > 0 ? selected - 1 : entries.length - 1];
                 if (entry) setSelectedId(entry.id);
               }
               if (event.key === 'Enter' && entries.length) {
