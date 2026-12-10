@@ -771,7 +771,6 @@ describe('markets privacy & public quote hooks', () => {
       expect(pub.result.current.spotRows[0]?.decimals).toBe(6);
       expect(pub.result.current.spotRows[0]?.logoUrl).toBeUndefined();
 
-      const faucetId2 = 'mm1aq7sq54y4ugv65g5rafvpmp2mg79kmrz';
       const updatedLogo = `https://raw.githubusercontent.com/0xMiden/token-list/main/logos/${faucetId}/logo.png`;
       await act(async () => {
         resolveFetch({
@@ -789,13 +788,6 @@ describe('markets privacy & public quote hooks', () => {
                   name: 'Miden Updated',
                   decimals: 8,
                   logoURI: updatedLogo
-                },
-                {
-                  network: 'mainnet',
-                  faucetId: faucetId2,
-                  symbol: 'NEW2',
-                  name: 'New Verified Token',
-                  decimals: 6
                 }
               ]
             })
@@ -807,8 +799,8 @@ describe('markets privacy & public quote hooks', () => {
         expect(pub.result.current.spotRows[0]?.symbol).toBe('MDN2');
         expect(priv.result.current.spotRows[0]?.symbol).toBe('MDN2');
       });
-      expect(pub.result.current.spotRows.map(r => r.symbol)).toEqual(['MDN2', 'NEW2']);
-      expect(priv.result.current.spotRows.map(r => r.symbol)).toEqual(['MDN2', 'NEW2']);
+      expect(pub.result.current.spotRows).toHaveLength(1);
+      expect(priv.result.current.spotRows).toHaveLength(1);
       expect(pub.result.current.spotRows[0]).toMatchObject({
         symbol: 'MDN2',
         decimals: 8,
@@ -826,6 +818,47 @@ describe('markets privacy & public quote hooks', () => {
     } finally {
       pub.unmount();
       priv.unmount();
+    }
+
+    // Separately verify adding a second faucet ID propagates to both catalog hooks.
+    const faucetId2 = 'mm1aq7sq54y4ugv65g5rafvpmp2mg79kmrz';
+    let resolveDiscoveryFetch!: (res: Response) => void;
+    _resetTokenListForTest({
+      storage: listStorage,
+      fetch: jest.fn(
+        () =>
+          new Promise<Response>(resolve => {
+            resolveDiscoveryFetch = resolve;
+          })
+      ) as unknown as typeof fetch
+    });
+    const pub2 = renderHook(() => usePublicMarketsCatalog());
+    const priv2 = renderHook(() => useMarketsCatalog());
+    try {
+      await waitFor(() => expect(pub2.result.current.spotRows.map(r => r.symbol)).toEqual(['MDN2']));
+      await act(async () => {
+        resolveDiscoveryFetch({
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () =>
+            JSON.stringify({
+              version: { major: 1, minor: 0, patch: 2 },
+              tokens: [
+                { network: 'mainnet', faucetId, symbol: 'MDN2', name: 'Miden Updated', decimals: 8 },
+                { network: 'mainnet', faucetId: faucetId2, symbol: 'NEW2', name: 'New Verified Token', decimals: 6 }
+              ]
+            })
+        } as unknown as Response);
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(pub2.result.current.spotRows.map(r => r.symbol)).toEqual(['MDN2', 'NEW2']);
+        expect(priv2.result.current.spotRows.map(r => r.symbol)).toEqual(['MDN2', 'NEW2']);
+      });
+    } finally {
+      pub2.unmount();
+      priv2.unmount();
     }
   });
 
@@ -903,5 +936,95 @@ describe('markets privacy & public quote hooks', () => {
     expect(nullPriv.result.current.predictionMarkets).toEqual([]);
     nullPub.unmount();
     nullPriv.unmount();
+  });
+
+  it('releases in-flight keys and disposes prediction client after synchronous throws (F16)', async () => {
+    const { buildPerpsInfoClient } = jest.requireMock('lib/perps/info-client') as {
+      buildPerpsInfoClient: jest.Mock;
+    };
+    const { createPredictionVenueClient } = jest.requireMock(
+      'lib/predictions/venues/hyperliquid-hip4/venue-client'
+    ) as {
+      createPredictionVenueClient: jest.Mock;
+    };
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      // 1. Perps synchronous client constructor throw + recovery on demand toggle.
+      buildPerpsInfoClient.mockImplementationOnce(() => {
+        throw new Error('sync perps ctor boom');
+      });
+      mockFetchPerpsMarkets.mockResolvedValue({ markets: [{ coin: 'RECOVERED-PERP', markPx: '42' }] });
+      const perpsCtorHook = renderHook(
+        ({ needsPerps }: { needsPerps: boolean }) =>
+          useEnsurePublicMarketQuotes({ needsPerps, needsPredictions: false }),
+        { initialProps: { needsPerps: true } }
+      );
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      perpsCtorHook.rerender({ needsPerps: false });
+      perpsCtorHook.rerender({ needsPerps: true });
+      await waitFor(() => expect(usePerpsStore.getState().markets.map(m => m.coin)).toEqual(['RECOVERED-PERP']));
+      perpsCtorHook.unmount();
+
+      // 2. Perps synchronous fetchMetaAndAssetCtxs throw + recovery on demand toggle.
+      warnSpy.mockClear();
+      usePerpsStore.setState({ markets: [], marketsApiUrl: null });
+      mockFetchPerpsMarkets.mockImplementationOnce(() => {
+        throw new Error('sync perps fetch boom');
+      });
+      const perpsFetchHook = renderHook(
+        ({ needsPerps }: { needsPerps: boolean }) =>
+          useEnsurePublicMarketQuotes({ needsPerps, needsPredictions: false }),
+        { initialProps: { needsPerps: true } }
+      );
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      perpsFetchHook.rerender({ needsPerps: false });
+      perpsFetchHook.rerender({ needsPerps: true });
+      await waitFor(() => expect(usePerpsStore.getState().markets.map(m => m.coin)).toEqual(['RECOVERED-PERP']));
+      perpsFetchHook.unmount();
+
+      // 3. Predictions synchronous venue-client constructor throw + recovery on demand toggle.
+      warnSpy.mockClear();
+      createPredictionVenueClient.mockImplementationOnce(() => {
+        throw new Error('sync pred ctor boom');
+      });
+      mockFetchPredMarkets.mockResolvedValue({
+        outcomes: [{ outcomeId: 303, title: 'Recovered Pred' }],
+        groups: []
+      });
+      const predCtorHook = renderHook(
+        ({ needsPredictions }: { needsPredictions: boolean }) =>
+          useEnsurePublicMarketQuotes({ needsPerps: false, needsPredictions }),
+        { initialProps: { needsPredictions: true } }
+      );
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      predCtorHook.rerender({ needsPredictions: false });
+      predCtorHook.rerender({ needsPredictions: true });
+      await waitFor(() => expect(usePredictionsStore.getState().markets.map(m => m.outcomeId)).toEqual([303]));
+      predCtorHook.unmount();
+
+      // 4. Predictions synchronous fetchMarkets throw disposes constructed venueClient and recovers.
+      warnSpy.mockClear();
+      usePredictionsStore.setState({ markets: [], marketsApiUrl: null });
+      const syncDispose = jest.fn();
+      createPredictionVenueClient.mockReturnValueOnce({
+        fetchMarkets: jest.fn(() => {
+          throw new Error('sync pred fetch boom');
+        }),
+        dispose: syncDispose
+      });
+      const predFetchHook = renderHook(
+        ({ needsPredictions }: { needsPredictions: boolean }) =>
+          useEnsurePublicMarketQuotes({ needsPerps: false, needsPredictions }),
+        { initialProps: { needsPredictions: true } }
+      );
+      expect(syncDispose).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      predFetchHook.rerender({ needsPredictions: false });
+      predFetchHook.rerender({ needsPredictions: true });
+      await waitFor(() => expect(usePredictionsStore.getState().markets.map(m => m.outcomeId)).toEqual([303]));
+      predFetchHook.unmount();
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });
