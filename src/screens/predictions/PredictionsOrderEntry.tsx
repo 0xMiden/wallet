@@ -98,7 +98,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const burnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
   const prefsScopeKey = usePredictionsStore(s => s.prefsScopeKey);
-  const prefsHydratedScopeKey = usePredictionsStore(s => s.prefsHydratedScopeKey);
+  const prefsHydratedScopeKey = usePredictionsStore.getState().prefsHydratedScopeKey;
 
   const [action, setAction] = useState<OrderAction>(initialAction);
   const [side, setSide] = useState<PredictionSideIndex>(initialSide);

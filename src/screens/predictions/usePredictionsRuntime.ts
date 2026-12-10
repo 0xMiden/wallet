@@ -421,7 +421,7 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
             latestStore.applySettledOutcomes(result.settledOutcomes);
           }
 
-          if (!skipAlerts && result.snapshot?.activated) {
+          if (result.snapshot?.activated) {
             const session = getOrCreateAlertSession(accountPublicKey);
             const heldOutcomeIds = result.snapshot.holdings.map(h => h.outcomeId);
             if (heldOutcomeIds.length > 0 && Object.keys(result.settledOutcomes).length > 0) {
