@@ -575,7 +575,6 @@ export function useAlertsCoordinator(): void {
       inFlight = true;
       try {
         const mids = await infoClient.fetchAllMids();
-        if (cancelled || usePerpsStore.getState().feedStale) return;
         const perpsStore = usePerpsStore.getState();
         perpsStore.applyMids(mids);
         if (perpsHasExposure && perpsStore.burners.length > 0) {
