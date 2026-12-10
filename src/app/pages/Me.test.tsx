@@ -23,6 +23,39 @@ let mockEarned: string[] = [];
 let mockUnreadBadges = false;
 let mockPublicKey = '0x1234567890123456789012345678901234567890';
 let mockPrivacyHidden = false;
+let mockNetworkId = 'testnet';
+let mockMeCustomOverride = false;
+let mockMeRewardsEnabled: boolean | null = null;
+
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
+  return {
+    ...actual,
+    getActiveOverride: () =>
+      mockMeCustomOverride
+        ? {
+            rpcUrl: 'https://custom.example',
+            proverUrl: '',
+            noteTransportUrl: '',
+            faucetUrl: '',
+            faucetApiUrl: '',
+            explorerUrl: '',
+            guardianUrl: '',
+            allowNoGuardian: false,
+            networkName: 'mainnet',
+            presetName: 'custom'
+          }
+        : null
+  };
+});
+jest.mock('lib/remote-config/values', () => {
+  const actual = jest.requireActual('lib/remote-config/values');
+  return {
+    ...actual,
+    selectRewardsConfig: (snapshot: unknown) =>
+      mockMeRewardsEnabled === null ? actual.selectRewardsConfig(snapshot) : { enabled: mockMeRewardsEnabled }
+  };
+});
 jest.mock('lib/badges/useWalletBadges', () => ({
   useWalletBadges: () => mockEarned,
   useHasUnreadBadges: () => mockUnreadBadges
@@ -36,7 +69,7 @@ jest.mock('./Settings', () => ({
 }));
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: mockPublicKey, name: 'Account 1' }),
-  useNetwork: () => ({ id: 'testnet', name: 'Testnet' })
+  useNetwork: () => ({ id: mockNetworkId, name: mockNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet' })
 }));
 jest.mock('lib/platform', () => ({ isMobile: () => true }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
@@ -53,6 +86,9 @@ afterEach(() => {
   mockEarned = [];
   mockUnreadBadges = false;
   mockPrivacyHidden = false;
+  mockNetworkId = 'testnet';
+  mockMeCustomOverride = false;
+  mockMeRewardsEnabled = null;
   mockPublicKey = '0x1234567890123456789012345678901234567890';
   useRewardsStore.setState({ isHydrated: false, state: null, quests: [] });
   jest.clearAllMocks();
@@ -66,7 +102,8 @@ it('shows a standard Profile tab header and keeps the account identity without a
   expect(screen.queryByRole('button', { name: 'close' })).not.toBeInTheDocument();
 });
 
-it('hides Seasonal Rewards while unhydrated, puts it before My badges when hydrated, and masks privacy', () => {
+it('hides Seasonal Rewards while unhydrated or ineligible, puts it before My badges when eligible, and masks privacy', () => {
+  mockNetworkId = 'mainnet';
   const { rerender } = render(<Me />);
   expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
 
@@ -93,6 +130,29 @@ it('hides Seasonal Rewards while unhydrated, puts it before My badges when hydra
   rerender(<Me />);
   expect(screen.getByTestId('me-rewards-points')).toHaveTextContent('••••');
   expect(screen.getByRole('progressbar', { name: 'rewardsTitle' })).toHaveAttribute('aria-valuenow', '0');
+
+  mockPrivacyHidden = false;
+  mockNetworkId = 'testnet';
+  rerender(<Me />);
+  expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
+
+  mockNetworkId = 'mainnet';
+  rerender(<Me />);
+  expect(screen.getByTestId('me-rewards-preview')).toBeInTheDocument();
+
+  mockMeCustomOverride = true;
+  rerender(<Me />);
+  expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
+  mockMeCustomOverride = false;
+  rerender(<Me />);
+  expect(screen.getByTestId('me-rewards-preview')).toBeInTheDocument();
+
+  mockMeRewardsEnabled = false;
+  rerender(<Me />);
+  expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
+  mockMeRewardsEnabled = null;
+  rerender(<Me />);
+  expect(screen.getByTestId('me-rewards-preview')).toBeInTheDocument();
 });
 
 it('puts My badges before the original embedded settings menu', () => {

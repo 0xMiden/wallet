@@ -2183,4 +2183,107 @@ describe('rewards/engine', () => {
     expect(useRewardsStore.getState().state?.totalPoints).toBeGreaterThan(0);
     engine.stop();
   });
+
+  it('rechecks eligibility and lifecycle inside the claim storage turn before writing', async () => {
+    const prevState = {
+      version: 1,
+      seasonId: 'season-1',
+      claimedQuestKeys: {}
+    };
+    const quest = {
+      id: 'pioneer-first-swap',
+      category: 'pioneer' as const,
+      periodKey: 'season-1',
+      titleKey: 't',
+      descriptionKey: 'd',
+      points: 100,
+      current: 1,
+      target: 1,
+      completed: true,
+      claimed: false,
+      actionTarget: 'swap' as const,
+      actionRoute: '/swap'
+    };
+
+    async function claimWhile(mutate: (flags: { mainnet: boolean; enabled: boolean }) => void): Promise<boolean> {
+      const flags = { mainnet: true, enabled: true };
+      let entered = false;
+      let release = (): void => undefined;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const putStorage = jest.fn(async () => undefined);
+      const engine = createRewardsEngine({
+        now: () => SEASON_1_START_MS + 80_000,
+        isMainnet: () => flags.mainnet,
+        getAccounts: () => ['acc1'],
+        getAccountMetas: () => [{ publicKey: 'acc1' }],
+        getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
+        getBridgeSnapshot: () => {
+          const snapshot = makeBridgeSnapshot();
+          snapshot.config.rewards = { enabled: flags.enabled };
+          return snapshot;
+        },
+        readMidenEvents: async () => [],
+        readPendingActivity: async () => [],
+        readPersistedSeasonReceipts: async () => [],
+        getSecondaryBurners: () => [],
+        fetchBurnerFills: async () => [],
+        canVerifyWasm: () => false,
+        verifyChainTxCommitted: async () => null,
+        reportWasmVerified: jest.fn(),
+        fetchStorage: async key => {
+          if (key !== REWARDS_STATE_STORAGE_KEY) return null;
+          entered = true;
+          await gate;
+          return prevState;
+        },
+        putStorage,
+        inTurn: async (_name, op) => op(),
+        isWalletStored: async () => true,
+        replaceSeasonReceipts: async () => {},
+        notify: async () => ({}),
+        randomJitterMs: () => 0,
+        waitMs: async () => {}
+      });
+      useRewardsStore.setState({ quests: [quest] });
+      const claim = engine.claimQuest('pioneer-first-swap');
+      for (let attempt = 0; attempt < 20 && !entered; attempt += 1) await Promise.resolve();
+      expect(entered).toBe(true);
+      mutate(flags);
+      release();
+      const wrote = await claim;
+      engine.stop();
+      if (wrote) {
+        expect(putStorage).toHaveBeenCalledWith(
+          REWARDS_STATE_STORAGE_KEY,
+          expect.objectContaining({
+            claimedQuestKeys: expect.objectContaining({
+              'season-1:pioneer-first-swap': SEASON_1_START_MS + 80_000
+            })
+          })
+        );
+      } else {
+        expect(putStorage).not.toHaveBeenCalled();
+      }
+      return wrote;
+    }
+
+    await expect(claimWhile(() => undefined)).resolves.toBe(true);
+    await expect(
+      claimWhile(flags => {
+        flags.mainnet = false;
+      })
+    ).resolves.toBe(false);
+    await expect(
+      claimWhile(flags => {
+        flags.enabled = false;
+      })
+    ).resolves.toBe(false);
+    await expect(
+      claimWhile(() => {
+        invalidateRewardsLifecycle();
+      })
+    ).resolves.toBe(false);
+  });
 });

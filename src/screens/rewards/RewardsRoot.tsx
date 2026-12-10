@@ -30,7 +30,13 @@ import {
 import { questClaimKey } from 'lib/rewards/quests';
 import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
 import { formatRewardsTierLabel, REWARDS_TIER_BY_ID } from 'lib/rewards/tiers';
-import type { IRewardsReceipt, RewardsTab } from 'lib/rewards/types';
+import type {
+  IRewardsReceipt,
+  PendingRewardsActivity,
+  RewardsQuestProgress,
+  RewardsTab,
+  SeasonArchive
+} from 'lib/rewards/types';
 import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PointsReceiptDrawer } from './PointsReceiptDrawer';
@@ -60,6 +66,10 @@ const HERO_SHEEN_MS = 750;
 const DELTA_PILL_MS = 2400;
 const FEEDBACK_HUD_MS = 2600;
 const TIER_UP_AUTO_DISMISS_MS = 4800;
+const EMPTY_RECEIPTS: readonly IRewardsReceipt[] = [];
+const EMPTY_QUESTS: readonly RewardsQuestProgress[] = [];
+const EMPTY_PENDING: readonly PendingRewardsActivity[] = [];
+const EMPTY_ARCHIVES: readonly SeasonArchive[] = [];
 
 function normalizeTab(tab?: string): RewardsTab {
   return tab && VALID_TABS.has(tab as RewardsTab) ? (tab as RewardsTab) : 'overview';
@@ -101,6 +111,13 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   const archives = useRewardsStore(s => s.archives);
   const prefs = useRewardsStore(s => s.prefs);
   const effectiveFeeTierId = useRewardsStore(selectEffectiveFeeTierId);
+  const rewardsDataVisible = isMainnet && isHydrated;
+  const projectedState = rewardsDataVisible ? state : null;
+  const projectedReceipts = rewardsDataVisible ? receipts : EMPTY_RECEIPTS;
+  const projectedQuests = rewardsDataVisible ? quests : EMPTY_QUESTS;
+  const projectedPending = rewardsDataVisible ? pending : EMPTY_PENDING;
+  const projectedArchives = rewardsDataVisible ? archives : EMPTY_ARCHIVES;
+  const projectedFeeTierId = rewardsDataVisible ? effectiveFeeTierId : 'starter';
   const setPrefs = useRewardsStore(s => s.setPrefs);
   const setNotificationsEnabled = useRewardsStore(s => s.setNotificationsEnabled);
 
@@ -161,9 +178,10 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   const scheduleTimer = useCallback(
     (key: string, fn: () => void, ms: number) => {
       clearTimer(key);
+      const generation = eligibilityGenerationRef.current;
       const id = setTimeout(() => {
         timersRef.current.delete(key);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || eligibilityGenerationRef.current !== generation) return;
         fn();
       }, ms);
       timersRef.current.set(key, id);
@@ -247,10 +265,25 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
 
   useEffect(() => {
     if (rewardsEligibleRef.current === isMainnet) return;
+    const lostEligibility = rewardsEligibleRef.current && !isMainnet;
     rewardsEligibleRef.current = isMainnet;
     eligibilityGenerationRef.current += 1;
     claimQueueRef.current = null;
     abandonUndispatchedClaims();
+    if (!lostEligibility) return;
+    for (const id of timersRef.current.values()) clearTimeout(id);
+    timersRef.current.clear();
+    setClaimFeedback(null);
+    setBursts([]);
+    setRecentlyClaimedKeys(new Set());
+    setHeroCelebrating(false);
+    setSessionDeltaPoints(0);
+    setActiveTierUp(null);
+    setTierUpHovered(false);
+    setLastClaimAnnouncement(null);
+    setRulesOpen(false);
+    setShareOpen(false);
+    setSelectedReceipt(null);
   }, [isMainnet, abandonUndispatchedClaims]);
 
   useEffect(() => {
@@ -266,12 +299,13 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   );
 
   useEffect(() => {
+    if (!isMainnet) return;
     if (!isHydrated) {
       void useRewardsStore.getState().hydrate();
       return;
     }
     void rewardsEngine.refresh();
-  }, [isHydrated]);
+  }, [isHydrated, isMainnet]);
 
   useEffect(() => {
     if (!activeTierUp || tierUpHovered) {
@@ -283,12 +317,12 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
 
   const unseenArchive = useMemo(() => {
     if (activeTierUp) return null;
-    const latest = archives[0];
+    const latest = projectedArchives[0];
     if (!latest) return null;
     if (prefs.lastSeenRecapSeasonId === latest.seasonId) return null;
     if (dismissedRecapId === latest.seasonId) return null;
     return latest;
-  }, [activeTierUp, archives, prefs.lastSeenRecapSeasonId, dismissedRecapId]);
+  }, [activeTierUp, projectedArchives, prefs.lastSeenRecapSeasonId, dismissedRecapId]);
 
   const handleTabChange = useCallback(
     (nextTab: RewardsTab) => {
@@ -478,14 +512,14 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
 
   const accountIdentity = readRewardsAccountIdentity();
   const visibleClaimingKeys = new Set(claimingKeys);
-  for (const quest of quests) {
+  for (const quest of projectedQuests) {
     const claimKey = questClaimKey(quest);
     if (isDispatchedQuestClaimReserved(accountIdentity, claimKey)) {
       visibleClaimingKeys.add(claimKey);
     }
   }
 
-  const claimableCount = quests.filter(q => q.completed && !q.claimed).length;
+  const claimableCount = projectedQuests.filter(q => q.completed && !q.claimed).length;
 
   const tabItems = useMemo<SegmentedControlItem<RewardsTab>[]>(
     () => [
@@ -587,7 +621,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         onHoverChange={setTierUpHovered}
       />
 
-      {!isHydrated ? (
+      {isMainnet && !isHydrated ? (
         <div className="flex flex-col gap-3" data-testid="rewards-loading-skeleton">
           <Card surface="outline" padding="tile" className="flex flex-col gap-3">
             <Skeleton className="h-6 w-32 rounded-full" />
@@ -603,11 +637,11 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         <>
           {tab === 'overview' && (
             <RewardsOverviewTab
-              state={state}
-              effectiveFeeTierId={effectiveFeeTierId}
-              receipts={receipts}
-              quests={quests}
-              pending={pending}
+              state={projectedState}
+              effectiveFeeTierId={projectedFeeTierId}
+              receipts={projectedReceipts}
+              quests={projectedQuests}
+              pending={projectedPending}
               privacyHidden={privacyHidden}
               isMainnet={isMainnet}
               claimingKeys={visibleClaimingKeys}
@@ -623,8 +657,8 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
           )}
           {tab === 'quests' && (
             <RewardsQuestsTab
-              quests={quests}
-              weekEndsInMs={state?.streak.weekEndsInMs ?? 0}
+              quests={projectedQuests}
+              weekEndsInMs={projectedState?.streak.weekEndsInMs ?? 0}
               claimingKeys={visibleClaimingKeys}
               recentlyClaimedKeys={recentlyClaimedKeys}
               onClaimQuest={(claimKey, el) => void handleClaimQuest(claimKey, el)}
@@ -632,10 +666,10 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
           )}
           {tab === 'tiers' && (
             <RewardsTiersTab
-              currentTierId={state?.tierId ?? 'starter'}
-              effectiveFeeTierId={effectiveFeeTierId}
-              carryoverTierId={state?.carryoverTierId ?? null}
-              totalPoints={state?.totalPoints ?? 0}
+              currentTierId={projectedState?.tierId ?? 'starter'}
+              effectiveFeeTierId={projectedFeeTierId}
+              carryoverTierId={projectedState?.carryoverTierId ?? null}
+              totalPoints={projectedState?.totalPoints ?? 0}
               privacyHidden={privacyHidden}
               isMainnet={isMainnet}
               feeVisibility={feeVisibility}
@@ -648,7 +682,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
       <ClaimFeedbackHud
         visible={claimFeedback?.tone === 'positive' && !activeTierUp}
         showLedgerCounter={tab === 'quests'}
-        totalPoints={state?.totalPoints ?? null}
+        totalPoints={projectedState?.totalPoints ?? null}
         sessionDeltaPoints={sessionDeltaPoints}
         privacyHidden={privacyHidden}
       />
@@ -661,9 +695,15 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         notificationsEnabled={prefs.notificationsEnabled}
         onToggleNotifications={enabled => void setNotificationsEnabled(enabled)}
         feeVisibility={feeVisibility}
+        eligible={isMainnet}
       />
 
-      <SeasonShareDrawer open={shareOpen} onOpenChange={setShareOpen} state={state} privacyHidden={privacyHidden} />
+      <SeasonShareDrawer
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        state={projectedState}
+        privacyHidden={privacyHidden}
+      />
 
       <PointsReceiptDrawer
         receipt={selectedReceipt}

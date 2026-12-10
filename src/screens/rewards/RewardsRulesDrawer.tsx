@@ -16,6 +16,7 @@ export interface RewardsRulesDrawerProps {
   notificationsEnabled: boolean;
   onToggleNotifications: (enabled: boolean) => void;
   feeVisibility: RewardsFeeVisibility;
+  eligible: boolean;
 }
 
 export const RewardsRulesDrawer: React.FC<RewardsRulesDrawerProps> = ({
@@ -23,7 +24,8 @@ export const RewardsRulesDrawer: React.FC<RewardsRulesDrawerProps> = ({
   onOpenChange,
   notificationsEnabled,
   onToggleNotifications,
-  feeVisibility
+  feeVisibility,
+  eligible
 }) => {
   const { t } = useTranslation();
 
@@ -50,7 +52,7 @@ export const RewardsRulesDrawer: React.FC<RewardsRulesDrawerProps> = ({
             <p className="text-body-sm text-muted">{t('rewardsRulesSafeguardsBody')}</p>
           </Card>
 
-          {feeVisibility.hasAnyFeeDiscount && (
+          {eligible && feeVisibility.hasAnyFeeDiscount && (
             <Card
               surface="fill"
               padding="tile"

@@ -1026,6 +1026,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     const accountIdentity = rewardsAccountIdentity(deps.getAccounts());
     const token = beginDispatchedQuestClaim(accountIdentity, questIdOrKey);
     if (token === null) return false;
+    const lifecycleGeneration = getRewardsLifecycleGeneration();
     try {
       let storeState = useRewardsStore.getState();
       const knownQuest = storeState.quests.find(q => questClaimKey(q) === questIdOrKey || q.id === questIdOrKey);
@@ -1047,6 +1048,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         const prev = sanitizeRewardsState(rawPrev);
         if (!prev) return;
         if (prev.claimedQuestKeys[claimKey] !== undefined) return;
+        if (getRewardsLifecycleGeneration() !== lifecycleGeneration) return;
+        if (!deps.isMainnet() || selectRewardsConfig(deps.getBridgeSnapshot())?.enabled === false) return;
         const nowMs = Math.max(deps.now(), prev.highWaterNowMs);
         const nextState: RewardsPersistedState = {
           ...prev,

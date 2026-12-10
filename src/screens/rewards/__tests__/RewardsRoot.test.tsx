@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { hapticSuccess } from 'lib/mobile/haptics';
 import { SEASON_1_START_MS, SEASON_DURATION_MS } from 'lib/rewards/seasons';
 import { DEFAULT_REWARDS_PREFS, useRewardsStore } from 'lib/rewards/store';
 import { REWARDS_TIERS } from 'lib/rewards/tiers';
@@ -43,6 +44,29 @@ let mockPerpsMaxBps = 0;
 let mockPredictionsMaxBps = 0;
 let mockObsidianOmitsBuilder = false;
 let mockRewardsEnabled = true;
+let mockCustomOverride = false;
+
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
+  return {
+    ...actual,
+    getActiveOverride: () =>
+      mockCustomOverride
+        ? {
+            rpcUrl: 'https://custom.example',
+            proverUrl: '',
+            noteTransportUrl: '',
+            faucetUrl: '',
+            faucetApiUrl: '',
+            explorerUrl: '',
+            guardianUrl: '',
+            allowNoGuardian: false,
+            networkName: 'mainnet',
+            presetName: 'custom'
+          }
+        : null
+  };
+});
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -364,6 +388,7 @@ beforeEach(() => {
   mockPredictionsMaxBps = 0;
   mockObsidianOmitsBuilder = false;
   mockRewardsEnabled = true;
+  mockCustomOverride = false;
   mockQuestClaimGate.accounts = ['acct-main'];
   mockQuestClaimGate.entries.clear();
   mockQuestClaimGate.listeners.clear();
@@ -636,6 +661,38 @@ describe('RewardsRoot & satellite components', () => {
     );
     expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
     expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+
+    mockRewardsEnabled = true;
+    mockNetworkId = 'testnet';
+    rerender(
+      <>
+        <RewardsHomeStrip reveal />
+        <ArcadeQuestStrip />
+      </>
+    );
+    expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+
+    mockNetworkId = 'mainnet';
+    mockCustomOverride = true;
+    rerender(
+      <>
+        <RewardsHomeStrip reveal />
+        <ArcadeQuestStrip />
+      </>
+    );
+    expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+
+    mockCustomOverride = false;
+    rerender(
+      <>
+        <RewardsHomeStrip reveal />
+        <ArcadeQuestStrip />
+      </>
+    );
+    expect(screen.getByTestId('rewards-home-strip')).toBeInTheDocument();
+    expect(screen.getByTestId('arcade-quest-strip')).toBeInTheDocument();
 
     // Separately hidden when rewards are enabled but every Arcade quest is already claimed
     mockRewardsEnabled = true;
@@ -1797,4 +1854,254 @@ describe('RewardsRoot & satellite components', () => {
       jest.useRealTimers();
     }
   });
+
+  it.each(['Testnet', 'custom override', 'disabled Rewards'])(
+    'hides persisted Mainnet rewards on a cold %s mount and resumes hydration when eligibility returns',
+    scenario => {
+      mockNetworkId = scenario === 'Testnet' ? 'testnet' : 'mainnet';
+      mockCustomOverride = scenario === 'custom override';
+      mockRewardsEnabled = scenario !== 'disabled Rewards';
+      mockPerpsMaxBps = 5;
+      const hydrate = jest.fn(async () => undefined);
+      seedStore({
+        hydrated: false,
+        archives: [
+          {
+            seasonId: 'season-distinct',
+            seasonNumber: 0,
+            startsAt: 1,
+            endsAt: 2,
+            totalPoints: 1200,
+            volumePoints: 1000,
+            questPoints: 200,
+            bonusPoints: 0,
+            peakTierId: 'bronze',
+            longestStreakWeeks: 2,
+            estimatedFeesSavedUsd: 1.5,
+            archivedAt: 3
+          }
+        ]
+      });
+      useRewardsStore.setState({ hydrate });
+
+      const fillText = jest.fn();
+      const ctx = {
+        createLinearGradient: () => ({ addColorStop: jest.fn() }),
+        fillRect: jest.fn(),
+        save: jest.fn(),
+        restore: jest.fn(),
+        beginPath: jest.fn(),
+        arc: jest.fn(),
+        stroke: jest.fn(),
+        roundRect: jest.fn(),
+        rect: jest.fn(),
+        fill: jest.fn(),
+        measureText: () => ({ width: 80 }),
+        fillText,
+        fillStyle: '',
+        strokeStyle: '',
+        globalAlpha: 1,
+        lineWidth: 1,
+        font: '',
+        textAlign: 'left'
+      };
+      const getContextSpy = jest
+        .spyOn(HTMLCanvasElement.prototype, 'getContext')
+        .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+
+      try {
+        const { rerender } = render(<RewardsRoot />);
+
+        expect(hydrate).not.toHaveBeenCalled();
+        expect(mockRefresh).not.toHaveBeenCalled();
+        expect(screen.queryByTestId('rewards-loading-skeleton')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-recap-drawer')).not.toBeInTheDocument();
+        expect(screen.queryByText('2,750')).not.toBeInTheDocument();
+        expect(screen.queryByText('Silver')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-receipt-row-rcpt-0')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-claim-quest-pioneer-first-swap')).not.toBeInTheDocument();
+        expect(screen.queryByText('rewardsPendingBridgeIn')).not.toBeInTheDocument();
+        expect(screen.getByTestId('rewards-mainnet-notice')).toBeInTheDocument();
+        expect(screen.getByTestId('rewards-tab-tiers')).toBeInTheDocument();
+        expect(screen.getByTestId('rewards-tab-badges')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('rewards-tab-tiers'));
+        expect(screen.getByTestId('rewards-current-tier-pill')).toHaveTextContent('Starter');
+        expect(screen.getByTestId('rewards-tiers-tab').textContent).not.toContain('2,750');
+        fireEvent.click(screen.getByTestId('rewards-tab-badges'));
+        expect(screen.getByTestId('badges-grid-content')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('rewards-share-trigger'));
+        const painted = fillText.mock.calls.map(call => String(call[0]));
+        expect(painted).toContain('Starter');
+        expect(painted).not.toContain('Silver');
+        expect(painted).not.toContain('2,750');
+        fireEvent.click(screen.getByTestId('mock-drawer-close'));
+        expect(screen.queryByTestId('rewards-share-drawer')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('rewards-rules-trigger'));
+        expect(screen.getByTestId('rewards-rules-drawer')).toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-rules-fee-section')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByTestId('mock-drawer-close'));
+        expect(screen.queryByTestId('rewards-rules-drawer')).not.toBeInTheDocument();
+
+        act(() => {
+          useRewardsStore.setState({ isHydrated: true });
+        });
+        act(() => {
+          useRewardsStore.setState({ isHydrated: false });
+        });
+        expect(hydrate).not.toHaveBeenCalled();
+        expect(mockRefresh).not.toHaveBeenCalled();
+
+        mockNetworkId = 'mainnet';
+        mockCustomOverride = false;
+        mockRewardsEnabled = true;
+        rerender(<RewardsRoot />);
+        expect(hydrate).toHaveBeenCalledTimes(1);
+        expect(mockRefresh).not.toHaveBeenCalled();
+        expect(screen.getByTestId('rewards-loading-skeleton')).toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-share-drawer')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-rules-drawer')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-recap-drawer')).not.toBeInTheDocument();
+
+        act(() => {
+          useRewardsStore.setState({ isHydrated: true });
+        });
+        expect(mockRefresh).toHaveBeenCalledTimes(1);
+        expect(screen.queryByTestId('rewards-share-drawer')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-rules-drawer')).not.toBeInTheDocument();
+      } finally {
+        getContextSpy.mockRestore();
+      }
+    }
+  );
+
+  it.each(['Testnet', 'custom override', 'disabled Rewards'])(
+    'clears rewards drawers, timers, and the queued claim when eligibility is lost via %s',
+    async scenario => {
+      const realSetTimeout = globalThis.setTimeout;
+      jest.useFakeTimers();
+      const setTimeoutSpy = jest.spyOn(globalThis, 'setTimeout');
+      const clearTimeoutSpy = jest.spyOn(globalThis, 'clearTimeout');
+      seedStore({
+        state: makeState({
+          totalPoints: 2425,
+          tierId: 'bronze',
+          feeTierId: 'bronze',
+          carryoverTierId: null
+        }),
+        quests: claimableQuests()
+      });
+      let resolveA!: (ok: boolean) => void;
+      let resolveB!: (ok: boolean) => void;
+      mockClaimQuest.mockImplementation((key: string) => {
+        if (key === 'season-1:pioneer-first-swap') {
+          return new Promise<boolean>(resolve => {
+            resolveA = resolve;
+          });
+        }
+        if (key === '2026-W42:wk-send-1') {
+          return new Promise<boolean>(resolve => {
+            resolveB = resolve;
+          });
+        }
+        return Promise.resolve(true);
+      });
+
+      try {
+        const { rerender } = render(<RewardsRoot />);
+        fireEvent.click(screen.getByTestId('rewards-receipt-row-rcpt-0'));
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-wk-send-1'));
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-eco-arcade'));
+        expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual(['season-1:pioneer-first-swap']);
+        expect(screen.getByTestId('rewards-receipt-drawer')).toBeInTheDocument();
+
+        await act(async () => {
+          useRewardsStore.setState(prev => ({
+            ...prev,
+            state: prev.state ? { ...prev.state, totalPoints: 2525, tierId: 'silver', feeTierId: 'silver' } : null,
+            quests: prev.quests.map(quest => (quest.id === 'pioneer-first-swap' ? { ...quest, claimed: true } : quest))
+          }));
+          resolveA(true);
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        expect(screen.getByTestId('rewards-tier-up-banner')).toBeInTheDocument();
+        expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual([
+          'season-1:pioneer-first-swap',
+          '2026-W42:wk-send-1'
+        ]);
+        expect(hapticSuccess).not.toHaveBeenCalled();
+        const hapticTimer = setTimeoutSpy.mock.calls
+          .map((call, index) => ({ delay: Number(call[1] ?? 0), id: setTimeoutSpy.mock.results[index]?.value }))
+          .find(entry => entry.delay === 120);
+        expect(hapticTimer?.id).toBeDefined();
+
+        if (scenario === 'Testnet') mockNetworkId = 'testnet';
+        if (scenario === 'custom override') mockCustomOverride = true;
+        if (scenario === 'disabled Rewards') mockRewardsEnabled = false;
+        await act(async () => {
+          rerender(<RewardsRoot />);
+        });
+        for (
+          let frame = 0;
+          frame < 40 &&
+          (screen.queryByTestId('rewards-tier-up-banner') || screen.queryByTestId('rewards-celebration-portal'));
+          frame += 1
+        ) {
+          await act(async () => {
+            jest.advanceTimersByTime(30);
+            await new Promise(resolve => realSetTimeout(resolve, 20));
+          });
+        }
+
+        expect(clearTimeoutSpy).toHaveBeenCalledWith(hapticTimer?.id);
+        expect(screen.queryByTestId('rewards-receipt-drawer')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-tier-up-banner')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-claim-feedback')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-celebration-portal')).not.toBeInTheDocument();
+
+        await act(async () => {
+          jest.advanceTimersByTime(200);
+          await Promise.resolve();
+        });
+        expect(hapticSuccess).not.toHaveBeenCalled();
+        expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual([
+          'season-1:pioneer-first-swap',
+          '2026-W42:wk-send-1'
+        ]);
+
+        mockNetworkId = 'mainnet';
+        mockCustomOverride = false;
+        mockRewardsEnabled = true;
+        await act(async () => {
+          rerender(<RewardsRoot />);
+        });
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-eco-arcade'));
+        expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual([
+          'season-1:pioneer-first-swap',
+          '2026-W42:wk-send-1',
+          'season-1:eco-arcade'
+        ]);
+        expect(screen.queryByText('rewardsQuestClaimFailed')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('rewards-receipt-drawer')).not.toBeInTheDocument();
+
+        await act(async () => {
+          resolveB(true);
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(mockClaimQuest.mock.calls.filter(([key]) => key === 'season-1:eco-arcade')).toHaveLength(1);
+        expect(screen.queryByText('rewardsQuestClaimFailed')).not.toBeInTheDocument();
+      } finally {
+        setTimeoutSpy.mockRestore();
+        clearTimeoutSpy.mockRestore();
+        jest.useRealTimers();
+      }
+    }
+  );
 });

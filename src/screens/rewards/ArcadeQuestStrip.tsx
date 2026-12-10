@@ -5,6 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { CardButton } from 'components/ui/Card';
 import { Pill } from 'components/ui/Pill';
+import { useNetwork } from 'lib/miden/front';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
+import { getActiveOverride, hasCustomEndpointOverride } from 'lib/miden-chain/effective-endpoints';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectRewardsConfig } from 'lib/remote-config/values';
 import { useRewardsStore } from 'lib/rewards/store';
@@ -16,12 +19,17 @@ import { navigate } from 'lib/woozie';
  */
 export const ArcadeQuestStrip: React.FC = () => {
   const { t } = useTranslation();
+  const network = useNetwork();
   const isHydrated = useRewardsStore(s => s.isHydrated);
   const quests = useRewardsStore(s => s.quests);
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const rewardsConfig = selectRewardsConfig(bridgeSnapshot);
+  const rewardsEligible =
+    network.id === MIDEN_NETWORK_NAME.MAINNET &&
+    !hasCustomEndpointOverride(getActiveOverride()) &&
+    rewardsConfig?.enabled !== false;
 
-  if (!isHydrated || rewardsConfig?.enabled === false) return null;
+  if (!isHydrated || !rewardsEligible) return null;
 
   const arcadeQuest = quests.find(q => !q.claimed && (q.actionTarget === 'arcade' || q.id.includes('arcade')));
   if (!arcadeQuest) return null;

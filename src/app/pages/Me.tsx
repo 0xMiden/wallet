@@ -14,6 +14,8 @@ import { TabRootHeader } from 'components/ui/TabRootHeader';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import { useHasUnreadBadges, useWalletBadges } from 'lib/badges/useWalletBadges';
 import { useAccount, useNetwork } from 'lib/miden/front';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
+import { getActiveOverride, hasCustomEndpointOverride } from 'lib/miden-chain/effective-endpoints';
 import { isMobile } from 'lib/platform';
 import { getBridgeConfigSnapshot, subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import { selectRewardsConfig } from 'lib/remote-config/values';
@@ -40,7 +42,11 @@ const Me: React.FC = () => {
   const rewardsQuests = useRewardsStore(s => s.quests);
   const bridgeSnapshot = useSyncExternalStore(subscribeBridgeConfig, getBridgeConfigSnapshot);
   const rewardsConfig = selectRewardsConfig(bridgeSnapshot);
-  const showRewardsPreview = rewardsHydrated && rewardsConfig?.enabled !== false;
+  const rewardsEligible =
+    network.id === MIDEN_NETWORK_NAME.MAINNET &&
+    !hasCustomEndpointOverride(getActiveOverride()) &&
+    rewardsConfig?.enabled !== false;
+  const showRewardsPreview = rewardsHydrated && rewardsEligible;
   const rewardsPoints = rewardsState?.totalPoints ?? 0;
   const rewardsTierId = rewardsState?.tierId ?? tierForPoints(rewardsPoints).id;
   const rewardsCurrentTierDef = REWARDS_TIER_BY_ID[rewardsTierId];

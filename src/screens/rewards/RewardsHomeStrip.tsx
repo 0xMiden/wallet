@@ -3,6 +3,9 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { useNetwork } from 'lib/miden/front';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
+import { getActiveOverride, hasCustomEndpointOverride } from 'lib/miden-chain/effective-endpoints';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectRewardsConfig } from 'lib/remote-config/values';
 import { useRewardsStore } from 'lib/rewards/store';
@@ -19,18 +22,23 @@ export interface RewardsHomeStripProps {
 
 /**
  * Compact Seasonal Rewards entry strip placed beside Home banners.
- * Returns null until hydrated or if disabled by remote configuration.
+ * Returns null until hydrated, or when the session is off Mainnet, on a custom endpoint, or Rewards is disabled.
  */
 export const RewardsHomeStrip: React.FC<RewardsHomeStripProps> = ({ reveal }) => {
   const { t } = useTranslation();
   const privacyHidden = useRewardsPrivacyHidden();
+  const network = useNetwork();
   const isHydrated = useRewardsStore(s => s.isHydrated);
   const state = useRewardsStore(s => s.state);
   const quests = useRewardsStore(s => s.quests);
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const rewardsConfig = selectRewardsConfig(bridgeSnapshot);
+  const rewardsEligible =
+    network.id === MIDEN_NETWORK_NAME.MAINNET &&
+    !hasCustomEndpointOverride(getActiveOverride()) &&
+    rewardsConfig?.enabled !== false;
 
-  if (!isHydrated || rewardsConfig?.enabled === false) return null;
+  if (!isHydrated || !rewardsEligible) return null;
 
   const tierId = state?.tierId ?? 'starter';
   const tierStyle = TIER_VISUAL_STYLES[tierId];
