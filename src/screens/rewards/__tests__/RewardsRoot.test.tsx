@@ -669,6 +669,8 @@ describe('RewardsRoot & satellite components', () => {
   it('celebrates quest claim with hold-in-place, portal burst, tier-up banner (0 bps silent), privacy redaction, and clean unmount timers', async () => {
     jest.useFakeTimers();
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const setTimeoutSpy = jest.spyOn(globalThis, 'setTimeout');
+    const clearTimeoutSpy = jest.spyOn(globalThis, 'clearTimeout');
     const origGetContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = jest.fn(
       () => null
@@ -750,14 +752,27 @@ describe('RewardsRoot & satellite components', () => {
       expect(heroSheen).toBeNull();
       expect(screen.queryByTestId('rewards-celebration-portal')).toBeNull();
 
-      // Unmount with active tier-up auto-dismiss timer -> zero console.error / act warnings
+      // Capture long-lived Rewards timers still pending at t=1500ms (delta/feedback/tier-up-dismiss)
+      const pendingRewardsTimerHandles = setTimeoutSpy.mock.calls
+        .map((call, idx) => ({ delay: Number(call[1] ?? 0), id: setTimeoutSpy.mock.results[idx]?.value }))
+        .filter(entry => entry.delay >= 2400 && entry.id !== undefined)
+        .map(entry => entry.id);
+      expect(pendingRewardsTimerHandles.length).toBeGreaterThanOrEqual(2);
+
+      // Unmount with pending Rewards timers -> handles are cancelled cleanly, separate from console.error
+      clearTimeoutSpy.mockClear();
       unmount();
+      for (const timerHandle of pendingRewardsTimerHandles) {
+        expect(clearTimeoutSpy).toHaveBeenCalledWith(timerHandle);
+      }
       act(() => {
         jest.runOnlyPendingTimers();
       });
       expect(errorSpy).not.toHaveBeenCalled();
     } finally {
       HTMLCanvasElement.prototype.getContext = origGetContext;
+      clearTimeoutSpy.mockRestore();
+      setTimeoutSpy.mockRestore();
       errorSpy.mockRestore();
       jest.useRealTimers();
     }
