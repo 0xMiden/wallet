@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
-import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, Skeleton } from 'components/ui';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, Skeleton, UsdAmount } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
@@ -473,10 +473,7 @@ export const PredictionsRoot: FC = () => {
     );
   };
 
-  const portfolioEquityDisplay = formatPrivateAmount(
-    formatUsdDisplay(Number.isFinite(totalEquityUsd) ? totalEquityUsd : 0, USD_ROUNDING_DOWN),
-    hideBalances
-  );
+  const hiddenAmountText = formatPrivateAmount('', true);
   const cashAvailableDisplay = t('predictionsCashAvailableWithAmount', {
     amount: formatPrivateAmount(
       formatUsdDisplay(Number.isFinite(spotUsdcAvailableUsd) ? spotUsdcAvailableUsd : 0, USD_ROUNDING_DOWN),
@@ -576,13 +573,20 @@ export const PredictionsRoot: FC = () => {
                   <span className="whitespace-nowrap text-caption text-muted">{t('predictionsPortfolioValue')}</span>
                   {!snapshotReady ? (
                     <Skeleton className="mt-1 h-7 w-28 rounded-lg" />
-                  ) : (
+                  ) : hideBalances ? (
                     <span
                       data-testid="predictions-portfolio-equity"
                       className="text-title-tab font-bold text-ink tabular-nums"
                     >
-                      {portfolioEquityDisplay}
+                      {hiddenAmountText}
                     </span>
+                  ) : (
+                    <UsdAmount
+                      data-testid="predictions-portfolio-equity"
+                      className="text-title-tab font-bold text-ink tabular-nums"
+                      amount={Number.isFinite(totalEquityUsd) ? totalEquityUsd : 0}
+                      rounding="down"
+                    />
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -702,7 +706,6 @@ export const PredictionsRoot: FC = () => {
                     : h.markPx;
                 const computedVal = Number(h.shares) * Number(markPxStr);
                 const valNum = Number.isFinite(computedVal) ? computedVal : Number(h.marketValueUsd);
-                const valDisplay = formatPrivateAmount(formatUsdDisplay(valNum, USD_ROUNDING_DOWN), hideBalances);
                 const entryNum = h.entryNtlUsd !== undefined ? Number(h.entryNtlUsd) : NaN;
                 const hasPnl = Number.isFinite(valNum) && Number.isFinite(entryNum) && entryNum > 0;
                 const pnl = hasPnl ? valNum - entryNum : 0;
@@ -742,7 +745,11 @@ export const PredictionsRoot: FC = () => {
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-                      <span className="text-value font-bold text-ink">{valDisplay}</span>
+                      {hideBalances ? (
+                        <span className="text-value font-bold text-ink">{hiddenAmountText}</span>
+                      ) : (
+                        <UsdAmount className="text-value font-bold text-ink" amount={valNum} rounding="down" />
+                      )}
                       {hasPnl && (
                         <span className={cn('text-badge font-semibold', pnlClass)}>
                           {formatPrivateAmount(formatSignedUsd(pnl), hideBalances)}
