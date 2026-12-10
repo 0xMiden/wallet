@@ -246,6 +246,7 @@ async function exerciseMarkets({
   await expect(overlay.getByTestId('search-result-perps-BTC')).toBeVisible({ timeout: 15_000 });
   await expect(overlay.getByTestId('search-result-predictions-101')).toBeVisible({ timeout: 15_000 });
   await command.keyboard.press('Escape');
+  await expect(overlay).toBeVisible();
   await expect(searchInput).toHaveValue('');
   await command.keyboard.press('Escape');
   await expect(overlay).toHaveCount(0);
