@@ -940,7 +940,6 @@ export function useAlertsCoordinator(): void {
                 eventId: rawItem.id
               });
             }
-            if (!stillFetchingForRegistration()) return;
             const alreadyStored = useAlertsStore.getState().inboxByScope[scope]?.some(item => item.id === rawItem.id);
             if (!alreadyStored) {
               const item = ingestRemoteInboxItem(rawItem, decrypted, { accountPublicKey, network });
