@@ -9,6 +9,7 @@ import { usePerpsStore } from 'lib/perps/store';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import { _resetTokenListForTest } from 'lib/token-list/runtime';
 import { usePerpsRuntime } from 'screens/perps/usePerpsRuntime';
 import { usePredictionsRuntime } from 'screens/predictions/usePredictionsRuntime';
 
@@ -22,6 +23,8 @@ import {
   useMarketsPublicFeeds,
   usePublicMarketsCatalog
 } from './hooks';
+import type { BuildSpotCatalogInput } from './spot-catalog';
+import type { SpotMarketRow } from './types';
 
 const memStore = new Map<string, unknown>();
 const mockStorageGet = jest.fn(async (keys: string[]) => {
@@ -67,22 +70,30 @@ jest.mock('lib/perps/info-client', () => ({
   }))
 }));
 
+const STABLE_EMPTY_BALANCES: never[] = [];
+const STABLE_EMPTY_METADATA = {};
+const STABLE_EMPTY_SWAP_TOKENS: never[] = [];
+const STABLE_EMPTY_QUOTES = {};
+
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: 'acct-hooks-test' }),
-  useAllBalances: () => ({ data: [], isLoading: false }),
-  useAllTokensBaseMetadata: () => ({})
+  useAllBalances: () => ({ data: STABLE_EMPTY_BALANCES, isLoading: false }),
+  useAllTokensBaseMetadata: () => STABLE_EMPTY_METADATA
 }));
 
 jest.mock('lib/miden/swap/use-swap-tokens', () => ({
-  useSwapTokens: () => []
+  useSwapTokens: () => STABLE_EMPTY_SWAP_TOKENS
 }));
 
 jest.mock('lib/prices/display-cache', () => ({
-  useCachedDisplayQuotes: () => ({})
+  ...jest.requireActual('lib/prices/display-cache'),
+  useCachedDisplayQuotes: () => STABLE_EMPTY_QUOTES
 }));
 
+const mockBuildSpotCatalog = jest.fn<SpotMarketRow[], [BuildSpotCatalogInput]>(() => []);
+
 jest.mock('./spot-catalog', () => ({
-  buildSpotCatalog: () => []
+  buildSpotCatalog: (input: BuildSpotCatalogInput) => mockBuildSpotCatalog(input)
 }));
 
 jest.mock('lib/perps/use-perps-availability', () => ({
@@ -104,8 +115,8 @@ jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
   }))
 }));
 
-const createDefaultBridgeSnapshot = () => ({
-  network: 'testnet' as const,
+const createDefaultBridgeSnapshot = (network: 'testnet' | 'mainnet' = 'testnet') => ({
+  network,
   status: 'ready' as const,
   config: {
     features: { perps: true, predictions: true },
@@ -144,10 +155,14 @@ jest.mock('lib/remote-config/runtime', () => ({
 }));
 
 jest.mock('lib/remote-config/use-feature-availability', () => ({
-  useBridgeConfigSnapshot: jest.fn(() => ({ ...mockBridgeSnapshot }))
+  useBridgeConfigSnapshot: jest.fn(() => mockBridgeSnapshot)
 }));
 
 jest.mock('lib/remote-config/values', () => ({
+  selectMidenUsdcFaucetId: jest.fn(() => null),
+  selectNativeEthFaucets: jest.fn(() => []),
+  selectSwapTokenFaucetId: jest.fn(() => null),
+  selectSwapPairs: jest.fn(() => null),
   selectPerpsConfig: jest.fn(() => ({ apiUrl: 'https://perps.example' })),
   selectPredictionsConfig: jest.fn(() => ({
     venue: 'hyperliquid-hip4',
@@ -159,11 +174,31 @@ jest.mock('lib/remote-config/values', () => ({
 describe('markets privacy & public quote hooks', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
+    const { selectPerpsConfig, selectPredictionsConfig } = jest.requireMock('lib/remote-config/values') as {
+      selectPerpsConfig: jest.Mock;
+      selectPredictionsConfig: jest.Mock;
+    };
+    selectPerpsConfig.mockReturnValue({ apiUrl: 'https://perps.example' });
+    selectPredictionsConfig.mockReturnValue({
+      venue: 'hyperliquid-hip4',
+      apiUrl: 'https://pred.example',
+      wsBaseUrl: 'wss://pred.example/ws'
+    });
+    mockBuildSpotCatalog.mockImplementation(() => []);
     mockBridgeSnapshot = createDefaultBridgeSnapshot();
     memStore.clear();
+    _resetTokenListForTest({
+      fetch: jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => JSON.stringify({ version: { major: 1, minor: 0, patch: 0 }, tokens: [] })
+      })) as unknown as typeof fetch
+    });
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: null });
     usePerpsStore.setState({
       markets: [],
+      marketsApiUrl: null,
       hasAnyExposure: false,
       exposureChecking: false,
       hydratedAccountPublicKey: null,
@@ -171,6 +206,7 @@ describe('markets privacy & public quote hooks', () => {
     });
     usePredictionsStore.setState({
       markets: [],
+      marketsApiUrl: null,
       hasAnyExposure: false,
       exposureChecking: false,
       hydratedAccountPublicKey: null,
@@ -471,7 +507,8 @@ describe('markets privacy & public quote hooks', () => {
       selectPredictionsConfig: jest.Mock;
     };
 
-    // 1. Initial null Perps config aborts Perps quote fetch on mainnet instead of falling back to hardcoded URL.
+    // 1. Initial null Perps/Predictions config aborts quote fetches on mainnet instead of falling back to hardcoded URL.
+    mockBridgeSnapshot = createDefaultBridgeSnapshot('mainnet');
     selectPerpsConfig.mockReturnValue(null);
     selectPredictionsConfig.mockReturnValue(null);
     const view1 = renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true }));
@@ -686,5 +723,185 @@ describe('markets privacy & public quote hooks', () => {
     await waitFor(() => expect(usePredictionsStore.getState().markets.map(m => m.outcomeId)).toEqual([2]));
     expect(mockFetchPerpsMarkets).toHaveBeenCalledTimes(2);
     expect(mockFetchPredMarkets).toHaveBeenCalledTimes(2);
+  });
+
+  it('loads token lists via useLoadedList and refreshes spotRows when metadata changes with unchanged faucet IDs', async () => {
+    const actualSpotCatalog = jest.requireActual<typeof import('./spot-catalog')>('./spot-catalog');
+    mockBuildSpotCatalog.mockImplementation(input => actualSpotCatalog.buildSpotCatalog(input));
+
+    const tokenListData = new Map<string, unknown>();
+    let resolveFetch!: (value: Response) => void;
+    const fetchMock = jest.fn(
+      () =>
+        new Promise<Response>(resolve => {
+          resolveFetch = resolve;
+        })
+    );
+    const listStorage = {
+      get: async (keys: string[]) =>
+        Object.fromEntries(keys.filter(k => tokenListData.has(k)).map(k => [k, tokenListData.get(k)])),
+      set: async (items: Record<string, unknown>) => {
+        for (const [k, v] of Object.entries(items)) tokenListData.set(k, v);
+      },
+      remove: async (keys: string[]) => {
+        for (const k of keys) tokenListData.delete(k);
+      },
+      clear: async () => tokenListData.clear()
+    };
+
+    mockBridgeSnapshot = createDefaultBridgeSnapshot('mainnet');
+    const faucetId = 'mm1ap6sq54y4ugv65g5rafvpmp2mg79kmry';
+    tokenListData.set('token_list_cache_v2:mainnet', {
+      fetchedAt: Date.now() - 1_000,
+      body: {
+        version: { major: 1, minor: 0, patch: 0 },
+        tokens: [{ network: 'mainnet', faucetId, symbol: 'MDN1', name: 'Miden', decimals: 6 }]
+      }
+    });
+    _resetTokenListForTest({ storage: listStorage, fetch: fetchMock as unknown as typeof fetch });
+
+    const pub = renderHook(() => usePublicMarketsCatalog());
+    const priv = renderHook(() => useMarketsCatalog());
+
+    try {
+      await waitFor(() => {
+        expect(pub.result.current.spotRows[0]?.symbol).toBe('MDN1');
+        expect(priv.result.current.spotRows[0]?.symbol).toBe('MDN1');
+      });
+      expect(pub.result.current.spotRows[0]?.decimals).toBe(6);
+      expect(pub.result.current.spotRows[0]?.logoUrl).toBeUndefined();
+
+      const faucetId2 = 'mm1aq7sq54y4ugv65g5rafvpmp2mg79kmrz';
+      const updatedLogo = `https://raw.githubusercontent.com/0xMiden/token-list/main/logos/${faucetId}/logo.png`;
+      await act(async () => {
+        resolveFetch({
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () =>
+            JSON.stringify({
+              version: { major: 1, minor: 0, patch: 1 },
+              tokens: [
+                {
+                  network: 'mainnet',
+                  faucetId,
+                  symbol: 'MDN2',
+                  name: 'Miden Updated',
+                  decimals: 8,
+                  logoURI: updatedLogo
+                },
+                {
+                  network: 'mainnet',
+                  faucetId: faucetId2,
+                  symbol: 'NEW2',
+                  name: 'New Verified Token',
+                  decimals: 6
+                }
+              ]
+            })
+        } as unknown as Response);
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(pub.result.current.spotRows[0]?.symbol).toBe('MDN2');
+        expect(priv.result.current.spotRows[0]?.symbol).toBe('MDN2');
+      });
+      expect(pub.result.current.spotRows.map(r => r.symbol)).toEqual(['MDN2', 'NEW2']);
+      expect(priv.result.current.spotRows.map(r => r.symbol)).toEqual(['MDN2', 'NEW2']);
+      expect(pub.result.current.spotRows[0]).toMatchObject({
+        symbol: 'MDN2',
+        decimals: 8,
+        logoUrl: updatedLogo
+      });
+      expect(priv.result.current.spotRows[0]).toMatchObject({
+        symbol: 'MDN2',
+        decimals: 8,
+        logoUrl: updatedLogo
+      });
+      const pubCalls = mockBuildSpotCatalog.mock.calls.filter(call => call[0].balances === undefined);
+      const privCalls = mockBuildSpotCatalog.mock.calls.filter(call => call[0].balances !== undefined);
+      expect(pubCalls.at(-1)?.[0].tokenList?.symbols?.get(faucetId)).toBe('MDN2');
+      expect(privCalls.at(-1)?.[0].tokenList?.symbols?.get(faucetId)).toBe('MDN2');
+    } finally {
+      pub.unmount();
+      priv.unmount();
+    }
+  });
+
+  it('guards populated stores on REST commit, logs fetch warnings, and filters catalogs by expected marketsApiUrl', async () => {
+    const { selectPerpsConfig, selectPredictionsConfig } = jest.requireMock('lib/remote-config/values') as {
+      selectPerpsConfig: jest.Mock;
+      selectPredictionsConfig: jest.Mock;
+    };
+
+    let resolvePerps!: (val: { markets: unknown[] }) => void;
+    let resolvePred!: (val: { outcomes: unknown[]; groups: unknown[] }) => void;
+    mockFetchPerpsMarkets.mockImplementationOnce(() => new Promise(res => (resolvePerps = res)));
+    mockFetchPredMarkets.mockImplementationOnce(() => new Promise(res => (resolvePred = res)));
+
+    const quoteHook = renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true }));
+    expect(mockFetchPerpsMarkets).toHaveBeenCalledTimes(1);
+    expect(mockFetchPredMarkets).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      usePerpsStore.getState().applyMarkets([{ coin: 'FRESH-PERP', markPx: '123' }] as never, 'https://perps.example');
+      usePredictionsStore
+        .getState()
+        .applyMarkets([{ outcomeId: 901, title: 'Fresh Pred' }] as never, [], 'https://pred.example');
+      resolvePerps({ markets: [{ coin: 'STALE-PERP', markPx: '1' }] });
+      resolvePred({ outcomes: [{ outcomeId: 1, title: 'Stale Pred' }], groups: [] });
+      await Promise.resolve();
+    });
+
+    expect(usePerpsStore.getState().markets.map(m => m.coin)).toEqual(['FRESH-PERP']);
+    expect(usePredictionsStore.getState().markets.map(m => m.outcomeId)).toEqual([901]);
+    quoteHook.unmount();
+
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      usePerpsStore.setState({ markets: [], marketsApiUrl: null });
+      usePredictionsStore.setState({ markets: [], marketsApiUrl: null });
+      mockFetchPerpsMarkets.mockRejectedValueOnce(new Error('perps rest failed'));
+      mockFetchPredMarkets.mockRejectedValueOnce(new Error('pred rest failed'));
+
+      const failHook = renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true }));
+      await waitFor(() => expect(warnSpy).toHaveBeenCalledTimes(2));
+      failHook.unmount();
+    } finally {
+      warnSpy.mockRestore();
+    }
+
+    // Mismatched marketsApiUrl must never leak across network catalogs.
+    usePerpsStore
+      .getState()
+      .applyMarkets([{ coin: 'WRONG-NET', markPx: '99' }] as never, 'https://other-perps.example');
+    usePredictionsStore
+      .getState()
+      .applyMarkets([{ outcomeId: 777, title: 'Wrong Net' }] as never, [], 'https://other-pred.example');
+
+    const mismatchPub = renderHook(() => usePublicMarketsCatalog());
+    const mismatchPriv = renderHook(() => useMarketsCatalog());
+    expect(mismatchPub.result.current.perpsMarkets).toEqual([]);
+    expect(mismatchPub.result.current.predictionMarkets).toEqual([]);
+    expect(mismatchPriv.result.current.perpsMarkets).toEqual([]);
+    expect(mismatchPriv.result.current.predictionMarkets).toEqual([]);
+    mismatchPub.unmount();
+    mismatchPriv.unmount();
+
+    // Null config with null marketsApiUrl must return empty arrays stably without null === null leaks or loops.
+    selectPerpsConfig.mockReturnValue(null);
+    selectPredictionsConfig.mockReturnValue(null);
+    usePerpsStore.getState().applyMarkets([{ coin: 'NULL-NET', markPx: '10' }] as never, null);
+    usePredictionsStore.getState().applyMarkets([{ outcomeId: 888, title: 'Null Net' }] as never, [], null);
+
+    const nullPub = renderHook(() => usePublicMarketsCatalog());
+    const nullPriv = renderHook(() => useMarketsCatalog());
+    expect(nullPub.result.current.perpsMarkets).toEqual([]);
+    expect(nullPub.result.current.predictionMarkets).toEqual([]);
+    expect(nullPriv.result.current.perpsMarkets).toEqual([]);
+    expect(nullPriv.result.current.predictionMarkets).toEqual([]);
+    nullPub.unmount();
+    nullPriv.unmount();
   });
 });

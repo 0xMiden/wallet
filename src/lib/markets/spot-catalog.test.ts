@@ -331,4 +331,26 @@ describe('spot catalog', () => {
       filterSpotCatalog([infRow, negInfRow, finiteGain, finiteLose], 'losers', () => false).map(r => r.symbol)
     ).toEqual(['LOSE']);
   });
+
+  it('prefers explicit tokenList snapshot values over synchronous runtime peeks', () => {
+    const rows = buildSpotCatalog({
+      swapTokens: [],
+      tokenPrices: {},
+      bridgeConfig: BRIDGE_CONFIG,
+      network: 'mainnet',
+      tokenList: {
+        verifiedFaucetIds: new Set(['faucet-override']),
+        logos: new Map([['faucet-override', 'https://example.test/override.png']]),
+        symbols: new Map([['faucet-override', 'OVR']]),
+        decimals: new Map([['faucet-override', 7]])
+      }
+    });
+    const row = rows.find(item => item.tokenId === 'faucet-override');
+    expect(row).toMatchObject({
+      symbol: 'OVR',
+      decimals: 7,
+      logoUrl: 'https://example.test/override.png',
+      verified: true
+    });
+  });
 });

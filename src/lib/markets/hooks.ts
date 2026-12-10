@@ -25,9 +25,19 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { selectPerpsConfig, selectPredictionsConfig } from 'lib/remote-config/values';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import {
+  loadTokenLogos,
+  loadVerifiedFaucetIds,
+  peekTokenDecimals,
+  peekTokenLogos,
+  peekTokenSymbols,
+  peekVerifiedFaucetIds
+} from 'lib/token-list/runtime';
+import { useLoadedList } from 'lib/token-list/useLoadedList';
 import { usePerpsRuntime } from 'screens/perps/usePerpsRuntime';
 import { usePredictionsRuntime } from 'screens/predictions/usePredictionsRuntime';
 
+import type { SpotTokenListSnapshot } from './metadata-fallback';
 import { buildSpotCatalog } from './spot-catalog';
 import type { MarketLensId } from './types';
 
@@ -72,6 +82,46 @@ export function useMarketsPublicFeeds({
 
 const inFlightPublicPerpsKeys = new Set<string>();
 const inFlightPublicPredictionsKeys = new Set<string>();
+const EMPTY_PERPS_MARKETS: never[] = [];
+const EMPTY_PREDICTION_MARKETS: never[] = [];
+
+const loadSpotTokenList = async (network: string): Promise<SpotTokenListSnapshot> => {
+  const [verifiedFaucetIds, logos] = await Promise.all([loadVerifiedFaucetIds(network), loadTokenLogos(network)]);
+  // The runtime resolves all token-list fields together; these peeks correspond to the same load.
+  return {
+    verifiedFaucetIds,
+    logos,
+    decimals: peekTokenDecimals(network),
+    symbols: peekTokenSymbols(network)
+  };
+};
+
+const peekSpotTokenList = (network: string): SpotTokenListSnapshot | undefined => {
+  const verifiedFaucetIds = peekVerifiedFaucetIds(network);
+  const logos = peekTokenLogos(network);
+  const decimals = peekTokenDecimals(network);
+  const symbols = peekTokenSymbols(network);
+  if ([verifiedFaucetIds, logos, decimals, symbols].every(value => value === undefined)) {
+    return undefined;
+  }
+  return { verifiedFaucetIds, logos, decimals, symbols };
+};
+
+const sameMap = <V>(a: Map<string, V> | null | undefined, b: Map<string, V> | null | undefined): boolean =>
+  a === b ||
+  (a != null && b != null && a.size === b.size && Array.from(a).every(([key, value]) => Object.is(b.get(key), value)));
+
+const sameSet = (a: Set<string> | null | undefined, b: Set<string> | null | undefined): boolean =>
+  a === b || (a != null && b != null && a.size === b.size && Array.from(a).every(value => b.has(value)));
+
+const sameSpotTokenList = (a: SpotTokenListSnapshot, b: SpotTokenListSnapshot): boolean =>
+  sameSet(a.verifiedFaucetIds, b.verifiedFaucetIds) &&
+  sameMap(a.logos, b.logos) &&
+  sameMap(a.decimals, b.decimals) &&
+  sameMap(a.symbols, b.symbols);
+
+const expectedApiUrl = <T extends { apiUrl?: string }>(cfg: T | null | undefined, defaultApiUrl: string): string =>
+  cfg ? (cfg.apiUrl ?? defaultApiUrl) : '';
 
 /**
  * Performs lightweight one-shot public REST quotes refresh (without WebSockets or Vault IPC)
@@ -123,11 +173,15 @@ export function useEnsurePublicMarketQuotes({
           accountMismatch,
           apiUrlMismatch
         });
-        if (stillCanOpen && currentUrl === apiUrl && markets.length > 0) {
+        const currentPerpsState = usePerpsStore.getState();
+        const alreadyPopulated = currentPerpsState.markets.length > 0 && currentPerpsState.marketsApiUrl === apiUrl;
+        if (stillCanOpen && currentUrl === apiUrl && !alreadyPopulated && markets.length > 0) {
           usePerpsStore.getState().applyMarkets(markets, apiUrl);
         }
       })
-      .catch(() => undefined)
+      .catch(error => {
+        console.warn('[markets] public Perps quote refresh failed:', error);
+      })
       .finally(() => {
         inFlightPublicPerpsKeys.delete(apiUrl);
       });
@@ -175,11 +229,15 @@ export function useEnsurePublicMarketQuotes({
         const currentKey = currentCfg
           ? `${currentCfg.venue ?? 'hyperliquid-hip4'}|${currentCfg.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL}`
           : '';
-        if (stillCanOpen && currentKey === key && snap.outcomes.length > 0) {
+        const currentPredState = usePredictionsStore.getState();
+        const alreadyPopulated = currentPredState.markets.length > 0 && currentPredState.marketsApiUrl === apiUrl;
+        if (stillCanOpen && currentKey === key && !alreadyPopulated && snap.outcomes.length > 0) {
           usePredictionsStore.getState().applyMarkets(snap.outcomes, snap.groups, apiUrl);
         }
       })
-      .catch(() => undefined)
+      .catch(error => {
+        console.warn('[markets] public Predictions quote refresh failed:', error);
+      })
       .finally(() => {
         venueClient.dispose?.();
         inFlightPublicPredictionsKeys.delete(key);
@@ -206,11 +264,18 @@ export function usePublicMarketsCatalog() {
   const cachedQuotes = useCachedDisplayQuotes();
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const network = bridgeConfig.network || getEffectiveNetworkName();
+  const tokenList = useLoadedList(network, loadSpotTokenList, peekSpotTokenList, sameSpotTokenList);
 
   const { canOpenPerps } = usePerpsAvailability({ load: false });
   const { canOpenPredictions } = usePredictionsAvailability({ load: false });
-  const perpsMarkets = usePerpsStore(s => s.markets);
-  const predictionMarkets = usePredictionsStore(s => s.markets);
+  const perpsApiUrl = expectedApiUrl(selectPerpsConfig(bridgeConfig), PERPS_DEFAULT_MAINNET_API_URL);
+  const predictionsApiUrl = expectedApiUrl(selectPredictionsConfig(bridgeConfig), PREDICTIONS_DEFAULT_MAINNET_API_URL);
+  const perpsMarkets = usePerpsStore(s =>
+    perpsApiUrl && s.marketsApiUrl === perpsApiUrl ? s.markets : EMPTY_PERPS_MARKETS
+  );
+  const predictionMarkets = usePredictionsStore(s =>
+    predictionsApiUrl && s.marketsApiUrl === predictionsApiUrl ? s.markets : EMPTY_PREDICTION_MARKETS
+  );
 
   const spotRows = useMemo(
     () =>
@@ -221,9 +286,10 @@ export function usePublicMarketsCatalog() {
         tokenPrices,
         cachedQuotes,
         bridgeConfig,
-        network
+        network,
+        tokenList
       }),
-    [allTokensMetadata, bridgeConfig, cachedQuotes, network, swapTokens, tokenPrices]
+    [allTokensMetadata, bridgeConfig, cachedQuotes, network, swapTokens, tokenPrices, tokenList]
   );
 
   return {
@@ -247,11 +313,18 @@ export function useMarketsCatalog() {
   const cachedQuotes = useCachedDisplayQuotes();
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const network = bridgeConfig.network || getEffectiveNetworkName();
+  const tokenList = useLoadedList(network, loadSpotTokenList, peekSpotTokenList, sameSpotTokenList);
 
   const { canOpenPerps } = usePerpsAvailability({ load: false });
   const { canOpenPredictions } = usePredictionsAvailability({ load: false });
-  const perpsMarkets = usePerpsStore(s => s.markets);
-  const predictionMarkets = usePredictionsStore(s => s.markets);
+  const perpsApiUrl = expectedApiUrl(selectPerpsConfig(bridgeConfig), PERPS_DEFAULT_MAINNET_API_URL);
+  const predictionsApiUrl = expectedApiUrl(selectPredictionsConfig(bridgeConfig), PREDICTIONS_DEFAULT_MAINNET_API_URL);
+  const perpsMarkets = usePerpsStore(s =>
+    perpsApiUrl && s.marketsApiUrl === perpsApiUrl ? s.markets : EMPTY_PERPS_MARKETS
+  );
+  const predictionMarkets = usePredictionsStore(s =>
+    predictionsApiUrl && s.marketsApiUrl === predictionsApiUrl ? s.markets : EMPTY_PREDICTION_MARKETS
+  );
   const hideBalances = useHideBalances();
 
   const spotRows = useMemo(
@@ -263,9 +336,10 @@ export function useMarketsCatalog() {
         tokenPrices,
         cachedQuotes,
         bridgeConfig,
-        network
+        network,
+        tokenList
       }),
-    [allTokensMetadata, balances, bridgeConfig, cachedQuotes, network, swapTokens, tokenPrices]
+    [allTokensMetadata, balances, bridgeConfig, cachedQuotes, network, swapTokens, tokenPrices, tokenList]
   );
 
   return {

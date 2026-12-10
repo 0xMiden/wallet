@@ -13,7 +13,7 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { peekTokenDecimals, peekTokenLogos, peekTokenSymbols, peekVerifiedFaucetIds } from 'lib/token-list/runtime';
 
-import { findMapValueByFaucetId, resolveSpotTokenMetadata } from './metadata-fallback';
+import { findMapValueByFaucetId, resolveSpotTokenMetadata, type SpotTokenListSnapshot } from './metadata-fallback';
 import { compareFiniteValues, parseFiniteNumber } from './sparkline';
 import type { SpotFilter, SpotMarketRow } from './types';
 
@@ -25,6 +25,7 @@ export interface BuildSpotCatalogInput {
   cachedQuotes?: TokenPrices;
   bridgeConfig: BridgeConfigSnapshot;
   network: string;
+  tokenList?: SpotTokenListSnapshot;
   now?: number;
 }
 
@@ -36,12 +37,13 @@ export function buildSpotCatalog({
   cachedQuotes,
   bridgeConfig,
   network,
+  tokenList,
   now = Date.now()
 }: BuildSpotCatalogInput): SpotMarketRow[] {
-  const verifiedIds = peekVerifiedFaucetIds(network);
-  const logos = peekTokenLogos(network);
-  const listSymbols = peekTokenSymbols(network);
-  const listDecimals = peekTokenDecimals(network);
+  const verifiedIds = tokenList?.verifiedFaucetIds ?? peekVerifiedFaucetIds(network);
+  const logos = tokenList?.logos ?? peekTokenLogos(network);
+  const listSymbols = tokenList?.symbols ?? peekTokenSymbols(network);
+  const listDecimals = tokenList?.decimals ?? peekTokenDecimals(network);
   const displayPrices = selectDisplayQuotes(tokenPrices, cachedQuotes, now);
 
   const canonicalVerified = new Set<string>();
@@ -85,7 +87,8 @@ export function buildSpotCatalog({
       balanceMeta: entry.balanceRow?.metadata,
       allTokensMetadata,
       swapTokens,
-      network
+      network,
+      tokenList
     });
     const listDecimal = findMapValueByFaucetId(listDecimals, entry.tokenId, canonicalTokenId);
     if (!meta?.symbol) continue;

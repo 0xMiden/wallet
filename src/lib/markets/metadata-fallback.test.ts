@@ -67,6 +67,18 @@ describe('resolveSpotTokenMetadata', () => {
       })
     ).toEqual({ symbol: 'SOL', name: 'SOL', decimals: 9 });
 
+    expect(
+      resolveSpotTokenMetadata('faucet-sol', {
+        allTokensMetadata: { 'faucet-sol': { symbol: 'SOL', name: 'Stored SOL', decimals: 0, scaleIsUnknown: true } },
+        swapTokens: [],
+        network: 'mainnet',
+        tokenList: {
+          symbols: new Map([['faucet-sol', 'SOL-SNAP']]),
+          decimals: new Map([['faucet-sol', 6]])
+        }
+      })
+    ).toEqual({ symbol: 'SOL-SNAP', name: 'SOL-SNAP', decimals: 6 });
+
     const map = new Map([['faucet-canonical', 8]]);
     expect(findMapValueByFaucetId(map, 'faucet-raw', 'faucet-canonical')).toBe(8);
   });
