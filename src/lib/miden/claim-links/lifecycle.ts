@@ -380,11 +380,8 @@ export async function buildConsumeClaimRequestFromLink(params: {
       ? await feeAwareRequestBuilder(params.client, walletAccountIdToSdk(params.accountId).toString(), randomFeeSalt())
       : new TransactionRequestBuilder();
   params.assertLive?.('after fee-aware consume request builder');
-  const agedBuilder = typeof builder.withExpirationDelta === 'function' ? builder.withExpirationDelta(180) : builder;
-  const tolerantBuilder =
-    isReclaim && typeof agedBuilder.ignoreInvalidInputNotes === 'function'
-      ? agedBuilder.ignoreInvalidInputNotes()
-      : agedBuilder;
+  const agedBuilder = builder.withExpirationDelta(180);
+  const tolerantBuilder = isReclaim ? agedBuilder.ignoreInvalidInputNotes() : agedBuilder;
 
   return tolerantBuilder.withInputNotes(new NoteAndArgsArray(noteAndArgs)).build().serialize();
 }

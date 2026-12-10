@@ -19,12 +19,16 @@ const DUST_FAUCET = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 interface MockBuilderChain {
   withOwnOutputNotes: jest.Mock<MockBuilderChain>;
   withInputNotes: jest.Mock<MockBuilderChain>;
+  withExpirationDelta: jest.Mock<MockBuilderChain>;
+  ignoreInvalidInputNotes: jest.Mock<MockBuilderChain>;
   build: jest.Mock<{ serialize: () => Uint8Array }>;
 }
 
 const mockBuilderChain: MockBuilderChain = {
   withOwnOutputNotes: jest.fn(() => mockBuilderChain),
   withInputNotes: jest.fn(() => mockBuilderChain),
+  withExpirationDelta: jest.fn(() => mockBuilderChain),
+  ignoreInvalidInputNotes: jest.fn(() => mockBuilderChain),
   build: jest.fn(() => ({ serialize: () => Uint8Array.of(9, 8, 7, 6) }))
 };
 
@@ -136,6 +140,12 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
       return this;
     }
     withOwnOutputNotes(): this {
+      return this;
+    }
+    withExpirationDelta(): this {
+      return this;
+    }
+    ignoreInvalidInputNotes(): this {
       return this;
     }
     build() {
@@ -314,6 +324,8 @@ describe('claim-links lifecycle & transport', () => {
       secretWordBytes32: new Uint8Array(32).fill(7)
     });
     expect(mockFeeAwareRequestBuilder).toHaveBeenCalled();
+    expect(mockBuilderChain.withExpirationDelta).toHaveBeenCalledWith(180);
+    expect(mockBuilderChain.ignoreInvalidInputNotes).not.toHaveBeenCalled();
     expect(inMemBytes).toEqual(Uint8Array.of(9, 8, 7, 6));
   });
 
@@ -581,6 +593,8 @@ describe('claim-links lifecycle & transport', () => {
     expect(noMetaUrls).toHaveLength(1);
 
     // Reclaim link path uses ignoreInvalidInputNotes() and expiration delta 180
+    mockBuilderChain.withExpirationDelta.mockClear();
+    mockBuilderChain.ignoreInvalidInputNotes.mockClear();
     const linkReclaimBytes = await buildConsumeClaimRequestFromLink({
       client: fakeClient,
       accountId: SENDER,
@@ -603,6 +617,8 @@ describe('claim-links lifecycle & transport', () => {
         }
       ]
     });
+    expect(mockBuilderChain.withExpirationDelta).toHaveBeenCalledWith(180);
+    expect(mockBuilderChain.ignoreInvalidInputNotes).toHaveBeenCalledTimes(1);
     expect(linkReclaimBytes.length).toBeGreaterThan(0);
   });
 });

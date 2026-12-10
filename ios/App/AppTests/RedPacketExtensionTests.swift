@@ -110,6 +110,9 @@ final class RedPacketExtensionTests: XCTestCase {
         overflowData.append(Data(bytes: &almostMax, count: 8))
         overflowData.append(Data(bytes: &almostMax, count: 8))
         overflowData.append(Data(repeating: 0x44, count: 16))
+        let overflowCrc = ClaimPayloadCodec.crc16CcittFalse([UInt8](overflowData))
+        overflowData.append(UInt8((overflowCrc >> 8) & 0xFF))
+        overflowData.append(UInt8(overflowCrc & 0xFF))
         XCTAssertNil(ClaimPayloadCodec.decodeBytes(overflowData, canonicalUrl: "https://bread.miden.xyz/claim#v=1&p=overflow"))
     }
 

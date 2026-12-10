@@ -278,9 +278,10 @@ describe('claim-links binary payload codec & URL parser', () => {
       previewDecimals: 18
     });
     const tampered = new Uint8Array(validDec18);
-    // Offset before symbolLen(1)+ETH(3) -> previewDecimals byte is at length - 5
-    tampered[tampered.length - 5] = 19;
-    expect(() => decodeClaimPayload(tampered)).toThrow(ClaimPacketPayloadError);
+    // Trailing layout: previewDecimals(1) + symbolLen(1) + ETH(3) + CRC(2) -> previewDecimals is at length - 7
+    tampered[tampered.length - 7] = 19;
+    expect(() => decodeClaimPayload(tampered)).toThrow(/CRC-16 checksum mismatch/);
+    expect(() => decodeClaimPayload(withCrc(tampered))).toThrow(/Preview decimals 19 exceed 18/);
 
     // parseClaimLinkUrl safe null handling
     expect(ClaimLinks.parseClaimLinkUrl).toBe(parseClaimLinkUrl);
@@ -307,11 +308,11 @@ describe('claim-links binary payload codec & URL parser', () => {
     });
     const zeroCount = eqEncoded.slice();
     zeroCount[2] = 0;
-    expect(() => decodeClaimPayload(zeroCount)).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(zeroCount))).toThrow(/Invalid slotCount/);
     const zeroEqAmount = eqEncoded.slice();
     // Header(4)+created(4)+reclaim(4)+sender(15)+faucet(15) = 42..50 is equal u64 amount
     zeroEqAmount.fill(0, 42, 50);
-    expect(() => decodeClaimPayload(zeroEqAmount)).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(zeroEqAmount))).toThrow(/Slot amount must be >= 1/);
 
     // Invalid slotCount / amounts mismatch / keyBytes length
     for (const badInput of [
