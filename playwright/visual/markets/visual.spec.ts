@@ -17,6 +17,14 @@ async function snap(page: Page, filename: string): Promise<void> {
   await sharp(buffer).resize(1800, 1800, { fit: 'inside', withoutEnlargement: true }).toFile(outPath);
 }
 
+test('renders cached ETH candles in the desktop Spot trend column', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?screen=markets-desktop&lens=spot&surface=command&dark=1');
+  const row = page.getByTestId('markets-spot-row-ETH');
+  await expect(row).toBeVisible();
+  await expect(row.locator('svg[viewBox="0 0 56 22"]'), 'cached ETH sparkline').toBeVisible();
+});
+
 test('captures unified Markets visual matrix and runs Grader v2.0 mechanical audit', async ({ page }) => {
   await installClsObserver(page);
   page.on('pageerror', err => console.error('[pageerror]', err.message));
