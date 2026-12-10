@@ -535,7 +535,9 @@ export async function openPendingList(wallet: GuardianAwareWalletPage): Promise<
 async function evaluatePendingCard(wallet: GuardianAwareWalletPage, noteId: string): Promise<PendingCardView | null> {
   return wallet.page.evaluate((wanted: string) => {
     const key = (id: string): string => id.trim().toLowerCase().replace(/^0x/, '');
-    for (const row of Array.from(document.querySelectorAll('[data-testid="pending-activity-row"]'))) {
+    const activity = document.querySelector('[data-testid="activity-page"]');
+    if (!activity) throw new Error('The Activity page is still opening');
+    for (const row of Array.from(activity.querySelectorAll('[data-testid="pending-activity-row"]'))) {
       const entry = row.getAttribute('data-entry-key');
       if (entry === null || key(entry) !== key(wanted)) continue;
       const article = row.closest('article');
@@ -639,6 +641,7 @@ export async function prepareAccept(
   const view = await waitForAcceptableCard(wallet, noteId, timeoutMs);
   const page = wallet.page;
   const card = page
+    .getByTestId('activity-page')
     .locator('article')
     .filter({ has: page.locator(`[data-testid="pending-activity-row"][data-entry-key="${view.entryKey}"]`) });
   const accept = card.getByTestId('pending-activity-accept');
@@ -665,7 +668,9 @@ export async function acceptAllNotes(
   timeoutMs: number
 ): Promise<number> {
   for (const noteId of noteIds) await waitForAcceptableCard(wallet, noteId, timeoutMs);
-  const idle = wallet.page.locator('[data-testid="pending-row-accept-all"]:not([aria-busy="true"])');
+  const idle = wallet.page
+    .getByTestId('activity-page')
+    .locator('[data-testid="pending-row-accept-all"]:not([aria-busy="true"])');
   await idle.waitFor({ state: 'visible', timeout: 30_000 });
   const at = Date.now();
   await idle.click({ timeout: 10_000 });
