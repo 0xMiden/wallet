@@ -210,25 +210,33 @@ describe('PerpsRoot', () => {
     expect(screen.getByTestId('perps-market-row-ETH')).toBeDisabled();
   });
 
-  it('resets search, filter, and scroll position on markets-tab-reset event', () => {
+  it('resets filter and scroll position on markets-tab-reset without standalone header or search', () => {
     const scrollToSpy = jest.fn();
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });
-    render(<PerpsRoot />);
+    render(
+      <div className="overflow-y-auto" data-testid="perps-scroll-host">
+        <PerpsRoot />
+      </div>
+    );
 
-    fireEvent.change(screen.getByTestId('perps-market-search'), { target: { value: 'btc' } });
+    expect(screen.queryByTestId('perps-market-search')).not.toBeInTheDocument();
+    expect(screen.getByTestId('perps-settings-trigger')).toBeInTheDocument();
+
     fireEvent.click(screen.getByTestId('perps-filter-watchlist'));
+    expect(screen.queryByTestId('perps-market-row-ETH')).not.toBeInTheDocument();
+
     act(() => {
       window.dispatchEvent(new CustomEvent('markets-tab-reset'));
     });
 
-    expect(screen.getByTestId('perps-market-search')).toHaveValue('');
+    expect(screen.getByTestId('perps-filter-all')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('perps-market-row-ETH')).toBeInTheDocument();
     expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
   });
 
   it('keeps portfolio card, switcher, settings, and Withdraw/History visible when needsOnboarding is true with exposure or prior terms', () => {
     usePerpsStore.setState({ loaded: true, prefsHydrated: true, acceptedTermsVersion: undefined });
-    render(<PerpsRoot embedded />);
+    render(<PerpsRoot />);
 
     expect(screen.queryByTestId('perps-enable-banner')).not.toBeInTheDocument();
     expect(screen.getByTestId('perps-equity-value')).toHaveTextContent('$500.00');
@@ -279,7 +287,7 @@ describe('PerpsRoot', () => {
         burnerSnapshots: { 0: baseUnactivatedSnapshot },
         ...override
       });
-      const { unmount } = render(<PerpsRoot embedded />);
+      const { unmount } = render(<PerpsRoot />);
       expect(screen.queryByTestId('perps-enable-banner')).not.toBeInTheDocument();
       expect(screen.getByTestId('perps-equity-value')).toBeInTheDocument();
       unmount();
@@ -311,7 +319,7 @@ describe('PerpsRoot', () => {
       ]
     });
 
-    render(<PerpsRoot embedded />);
+    render(<PerpsRoot />);
 
     const rowCoins = () =>
       screen

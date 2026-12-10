@@ -186,7 +186,7 @@ function VisualApp() {
   if (screen === 'perps-loading') {
     return (
       <FlowPresentationProvider value="mobile">
-        <div className="flex h-full min-h-0 w-full flex-col bg-page text-ink">
+        <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto bg-page pt-2 text-ink">
           <PerpsRoot />
         </div>
       </FlowPresentationProvider>
@@ -195,7 +195,7 @@ function VisualApp() {
   if (screen === 'predictions-loading') {
     return (
       <FlowPresentationProvider value="mobile">
-        <div className="flex h-full min-h-0 w-full flex-col bg-page text-ink">
+        <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto bg-page pt-2 text-ink">
           <PredictionsRoot />
         </div>
       </FlowPresentationProvider>

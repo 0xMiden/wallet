@@ -2,22 +2,9 @@ import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
-import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
-import {
-  Button,
-  ButtonVariant,
-  Card,
-  ErrorLine,
-  Notice,
-  Pill,
-  SearchInput,
-  Skeleton,
-  TabHeaderAction,
-  TabRootHeader
-} from 'components/ui';
-import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, Skeleton } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
@@ -59,19 +46,9 @@ const PNL_POSITIVE_CLASS = 'text-positive-tint-ink';
 const PNL_NEGATIVE_CLASS = 'text-negative-tint-ink';
 const PNL_MUTED_CLASS = 'text-muted';
 
-export interface PredictionsRootProps {
-  embedded?: boolean;
-}
-
-/**
- * Main Prediction Markets discovery & portfolio screen featuring category pills,
- * binary/multi-outcome/scalar cards with single-tap Yes/No buttons (zero nested buttons),
- * active/settled positions, Close-Only Safe Mode, and burner address switcher.
- */
-export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) => {
+export const PredictionsRoot: FC = () => {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? 'en';
-  const handleBack = useBackWithFallback('/');
   const command = useFlowPresentation() === 'command';
   const hideBalances = useHideBalances();
 
@@ -116,7 +93,6 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
     void hydrateWatchlist({ accountPublicKey, networkScope: getEffectiveNetworkName() });
   }, [accountPublicKey, hydrateWatchlist]);
 
-  const [search, setSearch] = useState('');
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [sortBy, setSortBy] = useState<MarketSort>('volume');
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -153,10 +129,11 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
 
   useEffect(() => {
     const onReset = () => {
-      setSearch('');
       setCategory('all');
       setSortBy('volume');
-      scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      const scrollContainer =
+        (scrollRef.current?.closest('.overflow-y-auto') as HTMLElement | null) ?? scrollRef.current;
+      scrollContainer?.scrollTo?.({ top: 0, behavior: 'smooth' });
     };
     window.addEventListener('markets-tab-reset', onReset);
     return () => window.removeEventListener('markets-tab-reset', onReset);
@@ -214,21 +191,13 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
   );
 
   const filteredGroups = useMemo(() => {
-    const query = search.trim().toLowerCase();
     const watchSet = new Set(watchlist);
 
     const list = displayGroups.filter(group => {
       if (category === 'watchlist') {
-        if (!group.outcomes.some(o => watchSet.has(o.outcomeId))) return false;
-      } else if (category !== 'all' && group.category !== category) {
-        return false;
+        return group.outcomes.some(o => watchSet.has(o.outcomeId));
       }
-
-      if (!query) return true;
-      if (group.title.toLowerCase().includes(query)) return true;
-      return group.outcomes.some(
-        o => o.title.toLowerCase().includes(query) || o.shortLabel.toLowerCase().includes(query)
-      );
+      return category === 'all' || group.category === category;
     });
 
     const sorted = [...list];
@@ -242,7 +211,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
       sorted.sort((a, b) => b.totalDayNtlVlm - a.totalDayNtlVlm);
     }
     return sorted;
-  }, [category, displayGroups, search, sortBy, watchlist]);
+  }, [category, displayGroups, sortBy, watchlist]);
 
   const handleCancelOrder = async (coin: string, oid: number) => {
     if (!venueClient || !activeBurner || !accountPublicKey || cancelingOidsRef.current.has(oid)) return;
@@ -284,24 +253,15 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
 
   const toolbarActions = (
     <div className="flex items-center gap-1.5">
-      {command || embedded ? (
-        <button
-          type="button"
-          aria-label={t('predictionsHistoryTitle')}
-          data-testid="predictions-history-btn"
-          onClick={() => navigate('/predictions/history')}
-          className="flex size-11 items-center justify-center rounded-full border border-hairline bg-page text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
-        >
-          <Icon name={IconName.Time} size="md" />
-        </button>
-      ) : (
-        <TabHeaderAction
-          label={t('predictionsHistoryTitle')}
-          icon={IconName.Time}
-          onClick={() => navigate('/predictions/history')}
-          data-testid="predictions-history-btn"
-        />
-      )}
+      <button
+        type="button"
+        aria-label={t('predictionsHistoryTitle')}
+        data-testid="predictions-history-btn"
+        onClick={() => navigate('/predictions/history')}
+        className="flex size-11 items-center justify-center rounded-full border border-hairline bg-page text-ink transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
+      >
+        <Icon name={IconName.Time} size="md" />
+      </button>
     </div>
   );
 
@@ -628,7 +588,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
                       </span>
                     </button>
                   )}
-                  {(command || embedded) && toolbarActions}
+                  {toolbarActions}
                 </div>
               </div>
 
@@ -793,17 +753,8 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
             })()}
         </div>
 
-        {/* Discovery Search, Consolidated Open Category Strip & Inline Sort */}
+        {/* Consolidated Open Category Strip & Inline Sort */}
         <section className="flex min-w-0 flex-col gap-2 lg:col-span-8">
-          {!embedded && (
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder={t('predictionsSearchMarkets')}
-              data-testid="predictions-search-input"
-            />
-          )}
-
           <div className="relative">
             <div
               role="tablist"
@@ -958,39 +909,14 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
     </>
   );
 
-  if (embedded) {
-    return (
-      <div
-        data-testid="predictions-root"
-        data-address={activeBurner?.address}
-        className={cn('flex min-h-0 flex-1 flex-col gap-4', command ? 'px-0 pt-0 pb-4' : 'px-4 pt-1 pb-28')}
-      >
-        {bodyContent}
-      </div>
-    );
-  }
-
-  if (command) {
-    return (
-      <SubPageLayout data-testid="predictions-root" title={t('predictions')} onBack={handleBack}>
-        {bodyContent}
-      </SubPageLayout>
-    );
-  }
-
   return (
     <div
+      ref={scrollRef}
       data-testid="predictions-root"
       data-address={activeBurner?.address}
-      className="flex min-h-0 flex-1 flex-col bg-app-bg"
+      className={cn('flex min-h-0 flex-1 flex-col gap-4', command ? 'px-0 pt-0 pb-4' : 'px-4 pt-1 pb-28')}
     >
-      <TabRootHeader title={t('predictions')} actions={toolbarActions} />
-      <div
-        ref={scrollRef}
-        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-[calc(6rem+var(--wallet-control-safe-bottom,0px))] scroll-pb-24"
-      >
-        {bodyContent}
-      </div>
+      {bodyContent}
     </div>
   );
 };

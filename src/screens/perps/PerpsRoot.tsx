@@ -5,17 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
-import {
-  Button,
-  ButtonVariant,
-  Card,
-  Notice,
-  Pill,
-  SearchInput,
-  Skeleton,
-  TabHeaderAction,
-  TabRootHeader
-} from 'components/ui';
+import { Button, ButtonVariant, Card, Notice, Pill, Skeleton } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import {
@@ -53,10 +43,6 @@ const PERPS_TAB_IDLE_CLASS =
 function renderPerpsSortArrow(active: boolean, sortAsc: boolean) {
   const iconName = active ? (sortAsc ? IconName.ArrowUp : IconName.ArrowDown) : IconName.ArrowUpDown;
   return <Icon name={iconName} size="xs" fill="currentColor" className={active ? 'text-ink' : 'opacity-50'} />;
-}
-
-export interface PerpsRootProps {
-  embedded?: boolean;
 }
 
 type PerpsAssetPosition = NonNullable<
@@ -220,12 +206,12 @@ const PerpsMarketRow = memo<{
  * Perpetuals portfolio & browse-first market discovery hub with Close-Only Safe Mode,
  * burner address switcher, drawer onboarding, and responsive market list.
  */
-export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
+export const PerpsRoot: FC = () => {
   const { t } = useTranslation();
   const pageActive = usePageActive();
   const command = useFlowPresentation() === 'command';
   const hideBalances = useHideBalances();
-  const runtime = usePerpsRuntime(embedded ? { active: pageActive } : undefined);
+  const runtime = usePerpsRuntime({ active: pageActive });
   const {
     closeOnly,
     perpsConfig,
@@ -249,7 +235,6 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
   const feedStale = usePerpsStore(state => state.feedStale);
   const watchlistItems = useMarketsWatchlistStore(s => s.items);
 
-  const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<MarketFilter>('all');
   const [sortColumn, setSortColumn] = useState<PerpsSortColumn>('default');
   const [sortAsc, setSortAsc] = useState(false);
@@ -271,9 +256,11 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
 
   useEffect(() => {
     const onReset = () => {
-      setSearch('');
       setFilter('all');
-      scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      setSortColumn('default');
+      const scrollContainer =
+        (scrollRef.current?.closest('.overflow-y-auto') as HTMLElement | null) ?? scrollRef.current;
+      scrollContainer?.scrollTo?.({ top: 0, behavior: 'smooth' });
     };
     window.addEventListener('markets-tab-reset', onReset);
     return () => window.removeEventListener('markets-tab-reset', onReset);
@@ -330,8 +317,7 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
   );
 
   const filteredMarkets = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    let matched = query ? markets.filter(m => m.coin.toLowerCase().includes(query)) : [...markets];
+    let matched = [...markets];
     if (filter === 'watchlist') {
       matched = matched.filter(m => watchlistedCoins.has(m.coin));
     } else if (filter === 'volume') {
@@ -354,7 +340,7 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
       if (!sortAsc) matched.reverse();
     }
     return matched;
-  }, [filter, markets, search, sortAsc, sortColumn, watchlistedCoins]);
+  }, [filter, markets, sortAsc, sortColumn, watchlistedCoins]);
 
   const togglePerpsSort = (col: Exclude<PerpsSortColumn, 'default'>) => {
     if (sortColumn === col) {
@@ -377,35 +363,13 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
       ? formatPrivateAmount(formatUsdDisplay(withdrawableNum), hideBalances)
       : EMPTY_METRIC_DASH;
   const snapshotReady = loaded && snapshot !== undefined;
-  const bodyScrollClass = embedded
-    ? command
-      ? 'px-0 pt-0 pb-4'
-      : 'px-4 pt-1 pb-28'
-    : 'overflow-y-auto px-4 pt-2 pb-24';
+  const bodyScrollClass = command ? 'px-0 pt-0 pb-4' : 'px-4 pt-1 pb-28';
   const activeBurnerLabel =
     activeBurner?.alias ||
     (activeBurner ? truncateAddress(activeBurner.address, false, 6) : t('perpsDefaultAddressName', { num: 1 }));
 
   return (
-    <div
-      data-testid="perps-root"
-      data-address={activeBurner?.address}
-      className={cn('flex min-h-0 flex-1 flex-col', !embedded && 'bg-page')}
-    >
-      {!embedded && (
-        <TabRootHeader
-          title={t('perps')}
-          actions={
-            <TabHeaderAction
-              icon={IconName.Settings2}
-              label={t('perpsSettingsButton')}
-              onClick={() => setSettingsOpen(true)}
-              data-testid="perps-settings-trigger"
-            />
-          }
-        />
-      )}
-
+    <div data-testid="perps-root" data-address={activeBurner?.address} className="flex min-h-0 flex-1 flex-col">
       <div ref={scrollRef} className={cn('flex min-h-0 flex-1 flex-col gap-3.5', bodyScrollClass)}>
         {closeOnly && (
           <Notice
@@ -502,17 +466,15 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
                         {activeBurnerLabel}
                       </Pill>
                     </button>
-                    {embedded && (
-                      <button
-                        type="button"
-                        aria-label={t('perpsSettingsButton')}
-                        data-testid="perps-settings-trigger"
-                        onClick={() => setSettingsOpen(true)}
-                        className="flex size-11 items-center justify-center rounded-full bg-fill-pressed/70 text-ink hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
-                      >
-                        <Icon name={IconName.Settings2} size="sm" fill="currentColor" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      aria-label={t('perpsSettingsButton')}
+                      data-testid="perps-settings-trigger"
+                      onClick={() => setSettingsOpen(true)}
+                      className="flex size-11 items-center justify-center rounded-full bg-fill-pressed/70 text-ink hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+                    >
+                      <Icon name={IconName.Settings2} size="sm" fill="currentColor" />
+                    </button>
                   </div>
                 </div>
 
@@ -592,16 +554,6 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
           </div>
 
           <section className="flex min-w-0 flex-col gap-2.5 lg:col-span-8" aria-label={t('perpsMarkets')}>
-            {!embedded && (
-              <SearchInput
-                value={search}
-                onChange={setSearch}
-                placeholder={t('perpsSearchMarkets')}
-                size="sm"
-                data-testid="perps-market-search"
-              />
-            )}
-
             <div
               role="tablist"
               aria-label={t('perpsMarkets')}

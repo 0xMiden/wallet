@@ -21,9 +21,6 @@ jest.mock('lib/woozie', () => ({
   navigate: jest.fn(),
   goBack: jest.fn()
 }));
-jest.mock('app/hooks/useBackWithFallback', () => ({
-  useBackWithFallback: () => jest.fn()
-}));
 let mockPresentation: 'mobile' | 'command' = 'mobile';
 jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => mockPresentation,
@@ -224,10 +221,12 @@ describe('PredictionsRoot', () => {
     });
   });
 
-  it('renders markets without nesting buttons and opens onboarding on first Buy click', () => {
+  it('renders markets without nesting buttons or standalone chrome and opens onboarding on first Buy click', () => {
     const { container } = render(<PredictionsRoot />);
     expect(screen.queryByTestId('page-back')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: 'predictions' })).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-search-input')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: 'predictions' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-history-btn')).toBeInTheDocument();
     expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$100.00');
     expect(screen.getByText('Will BTC finish above $100k?')).toBeInTheDocument();
     expect(screen.getByText('$98,400')).toBeInTheDocument();
@@ -260,25 +259,32 @@ describe('PredictionsRoot', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
   });
 
-  it('resets filters and scrolls to top on markets-tab-reset and renders SubPageLayout in command mode', () => {
+  it('resets filters and sort and scrolls parent overflow container to top on markets-tab-reset across presentations', () => {
     const scrollToSpy = jest.fn();
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });
-    const { unmount } = render(<PredictionsRoot />);
+    const { unmount } = render(
+      <div className="overflow-y-auto" data-testid="predictions-scroll-host">
+        <PredictionsRoot />
+      </div>
+    );
 
-    fireEvent.change(screen.getByTestId('predictions-search-input'), { target: { value: 'btc' } });
     fireEvent.click(screen.getByTestId('predictions-cat-macro'));
+    fireEvent.click(screen.getByTestId('predictions-sort-toggle'));
+    expect(screen.queryByTestId('predictions-market-card-101')).not.toBeInTheDocument();
+
     act(() => {
       window.dispatchEvent(new CustomEvent('markets-tab-reset'));
     });
 
-    expect(screen.getByTestId('predictions-search-input')).toHaveValue('');
     expect(screen.getByTestId('predictions-market-card-101')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-sort-toggle')).toHaveTextContent('predictionsSortVolume');
     expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
     unmount();
 
     mockPresentation = 'command';
     render(<PredictionsRoot />);
     expect(screen.getByTestId('predictions-root')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-search-input')).not.toBeInTheDocument();
   });
 
   it('enforces Close-Only Safe Mode banner and hides Deposit while preserving Withdraw', () => {
@@ -403,10 +409,12 @@ describe('PredictionsRoot', () => {
     // Unstarring group card clears all starred outcomes in group
     fireEvent.click(screen.getByTestId('predictions-watchlist-toggle-201'));
     expect(useMarketsWatchlistStore.getState().items).toEqual([]);
-
-    fireEvent.change(screen.getByTestId('predictions-search-input'), { target: { value: 'does-not-exist' } });
     expect(screen.getByText('predictionsWatchlistEmpty')).toBeInTheDocument();
+
     fireEvent.click(screen.getByTestId('predictions-cat-all'));
+    act(() => {
+      usePredictionsStore.setState({ questionGroups: [], markets: [] });
+    });
     expect(screen.getByText('predictionsMarketsEmpty')).toBeInTheDocument();
 
     // Address switcher shows 5-unfunded cap notice

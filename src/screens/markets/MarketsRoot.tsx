@@ -260,10 +260,10 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       }
     ];
     if (perpsAvailable) {
-      list.push({ id: 'perps', render: () => <PerpsRoot embedded /> });
+      list.push({ id: 'perps', render: () => <PerpsRoot /> });
     }
     if (predictionsAvailable) {
-      list.push({ id: 'predictions', render: () => <PredictionsRoot embedded /> });
+      list.push({ id: 'predictions', render: () => <PredictionsRoot /> });
     }
     return list;
   }, [

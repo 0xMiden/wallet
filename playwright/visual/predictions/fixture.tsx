@@ -25,6 +25,8 @@ export function seedPredictionsFixtureStore(mode: VisualFixtureMode = getVisualF
     exposureChecking: false,
     burnerLoadError: null,
     closeOnly: mode === 'closeOnly',
+    prefsScopeKey: 'mm1fixtureaccount:testnet',
+    prefsHydratedScopeKey: 'mm1fixtureaccount:testnet',
     acceptedTermsVersion: mode === 'onboarding' ? undefined : '1',
     burners: [{ index: 0, address: BURNER_0, alias: 'Predictions 1', createdAt: NOW_MS - 7 * DAY_MS }],
     activeBurnerIndex: 0,

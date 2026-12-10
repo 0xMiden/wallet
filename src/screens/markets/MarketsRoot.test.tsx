@@ -76,15 +76,11 @@ jest.mock('lib/markets/kline-cache-read', () => ({
 }));
 
 jest.mock('screens/perps/PerpsRoot', () => ({
-  PerpsRoot: ({ embedded }: { embedded?: boolean }) => (
-    <div data-testid="mock-perps-root" data-embedded={String(Boolean(embedded))} />
-  )
+  PerpsRoot: () => <div data-testid="mock-perps-root" />
 }));
 
 jest.mock('screens/predictions/PredictionsRoot', () => ({
-  PredictionsRoot: ({ embedded }: { embedded?: boolean }) => (
-    <div data-testid="mock-predictions-root" data-embedded={String(Boolean(embedded))} />
-  )
+  PredictionsRoot: () => <div data-testid="mock-predictions-root" />
 }));
 
 describe('MarketsRoot', () => {
@@ -118,7 +114,7 @@ describe('MarketsRoot', () => {
     expect(screen.getByTestId('markets-pulse-view')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('markets-lens-perps'));
-    expect(screen.getByTestId('mock-perps-root')).toHaveAttribute('data-embedded', 'true');
+    expect(screen.getByTestId('mock-perps-root')).toBeInTheDocument();
 
     // Spot-only geo collapse omits the lens rail cleanly
     mockCatalog.perpsAvailable = false;
