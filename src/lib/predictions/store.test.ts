@@ -1,3 +1,5 @@
+import { waitFor } from '@testing-library/react';
+
 import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
@@ -133,6 +135,79 @@ describe('Predictions Zustand store', () => {
       unsubscribe();
       read.mockRestore();
     }
+  });
+
+  it.each(['preference update', 'vault deletion'])('rejects stale cold hydration after a %s', async event => {
+    await jest.isolateModulesAsync(async () => {
+      const accountPublicKey = 'acct-cold-prefs';
+      const scope = { accountPublicKey, networkScope: 'mainnet' };
+      const key = buildPredictionsPrefsStorageKey(scope.accountPublicKey, scope.networkScope);
+      const disk: Record<string, unknown> = { ...fixtureProtector, [key]: { acceptedTermsVersion: 'v-stale' } };
+      const read = async (keys: string[]) => Object.fromEntries(keys.map(name => [name, disk[name]]));
+      let release!: () => void;
+      let started!: () => void;
+      const held = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const reading = new Promise<void>(resolve => {
+        started = resolve;
+      });
+      const storage = { get: jest.fn(read), set: jest.fn() };
+      storage.get.mockImplementationOnce(async keys => {
+        const captured = await read(keys);
+        started();
+        await held;
+        return captured;
+      });
+      const addListener = jest.fn<
+        unknown,
+        [(changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void]
+      >();
+      jest.doMock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => true }));
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: { onChanged: { addListener } },
+          runtime: { id: 'ext-pred-cold', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+      try {
+        const { usePredictionsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: accountPublicKey } as never });
+        const hydration = store.getState().hydratePrefs(scope);
+        await reading;
+        const [notify] = addListener.mock.calls[0]!;
+        if (event === 'vault deletion') {
+          delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
+          delete disk[key];
+          notify(
+            { [VAULT_KEY_PASSWORD_STORAGE_KEY]: { oldValue: fixtureProtector[VAULT_KEY_PASSWORD_STORAGE_KEY] } },
+            'local'
+          );
+        } else {
+          disk[key] = { acceptedTermsVersion: 'v-current' };
+          notify({ [key]: { newValue: disk[key] } }, 'local');
+        }
+        release();
+        await hydration;
+        expect(store.getState().acceptedTermsVersion).not.toBe('v-stale');
+        if (event === 'vault deletion') {
+          expect(store.getState().prefsHydratedScopeKey).toBeNull();
+          store.getState().acceptTerms('v-unverified');
+          expect(storage.set).not.toHaveBeenCalled();
+        } else {
+          await waitFor(() => expect(store.getState().acceptedTermsVersion).toBe('v-current'));
+        }
+        store.getState().resetOnLock();
+      } finally {
+        release();
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+        jest.dontMock('webextension-polyfill');
+      }
+    });
   });
 
   it('rejects an extension preference write during a wipe before any deletion notification', async () => {
