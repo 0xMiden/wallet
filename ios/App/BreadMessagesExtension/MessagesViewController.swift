@@ -259,6 +259,7 @@ public final class MessagesViewController: MSMessagesAppViewController {
         sendConfig.cornerStyle = .capsule
         sendConfig.buttonSize = .small
 
+        let failureLabel = makeInsertFailureLabel()
         let sendBtn = UIButton(configuration: sendConfig, primaryAction: UIAction { [weak self] _ in
             let image = RedPacketCardRenderer.renderCardImage(
                 headline: headline,
@@ -267,12 +268,14 @@ public final class MessagesViewController: MSMessagesAppViewController {
                 network: packet.network,
                 hasFeeDust: packet.hasFeeDust
             )
-            self?.insertRedPacketMessage(packet: packet, image: image, headline: headline, slotsLabel: slotsLabel)
+            self?.insertRedPacketMessage(
+                packet: packet, image: image, headline: headline, slotsLabel: slotsLabel, failureLabel: failureLabel
+            )
         })
         sendBtn.accessibilityIdentifier = "bread-extension-send-\(index)"
         sendBtn.titleLabel?.adjustsFontForContentSizeCategory = true
 
-        let inner = UIStackView(arrangedSubviews: [titleLbl, subLbl, sendBtn])
+        let inner = UIStackView(arrangedSubviews: [titleLbl, subLbl, sendBtn, failureLabel])
         inner.axis = .vertical
         inner.spacing = 4
         inner.translatesAutoresizingMaskIntoConstraints = false
@@ -425,13 +428,16 @@ public final class MessagesViewController: MSMessagesAppViewController {
         config.baseBackgroundColor = Self.accentCrimson
         config.cornerStyle = .capsule
 
+        let failureLabel = makeInsertFailureLabel()
         let sendBtn = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-            self?.insertRedPacketMessage(packet: packet, image: image, headline: headline, slotsLabel: slotsLabel)
+            self?.insertRedPacketMessage(
+                packet: packet, image: image, headline: headline, slotsLabel: slotsLabel, failureLabel: failureLabel
+            )
         })
         sendBtn.accessibilityIdentifier = "bread-extension-send-\(index)"
         sendBtn.titleLabel?.adjustsFontForContentSizeCategory = true
 
-        let stack = UIStackView(arrangedSubviews: [preview, sendBtn])
+        let stack = UIStackView(arrangedSubviews: [preview, sendBtn, failureLabel])
         stack.axis = .vertical
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -445,17 +451,31 @@ public final class MessagesViewController: MSMessagesAppViewController {
         return card
     }
 
+    private func makeInsertFailureLabel() -> UILabel {
+        let label = UILabel()
+        label.text = localized("red_packets_insert_failed")
+        label.font = scaledFont(.caption1, weight: .regular, size: 12)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .secondaryLabel
+        label.numberOfLines = 0
+        label.isHidden = true
+        return label
+    }
+
     private func insertRedPacketMessage(
         packet: StagedRedPacket,
         image: UIImage,
         headline: String,
-        slotsLabel: String
+        slotsLabel: String,
+        failureLabel: UILabel
     ) {
         guard let conversation = activeConversation,
               let shareUrl = URL(string: packet.shareUrl)
         else {
+            failureLabel.isHidden = false
             return
         }
+        failureLabel.isHidden = true
 
         let session = conversation.selectedMessage?.session ?? MSSession()
         let message = MSMessage(session: session)
@@ -469,8 +489,11 @@ public final class MessagesViewController: MSMessagesAppViewController {
         message.summaryText = String(format: localized("red_packets_summary_prefix"), headline)
 
         conversation.insert(message) { [weak self] error in
-            guard error == nil else { return }
             DispatchQueue.main.async {
+                guard error == nil else {
+                    failureLabel.isHidden = false
+                    return
+                }
                 self?.pendingSendPacketId = packet.id
                 self?.requestPresentationStyle(.compact)
             }
@@ -500,7 +523,7 @@ public final class MessagesViewController: MSMessagesAppViewController {
 
         let createBtn = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             guard let url = URL(string: "com.miden.wallet://red-packets/new?source=imessage") else { return }
-            self?.openHostApp(urls: [url], fallbackCopyText: nil, feedbackStack: feedbackStack)
+            self?.openHostApp(urls: [url], fallbackCopyText: url.absoluteString, feedbackStack: feedbackStack)
         })
         createBtn.accessibilityIdentifier = "bread-extension-create-cta"
         createBtn.titleLabel?.adjustsFontForContentSizeCategory = true

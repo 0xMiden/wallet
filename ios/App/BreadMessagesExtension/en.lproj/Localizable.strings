@@ -10,6 +10,7 @@
 "red_packets_private_gift_link" = "Private gift link";
 "red_packets_send_cta" = "Send %@";
 "red_packets_send_full_cta" = "Send %@ in iMessage";
+"red_packets_insert_failed" = "Could not add the Red Packet to this message. Tap Send to try again.";
 "red_packets_caption_prefix" = "Bread Red Packet · %@";
 "red_packets_summary_prefix" = "Sent a %@ Bread Red Packet";
 "red_packets_trailing_caption" = "Miden";
