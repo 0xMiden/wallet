@@ -1960,14 +1960,27 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(reactRow.armed).toBe(1);
     expect(reactRow.last_fired_at).toBeNull();
 
-    // Delete profile + recreate -> stale auth1 DELETE /v1/devices/:devId MUST NOT wipe new generation's rule,
-    // and stale-generation dispatchEventToProfileDevices MUST NOT insert into inbox_events!
+    // Delete profile + recreate -> stale auth1 rejected at auth (401), AND a request whose auth
+    // already succeeded before profile delete+recreation MUST NOT touch generation-2 rows in batch!
     await req('DELETE', '/v1/profile', undefined, auth1.accessToken);
     const auth2 = await loginAs(id);
     await req(
       'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_quota_a',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devA.publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      },
+      auth2.accessToken
+    );
+    await req(
+      'PUT',
       '/v1/rules/sync',
       {
+        deviceId: 'dev_quota_a',
         rules: [
           {
             id: 'r_new_gen_survives',
@@ -1982,11 +1995,140 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       },
       auth2.accessToken
     );
-    await req('DELETE', '/v1/devices/dev_quota_a', undefined, auth1.accessToken);
-    const survivingNewRule = d1.db
+    const staleAuthRes = await req('DELETE', '/v1/devices/dev_quota_a', undefined, auth1.accessToken);
+    expect(staleAuthRes.status).toBe(401);
+
+    // Pause an authenticated generation-2 DELETE /v1/devices/dev_quota_a right before batch() runs,
+    // recreate generation-3 (both with dev_quota_a and separately on a no-device profile), then resume.
+    let raceInjected = false;
+    let auth3Token = '';
+    const racyDeleteDb: D1Database = {
+      prepare: (sql: string) => d1.prepare(sql),
+      dump: () => d1.dump(),
+      exec: (q: string) => d1.exec(q),
+      withSession: () => d1.withSession(),
+      batch: async <T = unknown>(stmts: D1PreparedStatement[]) => {
+        if (!raceInjected && stmts.length === 4) {
+          raceInjected = true;
+          await req('DELETE', '/v1/profile', undefined, auth2.accessToken);
+          const auth3 = await loginAs(id);
+          auth3Token = auth3.accessToken;
+          await req(
+            'PUT',
+            '/v1/devices',
+            {
+              deviceId: 'dev_quota_a',
+              platform: 'ios',
+              privacyMode: 'private',
+              e2eePublicKey: devA.publicKeyB64Url
+            },
+            auth3.accessToken
+          );
+          await req(
+            'PUT',
+            '/v1/rules/sync',
+            {
+              deviceId: 'dev_quota_a',
+              rules: [
+                {
+                  id: 'r_gen3_owned_survives',
+                  kind: 'spot_price_target',
+                  category: 'prices',
+                  network: 'mainnet',
+                  status: 'active',
+                  params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+                  updatedAt: nowMs + 6000
+                }
+              ]
+            },
+            auth3.accessToken
+          );
+        }
+        return d1.batch<T>(stmts);
+      }
+    };
+    const racyDeleteRes = await routeRequest(
+      new Request('https://alerts.test/v1/devices/dev_quota_a', {
+        method: 'DELETE',
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': '198.51.100.1',
+          authorization: `Bearer ${auth2.accessToken}`
+        }
+      }),
+      { ...env, DB: racyDeleteDb },
+      { nowMs: () => nowMs, transports }
+    );
+    expect(racyDeleteRes.status).toBe(200);
+    const gen3OwnedRule = d1.db
       .prepare('SELECT rule_id FROM rules WHERE profile_id = ? AND rule_id = ?')
-      .get(auth2.profileId, 'r_new_gen_survives') as { rule_id: string } | undefined;
-    expect(survivingNewRule?.rule_id).toBe('r_new_gen_survives');
+      .get(auth2.profileId, 'r_gen3_owned_survives') as { rule_id: string } | undefined;
+    expect(gen3OwnedRule?.rule_id).toBe('r_gen3_owned_survives');
+
+    // Also exercise the final no-device orphan cleanup predicate across profile recreate race
+    const idNoDev = makeIdentity(114);
+    const noDev1 = await loginAs(idNoDev);
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_orphan_race',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devA.publicKeyB64Url
+      },
+      noDev1.accessToken
+    );
+    let noDevRaceInjected = false;
+    const noDevRacyDb: D1Database = {
+      prepare: (sql: string) => d1.prepare(sql),
+      dump: () => d1.dump(),
+      exec: (q: string) => d1.exec(q),
+      withSession: () => d1.withSession(),
+      batch: async <T = unknown>(stmts: D1PreparedStatement[]) => {
+        if (!noDevRaceInjected && stmts.length === 4) {
+          noDevRaceInjected = true;
+          await req('DELETE', '/v1/profile', undefined, noDev1.accessToken);
+          const noDev2 = await loginAs(idNoDev);
+          await req(
+            'PUT',
+            '/v1/rules/sync',
+            {
+              rules: [
+                {
+                  id: 'r_gen2_nodev_survives',
+                  kind: 'spot_price_target',
+                  category: 'prices',
+                  network: 'mainnet',
+                  status: 'active',
+                  params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+                  updatedAt: nowMs + 7000
+                }
+              ]
+            },
+            noDev2.accessToken
+          );
+        }
+        return d1.batch<T>(stmts);
+      }
+    };
+    await routeRequest(
+      new Request('https://alerts.test/v1/devices/dev_orphan_race', {
+        method: 'DELETE',
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': '198.51.100.1',
+          authorization: `Bearer ${noDev1.accessToken}`
+        }
+      }),
+      { ...env, DB: noDevRacyDb },
+      { nowMs: () => nowMs, transports }
+    );
+    const noDevSurviving = d1.db
+      .prepare('SELECT rule_id FROM rules WHERE profile_id = ? AND rule_id = ?')
+      .get(noDev1.profileId, 'r_gen2_nodev_survives') as { rule_id: string } | undefined;
+    expect(noDevSurviving?.rule_id).toBe('r_gen2_nodev_survives');
+    expect(auth3Token).toBeTruthy();
 
     const staleDispatch = await dispatchEventToProfileDevices(
       d1,
@@ -2108,5 +2250,366 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(routes.get('r_kpepe_px')).toBe('/perps/market/kPEPE?action=trade&alertId=r_kpepe_px');
     expect(routes.get('r_kpepe_margin')).toBe('/perps/position/kPEPE?action=add-margin');
     expect(routes.get('r_kpepe_fill')).toBe('/perps/market/kPEPE');
+  });
+
+  it('migrates legacy ownerless rules atomically on first device sync and rejects concurrent or stale-timestamp quota/device races', async () => {
+    const id = makeIdentity(115);
+    const auth = await loginAs(id);
+    const devA = makeDeviceE2eeKeyPair();
+    const devB = makeDeviceE2eeKeyPair();
+
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_mig_a',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devA.publicKeyB64Url
+      },
+      auth.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_mig_b',
+        platform: 'android',
+        privacyMode: 'private',
+        e2eePublicKey: devB.publicKeyB64Url
+      },
+      auth.accessToken
+    );
+
+    // Seed sibling device B rule that must remain completely untouched
+    const syncBRes = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_mig_b',
+        rules: [
+          {
+            id: 'r_sibling_b',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'ETH', direction: 'above', targetPrice: '4000' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    expect(syncBRes.status).toBe(200);
+
+    // Seed 26 legacy ownerless rules (25 ordinary + 1 unscoped watch) without deviceId
+    const legacyRules = [
+      {
+        id: 'r_leg_same_ts',
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        status: 'active',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '85000' },
+        updatedAt: nowMs
+      },
+      {
+        id: 'r_leg_update',
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        status: 'active',
+        params: { symbol: 'SOL', direction: 'above', targetPrice: '150' },
+        updatedAt: nowMs
+      },
+      {
+        id: 'r_leg_delete',
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        status: 'active',
+        params: { symbol: 'AVAX', direction: 'above', targetPrice: '40' },
+        updatedAt: nowMs
+      },
+      ...Array.from({ length: 22 }, (_, i) => ({
+        id: `r_leg_pad_${i}`,
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        status: 'active',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: String(90000 + i) },
+        updatedAt: nowMs
+      })),
+      {
+        id: 'watch_prs_mainnet',
+        kind: 'prediction_settlement',
+        category: 'predictions',
+        network: 'mainnet',
+        status: 'active',
+        params: { burnerAddress: '0x1111111111111111111111111111111111111111', outcomeIds: [1] },
+        updatedAt: nowMs
+      }
+    ];
+    const legRes = await req('PUT', '/v1/rules/sync', { rules: legacyRules }, auth.accessToken);
+    expect(legRes.status).toBe(200);
+
+    // Mark r_leg_same_ts triggered remotely before device-scoped upgrade
+    d1.db
+      .prepare("UPDATE rules SET status = 'triggered', armed = 0, snoozed_until = ? WHERE profile_id = ? AND rule_id = 'r_leg_same_ts'")
+      .run(nowMs + 60_000, auth.profileId);
+
+    // First device-scoped sync: 24 retained ordinary + 24 new = 49 + 1 sibling = 50 rules at quota boundary!
+    // Must not double-count legacy rows, must adopt r_leg_same_ts at same updatedAt, update r_leg_update,
+    // and delete r_leg_delete + legacy watch_prs_mainnet!
+    const scopedUpgradeRes = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_mig_a',
+        rules: [
+          {
+            id: 'r_leg_same_ts',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '85000' },
+            updatedAt: nowMs
+          },
+          {
+            id: 'r_leg_update',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'SOL', direction: 'above', targetPrice: '210' },
+            updatedAt: nowMs + 100
+          },
+          ...Array.from({ length: 22 }, (_, i) => ({
+            id: `r_leg_pad_${i}`,
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: String(90000 + i) },
+            updatedAt: nowMs
+          })),
+          ...Array.from({ length: 24 }, (_, i) => ({
+            id: `r_extra_a_${i}`,
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: String(95000 + i) },
+            updatedAt: nowMs + 100
+          })),
+          {
+            id: 'watch_prs_mainnet_d1234567890',
+            kind: 'prediction_settlement',
+            category: 'predictions',
+            network: 'mainnet',
+            status: 'active',
+            params: { burnerAddress: '0x1111111111111111111111111111111111111111', outcomeIds: [1] },
+            updatedAt: nowMs + 100
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    expect(scopedUpgradeRes.status).toBe(200);
+
+    const rowsAfterMig = d1.db
+      .prepare('SELECT rule_id, owner_device_id, status, armed, params_json FROM rules WHERE profile_id = ?')
+      .all(auth.profileId) as Array<{
+      rule_id: string;
+      owner_device_id: string | null;
+      status: string;
+      armed: number;
+      params_json: string;
+    }>;
+    const byId = new Map(rowsAfterMig.map(r => [r.rule_id, r]));
+    expect(byId.size).toBe(50);
+    expect(byId.get('r_leg_same_ts')?.owner_device_id).toBe('dev_mig_a');
+    expect(byId.get('r_leg_same_ts')?.status).toBe('triggered');
+    expect(byId.get('r_leg_same_ts')?.armed).toBe(0);
+    expect(JSON.parse(byId.get('r_leg_update')!.params_json).targetPrice).toBe('210');
+    expect(byId.get('r_leg_update')?.owner_device_id).toBe('dev_mig_a');
+    expect(byId.has('r_leg_delete')).toBe(false);
+    expect(byId.has('watch_prs_mainnet')).toBe(false);
+    expect(byId.get('watch_prs_mainnet_d1234567890')?.owner_device_id).toBe('dev_mig_a');
+    expect(byId.get('r_sibling_b')?.owner_device_id).toBe('dev_mig_b');
+
+    // Valid 5-to-5 burner replacement across retained rule IDs (must succeed at cap!)
+    const burners = [
+      '0x1111111111111111111111111111111111111111',
+      '0x2222222222222222222222222222222222222222',
+      '0x3333333333333333333333333333333333333333',
+      '0x4444444444444444444444444444444444444444',
+      '0x5555555555555555555555555555555555555555',
+      '0x6666666666666666666666666666666666666666'
+    ];
+    const seed5Burners = burners.slice(0, 5).map((b, i) => ({
+      id: `r_burn_${i}`,
+      kind: 'perps_fill',
+      category: 'perps',
+      network: 'mainnet',
+      status: 'active',
+      params: { burnerAddress: b },
+      updatedAt: nowMs + 1000
+    }));
+    const b5Res = await req('PUT', '/v1/rules/sync', { deviceId: 'dev_mig_a', rules: seed5Burners }, auth.accessToken);
+    expect(b5Res.status).toBe(200);
+
+    // Move first rule off burner[0] to burner[5] while retaining remaining 4 rules -> final distinct count is 5
+    const replace5To5 = [
+      { ...seed5Burners[0]!, params: { burnerAddress: burners[5]! }, updatedAt: nowMs + 2000 },
+      ...seed5Burners.slice(1)
+    ];
+    const r5Res = await req('PUT', '/v1/rules/sync', { deviceId: 'dev_mig_a', rules: replace5To5 }, auth.accessToken);
+    expect(r5Res.status).toBe(200);
+
+    // Stale-timestamp ON CONFLICT no-op retains old burner[5] alongside incoming new burner[0] -> 6 burners -> must roll back!
+    const staleBurnerRes = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_mig_a',
+        rules: [
+          { ...replace5To5[0]!, params: { burnerAddress: burners[0]! }, updatedAt: nowMs + 1500 }, // stale < nowMs + 2000!
+          ...replace5To5.slice(1),
+          {
+            id: 'r_burn_6_stale_overflow',
+            kind: 'perps_fill',
+            category: 'perps',
+            network: 'mainnet',
+            status: 'active',
+            params: { burnerAddress: burners[0]! },
+            updatedAt: nowMs + 3000
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    expect(staleBurnerRes.status).toBe(400);
+    expect(staleBurnerRes.json.error).toBe('burner_limit_exceeded');
+    const ruleCountAfterRollback = d1.db
+      .prepare('SELECT COUNT(*) AS cnt FROM rules WHERE profile_id = ?')
+      .get(auth.profileId) as { cnt: number };
+    expect(ruleCountAfterRollback.cnt).toBe(6); // r_sibling_b + 5 burner rules
+
+    // Concurrent sync quota race & concurrent DELETE /v1/devices/:id race (injected before batch)
+    let ruleRaceFired = false;
+    const racyRuleSyncDb: D1Database = {
+      prepare: (sql: string) => d1.prepare(sql),
+      dump: () => d1.dump(),
+      exec: (q: string) => d1.exec(q),
+      withSession: () => d1.withSession(),
+      batch: async <T = unknown>(stmts: D1PreparedStatement[]) => {
+        if (!ruleRaceFired && stmts.length > 5) {
+          ruleRaceFired = true;
+          const bRules = Array.from({ length: 26 }, (_, i) => ({
+            id: `r_race_b_${i}`,
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'ETH', direction: 'above', targetPrice: String(3000 + i) },
+            updatedAt: nowMs + 4000
+          }));
+          const bRes = await req('PUT', '/v1/rules/sync', { deviceId: 'dev_mig_b', rules: bRules }, auth.accessToken);
+          expect(bRes.status).toBe(200);
+        }
+        return d1.batch<T>(stmts);
+      }
+    };
+    const aRules25 = Array.from({ length: 25 }, (_, i) => ({
+      id: `r_race_a_${i}`,
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      status: 'active',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: String(80000 + i) },
+      updatedAt: nowMs + 4000
+    }));
+    const raceOverflow = await routeRequest(
+      new Request('https://alerts.test/v1/rules/sync', {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': '198.51.100.1',
+          authorization: `Bearer ${auth.accessToken}`
+        },
+        body: JSON.stringify({ deviceId: 'dev_mig_a', rules: aRules25 })
+      }),
+      { ...env, DB: racyRuleSyncDb },
+      { nowMs: () => nowMs, transports }
+    );
+    expect(raceOverflow.status).toBe(400);
+    expect(((await raceOverflow.json()) as { error: string }).error).toBe('rule_limit_exceeded');
+    const aRaceRows = d1.db
+      .prepare("SELECT COUNT(*) AS cnt FROM rules WHERE profile_id = ? AND rule_id LIKE 'r_race_a_%'")
+      .get(auth.profileId) as { cnt: number };
+    expect(aRaceRows.cnt).toBe(0);
+
+    // Concurrent DELETE /v1/devices/dev_mig_a right before sync batch executes -> must fail invalid_device_id with 0 orphaned rules
+    // Also verify zero racy pre-batch SELECT device_id/otherBucketRows queries run outside batch() and malformed JSON doesn't break burner count.
+    d1.db
+      .prepare(
+        "INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, armed, created_at, updated_at) VALUES (?, 'r_malformed_json', 'spot_price_target', 'prices', 'mainnet', 'dev_mig_b', 'active', '{not-json', 300, 1, ?, ?)"
+      )
+      .run(auth.profileId, nowMs, nowMs);
+    const preparedSyncQueries: string[] = [];
+    let delBeforeSyncFired = false;
+    const deleteRaceDb: D1Database = {
+      prepare: (sql: string) => {
+        preparedSyncQueries.push(sql);
+        return d1.prepare(sql);
+      },
+      dump: () => d1.dump(),
+      exec: (q: string) => d1.exec(q),
+      withSession: () => d1.withSession(),
+      batch: async <T = unknown>(stmts: D1PreparedStatement[]) => {
+        if (!delBeforeSyncFired) {
+          delBeforeSyncFired = true;
+          const delRes = await req('DELETE', '/v1/devices/dev_mig_a', undefined, auth.accessToken);
+          expect(delRes.status).toBe(200);
+        }
+        return d1.batch<T>(stmts);
+      }
+    };
+    const orphanSyncRes = await routeRequest(
+      new Request('https://alerts.test/v1/rules/sync', {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': '198.51.100.1',
+          authorization: `Bearer ${auth.accessToken}`
+        },
+        body: JSON.stringify({
+          deviceId: 'dev_mig_a',
+          rules: [
+            {
+              id: 'r_should_not_orphan',
+              kind: 'spot_price_target',
+              category: 'prices',
+              network: 'mainnet',
+              status: 'active',
+              params: { symbol: 'BTC', direction: 'above', targetPrice: '99000' },
+              updatedAt: nowMs + 5000
+            }
+          ]
+        })
+      }),
+      { ...env, DB: deleteRaceDb },
+      { nowMs: () => nowMs, transports }
+    );
+    expect(orphanSyncRes.status).toBe(400);
+    expect(((await orphanSyncRes.json()) as { error: string }).error).toBe('invalid_device_id');
+    expect(preparedSyncQueries.some(q => q.includes('SELECT device_id FROM devices'))).toBe(false);
+    const orphanCount = d1.db
+      .prepare("SELECT COUNT(*) AS cnt FROM rules WHERE profile_id = ? AND owner_device_id = 'dev_mig_a'")
+      .get(auth.profileId) as { cnt: number };
+    expect(orphanCount.cnt).toBe(0);
   });
 });

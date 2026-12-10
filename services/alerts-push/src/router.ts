@@ -260,16 +260,6 @@ export async function routeRequest(
         throw new HttpError(400, 'invalid_rules', 'rules array is required');
       }
       const deviceId = typeof raw.deviceId === 'string' ? raw.deviceId.trim() || null : null;
-      if (deviceId) {
-        const device = await env.DB.prepare(
-          'SELECT device_id FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?'
-        )
-          .bind(auth.profileId, deviceId, auth.generation)
-          .first<{ device_id: string }>();
-        if (!device) {
-          throw new HttpError(400, 'invalid_device_id', 'deviceId is not registered to this profile');
-        }
-      }
       if (raw.rules.length > MAX_RULES_PER_PROFILE) {
         throw new HttpError(400, 'rule_limit_exceeded', `Max ${MAX_RULES_PER_PROFILE} rules allowed per profile`);
       }
@@ -284,46 +274,57 @@ export async function routeRequest(
         throw new HttpError(400, 'burner_limit_exceeded', `Max ${MAX_BURNERS_PER_PROFILE} watched burners per profile`);
       }
 
-      const otherBucketRows = await env.DB.prepare(
-        'SELECT params_json FROM rules WHERE profile_id = ? AND owner_device_id IS NOT ?'
-      )
-        .bind(auth.profileId, deviceId)
-        .all<{ params_json: string }>();
-      const otherRules = otherBucketRows.results ?? [];
-      if (otherRules.length + validated.length > MAX_RULES_PER_PROFILE) {
-        throw new HttpError(400, 'rule_limit_exceeded', `Max ${MAX_RULES_PER_PROFILE} rules allowed per profile`);
-      }
-      const totalBurners = new Set(uniqueBurners);
-      for (const row of otherRules) {
-        try {
-          const parsed = JSON.parse(row.params_json) as { burnerAddress?: unknown };
-          if (typeof parsed.burnerAddress === 'string' && parsed.burnerAddress.trim()) {
-            totalBurners.add(parsed.burnerAddress.trim().toLowerCase());
-          }
-        } catch {
-          // Ignore malformed historical params_json
-        }
-      }
-      if (totalBurners.size > MAX_BURNERS_PER_PROFILE) {
-        throw new HttpError(400, 'burner_limit_exceeded', `Max ${MAX_BURNERS_PER_PROFILE} watched burners per profile`);
-      }
-
-      const existingRows = await env.DB.prepare(
-        'SELECT rule_id FROM rules WHERE profile_id = ? AND owner_device_id IS ?'
-      )
-        .bind(auth.profileId, deviceId)
-        .all<{ rule_id: string }>();
-      const incomingIds = new Set(validated.map(r => r.id));
-
+      const incomingIds = [...new Set(validated.map(r => r.id))];
+      const idPlaceholders = incomingIds.map(() => '?').join(', ');
+      const profileGuardSql = 'EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)';
+      const deviceGuardSql = 'EXISTS (SELECT 1 FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?)';
       const statements: D1PreparedStatement[] = [];
-      for (const old of existingRows.results ?? []) {
-        if (!incomingIds.has(old.rule_id)) {
+
+      if (deviceId) {
+        if (incomingIds.length > 0) {
           statements.push(
             env.DB.prepare(
-              'DELETE FROM rules WHERE profile_id = ? AND rule_id = ? AND owner_device_id IS ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
-            ).bind(auth.profileId, old.rule_id, deviceId, auth.profileId, auth.generation)
+              `UPDATE rules SET owner_device_id = ?
+               WHERE profile_id = ? AND owner_device_id IS NULL AND rule_id IN (${idPlaceholders})
+                 AND ${profileGuardSql} AND ${deviceGuardSql}`
+            ).bind(
+              deviceId,
+              auth.profileId,
+              ...incomingIds,
+              auth.profileId,
+              auth.generation,
+              auth.profileId,
+              deviceId,
+              auth.generation
+            )
           );
         }
+        statements.push(
+          env.DB.prepare(
+            `DELETE FROM rules
+             WHERE profile_id = ? AND (owner_device_id = ? OR owner_device_id IS NULL)
+               ${incomingIds.length > 0 ? `AND rule_id NOT IN (${idPlaceholders})` : ''}
+               AND ${profileGuardSql} AND ${deviceGuardSql}`
+          ).bind(
+            auth.profileId,
+            deviceId,
+            ...incomingIds,
+            auth.profileId,
+            auth.generation,
+            auth.profileId,
+            deviceId,
+            auth.generation
+          )
+        );
+      } else {
+        statements.push(
+          env.DB.prepare(
+            `DELETE FROM rules
+             WHERE profile_id = ? AND owner_device_id IS NULL
+               ${incomingIds.length > 0 ? `AND rule_id NOT IN (${idPlaceholders})` : ''}
+               AND ${profileGuardSql}`
+          ).bind(auth.profileId, ...incomingIds, auth.profileId, auth.generation)
+        );
       }
 
       for (const r of validated) {
@@ -332,7 +333,7 @@ export async function routeRequest(
           env.DB.prepare(
             `INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at)
              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
-             WHERE EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)
+             WHERE ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}
              ON CONFLICT(profile_id, rule_id) DO UPDATE SET
                kind = excluded.kind,
                network = excluded.network,
@@ -376,14 +377,66 @@ export async function routeRequest(
             r.updatedAt,
             auth.profileId,
             auth.generation,
+            ...(deviceId ? [auth.profileId, deviceId, auth.generation] : []),
             nowMs,
             nowMs
           )
         );
       }
 
-      if (statements.length > 0) {
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO batch_assert (code)
+           SELECT err_code FROM (
+             SELECT CASE
+               WHEN NOT ${profileGuardSql}
+                 THEN 'stale_generation'
+               WHEN ? IS NOT NULL AND NOT ${deviceGuardSql}
+                 THEN 'invalid_device_id'
+               WHEN (SELECT COUNT(*) FROM rules WHERE profile_id = ?) > ?
+                 THEN 'rule_limit_exceeded'
+               WHEN (
+                 SELECT COUNT(DISTINCT CASE
+                   WHEN json_valid(params_json) = 1 AND json_type(params_json, '$.burnerAddress') = 'text'
+                     THEN NULLIF(LOWER(TRIM(json_extract(params_json, '$.burnerAddress'))), '')
+                 END)
+                 FROM rules WHERE profile_id = ?
+               ) > ?
+                 THEN 'burner_limit_exceeded'
+             END AS err_code
+           )
+           WHERE err_code IS NOT NULL`
+        ).bind(
+          auth.profileId,
+          auth.generation,
+          deviceId,
+          auth.profileId,
+          deviceId,
+          auth.generation,
+          auth.profileId,
+          MAX_RULES_PER_PROFILE,
+          auth.profileId,
+          MAX_BURNERS_PER_PROFILE
+        )
+      );
+
+      try {
         await env.DB.batch(statements);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('stale_generation')) {
+          throw new HttpError(401, 'stale_generation', 'Session invalidated by profile deletion');
+        }
+        if (msg.includes('invalid_device_id')) {
+          throw new HttpError(400, 'invalid_device_id', 'deviceId is not registered to this profile');
+        }
+        if (msg.includes('rule_limit_exceeded')) {
+          throw new HttpError(400, 'rule_limit_exceeded', `Max ${MAX_RULES_PER_PROFILE} rules allowed per profile`);
+        }
+        if (msg.includes('burner_limit_exceeded')) {
+          throw new HttpError(400, 'burner_limit_exceeded', `Max ${MAX_BURNERS_PER_PROFILE} watched burners per profile`);
+        }
+        throw err;
       }
       return reply({ ok: true, count: validated.length });
     }

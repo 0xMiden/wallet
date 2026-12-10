@@ -104,3 +104,11 @@ CREATE TABLE cron_locks (
   locked_until INTEGER NOT NULL,
   lease_token  TEXT NOT NULL
 );
+
+CREATE TABLE batch_assert (
+  code TEXT NOT NULL
+);
+CREATE TRIGGER trg_batch_assert BEFORE INSERT ON batch_assert
+BEGIN
+  SELECT RAISE(ABORT, NEW.code);
+END;
