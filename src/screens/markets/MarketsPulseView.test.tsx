@@ -15,6 +15,11 @@ import { navigate } from 'lib/woozie';
 
 import { MarketsPulseView } from './MarketsPulseView';
 
+jest.mock('react-i18next', () => {
+  const t = (key: string) => key;
+  return { useTranslation: () => ({ t }) };
+});
+
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn()
 }));
@@ -165,7 +170,7 @@ describe('MarketsPulseView', () => {
     useMarketsWatchlistStore.getState().resetPrefs();
   });
 
-  it('does not replace a newer watchlist snapshot while Pulse is inactive', () => {
+  it('does not replace a newer watchlist snapshot while Pulse is inactive', async () => {
     useMarketsWatchlistStore.setState({
       hydrated: true,
       storageKey: buildWatchlistStorageKey('acct-pulse-test', getEffectiveNetworkName()),
@@ -180,20 +185,23 @@ describe('MarketsPulseView', () => {
       ]
     });
 
-    render(
-      <PageActiveContext.Provider value={false}>
-        <MarketsPulseView
-          spotRows={SPOT}
-          perpsMarkets={[]}
-          predictionMarkets={[]}
-          perpsAvailable={false}
-          predictionsAvailable={false}
-          onSelectLens={jest.fn()}
-        />
-      </PageActiveContext.Provider>
+    const pulse = (
+      <MarketsPulseView
+        spotRows={SPOT}
+        perpsMarkets={[]}
+        predictionMarkets={[]}
+        perpsAvailable={false}
+        predictionsAvailable={false}
+        onSelectLens={jest.fn()}
+      />
     );
+    const { rerender } = render(<PageActiveContext.Provider value={false}>{pulse}</PageActiveContext.Provider>);
 
     expect(useMarketsWatchlistStore.getState().items[0]?.snapshot?.priceText).toBe('$4,200');
+    rerender(<PageActiveContext.Provider value={true}>{pulse}</PageActiveContext.Provider>);
+    await waitFor(() => {
+      expect(useMarketsWatchlistStore.getState().items[0]?.snapshot?.priceText).toBe('$3,500.00');
+    });
   });
 
   it('seeds starter watchlist in 1 tap and hides restricted venues when unavailable', async () => {

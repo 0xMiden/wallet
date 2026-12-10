@@ -12,6 +12,11 @@ import { WalletType } from 'screens/onboarding/types';
 
 import { HomeWatchlistStrip } from './HomeWatchlistStrip';
 
+jest.mock('react-i18next', () => {
+  const t = (key: string) => key;
+  return { useTranslation: () => ({ t }) };
+});
+
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn()
 }));
