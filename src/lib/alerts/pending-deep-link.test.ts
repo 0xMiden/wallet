@@ -1,3 +1,4 @@
+import { ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
 import {
   clearPendingAlertDeepLink,
   consumePendingAlertDeepLink,
@@ -7,16 +8,18 @@ import {
 
 const memoryStore = new Map<string, unknown>();
 
+const storageMock = {
+  get: async (keys: string[]) => Object.fromEntries(keys.map(k => [k, memoryStore.get(k)])),
+  set: async (items: Record<string, unknown>) => {
+    for (const [k, v] of Object.entries(items)) memoryStore.set(k, v);
+  },
+  remove: async (keys: string[]) => {
+    for (const k of keys) memoryStore.delete(k);
+  }
+};
+
 jest.mock('lib/platform/storage-adapter', () => ({
-  getStorageProvider: () => ({
-    get: async (keys: string[]) => Object.fromEntries(keys.map(k => [k, memoryStore.get(k)])),
-    set: async (items: Record<string, unknown>) => {
-      for (const [k, v] of Object.entries(items)) memoryStore.set(k, v);
-    },
-    remove: async (keys: string[]) => {
-      for (const k of keys) memoryStore.delete(k);
-    }
-  })
+  getStorageProvider: () => storageMock
 }));
 
 describe('pending post-unlock alert deep-link store', () => {
@@ -53,5 +56,21 @@ describe('pending post-unlock alert deep-link store', () => {
     });
     expect(peekPendingAlertDeepLink(now + 11 * 60 * 1000)).toBeNull();
     expect(await consumePendingAlertDeepLink(now + 11 * 60 * 1000)).toBeNull();
+  });
+
+  it('handles non-numeric createdAt and storage errors gracefully without losing in-memory fallback', async () => {
+    jest.spyOn(storageMock, 'set').mockRejectedValueOnce(new Error('set denied'));
+    const saved = await setPendingAlertDeepLink({ route: '/markets/perps', accountPublicKey: 'pk_1' });
+    expect(saved?.route).toBe('/markets/perps');
+
+    const now = 1_700_000_000_000;
+    jest.spyOn(storageMock, 'get').mockResolvedValueOnce({
+      [ALERTS_PENDING_DEEP_LINK_KEY]: { route: '/alerts', createdAt: 'not-a-number' }
+    });
+    const consumed = await consumePendingAlertDeepLink(now);
+    expect(consumed?.createdAt).toBe(now);
+
+    jest.spyOn(storageMock, 'remove').mockRejectedValueOnce(new Error('remove denied'));
+    await expect(clearPendingAlertDeepLink()).resolves.toBeUndefined();
   });
 });

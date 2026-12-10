@@ -2,10 +2,13 @@ import React from 'react';
 
 import { act, render, waitFor } from '@testing-library/react';
 
+import { usePerpsStore } from 'lib/perps/store';
+import { usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
 import { registerPlatformNotificationSink } from './dispatcher';
+import { setPendingAlertDeepLink } from './pending-deep-link';
 import { buildAlertScopeKey, useAlertsStore } from './store';
 import {
   evaluateActivePerpsMarketRules,
@@ -17,15 +20,67 @@ import {
 const mockRegisterDevice = jest.fn(async (..._args: unknown[]) => ({ registered: true, deviceId: 'dev_1' }));
 const mockUnregisterDevice = jest.fn(async (..._args: unknown[]) => true);
 const mockSyncRules = jest.fn(async (..._args: unknown[]) => ({ synced: 0 }));
-const mockFetchInbox = jest.fn(async (..._args: unknown[]) => ({ items: [] }));
+const mockFetchInbox = jest.fn<Promise<{ items: unknown[]; profileId?: string }>, unknown[]>(async () => ({
+  items: [],
+  profileId: 'prof_1'
+}));
 const mockAckInbox = jest.fn(async (..._args: unknown[]) => true);
 const mockClearSession = jest.fn();
+const mockDecrypt = jest.fn(async (..._args: unknown[]) => ({
+  detailedTitle: 'Decrypted Alert',
+  detailedBody: 'Margin low',
+  route: '/perps/position/BTC?action=add-margin'
+}));
+const mockNavigate = jest.fn();
+const mockFetchAllMids = jest.fn<Promise<Record<string, string>>, []>(async () => ({ BTC: '90000' }));
+const mockFetchBurnerSnap = jest.fn(async () => ({
+  snapshot: {
+    burnerIndex: 0,
+    accountValueUsd: '1000',
+    spotUsdcUsd: '0',
+    openOrders: [],
+    clearinghouse: {
+      assetPositions: [{ position: { coin: 'BTC', szi: '1', entryPx: '95000', liquidationPx: '88000' } }]
+    }
+  }
+}));
+const mockPredDispose = jest.fn();
+const mockPredFetchMarkets = jest.fn(async () => ({
+  outcomes: [{ outcomeId: 5, title: 'Cut', yesPx: '0.7' }],
+  groups: []
+}));
+const mockPredFetchBurner = jest.fn(async () => ({
+  snapshot: {
+    burnerIndex: 0,
+    address: '0x0',
+    spotWithdrawableUsd: '0',
+    outcomeSharesValueUsd: '10',
+    openOrders: [],
+    holdings: [
+      {
+        outcomeId: 5,
+        side: 0,
+        shares: '10',
+        markPx: '1',
+        marketValueUsd: '10',
+        settled: { outcomeId: 5, settledPxBySide: ['1', '0'] }
+      }
+    ]
+  }
+}));
 
+let mockReady = true;
+let mockPerpsAvailState: 'available' | 'unavailable' = 'unavailable';
+let mockPredOpen = false;
+let mockPredIncludeDispose = true;
+const mockPredWsReset = jest.fn();
 let mockSnapshot: any = {
   status: 'ready',
   network: 'mainnet',
   config: {
-    features: { alertsPush: true },
+    features: { alertsPush: true, perps: true, predictions: true },
+    perps: { apiUrl: 'https://perps.example' },
+    predictions: { venue: 'hyperliquid-hip4', apiUrl: 'https://pred.example' },
     alerts: {
       serviceUrl: 'https://alerts.bread.example',
       platforms: { ios: true, android: true, extension: true, desktop: true }
@@ -34,24 +89,49 @@ let mockSnapshot: any = {
 };
 
 jest.mock('lib/miden/front', () => ({
-  useMidenContext: () => ({ ready: true })
+  useMidenContext: () => ({ ready: mockReady })
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'mainnet'
+}));
+jest.mock('lib/woozie', () => ({
+  navigate: (...args: unknown[]) => mockNavigate(...args)
 }));
 jest.mock('lib/remote-config/use-feature-availability', () => ({
   useBridgeConfigSnapshot: () => mockSnapshot
 }));
 jest.mock('lib/remote-config/availability', () => ({
   detectPerpsPlatform: () => 'extension',
-  perpsTradeAvailability: () => ({ state: 'unavailable', reason: 'disabled' }),
-  perpsCloseOnlyAvailability: () => ({ state: 'unavailable', reason: 'disabled' }),
-  resolvePredictionsAvailability: () => ({ canOpenPredictions: false })
+  perpsTradeAvailability: () => ({ state: mockPerpsAvailState, reason: 'disabled' }),
+  perpsCloseOnlyAvailability: () => ({ state: mockPerpsAvailState, reason: 'disabled' }),
+  resolvePredictionsAvailability: () => ({ canOpenPredictions: mockPredOpen })
+}));
+jest.mock('lib/perps/info-client', () => ({
+  buildPerpsInfoClient: () => ({ fetchAllMids: () => mockFetchAllMids() })
+}));
+jest.mock('lib/perps/use-perps-exposure-bootstrap', () => ({
+  fetchBurnerAccountSnapshot: () => mockFetchBurnerSnap()
+}));
+jest.mock('lib/predictions/signing', () => ({
+  buildWalletPredictionsSigner: () => ({})
+}));
+jest.mock('lib/predictions/use-predictions-exposure-bootstrap', () => ({
+  fetchPredictionBurnerAccountSnapshot: () => mockPredFetchBurner()
+}));
+jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
+  createPredictionVenueClient: () => {
+    const base = {
+      fetchMarkets: () => mockPredFetchMarkets(),
+      getWsConnection: () => ({ reset: mockPredWsReset })
+    };
+    return mockPredIncludeDispose ? { ...base, dispose: () => mockPredDispose() } : base;
+  }
 }));
 jest.mock('./api-client', () => {
   const actual = jest.requireActual('./api-client');
   return {
     ...actual,
+    decryptRemoteAlertPayload: (...args: unknown[]) => mockDecrypt(...args),
     sharedAlertsApiClient: {
       registerDevice: (...args: unknown[]) => mockRegisterDevice(...args),
       unregisterDevice: (...args: unknown[]) => mockUnregisterDevice(...args),
@@ -72,6 +152,11 @@ function CoordinatorHarness() {
 describe('useAlertsCoordinator', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPredIncludeDispose = true;
+    mockPerpsAvailState = 'unavailable';
+    mockPredOpen = false;
+    mockReady = true;
+    localStorage.clear();
     useAlertsStore.getState().reset();
     registerPlatformNotificationSink(null);
     useWalletStore.setState({
@@ -148,5 +233,604 @@ describe('useAlertsCoordinator', () => {
     // Non-crashing calls when Perps / Predictions stores empty
     evaluateActivePerpsMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
     evaluateActivePredictionMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
+  });
+
+  it('evaluates spot pct, perps, and prediction market rules directly and consumes pending deep links', async () => {
+    const sink = jest.fn();
+    registerPlatformNotificationSink(sink);
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const now = Date.now();
+    useAlertsStore.setState({ hydrated: true });
+
+    const store = useAlertsStore.getState();
+    store.addRule({
+      id: 'spot_pct',
+      kind: 'spot_pct_move_24h',
+      category: 'prices',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      params: { symbol: 'MIDEN', direction: 'up', thresholdPct: 3 }
+    });
+    evaluateActiveSpotRules(scope, now, now);
+    expect(sink).toHaveBeenCalledTimes(1);
+
+    // Perps & predictions active rule evaluation
+    store.addRule({
+      id: 'perp_p',
+      kind: 'perps_price_target',
+      category: 'perps',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      params: { coin: 'BTC', direction: 'above', targetPrice: '90000' }
+    });
+    store.addRule({
+      id: 'perp_pct',
+      kind: 'perps_pct_move_24h',
+      category: 'perps',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      params: { coin: 'BTC', direction: 'up', thresholdPct: 5 }
+    });
+    store.addRule({
+      id: 'pred_odds',
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      params: { venue: 'hyperliquid-hip4', outcomeId: 5, side: 0, direction: 'above', targetProbability: '0.6' }
+    });
+
+    usePerpsStore.setState({
+      mids: { BTC: '110000' },
+      markets: [{ coin: 'BTC', markPx: '110000', prevDayPx: '100000' } as any],
+      lastMidUpdateAt: now,
+      feedStale: false,
+      hasAnyExposure: true,
+      burners: [{ index: 0, address: '0x0' } as any],
+      burnerSnapshots: {},
+      wsStatus: 'disconnected'
+    });
+    usePredictionsStore.setState({
+      markets: [{ outcomeId: 5, title: 'Cut', yesPx: '0.7' } as any],
+      lastMidUpdateAt: now,
+      feedStale: false,
+      hasAnyExposure: true,
+      burners: [{ index: 0, address: '0x0' } as any],
+      burnerSnapshots: {},
+      settledOutcomes: {
+        5: { outcomeId: 5, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+      },
+      wsStatus: 'disconnected'
+    });
+
+    evaluateActivePerpsMarketRules(scope, now);
+    evaluateActivePredictionMarketRules(scope, now);
+    expect(sink).toHaveBeenCalledTimes(4);
+
+    // Deferred pending deep-link sets mismatch banner and navigates
+    await setPendingAlertDeepLink({
+      route: '/perps/market/BTC',
+      accountPublicKey: 'pk_other',
+      alertId: 'a_pending'
+    });
+    render(<CoordinatorHarness />);
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/perps/market/BTC'));
+    expect(useAlertsStore.getState().pendingMismatchAccount).toBe('pk_other');
+  });
+
+  it('polls off-tab perps/predictions exposure, syncs encrypted remote inbox, and handles errors/locking', async () => {
+    jest.useFakeTimers();
+    try {
+      mockPerpsAvailState = 'available';
+      mockPredOpen = true;
+      mockFetchInbox.mockResolvedValueOnce({
+        profileId: 'prof_1',
+        items: [
+          {
+            id: 'ev_enc_1',
+            kind: 'liquidation_urgent',
+            category: 'perps',
+            severity: 'urgent',
+            redactedTitle: 'Alert',
+            redactedBody: 'Open',
+            e2eeEnvelope: 'cipher_b64'
+          }
+        ]
+      });
+
+      const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+      usePerpsStore.setState({
+        mids: { BTC: '90000' },
+        markets: [{ coin: 'BTC', markPx: '90000', prevDayPx: '90000' } as any],
+        lastMidUpdateAt: Date.now(),
+        feedStale: false,
+        hasAnyExposure: true,
+        burners: [{ index: 0, address: '0x0' } as any],
+        burnerSnapshots: {},
+        wsStatus: 'disconnected'
+      });
+      usePredictionsStore.setState({
+        markets: [{ outcomeId: 5, title: 'Cut', yesPx: '0.7' } as any],
+        lastMidUpdateAt: Date.now(),
+        feedStale: false,
+        hasAnyExposure: true,
+        burners: [{ index: 0, address: '0x0' } as any],
+        burnerSnapshots: {},
+        settledOutcomes: {},
+        wsStatus: 'disconnected'
+      });
+
+      useAlertsStore.setState({
+        hydrated: true,
+        remoteSyncState: {
+          profileRegistered: true,
+          registeredAccountPublicKey: 'pk_coord',
+          deviceId: 'dev_1',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours),
+          lastError: null
+        }
+      });
+      useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+
+      const { rerender, unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(30_100);
+        for (let i = 0; i < 10; i++) {
+          await Promise.resolve();
+        }
+      });
+
+      expect(mockFetchInbox).toHaveBeenCalled();
+      expect(mockDecrypt).toHaveBeenCalled();
+      expect(mockAckInbox).toHaveBeenCalled();
+      expect(useAlertsStore.getState().inboxByScope[scope]?.some(i => i.id === 'ev_enc_1')).toBe(true);
+      expect(useAlertsStore.getState().inboxByScope[scope]?.some(i => i.kind === 'prediction_settled')).toBe(true);
+
+      // Sync error branch sets lastError
+      mockFetchInbox.mockRejectedValueOnce(new Error('inbox net fail'));
+      await act(async () => {
+        jest.advanceTimersByTime(60_100);
+        for (let i = 0; i < 10; i++) {
+          await Promise.resolve();
+        }
+      });
+      expect(useAlertsStore.getState().remoteSyncState.lastError).toBe('inbox net fail');
+
+      // Locking clears session
+      mockReady = false;
+      rerender(<CoordinatorHarness />);
+      expect(mockClearSession).toHaveBeenCalled();
+      mockReady = true;
+
+      unmount();
+      expect(mockPredDispose).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('handles unready stores, failed off-tab polls, non-Error sync errors, and missing client.dispose()', async () => {
+    jest.useFakeTimers();
+    const origSnapshot = mockSnapshot;
+    try {
+      // Unhydrated store triggers hydrate() & tokenPricesStatus !== 'ready' skips spot eval
+      useWalletStore.setState({
+        status: WalletStatus.Locked,
+        currentAccount: null,
+        tokenPricesStatus: 'loading' as any
+      });
+      mockReady = false;
+      useAlertsStore.setState({ hydrated: false });
+      const h0 = render(<CoordinatorHarness />);
+      await act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      h0.unmount();
+      useAlertsStore.getState().reset();
+
+      // TokenId lookup + missing symbol/tokenId + Perps market.markPx/prevDayPx + feedStale guards
+      mockReady = true;
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'pk_coord', name: 'M' } as any,
+        tokenPricesStatus: 'ready',
+        tokenPrices: { faucet_1: { price: 2.0, percentageChange24h: 10, kind: 'market' } as any }
+      });
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().addRule({
+        id: 'spot_by_tokenid',
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { symbol: 'missing', tokenId: 'faucet_1', direction: 'above', targetPrice: '1.5' }
+      });
+      useAlertsStore.getState().addRule({
+        id: 'spot_missing_no_tokenid',
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { symbol: 'NOPE', direction: 'above', targetPrice: '1.5' }
+      });
+      useAlertsStore.getState().addRule({
+        id: 'spot_pct_tokenid',
+        kind: 'spot_pct_move_24h',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { symbol: 'UNKNOWN', tokenId: 'faucet_1', direction: 'up', thresholdPct: 1 }
+      });
+      useAlertsStore.getState().addRule({
+        id: 'spot_pct_missing_no_tokenid',
+        kind: 'spot_pct_move_24h',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { symbol: 'NOPE2', direction: 'up', thresholdPct: 1 }
+      });
+
+      // With active spot rules present and tokenPricesStatus !== 'ready', evaluator returns early
+      useWalletStore.setState({ tokenPricesStatus: 'loading' as any });
+      evaluateActiveSpotRules(buildAlertScopeKey('pk_coord', 'mainnet'), Date.now());
+      useWalletStore.setState({ tokenPricesStatus: 'ready' });
+      evaluateActiveSpotRules(buildAlertScopeKey('pk_coord', 'mainnet'), Date.now());
+
+      useAlertsStore.getState().addRule({
+        id: 'perps_missing_coin',
+        kind: 'perps_price_target',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { coin: 'DOGE', direction: 'above', targetPrice: '1' }
+      });
+      useAlertsStore.getState().addRule({
+        id: 'perps_zero_coin',
+        kind: 'perps_price_target',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { coin: 'ETH', direction: 'above', targetPrice: '1' }
+      });
+      useAlertsStore.getState().addRule({
+        id: 'perps_pct_missing',
+        kind: 'perps_pct_move_24h',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { coin: 'DOGE', direction: 'up', thresholdPct: 5 }
+      });
+      useAlertsStore.getState().addRule({
+        id: 'perps_pct_zero',
+        kind: 'perps_pct_move_24h',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { coin: 'ETH', direction: 'up', thresholdPct: 5 }
+      });
+      useAlertsStore.getState().addRule({
+        id: 'perps_pct_sol_valid',
+        kind: 'perps_pct_move_24h',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { coin: 'SOL', direction: 'up', thresholdPct: 10 }
+      });
+      useAlertsStore.getState().addRule({
+        id: 'perps_px_sol_valid',
+        kind: 'perps_price_target',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { coin: 'SOL', direction: 'above', targetPrice: '120' }
+      });
+      usePerpsStore.setState({ feedStale: true, lastMidUpdateAt: Date.now() });
+      evaluateActivePerpsMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
+      usePerpsStore.setState({
+        feedStale: false,
+        mids: { sol: '150', ETH: '0' },
+        markets: [
+          { coin: 'BTC', markPx: '120000', prevDayPx: 'bad' } as any,
+          { coin: 'ETH', markPx: '0', prevDayPx: '0' } as any,
+          { coin: 'SOL', markPx: '150', prevDayPx: '100' } as any
+        ]
+      });
+      evaluateActivePerpsMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
+
+      useAlertsStore.getState().addRule({
+        id: 'pred_missing_market',
+        kind: 'prediction_odds_target',
+        category: 'predictions',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { venue: 'hyperliquid-hip4', outcomeId: 999, side: 0, direction: 'above', targetProbability: '0.5' }
+      });
+      useAlertsStore.getState().addRule({
+        id: 'pred_out_of_range',
+        kind: 'prediction_odds_target',
+        category: 'predictions',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { venue: 'hyperliquid-hip4', outcomeId: 6, side: 0, direction: 'above', targetProbability: '0.5' }
+      });
+      usePredictionsStore.setState({ feedStale: true, lastMidUpdateAt: Date.now() });
+      evaluateActivePredictionMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
+      usePredictionsStore.setState({
+        feedStale: false,
+        markets: [
+          { outcomeId: 5, title: 'Cut', yesPx: 'NaN' } as any,
+          { outcomeId: 6, title: 'OutOfRange', yesPx: '1.5' } as any
+        ]
+      });
+      evaluateActivePredictionMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
+
+      // Sync error non-Error fallback + poll errors
+      mockPerpsAvailState = 'available';
+      mockPredOpen = true;
+      mockFetchAllMids.mockRejectedValue(new Error('mids err'));
+      mockPredFetchMarkets.mockRejectedValue(new Error('pred err'));
+      mockFetchInbox.mockReset();
+      mockFetchInbox.mockRejectedValue('string sync err');
+      usePerpsStore.setState({ wsStatus: 'disconnected', hasAnyExposure: true, feedStale: false });
+      usePredictionsStore.setState({ wsStatus: 'disconnected', hasAnyExposure: true, feedStale: false });
+      useAlertsStore.setState({
+        hydrated: true,
+        remoteSyncState: {
+          profileRegistered: true,
+          registeredAccountPublicKey: 'pk_coord',
+          deviceId: 'dev_1',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours),
+          lastError: null
+        }
+      });
+      useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+
+      const h1 = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(30_100);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(useAlertsStore.getState().remoteSyncState.lastError).toBe('sync_failed');
+      h1.unmount();
+
+      // Recoverable defaults + inbox item without profileId fallback
+      mockFetchAllMids.mockResolvedValue({ BTC: '90000', sol: '100.5' });
+      mockPredFetchMarkets.mockResolvedValue({ outcomes: [{ outcomeId: 5, title: 'Cut', yesPx: '0.7' }], groups: [] });
+      mockFetchInbox.mockReset();
+      mockFetchInbox.mockResolvedValue({
+        items: [
+          {
+            id: 'ev_noprof_1',
+            kind: 'liquidation_urgent',
+            category: 'perps',
+            severity: 'urgent',
+            redactedTitle: 'Alert',
+            redactedBody: 'Open',
+            e2eeEnvelope: 'cipher_b64'
+          }
+        ]
+      });
+
+      // Off-tab perps positions edge cases + null clearinghouse + settledOutcomes fallback + null account + missing client.dispose()
+      mockPredIncludeDispose = false;
+      mockSnapshot = {
+        ...origSnapshot,
+        config: {
+          ...origSnapshot.config,
+          predictions: { apiUrl: 'https://pred.example' }
+        }
+      };
+      mockFetchBurnerSnap
+        .mockResolvedValueOnce({
+          snapshot: {
+            burnerIndex: 0,
+            accountValueUsd: '1000',
+            spotUsdcUsd: '0',
+            openOrders: [],
+            clearinghouse: null as any
+          } as any
+        })
+        .mockResolvedValueOnce({
+          snapshot: {
+            burnerIndex: 1,
+            accountValueUsd: '1000',
+            spotUsdcUsd: '0',
+            openOrders: [],
+            clearinghouse: {
+              assetPositions: [
+                { position: { coin: 'btc', szi: '0', entryPx: '90000', liquidationPx: '80000' } },
+                { position: { coin: 'ETH', szi: '1', entryPx: '3000', liquidationPx: '1000' } },
+                { position: { coin: 'SOL', szi: '-1', entryPx: '100', liquidationPx: '101' } }
+              ]
+            }
+          } as any
+        });
+      mockPredFetchBurner.mockResolvedValueOnce({ snapshot: null as any }).mockResolvedValueOnce({
+        snapshot: {
+          burnerIndex: 1,
+          address: '0x1',
+          spotWithdrawableUsd: '0',
+          outcomeSharesValueUsd: '10',
+          openOrders: [],
+          holdings: [
+            { outcomeId: 5, side: 0, shares: '5' },
+            { outcomeId: 99, side: 0, shares: '5' }
+          ]
+        } as any
+      });
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: null });
+      usePerpsStore.setState({
+        burners: [{ index: 0, address: '0x0' } as any, { index: 1, address: '0x1' } as any],
+        hasAnyExposure: true,
+        wsStatus: 'disconnected',
+        feedStale: false
+      });
+      usePredictionsStore.setState({
+        burners: [{ index: 0, address: '0x0' } as any, { index: 1, address: '0x1' } as any],
+        settledOutcomes: { 5: { outcomeId: 5, settledPxBySide: ['1', '0'] } } as any,
+        hasAnyExposure: true,
+        wsStatus: 'disconnected'
+      });
+      const h2 = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(30_100);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      h2.unmount();
+      expect(mockPredWsReset).toHaveBeenCalled();
+
+      // Connected ws + missing configs skip off-tab polling
+      mockSnapshot = origSnapshot;
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'pk_coord', name: 'M' } as any
+      });
+      usePerpsStore.setState({ wsStatus: 'connected', hasAnyExposure: true, feedStale: false });
+      usePredictionsStore.setState({ wsStatus: 'connected', hasAnyExposure: true, feedStale: false });
+      const h3 = render(<CoordinatorHarness />);
+      h3.unmount();
+
+      usePerpsStore.setState({
+        wsStatus: 'disconnected',
+        hasAnyExposure: true,
+        feedStale: false,
+        burners: [{ index: 0, address: '0x0' } as any]
+      });
+      usePredictionsStore.setState({
+        wsStatus: 'disconnected',
+        hasAnyExposure: true,
+        feedStale: false,
+        burners: [{ index: 0, address: '0x0' } as any]
+      });
+      mockSnapshot = { status: 'ready', network: 'mainnet', config: { features: { alertsPush: false } } };
+      const h4 = render(<CoordinatorHarness />);
+      h4.unmount();
+      mockSnapshot = origSnapshot;
+
+      // Cancellation guards mid-flight: fetchAllMids, fetchMarkets, registerDevice, syncRules
+      let resMids!: (v: Record<string, string>) => void;
+      let resMarkets!: (v: any) => void;
+      let resReg!: (v: any) => void;
+      mockFetchAllMids.mockImplementationOnce(
+        () =>
+          new Promise(r => {
+            resMids = r;
+          })
+      );
+      mockPredFetchMarkets.mockImplementationOnce(
+        () =>
+          new Promise(r => {
+            resMarkets = r;
+          })
+      );
+      mockRegisterDevice.mockImplementationOnce(
+        () =>
+          new Promise(r => {
+            resReg = r;
+          })
+      );
+      useAlertsStore.setState({
+        remoteSyncState: { profileRegistered: false, lastError: null }
+      });
+      const h5 = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(30_100);
+      });
+      h5.unmount();
+      await act(async () => {
+        resMids?.({ BTC: '90000' });
+        resMarkets?.({ outcomes: [], groups: [] });
+        resReg?.({ registered: true, deviceId: 'dev_1' });
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+
+      // Unmount during syncRules + burner loops + feedStale becoming true mid-fetchAllMids
+      let resSync!: (v: any) => void;
+      let resBurner!: (v: any) => void;
+      let resPredBurner!: (v: any) => void;
+      mockFetchAllMids.mockResolvedValue({ BTC: '90000' });
+      mockFetchBurnerSnap.mockImplementationOnce(
+        () =>
+          new Promise(r => {
+            resBurner = r;
+          })
+      );
+      mockPredFetchBurner.mockImplementationOnce(
+        () =>
+          new Promise(r => {
+            resPredBurner = r;
+          })
+      );
+      mockSyncRules.mockImplementationOnce(
+        () =>
+          new Promise(r => {
+            resSync = r;
+          })
+      );
+      usePerpsStore.setState({
+        burners: [{ index: 0, address: '0x0' } as any, { index: 1, address: '0x1' } as any],
+        hasAnyExposure: true,
+        wsStatus: 'disconnected',
+        feedStale: false
+      });
+      usePredictionsStore.setState({
+        burners: [{ index: 0, address: '0x0' } as any, { index: 1, address: '0x1' } as any],
+        hasAnyExposure: true,
+        wsStatus: 'disconnected',
+        feedStale: false
+      });
+      useAlertsStore.setState({
+        remoteSyncState: {
+          profileRegistered: true,
+          registeredAccountPublicKey: 'pk_coord',
+          deviceId: 'dev_1',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours),
+          lastError: null
+        }
+      });
+      const h6 = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(30_100);
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      h6.unmount();
+      await act(async () => {
+        resBurner?.({ snapshot: null });
+        resPredBurner?.({ snapshot: null });
+        resSync?.({ synced: 1 });
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+
+      // feedStale turns true while fetchAllMids is in-flight AND skips subsequent interval
+      let resMids2!: (v: Record<string, string>) => void;
+      mockFetchAllMids.mockImplementationOnce(
+        () =>
+          new Promise(r => {
+            resMids2 = r;
+          })
+      );
+      usePerpsStore.setState({ wsStatus: 'disconnected', feedStale: false, hasAnyExposure: true });
+      const h7 = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(30_100);
+      });
+      usePerpsStore.setState({ feedStale: true });
+      await act(async () => {
+        resMids2?.({ BTC: '90000' });
+        jest.advanceTimersByTime(30_100);
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      h7.unmount();
+
+      // Reset sync mock & cover inbox fetch without items + profileRegistered false
+      mockSyncRules.mockResolvedValue({ synced: 0 });
+    } finally {
+      mockSnapshot = origSnapshot;
+      mockPredIncludeDispose = true;
+      jest.useRealTimers();
+    }
   });
 });

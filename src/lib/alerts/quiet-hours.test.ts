@@ -44,9 +44,20 @@ describe('alerts quiet hours evaluation', () => {
       )
     ).toBe(true);
 
+    expect(isValidIanaTimezone('')).toBe(false);
     expect(isValidIanaTimezone('Invalid/Mars_Time')).toBe(false);
     expect(isValidIanaTimezone('UTC')).toBe(true);
     expect(detectLocalTimezone()).toBeTruthy();
     expect(localMinutesInTimezone(Date.UTC(2026, 0, 1, 5, 15), 'Invalid/Zone')).toBe(5 * 60 + 15);
+    expect(localMinutesInTimezone(Date.UTC(2026, 0, 1, 0, 5), 'UTC')).toBe(5);
+
+    const spy = jest.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts');
+    spy.mockReturnValueOnce([]).mockReturnValueOnce([
+      { type: 'hour', value: 'bad' },
+      { type: 'minute', value: 'bad' }
+    ]);
+    expect(localMinutesInTimezone(0, 'UTC')).toBe(0);
+    expect(localMinutesInTimezone(0, 'UTC')).toBe(0);
+    spy.mockRestore();
   });
 });

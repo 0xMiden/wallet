@@ -1,0 +1,64 @@
+import React from 'react';
+
+import { render, waitFor } from '@testing-library/react';
+
+import { useAlertsCoordinator } from 'lib/alerts/useAlertsCoordinator';
+import { AlertsRuntimeBridge } from 'screens/alerts/AlertsRuntimeBridge';
+
+jest.mock('lib/alerts/useAlertsCoordinator', () => ({
+  useAlertsCoordinator: jest.fn()
+}));
+
+const mockInitDesktop = jest.fn();
+jest.mock('lib/desktop/notifications', () => ({
+  initDesktopAlertsBridge: (...args: unknown[]) => mockInitDesktop(...args)
+}));
+
+const mockInitNative = jest.fn();
+const mockMarkNavReady = jest.fn();
+jest.mock('lib/mobile/native-notifications', () => ({
+  initNativeNotifications: (...args: unknown[]) => mockInitNative(...args),
+  markMobileNavigationReady: (...args: unknown[]) => mockMarkNavReady(...args)
+}));
+
+const mockIsDesktop = jest.fn(() => false);
+const mockIsMobile = jest.fn(() => false);
+jest.mock('lib/platform', () => ({
+  isDesktop: () => mockIsDesktop(),
+  isMobile: () => mockIsMobile()
+}));
+
+describe('AlertsRuntimeBridge', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockIsDesktop.mockReturnValue(false);
+    mockIsMobile.mockReturnValue(false);
+    mockInitDesktop.mockResolvedValue(undefined);
+    mockInitNative.mockResolvedValue(undefined);
+  });
+
+  it('always mounts coordinator on extension/web without desktop or mobile init', () => {
+    const { container } = render(<AlertsRuntimeBridge />);
+    expect(container.firstChild).toBeNull();
+    expect(useAlertsCoordinator).toHaveBeenCalledTimes(1);
+    expect(mockInitDesktop).not.toHaveBeenCalled();
+    expect(mockMarkNavReady).not.toHaveBeenCalled();
+  });
+
+  it('initializes desktop alerts bridge on desktop and swallows rejections', async () => {
+    mockIsDesktop.mockReturnValue(true);
+    mockInitDesktop.mockRejectedValue(new Error('bridge error'));
+    render(<AlertsRuntimeBridge />);
+    await waitFor(() => expect(mockInitDesktop).toHaveBeenCalledTimes(1));
+  });
+
+  it('marks navigation ready and initializes native notifications on mobile', async () => {
+    mockIsMobile.mockReturnValue(true);
+    mockInitNative.mockRejectedValue(new Error('native init failed'));
+    render(<AlertsRuntimeBridge />);
+    await waitFor(() => {
+      expect(mockMarkNavReady).toHaveBeenCalledTimes(1);
+      expect(mockInitNative).toHaveBeenCalledTimes(1);
+    });
+  });
+});

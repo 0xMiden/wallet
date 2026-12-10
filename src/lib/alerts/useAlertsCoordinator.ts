@@ -300,7 +300,7 @@ export function useAlertsCoordinator(): void {
   useEffect(() => {
     if (!hydrated || isLocked || !preferences.enabled || !preferences.categories.perps) return;
     if (!perpsHasExposure && !hasActivePerpsRules) return;
-    if (perpsWsStatus === 'connected') return;
+    if (perpsWsStatus !== 'disconnected' || usePerpsStore.getState().feedStale) return;
 
     const perpsConfig = selectPerpsConfig(snapshot);
     if (!perpsConfig) return;
@@ -312,10 +312,10 @@ export function useAlertsCoordinator(): void {
     let cancelled = false;
 
     const pollOnce = async () => {
-      if (cancelled) return;
+      if (cancelled || usePerpsStore.getState().feedStale) return;
       try {
         const mids = await infoClient.fetchAllMids();
-        if (cancelled) return;
+        if (cancelled || usePerpsStore.getState().feedStale) return;
         const perpsStore = usePerpsStore.getState();
         perpsStore.applyMids(mids);
         if (perpsHasExposure && perpsStore.burners.length > 0) {

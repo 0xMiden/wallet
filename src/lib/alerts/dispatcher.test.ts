@@ -5,8 +5,10 @@ import {
   hasRegisteredPlatformSink,
   ingestRemoteInboxItem,
   isOsDeliverySuppressed,
+  notifyIngestedAlertEvent,
   registerPlatformNotificationSink,
   registerUnreadBadgeUpdater,
+  resolveChannelId,
   selectOsNotificationCopy,
   setAlertsRuntimeContext
 } from './dispatcher';
@@ -187,5 +189,140 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     });
     expect(unlockedTap).toEqual({ destination: '/markets/perps', deferredUntilUnlock: false });
     expect(nav).toHaveBeenCalledWith('/markets/perps');
+  });
+
+  it('covers channel resolution, focus mute, notifyIngestedAlertEvent, disabled/cooldown/error suppression', async () => {
+    expect(resolveChannelId('perps', 'urgent')).toBe('miden_perps_urgent');
+    expect(resolveChannelId('perps', 'normal')).toBe('miden_perps_alerts');
+    expect(resolveChannelId('predictions', 'normal')).toBe('miden_predictions_alerts');
+    expect(resolveChannelId('prices', 'normal')).toBe('miden_price_alerts');
+    expect(resolveChannelId('wallet', 'normal')).toBe('miden_notes');
+
+    // Focus mute suppresses non-urgent and respects urgent bypass
+    const now = 5_000_000;
+    useAlertsStore.getState().setPreferences({
+      focusMuteUntilMs: now + 60_000,
+      quietHours: { enabled: false, startMin: 0, endMin: 60, allowUrgent: false, timezone: 'UTC' }
+    });
+    expect(isOsDeliverySuppressed(useAlertsStore.getState().preferences, 'normal', false, now)).toBe(true);
+    expect(isOsDeliverySuppressed(useAlertsStore.getState().preferences, 'urgent', false, now)).toBe(true);
+    expect(isOsDeliverySuppressed(useAlertsStore.getState().preferences, 'urgent', true, now)).toBe(false);
+
+    // Badge updater exception and platformSink exception are non-fatal
+    registerUnreadBadgeUpdater(() => {
+      throw new Error('badge boom');
+    });
+    const failingSink = jest.fn().mockRejectedValue(new Error('os boom'));
+    registerPlatformNotificationSink(failingSink);
+
+    useAlertsStore.getState().setPreferences({ focusMuteUntilMs: null });
+    const baseInput = {
+      entityKey: 'e_1',
+      dedupKey: 'k_1',
+      ruleId: 'rule_1',
+      kind: 'price_target' as const,
+      category: 'prices' as const,
+      severity: 'normal' as const,
+      network: 'testnet',
+      redactedTitle: 'Bread',
+      redactedBody: 'Triggered',
+      detailedTitle: 'BTC hit',
+      detailedBody: 'BTC crossed 100k',
+      route: '/token-detail/BTC',
+      primaryAction: {
+        id: 'trade' as const,
+        labelKey: 'trade',
+        fallbackLabel: 'Trade',
+        route: `${'javascript'}:evil()`
+      },
+      cooldownMs: 60_000
+    };
+
+    const first = await dispatchAlertEvent(baseInput, { nowMs: now });
+    expect(first.status).toBe('dispatched');
+    expect(first.item?.primaryAction?.route).toBe('/');
+
+    // Cooldown suppression
+    const cooled = await dispatchAlertEvent(baseInput, { nowMs: now + 1000 });
+    expect(cooled.status).toBe('suppressed_cooldown');
+
+    // Category disabled suppression
+    useAlertsStore
+      .getState()
+      .setPreferences({ categories: { prices: false, perps: true, predictions: true, wallet: true } });
+    expect((await dispatchAlertEvent({ ...baseInput, dedupKey: 'k_2' }, { nowMs: now })).status).toBe(
+      'suppressed_disabled'
+    );
+
+    // notifyIngestedAlertEvent disabled / quiet / sink fail / silent succeed
+    expect((await notifyIngestedAlertEvent(first.item!, { nowMs: now })).status).toBe('suppressed_disabled');
+    useAlertsStore.getState().setPreferences({
+      categories: { prices: true, perps: true, predictions: true, wallet: true },
+      focusMuteUntilMs: now + 60_000
+    });
+    expect((await notifyIngestedAlertEvent(first.item!, { nowMs: now })).status).toBe('inbox_only_quiet');
+
+    useAlertsStore.getState().setPreferences({ focusMuteUntilMs: null });
+    const quietNotify = await notifyIngestedAlertEvent({ ...first.item!, severity: 'silent' }, { nowMs: now });
+    expect(quietNotify.status).toBe('dispatched');
+    expect(failingSink).toHaveBeenCalledWith(expect.objectContaining({ silent: true, ruleId: 'rule_1' }));
+
+    // ingestRemoteInboxItem defaults when fields omitted
+    const minimal = ingestRemoteInboxItem(
+      {
+        id: 'rem_min',
+        ruleId: 'r_m',
+        kind: 'spot_price_hit' as never,
+        category: 'wallet',
+        severity: 'normal',
+        redactedTitle: '',
+        redactedBody: '',
+        readAt: now,
+        createdAt: now,
+        primaryAction: { id: 'tap', labelKey: 'open', fallbackLabel: 'Open', route: '/alerts' }
+      },
+      null,
+      { network: 'mainnet' }
+    );
+    expect(minimal.redactedTitle).toBe('Bread Alert');
+    expect(minimal.readAt).toBe(now);
+
+    // Covers quietHours missing timezone fallback, urgent non-bypass quiet hours, runtime network fallback,
+    // locked tap without optional account/alertId, and undefined redactedTitle/redactedBody in ingestRemoteInboxItem
+    setAlertsRuntimeContext({ accountPublicKey: 'pk_disp', network: 'testnet', locked: true });
+    useAlertsStore.setState(state => ({
+      preferences: {
+        ...state.preferences,
+        focusMuteUntilMs: null,
+        quietHours: { enabled: true, startMin: 0, endMin: 1439, allowUrgent: false, timezone: '' }
+      }
+    }));
+    const urgentQuiet = await dispatchAlertEvent(
+      { ...baseInput, dedupKey: 'k_uq', severity: 'urgent', bypassQuietHours: false, network: '' },
+      { nowMs: now }
+    );
+    expect(urgentQuiet.status).toBe('inbox_only_quiet');
+    expect(urgentQuiet.item?.network).toBe('testnet');
+
+    const minLocked = await handleAlertNotificationTap({
+      route: '/markets/predictions',
+      isLocked: true
+    });
+    expect(minLocked).toEqual({ destination: '/markets/predictions', deferredUntilUnlock: true });
+
+    const undefIngested = ingestRemoteInboxItem(
+      {
+        id: 'rem_undef',
+        kind: 'spot_price_hit' as never,
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: undefined as unknown as string,
+        redactedBody: undefined as unknown as string
+      },
+      null,
+      { accountPublicKey: 'pk_disp', network: 'mainnet' }
+    );
+    expect(undefIngested.detailedTitle).toBe('Bread Alert');
+    expect(undefIngested.detailedBody).toBe('New alert available.');
   });
 });

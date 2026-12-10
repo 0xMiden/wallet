@@ -1,7 +1,8 @@
 import {
   dispatchAlertEvent,
   registerPlatformNotificationSink,
-  registerUnreadBadgeUpdater
+  registerUnreadBadgeUpdater,
+  setAlertsRuntimeContext
 } from 'lib/alerts/dispatcher';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { isDesktop } from 'lib/platform';
@@ -159,5 +160,117 @@ describe('desktop Tauri notifications bridge', () => {
   it('calls handleDesktopSnoozeEvent safely on missing payload or rule', async () => {
     await expect(handleDesktopSnoozeEvent(undefined)).resolves.toBeUndefined();
     await expect(handleDesktopSnoozeEvent({ alertId: 'missing' })).resolves.toBeUndefined();
+  });
+
+  it('covers permission fallbacks, silent skip, double init, badge error, and unlisten error handling', async () => {
+    mockInvoke.mockResolvedValueOnce('weird').mockRejectedValueOnce(new Error('ipc down'));
+    expect(await getDesktopNotificationPermission()).toBe('prompt');
+    expect(await requestDesktopNotificationPermission()).toBe('prompt');
+
+    await showDesktopAlertNotification({
+      notificationId: 902,
+      title: 'Silent',
+      body: 'B',
+      route: '/alerts',
+      category: 'wallet',
+      severity: 'silent',
+      channelId: 'miden_notes',
+      alertId: 'a_silent',
+      network: 'mainnet',
+      silent: true
+    });
+    expect(mockInvoke).toHaveBeenCalledTimes(2); // silent skipped
+
+    // findInboxMatch rule lookup when payload omits ruleId
+    const rule = useAlertsStore.getState().addRule({
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      accountPublicKey: 'pk_d2',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+    });
+    const scope = buildAlertScopeKey('pk_d2', 'mainnet');
+    useAlertsStore.getState().recordInboxItem(scope, {
+      id: 'in_d2',
+      notificationId: 903,
+      dedupKey: 'dd2',
+      ruleId: rule.id,
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'normal',
+      network: 'mainnet',
+      redactedTitle: 'R',
+      redactedBody: 'RB',
+      detailedTitle: 'D',
+      detailedBody: 'DB',
+      route: '/alerts',
+      createdAt: 100
+    });
+    await showDesktopAlertNotification({
+      notificationId: 903,
+      title: 'With lookup',
+      body: 'B',
+      route: '/alerts',
+      primaryAction: { id: 'trade', labelKey: 't', fallbackLabel: 'Trade', route: '/swap' },
+      category: 'prices',
+      severity: 'normal',
+      channelId: 'miden_price_alerts',
+      alertId: 'in_d2',
+      network: 'mainnet',
+      silent: false
+    });
+    expect(mockInvoke).toHaveBeenLastCalledWith(
+      'alerts_show_notification',
+      expect.objectContaining({ payload: expect.objectContaining({ ruleId: rule.id, primaryRoute: '/swap' }) })
+    );
+
+    mockInvoke.mockRejectedValueOnce(new Error('badge unsupported'));
+    await expect(setDesktopAlertsBadge(5)).resolves.toBeUndefined();
+
+    // Snooze via explicit ruleId after unhydrated state
+    useAlertsStore.setState({ hydrated: false });
+    await handleDesktopSnoozeEvent({ ruleId: rule.id });
+    expect((useAlertsStore.getState().rulesByScope[scope]?.[0]?.snoozedUntilMs ?? 0) > Date.now()).toBe(true);
+
+    // Double init is idempotent; unlisten throwing on reset is caught; listen throwing is warned
+    mockUnlisten.mockImplementationOnce(() => {
+      throw new Error('unlisten fail');
+    });
+    await initDesktopAlertsBridge();
+    await initDesktopAlertsBridge();
+    expect(mockListen).toHaveBeenCalledTimes(2);
+    resetDesktopAlertsBridgeForTests();
+
+    mockListen.mockRejectedValueOnce(new Error('listen unavailable'));
+    await initDesktopAlertsBridge();
+
+    // Additional branch coverage: invoke permission catch, undefined navigate event, orphan ruleId inbox scope match,
+    // and empty runtime network fallback
+    mockInvoke.mockRejectedValueOnce(new Error('perm err'));
+    expect(await getDesktopNotificationPermission()).toBe('prompt');
+
+    jest.mocked(navigate).mockClear();
+    await handleDesktopNavigateEvent(undefined);
+    expect(navigate).toHaveBeenCalledWith('/alerts');
+
+    setAlertsRuntimeContext({ accountPublicKey: 'pk_desk', network: '', locked: false });
+    useAlertsStore.getState().recordInboxItem(scope, {
+      id: 'in_orphan',
+      notificationId: 904,
+      dedupKey: 'd_orphan',
+      ruleId: 'orphan_rule_not_in_store',
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'normal',
+      network: 'mainnet',
+      redactedTitle: 'R',
+      redactedBody: 'RB',
+      detailedTitle: 'D',
+      detailedBody: 'DB',
+      route: '/alerts',
+      createdAt: 100
+    });
+    await expect(handleDesktopSnoozeEvent({ alertId: 'in_orphan' })).resolves.toBeUndefined();
+    await expect(handleDesktopSnoozeEvent({ ruleId: 'totally_missing_rule' })).resolves.toBeUndefined();
   });
 });

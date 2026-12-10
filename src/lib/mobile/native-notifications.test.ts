@@ -33,7 +33,9 @@ const mockPushRegisterForPush = jest.fn(async () => ({ token: 'apns_tok_123', su
 const mockPushShowLocalAlert = jest.fn(async () => ({ shown: true, identifier: 'miden-alert-1' }));
 const mockPushSetBadgeCount = jest.fn(async ({ count }: { count: number }) => ({ count }));
 const mockPushConsumePendingAction = jest.fn(async () => ({ actions: [] as any[] }));
-const mockPushAddListener = jest.fn(async () => ({ remove: jest.fn(async () => {}) }));
+const mockPushAddListener = jest.fn(async (_n: string, _cb: (ev: any) => void) => ({
+  remove: jest.fn(async () => {})
+}));
 let mockPushAlertsAvailable = false;
 
 jest.mock('@capacitor/core', () => ({
@@ -605,6 +607,138 @@ describe('native-notifications', () => {
       const scope = buildAlertScopeKey('pk_mob', 'mainnet');
       const updated = useAlertsStore.getState().rulesByScope[scope]?.find(r => r.id === 'mob_rule_1');
       expect((updated?.snoozedUntilMs ?? 0) > Date.now()).toBe(true);
+    });
+
+    it('covers PushAlerts error fallbacks, non-mobile token guards, silent skip, dApp browser close, and deferred ready timer', async () => {
+      jest.useFakeTimers();
+      try {
+        mockIsMobile.mockReturnValue(false);
+        expect(await registerForMobilePushToken()).toEqual({
+          token: null,
+          supported: false,
+          reason: 'Not running on mobile'
+        });
+        await handlePushAlertsActionEvent({ type: 'snooze', route: '/alerts', alertId: 'missing' });
+
+        mockIsMobile.mockReturnValue(true);
+        mockPushAlertsAvailable = false;
+        expect(await registerForMobilePushToken()).toEqual({
+          token: null,
+          supported: false,
+          reason: 'PushAlerts native plugin unavailable'
+        });
+
+        mockPushAlertsAvailable = true;
+        mockPushRegisterForPush.mockRejectedValueOnce(new Error('apns blocked'));
+        expect(await registerForMobilePushToken()).toEqual({
+          token: null,
+          supported: false,
+          reason: 'apns blocked'
+        });
+
+        mockPushCheckPermissions.mockResolvedValueOnce({ display: 'denied' });
+        mockPushRequestPermissions.mockResolvedValueOnce({ display: 'denied' });
+        expect(await requestNotificationPermission()).toBe(false);
+
+        // PushAlerts.showLocalAlert throws -> falls back to LocalNotifications.schedule
+        (useWalletStore.getState as jest.Mock).mockReturnValue({ isDappBrowserOpen: true });
+        markMobileNavigationReady();
+        mockPushShowLocalAlert.mockRejectedValueOnce(new Error('native show failed'));
+        (LocalNotifications.schedule as jest.Mock).mockRejectedValueOnce(new Error('sched failed'));
+        await initNativeNotifications();
+        await dispatchAlertEvent({
+          entityKey: 'fb_e',
+          dedupKey: 'fb_d',
+          kind: 'price_target',
+          category: 'prices',
+          severity: 'silent',
+          network: 'mainnet',
+          redactedTitle: 'R',
+          redactedBody: 'RB',
+          detailedTitle: 'D',
+          detailedBody: 'DB',
+          route: '/alerts'
+        });
+        await dispatchAlertEvent({
+          entityKey: 'fb_e2',
+          dedupKey: 'fb_d2',
+          kind: 'price_target',
+          category: 'prices',
+          severity: 'normal',
+          network: 'mainnet',
+          redactedTitle: 'R',
+          redactedBody: 'RB',
+          detailedTitle: 'D',
+          detailedBody: 'DB',
+          route: '/alerts'
+        });
+        expect(LocalNotifications.schedule).toHaveBeenCalled();
+
+        // Trigger alertAction callback + fallback delay timer when nav not yet ready
+        let actionCb: ((ev: any) => void) | null = null;
+        mockPushAddListener.mockImplementationOnce(async (_n: string, cb: (ev: any) => void) => {
+          actionCb = cb;
+          return { remove: jest.fn(async () => {}) };
+        });
+        resetMobileNavigationReadyForTests();
+        mockPushConsumePendingAction.mockRejectedValueOnce(new Error('pending err'));
+        await setupNotificationTapListener();
+        expect(actionCb).not.toBeNull();
+        useAlertsStore.setState({ hydrated: false });
+        actionCb!({ type: 'navigate', route: '/perps' });
+        await Promise.resolve();
+        await Promise.resolve();
+        jest.advanceTimersByTime(300);
+        expect(InAppBrowser.closeAll).toHaveBeenCalled();
+
+        // Additional branch coverage: already granted PushAlerts, non-Error throw on registerForPush,
+        // non-mobile & error guards on perps/predictions helpers, showMobileAlertNotification without primaryAction
+        mockPushCheckPermissions.mockResolvedValueOnce({ display: 'granted' });
+        expect(await requestNotificationPermission()).toBe(true);
+
+        mockPushRegisterForPush.mockRejectedValueOnce('raw str fail');
+        expect(await registerForMobilePushToken()).toEqual({
+          token: null,
+          supported: false,
+          reason: 'Push token registration failed'
+        });
+
+        await showPerpsAlertNotification(1, 'T', 'B');
+        (LocalNotifications.schedule as jest.Mock).mockRejectedValueOnce(new Error('perps sched err'));
+        await showPerpsAlertNotification(1, 'T', 'B', '/perps/market/BTC');
+        (LocalNotifications.schedule as jest.Mock).mockRejectedValueOnce(new Error('pred sched err'));
+        await showPredictionsAlertNotification(1, 'T', 'B', '/predictions/event/5');
+
+        mockIsMobile.mockReturnValue(false);
+        await showPerpsAlertNotification(0, 'T', 'B');
+        await showPredictionsAlertNotification(0, 'T', 'B');
+        await handlePushAlertsActionEvent({ type: 'snooze', route: '/alerts', ruleId: 'orphan_rule' });
+
+        // Cover waiter callback error catch + showMobileAlertNotification without primaryAction + already granted LocalNotifications
+        markMobileNavigationReady();
+        mockPushAlertsAvailable = true;
+        mockIsMobile.mockReturnValue(true);
+        await initNativeNotifications();
+        await dispatchAlertEvent({
+          entityKey: 'no_prim_e',
+          dedupKey: 'no_prim_d',
+          kind: 'price_target',
+          category: 'prices',
+          severity: 'normal',
+          network: 'mainnet',
+          redactedTitle: 'R',
+          redactedBody: 'RB',
+          detailedTitle: 'D',
+          detailedBody: 'DB',
+          route: '/alerts'
+        });
+
+        mockPushAlertsAvailable = false;
+        (LocalNotifications.checkPermissions as jest.Mock).mockResolvedValueOnce({ display: 'granted' });
+        expect(await requestNotificationPermission()).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 });

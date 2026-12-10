@@ -2,14 +2,15 @@ import {
   FillCoalescer,
   buildFillAlertDispatch,
   buildMarginHealthDispatch,
-  deterministicNotificationId,
   evaluatePerpsPctRule,
   evaluatePerpsPriceRule,
   evaluatePredictionOddsRule,
   evaluateSpotPctRule,
   evaluateSpotPriceRule,
   evaluateThresholdCrossing,
-  isQuoteStale
+  formatAlertPrice,
+  isQuoteStale,
+  deterministicNotificationId
 } from './engine';
 import type { AlertRuleBase } from './types';
 
@@ -198,6 +199,203 @@ describe('alerts evaluation engine', () => {
       expect(emitted).toEqual([['f1']]);
       jest.advanceTimersByTime(4_000);
       expect(emitted).toEqual([['f1'], ['f2', 'f3']]);
+      coalescer.clear();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('covers all rule lifecycle, edge inputs, directions, price formatting, and FillCoalescer paths', () => {
+    const now = 2_000_000;
+    expect(isQuoteStale(undefined, now)).toBe(false);
+    expect(isQuoteStale(0, now)).toBe(true);
+    expect(isQuoteStale(Number.NaN, now)).toBe(true);
+
+    expect(formatAlertPrice(Number.NaN)).toBe('0');
+    expect(formatAlertPrice(1500.256)).toBe('1,500.26');
+    expect(formatAlertPrice(12.34567)).toBe('12.3457');
+    expect(formatAlertPrice(0.00123456)).toBe('0.001235');
+
+    // Invalid threshold crossing & repeat=false unarmed
+    expect(
+      evaluateThresholdCrossing({ direction: 'above', target: 0, currentPrice: 100, armed: true, repeat: true })
+    ).toEqual({ triggered: false, nextArmed: true });
+    expect(
+      evaluateThresholdCrossing({ direction: 'above', target: 100, currentPrice: 50, armed: false, repeat: false })
+    ).toEqual({ triggered: false, nextArmed: false });
+
+    const baseRule: AlertRuleBase<'spot_price_target'> = {
+      id: 's1',
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'testnet',
+      status: 'active',
+      params: { symbol: 'ETH', direction: 'below', targetPrice: '2000', repeat: true },
+      cooldownSec: 60,
+      triggerCount: 0,
+      createdAt: 1,
+      updatedAt: 1
+    };
+
+    // Expired, paused, snoozed, missing quote, below trigger without tokenId (/swap route), non-crossed
+    expect(evaluateSpotPriceRule({ ...baseRule, expiresAt: now - 1 }, { price: 1900 }, true, now).nextStatus).toBe(
+      'expired'
+    );
+    expect(evaluateSpotPriceRule({ ...baseRule, status: 'paused' }, { price: 1900 }, true, now).dispatch).toBeNull();
+    expect(
+      evaluateSpotPriceRule({ ...baseRule, snoozedUntilMs: now + 5000 }, { price: 1900 }, true, now).dispatch
+    ).toBeNull();
+    expect(evaluateSpotPriceRule(baseRule, { price: 2500, updatedAtMs: now }, true, now).dispatch).toBeNull();
+    const spotBelow = evaluateSpotPriceRule(baseRule, { price: 1900, updatedAtMs: now }, true, now);
+    expect(spotBelow.nextStatus).toBe('active');
+    expect(spotBelow.dispatch?.route).toBe('/swap?alertId=s1');
+    expect(spotBelow.dispatch?.detailedTitle).toContain('dropped below');
+
+    // Spot pct move: expired, paused, invalid threshold, up/either/no-match
+    const pctBase: AlertRuleBase<'spot_pct_move_24h'> = {
+      ...baseRule,
+      id: 'sp1',
+      kind: 'spot_pct_move_24h',
+      params: { symbol: 'MIDEN', tokenId: 'MIDEN', thresholdPct: 5, direction: 'up' }
+    };
+    expect(
+      evaluateSpotPctRule({ ...pctBase, expiresAt: now }, { price: 1, percentageChange24h: 10 }, now).nextStatus
+    ).toBe('expired');
+    expect(evaluateSpotPctRule(pctBase, undefined, now).dispatch).toBeNull();
+    expect(
+      evaluateSpotPctRule(
+        { ...pctBase, params: { ...pctBase.params, thresholdPct: 0 } },
+        { price: 1, percentageChange24h: 10 },
+        now
+      ).dispatch
+    ).toBeNull();
+    expect(
+      evaluateSpotPctRule(pctBase, { price: 1.2, percentageChange24h: 2, updatedAtMs: now }, now).dispatch
+    ).toBeNull();
+    expect(
+      evaluateSpotPctRule(pctBase, { price: 1.2, percentageChange24h: 6.5, updatedAtMs: now }, now).dispatch
+        ?.detailedTitle
+    ).toContain('+6.5%');
+    expect(
+      evaluateSpotPctRule(
+        { ...pctBase, params: { ...pctBase.params, tokenId: undefined, direction: 'either' } },
+        { price: 1.2, percentageChange24h: -7.5, updatedAtMs: now },
+        now
+      ).dispatch?.route
+    ).toBe('/swap?alertId=sp1');
+
+    // Perps price & pct rules
+    const perpsPrice: AlertRuleBase<'perps_price_target'> = {
+      ...baseRule,
+      id: 'pp1',
+      kind: 'perps_price_target',
+      category: 'perps',
+      params: { coin: 'btc', direction: 'above', targetPrice: '100000', repeat: true }
+    };
+    expect(evaluatePerpsPriceRule({ ...perpsPrice, expiresAt: now }, 100_001, now, true, now).nextStatus).toBe(
+      'expired'
+    );
+    expect(evaluatePerpsPriceRule(perpsPrice, undefined, now, true, now).dispatch).toBeNull();
+    expect(evaluatePerpsPriceRule(perpsPrice, 90_000, now, true, now).dispatch).toBeNull();
+    expect(evaluatePerpsPriceRule(perpsPrice, 100_500, now, true, now).nextStatus).toBe('active');
+
+    const perpsPct: AlertRuleBase<'perps_pct_move_24h'> = {
+      ...baseRule,
+      id: 'ppct1',
+      kind: 'perps_pct_move_24h',
+      category: 'perps',
+      params: { coin: 'eth', thresholdPct: 5, direction: 'down' }
+    };
+    expect(evaluatePerpsPctRule({ ...perpsPct, expiresAt: now }, 3000, -10, now, now).nextStatus).toBe('expired');
+    expect(evaluatePerpsPctRule(perpsPct, undefined, -10, now, now).dispatch).toBeNull();
+    expect(
+      evaluatePerpsPctRule(
+        { ...perpsPct, params: { coin: 'eth', thresholdPct: 0, direction: 'up' } },
+        3000,
+        10,
+        now,
+        now
+      ).dispatch
+    ).toBeNull();
+    expect(evaluatePerpsPctRule(perpsPct, 3000, -1, now, now).dispatch).toBeNull();
+    expect(evaluatePerpsPctRule(perpsPct, 3000, -8.5, now, now).dispatch?.detailedTitle).toContain('-8.5%');
+    expect(
+      evaluatePerpsPctRule(
+        { ...perpsPct, params: { coin: 'eth', thresholdPct: 5, direction: 'up' } },
+        3000,
+        8.5,
+        now,
+        now
+      ).dispatch?.detailedTitle
+    ).toContain('+8.5%');
+
+    // Prediction odds: expired, invalid target, miss, repeat without eventId/title, side=0
+    const pred: AlertRuleBase<'prediction_odds_target'> = {
+      ...baseRule,
+      id: 'po1',
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      params: {
+        venue: 'hyperliquid-hip4',
+        outcomeId: 99,
+        side: 0,
+        direction: 'below',
+        targetProbability: '0.4',
+        repeat: true
+      }
+    };
+    expect(evaluatePredictionOddsRule({ ...pred, expiresAt: now }, 35, now, true, now).nextStatus).toBe('expired');
+    expect(evaluatePredictionOddsRule(pred, undefined, now, true, now).dispatch).toBeNull();
+    expect(
+      evaluatePredictionOddsRule({ ...pred, params: { ...pred.params, targetProbability: '150' } }, 35, now, true, now)
+        .dispatch
+    ).toBeNull();
+    const predFired = evaluatePredictionOddsRule(pred, 35, now, true, now);
+    expect(predFired.nextStatus).toBe('active');
+    expect(predFired.dispatch?.route).toBe('/predictions/event/99?action=trade&side=0&alertId=po1');
+
+    // Caution margin + batch prediction fills + anon scope
+    const marginCaution = buildMarginHealthDispatch({
+      coin: 'sol',
+      distancePct: 12,
+      urgent: false,
+      network: 'testnet',
+      cautionPct: 15,
+      urgentPct: 8
+    });
+    expect(marginCaution.severity).toBe('caution');
+    expect(marginCaution.bypassQuietHours).toBe(false);
+
+    const predBatch = buildFillAlertDispatch(
+      'predictions',
+      [
+        { coinOrTitle: 'M1', route: '/predictions/event/1', dedupToken: 'b', detailedLine: 'Line B' },
+        { coinOrTitle: 'M2', route: '/predictions/event/2', dedupToken: 'a', detailedLine: 'Line A' }
+      ],
+      { network: 'testnet' }
+    );
+    expect(predBatch.bypassCooldown).toBe(true);
+    expect(predBatch.route).toBe('/predictions');
+    expect(predBatch.detailedTitle).toContain('2 Prediction');
+
+    // FillCoalescer expired-window immediate re-emit & flushAll/clear edge paths
+    jest.useFakeTimers();
+    try {
+      const coalescer = new FillCoalescer<string>(1_000);
+      const out: string[][] = [];
+      coalescer.push('a', '1', x => out.push(x), 100);
+      coalescer.push('a', '2', x => out.push(x), 2000); // window expired with empty buffer
+      coalescer.push('b', '3', x => out.push(x), 2100);
+      coalescer.push('b', '4', x => out.push(x), 2200);
+      coalescer.flush('missing');
+      coalescer.flushAll();
+      expect(out).toEqual([['1'], ['2'], ['3'], ['4']]);
+      coalescer.push('c', '5', x => out.push(x), 2300);
+      coalescer.push('c', '6', x => out.push(x), 2400);
+      coalescer.clear('missing');
+      coalescer.clear('c');
+      coalescer.push('d', '7', x => out.push(x), 2500);
+      coalescer.push('d', '8', x => out.push(x), 2600);
       coalescer.clear();
     } finally {
       jest.useRealTimers();

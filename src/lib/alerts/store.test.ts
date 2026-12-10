@@ -173,4 +173,131 @@ describe('alerts persisted store', () => {
 
     ensureAlertsStorageListener();
   });
+
+  it('normalizes partial/corrupt persisted state and covers no-op & chrome.storage listener branches', async () => {
+    const scope = buildAlertScopeKey('pk_norm', 'testnet');
+    const validItem = {
+      id: 'in_1',
+      notificationId: 10,
+      dedupKey: 'dk_1',
+      kind: 'spot_price_hit',
+      category: 'prices',
+      severity: 'normal',
+      network: 'testnet',
+      redactedTitle: 'Bread',
+      redactedBody: 'Body',
+      detailedTitle: 'Detail',
+      detailedBody: 'Detail body',
+      route: '/markets/spot',
+      primaryAction: { id: 'trade', labelKey: 't', fallbackLabel: 'Trade', route: `${'javascript'}:bad()` },
+      createdAt: 1000
+    };
+    mockStorage.set('wallet_alerts_state:v1', {
+      preferences: { enabled: true, quietHours: { startMin: 60 }, categories: { prices: false } },
+      rulesByScope: {
+        [scope]: [
+          null,
+          {
+            id: 'r_keep',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'testnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '10' },
+            cooldownSec: 60,
+            triggerCount: 0,
+            createdAt: 1,
+            updatedAt: 1
+          }
+        ],
+        bad: 'not-array'
+      },
+      inboxByScope: {
+        [scope]: [null, { id: 123 }, validItem],
+        badInbox: 'not-array'
+      },
+      dedupLedger: {
+        stale: { timestamp: 1, severity: 'normal' },
+        fresh: { timestamp: Date.now(), severity: 'urgent' }
+      },
+      rearmState: { r_keep: true, bad: 'ignored' },
+      dismissedMismatchScopes: { [scope]: true, bad: 123 },
+      remoteSyncState: {
+        profileRegistered: true,
+        registeredAccountPublicKey: 'pk_norm',
+        deviceId: 'dev_x',
+        pushTokenHash: 'h',
+        lastSyncedPrivacyMode: 'rich',
+        lastSyncedQuietHoursJson: '{}',
+        lastSyncAt: 1234,
+        lastError: 'prev err'
+      }
+    });
+
+    await useAlertsStore.getState().hydrate();
+    const state = useAlertsStore.getState();
+    expect(state.inboxByScope[scope]).toHaveLength(1);
+    expect(state.inboxByScope[scope]![0]!.primaryAction?.route).toBe('/');
+    expect(state.remoteSyncState.lastSyncedPrivacyMode).toBe('rich');
+    expect(state.remoteSyncState.lastError).toBe('prev err');
+
+    // No-op & empty branches
+    storeNoOps(scope, 'in_1');
+
+    // Clear focus mute
+    useAlertsStore.getState().setFocusMute(null);
+    expect(useAlertsStore.getState().preferences.focusMuteUntilMs).toBeNull();
+
+    // Missing storage hydrate failure sets hydrated: true cleanly
+    const origChrome = (globalThis as { chrome?: unknown }).chrome;
+    const listeners: Array<(changes: Record<string, unknown>, area: string) => void> = [];
+    (globalThis as { chrome?: unknown }).chrome = {
+      storage: {
+        onChanged: { addListener: (fn: (c: Record<string, unknown>, a: string) => void) => listeners.push(fn) }
+      }
+    };
+    // ensureAlertsStorageListener already registered once, also test direct chrome listener registration works without crash
+    expect(() => ensureAlertsStorageListener()).not.toThrow();
+    if (origChrome !== undefined) (globalThis as { chrome?: unknown }).chrome = origChrome;
+    else delete (globalThis as { chrome?: unknown }).chrome;
+
+    // Cover storage.get throwing in hydrate(), updateRule, and flushAlertsPersistence catch
+    mockStorage.clear();
+    const origSet = useAlertsStore.getState();
+    expect(origSet.isRuleArmed('untracked_rule_id')).toBe(true);
+    origSet.updateRule(scope, 'missing_rule_id', { status: 'paused' });
+    const getMock = jest.requireMock('lib/platform/storage-adapter').getStorageProvider;
+    const origProvider = getMock();
+    jest.spyOn(require('lib/platform/storage-adapter'), 'getStorageProvider').mockReturnValueOnce({
+      get: async () => {
+        throw new Error('read boom');
+      },
+      set: async () => {
+        throw new Error('write boom');
+      },
+      remove: async () => {}
+    });
+    await useAlertsStore.getState().hydrate();
+    expect(useAlertsStore.getState().hydrated).toBe(true);
+    expect(origProvider).toBeDefined();
+  });
 });
+
+function storeNoOps(scope: string, inboxId: string) {
+  const s = useAlertsStore.getState();
+  s.updateRule('missing_scope', 'r1', { status: 'paused' });
+  s.toggleRuleStatus(scope, 'missing_rule');
+  s.unsnoozeRule(scope, 'missing_rule');
+  s.deleteRule('missing_scope', 'r1');
+  s.recordInboxItem(scope, { not: 'valid' } as never);
+  s.markInboxRead('missing_scope', inboxId);
+  s.markInboxRead(scope, inboxId, 2000);
+  s.markInboxRead(scope, inboxId, 3000); // already read no-op
+  s.markAllInboxRead('missing_scope');
+  s.markAllInboxRead(scope);
+  s.markAllInboxRead(scope); // all read no-op
+  s.clearInbox('missing_scope');
+  s.clearInbox(scope);
+  expect(selectUnreadAlertCount(useAlertsStore.getState(), 'missing_scope')).toBe(0);
+  expect(selectUrgentUnreadCount(useAlertsStore.getState(), 'missing_scope')).toBe(0);
+}

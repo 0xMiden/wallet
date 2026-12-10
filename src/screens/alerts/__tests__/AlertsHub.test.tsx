@@ -12,6 +12,7 @@ import { navigate } from 'lib/woozie';
 import { WalletType } from 'screens/onboarding/types';
 
 import { AlertsHub } from '../AlertsHub';
+import { AlertsRulesTab } from '../AlertsRulesTab';
 import { AlertsSettingsSubPage } from '../AlertsSettingsTab';
 
 let mockSearch = '';
@@ -389,6 +390,253 @@ describe('AlertsHub', () => {
       id: ruleId,
       kind: 'spot_price_target',
       params: { targetPrice: '125000' }
+    });
+  });
+
+  it('covers denied/prompt OS permissions, remote push opt-in sub-toggles, quiet inputs, category toggles, and suppressed test feedback', async () => {
+    const perms = jest.requireMock('../platform-permissions');
+    perms.getAlertNotificationPermission.mockResolvedValueOnce('denied');
+    mockSearch = '?tab=settings';
+    const { rerender } = render(<AlertsHub />);
+    expect(await screen.findByText('alertsPermissionDeniedTitle')).toBeInTheDocument();
+
+    perms.getAlertNotificationPermission.mockResolvedValueOnce('prompt');
+    rerender(<AlertsSettingsSubPage />);
+    const reqBtn = await screen.findByTestId('alerts-request-os-permission-btn');
+    fireEvent.click(reqBtn);
+    await waitFor(() => expect(perms.requestAlertNotificationPermission).toHaveBeenCalled());
+
+    const testPushSpy = jest
+      .spyOn(sharedAlertsApiClient, 'sendTestPush')
+      .mockResolvedValue({ sent: true, delivered: 1 });
+    fireEvent.click(screen.getByTestId('alerts-remote-optin-toggle'));
+    expect(useAlertsStore.getState().preferences.remotePushOptIn).toBe(true);
+    fireEvent.click(screen.getByTestId('alerts-burner-watch-toggle'));
+    fireEvent.click(screen.getByTestId('alerts-notetag-wakeup-toggle'));
+    fireEvent.click(screen.getByTestId('alerts-category-toggle-prices'));
+
+    fireEvent.click(screen.getByTestId('alerts-quiet-hours-toggle'));
+    fireEvent.change(screen.getByTestId('alerts-quiet-start-input'), { target: { value: '23:15' } });
+    fireEvent.change(screen.getByTestId('alerts-quiet-end-input'), { target: { value: '07:30' } });
+    fireEvent.click(screen.getByTestId('alerts-quiet-allow-urgent-toggle'));
+
+    fireEvent.click(screen.getByTestId('alerts-send-test-btn'));
+    await waitFor(() => expect(testPushSpy).toHaveBeenCalled());
+
+    // Suppressed test feedback
+    jest.mocked(dispatchAlertEvent).mockResolvedValueOnce({ status: 'suppressed_disabled' });
+    fireEvent.click(screen.getByTestId('alerts-send-test-btn'));
+    expect(await screen.findByTestId('alerts-test-feedback-suppressed')).toBeInTheDocument();
+
+    // Keyboard ArrowUp & ignored key on privacy radio
+    fireEvent.keyDown(screen.getByTestId('alerts-privacy-mode-private'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByTestId('alerts-privacy-mode-private'), { key: 'ArrowUp' });
+    expect(useAlertsStore.getState().preferences.privacyMode).toBe('rich');
+  });
+
+  it('covers Inbox mark-all-read/focus-mute resume/cancel-clear and Rules unsnooze, remote sync, guardrail toggle, and perps/pred edit', async () => {
+    const deleteRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'deleteRule').mockResolvedValue(true);
+    const snoozeRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'snoozeRule').mockResolvedValue(true);
+
+    act(() => {
+      useAlertsStore.getState().setPreferences({ remotePushOptIn: true, focusMuteUntilMs: Date.now() + 60_000 });
+      const r1 = useAlertsStore.getState().addRule({
+        kind: 'perps_pct_move_24h',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: ACCOUNT_PUBKEY,
+        cooldownSec: 0,
+        params: { coin: 'BTC', direction: 'either', thresholdPct: 5 }
+      });
+      const r2 = useAlertsStore.getState().addRule({
+        kind: 'prediction_odds_target',
+        category: 'predictions',
+        network: 'mainnet',
+        accountPublicKey: ACCOUNT_PUBKEY,
+        cooldownSec: 0,
+        params: { venue: 'hyperliquid-hip4', outcomeId: 77, side: 1, direction: 'above', targetProbability: '0.6' }
+      });
+      useAlertsStore.getState().updateRule(SCOPE, r1.id, { remoteRuleId: 'rem-1' });
+      useAlertsStore.getState().updateRule(SCOPE, r2.id, { remoteRuleId: 'rem-2' });
+      useAlertsStore.getState().recordInboxItem(SCOPE, {
+        id: 'evt-in-1',
+        notificationId: 9,
+        dedupKey: 'k9',
+        ruleId: r1.id,
+        kind: 'pct_move',
+        category: 'perps',
+        severity: 'normal',
+        network: 'mainnet',
+        redactedTitle: 'R',
+        redactedBody: 'RB',
+        detailedTitle: 'DT',
+        detailedBody: 'DB',
+        route: '/alerts',
+        createdAt: 100
+      });
+    });
+
+    mockSearch = '?tab=inbox';
+    const { rerender } = render(<AlertsHub />);
+    expect(screen.getByTestId('alerts-focus-mute-banner')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('alertsResumeAlerts'));
+    expect(useAlertsStore.getState().preferences.focusMuteUntilMs).toBeNull();
+
+    fireEvent.click(screen.getByTestId('alerts-mark-all-read-btn'));
+    expect(screen.getByText('alertsInboxAllRead')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('alerts-clear-inbox-btn'));
+    fireEvent.click(screen.getByTestId('alerts-cancel-clear-btn'));
+    expect(screen.getByTestId('alert-inbox-card-evt-in-1')).toBeInTheDocument();
+
+    // Switch to rules tab
+    fireEvent.click(screen.getByText(/alertsTabRules/));
+    fireEvent.click(screen.getByTestId('alerts-guardrail-perps-toggle'));
+    expect(useAlertsStore.getState().preferences.categories.perps).toBe(false);
+
+    const rules = useAlertsStore.getState().rulesByScope[SCOPE]!;
+    const rPred = rules.find(r => r.kind === 'prediction_odds_target')!;
+    fireEvent.click(screen.getByTestId(`alert-rule-edit-${rPred.id}`));
+    expect(await screen.findByTestId('quick-alert-drawer')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId(`alert-rule-snooze-${rPred.id}`));
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2', 24 * 60 * 60 * 1000);
+    fireEvent.click(screen.getByTestId(`alert-rule-snooze-${rPred.id}`)); // unsnooze
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2', 0);
+    fireEvent.click(screen.getByTestId(`alert-rule-delete-${rPred.id}`));
+    expect(deleteRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2');
+
+    // Empty rules state + picker -> deferred drawer open & close
+    act(() => {
+      useAlertsStore.getState().deleteRule(SCOPE, rPred.id);
+      for (const r of useAlertsStore.getState().rulesByScope[SCOPE] ?? []) {
+        useAlertsStore.getState().deleteRule(SCOPE, r.id);
+      }
+    });
+    expect(screen.getByTestId('alerts-rules-empty')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('alerts-rules-empty-add-btn'));
+    expect(await screen.findByTestId('alert-asset-picker-drawer')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('alert-picker-item-spot:BTC'));
+
+    // Non-editable rule kinds render cleanly (triggered / expired / margin_health)
+    act(() => {
+      useAlertsStore.getState().addRule({
+        kind: 'perps_margin_health',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: ACCOUNT_PUBKEY,
+        status: 'triggered',
+        params: { burnerAddress: '0x0' }
+      });
+      useAlertsStore.getState().addRule({
+        kind: 'perps_fill',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: ACCOUNT_PUBKEY,
+        status: 'expired',
+        params: { burnerAddress: '0x0' }
+      });
+    });
+    expect(screen.getByText('alertsStatusTriggered')).toBeInTheDocument();
+    expect(screen.getByText('alertsStatusExpired')).toBeInTheDocument();
+
+    // Settings with remotePush killed + unsupported permission + all categories off
+    const perms = jest.requireMock('../platform-permissions');
+    perms.getAlertNotificationPermission.mockResolvedValueOnce('unsupported');
+    mockRemoteSnapshot = {
+      status: 'ready',
+      config: {
+        features: { alertsPush: false },
+        alerts: { serviceUrl: 'https://x.com', platforms: { extension: false } }
+      }
+    };
+    act(() => {
+      useAlertsStore.getState().setPreferences({
+        categories: { prices: false, perps: false, predictions: false, wallet: false },
+        quietHours: { ...useAlertsStore.getState().preferences.quietHours, enabled: true }
+      });
+    });
+    rerender(<AlertsSettingsSubPage />);
+    expect(await screen.findByText('alertsPermUnsupported')).toBeInTheDocument();
+    expect(screen.getByText('alertsRemotePushUnavailableDesc')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('alerts-quiet-start-input'), { target: { value: 'invalid' } });
+    fireEvent.click(screen.getByTestId('alerts-send-test-btn'));
+    expect(await screen.findByText(/alertsTestFeedback/)).toBeInTheDocument();
+
+    // Rich mode + null account + >24h focus mute + 25:00 invalid time input
+    act(() => {
+      useWalletStore.setState({ currentAccount: null });
+      useAlertsStore.getState().setPreferences({
+        privacyMode: 'rich',
+        focusMuteUntilMs: Date.now() + 48 * 60 * 60 * 1000,
+        categories: { prices: true, perps: true, predictions: true, wallet: true }
+      });
+    });
+    mockRemoteSnapshot = {
+      status: 'ready',
+      config: {
+        features: { alertsPush: true },
+        alerts: { serviceUrl: 'https://x.com', platforms: { extension: true } }
+      }
+    };
+    rerender(<AlertsSettingsSubPage />);
+    fireEvent.change(screen.getByTestId('alerts-quiet-start-input'), { target: { value: '25:00' } });
+    fireEvent.click(screen.getByTestId('alerts-send-test-btn'));
+    expect(await screen.findByText(/alertsTestFeedback/)).toBeInTheDocument();
+
+    // RulesTab remaining branches: null account, perps_pct_move_24h edit (with/without mid),
+    // prediction_odds_target side=1 (with empty sideSpecs & missing market), and rapid picker switches
+    const { usePerpsStore } = require('lib/perps/store');
+    const { usePredictionsStore } = require('lib/predictions/store');
+    act(() => {
+      usePerpsStore.setState({ mids: { BTC: '90000', AVAX: '0' }, hasAnyExposure: true });
+      usePredictionsStore.setState({
+        hasAnyExposure: true,
+        markets: [{ outcomeId: 77, title: 'M77', yesPx: '0.6', noPx: '0.4', sideSpecs: {} }]
+      });
+      const rPct = useAlertsStore.getState().addRule({
+        kind: 'perps_pct_move_24h',
+        category: 'perps',
+        network: 'mainnet',
+        params: { coin: 'BTC', direction: 'either', thresholdPct: 5 }
+      });
+      const rPctZero = useAlertsStore.getState().addRule({
+        kind: 'perps_pct_move_24h',
+        category: 'perps',
+        network: 'mainnet',
+        params: { coin: 'AVAX', direction: 'down', thresholdPct: 5 }
+      });
+      const rPred1 = useAlertsStore.getState().addRule({
+        kind: 'prediction_odds_target',
+        category: 'predictions',
+        network: 'mainnet',
+        params: { venue: 'hyperliquid-hip4', outcomeId: 77, side: 1, direction: 'above', targetProbability: '0.5' }
+      });
+      const rPredMiss = useAlertsStore.getState().addRule({
+        kind: 'prediction_odds_target',
+        category: 'predictions',
+        network: 'mainnet',
+        params: {
+          venue: 'hyperliquid-hip4',
+          outcomeId: 88,
+          title: '',
+          side: 1,
+          direction: 'below',
+          targetProbability: '0.5'
+        }
+      });
+      expect(rPct && rPctZero && rPred1 && rPredMiss).toBeTruthy();
+    });
+    const rulesRender = render(<AlertsRulesTab />);
+    const editButtons = rulesRender.getAllByText('alertsEditRule');
+    for (const btn of editButtons) {
+      fireEvent.click(btn);
+    }
+    fireEvent.click(rulesRender.getByTestId('alerts-add-rule-btn'));
+    fireEvent.click(await rulesRender.findByTestId('alert-picker-item-spot:BTC'));
+    fireEvent.click(rulesRender.getByTestId('alerts-add-rule-btn'));
+    fireEvent.click(await rulesRender.findByTestId('alert-picker-item-spot:BTC'));
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 75));
     });
   });
 });

@@ -5,12 +5,15 @@ import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import {
   EXTENSION_ALERTS_ALARM_NAME,
+  getSyncMemoryNotificationTarget,
   handleExtensionAlertsAlarm,
   handleExtensionNotificationButtonClick,
   resetExtensionAlertsForTests,
   resolveExtensionAlertClickRoute,
   saveNotificationTarget,
+  setupExtensionAlertsPoller,
   showExtensionRichAlertNotification,
+  syncExtensionBadgeFromStore,
   updateExtensionToolbarBadge
 } from './alerts-poller';
 
@@ -49,6 +52,12 @@ jest.mock('lib/platform/storage-adapter', () => ({
 
 jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: jest.fn()
+}));
+
+const mockDecryptRemote = jest.fn(async () => null as Record<string, unknown> | null);
+jest.mock('lib/alerts/api-client', () => ({
+  ...jest.requireActual('lib/alerts/api-client'),
+  decryptRemoteAlertPayload: (...args: unknown[]) => (mockDecryptRemote as (...a: unknown[]) => unknown)(...args)
 }));
 
 jest.mock('lib/miden/back/actions', () => ({
@@ -250,5 +259,239 @@ describe('extension MV3 alerts poller & notification action router', () => {
     expect(
       totalInboxItems.filter(i => i.id.includes('rem_single_1') || i.dedupKey.includes('rem_single_1'))
     ).toHaveLength(1);
+  });
+
+  it('covers browserAction/99+ badge, browser.notifications fallback, setupPoller, missing targets, and alarm E2EE/errors', async () => {
+    const setTextColor = jest.fn();
+    (globalThis as any).chrome.action = {
+      setBadgeText: mockBadgeText,
+      setBadgeBackgroundColor: mockBadgeColor,
+      setBadgeTextColor: setTextColor
+    };
+    updateExtensionToolbarBadge(150, false);
+    expect(mockBadgeText).toHaveBeenCalledWith({ text: '99+' });
+    expect(mockBadgeColor).toHaveBeenCalledWith({ color: '#F59E0B' });
+    expect(setTextColor).toHaveBeenCalledWith({ color: '#FFFFFF' });
+
+    updateExtensionToolbarBadge(0, false);
+    expect(mockBadgeText).toHaveBeenCalledWith({ text: '' });
+
+    // browserAction fallback + catch
+    (globalThis as any).chrome = {
+      browserAction: {
+        setBadgeText: () => {
+          throw new Error('bad badge');
+        }
+      }
+    };
+    expect(() => updateExtensionToolbarBadge(3, false)).not.toThrow();
+
+    // Missing chrome -> browser.notifications create + setupExtensionAlertsPoller
+    delete (globalThis as any).chrome;
+    const browserPoly = jest.requireMock('webextension-polyfill').default;
+    browserPoly.notifications.create = jest.fn(async () => 'created_id');
+    useAlertsStore.setState({ hydrated: false });
+    await setupExtensionAlertsPoller();
+    await syncExtensionBadgeFromStore();
+    expect(browserPoly.alarms.create).toHaveBeenCalledWith(EXTENSION_ALERTS_ALARM_NAME, { periodInMinutes: 1 });
+
+    // Trigger both failures (rich + minimal) inside showExtensionRichAlertNotification
+    browserPoly.notifications.create.mockRejectedValue(new Error('notif denied'));
+    const nid = await showExtensionRichAlertNotification({
+      notificationId: 99,
+      title: 'T',
+      body: 'B',
+      route: '/alerts',
+      category: 'wallet',
+      severity: 'normal',
+      channelId: 'miden_notes',
+      alertId: 'a_fail',
+      network: 'testnet',
+      silent: false
+    });
+    expect(nid).toBe('miden-alert-a_fail');
+    expect(getSyncMemoryNotificationTarget(nid!)).not.toBeNull();
+
+    // Missing target resolveClick & handleButtonClick
+    expect(await resolveExtensionAlertClickRoute('nonexistent')).toBe('/alerts');
+    expect(await handleExtensionNotificationButtonClick('nonexistent', 0)).toBeNull();
+
+    // Lookup ruleId via inbox item on snooze button without ruleId on target
+    const scope = buildAlertScopeKey('pk_1', 'testnet');
+    const rule = useAlertsStore.getState().addRule({
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'testnet',
+      accountPublicKey: 'pk_1',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+    });
+    useAlertsStore.getState().recordInboxItem(scope, {
+      id: 'in_lookup',
+      notificationId: 77,
+      dedupKey: 'dl',
+      ruleId: rule.id,
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'normal',
+      network: 'testnet',
+      accountPublicKey: 'pk_1',
+      redactedTitle: 'R',
+      redactedBody: 'RB',
+      detailedTitle: 'DT',
+      detailedBody: 'DB',
+      route: '/markets',
+      createdAt: 100
+    });
+    await saveNotificationTarget({
+      notificationId: 'miden-alert-lookup',
+      route: '/markets',
+      alertId: 'in_lookup',
+      accountPublicKey: 'pk_1',
+      network: 'testnet',
+      createdAt: 100
+    });
+    expect(await handleExtensionNotificationButtonClick('miden-alert-lookup', 1)).toBeNull();
+
+    // Handle alarm with encrypted envelope + error catch
+    useAlertsStore.getState().setPreferences({ remotePushOptIn: true, enabled: true });
+    useAlertsStore.getState().setRemoteSyncState({ deviceId: 'dev_ext', registeredAccountPublicKey: 'pk_1' });
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
+      status: 'ready',
+      network: 'testnet',
+      lastFetch: null,
+      derived: null,
+      config: {
+        features: { alertsPush: true },
+        alerts: { serviceUrl: 'https://alerts.example', platforms: { extension: true } }
+      }
+    } as any);
+    mockDecryptRemote.mockResolvedValueOnce({ detailedTitle: 'Decrypted', detailedBody: 'Body', route: '/perps' });
+    jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce({
+      profileId: 'prof_1',
+      items: [
+        {
+          id: 'rem_enc_1',
+          kind: 'perps_fill',
+          category: 'perps',
+          severity: 'normal',
+          redactedTitle: 'Bread',
+          redactedBody: 'Order',
+          e2eeEnvelope: 'env_b64'
+        }
+      ]
+    });
+    jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValueOnce(true);
+    expect(await handleExtensionAlertsAlarm()).toEqual({ fetched: 1 });
+    expect(mockDecryptRemote).toHaveBeenCalled();
+
+    jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockRejectedValueOnce(new Error('offline'));
+    expect(await handleExtensionAlertsAlarm()).toEqual({ fetched: 0 });
+
+    // Additional branches: notificationId fallback without alertId, button 0 without primaryActionRoute,
+    // Firefox button omission, unhydrated resolve/button click, empty fetchInbox, and alarms error catch
+    const prevTarget = process.env.TARGET_BROWSER;
+    process.env.TARGET_BROWSER = 'firefox';
+    try {
+      const noAlertIdNotif = await showExtensionRichAlertNotification({
+        notificationId: 777,
+        title: 'Firefox T',
+        body: 'B',
+        route: '/swap',
+        category: 'prices',
+        severity: 'normal',
+        channelId: 'miden_price_alerts',
+        alertId: '',
+        network: 'testnet',
+        silent: false
+      });
+      expect(noAlertIdNotif).toBe('miden-alert-777');
+      useAlertsStore.setState({ hydrated: false });
+      expect(await resolveExtensionAlertClickRoute(noAlertIdNotif!)).toBe('/swap');
+
+      await saveNotificationTarget({
+        notificationId: 'miden-alert-no-prim',
+        route: '/markets',
+        network: 'testnet',
+        createdAt: 200
+      });
+      useAlertsStore.setState({ hydrated: false });
+      expect(await handleExtensionNotificationButtonClick('miden-alert-no-prim', 0)).toBe('/markets');
+    } finally {
+      if (prevTarget === undefined) delete process.env.TARGET_BROWSER;
+      else process.env.TARGET_BROWSER = prevTarget;
+    }
+
+    jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce({ items: [], profileId: 'p1' });
+    expect(await handleExtensionAlertsAlarm()).toEqual({ fetched: 0 });
+
+    browserPoly.alarms.get.mockRejectedValueOnce(new Error('alarms blocked'));
+    await expect(setupExtensionAlertsPoller()).resolves.toBeUndefined();
+
+    // Additional poller branches: missing memory target, chrome lastError empty message,
+    // missing browser.runtime.getURL / browser.notifications.create, clear() error,
+    // storage get/set errors, and fetchInbox omitting profileId when already hydrated
+    expect(getSyncMemoryNotificationTarget('nonexistent_mem_id')).toBeNull();
+
+    const origGetURL = browserPoly.runtime.getURL;
+    const origCreate = browserPoly.notifications.create;
+    const origClear = browserPoly.notifications.clear;
+    const { getStorageProvider } = jest.requireMock('lib/platform/storage-adapter');
+    const storageInst = getStorageProvider();
+    const getSpy = jest.spyOn(storageInst, 'get').mockRejectedValueOnce(new Error('get err'));
+    const setSpy = jest.spyOn(storageInst, 'set').mockRejectedValueOnce(new Error('set err'));
+
+    browserPoly.runtime.getURL = undefined;
+    browserPoly.notifications.create = undefined;
+    (globalThis as any).chrome = {
+      runtime: { lastError: { message: '' } },
+      notifications: { create: (_id: string, _opts: unknown, cb: () => void) => cb() }
+    };
+    await showExtensionRichAlertNotification({
+      notificationId: 888,
+      title: 'Err',
+      body: 'B',
+      route: '/alerts',
+      category: 'prices',
+      severity: 'normal',
+      channelId: 'miden_price_alerts',
+      alertId: 'a_err',
+      network: 'testnet',
+      silent: false
+    });
+    getSpy.mockRestore();
+    setSpy.mockRestore();
+    delete (globalThis as any).chrome;
+
+    browserPoly.notifications.clear = jest.fn(async () => {
+      throw new Error('clear fail');
+    });
+    await saveNotificationTarget({
+      notificationId: 'miden-alert-clear-err',
+      route: '/markets',
+      alertId: 'in_lookup',
+      network: 'testnet',
+      createdAt: 300
+    });
+    await expect(handleExtensionNotificationButtonClick('miden-alert-clear-err', 0)).resolves.toBe('/markets');
+
+    useAlertsStore.setState({ hydrated: true });
+    jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce({
+      items: [
+        {
+          id: 'rem_no_prof',
+          kind: 'perps_fill',
+          category: 'perps',
+          severity: 'normal',
+          redactedTitle: 'Bread',
+          redactedBody: 'Order'
+        }
+      ]
+    });
+    jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValueOnce(true);
+    expect(await handleExtensionAlertsAlarm()).toEqual({ fetched: 1 });
+
+    browserPoly.runtime.getURL = origGetURL;
+    browserPoly.notifications.create = origCreate;
+    browserPoly.notifications.clear = origClear;
   });
 });

@@ -48,5 +48,26 @@ describe('alerts identity key derivation and signing', () => {
     const randomSk = generateRandomAlertsSecretKey();
     expect(isValidAlertsSecretKey(randomSk)).toBe(true);
     expect(isValidAlertsSecretKey(new Uint8Array(32))).toBe(false);
+
+    const origRandom = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+    const spy = jest
+      .spyOn(globalThis.crypto, 'getRandomValues')
+      .mockImplementationOnce(arr => {
+        new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength).fill(0);
+        return arr;
+      })
+      .mockImplementationOnce(arr => {
+        origRandom(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength));
+        return arr;
+      });
+    expect(isValidAlertsSecretKey(generateRandomAlertsSecretKey())).toBe(true);
+    spy.mockRestore();
+
+    const failSpy = jest.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(arr => {
+      new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength).fill(0);
+      return arr;
+    });
+    expect(() => generateRandomAlertsSecretKey()).toThrow('Unable to generate');
+    failSpy.mockRestore();
   });
 });

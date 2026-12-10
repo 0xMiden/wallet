@@ -3,10 +3,15 @@ import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { WalletMessageType } from 'lib/shared/types';
+import { getIntercom } from 'lib/store';
 
 import {
   AlertsApiClient,
   AlertsApiError,
+  createIntercomAlertsVaultSigner,
+  decryptRemoteAlertPayload,
+  getOrCreateAlertsDeviceId,
   isLoopbackHttpUrl,
   isRemoteAlertsEligible,
   isValidAlertsServiceUrl,
@@ -21,6 +26,10 @@ import {
   generateAlertsE2eeSecretKey
 } from './crypto';
 import { useAlertsStore } from './store';
+
+jest.mock('lib/store', () => ({
+  getIntercom: jest.fn()
+}));
 
 const mockStorage = new Map<string, unknown>();
 
@@ -211,5 +220,307 @@ describe('alerts API client & triple-gate zero egress', () => {
       })
     ).resolves.toBe(true);
     expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
+  });
+
+  it('covers URL validation, REST endpoints, 401 refresh, nonce retry, intercom signer, and deviceId locking', async () => {
+    expect(isLoopbackHttpUrl('not-a-url')).toBe(false);
+    expect(isLoopbackHttpUrl('http://user:pass@localhost:8788')).toBe(false);
+    expect(isValidAlertsServiceUrl('not-a-url', true)).toBe(false);
+    expect(resolveAlertsApiUrl(makeSnapshot(true, ''), 'extension', '')).toBeNull();
+    expect(resolveAlertsApiUrl(makeSnapshot(true), 'extension', '')).toBe('https://alerts.bread.example');
+
+    // Intercom vault signer adapter
+    const mockReq = jest
+      .fn()
+      .mockResolvedValueOnce({ type: WalletMessageType.GetAlertsPublicKeyResponse, publicKey: 'pk_hex' })
+      .mockResolvedValueOnce({ type: WalletMessageType.SignAlertsLoginResponse, signatureHex: 'sig_hex' })
+      .mockResolvedValueOnce({ type: WalletMessageType.GetAlertsE2eePublicKeyResponse, publicKeyB64Url: 'e2ee_pub' })
+      .mockResolvedValueOnce({ type: WalletMessageType.DecryptAlertEnvelopeResponse, payload: { a: 1 } })
+      .mockResolvedValueOnce({ type: 'UNEXPECTED' });
+    (getIntercom as jest.Mock).mockReturnValue({ request: mockReq });
+
+    const intercomSigner = createIntercomAlertsVaultSigner();
+    expect(await intercomSigner.getPublicKey()).toBe('pk_hex');
+    expect(await intercomSigner.signLogin('msg')).toBe('sig_hex');
+    expect(await intercomSigner.getE2eePublicKey()).toBe('e2ee_pub');
+    expect(await intercomSigner.decryptEnvelope('env', { profileId: 'p', deviceId: 'd', eventId: 'e' })).toEqual({
+      a: 1
+    });
+    expect(await intercomSigner.getPublicKey()).toBeNull();
+
+    // Device ID generation with navigator.locks + storage fallback
+    const origNav = globalThis.navigator;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { locks: { request: async (_k: string, fn: () => Promise<void>) => fn() } }
+    });
+    const [d1, d2] = await Promise.all([getOrCreateAlertsDeviceId(), getOrCreateAlertsDeviceId()]);
+    expect(d1).toBe(d2);
+    expect(await getOrCreateAlertsDeviceId()).toBe(d1);
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav });
+
+    const fetchMock = jest.fn();
+    let clock = 1_000_000;
+    const priv = new Uint8Array(32).fill(5);
+    const pub = bytesToHex(secp256k1.getPublicKey(priv, true));
+    const e2eePriv = generateAlertsE2eeSecretKey();
+    const signer = {
+      getPublicKey: async () => pub,
+      signLogin: async (msg: string) =>
+        bytesToHex(secp256k1.sign(sha256(utf8ToBytes(msg)), priv, { prehash: false }).toCompactRawBytes()),
+      getE2eePublicKey: async () => alertsE2eePublicKeyFromSecret(e2eePriv),
+      decryptEnvelope: async () => {
+        throw new Error('decrypt boom');
+      }
+    };
+    const client = new AlertsApiClient({
+      signer,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      sleepMs: async () => {},
+      nowMs: () => clock
+    });
+
+    // Disabled / missing endpoint early-returns across methods
+    const disabledCtx = {
+      remoteConfig: makeSnapshot(false),
+      preferences: createDefaultAlertPreferences(),
+      platform: 'ios' as const
+    };
+    expect(await client.syncRules(disabledCtx, [])).toEqual({ synced: 0, skipped: 'disabled' });
+    expect(await client.deleteRule(disabledCtx, 'r1')).toBe(false);
+    expect(await client.snoozeRule(disabledCtx, 'r1', 1000)).toBe(false);
+    expect(await client.fetchInbox(disabledCtx)).toEqual({ items: [] });
+    expect(await client.ackInbox(disabledCtx, [])).toBe(true);
+    expect(await client.ackInbox(disabledCtx, ['a1'])).toBe(false);
+    expect(await client.sendTestPush(disabledCtx)).toEqual({ sent: false, delivered: 0 });
+    expect(await client.unregisterDevice(makeSnapshot(false), d1, 'ios')).toBe(false);
+    expect(await client.deleteRemoteProfileBestEffort(makeSnapshot(true))).toBe(false);
+
+    // Nonce retry on first attempt + GET/PUT/POST/DELETE coverage + 401 refresh
+    const enabledCtx = {
+      remoteConfig: makeSnapshot(true),
+      preferences: { ...createDefaultAlertPreferences(), remotePushOptIn: true },
+      platform: 'ios' as const,
+      envOverride: 'http://127.0.0.1:8788'
+    };
+
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n1' }) })
+      .mockResolvedValueOnce({ ok: false, status: 400, text: async () => JSON.stringify({ error: 'nonce_invalid' }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n2' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ accessToken: 't1', expiresIn: 600, profileId: 'p1' })
+      })
+      // PUT /v1/rules/sync
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' })
+      // DELETE /v1/rules/r1 -> 401 triggers force re-auth
+      .mockResolvedValueOnce({ ok: false, status: 401, text: async () => '{}' })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n3' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ accessToken: 't2', expiresIn: 600, profileId: 'p1' })
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' })
+      // snoozeRule, fetchInbox, ackInbox, unregisterDevice
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ items: [{ id: 'ev1' }], profileId: 'p1' })
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+
+    const syncRes = await client.syncRules(enabledCtx, [
+      {
+        id: 'r1',
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'testnet',
+        status: 'active',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+        cooldownSec: 60,
+        expiresAt: 99999999,
+        snoozedUntilMs: 8888,
+        triggerCount: 0,
+        createdAt: 1,
+        updatedAt: 2
+      },
+      {
+        id: 'r_local_only',
+        kind: 'perps_fill',
+        category: 'perps',
+        network: 'testnet',
+        status: 'active',
+        params: { burnerAddress: '0x0' },
+        cooldownSec: 60,
+        triggerCount: 0,
+        createdAt: 1,
+        updatedAt: 2
+      }
+    ]);
+    expect(syncRes).toEqual({ synced: 2 });
+    expect(client.getProfileId()).toBe('p1');
+    expect(await client.deleteRule(enabledCtx, 'r1')).toBe(true);
+    expect(await client.snoozeRule(enabledCtx, 'r1', 3600_000)).toBe(true);
+    expect(await client.fetchInbox(enabledCtx, 1234.5)).toEqual({ items: [{ id: 'ev1' }], profileId: 'p1' });
+    expect(await client.ackInbox(enabledCtx, ['ev1'])).toBe(true);
+    expect(await client.unregisterDevice(enabledCtx.remoteConfig, d1, 'ios', enabledCtx.envOverride)).toBe(true);
+    expect(await client.decryptInboxEnvelope('bad', { profileId: 'p', deviceId: 'd', eventId: 'e' })).toBeNull();
+
+    // Token expiry triggers refresh on next authed call; also test fetchInbox without since + network failure
+    clock += 700_000;
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n_exp' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ accessToken: 't3', expiresIn: 600, profileId: 'p1' })
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({}) })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ sent: true, delivered: 1 }) });
+    expect(await client.fetchInbox(enabledCtx)).toEqual({ items: [] });
+    expect(await client.sendTestPush(enabledCtx)).toEqual({ sent: true, delivered: 1 });
+
+    // Network rejection retries idempotent GET up to 3 times and throws network_error / Error
+    fetchMock.mockRejectedValue('raw string failure');
+    await expect(client.fetchInbox(enabledCtx)).rejects.toThrow(AlertsApiError);
+
+    // Aborted signal aborts request immediately without retry
+    const ac = new AbortController();
+    ac.abort(new Error('cancelled'));
+    await expect(client.ensureAuthenticated('http://127.0.0.1:8788', true, ac.signal)).rejects.toBeDefined();
+
+    // Locked signer returns skipped: locked on registerDevice and null decrypt via top-level helper
+    expect(await decryptRemoteAlertPayload('bad', { profileId: 'p', deviceId: 'd', eventId: 'e' })).toBeNull();
+    const lockedClient = new AlertsApiClient({
+      signer: {
+        getPublicKey: async () => pub,
+        signLogin: async () => null,
+        getE2eePublicKey: async () => null,
+        decryptEnvelope: async () => null
+      },
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      sleepMs: async () => {}
+    });
+    expect(await lockedClient.registerDevice(enabledCtx, { privacyMode: 'private' })).toEqual({
+      registered: false,
+      skipped: 'locked'
+    });
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n_fail' }) });
+    await expect(lockedClient.ensureAuthenticated('http://127.0.0.1:8788')).rejects.toThrow('Unable to sign');
+
+    // Missing publicKey, persistent nonce_invalid failure, concurrent ensureAuthenticated dedup, and non-JSON 500 error
+    const noKeyClient = new AlertsApiClient({
+      signer: { ...signer, getPublicKey: async () => null },
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      sleepMs: async () => {}
+    });
+    await expect(noKeyClient.ensureAuthenticated('http://127.0.0.1:8788')).rejects.toThrow(
+      'Alerts identity key is locked'
+    );
+
+    const freshClient = new AlertsApiClient({
+      signer,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      sleepMs: async () => {}
+    });
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n_a' }) })
+      .mockResolvedValueOnce({ ok: false, status: 400, text: async () => JSON.stringify({ error: 'nonce_invalid' }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n_b' }) })
+      .mockResolvedValueOnce({ ok: false, status: 400, text: async () => JSON.stringify({ error: 'nonce_invalid' }) });
+    await expect(freshClient.ensureAuthenticated('http://127.0.0.1:8788')).rejects.toThrow(AlertsApiError);
+
+    // Non-JSON text + 500 -> fallback http_500 code & registerDevice with apnsToken & no quietHours
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n_c' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ accessToken: 'jwt_c', expiresIn: 600, profileId: 'p_c' })
+      });
+    const [tA, tB] = await Promise.all([
+      freshClient.ensureAuthenticated('http://127.0.0.1:8788'),
+      freshClient.ensureAuthenticated('http://127.0.0.1:8788')
+    ]);
+    expect(tA).toBe('jwt_c');
+    expect(tB).toBe('jwt_c');
+
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => 'not-json-body' });
+    expect(
+      (await freshClient.registerDevice(enabledCtx, { privacyMode: 'rich', apnsToken: 'apns_1' })).registered
+    ).toBe(true);
+
+    // 500 non-JSON retries 3 times then throws http_500
+    fetchMock.mockResolvedValue({ ok: false, status: 500, text: async () => 'upstream crash' });
+    await expect(freshClient.fetchInbox(enabledCtx)).rejects.toMatchObject({ status: 500, code: 'http_500' });
+    expect(
+      await freshClient.deleteRemoteProfileBestEffort(enabledCtx.remoteConfig, {
+        platform: 'ios',
+        envOverride: enabledCtx.envOverride,
+        timeoutMs: 25
+      })
+    ).toBe(false);
+
+    // getOrCreateAlertsDeviceId without navigator.locks & without randomUUID
+    const origNav2 = globalThis.navigator;
+    const origUUID = globalThis.crypto.randomUUID;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: undefined });
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { configurable: true, value: undefined });
+    mockStorage.clear();
+    expect(await getOrCreateAlertsDeviceId()).toMatch(/^dev_/);
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { configurable: true, value: origUUID });
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav2 });
+
+    // Exercise default platform omitted branches & storage read/write error fallback + intercom nulls
+    mockReq.mockResolvedValue({ type: 'WRONG' });
+    expect(await intercomSigner.signLogin('m')).toBeNull();
+    expect(await intercomSigner.getE2eePublicKey()).toBeNull();
+    expect(await intercomSigner.decryptEnvelope('e', { profileId: 'p', deviceId: 'd', eventId: 'e' })).toBeNull();
+
+    const noPlatformDisabled = {
+      remoteConfig: makeSnapshot(false),
+      preferences: createDefaultAlertPreferences(),
+      envOverride: 'http://127.0.0.1:8788'
+    };
+    expect((await freshClient.registerDevice(noPlatformDisabled, { privacyMode: 'private' })).registered).toBe(false);
+    expect(await freshClient.syncRules(noPlatformDisabled, [])).toEqual({ synced: 0, skipped: 'disabled' });
+    expect(await freshClient.deleteRule(noPlatformDisabled, 'r1')).toBe(false);
+    expect(await freshClient.snoozeRule(noPlatformDisabled, 'r1', 100)).toBe(false);
+    expect(await freshClient.fetchInbox(noPlatformDisabled)).toEqual({ items: [] });
+    expect(await freshClient.ackInbox(noPlatformDisabled, ['x'])).toBe(false);
+    expect(await freshClient.sendTestPush(noPlatformDisabled)).toEqual({ sent: false, delivered: 0 });
+    expect(await freshClient.unregisterDevice(makeSnapshot(false), 'dev_1')).toBe(false);
+    expect(await freshClient.deleteRemoteProfileBestEffort(makeSnapshot(false))).toBe(false);
+
+    // fcmToken + omit quietHours + deleteRemoteProfileBestEffort timeout=undefined & storage.remove fail
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'nf1' }) });
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ accessToken: 'tf1', expiresIn: 600, profileId: 'pf1' })
+    });
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    freshClient.clearSession();
+    expect(
+      (
+        await freshClient.registerDevice(
+          {
+            remoteConfig: makeSnapshot(true),
+            preferences: { ...createDefaultAlertPreferences(), remotePushOptIn: true },
+            envOverride: 'http://127.0.0.1:8788'
+          },
+          { privacyMode: 'private', fcmToken: 'fcm_tok_1' }
+        )
+      ).registered
+    ).toBe(true);
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    expect(
+      await freshClient.deleteRemoteProfileBestEffort(makeSnapshot(true), { envOverride: 'http://127.0.0.1:8788' })
+    ).toBe(true);
   });
 });

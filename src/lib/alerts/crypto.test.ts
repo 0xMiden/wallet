@@ -1,9 +1,12 @@
 import { ALERTS_STORE_STORAGE_KEY } from './constants';
 import {
+  alertsE2eePublicKeyFromSecret,
   decryptAlertPayloadEnvelope,
   encryptAlertPayloadEnvelope,
   fromBase64Url,
   generateAlertsE2eeKeyPair,
+  generateAlertsE2eeSecretKey,
+  isValidAlertsE2eeSecretKey,
   toBase64Url
 } from './crypto';
 
@@ -69,5 +72,19 @@ describe('alerts E2EE X25519-HKDF-AES-256-GCM envelope', () => {
     expect(() => {
       encryptAlertPayloadEnvelope({ x: 1 }, new Uint8Array(31), ctx, eph);
     }).toThrow();
+
+    const sk = generateAlertsE2eeSecretKey();
+    expect(isValidAlertsE2eeSecretKey(sk)).toBe(true);
+    expect(isValidAlertsE2eeSecretKey(new Uint8Array(32))).toBe(false);
+    const pubB64Url = alertsE2eePublicKeyFromSecret(sk);
+    expect(() => fromBase64Url('bad!chars')).toThrow('Invalid base64url string');
+
+    // Array decrypted JSON should throw Invalid decrypted alert payload
+    const arrayEnv = encryptAlertPayloadEnvelope(
+      [1, 2, 3] as unknown as Record<string, unknown>,
+      fromBase64Url(pubB64Url),
+      ctx
+    );
+    expect(() => decryptAlertPayloadEnvelope(arrayEnv, sk, ctx)).toThrow('Invalid decrypted alert payload');
   });
 });

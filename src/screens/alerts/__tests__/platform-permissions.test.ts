@@ -1,0 +1,189 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
+
+import { isRemoteAlertsEligible } from 'lib/alerts/api-client';
+import { registerForMobilePushToken, requestNotificationPermission } from 'lib/mobile/native-notifications';
+import { isDesktop, isExtension, isMobile } from 'lib/platform';
+import {
+  getAlertNotificationPermission,
+  requestAlertNotificationPermission
+} from 'screens/alerts/platform-permissions';
+
+jest.mock('@capacitor/core', () => ({
+  Capacitor: { isNativePlatform: jest.fn(() => false) },
+  registerPlugin: jest.fn()
+}));
+
+jest.mock('lib/platform', () => ({
+  isDesktop: jest.fn(() => false),
+  isExtension: jest.fn(() => false),
+  isMobile: jest.fn(() => false)
+}));
+
+const mockDesktopGet = jest.fn();
+const mockDesktopReq = jest.fn();
+jest.mock('lib/desktop/notifications', () => ({
+  getDesktopNotificationPermission: (...args: unknown[]) => mockDesktopGet(...args),
+  requestDesktopNotificationPermission: (...args: unknown[]) => mockDesktopReq(...args)
+}));
+
+jest.mock('lib/mobile/native-notifications', () => ({
+  requestNotificationPermission: jest.fn(),
+  registerForMobilePushToken: jest.fn(() => Promise.resolve())
+}));
+
+jest.mock('lib/alerts/api-client', () => ({
+  isRemoteAlertsEligible: jest.fn(() => false)
+}));
+
+jest.mock('lib/alerts/store', () => ({
+  useAlertsStore: { getState: () => ({ preferences: { enabled: true, remotePushOptIn: true } }) }
+}));
+
+describe('platform-permissions', () => {
+  const origNotification = (globalThis as { Notification?: unknown }).Notification;
+  const origChrome = (globalThis as { chrome?: unknown }).chrome;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (isDesktop as jest.Mock).mockReturnValue(false);
+    (isExtension as jest.Mock).mockReturnValue(false);
+    (isMobile as jest.Mock).mockReturnValue(false);
+    (Capacitor.isNativePlatform as jest.Mock).mockReturnValue(false);
+    delete (globalThis as { Notification?: unknown }).Notification;
+    delete (globalThis as { chrome?: unknown }).chrome;
+  });
+
+  afterAll(() => {
+    if (origNotification !== undefined) (globalThis as { Notification?: unknown }).Notification = origNotification;
+    if (origChrome !== undefined) (globalThis as { chrome?: unknown }).chrome = origChrome;
+  });
+
+  it('delegates desktop permission get and request', async () => {
+    (isDesktop as jest.Mock).mockReturnValue(true);
+    mockDesktopGet.mockResolvedValue('granted');
+    mockDesktopReq.mockResolvedValue('denied');
+
+    expect(await getAlertNotificationPermission()).toBe('granted');
+    expect(await requestAlertNotificationPermission()).toBe('denied');
+  });
+
+  it('checks and requests native mobile permissions with PushAlerts plugin', async () => {
+    (isMobile as jest.Mock).mockReturnValue(true);
+    (Capacitor.isNativePlatform as jest.Mock).mockReturnValue(false);
+    expect(await getAlertNotificationPermission()).toBe('unsupported');
+
+    const checkPermissions = jest.fn().mockResolvedValue({ display: 'granted' });
+    (Capacitor.isNativePlatform as jest.Mock).mockReturnValue(true);
+    (registerPlugin as jest.Mock).mockReturnValue({ checkPermissions });
+    expect(await getAlertNotificationPermission()).toBe('granted');
+
+    checkPermissions.mockResolvedValue({ display: 'denied' });
+    expect(await getAlertNotificationPermission()).toBe('denied');
+
+    checkPermissions.mockResolvedValue({ display: 'prompt' });
+    expect(await getAlertNotificationPermission()).toBe('prompt');
+
+    checkPermissions.mockResolvedValue({ display: 'weird' });
+    expect(await getAlertNotificationPermission()).toBe('prompt');
+
+    (registerPlugin as jest.Mock).mockImplementation(() => {
+      throw new Error('no plugin');
+    });
+    expect(await getAlertNotificationPermission()).toBe('unsupported');
+
+    (registerPlugin as jest.Mock).mockReturnValue({ checkPermissions });
+    (requestNotificationPermission as jest.Mock).mockResolvedValue(true);
+    (isRemoteAlertsEligible as jest.Mock).mockReturnValue(true);
+    (registerForMobilePushToken as jest.Mock).mockRejectedValue(new Error('ignore'));
+    expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
+    expect(registerForMobilePushToken).toHaveBeenCalledTimes(1);
+
+    (requestNotificationPermission as jest.Mock).mockResolvedValue(false);
+    checkPermissions.mockResolvedValue({ display: 'denied' });
+    expect(await requestAlertNotificationPermission()).toBe('denied');
+  });
+
+  it('checks and requests extension chrome.notifications and Notification API fallbacks', async () => {
+    (isExtension as jest.Mock).mockReturnValue(true);
+    (globalThis as { chrome?: unknown }).chrome = {
+      runtime: {},
+      notifications: {
+        getPermissionLevel: (cb: (lvl: string) => void) => cb('denied')
+      }
+    };
+    expect(await getAlertNotificationPermission()).toBe('denied');
+
+    (globalThis as { chrome?: unknown }).chrome = {
+      runtime: { lastError: { message: 'err' } },
+      notifications: {
+        getPermissionLevel: (cb: (lvl: string) => void) => cb('denied')
+      }
+    };
+    expect(await getAlertNotificationPermission()).toBe('granted');
+
+    (globalThis as { chrome?: unknown }).chrome = {
+      notifications: {
+        getPermissionLevel: () => {
+          throw new Error('boom');
+        }
+      }
+    };
+    expect(await getAlertNotificationPermission()).toBe('granted');
+
+    delete (globalThis as { chrome?: unknown }).chrome;
+    expect(await getAlertNotificationPermission()).toBe('granted');
+    expect(await requestAlertNotificationPermission()).toBe('granted');
+
+    (globalThis as { Notification?: unknown }).Notification = {
+      permission: 'denied',
+      requestPermission: jest.fn().mockResolvedValue('granted')
+    };
+    expect(await getAlertNotificationPermission()).toBe('denied');
+    expect(await requestAlertNotificationPermission()).toBe('granted');
+
+    (globalThis as { Notification?: unknown }).Notification = {
+      permission: 'default',
+      requestPermission: jest.fn().mockResolvedValue('default')
+    };
+    expect(await getAlertNotificationPermission()).toBe('prompt');
+    expect(await requestAlertNotificationPermission()).toBe('prompt');
+
+    (globalThis as { Notification?: unknown }).Notification = {
+      permission: 'granted',
+      requestPermission: jest.fn().mockResolvedValue('denied')
+    };
+    expect(await getAlertNotificationPermission()).toBe('granted');
+  });
+
+  it('checks and requests plain web Notification API and handles missing/throwing APIs', async () => {
+    expect(await getAlertNotificationPermission()).toBe('unsupported');
+    expect(await requestAlertNotificationPermission()).toBe('unsupported');
+
+    (globalThis as { Notification?: unknown }).Notification = {
+      permission: 'granted',
+      requestPermission: jest.fn().mockResolvedValue('denied')
+    };
+    expect(await getAlertNotificationPermission()).toBe('granted');
+    expect(await requestAlertNotificationPermission()).toBe('denied');
+
+    (globalThis as { Notification?: unknown }).Notification = {
+      permission: 'denied',
+      requestPermission: jest.fn().mockResolvedValue('default')
+    };
+    expect(await getAlertNotificationPermission()).toBe('denied');
+    expect(await requestAlertNotificationPermission()).toBe('prompt');
+
+    (globalThis as { Notification?: unknown }).Notification = {
+      permission: 'default',
+      requestPermission: jest.fn().mockRejectedValue(new Error('blocked'))
+    };
+    expect(await getAlertNotificationPermission()).toBe('prompt');
+    expect(await requestAlertNotificationPermission()).toBe('denied');
+
+    (isDesktop as jest.Mock).mockImplementation(() => {
+      throw new Error('platform err');
+    });
+    expect(await getAlertNotificationPermission()).toBe('unsupported');
+    expect(await requestAlertNotificationPermission()).toBe('denied');
+  });
+});
