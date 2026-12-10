@@ -101,5 +101,6 @@ CREATE INDEX rate_limits_expiry ON rate_limits (reset_at);
 
 CREATE TABLE cron_locks (
   lock_name    TEXT PRIMARY KEY,
-  locked_until INTEGER NOT NULL
+  locked_until INTEGER NOT NULL,
+  lease_token  TEXT NOT NULL
 );

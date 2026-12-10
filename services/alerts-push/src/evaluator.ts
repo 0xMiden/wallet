@@ -45,6 +45,7 @@ const INBOX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DELIVERY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const CRON_LEASE_MS = 55_000;
 const ACTIVE_RULES_BATCH_LIMIT = 500;
+const PUSH_DISPATCH_CONCURRENCY = 8;
 
 function hyperliquidInfoUrl(network: string): string {
   return network === 'testnet' ? 'https://api.hyperliquid-testnet.xyz/info' : 'https://api.hyperliquid.xyz/info';
@@ -406,7 +407,8 @@ export async function dispatchEventToProfileDevices(
   const envelopesByDevice: Record<string, string> = {};
   let deliveredDevices = 0;
 
-  for (const device of devices) {
+  let nextDeviceIndex = 0;
+  const dispatchDevice = async (device: DeviceRecord): Promise<void> => {
     try {
       const envelope = encryptEnvelopeForDevice(
         {
@@ -420,9 +422,9 @@ export async function dispatchEventToProfileDevices(
       );
       envelopesByDevice[device.device_id] = envelope;
 
-      if (!device.push_token) continue;
+      if (!device.push_token) return;
       if (isDeviceSuppressedByQuietHours(device.quiet_hours_json, candidate.severity, nowMs)) {
-        continue;
+        return;
       }
 
       // Even in 'rich' mode, NEVER include numeric USD amounts, balances, sizes, PnL, or addresses on OS banners.
@@ -498,7 +500,15 @@ export async function dispatchEventToProfileDevices(
     } catch {
       // Isolate per-device crypto/transport errors so healthy devices and other rules are unaffected
     }
-  }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(PUSH_DISPATCH_CONCURRENCY, devices.length) }, async () => {
+      while (nextDeviceIndex < devices.length) {
+        const device = devices[nextDeviceIndex++]!;
+        await dispatchDevice(device);
+      }
+    })
+  );
 
   await db
     .prepare(
@@ -549,21 +559,26 @@ function matchesPctThreshold(direction: string, pct: number, threshold: number):
   );
 }
 
-async function acquireCronLease(db: D1Database, nowMs: number): Promise<boolean> {
+async function acquireCronLease(db: D1Database, nowMs: number): Promise<string | null> {
+  const leaseToken = crypto.randomUUID();
   const row = await db
     .prepare(
-      `INSERT INTO cron_locks (lock_name, locked_until) VALUES ('evaluator', ?)
-       ON CONFLICT(lock_name) DO UPDATE SET locked_until = excluded.locked_until
+      `INSERT INTO cron_locks (lock_name, locked_until, lease_token) VALUES ('evaluator', ?, ?)
+       ON CONFLICT(lock_name) DO UPDATE SET locked_until = excluded.locked_until, lease_token = excluded.lease_token
        WHERE cron_locks.locked_until <= ?
-       RETURNING lock_name`
+       RETURNING lease_token`
     )
-    .bind(nowMs + CRON_LEASE_MS, nowMs)
-    .first<{ lock_name: string }>();
-  return Boolean(row);
+    .bind(nowMs + CRON_LEASE_MS, leaseToken, nowMs)
+    .first<{ lease_token: string }>();
+  return row?.lease_token ?? null;
 }
 
-async function releaseCronLease(db: D1Database): Promise<void> {
-  await db.prepare("DELETE FROM cron_locks WHERE lock_name = 'evaluator'").run().catch(() => {});
+async function releaseCronLease(db: D1Database, leaseToken: string): Promise<void> {
+  await db
+    .prepare("DELETE FROM cron_locks WHERE lock_name = 'evaluator' AND lease_token = ?")
+    .bind(leaseToken)
+    .run()
+    .catch(() => {});
 }
 
 export async function evaluateActiveRules(
@@ -575,103 +590,206 @@ export async function evaluateActiveRules(
   fetchImpl: typeof fetch = fetch
 ): Promise<{ evaluated: number; triggered: number; hardDeleted: number; skippedLock?: boolean }> {
   const isManualOverrideRun = overrides !== undefined;
+  let leaseToken: string | null = null;
   if (!isManualOverrideRun) {
-    const acquired = await acquireCronLease(db, nowMs);
-    if (!acquired) {
+    leaseToken = await acquireCronLease(db, nowMs);
+    if (!leaseToken) {
       return { evaluated: 0, triggered: 0, hardDeleted: 0, skippedLock: true };
     }
   }
 
   try {
-    const rulesRes = await db
-      .prepare("SELECT * FROM rules WHERE status = 'active' AND EXISTS (SELECT 1 FROM devices WHERE devices.profile_id = rules.profile_id) ORDER BY profile_id, rule_id LIMIT ?")
-      .bind(ACTIVE_RULES_BATCH_LIMIT)
-      .all<RuleRecord>();
-    const rules = rulesRes.results ?? [];
-    const marketData = overrides ?? (rules.length > 0 ? await resolveCronMarketData(rules, fetchImpl, env, nowMs) : {});
-
     let triggered = 0;
     let hardDeleted = 0;
+    let evaluated = 0;
+    let cursor: { profileId: string; ruleId: string } | null = null;
+    while (true) {
+      const rulesRes: { results?: RuleRecord[] } = cursor
+        ? await db
+            .prepare(
+              "SELECT * FROM rules WHERE status = 'active' AND EXISTS (SELECT 1 FROM devices WHERE devices.profile_id = rules.profile_id) AND (profile_id > ? OR (profile_id = ? AND rule_id > ?)) ORDER BY profile_id, rule_id LIMIT ?"
+            )
+            .bind(cursor.profileId, cursor.profileId, cursor.ruleId, ACTIVE_RULES_BATCH_LIMIT)
+            .all<RuleRecord>()
+        : await db
+            .prepare(
+              "SELECT * FROM rules WHERE status = 'active' AND EXISTS (SELECT 1 FROM devices WHERE devices.profile_id = rules.profile_id) ORDER BY profile_id, rule_id LIMIT ?"
+            )
+            .bind(ACTIVE_RULES_BATCH_LIMIT)
+            .all<RuleRecord>();
+      const rules = rulesRes.results ?? [];
+      if (rules.length === 0) break;
+      const lastRule = rules[rules.length - 1]!;
+      cursor = { profileId: lastRule.profile_id, ruleId: lastRule.rule_id };
+      evaluated += rules.length;
+      const marketData = overrides ?? (await resolveCronMarketData(rules, fetchImpl, env, nowMs));
 
-    for (const rule of rules) {
-      try {
-        if (typeof rule.expires_at === 'number' && nowMs >= rule.expires_at) {
-          if (rule.kind === 'one_click_settlement') {
-            await db
-              .prepare('DELETE FROM rules WHERE profile_id = ? AND rule_id = ?')
-              .bind(rule.profile_id, rule.rule_id)
-              .run();
-            hardDeleted += 1;
-          } else {
-            await db
-              .prepare("UPDATE rules SET status = 'expired', updated_at = ? WHERE profile_id = ? AND rule_id = ?")
-              .bind(nowMs, rule.profile_id, rule.rule_id)
-              .run();
+      for (const rule of rules) {
+        try {
+          if (typeof rule.expires_at === 'number' && nowMs >= rule.expires_at) {
+            if (rule.kind === 'one_click_settlement') {
+              await db
+                .prepare('DELETE FROM rules WHERE profile_id = ? AND rule_id = ?')
+                .bind(rule.profile_id, rule.rule_id)
+                .run();
+              hardDeleted += 1;
+            } else {
+              await db
+                .prepare("UPDATE rules SET status = 'expired', updated_at = ? WHERE profile_id = ? AND rule_id = ?")
+                .bind(nowMs, rule.profile_id, rule.rule_id)
+                .run();
+            }
+            continue;
           }
-          continue;
-        }
 
-        if (typeof rule.snoozed_until === 'number' && nowMs < rule.snoozed_until) {
-          continue;
-        }
+          if (typeof rule.snoozed_until === 'number' && nowMs < rule.snoozed_until) {
+            continue;
+          }
 
-        const params = JSON.parse(rule.params_json) as Record<string, unknown>;
-        const insideCooldown =
-          typeof rule.last_fired_at === 'number' && nowMs - rule.last_fired_at < rule.cooldown_sec * 1000;
-        const net = rule.network === 'testnet' ? 'testnet' : 'mainnet';
+          const params = JSON.parse(rule.params_json) as Record<string, unknown>;
+          const insideCooldown =
+            typeof rule.last_fired_at === 'number' && nowMs - rule.last_fired_at < rule.cooldown_sec * 1000;
+          const net = rule.network === 'testnet' ? 'testnet' : 'mainnet';
 
-        if (rule.kind === 'one_click_settlement') {
-          const addr = String(params.depositAddress ?? '');
-          const status = marketData.oneClickStatuses?.[addr];
-          if (!status) continue;
-          if (TERMINAL_ONE_CLICK.has(status)) {
-            const route = params.rowId ? `/receive/near-intents/${String(params.rowId)}` : '/history?filter=pending';
+          if (rule.kind === 'one_click_settlement') {
+            const addr = String(params.depositAddress ?? '');
+            const status = marketData.oneClickStatuses?.[addr];
+            if (!status) continue;
+            if (TERMINAL_ONE_CLICK.has(status)) {
+              const route = params.rowId ? `/receive/near-intents/${String(params.rowId)}` : '/history?filter=pending';
+              await dispatchEventToProfileDevices(
+                db,
+                env,
+                {
+                  profileId: rule.profile_id,
+                  ruleId: rule.rule_id,
+                  kind: 'bridge_status',
+                  category: 'wallet',
+                  severity: status === 'FAILED' ? 'caution' : 'normal',
+                  redactedTitle: 'Bread',
+                  redactedBody: 'A cross-chain transfer update is ready.',
+                  detailedTitle: `Transfer ${status.toLowerCase()}`,
+                  detailedBody: 'Tap to view status in Activity.',
+                  route,
+                  primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
+                },
+                nowMs,
+                transports
+              );
+              await db
+                .prepare('DELETE FROM rules WHERE profile_id = ? AND rule_id = ?')
+                .bind(rule.profile_id, rule.rule_id)
+                .run();
+              triggered += 1;
+              hardDeleted += 1;
+            }
+            continue;
+          }
+
+          if (rule.kind === 'miden_notetag_wakeup') {
+            const prefix = Number(params.prefix);
+            if (marketData.matchedNoteTagPrefixes?.includes(prefix) && !insideCooldown) {
+              await dispatchEventToProfileDevices(
+                db,
+                env,
+                {
+                  profileId: rule.profile_id,
+                  ruleId: rule.rule_id,
+                  kind: 'wallet_note',
+                  category: 'wallet',
+                  severity: 'silent',
+                  redactedTitle: 'Bread',
+                  redactedBody: 'Syncing wallet state.',
+                  detailedTitle: 'New incoming note',
+                  detailedBody: 'Open Bread to sync and claim incoming notes.',
+                  route: '/receive'
+                },
+                nowMs,
+                transports
+              );
+              await db
+                .prepare('UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
+                .bind(nowMs, nowMs, rule.profile_id, rule.rule_id)
+                .run();
+              triggered += 1;
+            }
+            continue;
+          }
+
+          if (rule.kind === 'spot_price_target') {
+            const sym = String(params.symbol ?? '').toUpperCase();
+            const quote = marketData.spotPrices?.[sym];
+            if (!quote) continue;
+            const target = Number(params.targetPrice);
+            const repeat = Boolean(params.repeat);
+            const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, quote.price, rule.armed === 1, repeat);
+            if (!crossing.triggered) {
+              if (crossing.nextArmed !== (rule.armed === 1)) {
+                await db
+                  .prepare('UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
+                  .bind(crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id)
+                  .run();
+              }
+              continue;
+            }
+            if (insideCooldown) continue;
+            const tokenId = typeof params.tokenId === 'string' && params.tokenId ? params.tokenId : sym;
+            const route = `/token-detail/${tokenId}?action=trade&alertId=${rule.rule_id}`;
             await dispatchEventToProfileDevices(
               db,
               env,
               {
                 profileId: rule.profile_id,
                 ruleId: rule.rule_id,
-                kind: 'bridge_status',
-                category: 'wallet',
-                severity: status === 'FAILED' ? 'caution' : 'normal',
-                redactedTitle: 'Bread',
-                redactedBody: 'A cross-chain transfer update is ready.',
-                detailedTitle: `Transfer ${status.toLowerCase()}`,
-                detailedBody: 'Tap to view status in Activity.',
+                kind: 'price_target',
+                category: 'prices',
+                severity: 'normal',
+                redactedTitle: 'Bread Alert',
+                redactedBody: 'A price alert you set just triggered.',
+                detailedTitle: `${sym} crossed ${params.direction === 'below' ? 'below' : 'above'} ${target}`,
+                detailedBody: `${sym} is now ${quote.price} USD.`,
+                richPublicTitle: `${sym} price alert`,
+                richPublicBody: `${sym} crossed your configured threshold.`,
+                isPublicMarketAlert: true,
                 route,
-                primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
+                primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
               },
               nowMs,
               transports
             );
             await db
-              .prepare('DELETE FROM rules WHERE profile_id = ? AND rule_id = ?')
-              .bind(rule.profile_id, rule.rule_id)
+              .prepare('UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
+              .bind(repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id)
               .run();
             triggered += 1;
-            hardDeleted += 1;
+            continue;
           }
-          continue;
-        }
 
-        if (rule.kind === 'miden_notetag_wakeup') {
-          const prefix = Number(params.prefix);
-          if (marketData.matchedNoteTagPrefixes?.includes(prefix) && !insideCooldown) {
+          if (rule.kind === 'spot_pct_move_24h') {
+            const sym = String(params.symbol ?? '').toUpperCase();
+            const quote = marketData.spotPrices?.[sym];
+            if (!quote || quote.pct24h === undefined || insideCooldown) continue;
+            if (!matchesPctThreshold(String(params.direction ?? 'either'), quote.pct24h, Number(params.thresholdPct))) continue;
+            const tokenId = typeof params.tokenId === 'string' && params.tokenId ? params.tokenId : sym;
+            const route = `/token-detail/${tokenId}?action=trade&alertId=${rule.rule_id}`;
             await dispatchEventToProfileDevices(
               db,
               env,
               {
                 profileId: rule.profile_id,
                 ruleId: rule.rule_id,
-                kind: 'wallet_note',
-                category: 'wallet',
-                severity: 'silent',
-                redactedTitle: 'Bread',
-                redactedBody: 'Syncing wallet state.',
-                detailedTitle: 'New incoming note',
-                detailedBody: 'Open Bread to sync and claim incoming notes.',
-                route: '/receive'
+                kind: 'pct_move',
+                category: 'prices',
+                severity: 'normal',
+                redactedTitle: 'Bread Alert',
+                redactedBody: 'A 24h market move alert triggered.',
+                detailedTitle: `${sym} moved ${quote.pct24h >= 0 ? '+' : ''}${quote.pct24h.toFixed(1)}% in 24h`,
+                detailedBody: `${sym} is trading around ${quote.price} USD.`,
+                richPublicTitle: `${sym} 24h move alert`,
+                richPublicBody: `${sym} exceeded your 24h volatility threshold.`,
+                isPublicMarketAlert: true,
+                route,
+                primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
               },
               nowMs,
               transports
@@ -681,393 +799,308 @@ export async function evaluateActiveRules(
               .bind(nowMs, nowMs, rule.profile_id, rule.rule_id)
               .run();
             triggered += 1;
-          }
-          continue;
-        }
-
-        if (rule.kind === 'spot_price_target') {
-          const sym = String(params.symbol ?? '').toUpperCase();
-          const quote = marketData.spotPrices?.[sym];
-          if (!quote) continue;
-          const target = Number(params.targetPrice);
-          const repeat = Boolean(params.repeat);
-          const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, quote.price, rule.armed === 1, repeat);
-          if (!crossing.triggered) {
-            if (crossing.nextArmed !== (rule.armed === 1)) {
-              await db
-                .prepare('UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
-                .bind(crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id)
-                .run();
-            }
             continue;
           }
-          if (insideCooldown) continue;
-          const tokenId = typeof params.tokenId === 'string' && params.tokenId ? params.tokenId : sym;
-          const route = `/token-detail/${tokenId}?action=trade&alertId=${rule.rule_id}`;
-          await dispatchEventToProfileDevices(
-            db,
-            env,
-            {
-              profileId: rule.profile_id,
-              ruleId: rule.rule_id,
-              kind: 'price_target',
-              category: 'prices',
-              severity: 'normal',
-              redactedTitle: 'Bread Alert',
-              redactedBody: 'A price alert you set just triggered.',
-              detailedTitle: `${sym} crossed ${params.direction === 'below' ? 'below' : 'above'} ${target}`,
-              detailedBody: `${sym} is now ${quote.price} USD.`,
-              richPublicTitle: `${sym} price alert`,
-              richPublicBody: `${sym} crossed your configured threshold.`,
-              isPublicMarketAlert: true,
-              route,
-              primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
-            },
-            nowMs,
-            transports
-          );
-          await db
-            .prepare('UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
-            .bind(repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id)
-            .run();
-          triggered += 1;
-          continue;
-        }
 
-        if (rule.kind === 'spot_pct_move_24h') {
-          const sym = String(params.symbol ?? '').toUpperCase();
-          const quote = marketData.spotPrices?.[sym];
-          if (!quote || quote.pct24h === undefined || insideCooldown) continue;
-          if (!matchesPctThreshold(String(params.direction ?? 'either'), quote.pct24h, Number(params.thresholdPct))) continue;
-          const tokenId = typeof params.tokenId === 'string' && params.tokenId ? params.tokenId : sym;
-          const route = `/token-detail/${tokenId}?action=trade&alertId=${rule.rule_id}`;
-          await dispatchEventToProfileDevices(
-            db,
-            env,
-            {
-              profileId: rule.profile_id,
-              ruleId: rule.rule_id,
-              kind: 'pct_move',
-              category: 'prices',
-              severity: 'normal',
-              redactedTitle: 'Bread Alert',
-              redactedBody: 'A 24h market move alert triggered.',
-              detailedTitle: `${sym} moved ${quote.pct24h >= 0 ? '+' : ''}${quote.pct24h.toFixed(1)}% in 24h`,
-              detailedBody: `${sym} is trading around ${quote.price} USD.`,
-              richPublicTitle: `${sym} 24h move alert`,
-              richPublicBody: `${sym} exceeded your 24h volatility threshold.`,
-              isPublicMarketAlert: true,
-              route,
-              primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
-            },
-            nowMs,
-            transports
-          );
-          await db
-            .prepare('UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
-            .bind(nowMs, nowMs, rule.profile_id, rule.rule_id)
-            .run();
-          triggered += 1;
-          continue;
-        }
-
-        if (rule.kind === 'perps_price_target') {
-          const coin = String(params.coin ?? '').toUpperCase();
-          const mid = marketData.perpsMidsByNetwork?.[net]?.[coin] ?? marketData.perpsMids?.[coin];
-          if (mid === undefined) continue;
-          const target = Number(params.targetPrice);
-          const repeat = Boolean(params.repeat);
-          const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, mid, rule.armed === 1, repeat);
-          if (!crossing.triggered) {
-            if (crossing.nextArmed !== (rule.armed === 1)) {
-              await db
-                .prepare('UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
-                .bind(crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id)
-                .run();
-            }
-            continue;
-          }
-          if (insideCooldown) continue;
-          const route = `/perps/market/${coin}?action=trade&alertId=${rule.rule_id}`;
-          await dispatchEventToProfileDevices(
-            db,
-            env,
-            {
-              profileId: rule.profile_id,
-              ruleId: rule.rule_id,
-              kind: 'price_target',
-              category: 'perps',
-              severity: 'normal',
-              redactedTitle: 'Bread Alert',
-              redactedBody: 'A market price alert triggered.',
-              detailedTitle: `${coin}-PERP crossed ${target}`,
-              detailedBody: `${coin}-PERP mark price is ${mid} USD.`,
-              richPublicTitle: `${coin} market alert`,
-              richPublicBody: `${coin} crossed your target price.`,
-              isPublicMarketAlert: true,
-              route,
-              primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
-            },
-            nowMs,
-            transports
-          );
-          await db
-            .prepare('UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
-            .bind(repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id)
-            .run();
-          triggered += 1;
-          continue;
-        }
-
-        if (rule.kind === 'perps_pct_move_24h') {
-          const coin = String(params.coin ?? '').toUpperCase();
-          const pct24h = marketData.perpsPct24hByNetwork?.[net]?.[coin] ?? marketData.perpsPct24h?.[coin];
-          if (pct24h === undefined || insideCooldown) continue;
-          if (!matchesPctThreshold(String(params.direction ?? 'either'), pct24h, Number(params.thresholdPct))) continue;
-          const route = `/perps/market/${coin}?action=trade&alertId=${rule.rule_id}`;
-          await dispatchEventToProfileDevices(
-            db,
-            env,
-            {
-              profileId: rule.profile_id,
-              ruleId: rule.rule_id,
-              kind: 'pct_move',
-              category: 'perps',
-              severity: 'normal',
-              redactedTitle: 'Bread Alert',
-              redactedBody: 'A market volatility alert triggered.',
-              detailedTitle: `${coin}-PERP moved ${pct24h >= 0 ? '+' : ''}${pct24h.toFixed(1)}% in 24h`,
-              detailedBody: 'Tap to inspect perp market.',
-              richPublicTitle: `${coin} 24h move alert`,
-              richPublicBody: `${coin} exceeded your 24h move threshold.`,
-              isPublicMarketAlert: true,
-              route,
-              primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
-            },
-            nowMs,
-            transports
-          );
-          await db
-            .prepare('UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
-            .bind(nowMs, nowMs, rule.profile_id, rule.rule_id)
-            .run();
-          triggered += 1;
-          continue;
-        }
-
-        if (rule.kind === 'perps_margin_health') {
-          const burner = String(params.burnerAddress ?? '').toLowerCase();
-          const positions = marketData.perpsPositions?.[burner] ?? [];
-          for (const pos of positions) {
-            const urgentPct = Number(params.urgentDistancePct ?? 8);
-            const cautionPct = Number(params.cautionDistancePct ?? 15);
-            const dedupKey = `${rule.profile_id}:margin:${burner}:${pos.coin.toUpperCase()}`;
-            if (pos.distancePct >= cautionPct) {
-              // Position recovered above caution -> clear cooldown ledger so next drop re-notifies immediately
-              await db.prepare('DELETE FROM deliveries WHERE delivery_key = ?').bind(dedupKey).run();
+          if (rule.kind === 'perps_price_target') {
+            const coin = String(params.coin ?? '').toUpperCase();
+            const mid = marketData.perpsMidsByNetwork?.[net]?.[coin] ?? marketData.perpsMids?.[coin];
+            if (mid === undefined) continue;
+            const target = Number(params.targetPrice);
+            const repeat = Boolean(params.repeat);
+            const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, mid, rule.armed === 1, repeat);
+            if (!crossing.triggered) {
+              if (crossing.nextArmed !== (rule.armed === 1)) {
+                await db
+                  .prepare('UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
+                  .bind(crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id)
+                  .run();
+              }
               continue;
             }
-            const urgent = pos.distancePct < urgentPct;
-            const severity: AlertSeverity = urgent ? 'urgent' : 'caution';
-            const prev = await db
-              .prepare('SELECT severity, delivered_at FROM deliveries WHERE delivery_key = ?')
-              .bind(dedupKey)
-              .first<{ severity: AlertSeverity; delivered_at: number }>();
-            const escalated = prev?.severity === 'caution' && severity === 'urgent';
-            if (prev && !escalated && nowMs - prev.delivered_at < rule.cooldown_sec * 1000) continue;
-            const route = `/perps/position/${pos.coin.toUpperCase()}?action=add-margin`;
+            if (insideCooldown) continue;
+            const route = `/perps/market/${coin}?action=trade&alertId=${rule.rule_id}`;
             await dispatchEventToProfileDevices(
               db,
               env,
               {
                 profileId: rule.profile_id,
                 ruleId: rule.rule_id,
-                kind: urgent ? 'liquidation_urgent' : 'liquidation_caution',
-                category: 'perps',
-                severity,
-                redactedTitle: urgent ? 'Urgent position alert' : 'Position health alert',
-                redactedBody: urgent
-                  ? 'A leveraged position needs immediate margin review.'
-                  : 'A leveraged position is approaching its margin threshold.',
-                detailedTitle: `${pos.coin.toUpperCase()} liquidation ${urgent ? 'danger' : 'caution'} (${pos.distancePct.toFixed(1)}% away)`,
-                detailedBody: 'Tap Add Margin to protect your position.',
-                route,
-                primaryAction: { id: 'add_margin', labelKey: 'alertsActionAddMargin', fallbackLabel: 'Add Margin', route }
-              },
-              nowMs,
-              transports
-            );
-            await db
-              .prepare(
-                'INSERT INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(delivery_key) DO UPDATE SET severity = excluded.severity, delivered_at = excluded.delivered_at, expires_at = excluded.expires_at'
-              )
-              .bind(dedupKey, rule.profile_id, rule.rule_id, severity, nowMs, nowMs + DELIVERY_RETENTION_MS)
-              .run();
-            triggered += 1;
-          }
-          continue;
-        }
-
-        if (rule.kind === 'perps_fill') {
-          const burner = String(params.burnerAddress ?? '').toLowerCase();
-          const fills = marketData.perpsFills?.[burner] ?? [];
-          for (const fill of fills) {
-            const dedupKey = `${rule.profile_id}:perps_fill:${fill.tid}`;
-            const prev = await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first();
-            if (prev) continue;
-            const route = `/perps/market/${fill.coin.toUpperCase()}`;
-            await dispatchEventToProfileDevices(
-              db,
-              env,
-              {
-                profileId: rule.profile_id,
-                ruleId: rule.rule_id,
-                kind: 'perps_fill',
+                kind: 'price_target',
                 category: 'perps',
                 severity: 'normal',
-                redactedTitle: 'Bread',
-                redactedBody: 'Open Bread to view updated activity.',
-                detailedTitle: `${fill.coin.toUpperCase()} order executed`,
-                detailedBody: 'Tap Review to inspect fill details.',
+                redactedTitle: 'Bread Alert',
+                redactedBody: 'A market price alert triggered.',
+                detailedTitle: `${coin}-PERP crossed ${target}`,
+                detailedBody: `${coin}-PERP mark price is ${mid} USD.`,
+                richPublicTitle: `${coin} market alert`,
+                richPublicBody: `${coin} crossed your target price.`,
+                isPublicMarketAlert: true,
                 route,
-                primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
+                primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
               },
               nowMs,
               transports
             );
             await db
-              .prepare('INSERT INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-              .bind(dedupKey, rule.profile_id, rule.rule_id, 'normal', nowMs, nowMs + DELIVERY_RETENTION_MS)
+              .prepare('UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
+              .bind(repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id)
               .run();
             triggered += 1;
+            continue;
           }
-          continue;
-        }
 
-        if (rule.kind === 'prediction_odds_target') {
-          const outcomeId = Number(params.outcomeId);
-          const yesProb = marketData.predictionOdds?.[outcomeId];
-          if (yesProb === undefined) continue;
-          const side = Number(params.side ?? 0);
-          const sideProb = side === 0 ? yesProb : 100 - yesProb;
-          const rawTarget = Number(params.targetProbability);
-          const target = Number.isFinite(rawTarget)
-            ? rawTarget > 0 && rawTarget <= 1
-              ? rawTarget * 100
-              : rawTarget
-            : NaN;
-          const repeat = Boolean(params.repeat);
-          const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, sideProb, rule.armed === 1, repeat);
-          if (!crossing.triggered) {
-            if (crossing.nextArmed !== (rule.armed === 1)) {
+          if (rule.kind === 'perps_pct_move_24h') {
+            const coin = String(params.coin ?? '').toUpperCase();
+            const pct24h = marketData.perpsPct24hByNetwork?.[net]?.[coin] ?? marketData.perpsPct24h?.[coin];
+            if (pct24h === undefined || insideCooldown) continue;
+            if (!matchesPctThreshold(String(params.direction ?? 'either'), pct24h, Number(params.thresholdPct))) continue;
+            const route = `/perps/market/${coin}?action=trade&alertId=${rule.rule_id}`;
+            await dispatchEventToProfileDevices(
+              db,
+              env,
+              {
+                profileId: rule.profile_id,
+                ruleId: rule.rule_id,
+                kind: 'pct_move',
+                category: 'perps',
+                severity: 'normal',
+                redactedTitle: 'Bread Alert',
+                redactedBody: 'A market volatility alert triggered.',
+                detailedTitle: `${coin}-PERP moved ${pct24h >= 0 ? '+' : ''}${pct24h.toFixed(1)}% in 24h`,
+                detailedBody: 'Tap to inspect perp market.',
+                richPublicTitle: `${coin} 24h move alert`,
+                richPublicBody: `${coin} exceeded your 24h move threshold.`,
+                isPublicMarketAlert: true,
+                route,
+                primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
+              },
+              nowMs,
+              transports
+            );
+            await db
+              .prepare('UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
+              .bind(nowMs, nowMs, rule.profile_id, rule.rule_id)
+              .run();
+            triggered += 1;
+            continue;
+          }
+
+          if (rule.kind === 'perps_margin_health') {
+            const burner = String(params.burnerAddress ?? '').toLowerCase();
+            const positions = marketData.perpsPositions?.[burner] ?? [];
+            for (const pos of positions) {
+              const urgentPct = Number(params.urgentDistancePct ?? 8);
+              const cautionPct = Number(params.cautionDistancePct ?? 15);
+              const dedupKey = `${rule.profile_id}:margin:${burner}:${pos.coin.toUpperCase()}`;
+              if (pos.distancePct >= cautionPct) {
+                // Position recovered above caution -> clear cooldown ledger so next drop re-notifies immediately
+                await db.prepare('DELETE FROM deliveries WHERE delivery_key = ?').bind(dedupKey).run();
+                continue;
+              }
+              const urgent = pos.distancePct < urgentPct;
+              const severity: AlertSeverity = urgent ? 'urgent' : 'caution';
+              const prev = await db
+                .prepare('SELECT severity, delivered_at FROM deliveries WHERE delivery_key = ?')
+                .bind(dedupKey)
+                .first<{ severity: AlertSeverity; delivered_at: number }>();
+              const escalated = prev?.severity === 'caution' && severity === 'urgent';
+              if (prev && !escalated && nowMs - prev.delivered_at < rule.cooldown_sec * 1000) continue;
+              const route = `/perps/position/${pos.coin.toUpperCase()}?action=add-margin`;
+              await dispatchEventToProfileDevices(
+                db,
+                env,
+                {
+                  profileId: rule.profile_id,
+                  ruleId: rule.rule_id,
+                  kind: urgent ? 'liquidation_urgent' : 'liquidation_caution',
+                  category: 'perps',
+                  severity,
+                  redactedTitle: urgent ? 'Urgent position alert' : 'Position health alert',
+                  redactedBody: urgent
+                    ? 'A leveraged position needs immediate margin review.'
+                    : 'A leveraged position is approaching its margin threshold.',
+                  detailedTitle: `${pos.coin.toUpperCase()} liquidation ${urgent ? 'danger' : 'caution'} (${pos.distancePct.toFixed(1)}% away)`,
+                  detailedBody: 'Tap Add Margin to protect your position.',
+                  route,
+                  primaryAction: { id: 'add_margin', labelKey: 'alertsActionAddMargin', fallbackLabel: 'Add Margin', route }
+                },
+                nowMs,
+                transports
+              );
               await db
-                .prepare('UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
-                .bind(crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id)
+                .prepare(
+                  'INSERT INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(delivery_key) DO UPDATE SET severity = excluded.severity, delivered_at = excluded.delivered_at, expires_at = excluded.expires_at'
+                )
+                .bind(dedupKey, rule.profile_id, rule.rule_id, severity, nowMs, nowMs + DELIVERY_RETENTION_MS)
                 .run();
+              triggered += 1;
             }
             continue;
           }
-          if (insideCooldown) continue;
-          const eventId = Number(params.eventId ?? outcomeId);
-          const route = `/predictions/event/${eventId}?action=trade&side=${side}&alertId=${rule.rule_id}`;
-          await dispatchEventToProfileDevices(
-            db,
-            env,
-            {
-              profileId: rule.profile_id,
-              ruleId: rule.rule_id,
-              kind: 'prediction_odds',
-              category: 'predictions',
-              severity: 'normal',
-              redactedTitle: 'Bread Alert',
-              redactedBody: 'A prediction market odds alert triggered.',
-              detailedTitle: `${side === 0 ? 'Yes' : 'No'} odds crossed ${Math.round(target)}%`,
-              detailedBody: `Current probability: ${Math.round(sideProb)}%.`,
-              route,
-              primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
-            },
-            nowMs,
-            transports
-          );
-          await db
-            .prepare('UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
-            .bind(repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id)
-            .run();
-          triggered += 1;
-          continue;
-        }
 
-        if (rule.kind === 'prediction_fill') {
-          const burner = String(params.burnerAddress ?? '').toLowerCase();
-          const fills = marketData.predictionFills?.[burner] ?? [];
-          for (const fill of fills) {
-            const dedupKey = `${rule.profile_id}:pred_fill:${fill.tid}`;
-            if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first()) continue;
-            const route = `/predictions/event/${fill.outcomeId}`;
+          if (rule.kind === 'perps_fill') {
+            const burner = String(params.burnerAddress ?? '').toLowerCase();
+            const fills = marketData.perpsFills?.[burner] ?? [];
+            for (const fill of fills) {
+              const dedupKey = `${rule.profile_id}:perps_fill:${fill.tid}`;
+              const prev = await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first();
+              if (prev) continue;
+              const route = `/perps/market/${fill.coin.toUpperCase()}`;
+              await dispatchEventToProfileDevices(
+                db,
+                env,
+                {
+                  profileId: rule.profile_id,
+                  ruleId: rule.rule_id,
+                  kind: 'perps_fill',
+                  category: 'perps',
+                  severity: 'normal',
+                  redactedTitle: 'Bread',
+                  redactedBody: 'Open Bread to view updated activity.',
+                  detailedTitle: `${fill.coin.toUpperCase()} order executed`,
+                  detailedBody: 'Tap Review to inspect fill details.',
+                  route,
+                  primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
+                },
+                nowMs,
+                transports
+              );
+              await db
+                .prepare('INSERT INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+                .bind(dedupKey, rule.profile_id, rule.rule_id, 'normal', nowMs, nowMs + DELIVERY_RETENTION_MS)
+                .run();
+              triggered += 1;
+            }
+            continue;
+          }
+
+          if (rule.kind === 'prediction_odds_target') {
+            const outcomeId = Number(params.outcomeId);
+            const yesProb = marketData.predictionOdds?.[outcomeId];
+            if (yesProb === undefined) continue;
+            const side = Number(params.side ?? 0);
+            const sideProb = side === 0 ? yesProb : 100 - yesProb;
+            const rawTarget = Number(params.targetProbability);
+            const target = Number.isFinite(rawTarget)
+              ? rawTarget > 0 && rawTarget <= 1
+                ? rawTarget * 100
+                : rawTarget
+              : NaN;
+            const repeat = Boolean(params.repeat);
+            const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, sideProb, rule.armed === 1, repeat);
+            if (!crossing.triggered) {
+              if (crossing.nextArmed !== (rule.armed === 1)) {
+                await db
+                  .prepare('UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
+                  .bind(crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id)
+                  .run();
+              }
+              continue;
+            }
+            if (insideCooldown) continue;
+            const eventId = Number(params.eventId ?? outcomeId);
+            const route = `/predictions/event/${eventId}?action=trade&side=${side}&alertId=${rule.rule_id}`;
             await dispatchEventToProfileDevices(
               db,
               env,
               {
                 profileId: rule.profile_id,
                 ruleId: rule.rule_id,
-                kind: 'prediction_fill',
+                kind: 'prediction_odds',
                 category: 'predictions',
                 severity: 'normal',
-                redactedTitle: 'Bread',
-                redactedBody: 'Open Bread to review your outcome activity.',
-                detailedTitle: `Prediction #${fill.outcomeId} order filled`,
-                detailedBody: 'Tap Review to inspect outcome details.',
+                redactedTitle: 'Bread Alert',
+                redactedBody: 'A prediction market odds alert triggered.',
+                detailedTitle: `${side === 0 ? 'Yes' : 'No'} odds crossed ${Math.round(target)}%`,
+                detailedBody: `Current probability: ${Math.round(sideProb)}%.`,
                 route,
-                primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
+                primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
               },
               nowMs,
               transports
             );
             await db
-              .prepare('INSERT INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-              .bind(dedupKey, rule.profile_id, rule.rule_id, 'normal', nowMs, nowMs + DELIVERY_RETENTION_MS)
+              .prepare('UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?')
+              .bind(repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id)
               .run();
             triggered += 1;
+            continue;
           }
-          continue;
-        }
 
-        if (rule.kind === 'prediction_settlement') {
-          const held = Array.isArray(params.outcomeIds) ? params.outcomeIds.map(Number) : [];
-          for (const outcomeId of held) {
-            if (!marketData.settledOutcomes?.includes(outcomeId)) continue;
-            const dedupKey = `${rule.profile_id}:pred_settled:${outcomeId}`;
-            if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first()) continue;
-            const route = `/predictions/event/${outcomeId}`;
-            await dispatchEventToProfileDevices(
-              db,
-              env,
-              {
-                profileId: rule.profile_id,
-                ruleId: rule.rule_id,
-                kind: 'prediction_settled',
-                category: 'predictions',
-                severity: 'normal',
-                redactedTitle: 'Bread',
-                redactedBody: 'Open Bread to check your settled outcome.',
-                detailedTitle: `Outcome #${outcomeId} settled`,
-                detailedBody: 'Tap to review settlement status.',
-                route,
-                primaryAction: { id: 'claim', labelKey: 'alertsActionViewMarket', fallbackLabel: 'View Market', route }
-              },
-              nowMs,
-              transports
-            );
-            await db
-              .prepare('INSERT INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-              .bind(dedupKey, rule.profile_id, rule.rule_id, 'normal', nowMs, nowMs + DELIVERY_RETENTION_MS)
-              .run();
-            triggered += 1;
+          if (rule.kind === 'prediction_fill') {
+            const burner = String(params.burnerAddress ?? '').toLowerCase();
+            const fills = marketData.predictionFills?.[burner] ?? [];
+            for (const fill of fills) {
+              const dedupKey = `${rule.profile_id}:pred_fill:${fill.tid}`;
+              if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first()) continue;
+              const route = `/predictions/event/${fill.outcomeId}`;
+              await dispatchEventToProfileDevices(
+                db,
+                env,
+                {
+                  profileId: rule.profile_id,
+                  ruleId: rule.rule_id,
+                  kind: 'prediction_fill',
+                  category: 'predictions',
+                  severity: 'normal',
+                  redactedTitle: 'Bread',
+                  redactedBody: 'Open Bread to review your outcome activity.',
+                  detailedTitle: `Prediction #${fill.outcomeId} order filled`,
+                  detailedBody: 'Tap Review to inspect outcome details.',
+                  route,
+                  primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
+                },
+                nowMs,
+                transports
+              );
+              await db
+                .prepare('INSERT INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+                .bind(dedupKey, rule.profile_id, rule.rule_id, 'normal', nowMs, nowMs + DELIVERY_RETENTION_MS)
+                .run();
+              triggered += 1;
+            }
+            continue;
           }
+
+          if (rule.kind === 'prediction_settlement') {
+            const held = Array.isArray(params.outcomeIds) ? params.outcomeIds.map(Number) : [];
+            for (const outcomeId of held) {
+              if (!marketData.settledOutcomes?.includes(outcomeId)) continue;
+              const dedupKey = `${rule.profile_id}:pred_settled:${outcomeId}`;
+              if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first()) continue;
+              const route = `/predictions/event/${outcomeId}`;
+              await dispatchEventToProfileDevices(
+                db,
+                env,
+                {
+                  profileId: rule.profile_id,
+                  ruleId: rule.rule_id,
+                  kind: 'prediction_settled',
+                  category: 'predictions',
+                  severity: 'normal',
+                  redactedTitle: 'Bread',
+                  redactedBody: 'Open Bread to check your settled outcome.',
+                  detailedTitle: `Outcome #${outcomeId} settled`,
+                  detailedBody: 'Tap to review settlement status.',
+                  route,
+                  primaryAction: { id: 'claim', labelKey: 'alertsActionViewMarket', fallbackLabel: 'View Market', route }
+                },
+                nowMs,
+                transports
+              );
+              await db
+                .prepare('INSERT INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+                .bind(dedupKey, rule.profile_id, rule.rule_id, 'normal', nowMs, nowMs + DELIVERY_RETENTION_MS)
+                .run();
+              triggered += 1;
+            }
+          }
+        } catch {
+          // Isolate malformed or failing individual rules so one bad rule never breaks cron evaluation
         }
-      } catch {
-        // Isolate malformed or failing individual rules so one bad rule never breaks cron evaluation
       }
+      if (rules.length < ACTIVE_RULES_BATCH_LIMIT) break;
     }
 
     // Bounded retention sweeps for inbox_events, deliveries, and rate_limits
@@ -1090,10 +1123,10 @@ export async function evaluateActiveRules(
       .bind(nowMs)
       .run();
 
-    return { evaluated: rules.length, triggered, hardDeleted };
+    return { evaluated, triggered, hardDeleted };
   } finally {
-    if (!isManualOverrideRun) {
-      await releaseCronLease(db);
+    if (leaseToken) {
+      await releaseCronLease(db, leaseToken);
     }
   }
 }

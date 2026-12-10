@@ -21,6 +21,7 @@ export type ApnsTransport = (url: string, init: RequestInit) => Promise<Response
 
 const encoder = new TextEncoder();
 const APNS_JWT_TTL_SEC = 45 * 60;
+const PUSH_FETCH_TIMEOUT_MS = 8_000;
 let cachedApnsJwt: { cacheKey: string; jwt: string; expiresAtSec: number } | null = null;
 
 function apnsCategory(category: string, kind?: string): string {
@@ -119,7 +120,8 @@ export async function sendApnsPush(
       'apns-priority': isSilent ? '5' : '10',
       'content-type': 'application/json'
     },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS)
   });
 
   let errBody = '';

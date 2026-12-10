@@ -997,4 +997,115 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(orphanEval.triggered).toBe(0);
     expect(orphanEval.evaluated).toBe(0);
   });
+
+  it('paginates active rules past 500 and keeps newer cron lease intact when a slow prior run exits', async () => {
+    const id = makeIdentity(92);
+    const auth = await loginAs(id);
+    const dev = makeDeviceE2eeKeyPair();
+    await req(
+      'PUT',
+      '/v1/devices',
+      { deviceId: 'batch_dev_1', platform: 'ios', privacyMode: 'private', e2eePublicKey: dev.publicKeyB64Url },
+      auth.accessToken
+    );
+
+    // Seed 505 active rules directly across batch boundaries; the 505th rule (alphabetically last) must evaluate
+    for (let i = 0; i < 505; i++) {
+      const rid = `rule_${String(i).padStart(4, '0')}`;
+      const params =
+        i === 504
+          ? '{"symbol":"BTC","direction":"above","targetPrice":"100"}'
+          : '{"symbol":"BTC","direction":"above","targetPrice":"9999999"}';
+      d1.db
+        .prepare(
+          "INSERT INTO rules (profile_id, rule_id, kind, category, network, status, params_json, cooldown_sec, armed, created_at, updated_at) VALUES (?, ?, 'spot_price_target', 'prices', 'mainnet', 'active', ?, 60, 1, ?, ?)"
+        )
+        .run(auth.profileId, rid, params, nowMs, nowMs);
+    }
+
+    const batchEval = await evaluateActiveRules(
+      d1,
+      env,
+      { spotPrices: { BTC: { price: 50_000 } } },
+      nowMs + 5000,
+      transports
+    );
+    expect(batchEval.evaluated).toBe(505);
+    expect(batchEval.triggered).toBe(1);
+
+    // Slow run A acquires lease at T0; lease expires at T0+60s so run B acquires a new lease;
+    // when run A finishes inside run B's window, run C MUST still see skippedLock=true.
+    let releaseSlowA!: () => void;
+    let releaseSlowB!: () => void;
+    const gateA = new Promise<void>(resolve => {
+      releaseSlowA = resolve;
+    });
+    const gateB = new Promise<void>(resolve => {
+      releaseSlowB = resolve;
+    });
+    let runAEntered = false;
+    let runBEntered = false;
+    const slowFetchA = (async () => {
+      runAEntered = true;
+      await gateA;
+      return new Response('{}', { status: 500 });
+    }) as typeof fetch;
+    const slowFetchB = (async () => {
+      runBEntered = true;
+      await gateB;
+      return new Response('{}', { status: 500 });
+    }) as typeof fetch;
+
+    d1.db
+      .prepare("UPDATE rules SET params_json = '{\"symbol\":\"BTC\",\"direction\":\"above\",\"targetPrice\":\"9999999\"}' WHERE rule_id = 'rule_0504'")
+      .run();
+    const pRunA = evaluateActiveRules(d1, env, undefined, nowMs + 10_000, transports, slowFetchA);
+    await new Promise(r => setTimeout(r, 20));
+    expect(runAEntered).toBe(true);
+    const pRunB = evaluateActiveRules(d1, env, undefined, nowMs + 70_000, transports, slowFetchB);
+    await new Promise(r => setTimeout(r, 20));
+    expect(runBEntered).toBe(true);
+
+    releaseSlowA();
+    await pRunA;
+
+    const runC = await evaluateActiveRules(d1, env, undefined, nowMs + 71_000, transports, slowFetchB);
+    expect(runC.skippedLock).toBe(true);
+
+    releaseSlowB();
+    await pRunB;
+
+    // Also verify APNs & FCM transports receive an AbortSignal timeout & bounded multi-device dispatch completes cleanly
+    const seenSignals: boolean[] = [];
+    const checkedTransports = {
+      apns: async (url: string, init: RequestInit) => {
+        seenSignals.push(init.signal instanceof AbortSignal);
+        return transports.apns!(url, init);
+      },
+      fcm: async (url: string, init: RequestInit) => {
+        seenSignals.push(init.signal instanceof AbortSignal);
+        return transports.fcm!(url, init);
+      }
+    };
+    await req(
+      'PUT',
+      '/v1/devices',
+      { deviceId: 'batch_dev_fcm', platform: 'android', privacyMode: 'private', e2eePublicKey: dev.publicKeyB64Url, pushToken: VALID_FCM_TOKEN },
+      auth.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/devices',
+      { deviceId: 'batch_dev_apns', platform: 'ios', privacyMode: 'private', e2eePublicKey: dev.publicKeyB64Url, pushToken: VALID_APNS_TOKEN_A },
+      auth.accessToken
+    );
+    d1.db
+      .prepare(
+        "UPDATE rules SET status = 'active', armed = 1, last_fired_at = NULL, params_json = '{\"symbol\":\"BTC\",\"direction\":\"above\",\"targetPrice\":\"100\"}' WHERE rule_id = 'rule_0504'"
+      )
+      .run();
+    await evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: 50_000 } } }, nowMs + 80_000, checkedTransports);
+    expect(seenSignals.length).toBeGreaterThanOrEqual(2);
+    expect(seenSignals.every(Boolean)).toBe(true);
+  });
 });

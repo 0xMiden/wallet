@@ -20,6 +20,7 @@ export interface FcmDispatchMessage {
 export type FcmTransport = (url: string, init: RequestInit) => Promise<Response>;
 
 const encoder = new TextEncoder();
+const PUSH_FETCH_TIMEOUT_MS = 8_000;
 let cachedOAuthToken: { cacheKey: string; token: string; expiresAtSec: number } | null = null;
 
 interface GoogleServiceAccount {
@@ -61,7 +62,8 @@ async function fetchGoogleAccessToken(sa: GoogleServiceAccount, transport: FcmTr
   const tokenRes = await transport('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${encodeURIComponent(assertion)}`
+    body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${encodeURIComponent(assertion)}`,
+    signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS)
   });
   if (!tokenRes.ok) throw new Error(`Google OAuth token exchange failed: ${tokenRes.status}`);
   const tokenJson = (await tokenRes.json()) as { access_token?: string; expires_in?: number };
@@ -114,7 +116,8 @@ export async function sendFcmPush(
       authorization: `Bearer ${accessToken}`,
       'content-type': 'application/json'
     },
-    body: JSON.stringify({ message: messagePayload })
+    body: JSON.stringify({ message: messagePayload }),
+    signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS)
   });
 
   let errBody = '';
