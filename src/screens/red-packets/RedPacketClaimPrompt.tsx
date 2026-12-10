@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useSyncExternalStore } from 'react';
+import React, { FC, useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -42,7 +42,8 @@ export const RedPacketClaimPrompt: FC = () => {
     getPendingCreateRedPacketRoute
   );
 
-  useEffect(() => startClaimLinkCapture(), []);
+  // Synchronously capture incoming `#v=1&p=` before `<PageRouter />`'s fallback `<Redirect to="/" />` replaces the hash.
+  useLayoutEffect(() => startClaimLinkCapture(), []);
 
   const rootView = resolveRootView({ locked, ready, hydrated, finishingOnboarding });
   const walletOpen = rootView === 'app' && !rotationGated && !OUTSIDE_WALLET_SHELL_ROUTES.has(pathname);

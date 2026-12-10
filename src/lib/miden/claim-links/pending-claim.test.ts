@@ -317,4 +317,24 @@ describe('pending-claim link store & capture', () => {
     clearPendingCreateRedPacketRoute();
     expect(getPendingCreateRedPacketRoute()).toBe(false);
   });
+
+  it('captures #v=1&p= on popstate in capture phase even before a bubble-phase listener resets the hash', async () => {
+    __resetPendingClaimLinksForTest();
+    sessionStorage.clear();
+    const stop = startClaimLinkCapture();
+
+    const bubbleReset = () => {
+      window.history.replaceState(null, '', '/fullpage.html#/');
+    };
+    window.addEventListener('popstate', bubbleReset);
+    try {
+      window.history.replaceState(null, '', `/fullpage.html${new URL(LINK).hash}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      await flushPromises();
+      expect(getPendingClaimLink()?.url).toBe(LINK);
+    } finally {
+      window.removeEventListener('popstate', bubbleReset);
+      stop();
+    }
+  });
 });

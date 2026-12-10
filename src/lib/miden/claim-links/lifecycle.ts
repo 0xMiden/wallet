@@ -384,23 +384,30 @@ export async function buildClaimPacketSlotRequest(params: BuildClaimPacketSlotRe
         throw new ClaimPacketPayloadError('Derived slot material lacked secretWord');
       }
 
-      const builder =
-        params.client && params.accountId
-          ? await feeAwareRequestBuilder(
-              params.client,
-              walletAccountIdToSdk(params.accountId).toString(),
-              randomFeeSalt()
-            )
-          : new TransactionRequestBuilder();
-      const agedBuilder =
-        typeof builder.withExpirationDelta === 'function' ? builder.withExpirationDelta(180) : builder;
-
-      const request = agedBuilder
-        .withInputNotes(new NoteAndArgsArray([new NoteAndArgs(reconstructed.note, reconstructed.secretWord)]))
-        .build();
-
       const u64s = reconstructed.secretWord.toU64s();
       const secretWordBytes32 = limbsToBytes32([u64s[0] ?? 0n, u64s[1] ?? 0n, u64s[2] ?? 0n, u64s[3] ?? 0n]);
+      let request: ReturnType<TransactionRequestBuilder['build']>;
+      try {
+        const builder =
+          params.client && params.accountId
+            ? await feeAwareRequestBuilder(
+                params.client,
+                walletAccountIdToSdk(params.accountId).toString(),
+                randomFeeSalt()
+              )
+            : new TransactionRequestBuilder();
+        const agedBuilder =
+          typeof builder.withExpirationDelta === 'function' ? builder.withExpirationDelta(180) : builder;
+
+        // Read `secretWord` limbs before `new NoteAndArgs(...)` moves WASM ownership of the `Word`.
+        request = agedBuilder
+          .withInputNotes(new NoteAndArgsArray([new NoteAndArgs(reconstructed.note, reconstructed.secretWord)]))
+          .build();
+      } catch (buildError) {
+        secretWordBytes32.fill(0);
+        throw buildError;
+      }
+
       if (params.ephemeralTokenId) {
         setEphemeralClaimSecret(params.ephemeralTokenId, secretWordBytes32);
       }
@@ -445,10 +452,7 @@ export async function buildConsumeClaimRequestFromLink(params: {
     throw new ClaimPacketPayloadError('Missing ephemeral claim secret for secret claim transaction');
   }
 
-  const noteArgWord = isReclaim
-    ? new Word(BigUint64Array.from([0n, 0n, 0n, 0n]))
-    : hex32ToWord(bytesToHex(params.secretWordBytes32!));
-
+  const secretHex = isReclaim ? undefined : bytesToHex(params.secretWordBytes32!);
   for (const link of params.slots) {
     const reconstructed = await reconstructPacketSlotForReclaim({
       slot: {
@@ -464,6 +468,8 @@ export async function buildConsumeClaimRequestFromLink(params: {
       feeDustFaucetId: link.feeDustFaucetId,
       reclaimHeight: link.reclaimHeight
     });
+    // Construct a fresh `Word` per slot because `new NoteAndArgs(...)` moves WASM ownership.
+    const noteArgWord = isReclaim ? new Word(BigUint64Array.from([0n, 0n, 0n, 0n])) : hex32ToWord(secretHex!);
     noteAndArgs.push(new NoteAndArgs(reconstructed.note, noteArgWord));
   }
 
@@ -509,7 +515,6 @@ export async function buildReclaimPacketRequest(params: {
   }
 
   await ensureSdkWasmReady();
-  const zeroWord = new Word(BigUint64Array.from([0n, 0n, 0n, 0n]));
   const noteAndArgs: NoteAndArgs[] = [];
   const noteIds: string[] = [];
 
@@ -523,7 +528,8 @@ export async function buildReclaimPacketRequest(params: {
       reclaimHeight: packet.reclaimHeight
     });
     noteIds.push(reconstructed.noteId);
-    noteAndArgs.push(new NoteAndArgs(reconstructed.note, zeroWord));
+    // Construct a fresh `Word` per slot because `new NoteAndArgs(...)` moves WASM ownership.
+    noteAndArgs.push(new NoteAndArgs(reconstructed.note, new Word(BigUint64Array.from([0n, 0n, 0n, 0n]))));
   }
 
   const builder =

@@ -239,7 +239,9 @@ export function startClaimLinkCapture(): () => void {
     checkWebLocationHash();
     const onHashChange = () => checkWebLocationHash();
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('hashchange', onHashChange);
+      // Capture phase runs before Woozie's bubble-phase popstate/Redirect rewrites an unrecognized `#v=1&p=` hash to `#/`.
+      window.addEventListener('popstate', onHashChange, true);
+      window.addEventListener('hashchange', onHashChange, true);
     }
 
     Promise.resolve(App.addListener('appUrlOpen', event => acceptClaimLink(event.url)))
@@ -264,7 +266,8 @@ export function startClaimLinkCapture(): () => void {
         listenerHandle = null;
       }
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-        window.removeEventListener('hashchange', onHashChange);
+        window.removeEventListener('popstate', onHashChange, true);
+        window.removeEventListener('hashchange', onHashChange, true);
       }
     };
   }
