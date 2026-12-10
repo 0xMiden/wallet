@@ -15,9 +15,6 @@ jobs:
     env:
       E2E_NETWORK: mainnet
       E2E_HEADLESS: '1'
-      MARKETS_WALKTHROUGH_FRAMES: ${{ runner.temp }}/markets-recording/frames
-      MARKETS_WALKTHROUGH_PROGRESS: ${{ runner.temp }}/markets-recording/progress
-      E2E_PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/markets-recording/test-results
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -42,6 +39,9 @@ jobs:
       - name: Walk through the Markets screens
         env:
           E2E_MAINNET_PLAIN_SEED: ${{ secrets.E2E_MAINNET_PLAIN_SEED }}
+          MARKETS_WALKTHROUGH_FRAMES: ${{ runner.temp }}/markets-recording/frames
+          MARKETS_WALKTHROUGH_PROGRESS: ${{ runner.temp }}/markets-recording/progress
+          E2E_PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/markets-recording/test-results
         run: |
           umask 077
           mkdir -p "$RUNNER_TEMP/markets-recording"
@@ -62,7 +62,7 @@ jobs:
         run: |
           umask 077
           capture="$RUNNER_TEMP/markets-recording"
-          ffmpeg -hide_banner -loglevel error -framerate 12 -i "$MARKETS_WALKTHROUGH_FRAMES/%05d.jpg" \
+          ffmpeg -hide_banner -loglevel error -framerate 12 -i "$capture/frames/%05d.jpg" \
             -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$capture/bread-markets-mainnet.mp4"
           ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,duration -of json \
             "$capture/bread-markets-mainnet.mp4" | jq -e '.streams | length == 1 and all(.[];
