@@ -196,7 +196,7 @@ it('gates command-rewards-pill on Mainnet + rewards store hydration without flas
   });
   useRewardsStore.setState({ isHydrated: false, state: null, quests: [] });
 
-  render(
+  const { rerender } = render(
     <Dialog.Root>
       <CommandHeader scope={mainnetScope} />
     </Dialog.Root>
@@ -215,6 +215,22 @@ it('gates command-rewards-pill on Mainnet + rewards store hydration without flas
   const pill = screen.getByTestId('command-rewards-pill');
   expect(pill).toBeInTheDocument();
   expect(pill).toHaveTextContent('rewardsTitleSilver');
+
+  // Hydrated + ready config + matching identity on non-Mainnet still keeps the pill absent.
+  effectiveNetwork = 'testnet';
+  effectiveRpc = 'https://test.rpc.private';
+  useWalletStore.setState({
+    status: WalletStatus.Ready,
+    currentAccount: personal,
+    networks,
+    selectedNetworkId: 'testnet'
+  });
+  rerender(
+    <Dialog.Root>
+      <CommandHeader scope={personalScope} />
+    </Dialog.Root>
+  );
+  expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
 });
 
 it('hides command-rewards-pill after hydration when rewards are disabled or a custom endpoint override is active', () => {
