@@ -5,6 +5,10 @@ import { OPEN_LINK_SESSION_KEYS } from 'lib/dapp-browser/open-link-keys';
 import { EXPLORE_CONFIG_FLOOR_KEY } from 'lib/explore-config/floor-key';
 import { preparePlatformCredentialWipeInTurn } from 'lib/miden/back/platform-unlock-store';
 import { clearEphemeralClaimSecrets } from 'lib/miden/claim-links/ephemeral-secrets';
+import {
+  discardPendingClaimLinksForWalletReplacement,
+  PENDING_CLAIM_TAKEN_KEY
+} from 'lib/miden/claim-links/pending-claim';
 import { clearStagedIMessagePackets } from 'lib/miden/claim-links/share';
 import { inStorageTurn, rereadStorageCache } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
@@ -186,6 +190,7 @@ export async function resetStorageDestructive({
   // The reload after it would hold again the request links Bread held for the wallet it removes. On desktop the
   // key-value clear empties localStorage, and the extension's service worker has none.
   if (isMobile()) localStorage.removeItem(BREAD_CONNECT_QUEUE_KEY);
+  discardPendingClaimLinksForWalletReplacement();
   clearEphemeralClaimSecrets();
   void clearStagedIMessagePackets();
   await clearPlatformKeyValueStorage(keepEndpointOverride ? PRESERVED_STORAGE_KEYS : DEVELOPER_RESET_KEPT_KEYS);
@@ -209,14 +214,15 @@ export async function resetStorageDestructive({
 // The recovery page's own wipe. On desktop localStorage is also the key-value store, so it keeps
 // what a wallet-setup reset keeps, and re-reads the cache as every other wipe does; on the extension
 // and mobile those names are not in it, and the re-read finds nothing changed. sessionStorage keeps
-// open-link's and Bread Connect's records, because the platform keeps reporting the launch link for the rest of the
-// app session. The badge storage turn stays held across that localStorage snapshot and removal, the
+// open-link's and Bread Connect's records and claim-link digests because the platform keeps reporting the launch
+// link for the rest of the app session. The badge storage turn stays held across that localStorage snapshot and removal, the
 // session-storage removal, the cache re-read and the clear announcement.
 async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackupCache: boolean): Promise<void> {
+  discardPendingClaimLinksForWalletReplacement();
   await inStorageTurn(BADGE_STORAGE_KEY, async () => {
     try {
       removeLocalStorageExcept(PRESERVED_STORAGE_KEYS, preserveDesktopKeys);
-      removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS]);
+      removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS, PENDING_CLAIM_TAKEN_KEY]);
     } finally {
       if (clearBackupCache) {
         onBackupStorageCleared();

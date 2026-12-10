@@ -1,4 +1,9 @@
 import { App } from '@capacitor/app';
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
+
+import { hasExtensionRuntime } from 'lib/platform';
+import { PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
 
 import { DEFAULT_CLAIM_LINK_BASE_URL, parseClaimLinkUrl } from './payload';
 import type { ParsedClaimLinkPayload } from './types';
@@ -20,13 +25,19 @@ type Listener = () => void;
 const listeners = new Set<Listener>();
 let pending: PendingClaimLink | null | undefined;
 let pendingCreateRoute = false;
-let lastUrl: string | null = null;
+let lastDigest: string | null = null;
 let lastAt = 0;
+let discardGeneration = 0;
 let stopCapture: (() => void) | null = null;
 let captureRefs = 0;
 
 const SCHEME_CLAIM_REGEX = /^com\.miden\.wallet:\/\/([^/?#]+)([^?#]*)(#.*)?$/i;
 const SCHEME_CREATE_REGEX = /^com\.miden\.wallet:\/\/([^/?#]+)([^?#]*)(?:\?[^#]*)?(#.*)?$/i;
+const CLAIM_DIGEST_REGEX = /^[0-9a-f]{64}$/;
+
+function claimDigest(url: string): string {
+  return bytesToHex(sha256(utf8ToBytes(url)));
+}
 
 function readStorage(key: string): string | null {
   try {
@@ -52,7 +63,19 @@ function readTakenList(): string[] {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return parsed.filter((item): item is string => typeof item === 'string');
+      const history = new Set<string>();
+      for (const item of parsed) {
+        if (typeof item !== 'string') continue;
+        const legacy = CLAIM_DIGEST_REGEX.test(item) ? null : parseIncomingClaimUrl(item);
+        const digest = legacy ? claimDigest(legacy.url) : item;
+        if (!CLAIM_DIGEST_REGEX.test(digest)) continue;
+        history.delete(digest);
+        history.add(digest);
+      }
+      const digests = [...history].slice(-MAX_TAKEN_HISTORY);
+      const migrated = JSON.stringify(digests);
+      if (migrated !== raw) writeStorage(PENDING_CLAIM_TAKEN_KEY, migrated);
+      return digests;
     }
   } catch {
     // Rewrite corrupted taken list below.
@@ -61,17 +84,17 @@ function readTakenList(): string[] {
   return [];
 }
 
-function recordTaken(url: string): void {
-  const existing = readTakenList().filter(item => item !== url);
-  existing.push(url);
+function recordTaken(digest: string): void {
+  const existing = readTakenList().filter(item => item !== digest);
+  existing.push(digest);
   if (existing.length > MAX_TAKEN_HISTORY) {
     existing.splice(0, existing.length - MAX_TAKEN_HISTORY);
   }
   writeStorage(PENDING_CLAIM_TAKEN_KEY, JSON.stringify(existing));
 }
 
-function unmarkTaken(url: string): void {
-  const filtered = readTakenList().filter(item => item !== url);
+function unmarkTaken(digest: string): void {
+  const filtered = readTakenList().filter(item => item !== digest);
   writeStorage(PENDING_CLAIM_TAKEN_KEY, filtered.length > 0 ? JSON.stringify(filtered) : null);
 }
 
@@ -142,6 +165,7 @@ export function parseIncomingClaimUrl(raw: string): PendingClaimLink | null {
 
 function hydratePending(): PendingClaimLink | null {
   if (pending !== undefined) return pending;
+  readTakenList();
   const stored = readStorage(PENDING_CLAIM_LINK_KEY);
   const parsed = stored ? parseIncomingClaimUrl(stored) : null;
   if (stored && !parsed) writeStorage(PENDING_CLAIM_LINK_KEY, null);
@@ -166,7 +190,11 @@ export function subscribePendingClaimLink(listener: Listener): () => void {
 }
 
 /** Accepts an incoming claim URL or iMessage composer create URL if valid. */
-export function acceptClaimLink(rawUrl: string, now = Date.now(), options?: { fromLaunch?: boolean }): boolean {
+export function acceptClaimLink(
+  rawUrl: string,
+  now = Date.now(),
+  options?: { fromLaunch?: boolean; fromPageLoad?: boolean }
+): boolean {
   if (isRedPacketsCreateDeepLink(rawUrl)) {
     pendingCreateRoute = true;
     notify();
@@ -175,24 +203,23 @@ export function acceptClaimLink(rawUrl: string, now = Date.now(), options?: { fr
   const parsed = parseIncomingClaimUrl(rawUrl);
   if (!parsed) return false;
 
+  const digest = claimDigest(parsed.url);
   const current = hydratePending();
-  if (options?.fromLaunch) {
-    if (current !== null) {
-      // Launch link arrived after a newer live link; suppress re-offering on reload once live link is taken.
-      recordTaken(parsed.url);
-      return false;
-    }
-    if (readTakenList().includes(parsed.url)) return false;
+  if (options?.fromLaunch && current !== null) {
+    // Launch link arrived after a newer live link; suppress re-offering on reload once live link is taken.
+    recordTaken(digest);
+    return false;
   }
+  if ((options?.fromLaunch || options?.fromPageLoad) && readTakenList().includes(digest)) return false;
 
-  if (parsed.url === lastUrl && now - lastAt < DEDUPE_MS) return false;
+  if (digest === lastDigest && now - lastAt < DEDUPE_MS) return false;
 
   if (current && current.url !== parsed.url) {
-    recordTaken(current.url);
+    recordTaken(claimDigest(current.url));
   }
-  unmarkTaken(parsed.url);
+  unmarkTaken(digest);
 
-  lastUrl = parsed.url;
+  lastDigest = digest;
   lastAt = now;
   pending = parsed;
   writeStorage(PENDING_CLAIM_LINK_KEY, parsed.url);
@@ -206,7 +233,7 @@ export function takePendingClaimLink(): PendingClaimLink | null {
   if (!current) return null;
   pending = null;
   writeStorage(PENDING_CLAIM_LINK_KEY, null);
-  recordTaken(current.url);
+  recordTaken(claimDigest(current.url));
   notify();
   return current;
 }
@@ -215,18 +242,31 @@ export function clearPendingClaimLink(): void {
   void takePendingClaimLink();
 }
 
+export function discardPendingClaimLinksForWalletReplacement(): void {
+  const current = hydratePending();
+  if (current) recordTaken(claimDigest(current.url));
+  discardGeneration += 1;
+  const changed = current !== null || pendingCreateRoute;
+  pending = null;
+  pendingCreateRoute = false;
+  lastDigest = null;
+  lastAt = 0;
+  if (readStorage(PENDING_CLAIM_LINK_KEY) !== null) writeStorage(PENDING_CLAIM_LINK_KEY, null);
+  if (changed) notify();
+}
+
 const WEB_CLAIM_PATH_SUFFIXES = ['/index.html', '/fullpage.html', '/popup.html', '/sidepanel.html', '/claim'];
 
 function isClaimEntryPath(pathname: string): boolean {
   return pathname === '/' || WEB_CLAIM_PATH_SUFFIXES.some(suffix => pathname.endsWith(suffix));
 }
 
-function checkWebLocationHash(): void {
+function checkWebLocationHash(fromPageLoad = false): void {
   if (typeof window === 'undefined' || !window.location) return;
   const hash = window.location.hash;
   if (!hash || !hash.includes('p=')) return;
   if (isClaimEntryPath(window.location.pathname)) {
-    acceptClaimLink(`${DEFAULT_CLAIM_LINK_BASE_URL}${hash}`);
+    acceptClaimLink(`${DEFAULT_CLAIM_LINK_BASE_URL}${hash}`, Date.now(), { fromPageLoad });
   }
 }
 
@@ -235,8 +275,10 @@ export function startClaimLinkCapture(): () => void {
   if (!stopCapture) {
     let disposed = false;
     let listenerHandle: { remove: () => Promise<void> } | null = null;
+    let stopReset: (() => void) | undefined;
+    const launchGeneration = discardGeneration;
 
-    checkWebLocationHash();
+    checkWebLocationHash(true);
     const onHashChange = () => checkWebLocationHash();
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       // Capture phase runs before Woozie's bubble-phase popstate/Redirect rewrites an unrecognized `#v=1&p=` hash to `#/`.
@@ -251,16 +293,45 @@ export function startClaimLinkCapture(): () => void {
       })
       .catch(error => console.warn('[claim-links] appUrlOpen listener failed:', error));
 
+    if (typeof hasExtensionRuntime === 'function' && hasExtensionRuntime()) {
+      void import('lib/miden/front/storage')
+        .then(async ({ fetchFromStorage, onStorageChanged }) => {
+          if (disposed) return;
+          let resetPending = false;
+          let sawStorageChange = false;
+          const observeReset = (marker: unknown) => {
+            const wasPending = resetPending;
+            resetPending = marker != null;
+            if (resetPending || wasPending) discardPendingClaimLinksForWalletReplacement();
+          };
+          const subscription = onStorageChanged<unknown>(PLATFORM_RESET_STORAGE_KEY, marker => {
+            sawStorageChange = true;
+            observeReset(marker);
+          });
+          stopReset = subscription;
+          await subscription.attached;
+          const marker = await fetchFromStorage(PLATFORM_RESET_STORAGE_KEY);
+          if (!disposed && !sawStorageChange) observeReset(marker);
+        })
+        .catch(() => console.warn('[claim-links] extension reset observation failed'));
+    }
+
     Promise.resolve(App.getLaunchUrl())
       .then(launch => {
         if (!disposed && launch?.url) {
-          acceptClaimLink(launch.url, Date.now(), { fromLaunch: true });
+          if (launchGeneration === discardGeneration) {
+            acceptClaimLink(launch.url, Date.now(), { fromLaunch: true });
+          } else {
+            const discarded = parseIncomingClaimUrl(launch.url);
+            if (discarded) recordTaken(claimDigest(discarded.url));
+          }
         }
       })
       .catch(error => console.warn('[claim-links] getLaunchUrl failed:', error));
 
     stopCapture = () => {
       disposed = true;
+      stopReset?.();
       if (listenerHandle) {
         void listenerHandle.remove();
         listenerHandle = null;
@@ -290,7 +361,8 @@ export function __resetPendingClaimLinksForTest(): void {
   captureRefs = 0;
   pending = undefined;
   pendingCreateRoute = false;
-  lastUrl = null;
+  lastDigest = null;
   lastAt = 0;
+  discardGeneration = 0;
   listeners.clear();
 }
