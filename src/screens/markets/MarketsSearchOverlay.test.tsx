@@ -222,6 +222,18 @@ describe('MarketsSearchOverlay', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('shows the available live Perps price in Search', () => {
+    const result = RESULTS.find(entry => entry.kind === 'perps')!;
+    const live = { ...result, perp: { ...result.perp, liveMidPrice: '99120' } };
+    const props = { query: 'btc', activeLens: 'pulse' as const, onPickRecent: jest.fn(), onClearSearch: jest.fn() };
+    const { rerender } = render(<MarketsSearchOverlay {...props} results={[live]} />);
+
+    expect(screen.getByTestId('search-result-perps-BTC')).toHaveTextContent('$99,120.00');
+
+    rerender(<MarketsSearchOverlay {...props} results={[result]} />);
+    expect(screen.getByTestId('search-result-perps-BTC')).toHaveTextContent('$98,420.00');
+  });
+
   it('renders empty-match state with Clear Search and 1-tap Search all venues CTA when scoped', () => {
     const onClearSearch = jest.fn();
     const onShowAllVenues = jest.fn();
