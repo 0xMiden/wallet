@@ -48,7 +48,7 @@ jobs:
           SHA: ${{ '951cec423727d14ee350dabf4073f51568c26542' }}
           TESTS: ${{ 'src/lib/predictions/store.test.ts' }}
           PATTERN: "scope selected by a synchronous|extension preference write during a wipe"
-          FAILING: "Predictions Zustand store does not write a preference into a scope selected by a synchronous setter subscriber|Predictions Zustand store rejects an extension preference write during a wipe before any deletion notification"
+          FAILING: "Predictions Zustand store does not write a preference into a scope selected by a synchronous setter subscriber | Predictions Zustand store rejects an extension preference write during a wipe before any deletion notification"
           EXPECT: ${{ 'red' }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
@@ -192,7 +192,7 @@ jobs:
           EXPECT: ${{ 'red' }}
           SHA: ${{ '951cec423727d14ee350dabf4073f51568c26542' }}
           TESTS: ${{ 'src/lib/predictions/store.test.ts' }}
-          FAILING: "Predictions Zustand store does not write a preference into a scope selected by a synchronous setter subscriber|Predictions Zustand store rejects an extension preference write during a wipe before any deletion notification"
+          FAILING: "Predictions Zustand store does not write a preference into a scope selected by a synchronous setter subscriber | Predictions Zustand store rejects an extension preference write during a wipe before any deletion notification"
         run: |
           set -euo pipefail
           node - <<'EOF'
