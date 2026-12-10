@@ -2,6 +2,7 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import { useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { WalletStatus } from 'lib/shared/types';
@@ -107,6 +108,46 @@ describe('HomeWatchlistStrip', () => {
 
     fireEvent.click(screen.getByTestId('home-watchlist-card-spot:faucet-miden'));
     expect(navigate).toHaveBeenCalledWith('/token-detail/faucet-miden?from=markets');
+  });
+
+  it('keeps inactive Home watchlist requests and writes paused', () => {
+    const store = useMarketsWatchlistStore.getState();
+    const updateSnapshots = jest.fn(async () => undefined);
+    useMarketsWatchlistStore.setState({
+      hydrated: true,
+      storageKey: 'markets_watchlist_v1:acct-home-1',
+      items: [
+        { key: 'spot:faucet-miden', kind: 'spot', id: 'faucet-miden', addedAt: 1000 },
+        { key: 'perps:BTC', kind: 'perps', id: 'BTC', addedAt: 1001 },
+        { key: 'predictions:101', kind: 'predictions', id: '101', addedAt: 1002 }
+      ],
+      updateSnapshots
+    });
+
+    try {
+      const { rerender } = render(
+        <PageActiveContext.Provider value={false}>
+          <HomeWatchlistStrip />
+        </PageActiveContext.Provider>
+      );
+
+      expect(screen.getByTestId('home-watchlist-card-spot:faucet-miden')).toBeInTheDocument();
+      expect({
+        quoteRequest: jest.mocked(useEnsurePublicMarketQuotes).mock.lastCall?.[0],
+        snapshotWrites: updateSnapshots.mock.calls.length
+      }).toEqual({ quoteRequest: { needsPerps: false, needsPredictions: false }, snapshotWrites: 0 });
+
+      rerender(
+        <PageActiveContext.Provider value={true}>
+          <HomeWatchlistStrip />
+        </PageActiveContext.Provider>
+      );
+
+      expect(useEnsurePublicMarketQuotes).toHaveBeenLastCalledWith({ needsPerps: true, needsPredictions: true });
+      expect(updateSnapshots).toHaveBeenCalledWith(expect.objectContaining({ 'spot:faucet-miden': expect.anything() }));
+    } finally {
+      useMarketsWatchlistStore.setState({ updateSnapshots: store.updateSnapshots });
+    }
   });
 
   it('redacts held balances when hideBalances is enabled', () => {

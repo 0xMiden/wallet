@@ -2,6 +2,7 @@ import React from 'react';
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
 import type { SpotMarketRow } from 'lib/markets/types';
 import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
@@ -162,6 +163,37 @@ describe('MarketsPulseView', () => {
   beforeEach(() => {
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-pulse-test' } as never });
     useMarketsWatchlistStore.getState().resetPrefs();
+  });
+
+  it('does not replace a newer watchlist snapshot while Pulse is inactive', () => {
+    useMarketsWatchlistStore.setState({
+      hydrated: true,
+      storageKey: buildWatchlistStorageKey('acct-pulse-test', getEffectiveNetworkName()),
+      items: [
+        {
+          key: 'spot:faucet-eth',
+          kind: 'spot',
+          id: 'faucet-eth',
+          addedAt: 1,
+          snapshot: { title: 'Ethereum', priceText: '$4,200' }
+        }
+      ]
+    });
+
+    render(
+      <PageActiveContext.Provider value={false}>
+        <MarketsPulseView
+          spotRows={SPOT}
+          perpsMarkets={[]}
+          predictionMarkets={[]}
+          perpsAvailable={false}
+          predictionsAvailable={false}
+          onSelectLens={jest.fn()}
+        />
+      </PageActiveContext.Provider>
+    );
+
+    expect(useMarketsWatchlistStore.getState().items[0]?.snapshot?.priceText).toBe('$4,200');
   });
 
   it('seeds starter watchlist in 1 tap and hides restricted venues when unavailable', async () => {
