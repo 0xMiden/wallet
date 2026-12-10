@@ -37,9 +37,10 @@ public struct DecodedClaimPayload: Equatable {
         [URL(string: canonicalUrl), URL(string: appClaimUrl), selectedMessageURL].compactMap { $0 }
     }
 
-    public var formattedHeadline: String? {
+    func unverifiedHeadline(format: String) -> String? {
         guard let symbol = previewSymbol, let decimals = previewDecimals else { return nil }
-        return "\(ClaimPayloadCodec.formatAmount(totalAmount, decimals: decimals)) \(symbol)"
+        let amount = ClaimPayloadCodec.formatAmount(totalAmount, decimals: decimals)
+        return String(format: format, "\(amount) \(symbol)")
     }
 }
 

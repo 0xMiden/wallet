@@ -1,6 +1,7 @@
 "red_packets_title" = "Bread Red Packets";
 "red_packets_new_pill" = "+ New";
 "red_packets_sealed_gift_fallback" = "Sealed Miden Gift";
+"red_packets_unverified_preview" = "Unverified preview: %@";
 "red_packets_sealed_bread_gift" = "Sealed Bread Gift";
 "red_packets_incoming_subtitle" = "Tap below to claim privately inside Bread";
 "red_packets_open_in_bread" = "Open in Bread";

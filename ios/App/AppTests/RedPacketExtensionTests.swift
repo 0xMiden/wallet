@@ -78,7 +78,7 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertEqual(parsed.slotCount, 3)
         XCTAssertEqual(parsed.slotIndex, 0)
         XCTAssertEqual(parsed.totalAmount, 3_000_000)
-        XCTAssertEqual(parsed.formattedHeadline, "3 USDCx")
+        XCTAssertEqual(parsed.unverifiedHeadline(format: "Unverified preview: %@"), "Unverified preview: 3 USDCx")
         XCTAssertEqual(parsed.feeDustPerSlot, 200)
         XCTAssertEqual(parsed.memo, "Gift")
         XCTAssertEqual(parsed.canonicalUrl, "https://bread.miden.xyz/claim\(frag)")
@@ -94,7 +94,7 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertEqual(indParsed.slotCount, 1)
         XCTAssertEqual(indParsed.slotIndex, 0)
         XCTAssertEqual(indParsed.totalAmount, 777_000_000)
-        XCTAssertEqual(indParsed.formattedHeadline, "777 MIDEN")
+        XCTAssertEqual(indParsed.unverifiedHeadline(format: "Unverified preview: %@"), "Unverified preview: 777 MIDEN")
         XCTAssertNil(indParsed.feeDustPerSlot)
         XCTAssertEqual(indParsed.memo, "Lucky Gift")
         XCTAssertEqual(indParsed.canonicalUrl, "https://bread.miden.xyz/claim\(indFrag)")
@@ -143,6 +143,15 @@ final class RedPacketExtensionTests: XCTestCase {
         overflowData.append(UInt8((overflowCrc >> 8) & 0xFF))
         overflowData.append(UInt8(overflowCrc & 0xFF))
         XCTAssertNil(ClaimPayloadCodec.decodeBytes(overflowData, canonicalUrl: "https://bread.miden.xyz/claim#v=1&p=overflow"))
+    }
+
+    func testLinkSuppliedAmountRemainsAnUnverifiedPreview() throws {
+        let fragment = buildTamperFragment(decimals: 0, symbol: "USD")
+        let parsed = try XCTUnwrap(ClaimPayloadCodec.parseUrl("https://bread.miden.xyz/claim\(fragment)"))
+        XCTAssertEqual(
+            parsed.unverifiedHeadline(format: "Unverified preview: %@"),
+            "Unverified preview: 3000000 USD"
+        )
     }
 
     func testSelectedMessageHandoffPreservesPayloadAndFallbackOrder() throws {

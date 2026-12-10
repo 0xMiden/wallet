@@ -298,7 +298,8 @@ public final class MessagesViewController: MSMessagesAppViewController {
         container.layer.borderColor = Self.envelopeBorderColor.cgColor
 
         let headlineLabel = UILabel()
-        headlineLabel.text = parsed.formattedHeadline ?? localized("red_packets_sealed_gift_fallback")
+        headlineLabel.text = parsed.unverifiedHeadline(format: localized("red_packets_unverified_preview"))
+            ?? localized("red_packets_sealed_gift_fallback")
         headlineLabel.font = scaledFont(.title3, weight: .heavy, size: 18)
         headlineLabel.adjustsFontForContentSizeCategory = true
         headlineLabel.textColor = .label
