@@ -222,6 +222,28 @@ describe('MarketsSearchOverlay', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('keeps the highlighted market selected when a live result above it disappears', () => {
+    const view = (results: MarketSearchResult[]) => (
+      <MarketsSearchOverlay
+        query="btc"
+        activeLens="pulse"
+        results={results}
+        onPickRecent={jest.fn()}
+        onClearSearch={jest.fn()}
+      />
+    );
+    const { rerender } = render(view(RESULTS));
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(screen.getByTestId('search-result-perps-BTC')).toHaveAttribute('data-highlighted', 'true');
+
+    rerender(view(RESULTS.slice(1)));
+    fireEvent.keyDown(window, { key: 'Enter' });
+
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith('/perps/market/BTC');
+  });
+
   it('renders empty-match state with Clear Search and 1-tap Search all venues CTA when scoped', () => {
     const onClearSearch = jest.fn();
     const onShowAllVenues = jest.fn();

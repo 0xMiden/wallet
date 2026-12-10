@@ -237,6 +237,51 @@ describe('MarketsPulseView', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions/event/101');
   });
 
+  it('keeps a Top Mover visible when its saved row is outside the collapsed watchlist', () => {
+    useMarketsWatchlistStore.setState({
+      hydrated: true,
+      storageKey: buildWatchlistStorageKey('acct-pulse-test', getEffectiveNetworkName()),
+      items: [
+        { key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 1 },
+        { key: 'spot:faucet-miden', kind: 'spot', id: 'faucet-miden', addedAt: 2 },
+        { key: 'perps:BTC', kind: 'perps', id: 'BTC', addedAt: 3 },
+        { key: 'predictions:101', kind: 'predictions', id: '101', addedAt: 4 },
+        { key: 'perps:FARTCOIN', kind: 'perps', id: 'FARTCOIN', addedAt: 5 }
+      ]
+    });
+    render(
+      <MarketsPulseView
+        spotRows={[
+          ...SPOT,
+          {
+            ...SPOT[3]!,
+            tokenId: 'faucet-doge',
+            canonicalTokenId: 'faucet-doge',
+            symbol: 'DOGE',
+            title: 'Dogecoin',
+            priceSymbol: 'DOGE',
+            change24hPct: 1
+          }
+        ]}
+        perpsMarkets={PERPS}
+        predictionMarkets={PREDICTIONS}
+        perpsAvailable
+        predictionsAvailable
+        onSelectLens={jest.fn()}
+      />
+    );
+
+    expect(screen.queryByTestId('pulse-watchlist-row-perps:FARTCOIN')).not.toBeInTheDocument();
+    expect(screen.getByTestId('pulse-mover-perps:FARTCOIN')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('pulse-watchlist-show-all'));
+    expect(screen.getByTestId('pulse-watchlist-row-perps:FARTCOIN')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulse-mover-perps:FARTCOIN')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('pulse-watchlist-show-all'));
+    expect(screen.getByTestId('pulse-mover-perps:FARTCOIN')).toBeInTheDocument();
+  });
+
   it('safely sorts featured prediction with invalid volumes and avoids 0c/NaNc or negative pill on missing quotes', () => {
     const markets: PredictionOutcomeMarket[] = [
       {

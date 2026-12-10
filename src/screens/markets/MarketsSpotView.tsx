@@ -6,7 +6,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, Pill, Sparkline } from 'components/ui';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount } from 'lib/markets/hooks';
 import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
@@ -53,11 +53,6 @@ function compareSpotBalances(a: SpotMarketRow, b: SpotMarketRow, direction: 'asc
   return compareFiniteValues(entryA.value, entryB.value, direction);
 }
 
-const COMPACT_HELD_FORMATTER = new Intl.NumberFormat('en-US', {
-  notation: 'compact',
-  maximumFractionDigits: 2
-});
-
 const SPOT_TAB_ACTIVE_CLASS = 'bg-accent-tint text-accent-tint-ink';
 const SPOT_TAB_IDLE_CLASS =
   'bg-transparent text-muted [@media(hover:hover)]:hover:bg-fill [@media(hover:hover)]:hover:text-ink';
@@ -65,12 +60,6 @@ const SPOT_TAB_IDLE_CLASS =
 function renderSortArrow(active: boolean, sortAsc: boolean) {
   const iconName = active ? (sortAsc ? IconName.ArrowUp : IconName.ArrowDown) : IconName.ArrowUpDown;
   return <Icon name={iconName} size="xs" fill="currentColor" className={active ? 'text-ink' : 'opacity-50'} />;
-}
-
-function formatCompactHeld(balance: number): string {
-  return balance >= 1000
-    ? COMPACT_HELD_FORMATTER.format(balance)
-    : balance.toLocaleString('en-US', { maximumFractionDigits: 4 });
 }
 
 export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices, hideBalances = false }) => {
@@ -282,6 +271,9 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
             const priceText = formatPriceOrDash(row.priceUsd);
             const duplicateSymbol = row.title.trim().toUpperCase() === row.symbol.trim().toUpperCase();
             const hasHeld = row.scaleKnown !== false && typeof row.balance === 'number' && row.balance > 0;
+            const heldTokenText = hasHeld
+              ? formatAmountDisplay(row.balance!, { rounding: 'down', grouping: true, symbol: row.symbol })
+              : EMPTY_METRIC_DASH;
             const heldDesktopText =
               row.scaleKnown === false
                 ? EMPTY_METRIC_DASH
@@ -289,7 +281,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                   ? formatPrivateAmount(
                       typeof row.balanceUsd === 'number' && row.balanceUsd > 0
                         ? formatUsdDisplay(row.balanceUsd)
-                        : `${formatCompactHeld(row.balance!)} ${row.symbol}`,
+                        : `${heldTokenText} ${row.symbol}`,
                       hideBalances
                     )
                   : EMPTY_METRIC_DASH;
@@ -299,7 +291,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                 : hasHeld
                   ? duplicateSymbol
                     ? heldDesktopText
-                    : `${row.symbol} • ${formatPrivateAmount(formatCompactHeld(row.balance!), hideBalances)}`
+                    : `${row.symbol} • ${formatPrivateAmount(heldTokenText, hideBalances)}`
                   : duplicateSymbol
                     ? spotVenueLabel
                     : row.symbol;
