@@ -382,6 +382,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   // Apply a new pair after both quote mirrors so their old amounts cannot overwrite the reset.
   useEffect(() => {
     if (!pathname.startsWith('/swap')) {
+      if (lastQueryKeyRef.current !== null) reviewGenerationRef.current += 1;
       lastQueryKeyRef.current = null;
       return;
     }
