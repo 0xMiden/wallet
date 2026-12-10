@@ -66,6 +66,8 @@ describe('Red Packets Android instrumentation gate', () => {
         cwd,
         encoding: 'utf8',
         env: {
+          NODE_ENV: 'test',
+          PUBLIC_URL: '',
           PATH: `${cwd}:/usr/bin:/bin`,
           RECORD_DEMO_MP4: 'false',
           FAKE_INSTRUMENTATION_OUTPUT: `${lines.join('\r\n')}\r\n`,
