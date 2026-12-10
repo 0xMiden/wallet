@@ -948,7 +948,7 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
       }
 
       let minBalanceDuringWeek = balance;
-      while (idx < earnFlows.length && earnFlows[idx]!.at <= weekEnd) {
+      while (idx < earnFlows.length && earnFlows[idx]!.at < weekEnd) {
         const f = earnFlows[idx]!;
         if (f.delta > 0) {
           tranches.push({ openedAt: f.at, remainingUsd: f.delta });

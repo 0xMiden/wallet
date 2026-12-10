@@ -989,4 +989,41 @@ describe('rewards/calculator (economics & anti-Sybil proofs)', () => {
     });
     expect(afterClaimNoMap.receipts.find(r => r.id === 'sw-pre-claim')?.creditedPoints).toBe(250);
   });
+
+  it('treats Earn Hold weeks as half-open [weekStart, weekEnd) at Monday 00:00 UTC boundaries', () => {
+    const w41Start = Date.UTC(2026, 9, 5, 0, 0, 0, 0);
+    const w41End = Date.UTC(2026, 9, 12, 0, 0, 0, 0);
+    const w42End = Date.UTC(2026, 9, 19, 0, 0, 0, 0);
+
+    // Deposit at exact weekStart, withdraw at exact weekEnd -> W41 held cleanly, W42 sees withdrawal
+    const resAtBoundary = computeSeasonalRewards({
+      events: [
+        { kind: 'earn-deposit', id: 'ed-w41-start', accountId: 'acc1', notionalUsd: 500, settledAt: w41Start },
+        { kind: 'earn-withdraw', id: 'ew-w41-end', accountId: 'acc1', notionalUsd: 500, settledAt: w41End }
+      ],
+      nowMs: w42End,
+      highWaterNowMs: 0,
+      claimedQuestKeys: {},
+      questPointsInSeason: 0
+    });
+
+    const holdW41 = resAtBoundary.receipts.find(r => r.id === 'earn-hold:season-1:2026-W41');
+    expect(holdW41).toBeDefined();
+    expect(holdW41?.notionalUsd).toBe(500);
+    expect(holdW41?.creditedPoints).toBeGreaterThan(0);
+    expect(resAtBoundary.receipts.find(r => r.id === 'earn-hold:season-1:2026-W42')).toBeUndefined();
+
+    // Withdrawal 1ms before Monday 00:00 UTC (inside [weekStart, weekEnd)) DOES disqualify W41 hold
+    const resOneMsBefore = computeSeasonalRewards({
+      events: [
+        { kind: 'earn-deposit', id: 'ed-w41-start-2', accountId: 'acc1', notionalUsd: 500, settledAt: w41Start },
+        { kind: 'earn-withdraw', id: 'ew-w41-before', accountId: 'acc1', notionalUsd: 500, settledAt: w41End - 1 }
+      ],
+      nowMs: w42End,
+      highWaterNowMs: 0,
+      claimedQuestKeys: {},
+      questPointsInSeason: 0
+    });
+    expect(resOneMsBefore.receipts.find(r => r.id === 'earn-hold:season-1:2026-W41')).toBeUndefined();
+  });
 });
