@@ -603,15 +603,17 @@ describe('markets watchlist store', () => {
         const h1 = store.getState().hydrate({ accountPublicKey: 'acct-ext-f34' });
         const releaseH1 = await waitForSuspendedGet();
         expect(extListener).not.toBeNull();
+        const remoteEth = {
+          version: 1,
+          items: [{ key: 'perps:ETH', kind: 'perps', id: 'ETH', addedAt: 10 }],
+          recentSearches: ['eth'],
+          migratedPredictions: true
+        };
+        disk[scopedKey] = remoteEth;
         extListener!(
           {
             [scopedKey]: {
-              newValue: {
-                version: 1,
-                items: [{ key: 'perps:ETH', kind: 'perps', id: 'ETH', addedAt: 10 }],
-                recentSearches: ['eth'],
-                migratedPredictions: true
-              }
+              newValue: remoteEth
             }
           },
           'local'
@@ -1205,6 +1207,7 @@ describe('markets watchlist store', () => {
       );
       const resHydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-f59-no-resurrect', networkScope: net });
       await new Promise(resolve => setTimeout(resolve, 0));
+      disk[resScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: true };
       extListener!(
         { [resScope]: { newValue: { version: 1, items: [], recentSearches: [], migratedPredictions: true } } },
         'local'
@@ -1482,6 +1485,12 @@ describe('markets watchlist store', () => {
       );
       const f80Hydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-f80', networkScope: net });
       await new Promise(resolve => setTimeout(resolve, 0));
+      disk[f80Scope] = {
+        version: 1,
+        items: [{ key: 'spot:remoteB', kind: 'spot', id: 'remoteB', addedAt: 5 }],
+        recentSearches: ['remote'],
+        migratedPredictions: true
+      };
       extListener!(
         {
           [f80Scope]: {
@@ -1505,18 +1514,26 @@ describe('markets watchlist store', () => {
         'spot:remoteB'
       ]);
 
-      // 12b. With pendingItemsWrites === 0, remote onStorageChanged during suspended migration putToStorage survives post-await reconciliation (F87 / F80).
+      // 12b. Delayed stale onStorageChanged arriving during suspended putToStorage does NOT clobber committed peer items (4p2#1).
       isoStore.getState().resetPrefs();
       isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f80-only' } as never });
       const f80OnlyScope = `markets_watchlist_v1:acct-f80-only:${net}`;
       const f80OnlyLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f80-only:${net}`;
-      disk[f80OnlyScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: false };
+      disk[f80OnlyScope] = {
+        version: 1,
+        items: [{ key: 'spot:peerBeforeTurn', kind: 'spot', id: 'peerBeforeTurn', addedAt: 6 }],
+        recentSearches: ['peer-before-turn'],
+        migratedPredictions: false
+      };
       disk[f80OnlyLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [903] };
       let releaseOnlyPut!: () => void;
       putMock.mockImplementationOnce(
-        () =>
+        async (key: string, val: unknown) =>
           new Promise<void>(resolve => {
-            releaseOnlyPut = resolve;
+            releaseOnlyPut = () => {
+              disk[key] = val;
+              resolve();
+            };
           })
       );
       const f80OnlyH = isoStore.getState().hydrate({ accountPublicKey: 'acct-f80-only', networkScope: net });
@@ -1526,9 +1543,9 @@ describe('markets watchlist store', () => {
           [f80OnlyScope]: {
             newValue: {
               version: 1,
-              items: [{ key: 'spot:remoteOnly', kind: 'spot', id: 'remoteOnly', addedAt: 7 }],
-              recentSearches: ['remoteOnly'],
-              migratedPredictions: true
+              items: [{ key: 'spot:staleOlderEvent', kind: 'spot', id: 'staleOlderEvent', addedAt: 1 }],
+              recentSearches: ['stale-older'],
+              migratedPredictions: false
             }
           }
         },
@@ -1536,10 +1553,14 @@ describe('markets watchlist store', () => {
       );
       releaseOnlyPut!();
       await f80OnlyH;
-      expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:remoteOnly']);
-      expect(isoStore.getState().recentSearches).toEqual(['remoteOnly']);
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:peerBeforeTurn', 'predictions:903']);
+      expect(isoStore.getState().recentSearches).toEqual(['peer-before-turn']);
+      expect((disk[f80OnlyScope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+        'spot:peerBeforeTurn',
+        'predictions:903'
+      ]);
 
-      // 12c. diskParsed.migratedPredictions === true branch preserves newer onStorageChanged arrival while fetchFromStorage is suspended (F87 / F80).
+      // 12c. The completed disk read remains authoritative over an unversioned onStorageChanged value (F87 / F80).
       isoStore.getState().resetPrefs();
       isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f80-diskm' } as never });
       const f80DmScope = `markets_watchlist_v1:acct-f80-diskm:${net}`;
@@ -1578,8 +1599,8 @@ describe('markets watchlist store', () => {
         migratedPredictions: true
       });
       await f80DmH;
-      expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:freshMidRead']);
-      expect(isoStore.getState().recentSearches).toEqual(['freshQuery']);
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:staleDisk']);
+      expect(isoStore.getState().recentSearches).toEqual(['staleQuery']);
 
       // 13. Non-hydrate paths (onStorageChanged & persistSnapshot) fail closed when storageKey mismatches active Ready wallet account (F78 / F87).
       isoStore.getState().resetPrefs();
@@ -1782,7 +1803,7 @@ describe('markets watchlist store', () => {
       await isoStore.getState().hydrate({ accountPublicKey: 'acct-f89-tombstone', networkScope: net });
       expect(isoStore.getState().items).toEqual([]);
 
-      // 15c. Cross-tab onStorageChanged during suspended fetchFromStorage inside toggleWatchlist preserves crossTabSearch & unmigrated state.
+      // 15c. A delayed onStorageChanged value cannot replace the locked read used by toggleWatchlist.
       isoStore.getState().resetPrefs();
       isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f89-fetch' } as never });
       const f89FetchScope = `markets_watchlist_v1:acct-f89-fetch:${net}`;
@@ -1819,10 +1840,10 @@ describe('markets watchlist store', () => {
       });
       await toggle89;
       expect(disk[f89FetchScope]).toMatchObject({
-        recentSearches: ['crossTabSearch'],
-        migratedPredictions: false
+        recentSearches: ['staleSearch'],
+        migratedPredictions: true
       });
-      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+      expect(isoStore.getState().legacyMigrationPending).toBe(false);
 
       // 16. updateSnapshots debounces bursts and merges only metadata without clobbering cross-tab membership edits (F92).
       isoStore.getState().resetPrefs();
@@ -1847,7 +1868,7 @@ describe('markets watchlist store', () => {
         (disk[f92Scope] as { items: Array<{ snapshot?: { priceText?: string } }> }).items[0]?.snapshot?.priceText
       ).toBe('$30');
 
-      // Cross-tab membership edit arriving while updateSnapshots fetchFromStorage is suspended must survive stale pre-event fetch (F96)
+      // The locked read for updateSnapshots remains its persistence base when an unversioned event arrives during the read (F96).
       let releaseF92Fetch!: (val: unknown) => void;
       fetchMock.mockImplementationOnce(
         () =>
@@ -1874,12 +1895,9 @@ describe('markets watchlist store', () => {
       );
       releaseF92Fetch!(stalePreEventDisk);
       await s4;
-      expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:cross', 'spot:btc']);
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:btc']);
       expect(isoStore.getState().items.find(i => i.key === 'spot:btc')?.snapshot?.priceText).toBe('$40');
-      expect((disk[f92Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
-        'spot:cross',
-        'spot:btc'
-      ]);
+      expect((disk[f92Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual(['spot:btc']);
 
       // 16b. Direct disk membership merge without onStorageChanged, concurrent local updateSnapshots($40 -> $50),
       // skipPut live/migration reconciliation, addRecentSearch echo preservation during 150ms debounce, and corrupt cancel (F95/F96).
@@ -2426,6 +2444,216 @@ describe('markets watchlist store', () => {
         releaseFirstPut();
         await Promise.all([firstQueued, staleQueued]);
         expect(fetchMock.mock.calls.filter(call => call[0] === waitScope).length).toBe(fetchesBeforeAbortedWrite);
+
+        // F13 + 4p#1: delayed pre-read and mid-read onStorageChanged events never override locked reads,
+        // and a delayed migrated event does not skip migrating an unmigrated disk record.
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f13' } as never });
+        const f13Scope = `markets_watchlist_v1:acct-f13:${net}`;
+        const f13OldSnap = {
+          version: 1,
+          items: [{ key: 'spot:OLD', kind: 'spot', id: 'OLD', addedAt: 1 }],
+          recentSearches: [],
+          migratedPredictions: true
+        };
+        disk[f13Scope] = f13OldSnap;
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f13', networkScope: net });
+        emitStorage(f13Scope, f13OldSnap);
+        disk[f13Scope] = {
+          version: 1,
+          items: [
+            { key: 'perps:PEER_STAR', kind: 'perps', id: 'PEER_STAR', addedAt: 2 },
+            { key: 'spot:OLD', kind: 'spot', id: 'OLD', addedAt: 1 }
+          ],
+          recentSearches: ['peer-q'],
+          migratedPredictions: true
+        };
+        await isoStore.getState().addRecentSearch('local-q');
+        expect((disk[f13Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+          'perps:PEER_STAR',
+          'spot:OLD'
+        ]);
+        expect((disk[f13Scope] as { recentSearches: string[] }).recentSearches).toEqual(['local-q', 'peer-q']);
+
+        // Mid-read delayed older onStorageChanged while fetchFromStorage suspends preserves newer disk write.
+        let releaseMidRead!: (val: unknown) => void;
+        const f13NewerDisk = {
+          version: 1,
+          items: [{ key: 'perps:NEWER_DISK', kind: 'perps', id: 'NEWER_DISK', addedAt: 10 }],
+          recentSearches: ['newer-q'],
+          migratedPredictions: true
+        };
+        disk[f13Scope] = f13NewerDisk;
+        fetchMock.mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              releaseMidRead = resolve;
+            })
+        );
+        const midReadSearch = isoStore.getState().addRecentSearch('q2');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        emitStorage(f13Scope, f13OldSnap);
+        releaseMidRead(f13NewerDisk);
+        await midReadSearch;
+        expect((disk[f13Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+          'perps:NEWER_DISK'
+        ]);
+
+        // Delayed migratedPredictions:true event during hydrate does not skip persisting unmigrated disk record.
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f13-mig' } as never });
+        const f13MigScope = `markets_watchlist_v1:acct-f13-mig:${net}`;
+        const f13MigLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f13-mig:${net}`;
+        disk[f13MigScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: false };
+        disk[f13MigLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [88] };
+        let releasePrimary88!: (val: unknown) => void;
+        fetchMock.mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              releasePrimary88 = resolve;
+            })
+        );
+        const f13MigHydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-f13-mig', networkScope: net });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        emitStorage(f13MigScope, { version: 1, items: [], recentSearches: [], migratedPredictions: true });
+        releasePrimary88(disk[f13MigScope]);
+        await f13MigHydrate;
+        expect(
+          (disk[f13MigScope] as { migratedPredictions?: boolean; items: Array<{ key: string }> }).migratedPredictions
+        ).toBe(true);
+        expect((disk[f13MigScope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+          'predictions:88'
+        ]);
+
+        // Delayed migratedPredictions:true event during legacy read also verifies disk before skipping migration.
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f13-leg' } as never });
+        const f13LegScope = `markets_watchlist_v1:acct-f13-leg:${net}`;
+        const f13LegLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f13-leg:${net}`;
+        disk[f13LegScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: false };
+        disk[f13LegLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [89] };
+        let releaseLegacy89!: (val: unknown) => void;
+        fetchMock.mockImplementationOnce(async () => disk[f13LegScope]);
+        fetchMock.mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              releaseLegacy89 = resolve;
+            })
+        );
+        const f13LegHydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-f13-leg', networkScope: net });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        emitStorage(f13LegScope, { version: 1, items: [], recentSearches: [], migratedPredictions: true });
+        releaseLegacy89(disk[f13LegLegacy]);
+        await f13LegHydrate;
+        expect(
+          (disk[f13LegScope] as { migratedPredictions?: boolean; items: Array<{ key: string }> }).migratedPredictions
+        ).toBe(true);
+        expect((disk[f13LegScope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+          'predictions:89'
+        ]);
+
+        // F14 + 4p#2 + 4p2#3: snapshot patches bind to membership addedAt and prune absent/replaced rows.
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f14' } as never });
+        const f14Scope = `markets_watchlist_v1:acct-f14:${net}`;
+        disk[f14Scope] = {
+          version: 1,
+          items: [{ key: 'perps:P14', kind: 'perps', id: 'P14', addedAt: 100 }],
+          recentSearches: [],
+          migratedPredictions: true
+        };
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f14', networkScope: net });
+        const staleSnapPromise = isoStore.getState().updateSnapshots({ 'perps:P14': { title: 'STALE_P14' } });
+        disk[f14Scope] = { version: 1, items: [], recentSearches: [], migratedPredictions: true };
+        emitStorage(f14Scope, disk[f14Scope]);
+        await staleSnapPromise;
+        await isoStore.getState().toggleWatchlist('perps', 'P14', { title: 'FRESH_P14' });
+        expect(isoStore.getState().items.find(i => i.key === 'perps:P14')?.snapshot?.title).toBe('FRESH_P14');
+
+        // Same-key peer replacement (distinct addedAt, no delete event) is immune both optimistically and on flush.
+        disk[f14Scope] = {
+          version: 1,
+          items: [{ key: 'perps:REP', kind: 'perps', id: 'REP', addedAt: 200 }],
+          recentSearches: [],
+          migratedPredictions: true
+        };
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f14', networkScope: net });
+        const repSnap = isoStore.getState().updateSnapshots({ 'perps:REP': { title: 'STALE_REP' } });
+        disk[f14Scope] = {
+          version: 1,
+          items: [
+            {
+              key: 'perps:REP',
+              kind: 'perps',
+              id: 'REP',
+              addedAt: Date.now() + 5_000,
+              snapshot: { title: 'PEER_NEW' }
+            }
+          ],
+          recentSearches: [],
+          migratedPredictions: true
+        };
+        await isoStore.getState().addRecentSearch('before-debounce');
+        expect(isoStore.getState().items.find(i => i.key === 'perps:REP')?.snapshot?.title).toBe('PEER_NEW');
+        await repSnap;
+        expect((disk[f14Scope] as { items: Array<{ snapshot?: { title: string } }> }).items[0]?.snapshot?.title).toBe(
+          'PEER_NEW'
+        );
+
+        // F15 + 4p#3 + 4p2#2: removal racing onStorageChanged removes immediately, and unmigrated tombstones persist across reset.
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f15' } as never });
+        const f15Scope = `markets_watchlist_v1:acct-f15:${net}`;
+        const f15Legacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f15:${net}`;
+        const preRemoveDisk = {
+          version: 1,
+          items: [
+            { key: 'predictions:77', kind: 'predictions', id: '77', addedAt: 1 },
+            { key: 'predictions:78', kind: 'predictions', id: '78', addedAt: 2 },
+            { key: 'spot:PEER_KEEP', kind: 'spot', id: 'PEER_KEEP', addedAt: 3 }
+          ],
+          recentSearches: [],
+          migratedPredictions: false
+        };
+        disk[f15Scope] = preRemoveDisk;
+        fetchMock.mockImplementationOnce(async () => preRemoveDisk);
+        fetchMock.mockRejectedValueOnce(new Error('legacy unavailable'));
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f15', networkScope: net });
+        let releaseF15Put!: () => void;
+        putMock.mockImplementationOnce(
+          async (key: string, val: unknown) =>
+            new Promise<void>(resolve => {
+              releaseF15Put = () => {
+                disk[key] = val;
+                resolve();
+              };
+            })
+        );
+        fetchMock.mockImplementationOnce(async (key: string) => disk[key]);
+        fetchMock.mockRejectedValueOnce(new Error('legacy unavailable during remove'));
+        const rem77 = isoStore.getState().removeMany('predictions', ['77']);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        emitStorage(f15Scope, { ...preRemoveDisk, items: preRemoveDisk.items.slice(0, 2) });
+        releaseF15Put();
+        await rem77;
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:78', 'spot:PEER_KEEP']);
+        fetchMock.mockImplementationOnce(async (key: string) => disk[key]);
+        fetchMock.mockRejectedValueOnce(new Error('legacy unavailable during toggle'));
+        await isoStore.getState().toggleWatchlist('predictions', '78');
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:PEER_KEEP']);
+
+        // Reset session completely and re-hydrate once legacy storage comes back: neither 77 nor 78 resurrects,
+        // and confirming migration clears persisted removedLegacyKeys atomically (4p2#2).
+        expect((disk[f15Scope] as { removedLegacyKeys?: string[] }).removedLegacyKeys).toEqual([
+          'predictions:77',
+          'predictions:78'
+        ]);
+        isoStore.getState().resetOnLock();
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f15' } as never });
+        disk[f15Legacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [77, 78, 79] };
+        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f15', networkScope: net });
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:PEER_KEEP', 'predictions:79']);
+        expect((disk[f15Scope] as { removedLegacyKeys?: string[] }).removedLegacyKeys).toBeUndefined();
       } finally {
         warnSpy.mockRestore();
       }
