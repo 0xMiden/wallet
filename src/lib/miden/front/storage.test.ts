@@ -45,6 +45,7 @@ jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => mockStorage.local
 }));
 
+const actualUseRetryableSWR = jest.requireActual<typeof import('lib/swr')>('lib/swr').useRetryableSWR;
 const mockUseRetryableSWR = jest.fn();
 jest.mock('lib/swr', () => ({
   useRetryableSWR: (...args: any[]) => mockUseRetryableSWR(...args)
@@ -803,8 +804,7 @@ describe('storage utilities', () => {
 
     it('retries a transient privacy preference read and displays the confirmed setting', async () => {
       const key = 'privacy-retry-key';
-      const { useRetryableSWR } = jest.requireActual<typeof import('lib/swr')>('lib/swr');
-      mockUseRetryableSWR.mockImplementation(useRetryableSWR);
+      mockUseRetryableSWR.mockImplementation(actualUseRetryableSWR);
       mockStorage.local.get.mockRejectedValueOnce(new Error('storage unavailable')).mockResolvedValueOnce({ [key]: false });
       jest.useFakeTimers();
       try {
