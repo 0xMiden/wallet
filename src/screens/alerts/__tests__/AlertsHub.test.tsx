@@ -417,21 +417,25 @@ describe('AlertsHub', () => {
 
   it.each([
     { result: { sent: true, delivered: 1 }, status: 'accepted', textKey: 'alertsTestPushAccepted' },
-    { result: { sent: false, delivered: 0 }, status: 'failed', textKey: 'alertsTestPushFailed' }
-  ])('reports $status push relay independently of the local test alert', async ({ result, status, textKey }) => {
-    useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
-    const relay = jest.spyOn(sharedAlertsApiClient, 'sendTestPush').mockResolvedValueOnce(result);
-    try {
-      render(<AlertsSettingsSubPage />);
-      fireEvent.click(screen.getByTestId('alerts-send-test-btn'));
+    { result: { sent: false, delivered: 0 }, status: 'failed', textKey: 'alertsTestPushFailed' },
+    { result: { sent: true, delivered: 0 }, status: 'failed', textKey: 'alertsTestPushFailed' }
+  ])(
+    'reports $status for a test relay with sent=$result.sent and delivered=$result.delivered',
+    async ({ result, status, textKey }) => {
+      useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+      const relay = jest.spyOn(sharedAlertsApiClient, 'sendTestPush').mockResolvedValueOnce(result);
+      try {
+        render(<AlertsSettingsSubPage />);
+        fireEvent.click(screen.getByTestId('alerts-send-test-btn'));
 
-      expect(await screen.findByTestId('alerts-test-feedback-sent')).toBeInTheDocument();
-      expect(await screen.findByTestId(`alerts-test-push-${status}`)).toHaveTextContent(textKey);
-      expect(relay).toHaveBeenCalledTimes(1);
-    } finally {
-      relay.mockRestore();
+        expect(await screen.findByTestId('alerts-test-feedback-sent')).toBeInTheDocument();
+        expect(await screen.findByTestId(`alerts-test-push-${status}`)).toHaveTextContent(textKey);
+        expect(relay).toHaveBeenCalledTimes(1);
+      } finally {
+        relay.mockRestore();
+      }
     }
-  });
+  );
 
   it('covers denied/prompt OS permissions, remote push opt-in sub-toggles, quiet inputs, category toggles, and suppressed test feedback', async () => {
     const perms = jest.requireMock('../platform-permissions');
