@@ -996,18 +996,6 @@ const cachedKlines = Object.fromEntries(
 );
 memStorage.set('display_klines_v1', cachedKlines);
 
-export const readCachedDisplayKlines = async (symbols: readonly string[]): Promise<Map<string, KlineSeries>> => {
-  const map = new Map<string, KlineSeries>();
-  for (const sym of symbols) {
-    const info = FIXTURE_TOKEN_PRICES[sym] ?? FIXTURE_KLINE_RATES[sym];
-    if (!info) continue;
-    map.set(sym, {
-      points: makeSparkPoints(info.price, info.percentageChange24h, sym),
-      stepMs: 3_600_000
-    });
-  }
-  return map;
-};
 export const useDisplayKlines = (symbols: readonly string[] | undefined) =>
   useMemo(() => {
     const out = new Map<string, KlineSeries>();
