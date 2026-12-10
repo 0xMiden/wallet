@@ -171,6 +171,21 @@ describe('usePredictionsRuntime', () => {
     expect(mockResetWs).toHaveBeenCalled();
   });
 
+  it('can suppress private alert reads without suppressing snapshot refreshes', async () => {
+    const quietRuntime = renderHook(() => usePredictionsRuntime({ skipAlerts: true }));
+    await waitFor(() => {
+      const snapshot = usePredictionsStore.getState().burnerSnapshots[0];
+      expect(snapshot?.activated).toBe(true);
+      expect(snapshot?.spotUsdcUsd).toBe('20');
+    });
+    expect(mockFetchUserFillsByTime).not.toHaveBeenCalled();
+    quietRuntime.unmount();
+
+    mockAccountPublicKey = 'mid1anotheraccount';
+    renderHook(() => usePredictionsRuntime());
+    await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+  });
+
   it('prefers client.dispose() on unmount when provided', async () => {
     mockDispose = jest.fn();
     const { unmount } = renderHook(() => usePredictionsRuntime());

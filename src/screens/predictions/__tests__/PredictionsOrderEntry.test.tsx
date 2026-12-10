@@ -462,7 +462,7 @@ describe('PredictionsOrderEntry', () => {
       });
     });
 
-    const { rerender } = render(<PredictionsOrderEntry outcomeId={101} />);
+    render(<PredictionsOrderEntry outcomeId={101} />);
     expect(screen.getByTestId('predictions-order-loading')).toBeInTheDocument();
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
     expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
@@ -472,12 +472,12 @@ describe('PredictionsOrderEntry', () => {
         prefsHydratedScopeKey: TEST_PREFS_SCOPE_KEY
       });
     });
-    rerender(<PredictionsOrderEntry outcomeId={101} />);
 
     expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
     expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
     expect(screen.getByTestId('predictions-order-submit')).toBeInTheDocument();
