@@ -938,6 +938,35 @@ describe('markets privacy & public quote hooks', () => {
     nullPriv.unmount();
   });
 
+  it('only shares current Perps mids from the active API and WebSocket', () => {
+    const { selectPerpsConfig } = jest.requireMock('lib/remote-config/values') as { selectPerpsConfig: jest.Mock };
+    const apiUrl = 'https://perps.example';
+    const wsUrl = 'wss://perps.example/ws';
+    const market = { coin: 'ETH', markPx: '100' } as never;
+    selectPerpsConfig.mockReturnValue({ apiUrl, wsBaseUrl: wsUrl });
+    usePerpsStore.getState().applyMarkets([market], apiUrl);
+    usePerpsStore.setState({ feedStale: false });
+    usePerpsStore.getState().applyMids({ ETH: '110' }, { apiUrl, wsUrl });
+
+    const { result, rerender } = renderHook(() => [
+      useMarketsCatalog().perpsMarkets,
+      usePublicMarketsCatalog().perpsMarkets
+    ]);
+    expect(result.current.map(markets => markets[0]?.liveMidPrice)).toEqual(['110', '110']);
+
+    const nextWsUrl = 'wss://perps.example/next';
+    selectPerpsConfig.mockReturnValue({ apiUrl, wsBaseUrl: nextWsUrl });
+    rerender();
+    expect(result.current).toEqual([[market], [market]]);
+
+    act(() => usePerpsStore.getState().applyMids({ ETH: '115' }, { apiUrl, wsUrl: nextWsUrl }));
+    expect(result.current.map(markets => markets[0]?.liveMidPrice)).toEqual(['115', '115']);
+    expect(result.current.map(markets => markets[0]?.markPx)).toEqual(['100', '100']);
+
+    act(() => usePerpsStore.setState({ feedStale: true }));
+    expect(result.current).toEqual([[market], [market]]);
+  });
+
   it('releases in-flight keys and disposes prediction client after synchronous throws (F16)', async () => {
     const { buildPerpsInfoClient } = jest.requireMock('lib/perps/info-client') as {
       buildPerpsInfoClient: jest.Mock;
