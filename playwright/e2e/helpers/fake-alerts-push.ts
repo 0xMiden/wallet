@@ -116,7 +116,7 @@ export interface FakeAlertsPushServer {
   getSyncedRuleCount: () => Promise<number>;
   getSyncedRules: () => Promise<Array<{ rule_id: string; kind: string; status: string; snoozed_until: number | null }>>;
   seedMobileDevicesForActiveProfile: (privacyMode: PrivacyMode) => Promise<void>;
-  setQuietHoursForAllDevices: (quietHours: FakeQuietHoursConfig | null) => Promise<void>;
+  setQuietHoursForMobileDevices: (profileId: string, quietHours: FakeQuietHoursConfig) => Promise<void>;
   evaluateNow: (
     overrides: MarketEvalOverrides,
     nowMs?: number
@@ -380,9 +380,13 @@ export async function startFakeAlertsPushServer(): Promise<FakeAlertsPushServer>
         )
         .run();
     },
-    async setQuietHoursForAllDevices(quietHours) {
-      const json = quietHours ? JSON.stringify(quietHours) : null;
-      await d1.prepare('UPDATE devices SET quiet_hours_json = ?, updated_at = ?').bind(json, Date.now()).run();
+    async setQuietHoursForMobileDevices(profileId, quietHours) {
+      await d1
+        .prepare(
+          "UPDATE devices SET quiet_hours_json = ?, updated_at = ? WHERE profile_id = ? AND device_id IN ('e2e_ios_device', 'e2e_android_device')"
+        )
+        .bind(JSON.stringify(quietHours), Date.now(), profileId)
+        .run();
     },
     async evaluateNow(overrides: MarketEvalOverrides, nowMs = Date.now()) {
       return evaluateActiveRules(baseEnv.DB, baseEnv, overrides, nowMs, {

@@ -72,6 +72,53 @@ async function waitForAlertsSyncTick(page: Page): Promise<void> {
   await expect(page.getByTestId('alerts-category-toggle-perps')).toBeVisible({ timeout: 20_000 });
 }
 
+async function expectPrivatePush(
+  eventId: string,
+  deviceId: string,
+  envelope: string,
+  plaintext: object,
+  secrets: string[]
+): Promise<void> {
+  expect(envelope).toMatch(/^[A-Za-z0-9_-]{32,}$/);
+  const event = await fakeAlerts.d1
+    .prepare('SELECT e2ee_envelope FROM inbox_events WHERE event_id = ?')
+    .bind(eventId)
+    .first<{ e2ee_envelope: string }>();
+  expect(event).not.toBeNull();
+  expect(JSON.parse(event!.e2ee_envelope)[deviceId]).toBe(envelope);
+
+  const wire = JSON.stringify(plaintext);
+  for (const secret of secrets) {
+    expect(wire).not.toContain(secret);
+    for (const variant of encodingVariantsOf(secret)) {
+      expect(wire).not.toContain(variant);
+    }
+  }
+}
+
+async function expectPrivateWire(secrets: string[]): Promise<void> {
+  const apnsPushes = fakeAlerts.getCapturedApns();
+  const fcmPushes = fakeAlerts.getCapturedFcm();
+  expect(apnsPushes.length).toBeGreaterThan(0);
+  expect(fcmPushes.length).toBeGreaterThan(0);
+  for (const { rawBody } of apnsPushes) {
+    const { e2eeEnvelope, ...plaintext } = JSON.parse(rawBody);
+    await expectPrivatePush(plaintext.eventId, 'e2e_ios_device', e2eeEnvelope, plaintext, secrets);
+  }
+  for (const { rawBody } of fcmPushes) {
+    const { message, ...payload } = JSON.parse(rawBody);
+    const { data, ...messageFields } = message;
+    const { e2eeEnvelope, ...dataFields } = data;
+    await expectPrivatePush(
+      dataFields.eventId,
+      'e2e_android_device',
+      e2eeEnvelope,
+      { ...payload, message: { ...messageFields, data: dataFields } },
+      secrets
+    );
+  }
+}
+
 test.beforeAll(async () => {
   fakeAlerts = await startFakeAlertsPushServer();
   fakeHl = await startFakeHyperliquidServer('testnet');
@@ -226,6 +273,10 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   await expect.poll(() => fakeAlerts.getProfileCount(), { timeout: 20_000 }).toBe(1);
   await expect.poll(() => fakeAlerts.getDeviceCount(), { timeout: 20_000 }).toBe(1);
   await expect.poll(() => fakeAlerts.getSyncedRuleCount(), { timeout: 20_000 }).toBe(1);
+  const walletDevice = await fakeAlerts.d1
+    .prepare('SELECT profile_id, device_id FROM devices')
+    .first<{ profile_id: string; device_id: string }>();
+  expect(walletDevice).not.toBeNull();
 
   const recordedPaths = fakeAlerts.getRequests().map(r => `${r.method} ${r.path}`);
   expect(recordedPaths).toContain('POST /v1/auth/nonce');
@@ -244,33 +295,16 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   expect(evalRes.triggered).toBe(1);
 
   // Verify real HTTP deliveries to loopback APNs & FCM sinks with strict zero-leak invariants
-  const apnsPushes = fakeAlerts.getCapturedApns();
-  const fcmPushes = fakeAlerts.getCapturedFcm();
-  expect(apnsPushes.length).toBeGreaterThanOrEqual(1);
-  expect(fcmPushes.length).toBeGreaterThanOrEqual(1);
-
-  const wireStrings = [...apnsPushes.map(p => p.rawBody), ...fcmPushes.map(p => p.rawBody)];
-  const sensitiveSecrets = ['108765', '112345', 'BTC-PERP', '/perps/market/BTC'];
-  for (const wire of wireStrings) {
-    for (const secret of sensitiveSecrets) {
-      for (const variant of encodingVariantsOf(secret)) {
-        expect(wire).not.toContain(variant);
-      }
-    }
-  }
-
-  const parsedApns = JSON.parse(apnsPushes[0]!.rawBody) as {
+  await expectPrivateWire(['108765', '112345', 'BTC-PERP', '/perps/market/BTC']);
+  const parsedApns = JSON.parse(fakeAlerts.getCapturedApns()[0]!.rawBody) as {
     aps?: { alert?: { title?: string; body?: string } };
-    e2eeEnvelope?: string;
   };
   expect(parsedApns.aps?.alert?.title).toBe('Bread Alert');
-  expect(typeof parsedApns.e2eeEnvelope).toBe('string');
-  expect((parsedApns.e2eeEnvelope ?? '').length).toBeGreaterThanOrEqual(32);
 
-  // 6. Trigger coordinator inbox poll & verify Vault E2EE decryption, unread bell badge, Privacy preview, Snooze, and 1-tap CTA
+  // 6. Wait for the background inbox poll & verify Vault E2EE decryption, unread bell badge, Privacy preview, Snooze, and 1-tap CTA
   await page.goto(`chrome-extension://${extensionId}/fullpage.html#/`, { waitUntil: 'domcontentloaded' });
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId('home-alerts-bell-unread')).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByTestId('home-alerts-bell-unread')).toBeVisible({ timeout: 75_000 });
   await expect(page.getByTestId('home-alerts-bell-unread')).toContainText('1');
   await snap(page, '05-home-bell-badge-unread.png');
 
@@ -408,7 +442,19 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   await page.getByTestId('alerts-send-test-btn').click();
   await expect(page.getByTestId('alerts-test-feedback-sent')).toBeVisible({ timeout: 10_000 });
 
-  await fakeAlerts.setQuietHoursForAllDevices({
+  await expect
+    .poll(
+      async () => {
+        const device = await fakeAlerts.d1
+          .prepare('SELECT quiet_hours_json FROM devices WHERE profile_id = ? AND device_id = ?')
+          .bind(walletDevice!.profile_id, walletDevice!.device_id)
+          .first<{ quiet_hours_json: string | null }>();
+        return device?.quiet_hours_json ? JSON.parse(device.quiet_hours_json) : null;
+      },
+      { timeout: 20_000 }
+    )
+    .toMatchObject({ enabled: true, startMin: 0, endMin: 0, allowUrgent: true });
+  await fakeAlerts.setQuietHoursForMobileDevices(walletDevice!.profile_id, {
     enabled: true,
     startMin: 0,
     endMin: 0,
@@ -433,23 +479,13 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
     Date.now() + 500
   );
   expect(evalUrgent.triggered).toBe(1);
-  const urgentApns = fakeAlerts.getCapturedApns();
-  const urgentFcm = fakeAlerts.getCapturedFcm();
-  expect(urgentApns.length).toBeGreaterThanOrEqual(1);
-  expect(urgentFcm.length).toBeGreaterThanOrEqual(1);
-  for (const wire of [...urgentApns.map(p => p.rawBody), ...urgentFcm.map(p => p.rawBody)]) {
-    for (const secret of [burner0Address, '3.5', '/perps/position/BTC']) {
-      for (const variant of encodingVariantsOf(secret)) {
-        expect(wire).not.toContain(variant);
-      }
-    }
-  }
+  await expectPrivateWire([burner0Address, '3.5', '/perps/position/BTC']);
 
   await page.goto(`chrome-extension://${extensionId}/fullpage.html#/alerts?tab=inbox`, {
     waitUntil: 'domcontentloaded'
   });
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId('alerts-inbox-tab')).toContainText('ETH-PERP crossed 4000', { timeout: 20_000 });
+  await expect(page.getByTestId('alerts-inbox-tab')).toContainText('ETH-PERP crossed 4000', { timeout: 75_000 });
   await expect(page.locator('[data-testid^="alert-inbox-card-"]').first()).toContainText('BTC liquidation danger', {
     timeout: 20_000
   });

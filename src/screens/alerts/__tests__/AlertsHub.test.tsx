@@ -405,7 +405,9 @@ describe('AlertsHub', () => {
       fireEvent.click(screen.getByTestId('alerts-send-test-btn'));
 
       expect(await screen.findByTestId('alerts-test-feedback-sent')).toBeInTheDocument();
-      expect(dispatchAlertEvent).toHaveBeenCalledWith(expect.objectContaining({ detailedBody: 'alertsTestDetailedBody' }));
+      expect(dispatchAlertEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ detailedBody: 'alertsTestDetailedBody' })
+      );
       expect(english.alertsTestDetailedBody).not.toMatch(/\bpush\b/i);
       expect(relay).not.toHaveBeenCalled();
     } finally {
