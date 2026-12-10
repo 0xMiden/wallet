@@ -2762,6 +2762,20 @@ describe('TokenDetail market discovery (?from=markets)', () => {
     }
   });
 
+  it('saves the resolved label when starring a token absent from the Spot catalog', () => {
+    const tokenId = 'metadata-only-faucet';
+    const toggle = jest.spyOn(useMarketsWatchlistStore.getState(), 'toggleWatchlist').mockResolvedValue(true);
+    try {
+      mockLocation = { pathname: `/token-detail/${tokenId}`, search: '?from=markets' };
+      renderPage({ balances: [], metadata: { [tokenId]: { symbol: 'ALT', decimals: 8 } } }, tokenId);
+      fireEvent.click(screen.getByTestId('token-detail-watchlist-btn'));
+
+      expect(toggle).toHaveBeenCalledWith('spot', tokenId, { title: 'ALT', subtitle: 'marketsVenueSpot' });
+    } finally {
+      toggle.mockRestore();
+    }
+  });
+
   it('renders price-first hero and Swap CTA for zero-balance tokens opened from Markets without pending claims', () => {
     mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?from=markets' };
     renderPage({ balances: [{ tokenId: TOKEN_ID, balance: 0, metadata: { symbol: 'ETH', decimals: 8 } }] });
