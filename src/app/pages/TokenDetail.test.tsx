@@ -6,6 +6,11 @@ import { SWRConfig } from 'swr';
 import { resetHiddenTokens } from 'app/hooks/useHiddenTokens';
 import type { PendingActivityItem } from 'app/templates/history/PendingActivityCard';
 import {
+  CommandFlowBackProvider,
+  FlowPresentationProvider,
+  useCommandFlowBack
+} from 'components/flow/FlowPresentation';
+import {
   publishMockBridgeSnapshot,
   TEST_BRIDGE_CONFIG_SNAPSHOT,
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET
@@ -2762,6 +2767,55 @@ describe('TokenDetail market discovery (?from=markets)', () => {
     expect(screen.getByTestId('token-detail-quote-context')).toHaveTextContent('tokenDetailQuoteUnavailableTitle');
 
     fireEvent.click(screen.getByTestId('nav-back'));
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledWith('/markets', HistoryAction.Replace);
+  });
+
+  it('registers command flow back handler falling back to / on cold-open without ?from=markets and /markets with ?from=markets', () => {
+    const CommandBackTrigger = () => {
+      const flowBack = useCommandFlowBack();
+      return (
+        <button
+          type="button"
+          data-testid="command-flow-back-trigger"
+          disabled={!flowBack?.activeBack}
+          onClick={() => flowBack?.activeBack?.()}
+        />
+      );
+    };
+
+    mockHistoryPosition = 0;
+    mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '' };
+    configure();
+    const homeView = render(
+      <CommandFlowBackProvider>
+        <FlowPresentationProvider value="command">
+          <CommandBackTrigger />
+          <TokenDetail tokenId={TOKEN_ID} />
+        </FlowPresentationProvider>
+      </CommandFlowBackProvider>
+    );
+    const trigger = screen.getByTestId('command-flow-back-trigger');
+    expect(trigger).toBeEnabled();
+    fireEvent.click(trigger);
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledWith('/', HistoryAction.Replace);
+    homeView.unmount();
+
+    jest.clearAllMocks();
+    mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?from=markets' };
+    configure();
+    render(
+      <CommandFlowBackProvider>
+        <FlowPresentationProvider value="command">
+          <CommandBackTrigger />
+          <TokenDetail tokenId={TOKEN_ID} />
+        </FlowPresentationProvider>
+      </CommandFlowBackProvider>
+    );
+    const marketsTrigger = screen.getByTestId('command-flow-back-trigger');
+    expect(marketsTrigger).toBeEnabled();
+    fireEvent.click(marketsTrigger);
     expect(mockGoBack).not.toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledWith('/markets', HistoryAction.Replace);
   });

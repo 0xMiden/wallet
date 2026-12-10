@@ -19,6 +19,7 @@ import { BasketComposition } from 'components/BasketComposition';
 import {
   useCommandWorkbenchHeaderSlots,
   useFlowPresentation,
+  useRegisterCommandFlowBack,
   useRegisterCommandFlowTitle
 } from 'components/flow/FlowPresentation';
 import { NetworkChip } from 'components/NetworkChip';
@@ -456,6 +457,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const watchAction = (
     <WatchlistStarButton kind="spot" id={tokenId} label={title} data-testid="token-detail-watchlist-btn" />
   );
+  useRegisterCommandFlowBack(handleBack);
   const commandHeaderSlot = useCommandWorkbenchHeaderSlots(null, command ? watchAction : null);
 
   const containerClass =
