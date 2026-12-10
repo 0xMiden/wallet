@@ -233,7 +233,6 @@ object PushAlertsPendingStore {
     private const val KEY_QUEUE = "pending_actions"
     private const val MAX_ITEMS = 16
     private val lock = Any()
-    private val pendingMemory = ArrayList<PushAlertsActionEvent>()
 
     private fun readPersisted(context: Context): ArrayList<PushAlertsActionEvent> {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_QUEUE, null)
@@ -283,53 +282,21 @@ object PushAlertsPendingStore {
         editor.putString(KEY_QUEUE, arr.toString()).apply()
     }
 
-    @JvmOverloads
-    fun enqueue(event: PushAlertsActionEvent, context: Context? = null) {
+    fun enqueue(event: PushAlertsActionEvent, context: Context) {
+        val appContext = context.applicationContext
         synchronized(lock) {
-            if (context != null) {
-                val combined = readPersisted(context.applicationContext)
-                if (pendingMemory.isNotEmpty()) {
-                    combined.addAll(pendingMemory)
-                    pendingMemory.clear()
-                }
-                combined.add(event)
-                while (combined.size > MAX_ITEMS) combined.removeAt(0)
-                writePersisted(context.applicationContext, combined)
-                return
-            }
-            pendingMemory.add(event)
-            while (pendingMemory.size > MAX_ITEMS) {
-                pendingMemory.removeAt(0)
-            }
+            val pending = readPersisted(appContext)
+            pending.add(event)
+            writePersisted(appContext, pending.takeLast(MAX_ITEMS))
         }
     }
 
-    @JvmOverloads
-    fun drainAll(context: Context? = null): List<PushAlertsActionEvent> {
+    fun drainAll(context: Context): List<PushAlertsActionEvent> {
+        val appContext = context.applicationContext
         synchronized(lock) {
-            if (context != null) {
-                val combined = readPersisted(context.applicationContext)
-                if (pendingMemory.isNotEmpty()) {
-                    combined.addAll(pendingMemory)
-                    pendingMemory.clear()
-                }
-                writePersisted(context.applicationContext, emptyList())
-                return combined.takeLast(MAX_ITEMS)
-            }
-            if (pendingMemory.isEmpty()) return emptyList()
-            val copy = pendingMemory.toList()
-            pendingMemory.clear()
-            return copy
-        }
-    }
-
-    @JvmOverloads
-    fun clear(context: Context? = null) {
-        synchronized(lock) {
-            pendingMemory.clear()
-            if (context != null) {
-                writePersisted(context.applicationContext, emptyList())
-            }
+            val pending = readPersisted(appContext)
+            writePersisted(appContext, emptyList())
+            return pending.takeLast(MAX_ITEMS)
         }
     }
 }

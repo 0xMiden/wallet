@@ -26,16 +26,15 @@ import java.lang.ref.WeakReference
 class PushAlertsPlugin : Plugin() {
     companion object {
         const val NOTIFICATIONS_ALIAS = "notifications"
-        @Volatile
+        private const val ALERT_ACTION = "alertAction"
+        private val instanceLock = Any()
         private var activeInstance: WeakReference<PushAlertsPlugin>? = null
-        @Volatile
-        private var hasJsActionListener = false
 
         @JvmStatic
-        fun captureLaunchIntent(context: Context?, intent: Intent?) {
+        fun captureLaunchIntent(context: Context, intent: Intent?) {
             val event = PushAlertsLogic.extractFromIntent(intent) ?: return
             val notificationId = intent?.getIntExtra(PushAlertsLogic.EXTRA_NOTIFICATION_ID, 0) ?: 0
-            if (context != null && notificationId != 0) {
+            if (notificationId != 0) {
                 PushAlertsNotifier.cancelNotification(context, notificationId)
             }
             intent?.removeExtra(PushAlertsLogic.EXTRA_FROM_ALERT)
@@ -43,32 +42,38 @@ class PushAlertsPlugin : Plugin() {
             dispatchOrBufferAction(event, context)
         }
 
-        @JvmStatic
-        fun captureLaunchIntent(intent: Intent?) {
-            captureLaunchIntent(null, intent)
-        }
-
-        fun dispatchOrBufferAction(event: PushAlertsActionEvent, context: Context? = null) {
-            val plugin = activeInstance?.get()
-            if (plugin != null && hasJsActionListener && plugin.hasListeners("alertAction")) {
-                plugin.notifyListeners("alertAction", event.toJSObject(), true)
-            } else {
-                PushAlertsPendingStore.enqueue(event, context ?: plugin?.context)
+        fun dispatchOrBufferAction(event: PushAlertsActionEvent, context: Context) {
+            val appContext = context.applicationContext
+            synchronized(instanceLock) {
+                val plugin = activeInstance?.get()
+                if (plugin == null) {
+                    PushAlertsPendingStore.enqueue(event, appContext)
+                } else {
+                    plugin.execute { plugin.deliverOrBufferAction(event, appContext) }
+                }
             }
         }
 
         fun notifyTokenRefresh(token: String) {
-            val plugin = activeInstance?.get() ?: return
-            val data = JSObject()
-            data.put("token", token)
-            data.put("platform", "android")
-            plugin.notifyListeners("pushTokenRefresh", data)
+            synchronized(instanceLock) {
+                val plugin = activeInstance?.get() ?: return
+                plugin.execute {
+                    if (synchronized(instanceLock) { activeInstance?.get() === plugin }) {
+                        val data = JSObject()
+                        data.put("token", token)
+                        data.put("platform", "android")
+                        plugin.notifyListeners("pushTokenRefresh", data)
+                    }
+                }
+            }
         }
     }
 
     override fun load() {
         super.load()
-        activeInstance = WeakReference(this)
+        synchronized(instanceLock) {
+            activeInstance = WeakReference(this)
+        }
         PushAlertsNotifier.ensureChannels(context)
     }
 
@@ -78,37 +83,45 @@ class PushAlertsPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
-        if (activeInstance?.get() === this) {
-            activeInstance = null
-            hasJsActionListener = false
+        synchronized(instanceLock) {
+            if (activeInstance?.get() === this) {
+                activeInstance = null
+            }
         }
         super.handleOnDestroy()
+    }
+
+    private fun deliverOrBufferAction(event: PushAlertsActionEvent, appContext: Context) {
+        synchronized(instanceLock) {
+            if (activeInstance?.get() !== this) {
+                dispatchOrBufferAction(event, appContext)
+                return
+            }
+            if (!hasListeners(ALERT_ACTION)) {
+                PushAlertsPendingStore.enqueue(event, appContext)
+                return
+            }
+        }
+        notifyListeners(ALERT_ACTION, event.toJSObject())
+    }
+
+    private fun claimPendingActions(): List<PushAlertsActionEvent> = synchronized(instanceLock) {
+        if (activeInstance?.get() === this) PushAlertsPendingStore.drainAll(context) else emptyList()
     }
 
     @PluginMethod(returnType = PluginMethod.RETURN_NONE)
     override fun addListener(call: PluginCall) {
         super.addListener(call)
-        if (call.getString("eventName") == "alertAction") {
-            hasJsActionListener = true
-            val pending = PushAlertsPendingStore.drainAll(context)
-            for (event in pending) {
-                notifyListeners("alertAction", event.toJSObject(), true)
+        if (call.getString("eventName") == ALERT_ACTION) {
+            for (event in claimPendingActions()) {
+                notifyListeners(ALERT_ACTION, event.toJSObject())
             }
         }
     }
 
-    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
-    override fun removeListener(call: PluginCall) {
-        super.removeListener(call)
-        if (!hasListeners("alertAction")) {
-            hasJsActionListener = false
-        }
-    }
-
-    @PluginMethod(returnType = PluginMethod.RETURN_PROMISE)
-    override fun removeAllListeners(call: PluginCall) {
-        hasJsActionListener = false
-        super.removeAllListeners(call)
+    override fun removeAllListeners() {
+        // Bridge.reset calls the no-argument overload from the WebView thread.
+        execute { super.removeAllListeners() }
     }
 
     private fun permissionStateString(): String {
@@ -211,7 +224,7 @@ class PushAlertsPlugin : Plugin() {
     @PluginMethod
     fun consumePendingAction(call: PluginCall) {
         val array = JSArray()
-        for (event in PushAlertsPendingStore.drainAll(context)) {
+        for (event in claimPendingActions()) {
             array.put(event.toJSObject())
         }
         val result = JSObject()
