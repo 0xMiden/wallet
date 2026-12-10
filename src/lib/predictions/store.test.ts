@@ -1134,6 +1134,32 @@ describe('Predictions Zustand store', () => {
         capturedListener!({ [keyF71]: { newValue: { slippageBps: 999, acceptedTermsVersion: 'leaked' } } }, 'local');
         expect(isoPred.getState().slippageBps).toBe(100);
         expect(isoPred.getState().acceptedTermsVersion).toBe('v-cross');
+
+        // Also cover async writeChain mismatch guard (F87 / F78): enqueue while active on acct-f71, switch before storage.set
+        walletSpy.mockRestore();
+        let holdAsyncWriteGet!: (val: Record<string, unknown>) => void;
+        storageMock.local.get.mockImplementationOnce(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              holdAsyncWriteGet = resolve;
+            })
+        );
+        isoPred.setState({ prefsScopeKey: keyF71, prefsHydratedScopeKey: null, slippageBps: 100 });
+        isoPred.getState().setSlippageBps(333);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(holdAsyncWriteGet).toBeDefined();
+        const midWriteWalletSpy = jest.spyOn(isoWallet, 'getState').mockReturnValue({
+          ...isoWallet.getState(),
+          status: WS.Ready,
+          currentAccount: { publicKey: 'acct-other' } as never
+        });
+        try {
+          holdAsyncWriteGet({ [keyF71]: { slippageBps: 100 } });
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(storageMock.local.set).not.toHaveBeenCalled();
+        } finally {
+          midWriteWalletSpy.mockRestore();
+        }
       } finally {
         walletSpy.mockRestore();
       }
@@ -1221,6 +1247,146 @@ describe('Predictions Zustand store', () => {
         expect((disk[scopeKey] as { slippageBps?: number }).slippageBps).toBe(250);
         expect(events.indexOf('set:slippage=250')).toBeGreaterThan(-1);
         expect(events.lastIndexOf(`get:${getCount}`)).toBeGreaterThan(events.indexOf('set:slippage=250'));
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
+  it('settles hydratePrefs cleanly when extension storage key deletion overlaps an in-flight write (F84)', async () => {
+    await jest.isolateModulesAsync(async () => {
+      let extListener:
+        | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+        | null = null;
+      let releaseW1!: () => void;
+      const disk: Record<string, unknown> = {};
+      const storageMock = {
+        local: {
+          get: jest.fn(async (keys: string[]) => {
+            const out: Record<string, unknown> = {};
+            for (const k of keys) if (k in disk) out[k] = disk[k];
+            return out;
+          }),
+          set: jest.fn((items: Record<string, unknown>) => {
+            Object.assign(disk, items);
+            if (!releaseW1) {
+              return new Promise<void>(resolve => {
+                releaseW1 = resolve;
+              });
+            }
+            return Promise.resolve();
+          }),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(
+            (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+              extListener = fn;
+            }
+          ),
+          removeListener: jest.fn()
+        }
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: storageMock,
+          runtime: { id: 'ext-pred-f84', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      try {
+        const { usePredictionsStore: isoPred, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        const { WalletStatus: WS } = await import('lib/shared/types');
+        const keyA = buildKey('acct-f84', 'testnet');
+        const keyB = buildKey('acct-f84', 'mainnet');
+        disk[keyA] = { proMode: false, slippageBps: 100 };
+
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f84' } as never });
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' });
+        expect(extListener).not.toBeNull();
+
+        isoPred.getState().setProMode(true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(releaseW1).toBeDefined();
+
+        const hydrateConcurrent = isoPred
+          .getState()
+          .hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' });
+        delete disk[keyA];
+        extListener!({ [keyA]: { oldValue: { proMode: false }, newValue: undefined } }, 'local');
+        releaseW1();
+        await hydrateConcurrent;
+
+        expect(isoPred.getState().proMode).toBe(false);
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'mainnet' });
+        expect(isoPred.getState().prefsHydratedScopeKey).toBe(keyB);
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' });
+        expect(isoPred.getState().prefsHydratedScopeKey).toBe(keyA);
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
+  it('retains newer coalesced dirty mutations when earlier queued read or persist fails (F88)', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const disk: Record<string, unknown> = {};
+      const storageMock = {
+        get: jest.fn(async (keys: string[]) => {
+          const out: Record<string, unknown> = {};
+          for (const k of keys) if (k in disk) out[k] = disk[k];
+          return out;
+        }),
+        set: jest.fn(async (items: Record<string, unknown>) => {
+          Object.assign(disk, items);
+        }),
+        remove: jest.fn(async () => undefined)
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => false
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock
+      }));
+
+      try {
+        const { usePredictionsStore: isoPred, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        const { WalletStatus: WS } = await import('lib/shared/types');
+        const scopeKey = buildKey('acct-f88-pred', 'mainnet');
+
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f88-pred' } as never });
+        isoPred.setState({ prefsScopeKey: scopeKey });
+
+        storageMock.get.mockRejectedValueOnce(new Error('transient M1 read error'));
+        isoPred.getState().setSlippageBps(100);
+        isoPred.getState().setProMode(true);
+        isoPred.getState().setSlippageBps(300);
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f88-pred', networkScope: 'mainnet' });
+
+        expect(disk[scopeKey]).toMatchObject({ proMode: true, slippageBps: 300 });
+
+        storageMock.set.mockRejectedValueOnce(new Error('transient M1 write error'));
+        isoPred.setState({ prefsHydratedScopeKey: scopeKey });
+        isoPred.getState().setSlippageBps(150);
+        isoPred.getState().setSlippageBps(425);
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(disk[scopeKey]).toMatchObject({ slippageBps: 425 });
       } finally {
         jest.dontMock('lib/platform');
         jest.dontMock('lib/platform/storage-adapter');

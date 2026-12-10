@@ -1077,4 +1077,58 @@ describe('usePerpsStore', () => {
       }
     });
   });
+
+  it('retains newer coalesced dirty mutations when earlier queued read or persist fails (F88)', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const disk: Record<string, unknown> = {};
+      const storageMock = {
+        get: jest.fn(async (keys: string[]) => {
+          const out: Record<string, unknown> = {};
+          for (const k of keys) if (k in disk) out[k] = disk[k];
+          return out;
+        }),
+        set: jest.fn(async (items: Record<string, unknown>) => {
+          Object.assign(disk, items);
+        }),
+        remove: jest.fn(async () => undefined)
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => false
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock
+      }));
+
+      try {
+        const { usePerpsStore: isoStore } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-f88-perps' } as never });
+
+        storageMock.get.mockRejectedValueOnce(new Error('transient M1 read failure'));
+        isoStore.getState().setSlippageBps(100);
+        isoStore.getState().setProMode(true);
+        isoStore.getState().setSlippageBps(300);
+        await isoStore.getState().hydratePrefs();
+
+        expect(disk[PERPS_PREFS_STORAGE_KEY]).toMatchObject({
+          proMode: true,
+          slippageBps: 300
+        });
+
+        storageMock.set.mockRejectedValueOnce(new Error('transient M1 write failure'));
+        isoStore.getState().setSlippageBps(150);
+        isoStore.getState().setSlippageBps(425);
+        await isoStore.getState().hydratePrefs();
+
+        expect(disk[PERPS_PREFS_STORAGE_KEY]).toMatchObject({
+          slippageBps: 425
+        });
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
 });

@@ -224,7 +224,7 @@ async function persistPrefs(prefs: PerpsPersistedPrefs): Promise<boolean> {
 
 function clearSettledDirtyPrefs(
   flushedKeys: readonly PerpsPrefKey[],
-  seqSnapshot: Record<PerpsPrefKey, number>,
+  seqSnapshot: Partial<Record<PerpsPrefKey, number>>,
   enqueuedEpoch: number
 ): void {
   if (enqueuedEpoch !== prefsResetEpoch) return;
@@ -244,7 +244,10 @@ function mutateAndPersistPref(
 ): void {
   if (isPerpsWalletScopeDisallowed()) return;
   set(patch);
-  lastMutatedSeq[key] = ++prefsMutationSeq;
+  const callSeq = ++prefsMutationSeq;
+  lastMutatedSeq[key] = callSeq;
+  const callKeys = [key] as const;
+  const callSeqSnapshot: Partial<Record<PerpsPrefKey, number>> = { [key]: callSeq };
   dirtyPrefKeys.add(key);
   assignPrefField(pendingPrefPatch, extractPrefsFromState(get()), key);
   void ensureExtensionStorageListener();
@@ -261,18 +264,16 @@ function mutateAndPersistPref(
 
       let base: PerpsPrefsSnapshot;
       if (!prefsDiskHydrated) {
-        const readSeqSnapshot = { ...lastMutatedSeq };
-        const readKeys = Array.from(dirtyPrefKeys);
         try {
           const res = await getStorageProvider().get([PERPS_PREFS_STORAGE_KEY]);
           if (enqueuedEpoch !== prefsResetEpoch) return;
           if (isPerpsWalletScopeDisallowed()) {
-            clearSettledDirtyPrefs(readKeys, readSeqSnapshot, enqueuedEpoch);
+            clearSettledDirtyPrefs(Array.from(dirtyPrefKeys), { ...lastMutatedSeq }, enqueuedEpoch);
             return;
           }
           base = normalizeStoredPrefs(res?.[PERPS_PREFS_STORAGE_KEY]);
         } catch {
-          clearSettledDirtyPrefs(readKeys, readSeqSnapshot, enqueuedEpoch);
+          clearSettledDirtyPrefs(callKeys, callSeqSnapshot, enqueuedEpoch);
           return;
         }
       } else {
@@ -295,8 +296,12 @@ function mutateAndPersistPref(
         }
       }
 
-      await persistPrefs(nextPrefs);
-      clearSettledDirtyPrefs(flushedKeys, seqSnapshot, enqueuedEpoch);
+      const persisted = await persistPrefs(nextPrefs);
+      if (persisted) {
+        clearSettledDirtyPrefs(flushedKeys, seqSnapshot, enqueuedEpoch);
+      } else {
+        clearSettledDirtyPrefs(callKeys, callSeqSnapshot, enqueuedEpoch);
+      }
     })
     .finally(() => {
       pendingPrefsWrites -= 1;

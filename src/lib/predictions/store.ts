@@ -255,7 +255,9 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
           sync.onChangedSeq += 1;
           const change = changes[currentKey];
           if (change?.newValue === undefined) {
+            activePrefsEpoch += 1;
             sync.writeEpoch += 1;
+            sync.pendingWrites = 0;
             sync.dirtyPrefKeys.clear();
             sync.pendingPatch = {};
             sync.lastMutatedSeq = {};
@@ -404,20 +406,23 @@ function mutateAndPersistPrefs(
   if (!doesPredictionsScopeMatchActiveWallet(storageKey) || !storageKey) return;
   const sync = getScopePrefSync(storageKey);
   const callSnapshot = extractPrefsFromState(state);
-  for (const key of keys) {
+  const callKeys = [...keys];
+  const callSeqSnapshot: Partial<Record<PredictionsPrefKey, number>> = {};
+  for (const key of callKeys) {
     sync.dirtyPrefKeys.add(key);
     sync.lastMutatedSeq[key] = activePrefsMutationSeq;
+    callSeqSnapshot[key] = activePrefsMutationSeq;
     assignPrefField(sync.pendingPatch, callSnapshot, key);
   }
   const enqueuedEpoch = sync.writeEpoch;
   sync.pendingWrites += 1;
   sync.writeChain = sync.writeChain.then(async () => {
     try {
-      if (
-        enqueuedEpoch !== sync.writeEpoch ||
-        sync.dirtyPrefKeys.size === 0 ||
-        !doesPredictionsScopeMatchActiveWallet(storageKey)
-      ) {
+      if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0) {
+        return;
+      }
+      if (!doesPredictionsScopeMatchActiveWallet(storageKey)) {
+        clearSettledDirtyPrefs(sync, Array.from(sync.dirtyPrefKeys), { ...sync.lastMutatedSeq }, enqueuedEpoch);
         return;
       }
       const latestState = get();
@@ -429,21 +434,19 @@ function mutateAndPersistPrefs(
       ) {
         base = extractPrefsFromState(latestState);
       } else {
-        const readSeqSnapshot = { ...sync.lastMutatedSeq };
-        const readKeys = Array.from(sync.dirtyPrefKeys);
         try {
           const res = await getStorageProvider().get([storageKey]);
-          if (
-            enqueuedEpoch !== sync.writeEpoch ||
-            sync.dirtyPrefKeys.size === 0 ||
-            !doesPredictionsScopeMatchActiveWallet(storageKey)
-          ) {
+          if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0) {
+            return;
+          }
+          if (!doesPredictionsScopeMatchActiveWallet(storageKey)) {
+            clearSettledDirtyPrefs(sync, Array.from(sync.dirtyPrefKeys), { ...sync.lastMutatedSeq }, enqueuedEpoch);
             return;
           }
           const raw = res?.[storageKey];
           base = isRecord(raw) ? normalizePredictionsPrefs(raw) : { ...DEFAULT_PREFS };
         } catch {
-          clearSettledDirtyPrefs(sync, readKeys, readSeqSnapshot, enqueuedEpoch);
+          clearSettledDirtyPrefs(sync, callKeys, callSeqSnapshot, enqueuedEpoch);
           return;
         }
       }
@@ -456,8 +459,12 @@ function mutateAndPersistPrefs(
           assignPrefField(nextPrefs, patchSource, dirtyKey);
         }
       }
-      await persistPrefs(storageKey, nextPrefs);
-      clearSettledDirtyPrefs(sync, flushedKeys, seqSnapshot, enqueuedEpoch);
+      const persisted = await persistPrefs(storageKey, nextPrefs);
+      if (persisted) {
+        clearSettledDirtyPrefs(sync, flushedKeys, seqSnapshot, enqueuedEpoch);
+      } else {
+        clearSettledDirtyPrefs(sync, callKeys, callSeqSnapshot, enqueuedEpoch);
+      }
     } finally {
       if (enqueuedEpoch === sync.writeEpoch) {
         sync.pendingWrites = Math.max(0, sync.pendingWrites - 1);
@@ -600,7 +607,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         }
       }
       const sync = getScopePrefSync(scopeKey);
-      while (sync.pendingWrites > 0 || sync.dirtyPrefKeys.size > 0) {
+      while (sync.pendingWrites > 0) {
         await sync.writeChain;
         if (
           activePrefsEpoch !== startEpoch ||

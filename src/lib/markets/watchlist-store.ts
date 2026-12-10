@@ -207,7 +207,11 @@ function resetWatchlistScope(): void {
 
 async function rereadWatchlistFromStorage(): Promise<void> {
   const wallet = getWalletScopeSnapshot();
-  if (lastWatchlistScope === undefined || isWalletScopeDisallowed(wallet, lastWatchlistScope.accountPublicKey)) {
+  if (
+    lastWatchlistScope === undefined ||
+    (wallet.hasWalletStore && !lastWatchlistScope.accountPublicKey) ||
+    isWalletScopeDisallowed(wallet, lastWatchlistScope.accountPublicKey)
+  ) {
     return;
   }
   hydrateEpoch += 1;
@@ -357,6 +361,7 @@ async function persistSnapshot(
   startWriteEpoch: number,
   options: {
     migratedPredictions?: boolean;
+    markMigratedIfLegacyRead?: boolean;
     touchItems?: boolean;
     touchSearches?: boolean;
     readMergeUntouched?: boolean;
@@ -441,7 +446,9 @@ async function persistSnapshot(
 
       const resolvedMigrated =
         options.migratedPredictions ??
-        (diskParsed?.migratedPredictions === true ? true : sync.migratedPredictionsConfirmed);
+        (diskParsed?.migratedPredictions === true ||
+          sync.migratedPredictionsConfirmed ||
+          (Boolean(options.markMigratedIfLegacyRead) && sync.legacyReadCompleted));
 
       const preWriteItemsSeq = itemsMutationSeq;
       const preWriteSearchSeq = searchMutationSeq;
@@ -522,7 +529,6 @@ async function applyWatchlistFieldWrite(
     void ensureWatchlistStorageListener(storageKey);
   }
   const sync = getScopeWatchlistSync(storageKey);
-  const markMigrated = field === 'items' && !sync.migratedPredictionsConfirmed && sync.legacyReadCompleted;
   if (field === 'items') {
     sync.pendingItemsWrites += 1;
     itemsMutationSeq += 1;
@@ -534,7 +540,7 @@ async function applyWatchlistFieldWrite(
   const startWriteEpoch = sync.writeEpoch;
   set(patch);
   await persistSnapshot(storageKey, startHydrateEpoch, startWriteEpoch, {
-    ...(markMigrated ? { migratedPredictions: true } : {}),
+    ...(field === 'items' ? { markMigratedIfLegacyRead: true } : {}),
     touchItems: field === 'items',
     touchSearches: field === 'recentSearches',
     readMergeUntouched: true
@@ -862,7 +868,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         return;
       }
       if (scope !== undefined) {
-        lastWatchlistScope = scope;
+        lastWatchlistScope = effectiveScope;
       }
       const targetSync = getScopeWatchlistSync(nextStorageKey);
       const needsListenerAttach =
