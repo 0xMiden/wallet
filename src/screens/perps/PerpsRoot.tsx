@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
-import { Button, ButtonVariant, Card, Notice, Pill, Skeleton } from 'components/ui';
+import { Button, ButtonVariant, Card, Notice, Pill, Skeleton, UsdAmount } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import {
@@ -32,7 +32,7 @@ import { navigate } from 'lib/woozie';
 import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
 import { truncateAddress } from 'utils/string';
 
-import { formatCompactUsd, formatSignedUsd } from './formatters';
+import { formatCompactUsd, formatGroupedSignedUsd } from './formatters';
 import { OpenOrdersDrawer } from './OpenOrdersDrawer';
 import { PerpsOnboarding } from './PerpsOnboarding';
 import { PerpsSettingsDrawer } from './PerpsSettingsDrawer';
@@ -64,6 +64,7 @@ const PerpsPositionRow = memo<{ position: PerpsAssetPosition; hideBalances: bool
   const isLong = szi > 0;
   const unrealizedPnl = Number(position.unrealizedPnl);
   const pnlPositive = unrealizedPnl >= 0;
+  const hiddenAmountText = formatPrivateAmount('', true);
   const markPx = usePerpsStore(state => state.mids[position.coin]) ?? '0';
   const markNum = Number(markPx);
   const liqNum = position.liquidationPx ? Number(position.liquidationPx) : null;
@@ -89,16 +90,18 @@ const PerpsPositionRow = memo<{ position: PerpsAssetPosition; hideBalances: bool
         </div>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-        <span className="text-value font-semibold text-ink">
-          {formatPrivateAmount(formatUsdDisplay(position.positionValue), hideBalances)}
-        </span>
+        {hideBalances ? (
+          <span className="text-value font-semibold text-ink">{hiddenAmountText}</span>
+        ) : (
+          <UsdAmount className="text-value font-semibold text-ink" amount={position.positionValue} />
+        )}
         <span
           className={cn(
             'text-badge font-semibold',
             hideBalances ? 'text-muted' : pnlPositive ? 'text-positive-ink' : 'text-negative-ink'
           )}
         >
-          {formatPrivateAmount(formatSignedUsd(unrealizedPnl), hideBalances)}
+          {hideBalances ? hiddenAmountText : formatGroupedSignedUsd(unrealizedPnl)}
         </span>
         {distPct !== null && (
           <span

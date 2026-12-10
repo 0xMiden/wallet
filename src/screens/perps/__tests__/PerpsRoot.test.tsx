@@ -111,7 +111,7 @@ describe('PerpsRoot', () => {
                   szi: '0.01',
                   leverage: { type: 'cross', value: 10 },
                   entryPx: '95000',
-                  positionValue: '980',
+                  positionValue: '1234.56789',
                   unrealizedPnl: '25.5',
                   returnOnEquity: '0.25',
                   liquidationPx: '70000',
@@ -257,7 +257,9 @@ describe('PerpsRoot', () => {
     fireEvent.click(screen.getByTestId('perps-market-row-ETH'));
     expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
 
-    fireEvent.click(screen.getByTestId('perps-position-row-BTC'));
+    const positionRow = screen.getByTestId('perps-position-row-BTC');
+    expect(screen.getByTitle('$1,234.56789')).toHaveTextContent('$1,234.57');
+    fireEvent.click(positionRow);
     expect(navigate).toHaveBeenCalledWith('/perps/position/BTC');
   });
 

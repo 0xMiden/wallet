@@ -37,7 +37,7 @@ import { navigate } from 'lib/woozie';
 import { RelatedMarketsSection } from 'screens/markets/RelatedMarketsSection';
 import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
 
-import { formatCandleTooltipTime, formatCompactUsd, formatSignedPct, formatSignedUsd } from './formatters';
+import { formatCandleTooltipTime, formatCompactUsd, formatGroupedSignedUsd, formatSignedPct } from './formatters';
 import { PerpsOnboarding } from './PerpsOnboarding';
 import { usePerpsRuntime } from './usePerpsRuntime';
 
@@ -348,8 +348,9 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
         const pnl = Number(position.unrealizedPnl);
         const pnlPositive = pnl >= 0;
         const sideLevLabel = `${isLong ? t('perpsLong') : t('perpsShort')} ${position.leverage.value}x`;
-        const valText = formatPrivateAmount(formatUsdDisplay(position.positionValue), hideBalances);
-        const pnlText = formatPrivateAmount(formatSignedUsd(pnl), hideBalances);
+        const hiddenAmountText = formatPrivateAmount('', true);
+        const valText = hideBalances ? hiddenAmountText : formatUsdDisplay(position.positionValue);
+        const pnlText = hideBalances ? hiddenAmountText : formatGroupedSignedUsd(pnl);
         const pnlClass = hideBalances ? 'text-muted' : pnlPositive ? 'text-positive-ink' : 'text-negative-ink';
         return (
           <CardButton

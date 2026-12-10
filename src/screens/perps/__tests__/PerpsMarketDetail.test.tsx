@@ -1,7 +1,9 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { mutate } from 'swr';
 
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { resolveWatchlistEntries } from 'lib/markets/selectors';
 import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
 import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
@@ -213,6 +215,62 @@ describe('PerpsMarketDetail', () => {
       }
     } finally {
       useWalletStore.setState({ status: wallet.status, currentAccount: wallet.currentAccount });
+    }
+  });
+
+  it('groups position PnL and masks the position amounts when balances are hidden', async () => {
+    const marginSummary = { accountValue: '1000', totalNtlPos: '1540', totalRawUsd: '1000', totalMarginUsed: '100' };
+    usePerpsStore.setState({
+      burnerSnapshots: {
+        0: {
+          burnerIndex: 0,
+          address: '0x1111111111111111111111111111111111111111',
+          userRole: 'user',
+          activated: true,
+          accountValueUsd: '1000',
+          withdrawableUsd: '700',
+          spotUsdcUsd: '0',
+          openOrders: [],
+          updatedAt: 0,
+          clearinghouse: {
+            marginSummary,
+            crossMarginSummary: marginSummary,
+            crossMaintenanceMarginUsed: '10',
+            withdrawable: '700',
+            time: 0,
+            assetPositions: [
+              {
+                type: 'oneWay',
+                position: {
+                  coin: 'BTC',
+                  szi: '0.016',
+                  leverage: { type: 'cross', value: 10 },
+                  entryPx: '95000',
+                  positionValue: '1540.25',
+                  unrealizedPnl: '1030.5',
+                  returnOnEquity: '0.25',
+                  liquidationPx: null,
+                  marginUsed: '100',
+                  maxLeverage: 40
+                }
+              }
+            ]
+          }
+        }
+      }
+    });
+    render(<PerpsMarketDetail coin="BTC" />);
+    const position = within(screen.getByTestId('perps-market-open-position-card'));
+    expect(position.getByText('$1,540.25')).toBeVisible();
+    expect(position.getByText('+$1,030.50')).toBeVisible();
+
+    try {
+      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, true, false));
+      expect(position.getAllByText('••••••')).toHaveLength(2);
+      expect(position.queryByText('$1,540.25')).not.toBeInTheDocument();
+      expect(position.queryByText('+$1,030.50')).not.toBeInTheDocument();
+    } finally {
+      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, false, false));
     }
   });
 
