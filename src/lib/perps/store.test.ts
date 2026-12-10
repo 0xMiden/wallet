@@ -68,6 +68,28 @@ function makeSnapshot(
 }
 
 describe('usePerpsStore', () => {
+  it('replaces Perps mids when either source endpoint changes', () => {
+    const store = usePerpsStore.getState();
+    const source = { apiUrl: 'https://perps-a.example', wsUrl: 'wss://perps-a.example/ws' };
+    const nextSocket = { ...source, wsUrl: 'wss://perps-b.example/ws' };
+    const nextApi = { ...nextSocket, apiUrl: 'https://perps-b.example' };
+
+    store.applyMids({ ETH: '100', BTC: '300' }, source);
+    store.applyMids({ ETH: '110' }, source);
+    expect(usePerpsStore.getState().mids).toEqual({ ETH: '110', BTC: '300' });
+
+    store.applyMids({ ETH: '210' }, nextSocket);
+    expect(usePerpsStore.getState().mids).toEqual({ ETH: '210' });
+    expect(usePerpsStore.getState().midsSource).toEqual(nextSocket);
+
+    store.applyMids({ BTC: '400' }, nextApi);
+    expect(usePerpsStore.getState().mids).toEqual({ BTC: '400' });
+    expect(usePerpsStore.getState().midsSource).toEqual(nextApi);
+
+    store.resetOnLock();
+    expect(usePerpsStore.getState()).toMatchObject({ mids: {}, midsSource: null });
+  });
+
   beforeEach(() => {
     useWalletStore.setState({
       status: WalletStatus.Ready,
