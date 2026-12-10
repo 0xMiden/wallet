@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
+import { mutate } from 'swr';
 
 import { resetHiddenTokens, useHiddenTokens } from 'app/hooks/useHiddenTokens';
 import { homeReveal } from 'lib/animation';
@@ -11,6 +12,7 @@ import {
   TEST_NATIVE_ETH_FAUCET as MIDEN_AGGLAYER_FAUCET_ID
 } from 'lib/epoch/testing/bridge-config';
 import { deferred } from 'lib/epoch/testing/earn-locks';
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { tagBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH, TEST_TOKEN_IUSDT } from 'lib/miden/swap/testing/registry';
@@ -169,16 +171,19 @@ jest.mock('app/templates/HomePrompts', () => ({
     balances,
     claimableNotes,
     fundingNotes,
+    maskMonetaryValues = false,
     tokenPrices
   }: {
     account: { publicKey: string };
     balances?: unknown[];
     claimableNotes?: unknown[];
     fundingNotes?: unknown[];
+    maskMonetaryValues?: boolean;
     tokenPrices: Record<string, unknown>;
   }) => (
     <div
       data-testid="home-prompts"
+      data-mask-monetary-values={String(maskMonetaryValues)}
       data-balance-count={balances?.length ?? 0}
       data-note-count={claimableNotes?.length ?? 0}
       data-funding-notes={fundingNotes === undefined ? 'unloaded' : String(fundingNotes.length)}
@@ -1502,6 +1507,23 @@ describe('Explore', () => {
 
       expect(rowsIn('asset-list')).toEqual(['faucet-native', 't-btc', 't-spam']);
       expect(screen.queryByTestId('hidden-assets')).toBeNull();
+    });
+
+    it('applies the Home balance privacy preference to note and faucet prompts', async () => {
+      await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
+      await renderExplore();
+      expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-mask-monetary-values', 'false');
+
+      try {
+        await act(async () => {
+          await mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false });
+        });
+        expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-mask-monetary-values', 'true');
+      } finally {
+        await act(async () => {
+          await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
+        });
+      }
     });
 
     it("still hands HomePrompts every balance and a hidden token's incoming transfer", async () => {
