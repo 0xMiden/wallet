@@ -141,6 +141,53 @@ describe('markets watchlist store', () => {
     }
   );
 
+  it.each(['toggle', 'seed', 'migration'])(
+    'persists distinct watchlist memberships after %s and re-addition in the same millisecond',
+    async source => {
+      const now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+      const accountPublicKey = 'acct-default';
+      const networkScope = getEffectiveNetworkName();
+      const key = buildWatchlistStorageKey(accountPublicKey, networkScope);
+      const provider = getStorageProvider();
+      const kind = source === 'migration' ? 'predictions' : 'perps';
+      const id = source === 'migration' ? '81' : 'BTC';
+      const itemKey = makeWatchlistKey(kind, id);
+      const store = useMarketsWatchlistStore.getState();
+      try {
+        if (source === 'seed') {
+          await store.seedStarterWatchlist([{ kind, id }]);
+        } else if (source === 'migration') {
+          await provider.set({
+            [`${PREDICTIONS_PREFS_STORAGE_KEY}:${accountPublicKey}:${networkScope}`]: { watchlist: [81] }
+          });
+          await store.hydrate({ accountPublicKey, networkScope });
+        } else {
+          await store.toggleWatchlist(kind, id);
+        }
+        const original = useMarketsWatchlistStore.getState().items[0];
+        expect(original?.membershipId).toEqual(expect.any(String));
+        expect((await provider.get([key]))[key]).toMatchObject({
+          items: [{ key: itemKey, membershipId: original?.membershipId }]
+        });
+
+        const stale = store.updateSnapshots({ [itemKey]: { title: 'old membership' } });
+        await store.toggleWatchlist(kind, id);
+        await store.toggleWatchlist(kind, id, { title: 'new membership' });
+        await stale;
+        const replacement = useMarketsWatchlistStore.getState().items[0];
+        expect(replacement?.addedAt).toBe(original?.addedAt);
+        expect(replacement?.membershipId).toEqual(expect.any(String));
+        expect(replacement?.membershipId).not.toBe(original?.membershipId);
+        expect((await provider.get([key]))[key]).toMatchObject({
+          items: [{ key: itemKey, membershipId: replacement?.membershipId, snapshot: { title: 'new membership' } }]
+        });
+      } finally {
+        clock.mockRestore();
+      }
+    }
+  );
+
   it('does not finish a pending legacy migration from a removed primary baseline', async () => {
     const accountPublicKey = 'acct-default';
     const networkScope = getEffectiveNetworkName();
