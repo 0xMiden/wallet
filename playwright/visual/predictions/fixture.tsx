@@ -15,13 +15,14 @@ import {
   type VisualFixtureMode
 } from './stubs';
 import { buildWatchlistStorageKey, useMarketsWatchlistStore } from '../../../src/lib/markets/watchlist-store';
-import { usePredictionsStore } from '../../../src/lib/predictions/store';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from '../../../src/lib/predictions/store';
 
 export { getVisualFixtureMode, type VisualFixtureMode };
 
 export function seedPredictionsFixtureStore(mode: VisualFixtureMode = getVisualFixtureMode()): void {
   const isExposed = mode === 'active' || mode === 'closeOnly';
   const snap = isExposed ? ACTIVE_SNAPSHOT : EMPTY_SNAPSHOT;
+  const prefsKey = buildPredictionsPrefsStorageKey(ACCOUNT_PUB, 'testnet');
   useMarketsWatchlistStore.setState({
     hydrated: true,
     legacyMigrationPending: false,
@@ -34,8 +35,8 @@ export function seedPredictionsFixtureStore(mode: VisualFixtureMode = getVisualF
     exposureChecking: false,
     burnerLoadError: null,
     closeOnly: mode === 'closeOnly',
-    prefsScopeKey: 'mm1fixtureaccount:testnet',
-    prefsHydratedScopeKey: 'mm1fixtureaccount:testnet',
+    prefsScopeKey: prefsKey,
+    prefsHydratedScopeKey: prefsKey,
     acceptedTermsVersion: mode === 'onboarding' ? undefined : '1',
     burners: [{ index: 0, address: BURNER_0, alias: 'Predictions 1', createdAt: NOW_MS - 7 * DAY_MS }],
     activeBurnerIndex: 0,
