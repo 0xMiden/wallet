@@ -26,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.TIRAMISU])
@@ -227,13 +228,19 @@ class PushAlertsNotifierTest {
                 PushAlertsActionEvent("navigate", "/alerts", notificationId = id), app
             )
         }
+        fun removeListeners() {
+            plugin.removeAllListeners(PluginCall(handler, "PushAlerts", "reset", "removeAllListeners", JSObject()))
+        }
+        fun destroyPlugin() {
+            ReflectionHelpers.callInstanceMethod<Unit>(plugin, "handleOnDestroy")
+        }
 
         plugin.load()
         try {
             bridge.execute { plugin.addListener(listener("first", first)) }
             drainExecutor()
 
-            bridge.execute { plugin.removeAllListeners(PluginCall(handler, "PushAlerts", "reset", "removeAllListeners", JSObject())) }
+            bridge.execute { removeListeners() }
             submit("during_reset")
             bridge.execute { plugin.addListener(listener("next", next)) }
             drainExecutor()
@@ -244,8 +251,27 @@ class PushAlertsNotifierTest {
             assertEquals(emptyList<String>(), first)
             assertEquals(listOf("during_reset") + (1..20).map { "live_$it" }, next)
             assertTrue(PushAlertsPendingStore.drainAll(app).isEmpty())
+
+            bridge.execute { removeListeners() }
+            drainExecutor()
+            val stale = mutableListOf<String>()
+            val reloaded = mutableListOf<String>()
+            bridge.execute { plugin.addListener(listener("stale", stale)) }
+            plugin.removeAllListeners()
+            submit("during_reload")
+            bridge.execute { plugin.addListener(listener("reloaded", reloaded)) }
+            drainExecutor()
+
+            assertTrue(stale.isEmpty())
+            assertEquals(listOf("during_reload"), reloaded)
+
+            submit("during_destroy")
+            destroyPlugin()
+            drainExecutor()
+            assertEquals(listOf("during_reload"), reloaded)
+            assertEquals(listOf("during_destroy"), PushAlertsPendingStore.drainAll(app).map { it.notificationId })
         } finally {
-            plugin.handleOnDestroy()
+            destroyPlugin()
         }
     }
 
