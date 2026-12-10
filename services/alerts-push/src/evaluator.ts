@@ -836,17 +836,21 @@ async function deliverPreparedPushes(
   candidate: DispatchEventCandidate,
   nowMs: number,
   transports?: { apns?: ApnsTransport; fcm?: FcmTransport }
-): Promise<number> {
+): Promise<{ deliveredDevices: number; deliveryFailures: number; quietHoursSuppressed: number }> {
   const { eventId, profileGeneration, safeBanner, safeRoute, devices, envelopesByDevice } = prepared;
   let deliveredDevices = 0;
+  let deliveryFailures = 0;
+  let quietHoursSuppressed = 0;
   let nextDeviceIndex = 0;
 
   const dispatchDevice = async (device: DeviceRecord): Promise<void> => {
+    let failed = false;
     try {
       const envelope = envelopesByDevice[device.device_id];
       const pushToken = device.push_token;
       if (!envelope || !pushToken || (device.platform !== 'ios' && device.platform !== 'android')) return;
       if (isDeviceSuppressedByQuietHours(device.quiet_hours_json, candidate.severity, nowMs)) {
+        quietHoursSuppressed += 1;
         return;
       }
 
@@ -919,6 +923,8 @@ async function deliverPreparedPushes(
               canSend
             );
       if (res.delivered) deliveredDevices += 1;
+      // Status 0 means no provider request was sent.
+      failed = !res.delivered && res.status !== 0;
       if (res.deadToken) {
         await db
           .prepare(
@@ -929,8 +935,9 @@ async function deliverPreparedPushes(
           .run();
       }
     } catch {
-      // Isolate per-device crypto/transport errors so healthy devices and other rules are unaffected
+      failed = true;
     }
+    if (failed) deliveryFailures += 1;
   };
   await Promise.all(
     Array.from({ length: Math.min(PUSH_DISPATCH_CONCURRENCY, devices.length) }, async () => {
@@ -941,7 +948,7 @@ async function deliverPreparedPushes(
     })
   );
 
-  return deliveredDevices;
+  return { deliveredDevices, deliveryFailures, quietHoursSuppressed };
 }
 
 export async function dispatchEventToProfileDevices(
@@ -958,7 +965,7 @@ export async function dispatchEventToProfileDevices(
     return { eventId: '', deliveredDevices: 0 };
   }
 
-  const deliveredDevices = await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports);
+  const { deliveredDevices } = await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports);
 
   const inboxRes = await buildInboxInsertStatement(
     db,
@@ -1075,13 +1082,22 @@ export async function evaluateActiveRules(
   nowMs = Date.now(),
   transports?: { apns?: ApnsTransport; fcm?: FcmTransport },
   fetchImpl: typeof fetch = fetch
-): Promise<{ evaluated: number; triggered: number; hardDeleted: number; skippedLock?: boolean }> {
+): Promise<{
+  evaluated: number;
+  triggered: number;
+  hardDeleted: number;
+  failed: number;
+  deliveryFailures: number;
+  quietHoursSuppressed: number;
+  skippedLock?: boolean;
+}> {
+  const counts = { failed: 0, deliveryFailures: 0, quietHoursSuppressed: 0 };
   const isManualOverrideRun = overrides !== undefined;
   let leaseToken: string | null = null;
   if (!isManualOverrideRun) {
     leaseToken = await acquireCronLease(db, nowMs);
     if (!leaseToken) {
-      return { evaluated: 0, triggered: 0, hardDeleted: 0, skippedLock: true };
+      return { evaluated: 0, triggered: 0, hardDeleted: 0, ...counts, skippedLock: true };
     }
   }
 
@@ -1158,7 +1174,9 @@ export async function evaluateActiveRules(
       }
       throw err;
     }
-    await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports);
+    const delivery = await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports);
+    counts.deliveryFailures += delivery.deliveryFailures;
+    counts.quietHoursSuppressed += delivery.quietHoursSuppressed;
     return true;
   };
 
@@ -1740,7 +1758,7 @@ export async function evaluateActiveRules(
             }
           }
         } catch {
-          // Isolate malformed or failing individual rules so one bad rule never breaks cron evaluation
+          counts.failed += 1;
         } finally {
           cursor = { profileId: rule.profile_id, ruleId: rule.rule_id };
         }
@@ -1779,7 +1797,7 @@ export async function evaluateActiveRules(
         .run();
     }
 
-    return { evaluated, triggered, hardDeleted };
+    return { evaluated, triggered, hardDeleted, ...counts };
   } finally {
     if (leaseToken) {
       await releaseCronLease(db, leaseToken);

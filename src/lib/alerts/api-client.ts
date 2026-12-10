@@ -423,6 +423,7 @@ export class AlertsApiClient {
   private tokenExpiresAtMs = 0;
   private authPromise: Promise<string> | null = null;
   private profileId: string | null = null;
+  private sessionEndpoint: string | null = null;
   private sessionEpoch = 0;
   private lastRuleSyncAt = 0;
   private deviceLifecycleChain: Promise<unknown> = Promise.resolve();
@@ -461,10 +462,20 @@ export class AlertsApiClient {
 
   clearSession(): void {
     this.sessionEpoch += 1;
+    this.sessionEndpoint = null;
     this.accessToken = null;
     this.tokenExpiresAtMs = 0;
     this.authPromise = null;
     this.profileId = null;
+  }
+
+  private bindSessionEndpoint(baseUrl: string): string {
+    const endpoint = new URL(baseUrl).href.replace(/\/+$/, '');
+    if (this.sessionEndpoint !== endpoint) {
+      this.clearSession();
+      this.sessionEndpoint = endpoint;
+    }
+    return endpoint;
   }
 
   getProfileId(): string | null {
@@ -489,6 +500,7 @@ export class AlertsApiClient {
     checkRequest?: () => void
   ): Promise<string> {
     checkRequest?.();
+    const endpoint = this.bindSessionEndpoint(baseUrl);
     const nowMs = this.now();
     if (!forceRefresh && this.accessToken && nowMs + DEFAULT_TOKEN_TTL_BUFFER_MS < this.tokenExpiresAtMs) {
       return this.accessToken;
@@ -498,6 +510,12 @@ export class AlertsApiClient {
     }
 
     const epochAtStart = this.sessionEpoch;
+    const checkAuthentication = () => {
+      checkRequest?.();
+      if (epochAtStart !== this.sessionEpoch) {
+        throw new AlertsApiError(401, 'session_locked', 'Alerts session changed during authentication');
+      }
+    };
     const run = async (): Promise<string> => {
       const publicKey = await this.signer.getPublicKey();
       if (!publicKey || epochAtStart !== this.sessionEpoch) {
@@ -506,15 +524,15 @@ export class AlertsApiClient {
 
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const nonceRes = await this.rawJson<{ nonce: string }>(
-          baseUrl,
+          endpoint,
           'POST',
           '/v1/auth/nonce',
           undefined,
           { publicKey },
           signal,
-          checkRequest
+          checkAuthentication
         );
-        checkRequest?.();
+        checkAuthentication();
         const message = alertsLoginMessage(nonceRes.nonce, publicKey);
         const signatureHex = await this.signer.signLogin(message);
         if (!signatureHex || epochAtStart !== this.sessionEpoch) {
@@ -522,18 +540,15 @@ export class AlertsApiClient {
         }
         try {
           const loginRes = await this.rawJson<{ accessToken: string; expiresIn: number; profileId: string }>(
-            baseUrl,
+            endpoint,
             'POST',
             '/v1/auth/login',
             undefined,
             { publicKey, message, signature: signatureHex },
             signal,
-            checkRequest
+            checkAuthentication
           );
-          checkRequest?.();
-          if (epochAtStart !== this.sessionEpoch) {
-            throw new AlertsApiError(401, 'session_locked', 'Wallet locked during authentication');
-          }
+          checkAuthentication();
           this.accessToken = loginRes.accessToken;
           this.tokenExpiresAtMs = this.now() + loginRes.expiresIn * 1000;
           this.profileId = loginRes.profileId;
@@ -565,14 +580,16 @@ export class AlertsApiClient {
     signal?: AbortSignal,
     checkRequest?: () => void
   ): Promise<T> {
+    checkRequest?.();
+    const endpoint = this.bindSessionEndpoint(baseUrl);
     const epochAtStart = this.sessionEpoch;
     const checkSession = () => {
       if (epochAtStart !== this.sessionEpoch) throw new AlertsRequestCancelled();
       checkRequest?.();
     };
-    let token = await this.ensureAuthenticated(baseUrl, false, signal, checkSession);
+    let token = await this.ensureAuthenticated(endpoint, false, signal, checkSession);
     const send = async () => {
-      const response = await this.rawJson<T>(baseUrl, method, path, token, body, signal, checkSession);
+      const response = await this.rawJson<T>(endpoint, method, path, token, body, signal, checkSession);
       checkSession();
       return response;
     };
@@ -580,7 +597,7 @@ export class AlertsApiClient {
       return await send();
     } catch (err) {
       if (err instanceof AlertsApiError && err.status === 401 && !signal?.aborted) {
-        token = await this.ensureAuthenticated(baseUrl, true, signal, checkSession);
+        token = await this.ensureAuthenticated(endpoint, true, signal, checkSession);
         return await send();
       }
       throw err;
@@ -988,14 +1005,22 @@ export class AlertsApiClient {
       const deviceId = await getOrCreateAlertsDeviceId();
       const qsParams = new URLSearchParams({ deviceId });
       if (typeof since === 'number') qsParams.set('since', String(Math.floor(since)));
-      return this.requestAuthed<{ items: RemoteInboxRawItem[]; profileId?: string }>(
-        baseUrl,
+      checkRequest();
+      const endpoint = this.bindSessionEndpoint(baseUrl);
+      const epoch = this.sessionEpoch;
+      const inbox = await this.requestAuthed<{ items: RemoteInboxRawItem[]; profileId?: string }>(
+        endpoint,
         'GET',
         `/v1/inbox?${qsParams.toString()}`,
         undefined,
         undefined,
         checkRequest
       );
+      if (epoch !== this.sessionEpoch) throw new AlertsRequestCancelled();
+      return {
+        items: inbox.items,
+        profileId: inbox.profileId || (Array.isArray(inbox.items) && inbox.items.length > 0 ? this.profileId : null)
+      };
     });
     return {
       items: Array.isArray(result?.items) ? result.items : [],

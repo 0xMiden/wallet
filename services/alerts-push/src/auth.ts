@@ -120,8 +120,10 @@ export async function handleAuthLogin(
     .bind(profileId, pubHex, initialGen, nowMs, nowMs)
     .first<{ generation: number }>();
 
-  const generation = upserted?.generation ?? initialGen;
-  const issued = await issueAccessToken(getJwtSecret(env), profileId, generation, Math.floor(nowMs / 1000));
+  if (!upserted) {
+    throw new HttpError(500, 'profile_upsert_failed', 'Profile upsert returned no row');
+  }
+  const issued = await issueAccessToken(getJwtSecret(env), profileId, upserted.generation, Math.floor(nowMs / 1000));
   return {
     accessToken: issued.token,
     expiresIn: issued.expiresIn,

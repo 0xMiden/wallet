@@ -146,6 +146,13 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
   }
 
   it('refuses login when the profile upsert returns no row', async () => {
+    const existingIdentity = makeIdentity(4);
+    const inserted = await loginAs(existingIdentity);
+    nowMs += 1000;
+    const updated = await loginAs(existingIdentity);
+    expect(updated.profileId).toBe(inserted.profileId);
+    expect(updated.accessToken).toEqual(expect.any(String));
+
     const identity = makeIdentity(3);
     const nonce = await req('POST', '/v1/auth/nonce', { publicKey: identity.pub });
     expect(nonce.status).toBe(200);
@@ -617,31 +624,35 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const dev = makeDeviceE2eeKeyPair();
     const deviceId = 'rule_failure_device';
     expect(
-      (await req(
-        'PUT',
-        '/v1/devices',
-        { deviceId, platform: 'ios', privacyMode: 'private', e2eePublicKey: dev.publicKeyB64Url },
-        auth.accessToken
-      )).status
+      (
+        await req(
+          'PUT',
+          '/v1/devices',
+          { deviceId, platform: 'ios', privacyMode: 'private', e2eePublicKey: dev.publicKeyB64Url },
+          auth.accessToken
+        )
+      ).status
     ).toBe(200);
     expect(
-      (await req(
-        'PUT',
-        '/v1/rules/sync',
-        {
-          deviceId,
-          rules: ['rule_failing', 'rule_healthy'].map(id => ({
-            id,
-            kind: 'spot_price_target',
-            category: 'prices',
-            network: 'mainnet',
-            status: 'active',
-            params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
-            updatedAt: nowMs
-          }))
-        },
-        auth.accessToken
-      )).status
+      (
+        await req(
+          'PUT',
+          '/v1/rules/sync',
+          {
+            deviceId,
+            rules: ['rule_failing', 'rule_healthy'].map(id => ({
+              id,
+              kind: 'spot_price_target',
+              category: 'prices',
+              network: 'mainnet',
+              status: 'active',
+              params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+              updatedAt: nowMs
+            }))
+          },
+          auth.accessToken
+        )
+      ).status
     ).toBe(200);
     d1.db.exec(
       "CREATE TRIGGER reject_one_inbox_event BEFORE INSERT ON inbox_events WHEN NEW.rule_id = 'rule_failing' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END"
@@ -657,34 +668,44 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const auth = await loginAs(makeIdentity(78));
     const dev = makeDeviceE2eeKeyPair();
     const deviceId = 'failed_push_device';
-    for (const [id, pushToken] of [[deviceId, VALID_APNS_TOKEN_DEAD], ['throwing_push_device', VALID_APNS_TOKEN_A]]) {
+    const throwingDeviceId = 'throwing_push_device';
+    for (const { id, pushToken } of [
+      { id: deviceId, pushToken: VALID_APNS_TOKEN_DEAD },
+      { id: throwingDeviceId, pushToken: VALID_APNS_TOKEN_A }
+    ]) {
       expect(
-        (await req(
-          'PUT',
-          '/v1/devices',
-          { deviceId: id, platform: 'ios', privacyMode: 'private', e2eePublicKey: dev.publicKeyB64Url, pushToken },
-          auth.accessToken
-        )).status
+        (
+          await req(
+            'PUT',
+            '/v1/devices',
+            { deviceId: id, platform: 'ios', privacyMode: 'private', e2eePublicKey: dev.publicKeyB64Url, pushToken },
+            auth.accessToken
+          )
+        ).status
       ).toBe(200);
     }
     expect(
-      (await req(
-        'PUT',
-        '/v1/rules/sync',
-        {
-          deviceId,
-          rules: [{
-            id: 'rule_failed_push',
-            kind: 'spot_price_target',
-            category: 'prices',
-            network: 'mainnet',
-            status: 'active',
-            params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
-            updatedAt: nowMs
-          }]
-        },
-        auth.accessToken
-      )).status
+      (
+        await req(
+          'PUT',
+          '/v1/rules/sync',
+          {
+            deviceId,
+            rules: [
+              {
+                id: 'rule_failed_push',
+                kind: 'spot_price_target',
+                category: 'prices',
+                network: 'mainnet',
+                status: 'active',
+                params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+                updatedAt: nowMs
+              }
+            ]
+          },
+          auth.accessToken
+        )
+      ).status
     ).toBe(200);
 
     const rejectingTransports = {
@@ -693,9 +714,25 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
         return transports.apns(url, init);
       }
     };
-    const result = await evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: 95_000 } } }, nowMs, rejectingTransports);
+    const result = await evaluateActiveRules(
+      d1,
+      env,
+      { spotPrices: { BTC: { price: 95_000 } } },
+      nowMs,
+      rejectingTransports
+    );
 
-    expect(result).toMatchObject({ evaluated: 1, triggered: 1, failed: 0, deliveryFailures: 2, quietHoursSuppressed: 0 });
+    expect(result).toMatchObject({
+      evaluated: 1,
+      triggered: 1,
+      failed: 0,
+      deliveryFailures: 2,
+      quietHoursSuppressed: 0
+    });
+
+    const testPush = await req('POST', '/v1/profile/test-push', { deviceId: throwingDeviceId }, auth.accessToken);
+    expect(testPush.status).toBe(200);
+    expect(testPush.json).toEqual({ sent: true, eventId: expect.any(String), delivered: 1 });
   });
 
   it('honors server quiet hours (normal suppressed, urgent allowed), cron overlap lease, and Kraken Spot fallback', async () => {
@@ -794,7 +831,15 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       )
       .run(nowMs + 30_000);
     const blockedEval = await evaluateActiveRules(d1, env, undefined, nowMs + 10_000, transports, krakenFetch);
-    expect(blockedEval).toEqual({ evaluated: 0, triggered: 0, hardDeleted: 0, skippedLock: true });
+    expect(blockedEval).toEqual({
+      evaluated: 0,
+      triggered: 0,
+      hardDeleted: 0,
+      failed: 0,
+      deliveryFailures: 0,
+      quietHoursSuppressed: 0,
+      skippedLock: true
+    });
     const afterExpiryEval = await evaluateActiveRules(d1, env, undefined, nowMs + 40_000, transports, krakenFetch);
     expect(afterExpiryEval.skippedLock).toBeUndefined();
     expect(d1.db.prepare("SELECT * FROM cron_locks WHERE lock_name = 'evaluator'").get()).toBeUndefined();
