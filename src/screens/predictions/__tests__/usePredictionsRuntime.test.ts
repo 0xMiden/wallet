@@ -882,4 +882,36 @@ describe('usePredictionsRuntime', () => {
       hydratePrefsSpy.mockRestore();
     }
   });
+    jest.useFakeTimers();
+    const startTimer = jest.spyOn(globalThis, 'setInterval');
+    const clearTimer = jest.spyOn(globalThis, 'clearInterval');
 });
+      expect(mockResetWs).not.toHaveBeenCalled();
+      const initialMarketPoller = startTimer.mock.calls.findIndex(([, delay]) => delay === 15_000);
+      expect(initialMarketPoller).toBeGreaterThanOrEqual(0);
+      const initialTimer = startTimer.mock.results[initialMarketPoller]!.value;
+      expect(clearTimer).toHaveBeenCalledWith(initialTimer);
+      expect(mockResetWs).not.toHaveBeenCalled();
+      expect(mockResetWs).not.toHaveBeenCalled();
+      startTimer.mockRestore();
+      clearTimer.mockRestore();
+      jest.useRealTimers();
+
+  it('resets the idle Predictions socket before the next account polls during a route handoff', async () => {
+    const { rerender } = renderHook(
+      ({ showChild }: { showChild: boolean }) => {
+        usePredictionsRuntime({ active: !showChild, publicOnly: true, skipAlerts: true });
+        usePredictionsRuntime({ active: showChild });
+      },
+      { initialProps: { showChild: false } }
+    );
+    await waitFor(() => expect(usePredictionsStore.getState().markets).toHaveLength(1));
+    expect(mockResetWs).not.toHaveBeenCalled();
+
+    mockAccountPublicKey = 'mid1nextaccount';
+    rerender({ showChild: true });
+
+    await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(2));
+    expect(mockResetWs).toHaveBeenCalledTimes(1);
+    expect(mockResetWs.mock.invocationCallOrder[0]).toBeLessThan(mockFetchMarkets.mock.invocationCallOrder[1]!);
+  });
