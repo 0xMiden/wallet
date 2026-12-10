@@ -1006,4 +1006,75 @@ describe('usePerpsStore', () => {
       }
     });
   });
+
+  it('drains chained writes queued during writeChain drain before issuing hydratePrefs storage.get (F77)', async () => {
+    await jest.isolateModulesAsync(async () => {
+      let releaseW1Set!: () => void;
+      let getCallCount = 0;
+      const events: string[] = [];
+      const disk: Record<string, unknown> = {
+        [PERPS_PREFS_STORAGE_KEY]: { proMode: false, slippageBps: 100 }
+      };
+      const storageMock = {
+        get: jest.fn(async (keys: string[]) => {
+          getCallCount += 1;
+          events.push(`get:${getCallCount}`);
+          const out: Record<string, unknown> = {};
+          for (const k of keys) if (k in disk) out[k] = disk[k];
+          return out;
+        }),
+        set: jest.fn((items: Record<string, unknown>) => {
+          const val = items[PERPS_PREFS_STORAGE_KEY] as { slippageBps?: number };
+          Object.assign(disk, items);
+          if (val?.slippageBps === 100 && !releaseW1Set) {
+            events.push('set:w1-start');
+            return new Promise<void>(resolve => {
+              releaseW1Set = () => {
+                events.push('set:w1-end');
+                resolve();
+              };
+            });
+          }
+          events.push(`set:slippage=${val?.slippageBps}`);
+          return Promise.resolve();
+        }),
+        remove: jest.fn(async () => undefined)
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => false
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock
+      }));
+
+      try {
+        const { usePerpsStore: isoStore } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-f77-perps' } as never });
+
+        isoStore.getState().setProMode(true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(releaseW1Set).toBeDefined();
+
+        const getCallsBeforeHydrate = storageMock.get.mock.calls.length;
+        const hydrateP = isoStore.getState().hydratePrefs();
+        isoStore.getState().setSlippageBps(250);
+        // Simulate stale pre-W2 disk until W2 commits
+        disk[PERPS_PREFS_STORAGE_KEY] = { proMode: true, slippageBps: 100 };
+
+        releaseW1Set();
+        await hydrateP;
+
+        expect(isoStore.getState().slippageBps).toBe(250);
+        expect(events.indexOf('set:slippage=250')).toBeGreaterThan(-1);
+        expect(storageMock.get.mock.calls.length).toBeGreaterThan(getCallsBeforeHydrate);
+        expect(events.lastIndexOf(`get:${getCallCount}`)).toBeGreaterThan(events.indexOf('set:slippage=250'));
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
 });

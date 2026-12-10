@@ -1334,6 +1334,125 @@ describe('markets watchlist store', () => {
       await isoStore.getState().hydrate({ accountPublicKey: 'acct-f75-a', networkScope: net });
       expect(isoStore.getState().items).toEqual([]);
       expect(isoStore.getState().storageKey).toBe(MARKETS_WATCHLIST_STORAGE_KEY);
+
+      // 11. Stale sync.legacyReadCompleted must reset on unmigrated/malformed onStorageChanged reverts and failed legacy retry reads (F79).
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f79' } as never });
+      const f79Scope = `markets_watchlist_v1:acct-f79:${net}`;
+      const f79Legacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f79:${net}`;
+      disk[f79Scope] = {
+        version: 1,
+        items: [{ key: 'spot:init', kind: 'spot', id: 'init', addedAt: 1 }],
+        recentSearches: [],
+        migratedPredictions: true
+      };
+      disk[f79Legacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [901] };
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f79', networkScope: net });
+      const remoteUnmigrated = {
+        version: 1,
+        items: [{ key: 'spot:remote', kind: 'spot', id: 'remote', addedAt: 2 }],
+        recentSearches: [],
+        migratedPredictions: false
+      };
+      disk[f79Scope] = remoteUnmigrated;
+      extListener!({ [f79Scope]: { newValue: remoteUnmigrated } }, 'local');
+      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+      fetchMock.mockImplementationOnce(async (key: string) => disk[key]);
+      fetchMock.mockRejectedValueOnce(new Error('legacy retry failed'));
+      await isoStore.getState().toggleWatchlist('spot', 'added');
+      expect((disk[f79Scope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(false);
+      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f79', networkScope: net });
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:added', 'spot:remote', 'predictions:901']);
+
+      // Malformed payload in onStorageChanged also resets legacyReadCompleted cleanly.
+      disk[f79Scope] = 'corrupt-payload';
+      extListener!({ [f79Scope]: { newValue: 'corrupt-payload' } }, 'local');
+      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+      fetchMock.mockImplementationOnce(async (key: string) => disk[key]);
+      fetchMock.mockRejectedValueOnce(new Error('legacy retry failed 2'));
+      await isoStore.getState().toggleWatchlist('spot', 'afterCorrupt');
+      expect((disk[f79Scope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(false);
+      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+
+      // 12. persistSnapshot post-await reconciliation must not clobber concurrent onStorageChanged + toggleWatchlist (F80).
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f80' } as never });
+      const f80Scope = `markets_watchlist_v1:acct-f80:${net}`;
+      const f80Legacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f80:${net}`;
+      disk[f80Scope] = { version: 1, items: [], recentSearches: [], migratedPredictions: false };
+      disk[f80Legacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [902] };
+      let holdNextPut = true;
+      let releasePut!: () => void;
+      putMock.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            if (holdNextPut) {
+              holdNextPut = false;
+              releasePut = resolve;
+            } else {
+              resolve();
+            }
+          })
+      );
+      const f80Hydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-f80', networkScope: net });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      extListener!(
+        {
+          [f80Scope]: {
+            newValue: {
+              version: 1,
+              items: [{ key: 'spot:remoteB', kind: 'spot', id: 'remoteB', addedAt: 5 }],
+              recentSearches: ['remote'],
+              migratedPredictions: true
+            }
+          }
+        },
+        'local'
+      );
+      const f80Toggle = isoStore.getState().toggleWatchlist('spot', 'localC');
+      releasePut!();
+      await Promise.all([f80Hydrate, f80Toggle]);
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:localC', 'spot:remoteB']);
+      expect((disk[f80Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+        'spot:localC',
+        'spot:remoteB'
+      ]);
+
+      // 13. Non-hydrate paths (onStorageChanged & persistSnapshot) fail closed when storageKey mismatches active Ready wallet account (F78).
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f78-a' } as never });
+      const f78KeyA = `markets_watchlist_v1:acct-f78-a:${net}`;
+      disk[f78KeyA] = {
+        version: 1,
+        items: [{ key: 'spot:a1', kind: 'spot', id: 'a1', addedAt: 1 }],
+        recentSearches: [],
+        migratedPredictions: true
+      };
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f78-a', networkScope: net });
+      const f78WalletSpy = jest.spyOn(isoWallet, 'getState').mockReturnValue({
+        ...isoWallet.getState(),
+        status: WS.Ready,
+        currentAccount: { publicKey: 'acct-f78-b' } as never
+      });
+      try {
+        extListener!(
+          {
+            [f78KeyA]: {
+              newValue: {
+                version: 1,
+                items: [{ key: 'spot:leaked', kind: 'spot', id: 'leaked', addedAt: 2 }],
+                recentSearches: [],
+                migratedPredictions: true
+              }
+            }
+          },
+          'local'
+        );
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:a1']);
+      } finally {
+        f78WalletSpy.mockRestore();
+      }
     });
   });
 });

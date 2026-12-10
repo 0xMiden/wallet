@@ -1115,6 +1115,116 @@ describe('Predictions Zustand store', () => {
       await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-other', networkScope: 'testnet' });
       expect(isoPred.getState().prefsScopeKey).toBe(buildKey('acct-f71', 'mainnet'));
       expect(isoPred.getState().acceptedTermsVersion).toBe('v-cross');
+
+      // Non-hydrate boundaries (mutateAndPersistPrefs & onChanged) must also reject stale-account prefsScopeKey (F78).
+      const keyF71 = buildKey('acct-f71', 'mainnet');
+      storageMock.local.set.mockClear();
+      isoPred.setState({ prefsScopeKey: keyF71, prefsHydratedScopeKey: keyF71, slippageBps: 100 });
+      // Simulate stale prefsScopeKey left pointing to acct-f71 after wallet currentAccount became acct-other without store reset
+      const walletSpy = jest.spyOn(isoWallet, 'getState').mockReturnValue({
+        ...isoWallet.getState(),
+        status: WS.Ready,
+        currentAccount: { publicKey: 'acct-other' } as never
+      });
+      try {
+        isoPred.getState().setSlippageBps(444);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(storageMock.local.set).not.toHaveBeenCalled();
+        expect(isoPred.getState().slippageBps).toBe(100);
+        capturedListener!({ [keyF71]: { newValue: { slippageBps: 999, acceptedTermsVersion: 'leaked' } } }, 'local');
+        expect(isoPred.getState().slippageBps).toBe(100);
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-cross');
+      } finally {
+        walletSpy.mockRestore();
+      }
+    });
+  });
+
+  it('drains chained writes queued during writeChain drain before snapshotting keySeqSnapshot in hydratePrefs (F77)', async () => {
+    await jest.isolateModulesAsync(async () => {
+      let releaseW1!: () => void;
+      let holdSecondGet = false;
+      let releaseHydrateGet!: (val: Record<string, unknown>) => void;
+      let getCount = 0;
+      const events: string[] = [];
+      const disk: Record<string, unknown> = {};
+      const storageMock = {
+        get: jest.fn((keys: string[]) => {
+          getCount += 1;
+          events.push(`get:${getCount}`);
+          if (holdSecondGet) {
+            holdSecondGet = false;
+            return new Promise<Record<string, unknown>>(resolve => {
+              releaseHydrateGet = resolve;
+            });
+          }
+          const out: Record<string, unknown> = {};
+          for (const k of keys) if (k in disk) out[k] = disk[k];
+          return Promise.resolve(out);
+        }),
+        set: jest.fn((items: Record<string, unknown>) => {
+          const vals = Object.values(items)[0] as { proMode?: boolean; slippageBps?: number };
+          Object.assign(disk, items);
+          if (vals?.proMode === true && vals?.slippageBps !== 250 && !releaseW1) {
+            events.push('set:w1-start');
+            return new Promise<void>(resolve => {
+              releaseW1 = () => {
+                events.push('set:w1-end');
+                resolve();
+              };
+            });
+          }
+          events.push(`set:slippage=${vals?.slippageBps}`);
+          return Promise.resolve();
+        }),
+        remove: jest.fn(async () => undefined)
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => false
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock
+      }));
+
+      try {
+        const { usePredictionsStore: isoPred, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        const { WalletStatus: WS } = await import('lib/shared/types');
+        const scopeKey = buildKey('acct-f77-pred', 'mainnet');
+        disk[scopeKey] = { proMode: false, slippageBps: 500 };
+
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f77-pred' } as never });
+        // Pre-hydrate W1 suspends inside storage.set; hydratePrefs sees prefsScopeKey seeded with pending write
+        isoPred.setState({ prefsScopeKey: scopeKey });
+        isoPred.getState().setProMode(true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(releaseW1).toBeDefined();
+
+        holdSecondGet = true;
+        const hydrateP = isoPred
+          .getState()
+          .hydratePrefs({ accountPublicKey: 'acct-f77-pred', networkScope: 'mainnet' });
+        isoPred.getState().setSlippageBps(250);
+        // If hydratePrefs issued get() before W2 completed (single-if drain), stale 500 would leak back
+        disk[scopeKey] = { proMode: true, slippageBps: 500 };
+
+        releaseW1();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (releaseHydrateGet) {
+          releaseHydrateGet({ [scopeKey]: { proMode: true, slippageBps: 500 } });
+        }
+        await hydrateP;
+
+        expect(isoPred.getState().slippageBps).toBe(250);
+        expect((disk[scopeKey] as { slippageBps?: number }).slippageBps).toBe(250);
+        expect(events.indexOf('set:slippage=250')).toBeGreaterThan(-1);
+        expect(events.lastIndexOf(`get:${getCount}`)).toBeGreaterThan(events.indexOf('set:slippage=250'));
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
     });
   });
 });

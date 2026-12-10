@@ -365,11 +365,31 @@ describe('PredictionsEventDetail', () => {
     const zeroPill = screen.getByText('0.0%').parentElement!;
     expect(zeroPill.className).toContain('bg-fill');
     expect(zeroPill.className).not.toContain('bg-positive-tint');
+    expect(zeroPill.className).not.toContain('bg-negative-tint');
 
     fireEvent.click(screen.getAllByText('No')[0]!);
     const negZeroPill = screen.getByText('0.0%').parentElement!;
     expect(negZeroPill.className).toContain('bg-fill');
     expect(negZeroPill.className).not.toContain('bg-positive-tint');
+    expect(negZeroPill.className).not.toContain('bg-negative-tint');
+
+    // Sub-threshold non-zero delta (0 < |delta| < 0.1) across NO (-0.05) and YES (+0.05) must stay neutral.
+    act(() => {
+      usePredictionsStore.setState({
+        markets: [{ ...baseMarket, change24hPct: 0.05 }]
+      });
+    });
+    rerender(<PredictionsEventDetail eventId={103} />);
+    const negSubPill = screen.getByText('-0.1%').parentElement!;
+    expect(negSubPill.className).toContain('bg-fill');
+    expect(negSubPill.className).not.toContain('bg-positive-tint');
+    expect(negSubPill.className).not.toContain('bg-negative-tint');
+
+    fireEvent.click(screen.getAllByText('Yes')[0]!);
+    const posSubPill = screen.getByText('+0.1%').parentElement!;
+    expect(posSubPill.className).toContain('bg-fill');
+    expect(posSubPill.className).not.toContain('bg-positive-tint');
+    expect(posSubPill.className).not.toContain('bg-negative-tint');
 
     act(() => {
       usePredictionsStore.setState({
@@ -379,6 +399,7 @@ describe('PredictionsEventDetail', () => {
     rerender(<PredictionsEventDetail eventId={103} />);
     const nanPill = screen.getByText('0.0%').parentElement!;
     expect(nanPill.className).toContain('bg-fill');
+    expect(nanPill.className).not.toContain('bg-positive-tint');
     expect(nanPill.className).not.toContain('bg-negative-tint');
   });
 });

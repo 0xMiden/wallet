@@ -106,11 +106,12 @@ export function buildSpotCatalog({
     const rawChange = isBasket ? basketDelta : validQuote?.percentageChange24h;
     const change24hPct = typeof rawChange === 'number' && Number.isFinite(rawChange) ? rawChange : undefined;
 
-    const balance = entry.balanceRow ? entry.balanceRow.balance : balances ? 0 : null;
+    const balance = entry.balanceRow ? parseFiniteNumber(entry.balanceRow.balance) : balances ? 0 : null;
+    const rawBalanceUsd = scaleKnown && balance !== null && priceUsd !== undefined ? balance * priceUsd : null;
     const balanceUsd = !scaleKnown
       ? null
-      : balance !== null && priceUsd !== undefined
-        ? balance * priceUsd
+      : rawBalanceUsd !== null && Number.isFinite(rawBalanceUsd)
+        ? rawBalanceUsd
         : balance === 0
           ? 0
           : null;

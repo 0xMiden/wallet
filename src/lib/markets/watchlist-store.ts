@@ -206,7 +206,8 @@ function resetWatchlistScope(): void {
 }
 
 async function rereadWatchlistFromStorage(): Promise<void> {
-  if (lastWatchlistScope === undefined || isWalletScopeDisallowed(getWalletScopeSnapshot())) {
+  const wallet = getWalletScopeSnapshot();
+  if (lastWatchlistScope === undefined || isWalletScopeDisallowed(wallet, lastWatchlistScope.accountPublicKey)) {
     return;
   }
   hydrateEpoch += 1;
@@ -257,7 +258,7 @@ function ensureWatchlistStorageListener(storageKey: string): Promise<boolean | v
     return undefined;
   }
   const sub = onStorageChanged<unknown>(storageKey, nextValue => {
-    if (isWalletScopeDisallowed(getWalletScopeSnapshot())) return;
+    if (!doesWatchlistKeyMatchActiveWallet(storageKey)) return;
     if (useMarketsWatchlistStore.getState().storageKey !== storageKey) return;
     const sync = getScopeWatchlistSync(storageKey);
     if (nextValue === undefined) {
@@ -280,6 +281,7 @@ function ensureWatchlistStorageListener(storageKey: string): Promise<boolean | v
     if (!parsed) {
       sync.migratedPredictionsConfirmed = false;
       sync.legacyMigrationPending = true;
+      sync.legacyReadCompleted = false;
       if (sync.pendingItemsWrites === 0 && sync.pendingSearchesWrites === 0) {
         itemsMutationSeq += 1;
         searchMutationSeq += 1;
@@ -304,6 +306,7 @@ function ensureWatchlistStorageListener(storageKey: string): Promise<boolean | v
     } else if (sync.migrationPersistInFlight === 0) {
       sync.migratedPredictionsConfirmed = false;
       sync.legacyMigrationPending = true;
+      sync.legacyReadCompleted = false;
       patch.legacyMigrationPending = true;
     }
     if (sync.pendingItemsWrites === 0 && (sync.migrationPersistInFlight === 0 || parsed.migratedPredictions === true)) {
@@ -377,11 +380,13 @@ async function persistSnapshot(
   let persistedOk = false;
   try {
     await inStorageTurn(storageKey, async () => {
+      const startItemsSeq = itemsMutationSeq;
+      const startSearchSeq = searchMutationSeq;
       const isStale = () =>
         hydrateEpoch !== startHydrateEpoch ||
         sync.writeEpoch !== startWriteEpoch ||
         useMarketsWatchlistStore.getState().storageKey !== storageKey ||
-        isWalletScopeDisallowed(getWalletScopeSnapshot());
+        !doesWatchlistKeyMatchActiveWallet(storageKey);
 
       if (isStale()) return;
 
@@ -403,11 +408,11 @@ async function persistSnapshot(
         sync.legacyReadCompleted = true;
         sync.tombstoneKeys.clear();
         const syncPatch: Partial<MarketsWatchlistState> = { legacyMigrationPending: false };
-        if (sync.pendingItemsWrites === 0) {
+        if (sync.pendingItemsWrites === 0 && itemsMutationSeq === startItemsSeq) {
           itemsMutationSeq += 1;
           syncPatch.items = diskParsed.items;
         }
-        if (sync.pendingSearchesWrites === 0) {
+        if (sync.pendingSearchesWrites === 0 && searchMutationSeq === startSearchSeq) {
           searchMutationSeq += 1;
           syncPatch.recentSearches = diskParsed.recentSearches;
         }
@@ -438,6 +443,9 @@ async function persistSnapshot(
         options.migratedPredictions ??
         (diskParsed?.migratedPredictions === true ? true : sync.migratedPredictionsConfirmed);
 
+      const preWriteItemsSeq = itemsMutationSeq;
+      const preWriteSearchSeq = searchMutationSeq;
+
       try {
         await putToStorage(
           storageKey,
@@ -454,6 +462,7 @@ async function persistSnapshot(
         tracksMigration ||
         (resolvedMigrated && (!sync.migratedPredictionsConfirmed || sync.legacyMigrationPending))
       ) {
+        const currentLive = useMarketsWatchlistStore.getState();
         const postPatch: Partial<MarketsWatchlistState> = {};
         if (resolvedMigrated && (!sync.migratedPredictionsConfirmed || sync.legacyMigrationPending)) {
           sync.migratedPredictionsConfirmed = true;
@@ -461,11 +470,23 @@ async function persistSnapshot(
           sync.tombstoneKeys.clear();
           postPatch.legacyMigrationPending = false;
         }
-        if (tracksMigration && !shouldSkipMigrationItems && itemsToPersist !== live.items) {
+        if (
+          tracksMigration &&
+          !options.touchItems &&
+          sync.pendingItemsWrites === 0 &&
+          itemsMutationSeq === preWriteItemsSeq &&
+          itemsToPersist !== currentLive.items
+        ) {
           itemsMutationSeq += 1;
           postPatch.items = itemsToPersist;
         }
-        if (tracksMigration && sync.pendingSearchesWrites === 0 && searchesToPersist !== live.recentSearches) {
+        if (
+          tracksMigration &&
+          !options.touchSearches &&
+          sync.pendingSearchesWrites === 0 &&
+          searchMutationSeq === preWriteSearchSeq &&
+          searchesToPersist !== currentLive.recentSearches
+        ) {
           searchMutationSeq += 1;
           postPatch.recentSearches = searchesToPersist;
         }
@@ -569,6 +590,17 @@ function isWalletScopeDisallowed(wallet: WalletScopeSnapshot, expectedAccountKey
     if (!normalizedExpected || normalizedExpected !== normalizedActive) return true;
   }
   return false;
+}
+
+function doesWatchlistKeyMatchActiveWallet(
+  storageKey: string,
+  wallet: WalletScopeSnapshot = getWalletScopeSnapshot()
+): boolean {
+  if (storageKey === MARKETS_WATCHLIST_STORAGE_KEY) return false;
+  if (!wallet.hasWalletStore) return true;
+  if (isWalletScopeDisallowed(wallet)) return false;
+  const normalizedActive = normalizeWatchlistAccountKey(wallet.accountPublicKey);
+  return Boolean(normalizedActive && storageKey.startsWith(`${MARKETS_WATCHLIST_STORAGE_KEY}:${normalizedActive}:`));
 }
 
 type SyncMutationResolution =
@@ -892,6 +924,9 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         try {
           storedRaw = await fetchFromStorage<unknown>(nextStorageKey);
         } catch {
+          if (!targetSync.migratedPredictionsConfirmed) {
+            targetSync.legacyReadCompleted = false;
+          }
           return;
         }
         if (isAborted()) return;
@@ -939,6 +974,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
               shouldPersistMigrated = true;
             }
           } catch {
+            targetSync.legacyReadCompleted = false;
             if (targetSync.migratedPredictionsConfirmed) {
               set({ hydrated: true, legacyMigrationPending: false });
               return;

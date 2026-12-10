@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
@@ -266,18 +267,27 @@ describe('PerpsMarketDetail', () => {
       markets: [{ ...BTC_MARKET, prevDayPx: '0', change24hPct: 0.05 }]
     });
     const { rerender } = render(<PerpsMarketDetail coin="BTC" />);
-    const smallPill = screen.getByText('+0.05%').parentElement!;
-    expect(smallPill.className).toContain('bg-fill');
-    expect(smallPill.className).not.toContain('bg-positive-tint');
+    const smallPosPill = screen.getByText('+0.05%').parentElement!;
+    expect(smallPosPill.className).toContain('bg-fill');
+    expect(smallPosPill.className).not.toContain('bg-positive-tint');
+    expect(smallPosPill.className).not.toContain('bg-negative-tint');
+
+    usePerpsStore.setState({
+      markets: [{ ...BTC_MARKET, prevDayPx: '0', change24hPct: -0.05 }]
+    });
+    rerender(<PerpsMarketDetail coin="BTC" />);
+    const smallNegPill = screen.getByText('-0.05%').parentElement!;
+    expect(smallNegPill.className).toContain('bg-fill');
+    expect(smallNegPill.className).not.toContain('bg-positive-tint');
+    expect(smallNegPill.className).not.toContain('bg-negative-tint');
 
     usePerpsStore.setState({
       markets: [{ ...BTC_MARKET, prevDayPx: '0', change24hPct: Number.NaN }]
     });
     rerender(<PerpsMarketDetail coin="BTC" />);
-    const pills = Array.from(document.querySelectorAll('[data-slot="pill-label"]')).map(
-      el => el.parentElement!.className
-    );
-    expect(pills.some(cls => cls.includes('bg-negative-tint'))).toBe(false);
-    expect(pills.some(cls => cls.includes('bg-fill'))).toBe(true);
+    const nanPill = screen.getByText(EMPTY_METRIC_DASH).parentElement!;
+    expect(nanPill.className).toContain('bg-fill');
+    expect(nanPill.className).not.toContain('bg-positive-tint');
+    expect(nanPill.className).not.toContain('bg-negative-tint');
   });
 });

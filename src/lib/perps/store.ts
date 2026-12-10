@@ -397,11 +397,11 @@ export const usePerpsStore = create<PerpsStoreState>()(
         await attachPromise;
         if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
       }
-      const seqSnapshot = { ...lastMutatedSeq };
-      if (pendingPrefsWrites > 0) {
+      while (pendingPrefsWrites > 0) {
         await prefsWriteChain;
         if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
       }
+      const seqSnapshot = { ...lastMutatedSeq };
 
       const startOnChangedSeq = prefsOnChangedSeq;
       try {
@@ -423,8 +423,9 @@ export const usePerpsStore = create<PerpsStoreState>()(
           prefsDiskHydrated = true;
           set({ ...patch, prefsHydrated: true });
         }
-        if (pendingPrefsWrites > 0) {
+        while (pendingPrefsWrites > 0) {
           await prefsWriteChain;
+          if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
         }
       } catch {
         // Settle UI readiness without trusting unhydrated defaults on subsequent writes.

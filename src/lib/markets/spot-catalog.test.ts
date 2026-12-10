@@ -205,7 +205,55 @@ describe('spot catalog', () => {
     expect(unkListed).toMatchObject({ scaleKnown: false, decimals: 6, balanceUsd: null });
   });
 
-  it('orders non-finite balanceUsd cleanly in buildSpotCatalog and excludes Infinity from gainers/losers', () => {
+  it('orders non-finite balanceUsd cleanly in buildSpotCatalog and excludes Infinity from gainers/losers/held', () => {
+    const built = buildSpotCatalog({
+      balances: [
+        {
+          tokenId: 'faucet-inf-bal',
+          tokenSlug: 'infb',
+          metadata: { symbol: 'INFB', name: 'Inf Bal', decimals: 6 },
+          balance: Number.POSITIVE_INFINITY,
+          fiatPrice: 10
+        },
+        {
+          tokenId: 'faucet-nan-bal',
+          tokenSlug: 'nanb',
+          metadata: { symbol: 'NANB', name: 'NaN Bal', decimals: 6 },
+          balance: Number.NaN,
+          fiatPrice: 10
+        },
+        {
+          tokenId: 'faucet-zero',
+          tokenSlug: 'zero',
+          metadata: { symbol: 'ZERO', name: 'Zero Bal', decimals: 6 },
+          balance: 0,
+          fiatPrice: 10
+        },
+        {
+          tokenId: 'faucet-finite',
+          tokenSlug: 'fin',
+          metadata: { symbol: 'FIN', name: 'Finite Bal', decimals: 6 },
+          balance: 4,
+          fiatPrice: 5
+        }
+      ],
+      swapTokens: [],
+      tokenPrices: {
+        INFB: { price: 10, change24h: 0, percentageChange24h: 0, kind: 'market', provider: 'binance' },
+        NANB: { price: 10, change24h: 0, percentageChange24h: 0, kind: 'market', provider: 'binance' },
+        ZERO: { price: 10, change24h: 0, percentageChange24h: 0, kind: 'market', provider: 'binance' },
+        FIN: { price: 5, change24h: 0, percentageChange24h: 0, kind: 'market', provider: 'binance' }
+      },
+      bridgeConfig: BRIDGE_CONFIG,
+      network: 'mainnet'
+    });
+
+    expect(built.map(r => r.symbol)).toEqual(['FIN', 'ETH', 'MIDEN', 'INFB', 'NANB', 'ZERO']);
+    expect(built.find(r => r.symbol === 'INFB')).toMatchObject({ balance: null, balanceUsd: null });
+    expect(built.find(r => r.symbol === 'NANB')).toMatchObject({ balance: null, balanceUsd: null });
+    expect(built.find(r => r.symbol === 'FIN')).toMatchObject({ balance: 4, balanceUsd: 20 });
+    expect(filterSpotCatalog(built, 'held', () => false).map(r => r.symbol)).toEqual(['FIN']);
+
     const infRow = {
       kind: 'spot' as const,
       tokenId: 'faucet-inf',
