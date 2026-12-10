@@ -229,7 +229,7 @@ export const CreateRedPacketScreen: FC = () => {
             {balances.length > 0 ? (
               balances.map(asset => (
                 <option key={asset.tokenId} value={asset.tokenId}>
-                  {`${asset.metadata.symbol} (${asset.balance})`}
+                  {`${asset.metadata?.symbol ?? asset.tokenSlug} (${asset.balance})`}
                 </option>
               ))
             ) : (
