@@ -455,5 +455,135 @@ describe('Predictions Zustand store', () => {
         acceptedTermsVersion: undefined
       });
     });
+
+    // 5. Cross-tab browser.storage.onChanged survives stale suspended hydratePrefs read
+    //    AND serialized writes + dirtyPrefKeys prevent earlier write onChanged echoes from clobbering concurrent local prefs
+    let isolatedListener:
+      | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+      | null = null;
+    let releaseStaleRead!: (val: Record<string, unknown>) => void;
+    let releaseSetCalls: Array<() => void> = [];
+    const setPayloads: Array<Record<string, unknown>> = [];
+    const raceStorage = {
+      local: {
+        get: jest.fn(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              releaseStaleRead = resolve;
+            })
+        ),
+        set: jest.fn((payload: Record<string, unknown>) => {
+          setPayloads.push(payload);
+          return new Promise<void>(resolve => {
+            releaseSetCalls.push(resolve);
+          });
+        }),
+        remove: jest.fn(async () => undefined)
+      },
+      onChanged: {
+        addListener: jest.fn(
+          (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+            isolatedListener = fn;
+          }
+        ),
+        removeListener: jest.fn()
+      }
+    };
+
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => raceStorage.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: raceStorage,
+          runtime: { id: 'ext-pred-race', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      const { usePredictionsStore: isolatedRace, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+      const k = buildKey('AcctExtRace', 'testnet');
+      const hydratePromise = isolatedRace
+        .getState()
+        .hydratePrefs({ accountPublicKey: 'AcctExtRace', networkScope: 'testnet' });
+      await Promise.resolve();
+      expect(isolatedListener).not.toBeNull();
+
+      isolatedListener!(
+        {
+          [k]: {
+            newValue: {
+              proMode: true,
+              slippageBps: 125,
+              builderFeeConsentedBps: 0,
+              builderFeeConsentedByAddress: {},
+              acceptedTermsVersion: 'v-cross-tab',
+              hasRestoredBurners: false
+            }
+          }
+        },
+        'local'
+      );
+      releaseStaleRead({ [k]: { proMode: false, slippageBps: 100, acceptedTermsVersion: undefined } });
+      await hydratePromise;
+
+      expect(isolatedRace.getState()).toMatchObject({
+        prefsHydratedScopeKey: k,
+        proMode: true,
+        slippageBps: 125,
+        acceptedTermsVersion: 'v-cross-tab'
+      });
+
+      // Consecutive mutations while first storage.local.set is in flight
+      isolatedRace.getState().setProMode(false);
+      await Promise.resolve();
+      expect(raceStorage.local.set).toHaveBeenCalledTimes(1);
+
+      isolatedRace.getState().acceptTerms('v-local-2');
+      await Promise.resolve();
+      // Second mutation must wait in the sequential write chain rather than racing concurrently!
+      expect(raceStorage.local.set).toHaveBeenCalledTimes(1);
+
+      // Earlier write echo from storage.onChanged must NOT revert acceptedTermsVersion back to v-cross-tab
+      isolatedListener!(
+        {
+          [k]: {
+            newValue: {
+              proMode: false,
+              slippageBps: 125,
+              builderFeeConsentedBps: 0,
+              builderFeeConsentedByAddress: {},
+              acceptedTermsVersion: 'v-cross-tab',
+              hasRestoredBurners: false
+            }
+          }
+        },
+        'local'
+      );
+      expect(isolatedRace.getState().proMode).toBe(false);
+      expect(isolatedRace.getState().acceptedTermsVersion).toBe('v-local-2');
+
+      releaseSetCalls.shift()!();
+      for (let i = 0; i < 6 && releaseSetCalls.length === 0; i += 1) {
+        await Promise.resolve();
+      }
+      expect(raceStorage.local.set).toHaveBeenCalledTimes(2);
+      releaseSetCalls.shift()!();
+      for (let i = 0; i < 4; i += 1) {
+        await Promise.resolve();
+      }
+
+      const lastSaved = (setPayloads.at(-1) as Record<string, Record<string, unknown>>)[k]!;
+      expect(lastSaved).toMatchObject({
+        proMode: false,
+        slippageBps: 125,
+        acceptedTermsVersion: 'v-local-2'
+      });
+    });
   });
 });

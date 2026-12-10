@@ -154,6 +154,17 @@ function remarkBurnerSnapshots(
   return { nextSnapshots, changed };
 }
 
+type PredictionsPrefKey = keyof PredictionsPersistedPrefs;
+
+const PREF_KEYS: readonly PredictionsPrefKey[] = [
+  'proMode',
+  'slippageBps',
+  'builderFeeConsentedBps',
+  'builderFeeConsentedByAddress',
+  'acceptedTermsVersion',
+  'hasRestoredBurners'
+];
+
 const DEFAULT_PREFS: PredictionsPersistedPrefs = {
   proMode: false,
   slippageBps: PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
@@ -162,6 +173,31 @@ const DEFAULT_PREFS: PredictionsPersistedPrefs = {
   acceptedTermsVersion: undefined,
   hasRestoredBurners: false
 };
+
+interface ScopePrefSyncState {
+  writeEpoch: number;
+  lastMutatedSeq: Partial<Record<PredictionsPrefKey, number>>;
+  dirtyPrefKeys: Set<PredictionsPrefKey>;
+  pendingPatch: Partial<PredictionsPersistedPrefs>;
+  writeChain: Promise<void>;
+}
+
+const scopePrefSyncs = new Map<string, ScopePrefSyncState>();
+
+function getScopePrefSync(storageKey: string): ScopePrefSyncState {
+  let sync = scopePrefSyncs.get(storageKey);
+  if (!sync) {
+    sync = {
+      writeEpoch: 0,
+      lastMutatedSeq: {},
+      dirtyPrefKeys: new Set<PredictionsPrefKey>(),
+      pendingPatch: {},
+      writeChain: Promise.resolve()
+    };
+    scopePrefSyncs.set(storageKey, sync);
+  }
+  return sync;
+}
 
 let activePrefsEpoch = 0;
 let activePrefsMutationSeq = 0;
@@ -198,24 +234,99 @@ function normalizePredictionsPrefs(raw: Record<string, unknown>): PredictionsPer
   };
 }
 
-async function persistPrefs(storageKey: string, prefs: PredictionsPersistedPrefs): Promise<void> {
-  try {
-    await getStorageProvider().set({ [storageKey]: prefs });
-  } catch {
-    // Ignore storage failure in restricted environments
-  }
-}
-
-function persistCurrentPrefs(state: PredictionsStoreState): void {
-  activePrefsMutationSeq += 1;
-  const storageKey = state.prefsScopeKey ?? PREDICTIONS_PREFS_STORAGE_KEY;
-  void persistPrefs(storageKey, {
+function extractPrefsFromState(state: PredictionsStoreState): PredictionsPersistedPrefs {
+  return {
     proMode: state.proMode,
     slippageBps: state.slippageBps,
     builderFeeConsentedBps: state.builderFeeConsentedBps,
     builderFeeConsentedByAddress: state.builderFeeConsentedByAddress,
     acceptedTermsVersion: state.acceptedTermsVersion,
     hasRestoredBurners: state.hasRestoredBurners
+  };
+}
+
+function assignPrefField(
+  target: Partial<PredictionsPersistedPrefs>,
+  source: PredictionsPersistedPrefs,
+  key: PredictionsPrefKey
+): void {
+  switch (key) {
+    case 'proMode':
+      target.proMode = source.proMode;
+      break;
+    case 'slippageBps':
+      target.slippageBps = source.slippageBps;
+      break;
+    case 'builderFeeConsentedBps':
+      target.builderFeeConsentedBps = source.builderFeeConsentedBps;
+      break;
+    case 'builderFeeConsentedByAddress':
+      target.builderFeeConsentedByAddress = source.builderFeeConsentedByAddress;
+      break;
+    case 'acceptedTermsVersion':
+      target.acceptedTermsVersion = source.acceptedTermsVersion;
+      break;
+    case 'hasRestoredBurners':
+      target.hasRestoredBurners = source.hasRestoredBurners;
+      break;
+  }
+}
+
+async function persistPrefs(storageKey: string, prefs: PredictionsPersistedPrefs): Promise<boolean> {
+  try {
+    await getStorageProvider().set({ [storageKey]: prefs });
+    return true;
+  } catch {
+    // Ignore storage failure in restricted environments
+    return false;
+  }
+}
+
+function mutateAndPersistPrefs(
+  keys: readonly PredictionsPrefKey[],
+  set: (
+    partial: Partial<PredictionsStoreState> | ((state: PredictionsStoreState) => Partial<PredictionsStoreState>)
+  ) => void,
+  get: () => PredictionsStoreState,
+  patch: Partial<PredictionsStoreState> | ((state: PredictionsStoreState) => Partial<PredictionsStoreState>)
+): void {
+  set(patch);
+  activePrefsMutationSeq += 1;
+  const state = get();
+  const storageKey = state.prefsScopeKey ?? PREDICTIONS_PREFS_STORAGE_KEY;
+  const sync = getScopePrefSync(storageKey);
+  const callSnapshot = extractPrefsFromState(state);
+  for (const key of keys) {
+    sync.dirtyPrefKeys.add(key);
+    sync.lastMutatedSeq[key] = activePrefsMutationSeq;
+    assignPrefField(sync.pendingPatch, callSnapshot, key);
+  }
+  const enqueuedEpoch = sync.writeEpoch;
+  sync.writeChain = sync.writeChain.then(async () => {
+    if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0) return;
+    const seqSnapshot = { ...sync.lastMutatedSeq };
+    const flushedKeys = Array.from(sync.dirtyPrefKeys);
+    const latestState = get();
+    const base: PredictionsPersistedPrefs =
+      latestState.prefsScopeKey === storageKey && latestState.prefsHydratedScopeKey === storageKey
+        ? extractPrefsFromState(latestState)
+        : callSnapshot;
+    const nextPrefs: PredictionsPersistedPrefs = { ...base };
+    const patchSource: PredictionsPersistedPrefs = { ...DEFAULT_PREFS, ...sync.pendingPatch };
+    for (const dirtyKey of flushedKeys) {
+      if (dirtyKey in sync.pendingPatch) {
+        assignPrefField(nextPrefs, patchSource, dirtyKey);
+      }
+    }
+    const ok = await persistPrefs(storageKey, nextPrefs);
+    if (ok && enqueuedEpoch === sync.writeEpoch) {
+      for (const flushedKey of flushedKeys) {
+        if (sync.lastMutatedSeq[flushedKey] === seqSnapshot[flushedKey]) {
+          sync.dirtyPrefKeys.delete(flushedKey);
+          delete sync.pendingPatch[flushedKey];
+        }
+      }
+    }
   });
 }
 
@@ -324,6 +435,11 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         });
       } else if (state.prefsScopeKey === null) {
         set({ prefsScopeKey: scopeKey });
+      }
+      const sync = getScopePrefSync(scopeKey);
+      if (sync.dirtyPrefKeys.size > 0) {
+        await sync.writeChain;
+        if (activePrefsEpoch !== startEpoch || get().prefsScopeKey !== scopeKey) return;
       }
       try {
         const res = await getStorageProvider().get([scopeKey]);
@@ -476,33 +592,33 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     },
 
     setProMode(proMode) {
-      set({ proMode });
-      persistCurrentPrefs(get());
+      mutateAndPersistPrefs(['proMode'], set, get, { proMode });
     },
 
     setSlippageBps(slippageBps) {
-      set({ slippageBps });
-      persistCurrentPrefs(get());
+      mutateAndPersistPrefs(['slippageBps'], set, get, { slippageBps });
     },
 
     setBuilderFeeConsent(builderFeeConsentedBps, burnerAddress) {
-      set(state => ({
-        builderFeeConsentedBps,
-        builderFeeConsentedByAddress: burnerAddress
-          ? { ...state.builderFeeConsentedByAddress, [burnerAddress.toLowerCase()]: builderFeeConsentedBps }
-          : state.builderFeeConsentedByAddress
-      }));
-      persistCurrentPrefs(get());
+      mutateAndPersistPrefs(
+        burnerAddress ? ['builderFeeConsentedBps', 'builderFeeConsentedByAddress'] : ['builderFeeConsentedBps'],
+        set,
+        get,
+        state => ({
+          builderFeeConsentedBps,
+          builderFeeConsentedByAddress: burnerAddress
+            ? { ...state.builderFeeConsentedByAddress, [burnerAddress.toLowerCase()]: builderFeeConsentedBps }
+            : state.builderFeeConsentedByAddress
+        })
+      );
     },
 
     acceptTerms(acceptedTermsVersion) {
-      set({ acceptedTermsVersion });
-      persistCurrentPrefs(get());
+      mutateAndPersistPrefs(['acceptedTermsVersion'], set, get, { acceptedTermsVersion });
     },
 
     setHasRestoredBurners(hasRestoredBurners) {
-      set({ hasRestoredBurners });
-      persistCurrentPrefs(get());
+      mutateAndPersistPrefs(['hasRestoredBurners'], set, get, { hasRestoredBurners });
     },
 
     setWsStatus(wsStatus) {
@@ -534,6 +650,13 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
 
     resetOnLock() {
       activePrefsEpoch += 1;
+      activePrefsMutationSeq += 1;
+      for (const sync of scopePrefSyncs.values()) {
+        sync.writeEpoch += 1;
+        sync.dirtyPrefKeys.clear();
+        sync.pendingPatch = {};
+        sync.lastMutatedSeq = {};
+      }
       for (const hook of activeWsResetHooks) {
         try {
           hook();
@@ -603,20 +726,21 @@ if (isExtension()) {
       browser.storage.onChanged.addListener((changes, areaName) => {
         if (areaName !== 'local') return;
         const currentKey = usePredictionsStore.getState().prefsScopeKey;
-        if (currentKey && currentKey in changes) {
-          const nextRaw = changes[currentKey]?.newValue;
-          if (!isRecord(nextRaw)) {
-            usePredictionsStore.setState({
-              prefsHydratedScopeKey: currentKey,
-              ...DEFAULT_PREFS
-            });
-          } else {
-            usePredictionsStore.setState({
-              prefsHydratedScopeKey: currentKey,
-              ...normalizePredictionsPrefs(nextRaw)
-            });
+        if (!currentKey || !(currentKey in changes)) return;
+        activePrefsMutationSeq += 1;
+        const sync = getScopePrefSync(currentKey);
+        const nextRaw = changes[currentKey]?.newValue;
+        const source = isRecord(nextRaw) ? normalizePredictionsPrefs(nextRaw) : { ...DEFAULT_PREFS };
+        const patch: Partial<PredictionsPersistedPrefs> = {};
+        for (const key of PREF_KEYS) {
+          if (!sync.dirtyPrefKeys.has(key)) {
+            assignPrefField(patch, source, key);
           }
         }
+        usePredictionsStore.setState({
+          prefsHydratedScopeKey: currentKey,
+          ...patch
+        });
       });
     })
     .catch(() => undefined);
