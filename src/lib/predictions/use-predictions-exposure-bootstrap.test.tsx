@@ -608,10 +608,10 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     }
   });
 
-  it.each(['extension', 'desktop'])(
+  it.each(['extension', 'desktop', 'bound extension'])(
     '%s recovers mounted exposure after two preference read failures',
     async runtime => {
-      const mode = jest.spyOn(platform, 'isExtension').mockReturnValue(runtime === 'extension');
+      const mode = jest.spyOn(platform, 'isExtension').mockReturnValue(runtime !== 'desktop');
       const account = 'acc-storage-clear';
       const scopeKey = buildPredictionsPrefsStorageKey(account, 'mainnet');
       const disk: Record<string, unknown> = {
@@ -678,6 +678,18 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
 
       try {
         storageCleared();
+        if (runtime === 'bound extension') {
+          const previousAccount = 'acct-initial-binding';
+          useWalletStore.setState({
+            status: WalletStatus.Ready,
+            currentAccount: { publicKey: previousAccount } as never
+          });
+          await usePredictionsStore
+            .getState()
+            .hydratePrefs({ accountPublicKey: previousAccount, networkScope: 'mainnet' });
+          useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: account } as never });
+          getSpy.mockClear();
+        }
         const beforeRecovery = usePredictionsStore.getState().prefsRecoveryGeneration;
         getSpy
           .mockRejectedValueOnce(new Error('temporary wallet preference read failure'))
