@@ -34,10 +34,14 @@ jest.mock('lib/store', () => ({
 }));
 
 const mockStorage = new Map<string, unknown>();
+let mockBeforeDeviceIdRead: (() => Promise<void>) | undefined;
 
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
-    get: async (keys: string[]) => Object.fromEntries(keys.map(k => [k, mockStorage.get(k)])),
+    get: async (keys: string[]) => {
+      if (mockBeforeDeviceIdRead) await mockBeforeDeviceIdRead();
+      return Object.fromEntries(keys.map(k => [k, mockStorage.get(k)]));
+    },
     set: async (items: Record<string, unknown>) => {
       for (const [k, v] of Object.entries(items)) mockStorage.set(k, v);
     },
@@ -1118,6 +1122,42 @@ describe('alerts API client & triple-gate zero egress', () => {
       expect(logins).toEqual([endpointA, endpointB]);
       expect(results).toMatchObject([{ status: 'rejected' }, { status: 'fulfilled', value: 'token-b' }]);
       expect(inbox.profileId).toBe('p-b');
+    });
+
+    const oldContext = () => context(endpointA);
+    it.each([
+      ['inbox', (client: AlertsApiClient) => client.fetchInbox(oldContext())],
+      ['inbox acknowledgement', (client: AlertsApiClient) => client.ackInbox(oldContext(), ['event-a'])],
+      ['test push', (client: AlertsApiClient) => client.sendTestPush(oldContext())],
+      ['device registration', (client: AlertsApiClient) => client.registerDevice(oldContext(), { privacyMode: 'private' })],
+      ['rule sync', (client: AlertsApiClient) => client.syncRules(oldContext(), [])]
+    ] as const)('cancels a stale %s after its device ID lookup', async (_action, startOperation) => {
+      const { client, inboxRequests, logins } = setup();
+      let markDeviceLookupStarted!: () => void;
+      const deviceLookupStarted = new Promise<void>(resolve => {
+        markDeviceLookupStarted = resolve;
+      });
+      let releaseDeviceLookup!: () => void;
+      const deviceLookupGate = new Promise<void>(resolve => {
+        releaseDeviceLookup = resolve;
+      });
+      mockBeforeDeviceIdRead = () => {
+        markDeviceLookupStarted();
+        return deviceLookupGate;
+      };
+      try {
+        const staleRequest = startOperation(client);
+        await deviceLookupStarted;
+        await expect(client.ensureAuthenticated(endpointB)).resolves.toBe('token-b');
+        releaseDeviceLookup();
+        await staleRequest;
+
+        expect(logins).toEqual([endpointB]);
+        expect(inboxRequests).toEqual([]);
+      } finally {
+        releaseDeviceLookup();
+        mockBeforeDeviceIdRead = undefined;
+      }
     });
   });
 
