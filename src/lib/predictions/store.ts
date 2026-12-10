@@ -299,6 +299,7 @@ let prefsRetryEpoch = 0;
 let prefsRetryCount = 0;
 const MAX_PREFS_RETRIES = 4;
 const INITIAL_PREFS_RETRY_DELAY_MS = 250;
+const SLOW_PREFS_RETRY_DELAY_MS = 30_000;
 
 function clearPrefsRetry() {
   retryPrefs = undefined;
@@ -311,9 +312,10 @@ function clearPrefsRetry() {
 function confirmPrefsReadiness(
   scopeKey: string,
   sync: ScopePrefSyncState,
-  state: PredictionsStoreState
+  state: PredictionsStoreState,
+  forceRecovery = false
 ): Partial<PredictionsStoreState> {
-  const recovered = prefsRetryScopeKey === scopeKey || sync.hydrationSuperseded;
+  const recovered = prefsRetryScopeKey === scopeKey || sync.hydrationSuperseded || forceRecovery;
   sync.hydrationSuperseded = false;
   clearPrefsRetry();
   prefsDiskHydratedScopeKey = scopeKey;
@@ -362,7 +364,7 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
                 activePrefsEpoch += 1;
                 activePrefsMutationSeq += 1;
                 usePredictionsStore.setState(current => ({
-                  ...confirmPrefsReadiness(changedKey, sync, current),
+                  ...confirmPrefsReadiness(changedKey, sync, current, true),
                   ...clonePrefs(DEFAULT_PREFS)
                 }));
               }
@@ -989,17 +991,21 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
               prefsRetryScopeKey = scopeKey;
               prefsRetryEpoch = startEpoch;
             }
-            if (prefsRetryCount < MAX_PREFS_RETRIES && prefsRetryTimer === undefined) {
+            if (prefsRetryTimer === undefined) {
               retryPrefs = () => {
                 if (
                   prefsRetryTimer !== undefined ||
                   activePrefsEpoch !== startEpoch ||
                   get().prefsScopeKey !== scopeKey ||
-                  prefsRetryCount >= MAX_PREFS_RETRIES
+                  prefsRetryScopeKey !== scopeKey ||
+                  prefsRetryEpoch !== startEpoch
                 )
                   return;
-                const delay = INITIAL_PREFS_RETRY_DELAY_MS * 2 ** prefsRetryCount;
-                prefsRetryCount += 1;
+                const delay =
+                  prefsRetryCount < MAX_PREFS_RETRIES
+                    ? INITIAL_PREFS_RETRY_DELAY_MS * 2 ** prefsRetryCount
+                    : SLOW_PREFS_RETRY_DELAY_MS;
+                prefsRetryCount = Math.min(prefsRetryCount + 1, MAX_PREFS_RETRIES);
                 prefsRetryTimer = setTimeout(() => {
                   prefsRetryTimer = undefined;
                   if (activePrefsEpoch === startEpoch && get().prefsScopeKey === scopeKey) {

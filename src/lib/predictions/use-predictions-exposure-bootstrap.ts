@@ -335,7 +335,8 @@ export function usePredictionsExposureBootstrap(
         });
         if (isAttemptStale()) return;
         const prefsScopeKey = buildPredictionsPrefsStorageKey(accountPublicKey, snapshot.network ?? apiUrl);
-        if (usePredictionsStore.getState().prefsHydratedScopeKey !== prefsScopeKey) {
+        const prefsState = usePredictionsStore.getState();
+        if (prefsState.prefsScopeKey !== prefsScopeKey || prefsState.prefsHydratedScopeKey !== prefsScopeKey) {
           waitingForPrefs = true;
           return;
         }
