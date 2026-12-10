@@ -205,7 +205,7 @@ export async function showExtensionRichAlertNotification(
   payload: PlatformNotificationPayload,
   canDeliver?: () => boolean
 ): Promise<string | null> {
-  if (canDeliver && !canDeliver()) return null;
+  if (payload.silent || (canDeliver && !canDeliver())) return null;
   const notificationId = buildExtensionNotificationId(payload);
   await saveNotificationTarget(
     {
