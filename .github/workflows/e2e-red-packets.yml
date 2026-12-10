@@ -172,6 +172,8 @@ jobs:
 
       - name: Build Desktop web bundle
         run: yarn build:desktop
+        env:
+          MIDEN_USE_MOCK_CLIENT: 'true'
 
       - name: Run Desktop Red Packets E2E
         run: |

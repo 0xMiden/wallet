@@ -97,10 +97,13 @@ async function importWalletOnDesktop(page: Page): Promise<void> {
   const homeStrip = page.getByTestId('red-packets-home-strip');
   const claimScreen = page.getByTestId('claim-red-packet-screen');
   await submit.or(consent).or(homeStrip).or(claimScreen).first().waitFor({ timeout: 30_000 });
-  if (await submit.isVisible().catch(() => false)) {
+  if (await submit.isVisible()) {
     await submit.click();
   }
-  await dismissTelemetryConsent(page, { timeoutMs: 30_000 }).catch(() => {});
+  await dismissTelemetryConsent(page, {
+    timeoutMs: 30_000,
+    nextSurface: '[data-testid="red-packets-home-strip"], [data-testid="claim-red-packet-screen"]'
+  });
 }
 
 test('Desktop TabLayout Red Packets flow & Pre-Onboarding Sealed Envelope', async () => {
