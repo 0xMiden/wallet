@@ -2,6 +2,7 @@ import React, { FC, useEffect, useMemo } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { usePageActive } from 'app/layouts/page-active';
 import { TokenLogo } from 'components/TokenLogo';
 import { CardButton, SectionHeader } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -15,13 +16,14 @@ import { navigate } from 'lib/woozie';
 
 const HomeWatchlistStripContent: FC<{ className?: string; reveal?: boolean }> = ({ className, reveal }) => {
   const { t } = useTranslation();
+  const pageActive = usePageActive();
   const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable, hideBalances } =
     useMarketsCatalog();
   const items = useMarketsWatchlistStore(s => s.items);
   const updateSnapshots = useMarketsWatchlistStore(s => s.updateSnapshots);
 
-  const needsPerpsQuotes = items.some(item => item.kind === 'perps');
-  const needsPredictionsQuotes = items.some(item => item.kind === 'predictions');
+  const needsPerpsQuotes = pageActive && items.some(item => item.kind === 'perps');
+  const needsPredictionsQuotes = pageActive && items.some(item => item.kind === 'predictions');
   useEnsurePublicMarketQuotes({ needsPerps: needsPerpsQuotes, needsPredictions: needsPredictionsQuotes });
 
   const { entries: cards, liveSnapshots } = useMemo(
@@ -52,10 +54,10 @@ const HomeWatchlistStripContent: FC<{ className?: string; reveal?: boolean }> = 
   );
 
   useEffect(() => {
-    if (Object.keys(liveSnapshots).length > 0) {
+    if (pageActive && Object.keys(liveSnapshots).length > 0) {
       void updateSnapshots(liveSnapshots);
     }
-  }, [liveSnapshots, updateSnapshots]);
+  }, [liveSnapshots, pageActive, updateSnapshots]);
 
   if (cards.length === 0) return null;
 

@@ -3,6 +3,7 @@ import React, { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, CardButton, Pill, SectionHeader, Sparkline } from 'components/ui';
@@ -51,6 +52,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
   onSelectLens
 }) => {
   const { t } = useTranslation();
+  const pageActive = usePageActive();
   const isCommand = useFlowPresentation() === 'command';
   const [showAllWatchlist, setShowAllWatchlist] = useState(false);
   const watchlistItems = useMarketsWatchlistStore(s => s.items);
@@ -80,10 +82,10 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
   );
 
   useEffect(() => {
-    if (Object.keys(liveSnapshots).length > 0) {
+    if (pageActive && Object.keys(liveSnapshots).length > 0) {
       void updateSnapshots(liveSnapshots);
     }
-  }, [liveSnapshots, updateSnapshots]);
+  }, [liveSnapshots, pageActive, updateSnapshots]);
 
   const allMovers = useMemo(
     () => selectPulseMovers(spotRows, perpsMarkets, { perpsAvailable, limit: 12 }),
