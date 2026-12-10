@@ -209,10 +209,12 @@ describe('PerpsMarketDetail', () => {
       expect(entries).toEqual([
         expect.objectContaining({ title: 'marketsPerpTicker:{"coin":"BTC"}', route: '/perps/market/BTC' })
       ]);
-      if (state === 'cold') {
-        const snapshot = useMarketsWatchlistStore.getState().items[0]?.snapshot;
-        expect(snapshot).toEqual({ title: 'marketsPerpTicker:{"coin":"BTC"}', subtitle: 'marketsVenuePerp' });
-      }
+      const snapshot = useMarketsWatchlistStore.getState().items[0]?.snapshot;
+      expect(snapshot).toMatchObject({ title: 'marketsPerpTicker:{"coin":"BTC"}' });
+      expect(snapshot?.priceText).toBe(state === 'cold' ? undefined : '$95,000.00');
+      expect(snapshot?.subtitle).toBe(
+        state === 'cold' ? 'marketsVenuePerp' : 'marketsMaxLeverageBadge:{"leverage":40} marketsVenuePerp'
+      );
     } finally {
       useWalletStore.setState({ status: wallet.status, currentAccount: wallet.currentAccount });
     }

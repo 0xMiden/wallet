@@ -204,10 +204,11 @@ function usePerpsRuntimeInternal({
   const snapshotSeqByBurnerRef = useRef<Map<number, number>>(new Map());
   const marketsSeqRef = useRef(0);
   useLayoutEffect(() => {
+    const burnerSequences = snapshotSeqByBurnerRef.current;
     committedLeaseRef.current = runtimeLease;
     return () => {
       committedLeaseRef.current = null;
-      snapshotSeqByBurnerRef.current.clear();
+      burnerSequences.clear();
       marketsSeqRef.current = 0;
     };
   }, [runtimeLease]);
@@ -296,8 +297,7 @@ function usePerpsRuntimeInternal({
     const lease = runtimeLease;
     if (!runtimeLeaseIsCurrent(committedLeaseRef.current, lease)) return;
     const nextSeq = ++marketsSeqRef.current;
-    const isStale = () =>
-      !runtimeLeaseIsCurrent(committedLeaseRef.current, lease) || marketsSeqRef.current !== nextSeq;
+    const isStale = () => !runtimeLeaseIsCurrent(committedLeaseRef.current, lease) || marketsSeqRef.current !== nextSeq;
     setMarketsError(false);
     try {
       const { markets } = await lease.infoClient.fetchMetaAndAssetCtxs();
@@ -325,9 +325,7 @@ function usePerpsRuntimeInternal({
     }
     let cancelled = false;
     const feedIsCurrent = () =>
-      !cancelled &&
-      committedFeedRef.current === feed &&
-      getPerpsExposureResetEpoch() === feed.lease.exposureResetEpoch;
+      !cancelled && committedFeedRef.current === feed && getPerpsExposureResetEpoch() === feed.lease.exposureResetEpoch;
     void refreshMarkets();
 
     const ws = buildPerpsWsManager({
