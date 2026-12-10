@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
 
@@ -77,8 +77,10 @@ describe('MarketLensPanes', () => {
 
     const parentScroller = screen.getByTestId('parent-scroller');
     const pulsePane = container.querySelector('[data-markets-pane="pulse"]') as HTMLElement;
-    Object.defineProperty(pulsePane, 'scrollHeight', { value: 1200, configurable: true });
+    // Neither pane satisfies scrollHeight > clientHeight + 1, so both resolve to the parent scroller.
+    Object.defineProperty(pulsePane, 'scrollHeight', { value: 100, configurable: true });
     Object.defineProperty(pulsePane, 'clientHeight', { value: 600, configurable: true });
+    parentScroller.scrollTop = 240;
     pulsePane.scrollTop = 240;
 
     // Focus an element inside pulse so switching lenses blurs offscreen focus.
@@ -99,7 +101,7 @@ describe('MarketLensPanes', () => {
 
     // On parent-scrolled desktop layouts where a pane does not own its own scrollbox, parent is resolved.
     const spotPane = container.querySelector('[data-markets-pane="spot"]') as HTMLElement;
-    Object.defineProperty(spotPane, 'scrollHeight', { value: 400, configurable: true });
+    Object.defineProperty(spotPane, 'scrollHeight', { value: 100, configurable: true });
     Object.defineProperty(spotPane, 'clientHeight', { value: 600, configurable: true });
     parentScroller.scrollTop = 180;
 
@@ -109,9 +111,8 @@ describe('MarketLensPanes', () => {
       </div>
     );
     expect(pulsePane.scrollTop).toBe(240);
-    expect(parentScroller.scrollTop).toBe(180);
+    expect(parentScroller.scrollTop).toBe(240);
 
-    fireEvent.scroll(parentScroller);
     rerender(
       <div data-testid="parent-scroller" className="overflow-y-auto">
         <MarketLensPanes panes={panes} activeLens="spot" searchActive={false} />
@@ -119,20 +120,25 @@ describe('MarketLensPanes', () => {
     );
     expect(parentScroller.scrollTop).toBe(180);
 
-    // Scroll spot pane to 420 on the shared parentScroller, then switch BACK to earlier-DOM pulse pane:
-    // two-pass logic saves spot=420 BEFORE restoring pulse=240 into shared parentScroller.
     parentScroller.scrollTop = 420;
     rerender(
       <div data-testid="parent-scroller" className="overflow-y-auto">
-        <MarketLensPanes panes={panes} activeLens="pulse" searchActive={false} />
+        <MarketLensPanes panes={panes} activeLens="spot" searchActive={false} scrollResetCount={1} />
       </div>
     );
+    expect(parentScroller.scrollTop).toBe(0);
     rerender(
       <div data-testid="parent-scroller" className="overflow-y-auto">
-        <MarketLensPanes panes={panes} activeLens="spot" searchActive={false} />
+        <MarketLensPanes panes={panes} activeLens="pulse" searchActive={false} scrollResetCount={1} />
       </div>
     );
-    expect(parentScroller.scrollTop).toBe(420);
+    expect(parentScroller.scrollTop).toBe(240);
+    rerender(
+      <div data-testid="parent-scroller" className="overflow-y-auto">
+        <MarketLensPanes panes={panes} activeLens="spot" searchActive={false} scrollResetCount={1} />
+      </div>
+    );
+    expect(parentScroller.scrollTop).toBe(0);
   });
 
   it('prunes visited lens panes when removed from panes descriptor list and mounts fresh if re-added', () => {

@@ -86,7 +86,7 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
   const recentSearches = useMarketsWatchlistStore(s => s.recentSearches);
   const addRecentSearch = useMarketsWatchlistStore(s => s.addRecentSearch);
   const clearRecentSearches = useMarketsWatchlistStore(s => s.clearRecentSearches);
-  const [selectedIndex, setSelectedIndex] = useState(-1);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const itemRefs = useRef(new Map<string, HTMLButtonElement>());
   const overlayRef = useRef<HTMLDivElement>(null);
 
@@ -127,12 +127,13 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
   );
 
   useEffect(() => {
-    setSelectedIndex(-1);
+    setSelectedKey(null);
   }, [activeLens, query]);
 
   useEffect(() => {
     if (!pageActive || flatItems.length === 0) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (hasForegroundDialog(overlayRef.current)) return;
       const targetNode = e.target as Node | null;
       const targetEl = targetNode instanceof HTMLElement ? targetNode : null;
@@ -143,15 +144,21 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
       if (!isSearchInput && !insideOverlay && !isGlobalTarget) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIndex(prev => (prev + 1) % flatItems.length);
+        setSelectedKey(prev => {
+          const index = flatItems.findIndex(item => item.key === prev);
+          return flatItems[(index + 1) % flatItems.length]!.key;
+        });
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSelectedIndex(prev => (prev <= 0 ? flatItems.length - 1 : prev - 1));
+        setSelectedKey(prev => {
+          const index = flatItems.findIndex(item => item.key === prev);
+          return flatItems[index <= 0 ? flatItems.length - 1 : index - 1]!.key;
+        });
       } else if (e.key === 'Enter') {
         if (targetEl?.closest('button, a, [role="button"]')) return;
-        const chosen = flatItems[Math.max(0, selectedIndex)];
+        const chosen = selectedKey === null ? flatItems[0] : flatItems.find(item => item.key === selectedKey);
         if (!chosen) return;
-        if (targetEl?.tagName === 'INPUT' || selectedIndex >= 0) {
+        if (targetEl?.tagName === 'INPUT' || selectedKey !== null) {
           e.preventDefault();
           openRoute(chosen.route);
         }
@@ -159,15 +166,12 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [flatItems, openRoute, pageActive, selectedIndex]);
+  }, [flatItems, openRoute, pageActive, selectedKey]);
 
   useEffect(() => {
-    const active = flatItems[selectedIndex];
-    if (!active) return;
-    itemRefs.current.get(active.key)?.scrollIntoView?.({ block: 'nearest' });
-  }, [flatItems, selectedIndex]);
-
-  const activeKey = flatItems[selectedIndex]?.key;
+    if (selectedKey === null) return;
+    itemRefs.current.get(selectedKey)?.scrollIntoView?.({ block: 'nearest' });
+  }, [flatItems, selectedKey]);
   const outerPadding = isCommand ? 'px-0 pt-0 pb-6' : 'px-4 pt-2 pb-28';
   const trendingTerms = useMemo(() => deriveTrendingTerms(results), [results]);
   const showEmptyTips = !query.trim();
@@ -271,7 +275,7 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
                   const priceText = formatPriceOrDash(spot.priceUsd);
                   const deltaText = formatSignedDeltaPct(spot.change24hPct, 2);
                   const deltaClass = deltaTextToneClass(spot.change24hPct);
-                  const isHighlighted = activeKey === key;
+                  const isHighlighted = selectedKey === key;
 
                   return (
                     <div
@@ -332,7 +336,7 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
                   const changePct = resolvePerpsChange24hPct(perp);
                   const deltaText = formatSignedDeltaPct(changePct, 2);
                   const deltaClass = deltaTextToneClass(changePct);
-                  const isHighlighted = activeKey === key;
+                  const isHighlighted = selectedKey === key;
 
                   return (
                     <div
@@ -394,7 +398,7 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
                   const hasDelta = Number.isFinite(prediction.change24hPct);
                   const predDeltaText = hasDelta ? formatSignedDeltaPct(prediction.change24hPct, 2) : null;
                   const predDeltaClass = deltaTextToneClass(prediction.change24hPct);
-                  const isHighlighted = activeKey === key;
+                  const isHighlighted = selectedKey === key;
 
                   return (
                     <div
