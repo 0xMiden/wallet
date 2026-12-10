@@ -8,6 +8,7 @@ import type {
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
+import { accountRefToSdk, getBech32AddressFromAccountId } from 'lib/miden/sdk/helpers';
 
 const BLOCK_SECONDS = 5;
 const utf8Encoder = new TextEncoder();
@@ -79,6 +80,33 @@ export function isPacketNetworkMismatch(payloadNetwork: ClaimPacketNetwork, wall
   return payloadNetwork !== active;
 }
 
+function canonicalizeFaucetRefForMetadata(
+  faucetRef: string,
+  allTokensMetadata?: Record<string, AssetMetadata>,
+  nativeFaucetId: string | null = null
+): string {
+  if (allTokensMetadata?.[faucetRef] || (nativeFaucetId !== null && faucetRef === nativeFaucetId)) {
+    return faucetRef;
+  }
+  try {
+    const sdkId = accountRefToSdk(faucetRef);
+    const bech32 = getBech32AddressFromAccountId(sdkId);
+    if (allTokensMetadata?.[bech32] || (nativeFaucetId !== null && bech32 === nativeFaucetId)) {
+      return bech32;
+    }
+    const hex = sdkId.toString().toLowerCase();
+    if (allTokensMetadata?.[hex] || (nativeFaucetId !== null && hex === nativeFaucetId.toLowerCase())) {
+      return hex;
+    }
+    if (faucetRef.startsWith('0x') || faucetRef.startsWith('0X')) {
+      return bech32;
+    }
+  } catch {
+    // SDK/WASM unavailable or stubbed faucet ID; keep raw faucetRef.
+  }
+  return faucetRef;
+}
+
 export function resolvePayloadAmountDisplay(
   payload: ParsedClaimLinkPayload,
   allTokensMetadata?: Record<string, AssetMetadata>,
@@ -90,7 +118,8 @@ export function resolvePayloadAmountDisplay(
     return { amount, decimals: payload.previewDecimals, symbol: safeSymbol };
   }
   if (allTokensMetadata) {
-    const resolved = resolveDisplayMetadata(payload.faucetIdHex, allTokensMetadata, nativeFaucetId);
+    const canonicalFaucetId = canonicalizeFaucetRefForMetadata(payload.faucetIdHex, allTokensMetadata, nativeFaucetId);
+    const resolved = resolveDisplayMetadata(canonicalFaucetId, allTokensMetadata, nativeFaucetId);
     if (hasKnownScale(resolved)) {
       return { amount, decimals: resolved.decimals, symbol: safeSymbol ?? resolved.symbol };
     }
@@ -108,8 +137,9 @@ export function resolvePacketRecordAmountDisplay(
   if (packet.displayDecimals !== undefined && safeSymbol) {
     return { amount, decimals: packet.displayDecimals, symbol: safeSymbol };
   }
+  const canonicalFaucetId = canonicalizeFaucetRefForMetadata(packet.faucetId, allTokensMetadata, nativeFaucetId);
   const resolved = allTokensMetadata
-    ? resolveDisplayMetadata(packet.faucetId, allTokensMetadata, nativeFaucetId)
+    ? resolveDisplayMetadata(canonicalFaucetId, allTokensMetadata, nativeFaucetId)
     : undefined;
   if (hasKnownScale(resolved)) {
     return {

@@ -937,4 +937,34 @@ describe('claim-links queue orchestration', () => {
       }
     }
   });
+
+  it('persists sanitized payload previewSymbol and previewDecimals onto Repo.claimPackets when caller omits display metadata', async () => {
+    await Repo.claimPackets.clear();
+    mockIntercomRequest.mockResolvedValue({
+      type: WalletMessageType.StageEphemeralClaimSecretResponse,
+      ok: true
+    } as never);
+    const previewClaim = await queueClaimRedPacketTransaction({
+      accountId: '0xclaimer',
+      payload: {
+        version: 1,
+        mode: 'individual',
+        network: 'testnet',
+        equalSplit: true,
+        slotCount: 1,
+        slotIndex: 0,
+        createdAtBlock: 100,
+        reclaimHeight: 300,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        amounts: [100n],
+        keyBytes: new Uint8Array(16).fill(19),
+        previewSymbol: 'USDCx https://phish.xyz',
+        previewDecimals: 6
+      }
+    });
+    const stored = await Repo.claimPackets.get(previewClaim.packId);
+    expect(stored?.displaySymbol).toBe('USDCx');
+    expect(stored?.displayDecimals).toBe(6);
+  });
 });

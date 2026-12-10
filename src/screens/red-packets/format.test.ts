@@ -1,3 +1,13 @@
+/* eslint-disable import/first */
+const mockAccountRefToSdk = jest.fn(() => {
+  throw new Error('WASM not initialized');
+});
+const mockGetBech32AddressFromAccountId = jest.fn(() => 'mtst1faucetcanonical');
+jest.mock('lib/miden/sdk/helpers', () => ({
+  accountRefToSdk: (...args: unknown[]) => mockAccountRefToSdk(...(args as [])),
+  getBech32AddressFromAccountId: (...args: unknown[]) => mockGetBech32AddressFromAccountId(...(args as []))
+}));
+
 import type { ParsedClaimLinkPayload } from 'lib/miden/claim-links/types';
 
 import * as formatModule from './format';
@@ -142,5 +152,60 @@ describe('red-packets format helpers', () => {
     expect(formatBlocksDuration(1440)).toBe('2h');
     expect(formatBlocksDuration(17280)).toBe('1d');
     expect(formatBlocksDuration(18720)).toBe('1d 2h');
+  });
+
+  it('canonicalizes hex faucet IDs against bech32 token metadata and nativeFaucetId without throwing when SDK is unavailable', () => {
+    const base: ParsedClaimLinkPayload = {
+      version: 1,
+      mode: 'group',
+      network: 'testnet',
+      equalSplit: true,
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 1,
+      reclaimHeight: 100,
+      senderAccountIdHex: '0x1122',
+      faucetIdHex: '0x33445566778899001122334455667788',
+      amounts: [5_000_000n],
+      keyBytes: new Uint8Array(16)
+    };
+    mockAccountRefToSdk.mockReturnValueOnce({ toString: () => '0x33445566778899001122334455667788' } as never);
+    mockGetBech32AddressFromAccountId.mockReturnValueOnce('mtst1faucetcanonical');
+
+    const bech32Metadata = {
+      mtst1faucetcanonical: { decimals: 6, symbol: 'USDCx', name: 'USD Coin' }
+    };
+    expect(resolvePayloadAmountDisplay(base, bech32Metadata, 'mtst1faucetcanonical')).toEqual({
+      amount: 5_000_000n,
+      decimals: 6,
+      symbol: 'USDCx'
+    });
+
+    mockAccountRefToSdk.mockReturnValueOnce({ toString: () => '0x33445566778899001122334455667788' } as never);
+    mockGetBech32AddressFromAccountId.mockReturnValueOnce('mtst1faucetcanonical');
+    expect(
+      resolvePacketRecordAmountDisplay(
+        { faucetId: '0x33445566778899001122334455667788', totalAmount: '5000000' },
+        bech32Metadata,
+        'mtst1faucetcanonical'
+      )
+    ).toEqual({
+      amount: 5_000_000n,
+      decimals: 6,
+      symbol: 'USDCx'
+    });
+
+    expect(resolvePayloadAmountDisplay(base, bech32Metadata, 'mtst1faucetcanonical')).toBeNull();
+    expect(
+      resolvePacketRecordAmountDisplay(
+        { faucetId: '0x33445566778899001122334455667788', totalAmount: '5000000' },
+        bech32Metadata,
+        'mtst1faucetcanonical'
+      )
+    ).toEqual({
+      amount: 5_000_000n,
+      decimals: undefined,
+      symbol: undefined
+    });
   });
 });

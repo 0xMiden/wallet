@@ -129,7 +129,13 @@ describe('ClaimRedPacketScreen', () => {
     mockQueueClaim.mockResolvedValueOnce({ txId: 'claim-tx-1', packId: 'pack-1' });
     fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
     await waitFor(() => {
-      expect(mockQueueClaim).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: '0xclaimer' }));
+      expect(mockQueueClaim).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          accountId: '0xclaimer',
+          displaySymbol: 'USDCx',
+          displayDecimals: 6
+        })
+      );
       expect(mockQueueClaim.mock.calls.at(-1)?.[0]).not.toHaveProperty('delegateTransaction');
       expect(getPendingClaimLink()).toBeNull();
       expect(screen.getByTestId('claim-red-packet-success')).toBeInTheDocument();
@@ -152,9 +158,20 @@ describe('ClaimRedPacketScreen', () => {
     });
   });
 
-  it('warns on network mismatch and invalid pasted link', () => {
+  it('warns on network mismatch, skips RPC availability check, keeps pending link, and blocks submission', async () => {
     mockNetworkId = 'mainnet';
+    acceptClaimLink(LINK);
     render(<ClaimRedPacketScreen />);
+
+    expect(screen.getByTestId('claim-network-mismatch')).toHaveTextContent('testnet');
+    const submitBtn = screen.getByTestId('claim-red-packet-submit');
+    expect(submitBtn).toBeDisabled();
+    expect(mockInspectAvailability).not.toHaveBeenCalled();
+
+    fireEvent.click(submitBtn);
+    await Promise.resolve();
+    expect(mockQueueClaim).not.toHaveBeenCalled();
+    expect(getPendingClaimLink()?.url).toBe(LINK);
 
     const input = screen.getByTestId('claim-link-input');
     fireEvent.change(input, { target: { value: 'https://bread.miden.xyz/claim#v=1&p=AQID' } });
@@ -163,6 +180,8 @@ describe('ClaimRedPacketScreen', () => {
 
     fireEvent.change(input, { target: { value: LINK } });
     expect(screen.getByTestId('claim-network-mismatch')).toHaveTextContent('testnet');
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeDisabled();
+    expect(mockInspectAvailability).not.toHaveBeenCalled();
   });
 
   it('covers no-preview-meta fallback, single recipient label, empty submit guard, and non-Error rejection', async () => {

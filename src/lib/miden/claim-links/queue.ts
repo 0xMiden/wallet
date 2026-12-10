@@ -18,6 +18,7 @@ import {
 } from './errors';
 import { selectCandidateSlotOrder, toClaimPacketBackupHeader } from './lifecycle';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
+import { sanitizeClaimMemo } from './payload';
 import {
   checkPacketSlotStatuses,
   type ReconstructedPacketSlot,
@@ -371,6 +372,9 @@ export async function queueClaimRedPacketTransaction(params: {
   };
 
   const now = Date.now();
+  const resolvedDisplaySymbol =
+    sanitizeClaimMemo(params.displaySymbol) ?? sanitizeClaimMemo(params.payload.previewSymbol);
+  const resolvedDisplayDecimals = params.displayDecimals ?? params.payload.previewDecimals;
   const claimedSlotRecord: IClaimPacketSlotRecord = {
     index: primarySlot.slotIndex,
     noteId: primarySlot.noteId,
@@ -387,6 +391,10 @@ export async function queueClaimRedPacketTransaction(params: {
     ? {
         ...existingPack,
         updatedAt: now,
+        ...(!existingPack.displaySymbol && resolvedDisplaySymbol ? { displaySymbol: resolvedDisplaySymbol } : {}),
+        ...(existingPack.displayDecimals === undefined && resolvedDisplayDecimals !== undefined
+          ? { displayDecimals: resolvedDisplayDecimals }
+          : {}),
         claimedSlotIndex: primarySlot.slotIndex,
         slots: existingPack.slots.some(s => s.index === primarySlot.slotIndex)
           ? existingPack.slots.map(s => (s.index === primarySlot.slotIndex ? { ...s, ...claimedSlotRecord } : s))
@@ -409,8 +417,8 @@ export async function queueClaimRedPacketTransaction(params: {
         createdAt: now,
         updatedAt: now,
         ...(params.payload.memo ? { memo: params.payload.memo } : {}),
-        ...(params.displaySymbol ? { displaySymbol: params.displaySymbol } : {}),
-        ...(params.displayDecimals !== undefined ? { displayDecimals: params.displayDecimals } : {}),
+        ...(resolvedDisplaySymbol ? { displaySymbol: resolvedDisplaySymbol } : {}),
+        ...(resolvedDisplayDecimals !== undefined ? { displayDecimals: resolvedDisplayDecimals } : {}),
         txId,
         claimedSlotIndex: primarySlot.slotIndex,
         slots: [claimedSlotRecord]

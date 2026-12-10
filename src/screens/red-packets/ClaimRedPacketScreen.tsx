@@ -67,8 +67,10 @@ export const ClaimRedPacketScreen: FC = () => {
     setUnwrapped(false);
   }, [rawInput]);
 
+  const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, network.id) : false;
+
   useEffect(() => {
-    if (!parsedPayload || claimedTxId) {
+    if (!parsedPayload || claimedTxId || networkMismatch) {
       setAvailability(null);
       return;
     }
@@ -83,9 +85,8 @@ export const ClaimRedPacketScreen: FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [parsedPayload, claimedTxId]);
+  }, [parsedPayload, claimedTxId, networkMismatch]);
 
-  const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, network.id) : false;
   const blockedStatusErrorId: UserErrorId | null =
     availability?.state === 'already-claimed'
       ? 'redPacketsErrorAlreadyClaimed'
@@ -95,11 +96,17 @@ export const ClaimRedPacketScreen: FC = () => {
           ? 'redPacketsErrorExpired'
           : null;
 
+  const previewAmount = parsedPayload
+    ? resolvePayloadAmountDisplay(parsedPayload, allTokensMetadata, nativeFeeFaucetId)
+    : null;
+  const safeMemo = parsedPayload ? sanitizeClaimMemo(parsedPayload.memo) : undefined;
+
   const handleClaim = async () => {
     if (!parsedPayload) {
       setErrorState({ id: 'redPacketsInvalidClaimLink', message: t('redPacketsInvalidClaimLink') });
       return;
     }
+    if (networkMismatch) return;
     hapticMedium();
     setUnwrapped(true);
     setErrorState(null);
@@ -107,7 +114,9 @@ export const ClaimRedPacketScreen: FC = () => {
     try {
       const result = await queueClaimRedPacketTransaction({
         accountId: account.publicKey,
-        payload: parsedPayload
+        payload: parsedPayload,
+        displaySymbol: previewAmount?.symbol,
+        displayDecimals: previewAmount?.decimals
       });
       clearPendingClaimLink();
       setClaimedTxId(result.txId);
@@ -128,11 +137,6 @@ export const ClaimRedPacketScreen: FC = () => {
       setSubmitting(false);
     }
   };
-
-  const previewAmount = parsedPayload
-    ? resolvePayloadAmountDisplay(parsedPayload, allTokensMetadata, nativeFeeFaucetId)
-    : null;
-  const safeMemo = parsedPayload ? sanitizeClaimMemo(parsedPayload.memo) : undefined;
 
   return (
     <SubPageLayout
@@ -277,7 +281,7 @@ export const ClaimRedPacketScreen: FC = () => {
           size="lg"
           variant={ButtonVariant.Primary}
           isLoading={submitting}
-          disabled={!parsedPayload || submitting || Boolean(blockedStatusErrorId)}
+          disabled={!parsedPayload || networkMismatch || submitting || Boolean(blockedStatusErrorId)}
           data-testid="claim-red-packet-submit"
           onClick={() => void handleClaim()}
         >
