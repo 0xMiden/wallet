@@ -526,7 +526,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
     try {
       await unlock();
       setAttempt(1);
-      navigate(await consumeAndBuildPostUnlockRoute());
+      navigate(await consumeAndBuildPostUnlockRoute(confirmWindow));
       navigated = true;
     } catch (err) {
       console.log('[Unlock] Hardware unlock retry failed:', err);
@@ -540,7 +540,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
       endUnlock();
       if (!navigated) setIsSubmitting(false);
     }
-  }, [unlock, setAttempt, beginUnlock, endUnlock]);
+  }, [unlock, setAttempt, beginUnlock, endUnlock, confirmWindow]);
 
   useEffect(() => {
     const interval = setInterval(() => {

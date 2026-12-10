@@ -14,7 +14,10 @@ const mockUnlock = jest.fn();
 const mockPlatformUnlock = jest.fn();
 const mockNavigate = jest.fn();
 const mockStore = new Map<string, unknown>();
+const mockHasPasswordProtector = jest.fn(async () => true);
 let mockExt = false;
+let mockMob = false;
+let mockHasBioKey = false;
 let mockConfirmWin = false;
 let mockSidePanel = false;
 let mockPlatformUnlockState: PlatformUnlockState = { available: false, hasPassword: false, credential: null };
@@ -46,7 +49,7 @@ jest.mock('react-i18next', () => ({
 jest.mock('lib/platform', () => ({
   isExtension: () => mockExt,
   isDesktop: () => false,
-  isMobile: () => false
+  isMobile: () => mockMob
 }));
 jest.mock('lib/woozie', () => ({
   navigate: (...args: unknown[]) => mockNavigate(...args)
@@ -56,8 +59,11 @@ jest.mock('app/env', () => ({
   useAppEnv: () => ({ compact: false, sidePanel: mockSidePanel, confirmWindow: mockConfirmWin })
 }));
 jest.mock('lib/biometric', () => ({
-  hasHardwareKey: () => Promise.resolve(false),
+  hasHardwareKey: () => Promise.resolve(mockHasBioKey),
   checkBiometricAvailability: () => Promise.resolve({ biometryType: 'none' })
+}));
+jest.mock('lib/miden/back/vault', () => ({
+  Vault: { hasPasswordProtector: () => mockHasPasswordProtector() }
 }));
 jest.mock('lib/miden/front', () => {
   const R = require('react');
@@ -75,8 +81,11 @@ describe('Unlock alert deep-link consumption', () => {
     jest.clearAllMocks();
     mockStore.clear();
     mockExt = false;
+    mockMob = false;
+    mockHasBioKey = false;
     mockConfirmWin = false;
     mockSidePanel = false;
+    mockHasPasswordProtector.mockResolvedValue(true);
     mockPlatformUnlockState = { available: false, hasPassword: false, credential: null };
     useAlertsStore.getState().reset();
     useWalletStore.setState({ currentAccount: null } as any);
@@ -185,5 +194,59 @@ describe('Unlock alert deep-link consumption', () => {
     await useAlertsStore.getState().hydrate();
     expect(useAlertsStore.getState().pendingMismatchAccount).toBe('pk_mismatch_target');
     void rerender;
+  });
+
+  it('guards confirmWindow on onRetryHardwareUnlock across rerender and consumes deep-link in normal window', async () => {
+    mockExt = false;
+    mockMob = true;
+    mockHasBioKey = true;
+    mockConfirmWin = false;
+    mockHasPasswordProtector.mockResolvedValue(false);
+    mockUnlock.mockRejectedValueOnce(new Error('cancelled')).mockResolvedValue(undefined);
+
+    const { container, rerender, unmount } = render(<Unlock />);
+    const retryBtn = await waitFor(() => {
+      const btn = container.querySelector('#retry-biometric') as HTMLButtonElement | null;
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+
+    // Update confirmWindow to true after initial mount so onRetryHardwareUnlock dependency array is also verified
+    mockConfirmWin = true;
+    rerender(<Unlock />);
+    await setPendingAlertDeepLink({
+      route: '/perps/position/BTC?action=add-margin',
+      alertId: 'alrt_hw_cw'
+    });
+
+    await act(async () => {
+      fireEvent.click(retryBtn);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/'));
+    expect((await consumePendingAlertDeepLink())?.route).toBe('/perps/position/BTC?action=add-margin');
+    unmount();
+
+    // Normal window control: confirmWindow=false consumes pending alert deep-link and navigates to it
+    mockConfirmWin = false;
+    mockNavigate.mockClear();
+    mockUnlock.mockRejectedValueOnce(new Error('cancelled')).mockResolvedValue(undefined);
+    await setPendingAlertDeepLink({
+      route: '/perps/position/BTC?action=add-margin',
+      alertId: 'alrt_hw_norm'
+    });
+    const normRender = render(<Unlock />);
+    const normRetry = await waitFor(() => {
+      const btn = normRender.container.querySelector('#retry-biometric') as HTMLButtonElement | null;
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    await act(async () => {
+      fireEvent.click(normRetry);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin'));
+    expect(await consumePendingAlertDeepLink()).toBeNull();
+    normRender.unmount();
   });
 });
