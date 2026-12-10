@@ -170,36 +170,38 @@ export function qualifyMainnetLoopConfig(document: unknown, catalog: unknown, to
   const previous = record(document.nearIntents) ? document.nearIntents : {};
   validateOriginUrl(previous.serviceUrl ?? MAINNET_NIGHTLY_ONE_CLICK_URL, 'https:', 'Invalid real 1Click service');
 
-  let perpsConfig: Record<string, unknown> | undefined;
-  if (document.perps !== undefined && !record(document.perps)) {
-    throw new Error('Invalid published perps configuration');
-  }
-  const previousPerps = record(document.perps) ? document.perps : {};
-  const perpsApiUrl = validateOriginUrl(
-    previousPerps.apiUrl ?? HYPERLIQUID_MAINNET_API_URL,
-    'https:',
-    'Invalid perps API URL'
-  );
-  const perpsWsUrl = validateOriginUrl(
-    previousPerps.wsBaseUrl ?? HYPERLIQUID_MAINNET_WS_URL,
-    'wss:',
-    'Invalid perps WS URL'
-  );
-  if (previousPerps.funding !== undefined && !record(previousPerps.funding)) {
-    throw new Error('Invalid published perps funding configuration');
-  }
-  const previousPerpsFunding = record(previousPerps.funding) ? previousPerps.funding : {};
-  if (previousPerpsFunding.nearIntents !== undefined) {
-    if (!record(previousPerpsFunding.nearIntents)) throw new Error('Invalid published perps NEAR Intents configuration');
-    if (previousPerpsFunding.nearIntents.serviceUrl !== undefined) {
-      validateOriginUrl(
-        previousPerpsFunding.nearIntents.serviceUrl,
-        'https:',
-        'Invalid perps NEAR Intents service URL'
-      );
+  const validateHyperCoreSection = (
+    section: unknown,
+    label: string
+  ): { apiUrl: string; wsBaseUrl: string; cctp?: unknown } => {
+    if (section !== undefined && !record(section)) {
+      throw new Error(`Invalid published ${label} configuration`);
     }
-  }
+    const prev = record(section) ? section : {};
+    const apiUrl = validateOriginUrl(prev.apiUrl ?? HYPERLIQUID_MAINNET_API_URL, 'https:', `Invalid ${label} API URL`);
+    const wsBaseUrl = validateOriginUrl(
+      prev.wsBaseUrl ?? HYPERLIQUID_MAINNET_WS_URL,
+      'wss:',
+      `Invalid ${label} WS URL`
+    );
+    if (prev.funding !== undefined && !record(prev.funding)) {
+      throw new Error(`Invalid published ${label} funding configuration`);
+    }
+    const prevFunding = record(prev.funding) ? prev.funding : {};
+    if (prevFunding.nearIntents !== undefined) {
+      if (!record(prevFunding.nearIntents)) throw new Error(`Invalid published ${label} NEAR Intents configuration`);
+      if (prevFunding.nearIntents.serviceUrl !== undefined) {
+        validateOriginUrl(prevFunding.nearIntents.serviceUrl, 'https:', `Invalid ${label} NEAR Intents service URL`);
+      }
+    }
+    return { apiUrl, wsBaseUrl, ...(prevFunding.cctp !== undefined ? { cctp: prevFunding.cctp } : {}) };
+  };
 
+  const perpsMeta = validateHyperCoreSection(document.perps, 'perps');
+  const predictionsMeta = validateHyperCoreSection(document.predictions, 'predictions');
+
+  let perpsConfig: Record<string, unknown> | undefined;
+  let predictionsConfig: Record<string, unknown> | undefined;
   const listedHypercoreUsdc = catalog.find(asset => asset.assetId === HYPERCORE_SPOT_USDC_ASSET_ID);
   if (listedHypercoreUsdc) {
     if (
@@ -211,36 +213,45 @@ export function qualifyMainnetLoopConfig(document: unknown, catalog: unknown, to
     ) {
       throw new Error('The live catalog disagrees with the verified HyperCore USDC asset');
     }
-    perpsConfig = {
-      apiUrl: perpsApiUrl,
-      wsBaseUrl: perpsWsUrl,
-      isTestnet: false,
-      platforms: { ios: true, android: true, extension: true, desktop: true },
-      maxBuilderFeeBps: 0,
-      maxLeverage: 40,
-      termsVersion: '1',
-      funding: {
-        ...(previousPerpsFunding.cctp !== undefined ? { cctp: previousPerpsFunding.cctp } : {}),
-        nearIntents: {
-          serviceUrl: MAINNET_NIGHTLY_ONE_CLICK_URL,
-          spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
-          midenAssets: { usdcx: { assetId: nativeAssetId, faucetId: hex, decimals: native.decimals } },
-          chains: {
-            hypercore: {
-              name: 'HyperCore',
-              addressKind: 'evm',
-              tokens: {
-                USDC: {
-                  assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
-                  decimals: 8,
-                  contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID,
-                  miden: ['usdcx']
-                }
+    const buildFunding = (cctp: unknown) => ({
+      ...(cctp !== undefined ? { cctp } : {}),
+      nearIntents: {
+        serviceUrl: MAINNET_NIGHTLY_ONE_CLICK_URL,
+        spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
+        midenAssets: { usdcx: { assetId: nativeAssetId, faucetId: hex, decimals: native.decimals } },
+        chains: {
+          hypercore: {
+            name: 'HyperCore',
+            addressKind: 'evm',
+            tokens: {
+              USDC: {
+                assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
+                decimals: 8,
+                contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID,
+                miden: ['usdcx']
               }
             }
           }
         }
       }
+    });
+    const baseMarket = (meta: { apiUrl: string; wsBaseUrl: string; cctp?: unknown }) => ({
+      apiUrl: meta.apiUrl,
+      wsBaseUrl: meta.wsBaseUrl,
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      termsVersion: '1',
+      funding: buildFunding(meta.cctp)
+    });
+    perpsConfig = {
+      ...baseMarket(perpsMeta),
+      maxLeverage: 40
+    };
+    predictionsConfig = {
+      ...baseMarket(predictionsMeta),
+      venue: 'hyperliquid-hip4',
+      minOrderNotionalUsd: 10
     };
   }
 
@@ -249,7 +260,8 @@ export function qualifyMainnetLoopConfig(document: unknown, catalog: unknown, to
     features: {
       ...document.features,
       nearIntents: true,
-      ...(perpsConfig ? { perps: true } : {})
+      ...(perpsConfig ? { perps: true } : {}),
+      ...(predictionsConfig ? { predictions: true } : {})
     },
     nearIntents: {
       // The direct service preserves the nightly's signed quote checks and recovery checkpoint binding.
@@ -257,6 +269,7 @@ export function qualifyMainnetLoopConfig(document: unknown, catalog: unknown, to
       midenAssets: { usdcx: { assetId: nativeAssetId, faucetId: hex, decimals: native.decimals } },
       chains
     },
-    ...(perpsConfig ? { perps: perpsConfig } : {})
+    ...(perpsConfig ? { perps: perpsConfig } : {}),
+    ...(predictionsConfig ? { predictions: predictionsConfig } : {})
   };
 }
