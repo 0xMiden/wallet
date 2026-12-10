@@ -5,6 +5,7 @@ import i18n from 'i18next';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { SearchInput } from 'components/ui/SearchInput';
 import type { MarketSearchResult } from 'lib/markets/types';
 import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -331,7 +332,13 @@ describe('MarketsSearchOverlay', () => {
   it('keeps Enter available to the input method while composing a query', () => {
     render(
       <>
-        <input aria-label="Search markets" data-testid="markets-search-input" />
+        <SearchInput
+          onChange={jest.fn()}
+          onEscape={jest.fn()}
+          placeholder="Search markets"
+          value="btc"
+          data-testid="markets-search-input"
+        />
         <MarketsSearchOverlay
           query="btc"
           activeLens="pulse"
@@ -341,10 +348,13 @@ describe('MarketsSearchOverlay', () => {
         />
       </>
     );
-    const input = screen.getByRole('textbox', { name: 'Search markets' });
+    const input = screen.getByPlaceholderText('Search markets');
 
-    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
-
+    expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })).toBe(true);
     expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/token-detail/faucet-btc?from=markets');
   });
 });
