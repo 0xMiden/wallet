@@ -22,7 +22,12 @@ import {
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
-import { computePerpsOpenInterestUsd, formatPerpsFundingRate, resolvePerpsChange24hPct } from 'lib/markets/selectors';
+import {
+  buildCanonicalWatchlistSnapshot,
+  computePerpsOpenInterestUsd,
+  formatPerpsFundingRate,
+  resolvePerpsChange24hPct
+} from 'lib/markets/selectors';
 import { classifyMarketDelta } from 'lib/markets/sparkline';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, CandleInterval, L2BookSnapshot } from 'lib/perps/types';
@@ -170,11 +175,23 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   }, [livePrice, market]);
   const dayVolumeUsd = useMemo(() => formatCompactUsd(market?.dayNtlVlm ?? '0'), [market]);
 
+  const watchTitle = t('marketsPerpTicker', { coin });
+  const watchVenue = t('marketsVenuePerp');
   const watchAction = (
     <WatchlistStarButton
       kind="perps"
       id={coin}
-      label={t('marketsPerpTicker', { coin })}
+      label={watchTitle}
+      snapshot={
+        market
+          ? buildCanonicalWatchlistSnapshot({
+              kind: 'perps',
+              market,
+              title: watchTitle,
+              subtitle: `${t('marketsMaxLeverageBadge', { leverage: market.maxLeverage })} ${watchVenue}`
+            })
+          : { title: watchTitle, subtitle: watchVenue }
+      }
       data-testid="perps-detail-watchlist-btn"
     />
   );

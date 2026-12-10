@@ -2,7 +2,10 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { resolveWatchlistEntries } from 'lib/markets/selectors';
 import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
 import { WalletStatus } from 'lib/shared/types';
@@ -169,6 +172,48 @@ describe('PerpsMarketDetail', () => {
       activeBurnerIndex: 0,
       burnerSnapshots: {}
     });
+  });
+
+  it.each([
+    { state: 'loaded', markets: [BTC_MARKET] },
+    { state: 'cold', markets: [] }
+  ])('keeps a starred $state market in Watchlist without a live catalog', ({ state, markets }) => {
+    const wallet = useWalletStore.getState();
+    try {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
+      usePerpsStore.setState({ markets });
+      useMarketsWatchlistStore.setState({
+        items: [],
+        recentSearches: [],
+        hydrated: true,
+        storageKey: buildWatchlistStorageKey('mid1acct', getEffectiveNetworkName())
+      });
+
+      render(<PerpsMarketDetail coin="BTC" />);
+      fireEvent.click(screen.getByTestId('perps-detail-watchlist-btn'));
+
+      expect(useMarketsWatchlistStore.getState().isWatchlisted('perps', 'BTC')).toBe(true);
+      const { entries } = resolveWatchlistEntries({
+        items: useMarketsWatchlistStore.getState().items,
+        spotRows: [],
+        perpsMarkets: [],
+        predictionMarkets: [],
+        perpsAvailable: true,
+        predictionsAvailable: true,
+        venueLabels: { spot: 'Spot', perps: 'Perps', predictions: 'Predictions' },
+        formatPerpTitle: coin => coin,
+        formatPerpLeverage: leverage => `${leverage}x`
+      });
+      expect(entries).toEqual([
+        expect.objectContaining({ title: 'marketsPerpTicker:{"coin":"BTC"}', route: '/perps/market/BTC' })
+      ]);
+      if (state === 'cold') {
+        const snapshot = useMarketsWatchlistStore.getState().items[0]?.snapshot;
+        expect(snapshot).toEqual({ title: 'marketsPerpTicker:{"coin":"BTC"}', subtitle: 'marketsVenuePerp' });
+      }
+    } finally {
+      useWalletStore.setState({ status: wallet.status, currentAccount: wallet.currentAccount });
+    }
   });
 
   it('renders Simple Mode AreaChart and reloads candles when interval changes', async () => {
