@@ -6,7 +6,16 @@ import {
   MAX_MULTIPLIER_BPS,
   streakBonusBpsForWeeks
 } from './calculator';
+import { computeEffectiveBuilderFee } from './fee-tier';
 import { DAY_MS, SEASON_1_START_MS, SEASON_DURATION_MS } from './seasons';
+
+jest.mock('./fee-tier', () => {
+  const actual = jest.requireActual('./fee-tier');
+  return {
+    ...actual,
+    computeEffectiveBuilderFee: jest.fn(actual.computeEffectiveBuilderFee)
+  };
+});
 
 const S1 = SEASON_1_START_MS;
 const ONE_HOUR = 3_600_000;
@@ -1025,5 +1034,76 @@ describe('rewards/calculator (economics & anti-Sybil proofs)', () => {
       questPointsInSeason: 0
     });
     expect(resOneMsBefore.receipts.find(r => r.id === 'earn-hold:season-1:2026-W41')).toBeUndefined();
+  });
+
+  it('delegates estimatedFeesSavedUsd calculation to computeEffectiveBuilderFee across venues and Obsidian omission', () => {
+    const spy = jest.mocked(computeEffectiveBuilderFee);
+    spy.mockClear();
+    const t0 = S1 + 12 * ONE_HOUR;
+    const resObsidianOmit = computeSeasonalRewards({
+      events: [
+        {
+          kind: 'perps-fill',
+          id: 'p-fee-1',
+          accountId: 'acc1',
+          burnerLower: '0xb0',
+          oid: 101,
+          coin: 'ETH',
+          side: 'B',
+          dir: 'Open Long',
+          notionalUsd: 1_000,
+          feeUsd: 0.5,
+          settledAt: t0
+        },
+        {
+          kind: 'pred-fill',
+          id: 'pr-fee-1',
+          accountId: 'acc1',
+          burnerLower: '0xb0',
+          oid: 102,
+          outcomeId: 1,
+          action: 'buy',
+          outcomeSide: 1,
+          notionalUsd: 1_000,
+          minOrderNotionalUsd: 5,
+          settledAt: t0 + 1_000
+        }
+      ],
+      nowMs: t0 + ONE_HOUR,
+      highWaterNowMs: 0,
+      claimedQuestKeys: { 'fee-tier': t0 - 1 },
+      questPointsInSeason: 250_000,
+      perpsMaxBuilderFeeBps: 5,
+      predictionsMaxBuilderFeeBps: 10,
+      obsidianOmitsBuilder: true
+    });
+    expect(spy).toHaveBeenCalled();
+    expect(spy).toHaveBeenCalledWith('perps', 'obsidian', 5, { obsidianOmitsBuilder: true });
+    expect(spy).toHaveBeenCalledWith('predictions', 'obsidian', 10, { obsidianOmitsBuilder: true });
+    expect(resObsidianOmit.state.estimatedFeesSavedUsd).toBeCloseTo(1.5, 6);
+
+    const resZeroCap = computeSeasonalRewards({
+      events: [
+        {
+          kind: 'perps-fill',
+          id: 'p-fee-zero',
+          accountId: 'acc1',
+          burnerLower: '0xb0',
+          oid: 103,
+          coin: 'ETH',
+          side: 'B',
+          dir: 'Open Long',
+          notionalUsd: 1_000,
+          feeUsd: 0.5,
+          settledAt: t0
+        }
+      ],
+      nowMs: t0 + ONE_HOUR,
+      highWaterNowMs: 0,
+      claimedQuestKeys: {},
+      questPointsInSeason: 25_000,
+      perpsMaxBuilderFeeBps: 0
+    });
+    expect(resZeroCap.state.estimatedFeesSavedUsd).toBe(0);
   });
 });

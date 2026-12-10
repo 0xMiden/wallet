@@ -7,6 +7,7 @@ import {
   DAY_MS
 } from './seasons';
 import { REWARDS_TIER_BY_ID, resolveCarryoverTier, resolveEffectiveFeeTier, tierForPoints } from './tiers';
+import { computeEffectiveBuilderFee } from './fee-tier';
 import type { IRewardsReceipt, RewardsPersistedState, RewardsTierId, RewardsVertical, SeasonArchive } from './types';
 
 export const MAX_STREAK_SHIELDS_HELD = 2;
@@ -1217,12 +1218,9 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
     if (item.feeEligibleNotionalUsd && item.feeEligibleNotionalUsd > 0 && item.feeVenue) {
       const venueMaxBps =
         item.feeVenue === 'perps' ? (input.perpsMaxBuilderFeeBps ?? 0) : (input.predictionsMaxBuilderFeeBps ?? 0);
-      const maxTenths = venueMaxBps > 0 ? Math.floor(venueMaxBps * 10) : 0;
-      const tierDef = REWARDS_TIER_BY_ID[feeTierId];
-      const discountBps =
-        tierDef.id === 'obsidian' && input.obsidianOmitsBuilder === true ? 10_000 : tierDef.discountBps;
-      const effTenths = maxTenths === 0 ? 0 : Math.floor((maxTenths * (10_000 - discountBps)) / 10_000);
-      const savedTenths = Math.max(0, maxTenths - effTenths);
+      const { savedTenths } = computeEffectiveBuilderFee(item.feeVenue, feeTierId, venueMaxBps, {
+        obsidianOmitsBuilder: input.obsidianOmitsBuilder
+      });
       if (savedTenths > 0) {
         estimatedFeesSavedUsd += (item.feeEligibleNotionalUsd * savedTenths) / 100_000;
       }
