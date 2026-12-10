@@ -179,7 +179,7 @@ describe('claim-links Wave 1 system integration seams', () => {
     ).toBe(true);
   });
 
-  it('repo v4 & reset: omits ClaimPackets from exportDb, clears on importDb & reset', async () => {
+  it('repo v4 & reset: exports allowlisted ClaimPackets without secrets, clears on importDb & reset', async () => {
     await Repo.db.open();
     await Repo.claimPackets.clear();
 
@@ -200,7 +200,7 @@ describe('claim-links Wave 1 system integration seams', () => {
     };
     await Repo.claimPackets.put(row);
     const dump = JSON.parse(await Repo.exportDb());
-    expect(dump[Repo.Table.ClaimPackets]).toBeUndefined();
+    expect(dump[Repo.Table.ClaimPackets]).toEqual([expect.objectContaining({ packId: 'pack-repo-v4', role: 'sent' })]);
 
     await Repo.importDb(JSON.stringify({ [Repo.Table.Transactions]: [] }));
     await expect(Repo.claimPackets.toArray()).resolves.toEqual([]);

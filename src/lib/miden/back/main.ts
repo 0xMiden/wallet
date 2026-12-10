@@ -1197,6 +1197,16 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       return {
         type: WalletMessageType.DeleteClaimPacketSecretResponse
       };
+    case WalletMessageType.StageEphemeralClaimSecretRequest:
+      await Actions.stageEphemeralClaimSecret(req.txId, req.secretBase64);
+      return {
+        type: WalletMessageType.StageEphemeralClaimSecretResponse
+      };
+    case WalletMessageType.DeleteEphemeralClaimSecretRequest:
+      await Actions.deleteEphemeralClaimSecretByTxId(req.txId);
+      return {
+        type: WalletMessageType.DeleteEphemeralClaimSecretResponse
+      };
     case MidenMessageType.DAppGetAllSessionsRequest:
       const allSessions = await Actions.getAllDAppSessions();
       return {

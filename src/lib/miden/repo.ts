@@ -1187,6 +1187,13 @@ export async function exportDb(): Promise<string> {
       dump[Table.PerpsTransfers] = rawPerpsTransfers.map(row => mapValues(row, toSerializable));
     }
   });
+  // Read claimPackets outside the smaller initial store list or via db read tx:
+  const rawClaimPackets = await claimPackets.toArray();
+  if (rawClaimPackets.length > 0) {
+    dump[Table.ClaimPackets] = rawClaimPackets
+      .map(row => sanitizeImportedClaimPacketRecord(row, { normalizePending: false }))
+      .filter((row): row is IClaimPacketRecord => row !== null);
+  }
   return JSON.stringify(dump);
 }
 
@@ -1242,11 +1249,105 @@ export async function replaceTransactionHistory(rows: readonly ITransaction[] = 
   });
 }
 
+const CLAIM_PACKET_SLOT_STATUSES = new Set(['pending', 'unclaimed', 'claimed', 'reclaimed', 'expired']);
+const CLAIM_PACKET_NETWORKS = new Set(['mainnet', 'testnet', 'devnet', 'local']);
+
+/**
+ * Strict allowlist sanitizer for ClaimPackets in encrypted backups: strips all unexpected
+ * fields (ensuring zero secrets can ever enter or leave an export) and resets in-flight
+ * `'pending'` slot statuses on restore so unclaimed notes remain reclaimable after expiry.
+ */
+function sanitizeImportedClaimPacketRecord(
+  raw: unknown,
+  opts: { normalizePending: boolean }
+): IClaimPacketRecord | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (
+    typeof r.packId !== 'string' ||
+    (r.role !== 'sent' && r.role !== 'claimed') ||
+    (r.mode !== 'group' && r.mode !== 'individual') ||
+    typeof r.network !== 'string' ||
+    !CLAIM_PACKET_NETWORKS.has(r.network) ||
+    typeof r.senderAccountId !== 'string' ||
+    typeof r.faucetId !== 'string' ||
+    typeof r.totalAmount !== 'string' ||
+    typeof r.slotCount !== 'number' ||
+    typeof r.createdAtBlock !== 'number' ||
+    typeof r.reclaimHeight !== 'number' ||
+    typeof r.createdAt !== 'number' ||
+    typeof r.updatedAt !== 'number' ||
+    !Array.isArray(r.slots)
+  ) {
+    return null;
+  }
+
+  const slots: IClaimPacketRecord['slots'] = [];
+  for (const rawSlot of r.slots) {
+    if (typeof rawSlot !== 'object' || rawSlot === null || Array.isArray(rawSlot)) continue;
+    const s = rawSlot as Record<string, unknown>;
+    if (
+      typeof s.index !== 'number' ||
+      typeof s.noteId !== 'string' ||
+      typeof s.nullifier !== 'string' ||
+      typeof s.serialHex !== 'string' ||
+      typeof s.digestHex !== 'string' ||
+      typeof s.tag !== 'number' ||
+      typeof s.amount !== 'string' ||
+      typeof s.status !== 'string' ||
+      !CLAIM_PACKET_SLOT_STATUSES.has(s.status)
+    ) {
+      continue;
+    }
+    const status =
+      opts.normalizePending && s.status === 'pending'
+        ? 'unclaimed'
+        : (s.status as IClaimPacketRecord['slots'][number]['status']);
+    slots.push({
+      index: s.index,
+      noteId: s.noteId,
+      nullifier: s.nullifier,
+      serialHex: s.serialHex,
+      digestHex: s.digestHex,
+      tag: s.tag,
+      amount: s.amount,
+      ...(typeof s.feeDustAmount === 'string' ? { feeDustAmount: s.feeDustAmount } : {}),
+      status,
+      ...(typeof s.claimedAt === 'number' ? { claimedAt: s.claimedAt } : {}),
+      ...(!opts.normalizePending && typeof s.txId === 'string' ? { txId: s.txId } : {})
+    });
+  }
+
+  return {
+    packId: r.packId,
+    role: r.role,
+    mode: r.mode,
+    network: r.network as IClaimPacketRecord['network'],
+    senderAccountId: r.senderAccountId,
+    faucetId: r.faucetId,
+    totalAmount: r.totalAmount,
+    ...(typeof r.feeDustFaucetId === 'string' ? { feeDustFaucetId: r.feeDustFaucetId } : {}),
+    ...(typeof r.feeDustPerSlot === 'string' ? { feeDustPerSlot: r.feeDustPerSlot } : {}),
+    slotCount: r.slotCount,
+    createdAtBlock: r.createdAtBlock,
+    reclaimHeight: r.reclaimHeight,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    ...(typeof r.memo === 'string' ? { memo: r.memo } : {}),
+    ...(typeof r.displaySymbol === 'string' ? { displaySymbol: r.displaySymbol } : {}),
+    ...(typeof r.displayDecimals === 'number' ? { displayDecimals: r.displayDecimals } : {}),
+    ...(typeof r.txId === 'string' ? { txId: r.txId } : {}),
+    ...(typeof r.claimedSlotIndex === 'number' ? { claimedSlotIndex: r.claimedSlotIndex } : {}),
+    slots
+  };
+}
+
 export async function importDb(dump: string): Promise<void> {
   const data = JSON.parse(dump);
   const rawTx = data[Table.Transactions];
   const rawPerps = data[Table.PerpsTransfers];
   const rawPredictions = data[Table.PredictionsTransfers];
+  const rawClaimPackets = data[Table.ClaimPackets];
 
   const transactionsToImport: ITransaction[] | null = Array.isArray(rawTx)
     ? rawTx.map((tx: object) => {
@@ -1279,13 +1380,18 @@ export async function importDb(dump: string): Promise<void> {
         neutralizeImportedHyperCoreTransfer<IPredictionsTransfer>(row)
       )
     : null;
+  const claimPacketsToImport = Array.isArray(rawClaimPackets)
+    ? rawClaimPackets
+        .map((row: unknown) => sanitizeImportedClaimPacketRecord(row, { normalizePending: true }))
+        .filter((row): row is IClaimPacketRecord => row !== null)
+    : null;
 
   if (transactionsToImport) {
     const { clearGuardianHistoryCheckpoints } = await import('./guardian/history-storage');
     await clearGuardianHistoryCheckpoints();
   }
 
-  if (transactionsToImport || perpsToImport || predictionsToImport) {
+  if (transactionsToImport || perpsToImport || predictionsToImport || claimPacketsToImport) {
     await db.transaction(
       'rw',
       [transactions, recipientHistory, perpsTransfers, predictionsTransfers, claimPackets],
@@ -1304,6 +1410,9 @@ export async function importDb(dump: string): Promise<void> {
           await predictionsTransfers.bulkAdd(predictionsToImport);
         }
         await claimPackets.clear();
+        if (claimPacketsToImport && claimPacketsToImport.length > 0) {
+          await claimPackets.bulkPut(claimPacketsToImport);
+        }
       }
     );
   }

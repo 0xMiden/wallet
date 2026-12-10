@@ -662,7 +662,6 @@ describe('claim-links lifecycle & transport', () => {
     expect(() =>
       buildShareUrlsForSecretBundle({
         ...created.secretBundle,
-        slotCount: 0,
         slotAmounts: [],
         slotKeysHex: []
       })
@@ -704,5 +703,39 @@ describe('claim-links lifecycle & transport', () => {
         accountId: SENDER
       })
     ).rejects.toThrow('Missing amount for slot 1');
+
+    // Retries across candidateSlotIndices when first slot throws and succeeds on fallback slot
+    const retryClaim = await buildClaimPacketSlotRequest({
+      payload: { ...claimPayload, slotCount: 2, amounts: [10n] },
+      candidateSlotIndices: [1, 0],
+      alreadyClaimedPack: false,
+      accountId: SENDER
+    });
+    expect(retryClaim.slotIndex).toBe(0);
+
+    // Reclaim link path uses ignoreInvalidInputNotes() and expiration delta 180
+    const linkReclaimBytes = await buildConsumeClaimRequestFromLink({
+      client: fakeClient,
+      accountId: SENDER,
+      slots: [
+        {
+          packId: bechCreated.packetRecord.packId,
+          slotIndex: 0,
+          noteId: slot0.noteId,
+          faucetId: bechCreated.packetRecord.faucetId,
+          amount: slot0.amount,
+          feeDustFaucetId: bechCreated.packetRecord.feeDustFaucetId,
+          feeDustAmount: slot0.feeDustAmount,
+          senderAccountId: SENDER,
+          serialHex: slot0.serialHex,
+          digestHex: slot0.digestHex,
+          tag: slot0.tag,
+          createdAtBlock: bechCreated.packetRecord.createdAtBlock,
+          reclaimHeight: bechCreated.packetRecord.reclaimHeight,
+          isReclaim: true
+        }
+      ]
+    });
+    expect(linkReclaimBytes.length).toBeGreaterThan(0);
   });
 });

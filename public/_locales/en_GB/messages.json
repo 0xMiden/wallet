@@ -14470,6 +14470,15 @@
     "message": "This Red Packet expired and was reclaimed by its sender.",
     "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
+  "redPacketsInsufficientBalanceError": {
+    "message": "Insufficient $symbol$ balance for this Red Packet.",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
   "redPacketsExpiryHours": {
     "message": "$hours$h",
     "englishSource": "$hours$h",

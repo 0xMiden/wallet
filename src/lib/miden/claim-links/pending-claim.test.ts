@@ -79,8 +79,12 @@ describe('pending-claim link store & capture', () => {
     const scheme = parseIncomingClaimUrl(SCHEME_LINK.replace('com.miden.wallet://claim', 'COM.MIDEN.WALLET://claim/'));
     expect(scheme?.url).toBe(LINK);
 
-    const noisy = parseIncomingClaimUrl(`${LINK.replace('#', '?ref=x#foo=1&')}&bar=2`);
-    expect(noisy?.url).toBe(LINK);
+    const noisyFragment = parseIncomingClaimUrl(`${LINK.replace('#', '#foo=1&')}&bar=2`);
+    expect(noisyFragment?.url).toBe(LINK);
+
+    // Strictly reject query parameters on incoming URLs so secrets/spoofs never ride in ?query=
+    expect(parseIncomingClaimUrl(`${LINK.replace('#', '?ref=x#foo=1&')}&bar=2`)).toBeNull();
+    expect(parseIncomingClaimUrl(SCHEME_LINK.replace('#', '?ref=x#'))).toBeNull();
   });
 
   it.each([

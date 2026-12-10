@@ -11,9 +11,34 @@ jest.mock('lib/store', () => ({
   getIntercom: () => ({ request: (...args: unknown[]) => mockIntercomRequest(...args) })
 }));
 
+const mockGetProxySyncHeight = jest.fn(async () => 250);
+jest.mock('lib/miden/back/miden-client-proxy', () => ({
+  midenClientProxy: {
+    getSyncHeight: () => mockGetProxySyncHeight()
+  }
+}));
+
 const mockGetSyncHeight = jest.fn(async () => 250);
 jest.mock('lib/miden/sdk/miden-client', () => ({
   getMidenClient: jest.fn(async () => ({ client: { getSyncHeight: () => mockGetSyncHeight() } }))
+}));
+
+jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
+  RpcClient: jest.fn(() => ({}))
+}));
+
+jest.mock('lib/miden-chain/constants', () => ({
+  getRpcEndpoint: jest.fn(() => 'https://rpc.testnet.miden.io')
+}));
+
+let mockEffectiveNetwork = 'testnet';
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: () => mockEffectiveNetwork
+}));
+
+const mockUnstageIMessagePacket = jest.fn(async () => undefined);
+jest.mock('lib/miden/claim-links/share', () => ({
+  unstageIMessagePacket: (packId: string) => mockUnstageIMessagePacket(packId)
 }));
 
 const mockSyncClaimPacketStatuses = jest.fn();
@@ -174,12 +199,20 @@ describe('RedPacketsScreen', () => {
   });
 
   it('handles missing Vault secrets, offline SDK, reclaim/load errors gracefully', async () => {
+    mockGetProxySyncHeight.mockReset().mockResolvedValue(250);
+    mockGetSyncHeight.mockReset().mockResolvedValue(250);
+    mockEffectiveNetwork = 'testnet';
+    mockUnstageIMessagePacket.mockClear();
+    mockGetProxySyncHeight.mockRejectedValueOnce(new Error('proxy offline'));
     mockGetSyncHeight.mockRejectedValueOnce(new Error('offline'));
     const offlineView = render(<RedPacketsScreen />);
     await waitFor(() => expect(screen.getByTestId('share-packet-pack-sent-1')).toBeInTheDocument());
     expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).not.toBeInTheDocument();
+    expect(mockUnstageIMessagePacket).toHaveBeenCalledWith('pack-sent-1');
     offlineView.unmount();
 
+    // Proxy fails -> falls back to getMidenClient().client.getSyncHeight()
+    mockGetProxySyncHeight.mockRejectedValueOnce(new Error('proxy offline'));
     const online = render(<RedPacketsScreen />);
     await waitFor(() => expect(screen.getByTestId('reclaim-packet-pack-sent-1')).toBeInTheDocument());
 

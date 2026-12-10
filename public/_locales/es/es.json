@@ -3072,6 +3072,7 @@
   "redPacketsErrorAllClaimed": "Todos los regalos de este Sobre Rojo ya han sido reclamados.",
   "redPacketsErrorAlreadyClaimed": "Ya reclamaste un regalo de este Sobre Rojo.",
   "redPacketsErrorExpired": "Este Sobre Rojo expiró y fue recuperado por su remitente.",
+  "redPacketsInsufficientBalanceError": "Saldo insuficiente de $symbol$ para este Sobre Rojo.",
   "redPacketsExpiryHours": "$hours$ h",
   "redPacketsExpiryLabel": "Recuperar automáticamente después de",
   "redPacketsFeeDustHint": "Incluye un pequeño saldo de MIDEN nativo para comisiones para que destinatarios sin saldo puedan reclamar",

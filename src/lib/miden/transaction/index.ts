@@ -2763,34 +2763,29 @@ const generateTransactionWithProvider = async (
               throw new ClaimPacketDelegationForbiddenError();
             }
             const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
-            try {
-              const preparedPacketBytes = await midenClientProxy.buildClaimPacketConsumeRequest(
-                transaction.accountId,
-                claimPacketSlots,
-                secretBytes32
-              );
-              // Secret claim transactions ALWAYS prove locally (delegateTransaction = false) and never persist
-              // `preparedPacketBytes` into Dexie or encrypted backups.
-              const delegate = isReclaim ? transaction.delegateTransaction : false;
-              return await runStampedWriteLeaf(
-                transaction.id,
-                attempt,
-                (stamp, submitGate) =>
-                  midenClientProxy.newTransaction(
-                    transaction.accountId,
-                    preparedPacketBytes,
-                    delegate,
-                    signer,
-                    stamp,
-                    submitGate
-                  ),
-                { gated: true }
-              );
-            } finally {
-              if (!isReclaim) {
-                deleteEphemeralClaimSecret(transaction.id);
-              }
-            }
+            const preparedPacketBytes = await midenClientProxy.buildClaimPacketConsumeRequest(
+              transaction.accountId,
+              claimPacketSlots,
+              secretBytes32
+            );
+            // Secret claim transactions ALWAYS prove locally (delegateTransaction = false) and never persist
+            // `preparedPacketBytes` into Dexie or encrypted backups. Ephemeral secret stays in backend RAM
+            // across pre-submit deferrals/unlocks and is cleared on terminal status or wallet lock.
+            const delegate = isReclaim ? transaction.delegateTransaction : false;
+            return await runStampedWriteLeaf(
+              transaction.id,
+              attempt,
+              (stamp, submitGate) =>
+                midenClientProxy.newTransaction(
+                  transaction.accountId,
+                  preparedPacketBytes,
+                  delegate,
+                  signer,
+                  stamp,
+                  submitGate
+                ),
+              { gated: true }
+            );
           }
           const gcPurchase = gcPurchaseOf(transaction);
           // A GC purchase's request is built right before it runs, so it binds a height the node still serves and the
@@ -4955,16 +4950,10 @@ const generateGuardianTransaction = async (
         await releaseUnabandonedCandidate(transaction, service);
         await assertPriorCandidateSettled(transaction, service);
         const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
-        try {
-          proposalResult = await service.createClaimPacketConsumeProposal(claimPacketSlots, secretBytes32, bytes => {
-            // Keep secret-bearing request bytes strictly in RAM for co-signing; never persist to Dexie.
-            transaction.requestBytes = bytes;
-          });
-        } finally {
-          if (!isReclaim) {
-            deleteEphemeralClaimSecret(transaction.id);
-          }
-        }
+        proposalResult = await service.createClaimPacketConsumeProposal(claimPacketSlots, secretBytes32, bytes => {
+          // Keep secret-bearing request bytes strictly in RAM for co-signing; never persist to Dexie.
+          transaction.requestBytes = bytes;
+        });
         break;
       }
       const gcPurchase = gcPurchaseOf(transaction);

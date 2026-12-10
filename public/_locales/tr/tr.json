@@ -3078,6 +3078,7 @@
   "redPacketsErrorAllClaimed": "Bu Kırmızı Paketteki tüm hediyeler zaten talep edildi.",
   "redPacketsErrorAlreadyClaimed": "Bu Kırmızı Paketten zaten bir hediye talep ettiniz.",
   "redPacketsErrorExpired": "Bu Kırmızı Paket süresi dolduğu için gönderen tarafından geri alındı.",
+  "redPacketsInsufficientBalanceError": "Bu Kırmızı Paket için yetersiz $symbol$ bakiyesi.",
   "redPacketsExpiryHours": "$hours$ sa",
   "redPacketsExpiryLabel": "Otomatik geri alma süresi",
   "redPacketsFeeDustHint": "Bakiyesi sıfır olan alıcıların talep edebilmesi için küçük yerel MIDEN ücreti ekle",

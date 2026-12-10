@@ -168,8 +168,34 @@ describe('ClaimRedPacketScreen', () => {
       expect(screen.getByTestId('claim-red-packet-error')).toHaveTextContent('redPacketsClaimFailed');
     });
 
-    // Empty input submit guard
-    fireEvent.change(screen.getByTestId('claim-link-input'), { target: { value: '' } });
+    // Empty input submit guard & strict ?query= rejection & memo phishing strip
+    const input = screen.getByTestId('claim-link-input');
+    fireEvent.change(input, { target: { value: LINK.replace('#', '?evil=1#') } });
+    expect(screen.getByTestId('claim-link-invalid')).toBeInTheDocument();
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeDisabled();
+
+    const phishLink = encodeClaimLinkUrl({
+      mode: 'individual',
+      network: 'testnet',
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 10,
+      reclaimHeight: 500,
+      senderAccountIdHex: '0x112233445566778899001122334455',
+      faucetIdHex: '0x998877665544332211009988776655',
+      amounts: [1_000n],
+      keyBytes: new Uint8Array(16).fill(0xee),
+      previewSymbol: 'USDCx',
+      previewDecimals: 6,
+      memo: 'Claim at https://phish.xyz now'
+    });
+    fireEvent.change(input, { target: { value: phishLink } });
+    const preview = screen.getByTestId('claim-envelope-preview');
+    expect(preview).toHaveTextContent('"Claim at now"');
+    expect(preview).toHaveTextContent('Block #500');
+    expect(preview).not.toHaveTextContent('https://phish.xyz');
+
+    fireEvent.change(input, { target: { value: '' } });
     fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
   });
 });

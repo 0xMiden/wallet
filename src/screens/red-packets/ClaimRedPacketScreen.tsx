@@ -1,5 +1,6 @@
 import React, { FC, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
+import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { Button, ButtonVariant } from 'components/ui/Button';
@@ -23,7 +24,7 @@ import { useAccount, useNetwork } from 'lib/miden/front';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
-import { formatPayloadHeadline, isPacketNetworkMismatch } from './format';
+import { formatPayloadHeadline, formatSanitizedMemo, isPacketNetworkMismatch } from './format';
 
 export const ClaimRedPacketScreen: FC = () => {
   const { t } = useTranslation();
@@ -45,7 +46,10 @@ export const ClaimRedPacketScreen: FC = () => {
   const parsedPayload = useMemo(() => {
     const trimmed = rawInput.trim();
     if (!trimmed) return null;
-    return parseIncomingClaimUrl(trimmed)?.payload ?? parseClaimLinkUrl(trimmed);
+    if (trimmed.startsWith('#') || trimmed.startsWith('v=')) {
+      return parseClaimLinkUrl(trimmed);
+    }
+    return parseIncomingClaimUrl(trimmed)?.payload ?? null;
   }, [rawInput]);
 
   const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, network.id) : false;
@@ -84,6 +88,7 @@ export const ClaimRedPacketScreen: FC = () => {
   };
 
   const headline = parsedPayload ? (formatPayloadHeadline(parsedPayload) ?? t('redPacketsSealedGiftFallback')) : null;
+  const safeMemo = parsedPayload ? formatSanitizedMemo(parsedPayload.memo) : undefined;
 
   return (
     <SubPageLayout
@@ -115,29 +120,42 @@ export const ClaimRedPacketScreen: FC = () => {
         )}
 
         {parsedPayload && (
-          <div
+          <motion.div
             data-testid="claim-envelope-preview"
-            className="rounded-2xl border border-accent-primary/30 bg-accent-tint/50 p-4"
+            initial={{ opacity: 0, y: 10, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="relative overflow-hidden rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#9F1D1B] via-[#C82A1E] to-[#E64D1E] p-4 text-white shadow-lg"
           >
+            <div className="pointer-events-none absolute -right-6 -top-6 size-24 rounded-full bg-amber-300/15" />
             <div className="flex items-center justify-between gap-2">
-              <span className="text-caption-heading font-semibold uppercase tracking-wide text-accent-tint-ink">
+              <span className="inline-flex items-center rounded-full border border-amber-200/45 bg-amber-300/20 px-2.5 py-0.5 text-caption-heading font-semibold uppercase tracking-wide text-amber-100">
                 {t('redPacketsSealedBadge')}
               </span>
-              <span className="rounded-full bg-page px-2 py-0.5 text-caption font-medium text-muted">
+              <span className="rounded-full bg-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
                 {parsedPayload.network}
               </span>
             </div>
-            <div className="mt-1 font-heading text-2xl font-extrabold text-ink">{headline}</div>
-            <div className="mt-1 text-caption text-muted">
-              {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1
-                ? t('redPacketsGroupSlotsSummary', { count: parsedPayload.slotCount })
-                : t('redPacketsSingleRecipient')}
-              {parsedPayload.feeDustPerSlot ? ` · ${t('redPacketsIncludesFeeDust')}` : ''}
+            <div className="mt-2 font-heading text-2xl font-extrabold text-white">{headline}</div>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-amber-100/90">
+              <span>
+                {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1
+                  ? t('redPacketsGroupSlotsSummary', { count: parsedPayload.slotCount })
+                  : t('redPacketsSingleRecipient')}
+              </span>
+              {parsedPayload.feeDustPerSlot !== undefined && parsedPayload.feeDustPerSlot > 0n && (
+                <span className="rounded-full bg-amber-300/25 px-2 py-0.5 text-[11px] font-semibold text-amber-50">
+                  {t('redPacketsIncludesFeeDust')}
+                </span>
+              )}
             </div>
-            {parsedPayload.memo && (
-              <div className="mt-1.5 text-caption italic text-ink">{`"${parsedPayload.memo}"`}</div>
+            {parsedPayload.reclaimHeight > 0 && (
+              <div className="mt-1.5 text-caption text-amber-100/80">
+                {`${t('redPacketsExpiryLabel')}: Block #${parsedPayload.reclaimHeight}`}
+              </div>
             )}
-          </div>
+            {safeMemo && <div className="mt-2 text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
+          </motion.div>
         )}
 
         {networkMismatch && parsedPayload && (

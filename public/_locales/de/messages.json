@@ -14480,6 +14480,15 @@
     "message": "Dieses Rote Paket ist abgelaufen und wurde vom Absender zurückgefordert.",
     "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
+  "redPacketsInsufficientBalanceError": {
+    "message": "Nicht genügend $symbol$-Guthaben für dieses Rote Paket.",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
   "redPacketsExpiryHours": {
     "message": "$hours$ Std.",
     "englishSource": "$hours$h",

@@ -3072,6 +3072,7 @@
   "redPacketsErrorAllClaimed": "Todos os presentes deste Envelope Vermelho já foram resgatados.",
   "redPacketsErrorAlreadyClaimed": "Você já resgatou um presente deste Envelope Vermelho.",
   "redPacketsErrorExpired": "Este Envelope Vermelho expirou e foi recuperado pelo remetente.",
+  "redPacketsInsufficientBalanceError": "Saldo insuficiente de $symbol$ para este Envelope Vermelho.",
   "redPacketsExpiryHours": "$hours$h",
   "redPacketsExpiryLabel": "Recuperação automática após",
   "redPacketsFeeDustHint": "Incluir pequena quantia de MIDEN nativo para taxa, permitindo resgate sem saldo",

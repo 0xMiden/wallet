@@ -104,6 +104,57 @@ function buildPacketAssets(
 }
 
 /**
+ * Builds the deterministic Private Note & NoteStorage shared across Create, Claim,
+ * and Reclaim paths so asset ordering, fee-dust deduplication, and SDK address
+ * coercion stay byte-identical.
+ */
+function buildPacketNote(params: {
+  slotIndex: number;
+  serialWord: Word;
+  digestWord: Word;
+  tag: number;
+  senderAccountId: string;
+  faucetId: string;
+  amount: bigint;
+  feeDustFaucetId?: string;
+  feeDustAmount?: bigint;
+  reclaimHeight: number;
+  script: NoteScript;
+  senderAccount?: Account;
+  secretWord?: Word;
+}): ReconstructedPacketSlot {
+  const storage = new NoteStorage(
+    new FeltArray([...params.digestWord.toFelts(), new Felt(BigInt(params.reclaimHeight))])
+  );
+  const assets = buildPacketAssets(
+    params.senderAccount,
+    params.faucetId,
+    params.amount,
+    params.feeDustFaucetId,
+    params.feeDustAmount
+  );
+
+  const note = new Note(
+    new NoteAssets(assets),
+    new NoteMetadata(walletAccountIdToSdk(params.senderAccountId), NoteType.Private, new NoteTag(params.tag)),
+    new NoteRecipient(params.serialWord, params.script, storage)
+  );
+
+  return {
+    slotIndex: params.slotIndex,
+    note,
+    noteId: note.id().toString().toLowerCase(),
+    nullifierHex: wordToHex32(note.nullifier()),
+    serialHex: wordToHex32(params.serialWord),
+    digestHex: wordToHex32(params.digestWord),
+    tag: params.tag,
+    amount: params.amount,
+    feeDustAmount: params.feeDustAmount,
+    ...(params.secretWord ? { secretWord: params.secretWord } : {})
+  };
+}
+
+/**
  * Reconstructs the deterministic private Red Packet note for a single slot from
  * the decoded `#v=1&p=...` link payload + slotIndex.
  */
@@ -124,32 +175,25 @@ export async function reconstructPacketSlotFromPayload(
   const digestWord = Poseidon2.hashElements(new FeltArray(secretWord.toFelts()));
   const script = options?.script ?? (await loadClaimPacketScript());
 
-  const storage = new NoteStorage(new FeltArray([...digestWord.toFelts(), new Felt(BigInt(payload.reclaimHeight))]));
-  const assets = buildPacketAssets(
-    options?.senderAccount,
-    payload.faucetIdHex,
+  const built = buildPacketNote({
+    slotIndex,
+    serialWord,
+    digestWord,
+    tag: material.tag,
+    senderAccountId: payload.senderAccountIdHex,
+    faucetId: payload.faucetIdHex,
     amount,
-    payload.feeDustFaucetIdHex,
-    payload.feeDustPerSlot
-  );
-
-  const note = new Note(
-    new NoteAssets(assets),
-    new NoteMetadata(walletAccountIdToSdk(payload.senderAccountIdHex), NoteType.Private, new NoteTag(material.tag)),
-    new NoteRecipient(serialWord, script, storage)
-  );
+    feeDustFaucetId: payload.feeDustFaucetIdHex,
+    feeDustAmount: payload.feeDustPerSlot,
+    reclaimHeight: payload.reclaimHeight,
+    script,
+    senderAccount: options?.senderAccount,
+    secretWord
+  });
 
   return {
-    slotIndex,
-    note,
-    noteId: note.id().toString().toLowerCase(),
-    nullifierHex: wordToHex32(note.nullifier()),
-    serialHex: limbsToHex32(material.serialLimbs),
-    digestHex: wordToHex32(digestWord),
-    tag: material.tag,
-    amount,
-    feeDustAmount: payload.feeDustPerSlot,
-    secretWord
+    ...built,
+    serialHex: limbsToHex32(material.serialLimbs)
   };
 }
 
@@ -169,28 +213,22 @@ export async function reconstructPacketSlotForReclaim(params: {
   const script = params.script ?? (await loadClaimPacketScript());
   const serialWord = hex32ToWord(params.slot.serialHex);
   const digestWord = Word.fromHex(params.slot.digestHex);
-  const storage = new NoteStorage(new FeltArray([...digestWord.toFelts(), new Felt(BigInt(params.reclaimHeight))]));
   const amount = BigInt(params.slot.amount);
   const feeDustAmount = params.slot.feeDustAmount ? BigInt(params.slot.feeDustAmount) : undefined;
-  const assets = buildPacketAssets(undefined, params.faucetId, amount, params.feeDustFaucetId, feeDustAmount);
 
-  const note = new Note(
-    new NoteAssets(assets),
-    new NoteMetadata(walletAccountIdToSdk(params.senderAccountId), NoteType.Private, new NoteTag(params.slot.tag)),
-    new NoteRecipient(serialWord, script, storage)
-  );
-
-  return {
+  return buildPacketNote({
     slotIndex: params.slot.index,
-    note,
-    noteId: note.id().toString().toLowerCase(),
-    nullifierHex: wordToHex32(note.nullifier()),
-    serialHex: params.slot.serialHex,
-    digestHex: params.slot.digestHex,
+    serialWord,
+    digestWord,
     tag: params.slot.tag,
+    senderAccountId: params.senderAccountId,
+    faucetId: params.faucetId,
     amount,
-    feeDustAmount
-  };
+    feeDustFaucetId: params.feeDustFaucetId,
+    feeDustAmount,
+    reclaimHeight: params.reclaimHeight,
+    script
+  });
 }
 
 /**

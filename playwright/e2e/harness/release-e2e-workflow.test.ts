@@ -52,6 +52,7 @@ const EXPECTED_RELEASE_SUITES = [
   'e2e-dapp.yml',
   'e2e-dapp-browser.yml',
   'e2e-multi-device.yml',
+  'e2e-red-packets.yml',
   'e2e-resilience.yml',
   'e2e-stress.yml',
   'e2e-telemetry.yml',
@@ -81,7 +82,7 @@ describe('Release E2E', () => {
     expect(RELEASE).toContain("REF: ${{ github.event.release.tag_name || inputs.ref || 'main' }}");
   });
 
-  it('dispatches and gates on all twenty release suites via release-e2e-gate.mjs', () => {
+  it('dispatches and gates on all twenty-one release suites via release-e2e-gate.mjs', () => {
     expect(RELEASE_SUITES.map(suite => suite.file)).toEqual(EXPECTED_RELEASE_SUITES);
     expect(RELEASE).toContain('run: node scripts/ci/release-e2e-gate.mjs');
     expect(RELEASE).toContain('REQUEST: release-e2e ${{ github.run_id }}-${{ github.run_attempt }}');

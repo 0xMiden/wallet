@@ -14472,6 +14472,15 @@
     "message": "Bu Kırmızı Paket süresi dolduğu için gönderen tarafından geri alındı.",
     "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
+  "redPacketsInsufficientBalanceError": {
+    "message": "Bu Kırmızı Paket için yetersiz $symbol$ bakiyesi.",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
   "redPacketsExpiryHours": {
     "message": "$hours$ sa",
     "englishSource": "$hours$h",

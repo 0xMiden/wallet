@@ -2742,4 +2742,61 @@ describe('recipient history evidence', () => {
       await transactions.clear();
     }
   });
+
+  it('exports and imports allowlisted non-secret ClaimPackets rows and normalizes pending slots', async () => {
+    const packetsTable = db.table(Table.ClaimPackets);
+    await packetsTable.clear();
+    await packetsTable.put({
+      packId: 'pack-export-1',
+      role: 'sent',
+      mode: 'group',
+      network: 'testnet',
+      senderAccountId: '0xsender',
+      faucetId: '0xfaucet',
+      feeDustFaucetId: '0xdust',
+      feeDustPerSlot: '500',
+      totalAmount: '1000',
+      slotCount: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 200,
+      createdAt: 1000,
+      updatedAt: 1000,
+      memo: 'Gift',
+      displaySymbol: 'USDCx',
+      displayDecimals: 6,
+      txId: 'tx-1',
+      slots: [
+        {
+          index: 0,
+          noteId: '0xnote0',
+          nullifier: '0xnull0',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          amount: '1000',
+          feeDustAmount: '500',
+          status: 'pending'
+        }
+      ],
+      unexpectedSecretField: 'must-strip'
+    });
+
+    const dump = await exportDb();
+    const parsedDump = JSON.parse(dump);
+    expect(parsedDump[Table.ClaimPackets]).toHaveLength(1);
+    expect(parsedDump[Table.ClaimPackets][0].unexpectedSecretField).toBeUndefined();
+
+    await packetsTable.clear();
+    await importDb(
+      JSON.stringify({
+        [Table.ClaimPackets]: [...parsedDump[Table.ClaimPackets], { packId: 'invalid-row' }]
+      })
+    );
+
+    const restored = await packetsTable.get('pack-export-1');
+    expect(restored?.memo).toBe('Gift');
+    expect(restored?.slots[0]?.status).toBe('unclaimed');
+    expect(await packetsTable.get('invalid-row')).toBeUndefined();
+    await packetsTable.clear();
+  });
 });

@@ -216,4 +216,33 @@ describe('CreateRedPacketScreen', () => {
     fireEvent.click(screen.getByTestId('create-red-packet-submit'));
     expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsSelectTokenError');
   });
+
+  it('rejects insufficient active balance and insufficient native fee-dust balance before queueing', () => {
+    render(<CreateRedPacketScreen />);
+
+    // 100 USDCx > 50 USDCx available
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '100' } });
+    fireEvent.change(screen.getByTestId('red-packet-slots-input'), { target: { value: '2' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsInsufficientBalanceError');
+    expect(mockQueueCreate).not.toHaveBeenCalled();
+
+    // 1 USDCx fits, but native MIDEN has only 100 base units (< 500 * 2 = 1000 fee dust)
+    mockBalances = [
+      mockBalances[0]!,
+      {
+        ...mockBalances[1]!,
+        balance: 0.0001
+      }
+    ];
+    render(<CreateRedPacketScreen />);
+    const inputs = screen.getAllByTestId('red-packet-amount-input');
+    const slots = screen.getAllByTestId('red-packet-slots-input');
+    const submits = screen.getAllByTestId('create-red-packet-submit');
+    fireEvent.change(inputs[1]!, { target: { value: '1' } });
+    fireEvent.change(slots[1]!, { target: { value: '2' } });
+    fireEvent.click(submits[1]!);
+    expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsInsufficientBalanceError');
+    expect(mockQueueCreate).not.toHaveBeenCalled();
+  });
 });

@@ -53,6 +53,9 @@ final class RedPacketExtensionTests: XCTestCase {
             bytes.append(UInt8(memoData.count))
             bytes.append(memoData)
         }
+        let crc = ClaimPayloadCodec.crc16CcittFalse([UInt8](bytes))
+        bytes.append(UInt8((crc >> 8) & 0xFF))
+        bytes.append(UInt8(crc & 0xFF))
         let b64 = bytes.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
@@ -81,12 +84,22 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertNil(ClaimPayloadCodec.parseUrl("https://evil.example/claim\(frag)"))
         XCTAssertNil(ClaimPayloadCodec.parseUrl("https://attacker@bread.miden.xyz/claim\(frag)"))
         XCTAssertNil(ClaimPayloadCodec.parseUrl("https://bread.miden.xyz:8443/claim\(frag)"))
+        XCTAssertNil(ClaimPayloadCodec.parseUrl("https://bread.miden.xyz/claim?leak=1\(frag)"))
+        XCTAssertNil(ClaimPayloadCodec.parseUrl("com.miden.wallet://claim?leak=1\(frag)"))
         XCTAssertNil(ClaimPayloadCodec.parseUrl("https://bread.miden.xyz/claim#v=1&p=AQID"))
 
-        let sanitizedFrag = buildSampleFragment(symbol: "US\u{202E}DCx", memo: "Hi\u{0007}\u{202A}There")
+        // Duplicate fragment keys take first-value-wins; trailing CRC bit flip is rejected
+        XCTAssertEqual(
+            ClaimPayloadCodec.parseUrl("https://bread.miden.xyz/claim\(frag)&p=corrupted")?.canonicalUrl,
+            parsed.canonicalUrl
+        )
+        let badCrcFrag = frag.replacingOccurrences(of: String(frag.suffix(1)), with: frag.hasSuffix("A") ? "B" : "A")
+        XCTAssertNil(ClaimPayloadCodec.parseUrl("https://bread.miden.xyz/claim\(badCrcFrag)"))
+
+        let sanitizedFrag = buildSampleFragment(symbol: "US\u{202E}DCx", memo: "Hi\u{0007}\u{202A}There https://evil.com <b>now</b>")
         let sanitizedParsed = try XCTUnwrap(ClaimPayloadCodec.parseUrl("https://bread.miden.xyz/claim\(sanitizedFrag)"))
         XCTAssertEqual(sanitizedParsed.previewSymbol, "USDCx")
-        XCTAssertEqual(sanitizedParsed.memo, "HiThere")
+        XCTAssertEqual(sanitizedParsed.memo, "HiThere bnow/b")
 
         // Verify UInt64 sum overflow rejection (two slots of UInt64.max - 1)
         var overflowData = Data([1, 0x20, 2, 0])
@@ -143,6 +156,10 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertEqual(store.listActive(now: 1_050).count, 2)
         XCTAssertEqual(store.listActive(now: 1_200).map(\.id), ["pack-1:0"])
 
+        store.removeByPackId("pack-1", now: 1_200)
+        XCTAssertTrue(store.listActive(now: 1_200).isEmpty)
+
+        try store.stage(p1, now: 1_000)
         try store.wipeAll()
         XCTAssertTrue(store.listActive(now: 1_200).isEmpty)
 

@@ -3080,6 +3080,7 @@
   "redPacketsErrorAllClaimed": "此紅包中的所有禮物皆已被領完。",
   "redPacketsErrorAlreadyClaimed": "您已經領取過此紅包中的禮物。",
   "redPacketsErrorExpired": "此紅包已過期並由發送者收回。",
+  "redPacketsInsufficientBalanceError": "此紅包的 $symbol$ 餘額不足。",
   "redPacketsExpiryHours": "$hours$ 小時",
   "redPacketsExpiryLabel": "自動收回時間",
   "redPacketsFeeDustHint": "附帶少量原生 MIDEN 手續費，讓零餘額收款人也能順利領取",

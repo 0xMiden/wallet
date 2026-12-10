@@ -36,7 +36,12 @@ import {
   currentAccountUpdated
 } from 'lib/miden/back/store';
 import { Vault, type GuardianBindingPatch } from 'lib/miden/back/vault';
-import { clearEphemeralClaimSecrets } from 'lib/miden/claim-links/ephemeral-secrets';
+import {
+  clearEphemeralClaimSecrets,
+  deleteEphemeralClaimSecret,
+  setEphemeralClaimSecret
+} from 'lib/miden/claim-links/ephemeral-secrets';
+import { clearStagedIMessagePackets } from 'lib/miden/claim-links/share';
 import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
@@ -92,6 +97,7 @@ import {
   selectPredictionsConfig,
   selectPredictionsRelayConfig
 } from 'lib/remote-config/values';
+import { b64ToU8 } from 'lib/shared/helpers';
 import {
   BackupRefreshOutcome,
   BackupRefreshReason,
@@ -653,6 +659,7 @@ export async function lockForResetInTurn() {
     // Synchronous fire-and-forget Perps teardown; never await inside WASM lock.
     onPerpsLock();
     clearEphemeralClaimSecrets();
+    void clearStagedIMessagePackets().catch(() => {});
     locked();
     // Only the vault being locked gives up its insert-key sink; one an unlock in
     // flight just installed stays (#878).
@@ -2060,4 +2067,26 @@ export function getClaimPacketSecret(packId: string): Promise<ClaimPacketSecretB
 
 export function deleteClaimPacketSecret(packId: string): Promise<void> {
   return withUnlocked(({ vault }) => vault.deleteClaimPacketSecret(packId));
+}
+
+export function stageEphemeralClaimSecret(txId: string, secretBase64: string): Promise<void> {
+  return withUnlocked(() => {
+    if (!txId || typeof txId !== 'string') {
+      throw new PublicError('Invalid ephemeral claim secret token');
+    }
+    const bytes = b64ToU8(secretBase64);
+    if (bytes.length !== 32) {
+      bytes.fill(0);
+      throw new PublicError('Ephemeral claim secret must be 32 bytes');
+    }
+    try {
+      setEphemeralClaimSecret(txId, bytes);
+    } finally {
+      bytes.fill(0);
+    }
+  });
+}
+
+export async function deleteEphemeralClaimSecretByTxId(txId: string): Promise<void> {
+  deleteEphemeralClaimSecret(txId);
 }

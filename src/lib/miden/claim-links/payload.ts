@@ -10,6 +10,34 @@ export const MAX_CLAIM_SYMBOL_UTF8_BYTES = 12;
 export const MAX_CLAIM_PREVIEW_DECIMALS = 18;
 export const MAX_CLAIM_PAYLOAD_BYTES = 512;
 
+export function crc16CcittFalse(bytes: Uint8Array): number {
+  let crc = 0xffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= (bytes[i]! & 0xff) << 8;
+    for (let bit = 0; bit < 8; bit++) {
+      if ((crc & 0x8000) !== 0) {
+        crc = ((crc << 1) ^ 0x1021) & 0xffff;
+      } else {
+        crc = (crc << 1) & 0xffff;
+      }
+    }
+  }
+  return crc;
+}
+
+export function sanitizeClaimMemo(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069<>]/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/www\.\S+/gi, ' ')
+    .replace(/\b[a-z0-9-]{1,63}\.(?:com|org|net|xyz|io|app|gg|me|co|link|site|top|click|ly)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 const FLAG_INDIVIDUAL_MODE = 0x01;
 const FLAG_HAS_FEE_DUST = 0x02;
 const FLAG_HAS_MEMO = 0x04;
@@ -199,9 +227,10 @@ export function encodeClaimPayload(input: Omit<ParsedClaimLinkPayload, 'version'
     throw new ClaimPacketPayloadError(`keyBytes must be 16 bytes, got ${keyBytes.length}`);
   }
 
+  const sanitizedMemo = sanitizeClaimMemo(memo);
   const equalSplit = amounts.every(a => a === amounts[0]);
   const hasFeeDust = feeDustFaucetIdHex !== undefined && feeDustPerSlot !== undefined && feeDustPerSlot > 0n;
-  const memoBytes = memo ? textEncoder.encode(memo) : undefined;
+  const memoBytes = sanitizedMemo ? textEncoder.encode(sanitizedMemo) : undefined;
   if (memoBytes && memoBytes.length > MAX_CLAIM_MEMO_UTF8_BYTES) {
     throw new ClaimPacketPayloadError(`Memo exceeds ${MAX_CLAIM_MEMO_UTF8_BYTES} UTF-8 bytes`);
   }
@@ -265,14 +294,25 @@ export function encodeClaimPayload(input: Omit<ParsedClaimLinkPayload, 'version'
     writer.writeBytes(memoBytes);
   }
 
-  return writer.finish();
+  const body = writer.finish();
+  const crc = crc16CcittFalse(body);
+  const out = new Uint8Array(body.length + 2);
+  out.set(body, 0);
+  out[body.length] = (crc >> 8) & 0xff;
+  out[body.length + 1] = crc & 0xff;
+  return out;
 }
 
 export function decodeClaimPayload(bytes: Uint8Array): ParsedClaimLinkPayload {
-  if (bytes.length === 0 || bytes.length > MAX_CLAIM_PAYLOAD_BYTES) {
+  if (bytes.length < 46 || bytes.length > MAX_CLAIM_PAYLOAD_BYTES) {
     throw new ClaimPacketPayloadError(`Payload length out of bounds: ${bytes.length}`);
   }
-  const reader = new BinaryReader(bytes);
+  const body = bytes.subarray(0, bytes.length - 2);
+  const expectedCrc = ((bytes[bytes.length - 2]! & 0xff) << 8) | (bytes[bytes.length - 1]! & 0xff);
+  if (crc16CcittFalse(body) !== expectedCrc) {
+    throw new ClaimPacketPayloadError('Claim link CRC-16 checksum mismatch');
+  }
+  const reader = new BinaryReader(body);
   const version = reader.readU8();
   if (version !== CLAIM_LINK_VERSION) {
     throw new ClaimPacketPayloadError(`Unsupported claim link version: ${version}`);
@@ -361,7 +401,7 @@ export function decodeClaimPayload(bytes: Uint8Array): ParsedClaimLinkPayload {
       throw new ClaimPacketPayloadError(`Invalid memo byte length: ${memoLen}`);
     }
     try {
-      memo = textDecoder.decode(reader.readBytes(memoLen));
+      memo = sanitizeClaimMemo(textDecoder.decode(reader.readBytes(memoLen)));
     } catch {
       throw new ClaimPacketPayloadError('Memo is not valid UTF-8');
     }

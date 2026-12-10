@@ -369,44 +369,59 @@ export async function buildClaimPacketSlotRequest(params: BuildClaimPacketSlotRe
   if (params.alreadyClaimedPack) {
     throw new ClaimPacketAlreadyClaimedError();
   }
-  const slotIndex = params.candidateSlotIndices[0];
-  if (slotIndex === undefined) {
+  if (params.candidateSlotIndices.length === 0) {
     throw new ClaimPacketSpentError();
   }
 
   await ensureSdkWasmReady();
-  const reconstructed = await reconstructPacketSlotFromPayload(params.payload, slotIndex);
-  if (!reconstructed.secretWord) {
-    throw new ClaimPacketPayloadError('Derived slot material lacked secretWord');
+  let lastError: unknown;
+
+  for (const slotIndex of params.candidateSlotIndices) {
+    try {
+      const reconstructed = await reconstructPacketSlotFromPayload(params.payload, slotIndex);
+      if (!reconstructed.secretWord) {
+        throw new ClaimPacketPayloadError('Derived slot material lacked secretWord');
+      }
+
+      const builder =
+        params.client && params.accountId
+          ? await feeAwareRequestBuilder(
+              params.client,
+              walletAccountIdToSdk(params.accountId).toString(),
+              randomFeeSalt()
+            )
+          : new TransactionRequestBuilder();
+      const agedBuilder =
+        typeof builder.withExpirationDelta === 'function' ? builder.withExpirationDelta(180) : builder;
+
+      const request = agedBuilder
+        .withInputNotes(new NoteAndArgsArray([new NoteAndArgs(reconstructed.note, reconstructed.secretWord)]))
+        .build();
+
+      const u64s = reconstructed.secretWord.toU64s();
+      const secretWordBytes32 = limbsToBytes32([u64s[0] ?? 0n, u64s[1] ?? 0n, u64s[2] ?? 0n, u64s[3] ?? 0n]);
+      if (params.ephemeralTokenId) {
+        setEphemeralClaimSecret(params.ephemeralTokenId, secretWordBytes32);
+      }
+
+      return {
+        slotIndex,
+        noteId: reconstructed.noteId,
+        nullifierHex: reconstructed.nullifierHex,
+        serialHex: reconstructed.serialHex,
+        digestHex: reconstructed.digestHex,
+        tag: reconstructed.tag,
+        amount: reconstructed.amount,
+        feeDustAmount: reconstructed.feeDustAmount,
+        requestBytes: request.serialize(),
+        secretWordBytes32
+      };
+    } catch (error) {
+      lastError = error;
+    }
   }
 
-  const builder =
-    params.client && params.accountId
-      ? await feeAwareRequestBuilder(params.client, walletAccountIdToSdk(params.accountId).toString(), randomFeeSalt())
-      : new TransactionRequestBuilder();
-
-  const request = builder
-    .withInputNotes(new NoteAndArgsArray([new NoteAndArgs(reconstructed.note, reconstructed.secretWord)]))
-    .build();
-
-  const u64s = reconstructed.secretWord.toU64s();
-  const secretWordBytes32 = limbsToBytes32([u64s[0] ?? 0n, u64s[1] ?? 0n, u64s[2] ?? 0n, u64s[3] ?? 0n]);
-  if (params.ephemeralTokenId) {
-    setEphemeralClaimSecret(params.ephemeralTokenId, secretWordBytes32);
-  }
-
-  return {
-    slotIndex,
-    noteId: reconstructed.noteId,
-    nullifierHex: reconstructed.nullifierHex,
-    serialHex: reconstructed.serialHex,
-    digestHex: reconstructed.digestHex,
-    tag: reconstructed.tag,
-    amount: reconstructed.amount,
-    feeDustAmount: reconstructed.feeDustAmount,
-    requestBytes: request.serialize(),
-    secretWordBytes32
-  };
+  throw lastError instanceof Error ? lastError : new ClaimPacketSpentError();
 }
 
 /**
@@ -455,8 +470,13 @@ export async function buildConsumeClaimRequestFromLink(params: {
     params.client && params.accountId
       ? await feeAwareRequestBuilder(params.client, walletAccountIdToSdk(params.accountId).toString(), randomFeeSalt())
       : new TransactionRequestBuilder();
+  const agedBuilder = typeof builder.withExpirationDelta === 'function' ? builder.withExpirationDelta(180) : builder;
+  const tolerantBuilder =
+    isReclaim && typeof agedBuilder.ignoreInvalidInputNotes === 'function'
+      ? agedBuilder.ignoreInvalidInputNotes()
+      : agedBuilder;
 
-  return builder.withInputNotes(new NoteAndArgsArray(noteAndArgs)).build().serialize();
+  return tolerantBuilder.withInputNotes(new NoteAndArgsArray(noteAndArgs)).build().serialize();
 }
 
 /**
@@ -509,8 +529,11 @@ export async function buildReclaimPacketRequest(params: {
     params.client && params.accountId
       ? await feeAwareRequestBuilder(params.client, walletAccountIdToSdk(params.accountId).toString(), randomFeeSalt())
       : new TransactionRequestBuilder();
+  const agedBuilder = typeof builder.withExpirationDelta === 'function' ? builder.withExpirationDelta(180) : builder;
+  const tolerantBuilder =
+    typeof agedBuilder.ignoreInvalidInputNotes === 'function' ? agedBuilder.ignoreInvalidInputNotes() : agedBuilder;
 
-  const request = builder.withInputNotes(new NoteAndArgsArray(noteAndArgs)).build();
+  const request = tolerantBuilder.withInputNotes(new NoteAndArgsArray(noteAndArgs)).build();
 
   return {
     slotIndices: eligibleSlots.map(s => s.index),

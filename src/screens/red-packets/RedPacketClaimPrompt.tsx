@@ -1,5 +1,6 @@
 import React, { FC, useEffect, useSyncExternalStore } from 'react';
 
+import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
@@ -19,7 +20,7 @@ import { useMidenContext } from 'lib/miden/front';
 import { useWalletStore } from 'lib/store';
 import { navigate, useLocation } from 'lib/woozie';
 
-import { formatPayloadHeadline } from './format';
+import { formatPayloadHeadline, formatSanitizedMemo } from './format';
 
 /**
  * Captures incoming claim URLs (`https://bread.miden.xyz/claim#v=1&p=...` and
@@ -73,33 +74,42 @@ export const RedPacketClaimPrompt: FC = () => {
 
   const { payload } = pending;
   const headline = formatPayloadHeadline(payload) ?? t('redPacketsSealedGiftFallback');
+  const safeMemo = formatSanitizedMemo(payload.memo);
   const slotSummary =
     payload.mode === 'group' && payload.slotCount > 1
       ? t('redPacketsGroupSlotsSummary', { count: payload.slotCount })
       : t('redPacketsSingleRecipient');
 
   return (
-    <aside
+    <motion.aside
       data-testid="sealed-envelope-banner"
       aria-label={t('redPacketsSealedEnvelopeAria')}
-      className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-md rounded-2xl border border-accent-primary/35 bg-page p-4 shadow-xl"
+      initial={{ opacity: 0, y: 16, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+      className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-md rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#9F1D1B] via-[#C82A1E] to-[#E64D1E] p-4 text-white shadow-xl"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent-tint text-accent-tint-ink">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-amber-200/45 bg-amber-300/20 text-amber-100">
             <Icon name={IconName.Send} size="sm" />
           </span>
           <div className="min-w-0">
-            <div className="text-caption-heading font-semibold uppercase tracking-wide text-accent-tint-ink">
+            <div className="text-caption-heading font-semibold uppercase tracking-wide text-amber-100">
               {t('redPacketsSealedBadge')}
             </div>
-            <div className="truncate font-heading text-lg font-extrabold text-ink">{headline}</div>
-            <div className="text-caption text-muted">
+            <div className="truncate font-heading text-lg font-extrabold text-white">{headline}</div>
+            <div className="text-caption text-amber-100/90">
               {slotSummary}
               {payload.feeDustPerSlot ? ` · ${t('redPacketsIncludesFeeDust')}` : ''}
             </div>
-            {payload.memo && <div className="mt-1 truncate text-caption italic text-ink">{`"${payload.memo}"`}</div>}
-            <div className="mt-1.5 text-caption text-muted">
+            {payload.reclaimHeight > 0 && (
+              <div className="text-caption text-amber-100/80">
+                {`${t('redPacketsExpiryLabel')}: Block #${payload.reclaimHeight}`}
+              </div>
+            )}
+            {safeMemo && <div className="mt-1 truncate text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
+            <div className="mt-1.5 text-caption text-amber-100/85">
               {t(rootView === 'unlock' ? 'redPacketsSealedUnlockHint' : 'redPacketsSealedOnboardingHint')}
             </div>
           </div>
@@ -109,11 +119,11 @@ export const RedPacketClaimPrompt: FC = () => {
           data-testid="sealed-envelope-dismiss"
           aria-label={t('close')}
           onClick={() => clearPendingClaimLink()}
-          className="rounded-full p-1 text-muted transition-colors hover:bg-fill hover:text-ink"
+          className="rounded-full p-1 text-amber-100/80 transition-colors hover:bg-white/15 hover:text-white"
         >
           <Icon name={IconName.Close} size="xs" />
         </button>
       </div>
-    </aside>
+    </motion.aside>
   );
 };

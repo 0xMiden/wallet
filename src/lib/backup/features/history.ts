@@ -195,11 +195,39 @@ export function projectExtra(tx: ITransaction): HistoryRowExtra | undefined {
     case 'send': {
       const claimPacket = raw.claimPacket;
       if (!isRecord(claimPacket)) return undefined;
+      const meta = isRecord(raw.claimPacketReclaimMeta) ? raw.claimPacketReclaimMeta : undefined;
+      const slots = Array.isArray(raw.claimPacketReclaimSlots)
+        ? raw.claimPacketReclaimSlots
+            .filter(isRecord)
+            .map(s => {
+              const i = pickNumber(s, 'index');
+              const n = pickString(s, 'noteId');
+              const u = pickString(s, 'nullifier');
+              const sh = pickString(s, 'serialHex');
+              const d = pickString(s, 'digestHex');
+              const t = pickNumber(s, 'tag');
+              const a = pickString(s, 'amount');
+              const fa = pickString(s, 'feeDustAmount');
+              if (i === undefined || !n || !u || !sh || !d || t === undefined || !a) return null;
+              return { i, n, u, s: sh, d, t, a, ...(fa !== undefined ? { fa } : {}) };
+            })
+            .filter((s): s is NonNullable<typeof s> => s !== null)
+        : undefined;
       return compact({
         cp: pickString(claimPacket, 'packId'),
         cm: pickString(claimPacket, 'mode'),
         cs: pickNumber(claimPacket, 'slotCount'),
-        cr: pickNumber(claimPacket, 'reclaimHeight')
+        cr: pickNumber(claimPacket, 'reclaimHeight'),
+        ...(meta
+          ? {
+              cn: pickString(meta, 'network'),
+              ca: pickString(meta, 'senderAccountId'),
+              cb: pickNumber(meta, 'createdAtBlock'),
+              ff: pickString(meta, 'feeDustFaucetId'),
+              fp: pickString(meta, 'feeDustPerSlot')
+            }
+          : {}),
+        ...(slots && slots.length > 0 ? { sl: JSON.stringify(slots) } : {})
       });
     }
     case 'execute':
@@ -530,6 +558,52 @@ export function restoreExtraInputs(row: HistoryRow): Record<string, unknown> | u
       const slotCount = extraNumber(x, 'cs');
       const reclaimHeight = extraNumber(x, 'cr');
       if (!packId || !mode || slotCount === undefined || reclaimHeight === undefined) return undefined;
+      const net = extraString(x, 'cn');
+      const sa = extraString(x, 'ca');
+      const cb = extraNumber(x, 'cb');
+      const ff = extraString(x, 'ff');
+      const fp = extraString(x, 'fp');
+      const slField = (x as Record<string, unknown>).sl;
+      let parsedSlotCandidates: unknown[] | undefined;
+      if (typeof slField === 'string') {
+        try {
+          const parsedSl = JSON.parse(slField) as unknown;
+          if (Array.isArray(parsedSl)) parsedSlotCandidates = parsedSl;
+        } catch {
+          parsedSlotCandidates = undefined;
+        }
+      } else if (Array.isArray(slField)) {
+        parsedSlotCandidates = slField;
+      }
+      const rawSlots = parsedSlotCandidates
+        ? parsedSlotCandidates
+            .filter(isRecord)
+            .map(s => {
+              const i = pickNumber(s, 'i');
+              const n = pickString(s, 'n');
+              const u = pickString(s, 'u');
+              const sh = pickString(s, 's');
+              const d = pickString(s, 'd');
+              const t = pickNumber(s, 't');
+              const a = pickString(s, 'a');
+              const fa = pickString(s, 'fa');
+              if (i === undefined || !n || !u || !sh || !d || t === undefined || !a) {
+                return null;
+              }
+              return {
+                index: i,
+                noteId: n,
+                nullifier: u,
+                serialHex: sh,
+                digestHex: d,
+                tag: t,
+                amount: a,
+                ...(fa ? { feeDustAmount: fa } : {}),
+                status: 'unclaimed' as const
+              };
+            })
+            .filter((s): s is NonNullable<typeof s> => s !== null)
+        : undefined;
       return {
         claimPacket: {
           packId,
@@ -538,7 +612,19 @@ export function restoreExtraInputs(row: HistoryRow): Record<string, unknown> | u
           reclaimHeight,
           faucetId: row.f,
           totalAmount: row.a ?? '0'
-        }
+        },
+        ...(net && sa && cb !== undefined
+          ? {
+              claimPacketReclaimMeta: {
+                network: net,
+                senderAccountId: sa,
+                createdAtBlock: cb,
+                ...(ff ? { feeDustFaucetId: ff } : {}),
+                ...(fp ? { feeDustPerSlot: fp } : {})
+              }
+            }
+          : {}),
+        ...(rawSlots && rawSlots.length > 0 ? { claimPacketReclaimSlots: rawSlots } : {})
       };
     }
     case 'execute':

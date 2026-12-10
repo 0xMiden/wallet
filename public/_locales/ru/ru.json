@@ -3074,6 +3074,7 @@
   "redPacketsErrorAllClaimed": "Все подарки из этого красного конверта уже получены.",
   "redPacketsErrorAlreadyClaimed": "Вы уже получили подарок из этого красного конверта.",
   "redPacketsErrorExpired": "Срок действия конверта истёк, отправитель вернул средства.",
+  "redPacketsInsufficientBalanceError": "Недостаточно $symbol$ для этого Красного пакета.",
   "redPacketsExpiryHours": "$hours$ ч",
   "redPacketsExpiryLabel": "Автовозврат через",
   "redPacketsFeeDustHint": "Добавить немного нативного MIDEN на комиссию, чтобы получатели с нулевым балансом могли забрать подарок",

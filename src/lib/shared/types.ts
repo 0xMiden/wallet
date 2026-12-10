@@ -146,6 +146,10 @@ export enum WalletMessageType {
   GetClaimPacketSecretResponse = 'GET_CLAIM_PACKET_SECRET_RESPONSE',
   DeleteClaimPacketSecretRequest = 'DELETE_CLAIM_PACKET_SECRET_REQUEST',
   DeleteClaimPacketSecretResponse = 'DELETE_CLAIM_PACKET_SECRET_RESPONSE',
+  StageEphemeralClaimSecretRequest = 'STAGE_EPHEMERAL_CLAIM_SECRET_REQUEST',
+  StageEphemeralClaimSecretResponse = 'STAGE_EPHEMERAL_CLAIM_SECRET_RESPONSE',
+  DeleteEphemeralClaimSecretRequest = 'DELETE_EPHEMERAL_CLAIM_SECRET_REQUEST',
+  DeleteEphemeralClaimSecretResponse = 'DELETE_EPHEMERAL_CLAIM_SECRET_RESPONSE',
   PersistNewHotKeyRequest = 'PERSIST_NEW_HOT_KEY_REQUEST',
   PersistNewHotKeyResponse = 'PERSIST_NEW_HOT_KEY_RESPONSE',
   SwapHotKeyRequest = 'SWAP_HOT_KEY_REQUEST',
@@ -1463,6 +1467,25 @@ export interface PredictionsSignBurnerEvmOpResponse extends WalletMessageBase {
   result: RelaySignResult;
 }
 
+export interface StageEphemeralClaimSecretRequest extends WalletMessageBase {
+  type: WalletMessageType.StageEphemeralClaimSecretRequest;
+  txId: string;
+  secretBase64: string;
+}
+
+export interface StageEphemeralClaimSecretResponse extends WalletMessageBase {
+  type: WalletMessageType.StageEphemeralClaimSecretResponse;
+}
+
+export interface DeleteEphemeralClaimSecretRequest extends WalletMessageBase {
+  type: WalletMessageType.DeleteEphemeralClaimSecretRequest;
+  txId: string;
+}
+
+export interface DeleteEphemeralClaimSecretResponse extends WalletMessageBase {
+  type: WalletMessageType.DeleteEphemeralClaimSecretResponse;
+}
+
 export interface PersistNewHotKeyRequest extends WalletMessageBase {
   type: WalletMessageType.PersistNewHotKeyRequest;
   newHotPubKey: string;
@@ -1940,6 +1963,8 @@ export type WalletRequest =
   | SaveClaimPacketSecretRequest
   | GetClaimPacketSecretRequest
   | DeleteClaimPacketSecretRequest
+  | StageEphemeralClaimSecretRequest
+  | DeleteEphemeralClaimSecretRequest
   | PersistNewHotKeyRequest
   | SwapHotKeyRequest
   | ImportHotKeyPairRequest
@@ -2047,6 +2072,8 @@ export type WalletResponse =
   | SaveClaimPacketSecretResponse
   | GetClaimPacketSecretResponse
   | DeleteClaimPacketSecretResponse
+  | StageEphemeralClaimSecretResponse
+  | DeleteEphemeralClaimSecretResponse
   | PersistNewHotKeyResponse
   | SwapHotKeyResponse
   | ImportHotKeyPairResponse

@@ -2,7 +2,8 @@ import { Clipboard } from '@capacitor/clipboard';
 import { registerPlugin } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 
-import { isIOS, isMobile } from 'lib/platform';
+import { openUrlInNewTab } from 'app/env';
+import { isDesktop, isExtension, isIOS, isMobile } from 'lib/platform';
 
 import { parseClaimLinkUrl, redactClaimUrl } from './payload';
 import type { ClaimPacketMode } from './types';
@@ -44,6 +45,7 @@ interface RedPacketBridgePlugin {
     ttlSeconds?: number;
   }): Promise<{ staged: boolean; id: string }>;
   clearStagedPackets(): Promise<{ cleared: boolean }>;
+  unstagePacket(options: { packId: string }): Promise<{ unstaged: boolean }>;
 }
 
 const MessengerShare = registerPlugin<MessengerSharePlugin>('MessengerShare');
@@ -88,6 +90,16 @@ export async function clearStagedIMessagePackets(): Promise<void> {
     await RedPacketBridge.clearStagedPackets();
   } catch (error) {
     console.warn('[claim-links] clearStagedIMessagePackets failed:', redactClaimUrl(String(error)));
+  }
+}
+
+/** Unstages a specific pack from iOS App Group storage once all slots are terminal. */
+export async function unstageIMessagePacket(packId: string): Promise<void> {
+  if (!checkIsIOS() || !packId) return;
+  try {
+    await RedPacketBridge.unstagePacket({ packId });
+  } catch (error) {
+    console.warn('[claim-links] unstageIMessagePacket failed:', redactClaimUrl(String(error)));
   }
 }
 
@@ -183,7 +195,26 @@ async function copyText(value: string): Promise<boolean> {
   return false;
 }
 
-function openExternalShareUrl(shareUrl: string): boolean {
+async function openExternalShareUrl(shareUrl: string): Promise<boolean> {
+  if (typeof isExtension === 'function' && isExtension()) {
+    try {
+      await openUrlInNewTab(shareUrl);
+      return true;
+    } catch (error) {
+      console.warn('[claim-links] openUrlInNewTab failed:', redactClaimUrl(String(error)));
+    }
+  }
+
+  if (typeof isDesktop === 'function' && isDesktop()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('plugin:shell|open', { path: shareUrl });
+      return true;
+    } catch (error) {
+      console.warn('[claim-links] tauri shell open failed:', redactClaimUrl(String(error)));
+    }
+  }
+
   if (typeof window === 'undefined' || typeof window.open !== 'function') return false;
   window.open(shareUrl, '_blank', 'noopener,noreferrer');
   return true;
@@ -245,7 +276,7 @@ export async function shareRedPacket(
     }
 
     if (channel === 'telegram' || channel === 'whatsapp') {
-      if (openExternalShareUrl(buildMessengerWebShareUrl(channel, payload.url, memoCaption))) {
+      if (await openExternalShareUrl(buildMessengerWebShareUrl(channel, payload.url, memoCaption))) {
         return { shared: true, method: channel };
       }
     }

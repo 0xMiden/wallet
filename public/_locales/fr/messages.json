@@ -14475,6 +14475,15 @@
     "message": "Cette Enveloppe Rouge a expiré et a été récupérée par son expéditeur.",
     "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
+  "redPacketsInsufficientBalanceError": {
+    "message": "Solde $symbol$ insuffisant pour cette Enveloppe Rouge.",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
   "redPacketsExpiryHours": {
     "message": "$hours$ h",
     "englishSource": "$hours$h",

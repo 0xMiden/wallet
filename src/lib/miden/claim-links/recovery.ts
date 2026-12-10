@@ -7,6 +7,70 @@ import { checkPacketSlotStatuses } from './transport';
 import type { IClaimPacketRecord, IClaimPacketSlotRecord } from './types';
 
 /**
+ * Reconstructs missing non-secret `Repo.claimPackets` records from backed-up
+ * `send` transactions carrying `claimPacketReclaimSlots` so expired unclaimed
+ * private notes remain permissionlessly reclaimable after a DB wipe/restore.
+ */
+export async function restoreClaimPacketsFromHistoryTransactions(): Promise<void> {
+  const sendTxs = await Repo.transactions.where({ type: 'send' }).toArray();
+  if (sendTxs.length === 0) return;
+
+  const existing = await Repo.claimPackets.toArray();
+  const existingPackIds = new Set(existing.map(p => p.packId));
+
+  for (const tx of sendTxs) {
+    const header = tx.extraInputs?.claimPacket;
+    const reclaimSlots = tx.extraInputs?.claimPacketReclaimSlots;
+    const meta = tx.extraInputs?.claimPacketReclaimMeta;
+    if (
+      !header?.packId ||
+      existingPackIds.has(header.packId) ||
+      !Array.isArray(reclaimSlots) ||
+      reclaimSlots.length === 0
+    ) {
+      continue;
+    }
+
+    const restored: IClaimPacketRecord = {
+      packId: header.packId,
+      role: 'sent',
+      mode: header.mode,
+      network: (meta?.network as IClaimPacketRecord['network']) ?? 'testnet',
+      senderAccountId: meta?.senderAccountId ?? tx.accountId,
+      faucetId: header.faucetId,
+      totalAmount: header.totalAmount,
+      ...((meta?.feeDustFaucetId ?? header.feeDustFaucetId)
+        ? { feeDustFaucetId: meta?.feeDustFaucetId ?? header.feeDustFaucetId }
+        : {}),
+      ...((meta?.feeDustPerSlot ?? header.feeDustPerSlot)
+        ? { feeDustPerSlot: meta?.feeDustPerSlot ?? header.feeDustPerSlot }
+        : {}),
+      slotCount: header.slotCount,
+      createdAtBlock: meta?.createdAtBlock ?? 0,
+      reclaimHeight: header.reclaimHeight,
+      createdAt: tx.initiatedAt,
+      updatedAt: tx.completedAt ?? tx.initiatedAt,
+      ...(header.memo ? { memo: header.memo } : {}),
+      txId: tx.id,
+      slots: reclaimSlots.map(s => ({
+        index: s.index,
+        noteId: s.noteId,
+        nullifier: s.nullifier,
+        serialHex: s.serialHex,
+        digestHex: s.digestHex,
+        tag: s.tag,
+        amount: s.amount,
+        ...(s.feeDustAmount ? { feeDustAmount: s.feeDustAmount } : {}),
+        status: !s.status || s.status === 'pending' ? 'unclaimed' : s.status
+      }))
+    };
+
+    await Repo.claimPackets.put(restored);
+    existingPackIds.add(header.packId);
+  }
+}
+
+/**
  * Reconciles pending / unclaimed Red Packet slot statuses against `Repo.transactions`
  * and optionally chain nullifier commitments via RPC.
  */
@@ -14,6 +78,7 @@ export async function syncClaimPacketStatuses(options?: {
   rpcClient?: RpcClient;
   currentBlockHeight?: number;
 }): Promise<IClaimPacketRecord[]> {
+  await restoreClaimPacketsFromHistoryTransactions();
   const packets = await Repo.claimPackets.orderBy('createdAt').reverse().toArray();
   if (packets.length === 0) return [];
 

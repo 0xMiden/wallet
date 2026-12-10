@@ -1,4 +1,5 @@
 import { formatBigInt } from 'lib/i18n/numbers';
+import { sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import type { ClaimPacketNetwork, IClaimPacketSlotRecord, ParsedClaimLinkPayload } from 'lib/miden/claim-links/types';
 
 const BLOCK_SECONDS = 5;
@@ -60,4 +61,8 @@ export function formatPayloadHeadline(payload: ParsedClaimLinkPayload): string |
   if (!payload.previewSymbol || payload.previewDecimals === undefined) return null;
   const totalBaseUnits = payload.amounts.reduce((acc, v) => acc + v, 0n);
   return `${formatPacketBaseUnits(totalBaseUnits, payload.previewDecimals)} ${payload.previewSymbol}`;
+}
+
+export function formatSanitizedMemo(memo?: string): string | undefined {
+  return sanitizeClaimMemo(memo);
 }

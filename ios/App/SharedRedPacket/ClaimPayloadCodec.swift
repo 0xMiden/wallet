@@ -95,7 +95,8 @@ public enum ClaimPayloadCodec {
                   let scheme = url.scheme?.lowercased(),
                   url.user == nil,
                   url.password == nil,
-                  url.port == nil
+                  url.port == nil,
+                  url.query == nil
             else {
                 return nil
             }
@@ -123,7 +124,9 @@ public enum ClaimPayloadCodec {
             guard parts.count == 2 else { continue }
             let key = String(parts[0])
             let value = String(parts[1]).removingPercentEncoding ?? String(parts[1])
-            items[key] = value
+            if items[key] == nil {
+                items[key] = value
+            }
         }
 
         guard items["v"] == String(version), let rawPayload = items["p"],
@@ -141,13 +144,32 @@ public enum ClaimPayloadCodec {
         return decodeBytes(bytes, canonicalUrl: "\(canonicalBaseUrl)#v=1&p=\(rawPayload)", appClaimUrl: appClaimUrl)
     }
 
+    public static func crc16CcittFalse(_ bytes: [UInt8]) -> UInt16 {
+        var crc: UInt16 = 0xFFFF
+        for b in bytes {
+            crc ^= UInt16(b) << 8
+            for _ in 0..<8 {
+                if (crc & 0x8000) != 0 {
+                    crc = (crc << 1) ^ 0x1021
+                } else {
+                    crc <<= 1
+                }
+            }
+        }
+        return crc
+    }
+
     public static func decodeBytes(
         _ data: Data,
         canonicalUrl: String,
         appClaimUrl: String = ""
     ) -> DecodedClaimPayload? {
-        let bytes = [UInt8](data)
-        guard bytes.count >= 44, bytes.count <= maxPayloadBytes else { return nil }
+        let rawBytes = [UInt8](data)
+        guard rawBytes.count >= 46, rawBytes.count <= maxPayloadBytes else { return nil }
+        let bodyEnd = rawBytes.count - 2
+        let bytes = Array(rawBytes[0..<bodyEnd])
+        let expectedCrc = (UInt16(rawBytes[bodyEnd]) << 8) | UInt16(rawBytes[bodyEnd + 1])
+        guard crc16CcittFalse(bytes) == expectedCrc else { return nil }
 
         var offset = 0
         func readU8() -> UInt8? {
@@ -362,9 +384,20 @@ public enum ClaimPayloadCodec {
             if v <= 0x1F || (v >= 0x7F && v <= 0x9F) { return false }
             if v == 0x200E || v == 0x200F || v == 0x061C { return false }
             if (v >= 0x202A && v <= 0x202E) || (v >= 0x2066 && v <= 0x2069) { return false }
+            if v == 0x3C || v == 0x3E { return false }
             return true
         }
-        return String(String.UnicodeScalarView(filtered)).trimmingCharacters(in: .whitespacesAndNewlines)
+        var cleaned = String(String.UnicodeScalarView(filtered))
+        let patterns = [
+            "https?://\\S+",
+            "www\\.\\S+",
+            "(?i)\\b[a-z0-9-]{1,63}\\.(?:com|org|net|xyz|io|app|gg|me|co|link|site|top|click|ly)\\b"
+        ]
+        for pattern in patterns {
+            cleaned = cleaned.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+        }
+        cleaned = cleaned.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func toHex15(_ data: Data) -> String {

@@ -1,7 +1,8 @@
 import * as Repo from 'lib/miden/repo';
+import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
-import { clearEphemeralClaimSecrets, peekEphemeralClaimSecret } from './ephemeral-secrets';
+import { clearEphemeralClaimSecrets } from './ephemeral-secrets';
 import {
   ClaimPacketAlreadyClaimedError,
   ClaimPacketDelegationForbiddenError,
@@ -17,15 +18,39 @@ import { checkPacketSlotStatuses } from './transport';
 
 const mockIntercomRequest = jest.fn(async () => ({ type: 'SAVE_CLAIM_PACKET_SECRET_RESPONSE' }));
 const mockRequestSWTransactionProcessing = jest.fn();
+const mockGetProxySyncHeight = jest.fn(async () => 100);
+const mockIsExtension = jest.fn(() => true);
+const mockStartBackgroundTxProcessing = jest.fn();
+
+jest.mock('lib/platform', () => ({
+  isExtension: () => mockIsExtension()
+}));
+
+jest.mock('lib/miden/back/miden-client-proxy', () => ({
+  midenClientProxy: {
+    getSyncHeight: () => mockGetProxySyncHeight()
+  }
+}));
 
 jest.mock('lib/store', () => ({
   getIntercom: () => ({
     request: mockIntercomRequest
-  })
+  }),
+  useWalletStore: {
+    getState: () => ({
+      status: jest.requireActual<typeof import('lib/shared/types')>('lib/shared/types').WalletStatus.Ready,
+      signTransaction: jest.fn()
+    })
+  }
+}));
+
+jest.mock('lib/miden/front/guardian-sync', () => ({
+  zustandProvider: {}
 }));
 
 jest.mock('lib/miden/activity', () => ({
-  requestSWTransactionProcessing: () => mockRequestSWTransactionProcessing()
+  requestSWTransactionProcessing: () => mockRequestSWTransactionProcessing(),
+  startBackgroundTransactionProcessing: (...args: unknown[]) => mockStartBackgroundTxProcessing(...args)
 }));
 
 jest.mock('lib/miden/sdk/miden-client', () => ({
@@ -140,6 +165,8 @@ describe('claim-links queue orchestration', () => {
     await Repo.transactions.clear();
     await Repo.claimPackets.clear();
     clearEphemeralClaimSecrets();
+    mockIsExtension.mockReturnValue(true);
+    mockGetProxySyncHeight.mockResolvedValue(100);
     jest.clearAllMocks();
   });
 
@@ -161,12 +188,19 @@ describe('claim-links queue orchestration', () => {
 
     const storedRow = await Repo.transactions.get(res.txId);
     expect(storedRow?.approvedOutputNoteIds).toEqual(['0xnote0', '0xnote1']);
+    expect(storedRow?.extraInputs).toMatchObject({
+      claimPacket: expect.objectContaining({ packId: 'pack-q-1' }),
+      claimPacketReclaimMeta: expect.objectContaining({ network: 'testnet', createdAtBlock: 100 }),
+      claimPacketReclaimSlots: expect.arrayContaining([
+        expect.objectContaining({ index: 0, noteId: '0xnote0', status: 'pending' })
+      ])
+    });
     expect(JSON.stringify(storedRow, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))).not.toContain(
       'aa'.repeat(16)
     );
   });
 
-  it('queues secret claim with zero secret/requestBytes in Dexie, enforces local prove and 1-claim guard', async () => {
+  it('queues secret claim with zero secret/requestBytes in Dexie, stages secret over Intercom, enforces local prove and 1-claim guard', async () => {
     const payload = {
       version: 1 as const,
       mode: 'group' as const,
@@ -198,7 +232,13 @@ describe('claim-links queue orchestration', () => {
     const row = await Repo.transactions.get(claim.txId);
     expect(row?.delegateTransaction).toBe(false);
     expect((row as { requestBytes?: Uint8Array }).requestBytes).toBeUndefined();
-    expect(peekEphemeralClaimSecret(claim.txId)).toEqual(new Uint8Array(32).fill(7));
+    expect(mockIntercomRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: WalletMessageType.StageEphemeralClaimSecretRequest,
+        txId: claim.txId,
+        secretBase64: expect.any(String)
+      })
+    );
 
     // Mark claimed and verify 1-claim-per-wallet guard
     const storedPack = await Repo.claimPackets.get(claim.packId);
@@ -457,5 +497,62 @@ describe('claim-links queue orchestration', () => {
         currentBlockHeight: 0
       })
     ).rejects.toThrow(ClaimPacketPayloadError);
+
+    // Off-extension triggers startBackgroundTransactionProcessing and falls back to client height when proxy fails
+    mockIsExtension.mockReturnValue(false);
+    mockGetProxySyncHeight.mockRejectedValueOnce(new Error('proxy offline'));
+    await queueCreateRedPacketTransaction({
+      accountId: SENDER,
+      faucetId: FAUCET,
+      totalAmount: 200n,
+      slotCount: 2,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 100
+    });
+    expect(mockStartBackgroundTxProcessing).toHaveBeenCalledTimes(1);
+
+    // Claim Dexie failure cleans up staged ephemeral secret over Intercom
+    const txPutSpy = jest.spyOn(Repo.transactions, 'add').mockRejectedValueOnce(new Error('dexie down'));
+    await expect(
+      queueClaimRedPacketTransaction({
+        accountId: '0xclaimer-rollback',
+        payload: {
+          version: 1,
+          mode: 'group',
+          network: 'testnet',
+          equalSplit: true,
+          slotCount: 1,
+          slotIndex: 0,
+          createdAtBlock: 10,
+          reclaimHeight: 50,
+          senderAccountIdHex: SENDER,
+          faucetIdHex: FAUCET,
+          amounts: [100n],
+          keyBytes: new Uint8Array(16).fill(9)
+        }
+      })
+    ).rejects.toThrow('dexie down');
+    txPutSpy.mockRestore();
+    expect(mockIntercomRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ type: WalletMessageType.DeleteEphemeralClaimSecretRequest })
+    );
+
+    // Live RPC check skips already-spent slot in queueReclaimRedPacketTransaction
+    (checkPacketSlotStatuses as jest.Mock).mockResolvedValueOnce(
+      new Map([['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true }]])
+    );
+    await expect(
+      queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet: {
+          ...dustPacket,
+          reclaimHeight: 50,
+          slots: [{ ...dustPacket.slots[0]!, status: 'unclaimed' }]
+        },
+        currentBlockHeight: 60
+      })
+    ).rejects.toThrow(ClaimPacketSpentError);
   });
 });

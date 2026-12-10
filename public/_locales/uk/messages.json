@@ -14472,6 +14472,15 @@
     "message": "Термін дії цього червоного конверта минув, і відправник повернув кошти.",
     "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
+  "redPacketsInsufficientBalanceError": {
+    "message": "Недостатньо коштів $symbol$ для цього червоного конверта.",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
   "redPacketsExpiryHours": {
     "message": "$hours$ год",
     "englishSource": "$hours$h",

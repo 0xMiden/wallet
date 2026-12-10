@@ -87,6 +87,20 @@ const agglayerRoute = fields({
   evmNetworkId: 'number'
 });
 
+const claimPacketSlotBackup = fields(
+  {
+    index: 'number',
+    noteId: 'string',
+    nullifier: 'string',
+    serialHex: 'string',
+    digestHex: 'string',
+    tag: 'number',
+    amount: 'decimal',
+    feeDustAmount: 'decimal'
+  },
+  ['index', 'noteId', 'nullifier', 'serialHex', 'digestHex', 'tag', 'amount']
+);
+
 const claimPacket = fields(
   {
     packId: 'string',
@@ -101,8 +115,26 @@ const claimPacket = fields(
   ['packId', 'mode', 'slotCount', 'reclaimHeight', 'faucetId', 'totalAmount']
 );
 
+const claimPacketReclaimMeta = fields(
+  {
+    network: 'string',
+    senderAccountId: 'string',
+    createdAtBlock: 'number',
+    feeDustFaucetId: 'string',
+    feeDustPerSlot: 'decimal'
+  },
+  ['network', 'senderAccountId', 'createdAtBlock']
+);
+
 const receiptFields: Record<ITransactionType, Shape> = {
-  send: { recallBlocks: 'number', calendarRecallTarget: 'string', oneClick, claimPacket },
+  send: {
+    recallBlocks: 'number',
+    calendarRecallTarget: 'string',
+    oneClick,
+    claimPacket,
+    claimPacketReclaimMeta,
+    claimPacketReclaimSlots: list(claimPacketSlotBackup)
+  },
   execute: {},
   consume: {
     swapOrderTxId: 'string',

@@ -3080,6 +3080,7 @@
   "redPacketsErrorAllClaimed": "이 레드 패킷의 선물이 모두 수령되었습니다.",
   "redPacketsErrorAlreadyClaimed": "이미 이 레드 패킷의 선물을 수령했습니다.",
   "redPacketsErrorExpired": "이 레드 패킷은 만료되어 보낸 사람이 회수했습니다.",
+  "redPacketsInsufficientBalanceError": "이 레드 패킷에 대한 $symbol$ 잔액이 부족합니다.",
   "redPacketsExpiryHours": "$hours$시간",
   "redPacketsExpiryLabel": "자동 회수 기간",
   "redPacketsFeeDustHint": "잔액이 0인 수령인도 받을 수 있도록 소량의 네이티브 MIDEN 수수료 더스트 포함",

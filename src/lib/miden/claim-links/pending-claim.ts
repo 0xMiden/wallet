@@ -25,7 +25,8 @@ let lastAt = 0;
 let stopCapture: (() => void) | null = null;
 let captureRefs = 0;
 
-const SCHEME_CLAIM_REGEX = /^com\.miden\.wallet:\/\/([^/?#]+)([^?#]*)(?:\?[^#]*)?(#.*)?$/i;
+const SCHEME_CLAIM_REGEX = /^com\.miden\.wallet:\/\/([^/?#]+)([^?#]*)(#.*)?$/i;
+const SCHEME_CREATE_REGEX = /^com\.miden\.wallet:\/\/([^/?#]+)([^?#]*)(?:\?[^#]*)?(#.*)?$/i;
 
 function readStorage(key: string): string | null {
   try {
@@ -76,7 +77,7 @@ function unmarkTaken(url: string): void {
 
 export function isRedPacketsCreateDeepLink(raw: string): boolean {
   if (!raw || typeof raw !== 'string') return false;
-  const match = raw.trim().match(SCHEME_CLAIM_REGEX);
+  const match = raw.trim().match(SCHEME_CREATE_REGEX);
   if (!match) return false;
   const host = (match[1] ?? '').toLowerCase();
   const path = (match[2] ?? '').replace(/\/+$/, '');
@@ -123,6 +124,7 @@ export function parseIncomingClaimUrl(raw: string): PendingClaimLink | null {
     const protocol = parsedUrl.protocol.toLowerCase();
     if (protocol !== 'https:') return null;
     if (parsedUrl.username !== '' || parsedUrl.password !== '' || parsedUrl.port !== '') return null;
+    if (parsedUrl.search !== '') return null;
     if (parsedUrl.hostname.toLowerCase() !== CLAIM_LINK_HOST || parsedUrl.pathname !== '/claim') return null;
     hash = parsedUrl.hash;
   }

@@ -33,6 +33,16 @@ final class BreadRedPacketUITests: XCTestCase {
         bytes.append(UInt8(memo.count))
         bytes.append(contentsOf: memo)
 
+        var crc: UInt16 = 0xFFFF
+        for b in bytes {
+            crc ^= UInt16(b) << 8
+            for _ in 0..<8 {
+                crc = (crc & 0x8000) != 0 ? (crc << 1) ^ 0x1021 : (crc << 1)
+            }
+        }
+        bytes.append(UInt8((crc >> 8) & 0xFF))
+        bytes.append(UInt8(crc & 0xFF))
+
         let b64Url = bytes
             .base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")

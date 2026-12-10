@@ -12,7 +12,13 @@ import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import { MAX_CLAIM_MEMO_UTF8_BYTES, redactClaimUrl } from 'lib/miden/claim-links/payload';
 import { queueCreateRedPacketTransaction } from 'lib/miden/claim-links/queue';
 import type { ClaimPacketDistribution, ClaimPacketMode } from 'lib/miden/claim-links/types';
-import { useAccount, useAllBalances, useAllTokensBaseMetadata, useNetwork } from 'lib/miden/front';
+import {
+  useAccount,
+  useAllBalances,
+  useAllTokensBaseMetadata,
+  useNetwork,
+  type TokenBalanceData
+} from 'lib/miden/front';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
@@ -23,6 +29,18 @@ const DEFAULT_FEE_DUST_PER_SLOT = 500n;
 const EXPIRY_OPTIONS = [24, 72, 168] as const;
 const PACKET_MODES = ['group', 'individual'] as const;
 const SPLIT_MODES = ['equal', 'random'] as const;
+
+function resolveTokenBaseUnits(token: TokenBalanceData | undefined): bigint | null {
+  if (!token) return null;
+  if (typeof token.balanceBaseUnits === 'string' && /^\d+$/.test(token.balanceBaseUnits)) {
+    return BigInt(token.balanceBaseUnits);
+  }
+  try {
+    return stringToBigInt(String(token.balance), token.metadata?.decimals ?? 6);
+  } catch {
+    return null;
+  }
+}
 
 export const CreateRedPacketScreen: FC = () => {
   const { t } = useTranslation();
@@ -104,6 +122,30 @@ export const CreateRedPacketScreen: FC = () => {
     if (totalBaseUnits < BigInt(parsedSlots)) {
       setErrorState({ id: 'redPacketsAmountTooSmallError', message: t('redPacketsAmountTooSmallError') });
       return;
+    }
+
+    const activeBaseUnits = resolveTokenBaseUnits(activeToken);
+    if (activeBaseUnits !== null && totalBaseUnits > activeBaseUnits) {
+      setErrorState({
+        id: 'redPacketsInsufficientBalanceError',
+        message: t('redPacketsInsufficientBalanceError', { symbol: activeSymbol })
+      });
+      return;
+    }
+
+    if (isNonNativeToken && includeFeeDust && nativeFeeFaucetId) {
+      const nativeToken = balances.find(b => b.tokenId === nativeFeeFaucetId);
+      const nativeBaseUnits = resolveTokenBaseUnits(nativeToken);
+      const requiredDust = DEFAULT_FEE_DUST_PER_SLOT * BigInt(parsedSlots);
+      if (nativeBaseUnits !== null && requiredDust > nativeBaseUnits) {
+        setErrorState({
+          id: 'redPacketsInsufficientBalanceError',
+          message: t('redPacketsInsufficientBalanceError', {
+            symbol: nativeToken?.metadata?.symbol ?? 'MIDEN'
+          })
+        });
+        return;
+      }
     }
 
     const packetNetwork = normalizeClaimPacketNetwork(network.id) ?? 'testnet';

@@ -14478,6 +14478,15 @@
     "message": "Este Sobre Rojo expiró y fue recuperado por su remitente.",
     "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
+  "redPacketsInsufficientBalanceError": {
+    "message": "Saldo insuficiente de $symbol$ para este Sobre Rojo.",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
   "redPacketsExpiryHours": {
     "message": "$hours$ h",
     "englishSource": "$hours$h",

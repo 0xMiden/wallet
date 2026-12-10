@@ -59,6 +59,18 @@ class RedPacketShareAndClaimTest {
         dos.write(memo)
         dos.flush()
 
+        val body = baos.toByteArray()
+        var crc = 0xFFFF
+        for (b in body) {
+            crc = crc xor ((b.toInt() and 0xFF) shl 8)
+            for (bit in 0 until 8) {
+                crc = if ((crc and 0x8000) != 0) ((crc shl 1) xor 0x1021) and 0xFFFF else (crc shl 1) and 0xFFFF
+            }
+        }
+        dos.writeByte((crc ushr 8) and 0xFF)
+        dos.writeByte(crc and 0xFF)
+        dos.flush()
+
         val encoded = Base64.encodeToString(baos.toByteArray(), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
         return Uri.parse("com.miden.wallet://claim#v=1&p=$encoded")
     }

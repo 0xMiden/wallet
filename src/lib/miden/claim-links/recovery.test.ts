@@ -3,7 +3,7 @@ import type { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 import { ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
-import { syncClaimPacketStatuses } from './recovery';
+import { restoreClaimPacketsFromHistoryTransactions, syncClaimPacketStatuses } from './recovery';
 import type { IClaimPacketRecord } from './types';
 
 jest.mock('./transport', () => ({
@@ -274,5 +274,69 @@ describe('claim-links recovery reconciliation', () => {
     const updatedPack = syncedClaimed.find(p => p.packId === 'pack-reclaimed-role');
     expect(updatedPack?.slots[0]?.status).toBe('reclaimed');
     expect(updatedPack?.slots[1]?.status).toBe('claimed');
+
+    // Reconstructs missing ClaimPackets rows from send transaction extraInputs after DB wipe
+    await Repo.claimPackets.clear();
+    await Repo.transactions.clear();
+    await Repo.transactions.bulkAdd([
+      {
+        id: 'tx-restore-valid',
+        accountId: '0x111111111111111111111111111111',
+        type: 'send',
+        displayIcon: 'SEND',
+        initiatedAt: 500,
+        completedAt: 550,
+        status: ITransactionStatus.Completed,
+        extraInputs: {
+          claimPacket: {
+            packId: 'pack-restored-1',
+            mode: 'group',
+            faucetId: '0x222222222222222222222222222222',
+            totalAmount: '200',
+            slotCount: 1,
+            reclaimHeight: 900,
+            memo: 'Recovered gift'
+          },
+          claimPacketReclaimMeta: {
+            network: 'testnet',
+            senderAccountId: '0x111111111111111111111111111111',
+            createdAtBlock: 120,
+            feeDustFaucetId: '0x333333333333333333333333333333',
+            feeDustPerSlot: '500'
+          },
+          claimPacketReclaimSlots: [
+            {
+              index: 0,
+              noteId: '0xnote0',
+              nullifier: '0xnull0',
+              serialHex: '0x1',
+              digestHex: '0x2',
+              tag: 1,
+              amount: '200',
+              feeDustAmount: '500',
+              status: 'pending'
+            }
+          ]
+        }
+      },
+      {
+        id: 'tx-restore-incomplete',
+        accountId: '0x111111111111111111111111111111',
+        type: 'send',
+        displayIcon: 'SEND',
+        initiatedAt: 501,
+        status: ITransactionStatus.Completed,
+        extraInputs: {}
+      }
+    ]);
+    await restoreClaimPacketsFromHistoryTransactions();
+    const restoredRow = await Repo.claimPackets.get('pack-restored-1');
+    expect(restoredRow?.network).toBe('testnet');
+    expect(restoredRow?.feeDustPerSlot).toBe('500');
+    expect(restoredRow?.memo).toBe('Recovered gift');
+    expect(restoredRow?.slots[0]?.status).toBe('unclaimed');
+    // Calling again skips already-present packIds
+    await restoreClaimPacketsFromHistoryTransactions();
+    expect(await Repo.claimPackets.count()).toBe(1);
   });
 });

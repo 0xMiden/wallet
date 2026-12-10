@@ -3080,6 +3080,7 @@
   "redPacketsErrorAllClaimed": "このレッドパケットのギフトはすべて受け取られました。",
   "redPacketsErrorAlreadyClaimed": "このレッドパケットのギフトはすでに受け取り済みです。",
   "redPacketsErrorExpired": "このレッドパケットは期限切れとなり、送信者によって回収されました。",
+  "redPacketsInsufficientBalanceError": "このレッドパケットに対する$symbol$残高が不足しています。",
   "redPacketsExpiryHours": "$hours$時間",
   "redPacketsExpiryLabel": "自動回収までの時間",
   "redPacketsFeeDustHint": "残高ゼロの受取人でも受け取れるよう、少額のネイティブMIDEN手数料ダストを含める",

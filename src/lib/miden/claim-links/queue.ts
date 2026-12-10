@@ -2,12 +2,16 @@ import { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 import { v4 as uuid } from 'uuid';
 
 import { requestSWTransactionProcessing } from 'lib/miden/activity';
+import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
 import { ConsumeTransaction, SendTransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { getMidenClient } from 'lib/miden/sdk/miden-client';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { getRpcEndpoint } from 'lib/miden-chain/constants';
-import { WalletMessageType } from 'lib/shared/types';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { isExtension } from 'lib/platform';
+import { u8ToB64 } from 'lib/shared/helpers';
+import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
 import { computePackId } from './crypto';
@@ -52,13 +56,42 @@ export interface QueueCreateRedPacketParams {
   delegateTransaction?: boolean;
 }
 
+async function triggerRedPacketTransactionProcessing(): Promise<void> {
+  if (isExtension()) {
+    requestSWTransactionProcessing();
+    return;
+  }
+  try {
+    const [{ startBackgroundTransactionProcessing }, { zustandProvider }, { useWalletStore }] = await Promise.all([
+      import('lib/miden/activity'),
+      import('lib/miden/front/guardian-sync'),
+      import('lib/store')
+    ]);
+    const walletState = useWalletStore.getState();
+    if (walletState.status === WalletStatus.Ready && walletState.signTransaction) {
+      startBackgroundTransactionProcessing(walletState.signTransaction, false, zustandProvider);
+    }
+  } catch (error) {
+    console.warn('[red-packets] Failed to start background transaction processor:', error);
+  }
+}
+
+function createSafeRpcClient(): RpcClient | undefined {
+  try {
+    if (getEffectiveNetworkName() === 'mock') return undefined;
+    return new RpcClient(getRpcEndpoint());
+  } catch {
+    return undefined;
+  }
+}
+
 export async function queueCreateRedPacketTransaction(params: QueueCreateRedPacketParams): Promise<{
   txId: string;
   packetRecord: IClaimPacketRecord;
   shareUrls: string[];
 }> {
   const clientWrapper = await getMidenClient();
-  const createdAtBlock = await clientWrapper.client.getSyncHeight();
+  const createdAtBlock = await midenClientProxy.getSyncHeight().catch(() => clientWrapper.client.getSyncHeight());
   const reclaimHeight = params.blocksUntilExpiry > 0 ? createdAtBlock + params.blocksUntilExpiry : 0;
 
   const built = await buildCreateRedPacketRequest({
@@ -94,7 +127,15 @@ export async function queueCreateRedPacketTransaction(params: QueueCreateRedPack
   tx.approvedOutputNoteIds = built.approvedOutputNoteIds;
   tx.extraInputs = {
     ...tx.extraInputs,
-    claimPacket: toClaimPacketBackupHeader(built.packetRecord)
+    claimPacket: toClaimPacketBackupHeader(built.packetRecord),
+    claimPacketReclaimMeta: {
+      network: built.packetRecord.network,
+      senderAccountId: built.packetRecord.senderAccountId,
+      createdAtBlock: built.packetRecord.createdAtBlock,
+      ...(built.packetRecord.feeDustFaucetId ? { feeDustFaucetId: built.packetRecord.feeDustFaucetId } : {}),
+      ...(built.packetRecord.feeDustPerSlot ? { feeDustPerSlot: built.packetRecord.feeDustPerSlot } : {})
+    },
+    claimPacketReclaimSlots: built.packetRecord.slots
   };
 
   const packetRecord: IClaimPacketRecord = {
@@ -113,7 +154,7 @@ export async function queueCreateRedPacketTransaction(params: QueueCreateRedPack
     await Repo.transactions.add(tx);
   });
 
-  requestSWTransactionProcessing();
+  await triggerRedPacketTransactionProcessing();
 
   return {
     txId: tx.id,
@@ -154,8 +195,7 @@ export async function queueClaimRedPacketTransaction(params: {
     throw new ClaimPacketAlreadyClaimedError();
   }
 
-  const clientWrapper = await getMidenClient();
-  const rpcClient = clientWrapper.network !== 'mock' ? new RpcClient(getRpcEndpoint()) : undefined;
+  const rpcClient = createSafeRpcClient();
 
   const statuses = await checkPacketSlotStatuses({
     slots: reconstructedSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifierHex })),
@@ -177,8 +217,7 @@ export async function queueClaimRedPacketTransaction(params: {
     payload: params.payload,
     candidateSlotIndices: candidates,
     alreadyClaimedPack: false,
-    delegateTransaction: false,
-    ephemeralTokenId: txId
+    delegateTransaction: false
   });
 
   const claimLink: IConsumeClaimPacketLink = {
@@ -264,12 +303,30 @@ export async function queueClaimRedPacketTransaction(params: {
         ]
       };
 
-  await Repo.db.transaction('rw', [Repo.claimPackets, Repo.transactions], async () => {
-    await Repo.claimPackets.put(nextRecord);
-    await Repo.transactions.add(tx);
+  const secretBase64 = u8ToB64(built.secretWordBytes32);
+  built.secretWordBytes32.fill(0);
+  await getIntercom().request({
+    type: WalletMessageType.StageEphemeralClaimSecretRequest,
+    txId,
+    secretBase64
   });
 
-  requestSWTransactionProcessing();
+  try {
+    await Repo.db.transaction('rw', [Repo.claimPackets, Repo.transactions], async () => {
+      await Repo.claimPackets.put(nextRecord);
+      await Repo.transactions.add(tx);
+    });
+  } catch (error) {
+    await getIntercom()
+      .request({
+        type: WalletMessageType.DeleteEphemeralClaimSecretRequest,
+        txId
+      })
+      .catch(() => {});
+    throw error;
+  }
+
+  await triggerRedPacketTransactionProcessing();
 
   return {
     txId,
@@ -291,9 +348,25 @@ export async function queueReclaimRedPacketTransaction(params: {
     throw new ClaimPacketPayloadError('Red Packet is not eligible for sender reclaim yet');
   }
 
-  const eligible = packet.slots
+  const candidates = packet.slots
     .filter(s => s.status === 'unclaimed' || s.status === 'expired' || s.status === 'pending')
     .slice(0, MAX_RED_PACKET_SLOTS);
+
+  if (candidates.length === 0) {
+    throw new ClaimPacketSpentError('No unclaimed Red Packet slots left to reclaim');
+  }
+
+  const rpcClient = createSafeRpcClient();
+  const liveStatuses = rpcClient
+    ? await checkPacketSlotStatuses({
+        slots: candidates.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifier })),
+        createdAtBlock: packet.createdAtBlock,
+        rpcClient
+      })
+    : undefined;
+  const eligible = liveStatuses
+    ? candidates.filter(s => !liveStatuses.get(s.noteId.toLowerCase())?.isSpent)
+    : candidates;
 
   if (eligible.length === 0) {
     throw new ClaimPacketSpentError('No unclaimed Red Packet slots left to reclaim');
@@ -336,7 +409,7 @@ export async function queueReclaimRedPacketTransaction(params: {
   };
 
   await Repo.transactions.add(tx);
-  requestSWTransactionProcessing();
+  await triggerRedPacketTransactionProcessing();
 
   return {
     txId: tx.id,

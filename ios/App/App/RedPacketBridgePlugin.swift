@@ -8,6 +8,7 @@ public class RedPacketBridgePlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "stagePacket", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearStagedPackets", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "unstagePacket", returnType: CAPPluginReturnPromise),
     ]
 
     private let store = AppGroupRedPacketStore()
@@ -57,5 +58,14 @@ public class RedPacketBridgePlugin: CAPPlugin, CAPBridgedPlugin {
         } catch {
             call.reject("Failed to clear staged Red Packets")
         }
+    }
+
+    @objc func unstagePacket(_ call: CAPPluginCall) {
+        guard let packId = call.getString("packId"), !packId.isEmpty else {
+            call.reject("Missing packId")
+            return
+        }
+        store.removeByPackId(packId)
+        call.resolve(["unstaged": true])
     }
 }

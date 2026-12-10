@@ -14470,6 +14470,15 @@
     "message": "このレッドパケットは期限切れとなり、送信者によって回収されました。",
     "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
+  "redPacketsInsufficientBalanceError": {
+    "message": "このレッドパケットに対する$symbol$残高が不足しています。",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
   "redPacketsExpiryHours": {
     "message": "$hours$時間",
     "englishSource": "$hours$h",

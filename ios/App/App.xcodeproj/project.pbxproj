@@ -50,6 +50,7 @@
 		B9EA00000000000000000010 /* RedPacketExtensionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000011 /* RedPacketExtensionTests.swift */; };
 		B9EA00000000000000000013 /* BreadMessagesExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000012 /* BreadMessagesExtension.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		B9EA00000000000000000021 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000020 /* Assets.xcassets */; };
+		B9EA00000000000000000023 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000022 /* Localizable.strings */; };
 		AABBCCDD0000000000000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AABBCCDD0000000000000001 /* PrivacyInfo.xcprivacy */; };
 		B54E83DC5BCCDB512256423A /* LocalBiometricPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A34DAD709C71D553F88951 /* LocalBiometricPlugin.swift */; };
 		C7D4E92A3F8B1C5D00A2B9E1 /* BarcodeScannerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D4E92B3F8B1C5D00A2B9E2 /* BarcodeScannerPlugin.swift */; };
@@ -140,6 +141,7 @@
 		B9EA00000000000000000011 /* RedPacketExtensionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedPacketExtensionTests.swift; sourceTree = "<group>"; };
 		B9EA00000000000000000012 /* BreadMessagesExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BreadMessagesExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B9EA00000000000000000020 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B9EA00000000000000000022 /* Localizable.strings */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = Localizable.strings; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		C9F100000000000000000002 /* BreadRedPacketUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BreadRedPacketUITests.swift; sourceTree = "<group>"; };
 		C9F100000000000000000004 /* BreadRedPacketUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BreadRedPacketUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -211,6 +213,7 @@
 				B9EA0000000000000000000E /* Info.plist */,
 				B9EA0000000000000000000F /* BreadMessagesExtension.entitlements */,
 				B9EA00000000000000000020 /* Assets.xcassets */,
+				B9EA00000000000000000022 /* Localizable.strings */,
 			);
 			path = BreadMessagesExtension;
 			sourceTree = "<group>";
@@ -440,6 +443,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B9EA00000000000000000021 /* Assets.xcassets in Resources */,
+				B9EA00000000000000000023 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -817,6 +821,7 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
+				VERSIONING_SYSTEM = "apple-generic";
 			};
 			name = Debug;
 		};
@@ -843,6 +848,7 @@
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
+				VERSIONING_SYSTEM = "apple-generic";
 			};
 			name = Release;
 		};

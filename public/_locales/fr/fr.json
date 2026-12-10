@@ -3075,6 +3075,7 @@
   "redPacketsErrorAllClaimed": "Tous les cadeaux de cette Enveloppe Rouge ont déjà été réclamés.",
   "redPacketsErrorAlreadyClaimed": "Vous avez déjà réclamé un cadeau de cette Enveloppe Rouge.",
   "redPacketsErrorExpired": "Cette Enveloppe Rouge a expiré et a été récupérée par son expéditeur.",
+  "redPacketsInsufficientBalanceError": "Solde $symbol$ insuffisant pour cette Enveloppe Rouge.",
   "redPacketsExpiryHours": "$hours$ h",
   "redPacketsExpiryLabel": "Récupération automatique après",
   "redPacketsFeeDustHint": "Inclure un peu de MIDEN natif pour couvrir les frais afin que les destinataires sans solde puissent réclamer",

@@ -47,8 +47,8 @@ public struct StagedRedPacket: Codable, Equatable {
 }
 
 /// Encrypted App Group store for Bread <-> BreadMessagesExtension handoff.
-/// Files always use `.completeFileProtection` and auto-prune after TTL expiry,
-/// while `wipeAll()` clears every staged item on wallet lock or reset.
+/// Coordinates cross-process access with `NSFileCoordinator`, enforces `.completeFileProtection`,
+/// prunes expired entries, and clears all staged items on lock or reset.
 public final class AppGroupRedPacketStore {
     public static let appGroupIdentifier = "group.com.miden.bread"
     public static let defaultTtlSeconds: TimeInterval = 15 * 60
@@ -69,41 +69,73 @@ public final class AppGroupRedPacketStore {
     }
 
     public func stage(_ packet: StagedRedPacket, now: TimeInterval = Date().timeIntervalSince1970) throws {
-        var existing = listActive(now: now).filter { $0.id != packet.id }
-        if packet.expiresAtEpochSec > now {
-            existing.insert(packet, at: 0)
+        guard let url = storeFileURL() else { return }
+        try ensureParentDirectoryExists(for: url)
+        try coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
+            var existing = readValidUnlocked(from: coordinatedURL, now: now).filter { $0.id != packet.id }
+            if packet.expiresAtEpochSec > now {
+                existing.insert(packet, at: 0)
+            }
+            if existing.count > Self.maxStagedPackets {
+                existing = Array(existing.prefix(Self.maxStagedPackets))
+            }
+            if existing.isEmpty {
+                try wipeUnlocked(at: coordinatedURL)
+            } else {
+                try persistUnlocked(existing, to: coordinatedURL)
+            }
         }
-        if existing.count > Self.maxStagedPackets {
-            existing = Array(existing.prefix(Self.maxStagedPackets))
-        }
-        try persist(existing)
     }
 
     public func listActive(now: TimeInterval = Date().timeIntervalSince1970) -> [StagedRedPacket] {
-        guard let url = storeFileURL(),
-              fileManager.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([StagedRedPacket].self, from: data)
-        else {
+        guard let url = storeFileURL(), fileManager.fileExists(atPath: url.path) else {
             return []
         }
+
+        var decoded: [StagedRedPacket] = []
+        do {
+            try coordinateRead(at: url) { coordinatedURL in
+                decoded = decodeUnlocked(from: coordinatedURL)
+            }
+        } catch {
+            decoded = decodeUnlocked(from: url)
+        }
+
         let valid = decoded.filter { $0.expiresAtEpochSec > now }
         if valid.count != decoded.count {
-            if valid.isEmpty {
-                try? wipeAll()
-            } else {
-                try? persist(valid)
+            try? coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
+                let latestValid = readValidUnlocked(from: coordinatedURL, now: now)
+                if latestValid.isEmpty {
+                    try wipeUnlocked(at: coordinatedURL)
+                } else {
+                    try persistUnlocked(latestValid, to: coordinatedURL)
+                }
             }
         }
         return valid
     }
 
     public func remove(id: String, now: TimeInterval = Date().timeIntervalSince1970) {
-        let remaining = listActive(now: now).filter { $0.id != id }
-        if remaining.isEmpty {
-            try? wipeAll()
-        } else {
-            try? persist(remaining)
+        guard let url = storeFileURL(), fileManager.fileExists(atPath: url.path) else { return }
+        try? coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
+            let remaining = readValidUnlocked(from: coordinatedURL, now: now).filter { $0.id != id }
+            if remaining.isEmpty {
+                try wipeUnlocked(at: coordinatedURL)
+            } else {
+                try persistUnlocked(remaining, to: coordinatedURL)
+            }
+        }
+    }
+
+    public func removeByPackId(_ packId: String, now: TimeInterval = Date().timeIntervalSince1970) {
+        guard !packId.isEmpty, let url = storeFileURL(), fileManager.fileExists(atPath: url.path) else { return }
+        try? coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
+            let remaining = readValidUnlocked(from: coordinatedURL, now: now).filter { $0.packId != packId }
+            if remaining.isEmpty {
+                try wipeUnlocked(at: coordinatedURL)
+            } else {
+                try persistUnlocked(remaining, to: coordinatedURL)
+            }
         }
     }
 
@@ -111,7 +143,75 @@ public final class AppGroupRedPacketStore {
         guard let url = storeFileURL(), fileManager.fileExists(atPath: url.path) else {
             return
         }
-        // Overwrite existing file blocks in-place (not .atomic temp inode) before unlinking.
+        try coordinateWrite(at: url, options: .forDeleting) { coordinatedURL in
+            try wipeUnlocked(at: coordinatedURL)
+        }
+    }
+
+    private func ensureParentDirectoryExists(for url: URL) throws {
+        let parent = url.deletingLastPathComponent()
+        if !fileManager.fileExists(atPath: parent.path) {
+            try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+        }
+    }
+
+    private func coordinateRead(at url: URL, block: (URL) throws -> Void) throws {
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        var blockError: Error?
+        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { coordinatedURL in
+            do {
+                try block(coordinatedURL)
+            } catch {
+                blockError = error
+            }
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+        if let blockError {
+            throw blockError
+        }
+    }
+
+    private func coordinateWrite(at url: URL, options: NSFileCoordinator.WritingOptions, block: (URL) throws -> Void) throws {
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        var blockError: Error?
+        coordinator.coordinate(writingItemAt: url, options: options, error: &coordinationError) { coordinatedURL in
+            do {
+                try block(coordinatedURL)
+            } catch {
+                blockError = error
+            }
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+        if let blockError {
+            throw blockError
+        }
+    }
+
+    private func decodeUnlocked(from url: URL) -> [StagedRedPacket] {
+        guard fileManager.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([StagedRedPacket].self, from: data)
+        else {
+            return []
+        }
+        return decoded
+    }
+
+    private func readValidUnlocked(from url: URL, now: TimeInterval) -> [StagedRedPacket] {
+        decodeUnlocked(from: url).filter { $0.expiresAtEpochSec > now }
+    }
+
+    private func wipeUnlocked(at url: URL) throws {
+        guard fileManager.fileExists(atPath: url.path) else {
+            return
+        }
+        // Overwrite existing file blocks in-place before unlinking so secret fragments do not linger on disk.
         if let handle = try? FileHandle(forUpdating: url) {
             let fileSize = (try? fileManager.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 64
             let zeroCount = max(64, min(fileSize, 65_536))
@@ -124,12 +224,8 @@ public final class AppGroupRedPacketStore {
         try fileManager.removeItem(at: url)
     }
 
-    private func persist(_ items: [StagedRedPacket]) throws {
-        guard let url = storeFileURL() else { return }
-        let parent = url.deletingLastPathComponent()
-        if !fileManager.fileExists(atPath: parent.path) {
-            try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
-        }
+    private func persistUnlocked(_ items: [StagedRedPacket], to url: URL) throws {
+        try ensureParentDirectoryExists(for: url)
         let data = try JSONEncoder().encode(items)
         try data.write(to: url, options: [.atomic, .completeFileProtection])
         try? fileManager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)

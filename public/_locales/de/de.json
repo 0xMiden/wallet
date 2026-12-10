@@ -3070,6 +3070,7 @@
   "redPacketsErrorAllClaimed": "Alle Geschenke in diesem Roten Paket wurden bereits eingelöst.",
   "redPacketsErrorAlreadyClaimed": "Du hast bereits ein Geschenk aus diesem Roten Paket eingelöst.",
   "redPacketsErrorExpired": "Dieses Rote Paket ist abgelaufen und wurde vom Absender zurückgefordert.",
+  "redPacketsInsufficientBalanceError": "Nicht genügend $symbol$-Guthaben für dieses Rote Paket.",
   "redPacketsExpiryHours": "$hours$ Std.",
   "redPacketsExpiryLabel": "Automatische Rückforderung nach",
   "redPacketsFeeDustHint": "Kleine Menge natives MIDEN-Gebührenguthaben hinzufügen, damit Empfänger ohne Guthaben einlösen können",

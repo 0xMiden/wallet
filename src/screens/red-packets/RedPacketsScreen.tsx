@@ -1,5 +1,6 @@
 import React, { FC, useCallback, useEffect, useRef, useState } from 'react';
 
+import { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
@@ -7,12 +8,16 @@ import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
 import { buildShareUrlsForSecretBundle } from 'lib/miden/claim-links/lifecycle';
 import { redactClaimUrl } from 'lib/miden/claim-links/payload';
 import { queueReclaimRedPacketTransaction } from 'lib/miden/claim-links/queue';
 import { syncClaimPacketStatuses } from 'lib/miden/claim-links/recovery';
+import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
 import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import { getMidenClient } from 'lib/miden/sdk/miden-client';
+import { getRpcEndpoint } from 'lib/miden-chain/constants';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -46,14 +51,39 @@ export const RedPacketsScreen: FC = () => {
     try {
       let blockHeight = 0;
       try {
-        const client = await getMidenClient();
-        blockHeight = await client.client.getSyncHeight();
+        blockHeight = await midenClientProxy.getSyncHeight();
         setCurrentBlock(blockHeight);
       } catch {
-        // Offline / uninitialized WASM still reconciles Dexie statuses.
+        try {
+          const client = await getMidenClient();
+          blockHeight = await client.client.getSyncHeight();
+          setCurrentBlock(blockHeight);
+        } catch {
+          // Offline / uninitialized WASM still reconciles Dexie statuses.
+        }
       }
-      const list = await syncClaimPacketStatuses({ currentBlockHeight: blockHeight });
+
+      let rpcClient: RpcClient | undefined;
+      try {
+        if (getEffectiveNetworkName() !== 'mock') {
+          rpcClient = new RpcClient(getRpcEndpoint());
+        }
+      } catch {
+        rpcClient = undefined;
+      }
+
+      const list = await syncClaimPacketStatuses({ currentBlockHeight: blockHeight, rpcClient });
       setPackets(list);
+
+      for (const packet of list) {
+        if (
+          packet.role === 'sent' &&
+          packet.slots.length > 0 &&
+          packet.slots.every(s => s.status === 'claimed' || s.status === 'expired' || s.status === 'reclaimed')
+        ) {
+          void unstageIMessagePacket(packet.packId).catch(() => {});
+        }
+      }
     } catch (error) {
       setErrorState({
         id: 'redPacketsLoadError',

@@ -2,12 +2,14 @@ import { ClaimPacketPayloadError } from './errors';
 import * as ClaimLinks from './index';
 import {
   CLAIM_LINK_VERSION,
+  crc16CcittFalse,
   decodeClaimPayload,
   encodeClaimLinkUrl,
   encodeClaimPayload,
   extractClaimFragmentParams,
   parseClaimLinkUrl,
-  redactClaimUrl
+  redactClaimUrl,
+  sanitizeClaimMemo
 } from './payload';
 
 const SENDER = '0x112233445566778899001122334455';
@@ -364,7 +366,7 @@ describe('claim-links binary payload codec & URL parser', () => {
     );
     expect(noDustDecoded.feeDustFaucetIdHex).toBeUndefined();
 
-    // Crafted binary decode edge failures: wrong slotIndex in group, zero amount, zero dust, truncated
+    // Crafted binary decode edge failures: CRC mismatch, wrong slotIndex in group, zero amount, zero dust, truncated
     const twoSlot = encodeClaimPayload({
       mode: 'group',
       network: 'testnet',
@@ -382,47 +384,68 @@ describe('claim-links binary payload codec & URL parser', () => {
       previewDecimals: 6,
       memo: 'hi'
     });
+    const withCrc = (buf: Uint8Array): Uint8Array => {
+      const next = buf.slice();
+      const crc = crc16CcittFalse(next.subarray(0, next.length - 2));
+      next[next.length - 2] = (crc >> 8) & 0xff;
+      next[next.length - 1] = crc & 0xff;
+      return next;
+    };
+
+    // Uncorrected bit flip fails CRC check
+    const crcFlipped = twoSlot.slice();
+    crcFlipped[8] ^= 0x01;
+    expect(() => decodeClaimPayload(crcFlipped)).toThrow(/checksum mismatch/);
+
     const indBadCount = twoSlot.slice();
     indBadCount[1] = indBadCount[1]! | 0x01; // individual flag with slotCount=2
-    expect(() => decodeClaimPayload(indBadCount)).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(indBadCount))).toThrow(ClaimPacketPayloadError);
 
     const badSlotIdx = twoSlot.slice();
     badSlotIdx[3] = 5; // slotIndex >= slotCount
-    expect(() => decodeClaimPayload(badSlotIdx)).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(badSlotIdx))).toThrow(ClaimPacketPayloadError);
 
     const groupNonZeroIdx = twoSlot.slice();
     groupNonZeroIdx[3] = 1; // slotIndex 1 in group mode
-    expect(() => decodeClaimPayload(groupNonZeroIdx)).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(groupNonZeroIdx))).toThrow(ClaimPacketPayloadError);
 
     // Zero feeDustPerSlot at offset 4+8+30+15 = 57..65
     const zeroDust = twoSlot.slice();
     zeroDust.fill(0, 57, 65);
-    expect(() => decodeClaimPayload(zeroDust)).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(zeroDust))).toThrow(ClaimPacketPayloadError);
 
     // Truncated mid-buffer & zero amount
     expect(() => decodeClaimPayload(twoSlot.subarray(0, 60))).toThrow(ClaimPacketPayloadError);
     const zeroAmount = twoSlot.slice();
     zeroAmount.fill(0, 65, 73);
-    expect(() => decodeClaimPayload(zeroAmount)).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(zeroAmount))).toThrow(ClaimPacketPayloadError);
     expect(() => decodeClaimPayload(twoSlot.subarray(0, 75))).toThrow(ClaimPacketPayloadError);
 
     // Bad symbol len (= 0 and > 12) and invalid UTF-8 symbol / memo
     const symZeroOffset = 65 + 16 + 16 + 1;
     const badSymZero = twoSlot.slice();
     badSymZero[symZeroOffset] = 0;
-    expect(() => decodeClaimPayload(badSymZero)).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(badSymZero))).toThrow(ClaimPacketPayloadError);
     const badSymUtf8 = twoSlot.slice();
     badSymUtf8[symZeroOffset + 1] = 0xff;
-    expect(() => decodeClaimPayload(badSymUtf8)).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(badSymUtf8))).toThrow(ClaimPacketPayloadError);
 
     const memoLenOffset = symZeroOffset + 1 + 5;
     const badMemoLen = twoSlot.slice();
     badMemoLen[memoLenOffset] = 0;
-    expect(() => decodeClaimPayload(badMemoLen)).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(badMemoLen))).toThrow(ClaimPacketPayloadError);
     const badMemoUtf8 = twoSlot.slice();
     badMemoUtf8[memoLenOffset + 1] = 0xff;
-    expect(() => decodeClaimPayload(badMemoUtf8)).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(badMemoUtf8))).toThrow(ClaimPacketPayloadError);
     expect(() => decodeClaimPayload(twoSlot.subarray(0, twoSlot.length - 1))).toThrow(ClaimPacketPayloadError);
+  });
+
+  it('sanitizes URLs, phishing domains, HTML brackets, and bidi controls out of memos', () => {
+    expect(sanitizeClaimMemo(undefined)).toBeUndefined();
+    expect(sanitizeClaimMemo('   \u202E<>   ')).toBeUndefined();
+    expect(sanitizeClaimMemo('Visit https://evil.com/claim or www.phish.xyz now!')).toBe('Visit or now!');
+    expect(sanitizeClaimMemo('Free airdrop at scam-drop.click <script>')).toBe('Free airdrop at script');
+    expect(sanitizeClaimMemo('Lunar\u0007\u202E Gift\n2026')).toBe('Lunar Gift 2026');
   });
 
   it('redacts claim link secrets in text and logs', () => {

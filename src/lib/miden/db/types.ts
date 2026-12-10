@@ -4,7 +4,11 @@ import { v4 as uuid } from 'uuid';
 import type { BridgeOperationSnapshot } from 'lib/bridge/operation';
 import type { EpochReviewedOutput } from 'lib/epoch/types';
 import type { RelayJobRef } from 'lib/evm-relay/types';
-import type { IClaimPacketBackupHeader, IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
+import type {
+  IClaimPacketBackupHeader,
+  IClaimPacketSlotRecord,
+  IConsumeClaimPacketLink
+} from 'lib/miden/claim-links/types';
 import type { ClaimFeeNote } from 'lib/miden/fees/spendable';
 import type {
   NearIntentsConfig,
@@ -245,6 +249,15 @@ export interface ISendExtraInputs {
   oneClick?: IOneClickTrackingData;
   /** Non-secret bounded Red Packet summary header (<160B). Secrets NEVER live here. */
   claimPacket?: IClaimPacketBackupHeader;
+  /** Non-secret Red Packet sender note descriptors for post-wipe permissionless reclaim. */
+  claimPacketReclaimMeta?: {
+    network: string;
+    senderAccountId: string;
+    createdAtBlock: number;
+    feeDustFaucetId?: string;
+    feeDustPerSlot?: string;
+  };
+  claimPacketReclaimSlots?: IClaimPacketSlotRecord[];
 }
 
 /**

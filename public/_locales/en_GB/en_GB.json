@@ -3080,6 +3080,7 @@
   "redPacketsErrorAllClaimed": "All gifts in this Red Packet have already been claimed.",
   "redPacketsErrorAlreadyClaimed": "You already claimed a gift from this Red Packet.",
   "redPacketsErrorExpired": "This Red Packet expired and was reclaimed by its sender.",
+  "redPacketsInsufficientBalanceError": "Insufficient $symbol$ balance for this Red Packet.",
   "redPacketsExpiryHours": "$hours$h",
   "redPacketsExpiryLabel": "Auto-reclaim after",
   "redPacketsFeeDustHint": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim",

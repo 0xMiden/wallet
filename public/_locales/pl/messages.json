@@ -14475,6 +14475,15 @@
     "message": "Ta Czerwona Koperta wygasła i została odzyskana przez nadawcę.",
     "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
+  "redPacketsInsufficientBalanceError": {
+    "message": "Niewystarczające saldo $symbol$ dla tej Czerwonej Koperty.",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
   "redPacketsExpiryHours": {
     "message": "$hours$ godz.",
     "englishSource": "$hours$h",

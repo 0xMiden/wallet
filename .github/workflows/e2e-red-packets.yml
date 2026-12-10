@@ -1,6 +1,22 @@
 name: E2E Red Packets
 
 on:
+  pull_request:
+    paths:
+      - 'src/lib/miden/claim-links/**'
+      - 'src/screens/red-packets/**'
+      - 'ios/App/BreadMessagesExtension/**'
+      - 'ios/App/SharedRedPacket/**'
+      - 'ios/App/App/RedPacketBridgePlugin.swift'
+      - 'ios/App/App/MessengerSharePlugin.swift'
+      - 'ios/App/BreadRedPacketUITests/**'
+      - 'android/app/src/main/java/com/miden/wallet/MessengerShare*'
+      - 'android/app/src/androidTest/java/com/miden/wallet/RedPacketShareAndClaimTest.kt'
+      - 'playwright/tests/red-packets*.spec.ts'
+      - 'playwright/e2e/tests/red-packets.spec.ts'
+      - 'playwright/fixtures/extension.ts'
+      - 'playwright/e2e/fixtures/two-wallets.ts'
+      - '.github/workflows/e2e-red-packets.yml'
   workflow_dispatch:
     inputs:
       network:
@@ -89,14 +105,14 @@ jobs:
 
       - name: Run Red Packets Chrome E2E
         run: |
-          if [[ "${{ inputs.record_demo_mp4 }}" == "true" ]]; then
+          if [[ "${{ github.event_name == 'pull_request' || inputs.record_demo_mp4 == true }}" == "true" ]]; then
             mkdir -p demo-video/chrome
             export E2E_RECORD_VIDEO_DIR="$PWD/demo-video/chrome"
           fi
           xvfb-run -a npx playwright test --config playwright.e2e.config.ts playwright/e2e/tests/red-packets.spec.ts
 
       - name: Upload Chrome demo video
-        if: inputs.record_demo_mp4 == true
+        if: github.event_name == 'pull_request' || inputs.record_demo_mp4 == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: chrome-demo
@@ -158,14 +174,14 @@ jobs:
 
       - name: Run Desktop Red Packets E2E
         run: |
-          if [[ "${{ inputs.record_demo_mp4 }}" == "true" ]]; then
+          if [[ "${{ github.event_name == 'pull_request' || inputs.record_demo_mp4 == true }}" == "true" ]]; then
             mkdir -p demo-video/desktop
             export E2E_RECORD_VIDEO_DIR="$PWD/demo-video/desktop"
           fi
           DESKTOP_E2E=1 xvfb-run -a npx playwright test playwright/tests/red-packets-desktop.spec.ts
 
       - name: Upload Desktop demo video
-        if: inputs.record_demo_mp4 == true
+        if: github.event_name == 'pull_request' || inputs.record_demo_mp4 == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-demo
@@ -240,7 +256,7 @@ jobs:
             fi
           }
           trap stop_recording EXIT
-          if [[ "${{ inputs.record_demo_mp4 }}" == "true" ]]; then
+          if [[ "${{ github.event_name == 'pull_request' || inputs.record_demo_mp4 == true }}" == "true" ]]; then
             mkdir -p demo-video/ios
             xcrun simctl io "$UDID" recordVideo --codec=h264 --force demo-video/ios/ios-demo.mp4 &
             REC_PID=$!
@@ -256,7 +272,7 @@ jobs:
           stop_recording
 
       - name: Upload iOS demo video
-        if: inputs.record_demo_mp4 == true
+        if: github.event_name == 'pull_request' || inputs.record_demo_mp4 == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ios-demo
@@ -306,7 +322,7 @@ jobs:
         uses: ./.github/actions/apt-drop-unused-repos
 
       - name: Install ffmpeg for Android screenrecord concatenation
-        if: inputs.record_demo_mp4 == true
+        if: github.event_name == 'pull_request' || inputs.record_demo_mp4 == true
         timeout-minutes: 6
         run: |
           sudo sed -i 's|http://azure.archive.ubuntu.com|http://archive.ubuntu.com|g' \
@@ -335,7 +351,7 @@ jobs:
             adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
             REC_LOOP_PID=""
-            if [[ "${{ inputs.record_demo_mp4 }}" == "true" ]]; then
+            if [[ "${{ github.event_name == 'pull_request' || inputs.record_demo_mp4 == true }}" == "true" ]]; then
               mkdir -p demo-video/android
               (
                 idx=0
@@ -366,7 +382,8 @@ jobs:
                 echo "file '$PWD/$local_file'" >> demo-video/android/list/parts.txt
               done
               if [[ -s demo-video/android/list/parts.txt ]]; then
-                ffmpeg -y -f concat -safe 0 -i demo-video/android/list/parts.txt -c copy demo-video/android/android-demo.mp4
+                ffmpeg -y -f concat -safe 0 -i demo-video/android/list/parts.txt -c copy demo-video/android/android-demo.mp4 || \
+                  ffmpeg -y -err_detect ignore_err -f concat -safe 0 -i demo-video/android/list/parts.txt -c:v libx264 -pix_fmt yuv420p -r 30 demo-video/android/android-demo.mp4
               fi
             fi
 
@@ -375,7 +392,7 @@ jobs:
             fi
 
       - name: Upload Android demo video
-        if: inputs.record_demo_mp4 == true
+        if: github.event_name == 'pull_request' || inputs.record_demo_mp4 == true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: android-demo
@@ -386,7 +403,7 @@ jobs:
   stitch-demo-mp4:
     name: Stitch Unified All-Platforms Demo MP4
     needs: [chrome-testnet-e2e, desktop-e2e, ios-e2e, android-e2e]
-    if: inputs.record_demo_mp4 == true
+    if: github.event_name == 'pull_request' || inputs.record_demo_mp4 == true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -413,9 +430,11 @@ jobs:
             local folder="$1"
             local title="$2"
             local out="$3"
-            local src
-            src=$(find "artifacts/$folder" -type f \( -name '*.mp4' -o -name '*.webm' \) | sort | head -n 1)
-            if [[ -z "$src" ]]; then
+            local -a sources=()
+            while IFS= read -r file; do
+              sources+=("$file")
+            done < <(find "artifacts/$folder" -type f \( -name '*.mp4' -o -name '*.webm' \) | sort)
+            if [[ ${#sources[@]} -eq 0 ]]; then
               echo "Missing recorded video inside artifacts/$folder"
               exit 1
             fi
@@ -424,10 +443,14 @@ jobs:
               -c:v libx264 -pix_fmt yuv420p -r 30 "normalized/${out}-slate.mp4"
             echo "file '$PWD/normalized/${out}-slate.mp4'" >> concat.txt
 
-            ffmpeg -y -i "$src" \
-              -vf "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=#0F172A,fps=30,format=yuv420p" \
-              -an -c:v libx264 -pix_fmt yuv420p -r 30 "normalized/${out}.mp4"
-            echo "file '$PWD/normalized/${out}.mp4'" >> concat.txt
+            local clip_idx=0
+            for src in "${sources[@]}"; do
+              clip_idx=$((clip_idx + 1))
+              ffmpeg -y -i "$src" \
+                -vf "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=#0F172A,fps=30,format=yuv420p" \
+                -an -c:v libx264 -pix_fmt yuv420p -r 30 "normalized/${out}-${clip_idx}.mp4"
+              echo "file '$PWD/normalized/${out}-${clip_idx}.mp4'" >> concat.txt
+            done
           }
 
           add_section "chrome-demo" "Chrome Extension (Testnet)" "01-chrome"

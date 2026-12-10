@@ -3,17 +3,23 @@ const mockDetectInstalledApps = jest.fn();
 const mockShareToMessenger = jest.fn();
 const mockStagePacket = jest.fn();
 const mockClearStagedPackets = jest.fn();
+const mockUnstagePacket = jest.fn();
 const mockClipboardWrite = jest.fn();
 const mockSharePlugin = jest.fn();
 const mockIsMobile = jest.fn(() => false);
 const mockIsIOS = jest.fn(() => false);
+const mockIsExtension = jest.fn(() => false);
+const mockIsDesktop = jest.fn(() => false);
+const mockOpenUrlInNewTab = jest.fn();
+const mockTauriInvoke = jest.fn();
 
 jest.mock('@capacitor/core', () => ({
   registerPlugin: jest.fn((name: string) =>
     name === 'RedPacketBridge'
       ? {
           stagePacket: (...args: unknown[]) => mockStagePacket(...args),
-          clearStagedPackets: (...args: unknown[]) => mockClearStagedPackets(...args)
+          clearStagedPackets: (...args: unknown[]) => mockClearStagedPackets(...args),
+          unstagePacket: (...args: unknown[]) => mockUnstagePacket(...args)
         }
       : {
           detectInstalledApps: (...args: unknown[]) => mockDetectInstalledApps(...args),
@@ -34,7 +40,17 @@ jest.mock('@capacitor/share', () => ({
   }
 }));
 
+jest.mock('app/env', () => ({
+  openUrlInNewTab: (...args: unknown[]) => mockOpenUrlInNewTab(...args)
+}));
+
+jest.mock('@tauri-apps/api/core', () => ({
+  invoke: (...args: unknown[]) => mockTauriInvoke(...args)
+}));
+
 jest.mock('lib/platform', () => ({
+  isDesktop: () => mockIsDesktop(),
+  isExtension: () => mockIsExtension(),
   isMobile: () => mockIsMobile(),
   isIOS: () => mockIsIOS()
 }));
@@ -46,7 +62,8 @@ import {
   clearStagedIMessagePackets,
   detectAvailableShareChannels,
   shareRedPacket,
-  stagePacketForIMessage
+  stagePacketForIMessage,
+  unstageIMessagePacket
 } from './share';
 
 const LINK = encodeClaimLinkUrl({
@@ -69,10 +86,15 @@ describe('claim-links Level-1 messenger share engine', () => {
   beforeEach(() => {
     mockIsMobile.mockReturnValue(false);
     mockIsIOS.mockReturnValue(false);
+    mockIsExtension.mockReturnValue(false);
+    mockIsDesktop.mockReturnValue(false);
     mockDetectInstalledApps.mockReset().mockResolvedValue({ telegram: true, whatsapp: true, signal: true });
     mockShareToMessenger.mockReset().mockResolvedValue({ opened: true });
     mockStagePacket.mockReset().mockResolvedValue({ staged: true, id: 'pack:0' });
     mockClearStagedPackets.mockReset().mockResolvedValue({ cleared: true });
+    mockUnstagePacket.mockReset().mockResolvedValue({ unstaged: true });
+    mockOpenUrlInNewTab.mockReset().mockResolvedValue(undefined);
+    mockTauriInvoke.mockReset().mockResolvedValue(undefined);
     mockClipboardWrite.mockReset().mockResolvedValue(undefined);
     mockSharePlugin.mockReset().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
@@ -207,7 +229,52 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     mockClearStagedPackets.mockRejectedValueOnce(new Error('wipe err'));
     await clearStagedIMessagePackets();
+
+    mockIsIOS.mockReturnValue(false);
+    await unstageIMessagePacket('pack-1');
+    expect(mockUnstagePacket).not.toHaveBeenCalled();
+
+    mockIsIOS.mockReturnValue(true);
+    await unstageIMessagePacket('');
+    expect(mockUnstagePacket).not.toHaveBeenCalled();
+
+    await unstageIMessagePacket('pack-1');
+    expect(mockUnstagePacket).toHaveBeenCalledWith({ packId: 'pack-1' });
+
+    mockUnstagePacket.mockRejectedValueOnce(new Error(`unstage fail ${LINK}`));
+    await unstageIMessagePacket('pack-2');
+    expect(warnSpy.mock.calls.at(-1)?.[1]).toContain('[REDACTED]');
     warnSpy.mockRestore();
+  });
+
+  it('uses openUrlInNewTab on Extension and Tauri shell open on Desktop, falling back on errors', async () => {
+    const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    mockIsExtension.mockReturnValue(true);
+    expect(await shareRedPacket('telegram', { url: LINK })).toEqual({ shared: true, method: 'telegram' });
+    expect(mockOpenUrlInNewTab).toHaveBeenCalledWith(expect.stringContaining('https://t.me/share/url?'));
+    expect(openSpy).not.toHaveBeenCalled();
+
+    mockOpenUrlInNewTab.mockRejectedValueOnce(new Error(`tab fail ${LINK}`));
+    expect(await shareRedPacket('telegram', { url: LINK })).toEqual({ shared: true, method: 'telegram' });
+    expect(warnSpy.mock.calls.at(-1)?.[1]).toContain('[REDACTED]');
+    expect(openSpy).toHaveBeenCalledTimes(1);
+
+    mockIsExtension.mockReturnValue(false);
+    mockIsDesktop.mockReturnValue(true);
+    expect(await shareRedPacket('whatsapp', { url: LINK })).toEqual({ shared: true, method: 'whatsapp' });
+    expect(mockTauriInvoke).toHaveBeenCalledWith('plugin:shell|open', {
+      path: expect.stringContaining('https://wa.me/?text=')
+    });
+
+    mockTauriInvoke.mockRejectedValueOnce(new Error(`desktop fail ${LINK}`));
+    expect(await shareRedPacket('whatsapp', { url: LINK })).toEqual({ shared: true, method: 'whatsapp' });
+    expect(warnSpy.mock.calls.at(-1)?.[1]).toContain('[REDACTED]');
+    expect(openSpy).toHaveBeenCalledTimes(2);
+
+    warnSpy.mockRestore();
+    openSpy.mockRestore();
   });
 
   it('covers message fallbacks, clipboard errors, missing window.open, and undefined installedApps', async () => {

@@ -14470,6 +14470,15 @@
     "message": "此紅包已過期並由發送者收回。",
     "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
+  "redPacketsInsufficientBalanceError": {
+    "message": "此紅包的 $symbol$ 餘額不足。",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
   "redPacketsExpiryHours": {
     "message": "$hours$ 小時",
     "englishSource": "$hours$h",

@@ -3075,6 +3075,7 @@
   "redPacketsErrorAllClaimed": "Wszystkie prezenty w tej Czerwonej Kopercie zostały już odebrane.",
   "redPacketsErrorAlreadyClaimed": "Odebrałeś już prezent z tej Czerwonej Koperty.",
   "redPacketsErrorExpired": "Ta Czerwona Koperta wygasła i została odzyskana przez nadawcę.",
+  "redPacketsInsufficientBalanceError": "Niewystarczające saldo $symbol$ dla tej Czerwonej Koperty.",
   "redPacketsExpiryHours": "$hours$ godz.",
   "redPacketsExpiryLabel": "Automatyczne odzyskanie po",
   "redPacketsFeeDustHint": "Dołącz niewielką ilość natywnego MIDEN na opłatę, aby odbiorcy z zerowym saldem mogli odebrać",

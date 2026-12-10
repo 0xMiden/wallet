@@ -1,6 +1,7 @@
 import { InputNoteState } from '@miden-sdk/miden-sdk/lazy';
 
 import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
+import { deleteEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import { isGuardianWriteDiscardedError } from 'lib/miden/guardian/direct-switch';
 import { isProofFreshnessUnknownError, isStaleProofError } from 'lib/miden/guardian/proof-freshness';
@@ -312,6 +313,8 @@ export const cancelTransaction = async (
     );
     return false;
   }
+
+  deleteEphemeralClaimSecret(transaction.id);
 
   const queueAdmissionObservation = committed === undefined ? undefined : consumeQueueAdmission(committed);
   if (committed !== undefined && !committed.restoredFromBackup && committed.type === 'swap') {
