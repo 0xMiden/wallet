@@ -22,7 +22,12 @@ import { selectPerpsConfig, selectPredictionsConfig, selectRewardsConfig } from 
 
 import { computeSeasonalRewards, type ComputeRewardsResult, type RewardsCandidateEvent } from './calculator';
 import { resolveRewardsEligibility } from './eligibility';
-import { normalizeHyperCoreFills, readPendingMidenActivity, readSettledMidenTransactions } from './evidence';
+import {
+  isChainTxId,
+  normalizeHyperCoreFills,
+  readPendingMidenActivity,
+  readSettledMidenTransactions
+} from './evidence';
 import { dispatchRewardsNotifications, evaluatePendingRewardsNotifications } from './notifications';
 import { evaluateQuests, questClaimKey } from './quests';
 import { resolveActiveSeason, SEASON_1_START_MS } from './seasons';
@@ -52,8 +57,6 @@ const HYPERLIQUID_FILL_PAGE_LIMIT = 2_000;
 const MAX_FILL_PAGES_PER_BURNER = 5;
 
 const walletStillStored = () => isStored('vault_check');
-const isChainTxId = (value: unknown): value is string =>
-  typeof value === 'string' && /^(0x)?[0-9a-f]{64}$/i.test(value);
 
 function defaultIsMainnetActive(): boolean {
   return getEffectiveNetworkName() === MIDEN_NETWORK_NAME.MAINNET && !hasCustomEndpointOverride(getActiveOverride());

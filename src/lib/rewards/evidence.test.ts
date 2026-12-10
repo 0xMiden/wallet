@@ -8,6 +8,7 @@ import { encodeOutcome, outcomeCoin } from 'lib/predictions/venues/hyperliquid-h
 import {
   buildTransferExclusionSets,
   extractPendingActivity,
+  isChainTxId,
   normalizeHyperCoreFills,
   normalizeMidenTransactions,
   readPendingMidenActivity,
@@ -1361,5 +1362,14 @@ describe('rewards/evidence', () => {
       ['acc1']
     );
     expect(pendingMixed.map(p => p.id)).toEqual(['pending-send:unconf-tx', 'pending-earn:gen-tx']);
+  });
+
+  it('validates 64-hex chain transaction IDs via shared isChainTxId predicate', () => {
+    expect(isChainTxId(CHAIN_TX_1)).toBe(true);
+    expect(isChainTxId('a'.repeat(64))).toBe(true);
+    expect(isChainTxId('0x' + 'A'.repeat(64))).toBe(true);
+    expect(isChainTxId('0x123')).toBe(false);
+    expect(isChainTxId('z'.repeat(64))).toBe(false);
+    expect(isChainTxId(null)).toBe(false);
   });
 });

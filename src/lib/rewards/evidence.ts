@@ -35,7 +35,7 @@ const PENDING_EVIDENCE_ROW_TYPES: readonly ITransactionType[] = [
 
 const GC_PACKAGE_MIN_USDCX = 1_000_000n; // 1 USDCx (6 decimals)
 
-const isChainTxId = (value: unknown): value is string =>
+export const isChainTxId = (value: unknown): value is string =>
   typeof value === 'string' && /^(0x)?[0-9a-f]{64}$/i.test(value);
 
 const normalizeNoteKey = (id: string): string => id.toLowerCase().replace(/^0x/, '');
