@@ -139,6 +139,7 @@ jest.mock(
   { virtual: true }
 );
 
+import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { backupStorageEpoch } from 'lib/backup/state';
 import { BADGE_SEEN_STORAGE_KEY, BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { CARRIED_MAINNET_CODE_STORAGE_KEY } from 'lib/carried-mainnet-code';
@@ -208,6 +209,8 @@ const extensionWipes: Array<[string, () => Promise<void>]> = [
   ['options', () => resetStorageDestructive()],
   ['developer', () => resetStorageDestructive({ keepEndpointOverride: false })]
 ];
+const alertsResetMarker = () => ({ version: 1, storageEpoch: expect.any(String), pendingMismatchAccount: null });
+const desktopAlertsKey = `${DESKTOP_STORAGE_PREFIX}${ALERTS_STORE_STORAGE_KEY}`;
 it.each(extensionWipes)(
   'journals credential IDs before the %s wipe without reentering its account turn',
   async (_name, wipe) => {
@@ -304,7 +307,10 @@ describe('clearStorage', () => {
 
     expect(_g.__resetTest.prefStub.remove.mock.calls).toEqual([[{ key: 'vault_key' }], [{ key: 'accounts' }]]);
     expect(_g.__resetTest.prefStub.clear).not.toHaveBeenCalled();
-    expect(_g.__resetTest.prefStub.set).not.toHaveBeenCalled();
+    expect(_g.__resetTest.prefStub.set).toHaveBeenCalledTimes(1);
+    const [{ key, value }] = _g.__resetTest.prefStub.set.mock.calls[0];
+    expect(key).toBe(ALERTS_STORE_STORAGE_KEY);
+    expect(JSON.parse(value)).toEqual(alertsResetMarker());
   });
 
   it('rejects when listing the Preferences keys fails, and removes nothing', async () => {
@@ -325,7 +331,7 @@ describe('clearStorage', () => {
     expect(removed).not.toContain('endpoint_overrides');
   });
 
-  it('removes every localStorage key but the kept ones in their desktop form, and never clears or writes', async () => {
+  it('removes wallet localStorage keys while preserving the endpoint override and the new alerts reset marker', async () => {
     (isDesktop as jest.Mock).mockReturnValue(true);
     localStorage.setItem('miden_wallet_endpoint_overrides', JSON.stringify(OVERRIDE));
     localStorage.setItem('miden_wallet_vault_key', 'v');
@@ -336,17 +342,18 @@ describe('clearStorage', () => {
     try {
       await clearStorage();
 
-      expect(Object.keys(localStorage)).toEqual(['miden_wallet_endpoint_overrides']);
+      expect(Object.keys(localStorage).sort()).toEqual([desktopAlertsKey, 'miden_wallet_endpoint_overrides'].sort());
       expect(localStorage.getItem('miden_wallet_endpoint_overrides')).toBe(JSON.stringify(OVERRIDE));
       expect(clearSpy).not.toHaveBeenCalled();
-      expect(setSpy).not.toHaveBeenCalled();
+      expect(setSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(localStorage.getItem(desktopAlertsKey)!)).toEqual(alertsResetMarker());
     } finally {
       clearSpy.mockRestore();
       setSpy.mockRestore();
     }
   });
 
-  it('removes every extension key but the kept ones in one call, and never clears or writes', async () => {
+  it('removes extension wallet data in one call and writes only the new alerts reset marker', async () => {
     (isExtension as jest.Mock).mockReturnValue(true);
     mockBrowserStorageGet.mockResolvedValue({ endpoint_overrides: OVERRIDE, vault_key: 'v', accounts: [] });
 
@@ -355,7 +362,24 @@ describe('clearStorage', () => {
     expect(mockBrowserStorageGet).toHaveBeenCalledWith(null);
     expect(mockBrowserStorageRemove.mock.calls).toEqual([[['vault_key', 'accounts']]]);
     expect(mockBrowserStorageClear).not.toHaveBeenCalled();
-    expect(mockBrowserStorageSet).not.toHaveBeenCalled();
+    expect(mockBrowserStorageSet.mock.calls).toEqual([[{ [ALERTS_STORE_STORAGE_KEY]: alertsResetMarker() }]]);
+  });
+
+  it('replaces existing alert data with a new empty generation before removing extension wallet keys', async () => {
+    jest.mocked(isExtension).mockReturnValue(true);
+    mockBrowserStorageGet.mockResolvedValue({
+      [ALERTS_STORE_STORAGE_KEY]: { storageEpoch: 'previous', rulesByScope: { private: ['old_rule'] } },
+      vault_key: 'v'
+    });
+
+    await clearStorage(false);
+
+    expect(mockBrowserStorageSet.mock.calls).toEqual([[{ [ALERTS_STORE_STORAGE_KEY]: alertsResetMarker() }]]);
+    expect(mockBrowserStorageSet.mock.calls[0]?.[0]?.[ALERTS_STORE_STORAGE_KEY]?.storageEpoch).not.toBe('previous');
+    expect(mockBrowserStorageSet.mock.invocationCallOrder[0]!).toBeLessThan(
+      mockBrowserStorageRemove.mock.invocationCallOrder[0]!
+    );
+    expect(mockBrowserStorageRemove.mock.calls).toEqual([[['vault_key']]]);
   });
 
   it('makes no removal call on the extension when only kept keys exist', async () => {
@@ -497,7 +521,7 @@ describe('resetStorageDestructive', () => {
     await resetStorageDestructive();
 
     expect(mockBrowserStorageRemove.mock.calls).toEqual([[['vault_key']]]);
-    expect(mockBrowserStorageSet).not.toHaveBeenCalled();
+    expect(mockBrowserStorageSet.mock.calls).toEqual([[{ [ALERTS_STORE_STORAGE_KEY]: alertsResetMarker() }]]);
   });
 
   it('clears the endpoint override when asked not to keep it', async () => {
@@ -508,7 +532,7 @@ describe('resetStorageDestructive', () => {
     await resetStorageDestructive({ keepEndpointOverride: false });
 
     expect(mockBrowserStorageRemove.mock.calls).toEqual([[['endpoint_overrides', 'vault_key']]]);
-    expect(mockBrowserStorageSet).not.toHaveBeenCalled();
+    expect(mockBrowserStorageSet.mock.calls).toEqual([[{ [ALERTS_STORE_STORAGE_KEY]: alertsResetMarker() }]]);
   });
 
   it('strips the developer marker before the key-value clear and the database delete', async () => {
@@ -1108,7 +1132,7 @@ describe('the bridge config documents', () => {
 
     await clearStorage();
 
-    expect(desktopKeys()).toEqual(DOCUMENTS.map(key => `miden_wallet_${key}`).sort());
+    expect(desktopKeys()).toEqual([...DOCUMENTS.map(key => `miden_wallet_${key}`), desktopAlertsKey].sort());
   });
 
   it('survive the wallet-setup wipe on the extension, which removes the rest', async () => {

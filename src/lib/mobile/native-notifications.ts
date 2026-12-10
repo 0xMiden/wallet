@@ -176,13 +176,13 @@ function resolveNotificationCopy(key: string, fallback: string): string {
   return translated && translated !== key ? translated : fallback;
 }
 
-function findRuleScopeAndId(alertId?: string, explicitRuleId?: string): { scope: string; ruleId?: string } {
+function findRuleScopeAndId(alertId?: string, explicitRuleId?: string) {
   const state = useAlertsStore.getState();
   if (alertId) {
     for (const [scopeKey, list] of Object.entries(state.inboxByScope)) {
       const hit = list.find(entry => entry.id === alertId);
       if (hit) {
-        return { scope: scopeKey, ruleId: explicitRuleId ?? hit.ruleId };
+        return { scope: scopeKey, ruleId: explicitRuleId ?? hit.ruleId, inboxItem: hit };
       }
     }
   }
@@ -509,7 +509,16 @@ export async function handlePushAlertsActionEvent(event: PushAlertsNativeAction)
   if (event.type === 'snooze') {
     const match = findRuleScopeAndId(event.alertId, event.ruleId);
     if (match.ruleId) {
-      useAlertsStore.getState().snoozeRule(match.scope, match.ruleId, ALERT_DEFAULT_SNOOZE_MS);
+      const current = useAlertsStore.getState();
+      if (event.alertId) {
+        current.snoozeInboxRule(match.scope, {
+          ruleId: match.ruleId,
+          ruleArmRev: match.inboxItem?.ruleArmRev,
+          createdAt: match.inboxItem?.createdAt ?? 0
+        });
+      } else {
+        current.snoozeRule(match.scope, match.ruleId, ALERT_DEFAULT_SNOOZE_MS);
+      }
     }
     return;
   }

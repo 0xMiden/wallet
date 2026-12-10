@@ -176,6 +176,8 @@ function CoordinatorHarness() {
 describe('useAlertsCoordinator', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockRegisterDevice.mockReset().mockResolvedValue({ registered: true, deviceId: 'dev_1' });
+    mockFetchInbox.mockReset().mockResolvedValue({ items: [], profileId: 'prof_1' });
     mockPredIncludeDispose = true;
     mockPerpsAvailState = 'unavailable';
     mockPredOpen = false;
@@ -441,16 +443,15 @@ describe('useAlertsCoordinator', () => {
         wsStatus: 'disconnected'
       });
 
-      useAlertsStore.setState({
-        hydrated: true,
-        remoteSyncState: {
-          profileRegistered: true,
-          registeredAccountPublicKey: 'pk_coord',
-          deviceId: 'dev_1',
-          lastSyncedPrivacyMode: 'private',
-          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours),
-          lastError: null
-        }
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registrationId: null,
+        registeredAccountPublicKey: 'pk_coord',
+        deviceId: 'dev_1',
+        lastSyncedPrivacyMode: 'private',
+        lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours),
+        lastError: null
       });
       useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
 
@@ -655,16 +656,15 @@ describe('useAlertsCoordinator', () => {
       mockFetchInbox.mockRejectedValue('string sync err');
       usePerpsStore.setState({ wsStatus: 'disconnected', hasAnyExposure: true, feedStale: false });
       usePredictionsStore.setState({ wsStatus: 'disconnected', hasAnyExposure: true, feedStale: false });
-      useAlertsStore.setState({
-        hydrated: true,
-        remoteSyncState: {
-          profileRegistered: true,
-          registeredAccountPublicKey: 'pk_coord',
-          deviceId: 'dev_1',
-          lastSyncedPrivacyMode: 'private',
-          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours),
-          lastError: null
-        }
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registrationId: null,
+        registeredAccountPublicKey: 'pk_coord',
+        deviceId: 'dev_1',
+        lastSyncedPrivacyMode: 'private',
+        lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours),
+        lastError: null
       });
       useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
 
@@ -1181,16 +1181,6 @@ describe('useAlertsCoordinator', () => {
     jest.useFakeTimers();
     try {
       mockRegisterDevice.mockClear();
-      mockRegisterDevice.mockImplementationOnce(async () => {
-        useAlertsStore.getState().setRemoteSyncState({
-          profileRegistered: true,
-          registeredAccountPublicKey: 'pk_storm',
-          deviceId: 'dev_storm_1',
-          lastSyncedPrivacyMode: 'private',
-          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
-        });
-        return { registered: true, deviceId: 'dev_storm_1' };
-      });
       mockSyncRules.mockClear();
       mockFetchInbox.mockClear();
       mockAckInbox.mockClear();
@@ -1234,6 +1224,7 @@ describe('useAlertsCoordinator', () => {
         useAlertsStore.getState().setRemoteSyncState({
           profileRegistered: true,
           deviceId: 'dev_storm',
+          registrationId: null,
           registeredAccountPublicKey: 'pk_storm',
           lastSyncedPrivacyMode: prefs.privacyMode,
           lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours)
@@ -1298,14 +1289,13 @@ describe('useAlertsCoordinator', () => {
     try {
       // 1) Cold-start loading remote config must NOT unregister or wipe existing remote registration
       mockSnapshot = { ...prevSnapshot, status: 'loading', config: null };
-      useAlertsStore.setState({
-        hydrated: true,
-        remoteSyncState: {
-          profileRegistered: true,
-          deviceId: 'dev_cold',
-          registeredAccountPublicKey: 'pk_coord',
-          lastSyncedPrivacyMode: 'private'
-        }
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registrationId: null,
+        deviceId: 'dev_cold',
+        registeredAccountPublicKey: 'pk_coord',
+        lastSyncedPrivacyMode: 'private'
       });
       useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
 
@@ -1661,6 +1651,7 @@ describe('useAlertsCoordinator', () => {
         useAlertsStore.getState().setRemoteSyncState({
           profileRegistered: true,
           deviceId: 'dev_reopt_1',
+          registrationId: null,
           registeredAccountPublicKey: 'pk_reopt_1',
           lastSyncedPrivacyMode: prefs.privacyMode,
           lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours)

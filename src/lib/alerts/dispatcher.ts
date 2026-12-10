@@ -25,12 +25,16 @@ export interface PlatformNotificationPayload {
   primaryAction?: AlertPrimaryAction;
   alertId: string;
   ruleId?: string;
+  ruleArmRev?: number;
   accountPublicKey?: string;
   network: string;
   silent: boolean;
 }
 
-export type PlatformNotificationSink = (payload: PlatformNotificationPayload) => Promise<void> | void;
+export type PlatformNotificationSink = (
+  payload: PlatformNotificationPayload,
+  canDeliver?: () => boolean
+) => Promise<void> | void;
 
 export interface DispatchAlertResult {
   status: 'dispatched' | 'inbox_only_quiet' | 'suppressed_disabled' | 'suppressed_cooldown';
@@ -163,7 +167,7 @@ function syncUnreadBadge(scope: string): void {
 }
 
 export async function dispatchAlertEvent(
-  input: AlertDispatchInput,
+  input: AlertDispatchInput & { ruleArmRev?: number },
   options?: { nowMs?: number }
 ): Promise<DispatchAlertResult> {
   const nowMs = options?.nowMs ?? Date.now();
@@ -198,6 +202,7 @@ export async function dispatchAlertEvent(
     notificationId,
     dedupKey: input.dedupKey,
     ...(input.ruleId ? { ruleId: input.ruleId } : {}),
+    ...(input.ruleArmRev === undefined ? {} : { ruleArmRev: input.ruleArmRev }),
     kind: input.kind,
     category: input.category,
     severity: input.severity,
@@ -246,6 +251,7 @@ export async function dispatchAlertEvent(
         primaryAction: item.primaryAction,
         alertId: item.id,
         ...(item.ruleId ? { ruleId: item.ruleId } : {}),
+        ...(item.ruleArmRev === undefined ? {} : { ruleArmRev: item.ruleArmRev }),
         accountPublicKey,
         network,
         silent: input.severity === 'silent'
@@ -264,7 +270,7 @@ export async function dispatchAlertEvent(
  */
 export async function notifyIngestedAlertEvent(
   item: AlertInboxItem,
-  options?: { isPublicMarketAlert?: boolean; bypassQuietHours?: boolean; nowMs?: number }
+  options?: { isPublicMarketAlert?: boolean; bypassQuietHours?: boolean; nowMs?: number; canDeliver?: () => boolean }
 ): Promise<DispatchAlertResult> {
   const nowMs = options?.nowMs ?? Date.now();
   const store = useAlertsStore.getState();
@@ -291,7 +297,7 @@ export async function notifyIngestedAlertEvent(
       preferences
     );
     try {
-      await platformSink({
+      const payload: PlatformNotificationPayload = {
         notificationId: item.notificationId,
         title: osCopy.title,
         body: osCopy.body,
@@ -302,10 +308,16 @@ export async function notifyIngestedAlertEvent(
         primaryAction: item.primaryAction,
         alertId: item.id,
         ...(item.ruleId ? { ruleId: item.ruleId } : {}),
+        ...(item.ruleArmRev === undefined ? {} : { ruleArmRev: item.ruleArmRev }),
         accountPublicKey: item.accountPublicKey,
         network: item.network,
         silent: item.severity === 'silent'
-      });
+      };
+      if (options?.canDeliver) {
+        if (options.canDeliver()) await platformSink(payload, options.canDeliver);
+      } else {
+        await platformSink(payload);
+      }
     } catch {
       // Inbox item is already persisted; OS sink failures are non-fatal
     }
@@ -446,11 +458,15 @@ function reconcileRemoteOneShotFire(scope: string, item: AlertInboxItem): void {
     if (typeof matchedRule.reactivatedAt === 'number' && item.createdAt <= matchedRule.reactivatedAt) return;
     if (typeof matchedRule.lastTriggeredAt === 'number' && item.createdAt <= matchedRule.lastTriggeredAt) return;
   }
-  store.updateRule(scope, matchedRule.id, {
-    status: 'triggered',
-    lastTriggeredAt: item.createdAt,
-    triggerCount: matchedRule.triggerCount + 1,
-    updatedAt: Math.max(matchedRule.updatedAt, item.createdAt)
-  });
-  store.setRearmed(matchedRule.id, false);
+  store.applyRuleOutcome(
+    scope,
+    matchedRule,
+    {
+      status: 'triggered',
+      lastTriggeredAt: item.createdAt,
+      triggerCount: matchedRule.triggerCount + 1,
+      updatedAt: Math.max(matchedRule.updatedAt, item.createdAt)
+    },
+    false
+  );
 }
