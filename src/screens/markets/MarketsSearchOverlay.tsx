@@ -133,6 +133,7 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
   useEffect(() => {
     if (!pageActive || flatItems.length === 0) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (hasForegroundDialog(overlayRef.current)) return;
       const targetNode = e.target as Node | null;
       const targetEl = targetNode instanceof HTMLElement ? targetNode : null;

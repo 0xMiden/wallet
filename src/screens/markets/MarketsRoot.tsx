@@ -249,6 +249,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
   useEffect(() => {
     if (!isCommand || !tabActive || !pageActive) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (hasForegroundDialog(rootRef.current)) return;
       const target = e.target as HTMLElement | null;
       const inInput =

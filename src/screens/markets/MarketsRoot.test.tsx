@@ -472,6 +472,30 @@ describe('MarketsRoot', () => {
     cmdView.unmount();
   });
 
+  it('preserves the active Command Markets search during composing Escape', () => {
+    render(
+      <FlowPresentationProvider value="command">
+        <MarketsRoot routePath="/markets" />
+      </FlowPresentationProvider>
+    );
+    fireEvent.keyDown(window, { key: '/' });
+    const input = screen.getByTestId('markets-search-input');
+    fireEvent.change(input, { target: { value: 'btc' } });
+    expect(input).toHaveValue('btc');
+
+    fireEvent.keyDown(window, { key: 'Escape', isComposing: true });
+    expect(input).toHaveValue('btc');
+
+    fireEvent.keyDown(window, { key: 'Escape', keyCode: 229 });
+    expect(input).toHaveValue('btc');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(input).toHaveValue('');
+    expect(screen.getByTestId('markets-search-overlay')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
+  });
+
   it('re-syncs routeLensOverride after store resetOnLock/resetPrefs and avoids unmounting PerpsRoot on TabLayout revisits', () => {
     mockCatalog.perpsAvailable = true;
     mockCatalog.predictionsAvailable = true;
