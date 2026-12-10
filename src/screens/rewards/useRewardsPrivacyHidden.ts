@@ -1,76 +1,82 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import useSWR, { mutate } from 'swr';
+import {
+  currentStorageSequence,
+  fetchFromStorage,
+  onStorageChanged,
+  storageSequenceCurrent,
+  type StorageChangeSubscription
+} from 'lib/miden/front/storage';
 
-import { fetchFromStorage, onStorageChanged } from 'lib/miden/front/storage';
+import { subscribeCommandPrivacyCommits } from '../command/useCommandPrivacy';
 
 const COMMAND_HIDE_BALANCES_KEY = 'command_hide_balances';
+const STORAGE_ATTACH_RETRY_MS = 100;
 
-/**
- * Non-suspending reader for Command's `command_hide_balances` privacy setting.
- * Safe inside both suspended Command routes and non-suspended Extension/Mobile sub-pages.
- */
+/** Keeps balances masked until the stored privacy setting can be read safely. */
 export function useRewardsPrivacyHidden(): boolean {
-  const { data } = useSWR<boolean | null>(COMMAND_HIDE_BALANCES_KEY, null, { suspense: false });
-  const [privacy, setPrivacy] = useState({ resolved: false, hidden: true });
-  const cacheValueRef = useRef(data);
-  const swrUpdatedRef = useRef(false);
-
-  useEffect(() => {
-    if (data === undefined) {
-      cacheValueRef.current = undefined;
-      return;
-    }
-    if (data === cacheValueRef.current && privacy.resolved) return;
-    cacheValueRef.current = data;
-    swrUpdatedRef.current = true;
-    setPrivacy({ resolved: true, hidden: Boolean(data) });
-  }, [data, privacy.resolved]);
+  const [hidden, setHidden] = useState(true);
 
   useEffect(() => {
     let active = true;
-    let changedSinceReadStarted = false;
-    let unsubscribe: ReturnType<typeof onStorageChanged> | undefined;
-    try {
-      unsubscribe = onStorageChanged<unknown>(COMMAND_HIDE_BALANCES_KEY, value => {
-        if (!active) return;
-        changedSinceReadStarted = true;
-        const hidden = Boolean(value);
-        cacheValueRef.current = value === undefined ? null : hidden;
-        setPrivacy({ resolved: true, hidden });
-        void mutate(COMMAND_HIDE_BALANCES_KEY, value === undefined ? null : hidden, { revalidate: false });
-      });
-    } catch {
-      setPrivacy({ resolved: true, hidden: true });
-      return () => {
-        active = false;
-      };
-    }
+    let ready = false;
+    let readVersion = 0;
+    let subscription: StorageChangeSubscription | undefined;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const readInitialValue = async () => {
+    const apply = (value: boolean) => {
+      if (!active || (!value && !ready)) return;
+      readVersion += 1;
+      setHidden(value);
+    };
+
+    const unsubscribeCommits = subscribeCommandPrivacyCommits(({ hidden, sequence }) => {
+      if (storageSequenceCurrent(COMMAND_HIDE_BALANCES_KEY, sequence)) apply(hidden);
+    });
+
+    const readStored = async () => {
+      const version = ++readVersion;
+      const sequence = currentStorageSequence(COMMAND_HIDE_BALANCES_KEY);
+      let value: boolean | null;
       try {
-        if (unsubscribe?.attached) await unsubscribe.attached;
-        if (!active) return;
-        const value = await fetchFromStorage<boolean>(COMMAND_HIDE_BALANCES_KEY);
-        if (!active || changedSinceReadStarted || swrUpdatedRef.current) return;
-        const normalized = typeof value === 'boolean' ? value : null;
-        const hidden = normalized === true;
-        cacheValueRef.current = normalized;
-        void mutate(COMMAND_HIDE_BALANCES_KEY, normalized, { revalidate: false });
-        setPrivacy({ resolved: true, hidden });
+        value = await fetchFromStorage<boolean>(COMMAND_HIDE_BALANCES_KEY);
       } catch {
-        if (active && !changedSinceReadStarted && !swrUpdatedRef.current) {
-          setPrivacy({ resolved: true, hidden: true });
-        }
+        value = true;
+      }
+      if (version === readVersion && storageSequenceCurrent(COMMAND_HIDE_BALANCES_KEY, sequence)) {
+        apply(value === true);
       }
     };
 
-    void readInitialValue();
+    const attach = async () => {
+      try {
+        subscription = onStorageChanged<unknown>(COMMAND_HIDE_BALANCES_KEY, value => apply(Boolean(value)));
+        if (subscription.attachedOk) {
+          if (!(await subscription.attachedOk)) throw new Error('Privacy listener did not attach');
+        } else if (subscription.attached) {
+          await subscription.attached;
+        }
+      } catch {
+        if (!active) return;
+        subscription?.();
+        subscription = undefined;
+        retryTimer = setTimeout(() => void attach(), STORAGE_ATTACH_RETRY_MS);
+        return;
+      }
+
+      if (!active) return;
+      ready = true;
+      await readStored();
+    };
+
+    void attach();
     return () => {
       active = false;
-      unsubscribe?.();
+      clearTimeout(retryTimer);
+      subscription?.();
+      unsubscribeCommits();
     };
   }, []);
 
-  return privacy.resolved ? privacy.hidden : true;
+  return hidden;
 }

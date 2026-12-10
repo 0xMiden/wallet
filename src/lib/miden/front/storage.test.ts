@@ -5,6 +5,7 @@ import { deferred, SharedEarnLocks } from 'lib/epoch/testing/earn-locks';
 import { storageCleared } from 'lib/storage-cleared';
 
 import {
+  currentStorageSequence,
   fetchFromStorage,
   inStorageTurn,
   inVerdictTurn,
@@ -108,6 +109,16 @@ describe('storage utilities', () => {
 
       expect(mockStorage.local.set).toHaveBeenCalledWith({ 'complex-key': complexValue });
     });
+
+    it('tracks a newer issue sequence when the same value is written again', async () => {
+      mockStorage.local.set.mockResolvedValue(undefined);
+
+      await putToStorage('repeat-key', true);
+      const first = currentStorageSequence('repeat-key');
+      await putToStorage('repeat-key', true);
+
+      expect(currentStorageSequence('repeat-key')).toBeGreaterThan(first);
+    });
   });
 
   describe('useStorage', () => {
@@ -115,15 +126,17 @@ describe('storage utilities', () => {
       mockStorage.local.set.mockResolvedValue(undefined);
       mockUseRetryableSWR.mockReturnValue({ data: undefined, mutate: jest.fn() });
 
-      const { result } = renderHook(() => useStorage('settings-key', 'fallback-value'));
+      const onCommit = jest.fn();
+      const { result } = renderHook(() => useStorage('settings-key', 'fallback-value', onCommit));
 
       expect(result.current[0]).toBe('fallback-value');
 
       await act(async () => {
-        await result.current[1]('next-value');
+        await expect(result.current[1]('next-value')).resolves.toBeUndefined();
       });
 
       expect(mockStorage.local.set).toHaveBeenCalledWith({ 'settings-key': 'next-value' });
+      expect(onCommit).toHaveBeenCalledWith({ sequence: expect.any(Number), value: 'next-value' });
     });
 
     it('builds a functional update on the cached value, not the rendered one', async () => {
@@ -370,6 +383,64 @@ describe('storage utilities', () => {
       await flushPromises();
 
       expect(callback).not.toHaveBeenCalled();
+    });
+
+    it('drops a clear re-read that resolves absent or false after a newer write', async () => {
+      mockIsExtension.mockReturnValue(false);
+      const callback = jest.fn();
+      mockStorage.local.set.mockResolvedValue(undefined);
+      let resolveGet: ((value: unknown) => void) | undefined;
+      mockStorage.local.get.mockImplementation(
+        () =>
+          new Promise(resolve => {
+            resolveGet = resolve;
+          })
+      );
+
+      try {
+        onStorageChanged('clear-seq-key', callback);
+        storageCleared();
+        await putToStorage('clear-seq-key', true);
+        const first = currentStorageSequence('clear-seq-key');
+        resolveGet?.({});
+        await flushPromises();
+        expect(callback).not.toHaveBeenCalled();
+
+        storageCleared();
+        await putToStorage('clear-seq-key', true);
+        resolveGet?.({ 'clear-seq-key': false });
+        await flushPromises();
+
+        expect(currentStorageSequence('clear-seq-key')).toBeGreaterThan(first);
+        expect(callback).not.toHaveBeenCalled();
+      } finally {
+        mockStorage.local.get.mockReset();
+      }
+    });
+
+    it('reports a failed listener attachment without rejecting, then a later attachment can succeed', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      mockStorage.onChanged.addListener.mockImplementationOnce(() => {
+        throw new Error('no storage events');
+      });
+      try {
+        const failed = onStorageChanged('attach-key', jest.fn());
+        await expect(Promise.all([failed.attached, failed.attachedOk])).resolves.toEqual([undefined, false]);
+
+        let registered: (changes: Record<string, { newValue?: unknown }>, areaName: string) => void = () => {};
+        mockStorage.onChanged.addListener.mockImplementation(handler => {
+          registered = handler;
+        });
+        const callback = jest.fn();
+        const succeeded = onStorageChanged('attach-key', callback);
+        await expect(Promise.all([succeeded.attached, succeeded.attachedOk])).resolves.toEqual([undefined, true]);
+
+        registered({ 'attach-key': { newValue: 'hidden' } }, 'local');
+        expect(callback).toHaveBeenCalledWith('hidden');
+        expect(warn).toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
     });
   });
 
