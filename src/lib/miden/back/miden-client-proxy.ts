@@ -1252,6 +1252,21 @@ export function dispatchGuardianPipeline(
   return dispatchOffscreenWrite('guardianPipeline', args, signCallback, onStage, submitGate);
 }
 
+async function runWithInlineWasmLock<T>(label: string, fn: (assertLive: AssertLive) => Promise<T>): Promise<T> {
+  const existingHold = getCurrentWasmLockHold();
+  if (existingHold) {
+    assertWasmHoldCurrent(existingHold, label);
+    return fn(step => assertWasmHoldCurrent(existingHold, label, step));
+  }
+  return withWasmClientLock(
+    hold => {
+      assertWasmHoldCurrent(hold, label);
+      return fn(step => assertWasmHoldCurrent(hold, label, step));
+    },
+    { label }
+  );
+}
+
 /**
  * The SW-side proxy. Presents (a slice of) the `MidenClientInterface` surface
  * but forwards to the offscreen doc when the flag is on. With the flag off it
@@ -1652,10 +1667,18 @@ export const midenClientProxy = {
   async buildClaimPacketConsumeRequest(
     accountId: string,
     slots: readonly IConsumeClaimPacketLink[],
-    secretWordBytes32?: Uint8Array
+    secretWordBytes32?: Uint8Array,
+    assertLive?: AssertLive
   ): Promise<Uint8Array> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
-      return (await getMidenClient()).buildClaimPacketConsumeRequest(accountId, slots, secretWordBytes32);
+      return runWithInlineWasmLock('claim-packet-consume', async liveCheck =>
+        (await getMidenClient()).buildClaimPacketConsumeRequest(
+          accountId,
+          slots,
+          secretWordBytes32,
+          assertLive ?? liveCheck
+        )
+      );
     }
     const resultB64 = await this.call(
       'buildClaimPacketConsumeRequest',
@@ -1668,9 +1691,14 @@ export const midenClientProxy = {
     return b64ToBytes(resultB64);
   },
 
-  async buildClaimPacketCreateRequest(input: BuildClaimPacketCreateInput): Promise<BuiltCreateRedPacketResult> {
+  async buildClaimPacketCreateRequest(
+    input: BuildClaimPacketCreateInput,
+    assertLive?: AssertLive
+  ): Promise<BuiltCreateRedPacketResult> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
-      return (await getMidenClient()).buildClaimPacketCreateRequest(input);
+      return runWithInlineWasmLock('claim-packet-create', async liveCheck =>
+        (await getMidenClient()).buildClaimPacketCreateRequest(input, assertLive ?? liveCheck)
+      );
     }
     const resultB64 = await this.call('buildClaimPacketCreateRequest', [JSON.stringify(input)], {
       deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS

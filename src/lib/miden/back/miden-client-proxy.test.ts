@@ -198,6 +198,7 @@ function resetControl() {
     inlineGetDetailsCommitmentMatches: jest.fn(async () => [{ notes: [{ __inlineDetail: true }], uncommitted: 1 }]),
     inlineGetConsumableNoteDtos: jest.fn(async () => [{ __inlineConsumable: true }]),
     inlineBuildPswapCancelRequest: jest.fn(async () => new Uint8Array([20, 14, 7, 6])),
+    inlineBuildClaimPacketConsumeRequest: jest.fn(async () => new Uint8Array([15, 16, 17])),
     inlineBuildClaimPacketCreateRequest: jest.fn(async () => ({
       requestBytes: new Uint8Array([1, 2, 3]),
       approvedOutputNoteIds: ['0xn0'],
@@ -284,6 +285,7 @@ function resetControl() {
       getConsumableNoteDtos: (...a: any[]) => G.__px.inlineGetConsumableNoteDtos(...a),
       getBalanceVaultSnapshot: (...args: unknown[]) => G.__px.inlineGetBalanceVaultSnapshot(...args),
       buildPswapCancelRequest: (...a: any[]) => G.__px.inlineBuildPswapCancelRequest(...a),
+      buildClaimPacketConsumeRequest: (...a: any[]) => G.__px.inlineBuildClaimPacketConsumeRequest(...a),
       buildClaimPacketCreateRequest: (...a: any[]) => G.__px.inlineBuildClaimPacketCreateRequest(...a),
       consumeNoteId: (...a: any[]) => G.__px.inlineConsumeNoteId(...a),
       sendTransaction: (...a: any[]) => G.__px.inlineSendTransaction(...a),
@@ -1485,7 +1487,7 @@ describe('MidenClientProxy — zero-fill PSWAP cancel request', () => {
     await expect(pending).rejects.toThrow('returned no request bytes');
   });
 
-  it('flag OFF → buildClaimPacketCreateRequest delegates to inline client', async () => {
+  it('flag OFF → buildClaimPacketCreateRequest acquires lock when unheld and reuses existing hold', async () => {
     const { midenClientProxy } = await loadProxy(false);
     const input = {
       accountId: 'acc',
@@ -1497,9 +1499,38 @@ describe('MidenClientProxy — zero-fill PSWAP cancel request', () => {
       network: 'testnet' as const,
       blocksUntilExpiry: 0
     };
-    const res = await midenClientProxy.buildClaimPacketCreateRequest(input);
-    expect(G.__px.inlineBuildClaimPacketCreateRequest).toHaveBeenCalledWith(input);
-    expect(res.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
+    const resHeld = await midenClientProxy.buildClaimPacketCreateRequest(input);
+    expect(G.__px.inlineBuildClaimPacketCreateRequest).toHaveBeenCalledWith(input, expect.any(Function));
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
+    expect(resHeld.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
+
+    G.__px.inlineHold = null;
+    G.__px.withWasmClientLock.mockImplementationOnce(async (fn: (hold: unknown) => Promise<unknown>) => {
+      const hold = { mock: 'acquired-hold' };
+      G.__px.inlineHold = hold;
+      try {
+        return await fn(hold);
+      } finally {
+        G.__px.inlineHold = null;
+      }
+    });
+    const resUnheld = await midenClientProxy.buildClaimPacketCreateRequest(input);
+    expect(G.__px.withWasmClientLock).toHaveBeenCalledWith(expect.any(Function), { label: 'claim-packet-create' });
+    expect(resUnheld.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
+
+    G.__px.inlineHold = null;
+    G.__px.withWasmClientLock.mockImplementationOnce(async (fn: (hold: unknown) => Promise<unknown>) => {
+      const hold = { mock: 'acquired-consume-hold' };
+      G.__px.inlineHold = hold;
+      try {
+        return await fn(hold);
+      } finally {
+        G.__px.inlineHold = null;
+      }
+    });
+    const consumeBytes = await midenClientProxy.buildClaimPacketConsumeRequest('acc', [], new Uint8Array(32).fill(5));
+    expect(G.__px.withWasmClientLock).toHaveBeenCalledWith(expect.any(Function), { label: 'claim-packet-consume' });
+    expect(consumeBytes).toEqual(new Uint8Array([15, 16, 17]));
   });
 
   it('flag ON → buildClaimPacketCreateRequest decodes offscreen JSON + requestBytesB64 and throws on null', async () => {

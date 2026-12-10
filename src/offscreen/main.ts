@@ -808,7 +808,7 @@ const DISPATCH: Record<string, DispatchFn> = {
       assertWasmHoldCurrent(context.hold, 'in offscreen buildPswapConsumeRequest', step)
     ),
 
-  buildClaimPacketConsumeRequest: async (_context, client, accountId: string, slotsJson: string, secretB64: string) => {
+  buildClaimPacketConsumeRequest: async (context, client, accountId: string, slotsJson: string, secretB64: string) => {
     const slots = JSON.parse(slotsJson);
     let secretBytes: Uint8Array | undefined;
     if (secretB64) {
@@ -816,12 +816,20 @@ const DISPATCH: Record<string, DispatchFn> = {
       secretBytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) secretBytes[i] = bin.charCodeAt(i);
     }
-    return client.buildClaimPacketConsumeRequest(accountId, slots, secretBytes);
+    try {
+      return await client.buildClaimPacketConsumeRequest(accountId, slots, secretBytes, step =>
+        assertWasmHoldCurrent(context.hold, 'in offscreen buildClaimPacketConsumeRequest', step)
+      );
+    } finally {
+      secretBytes?.fill(0);
+    }
   },
 
-  buildClaimPacketCreateRequest: async (_context, client, inputJson: string) => {
+  buildClaimPacketCreateRequest: async (context, client, inputJson: string) => {
     const input = JSON.parse(inputJson);
-    const { requestBytes, ...rest } = await client.buildClaimPacketCreateRequest(input);
+    const { requestBytes, ...rest } = await client.buildClaimPacketCreateRequest(input, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen buildClaimPacketCreateRequest', step)
+    );
     return new TextEncoder().encode(
       JSON.stringify({
         ...rest,

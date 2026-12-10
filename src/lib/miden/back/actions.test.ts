@@ -3391,6 +3391,8 @@ describe('handleReportTelemetryEvent', () => {
 
 describe('Red Packets claim-link backend actions', () => {
   beforeEach(() => {
+    mockAssertWasmHoldCurrent.mockClear();
+    mockWithWasmClientLock.mockReset().mockImplementation(async operation => operation(mockHold));
     const storeMock = jest.requireMock('lib/miden/back/store') as { withUnlocked: jest.Mock };
     storeMock.withUnlocked.mockImplementation(async (fn: (arg: { vault: unknown }) => Promise<unknown>) =>
       fn({ vault: mockVault })
@@ -3454,5 +3456,31 @@ describe('Red Packets claim-link backend actions', () => {
     });
     expect(created.requestBytesB64).toBe(Buffer.from([1, 2, 3]).toString('base64'));
     expect(await getClaimPacketSyncHeight()).toBe(512);
+  });
+
+  it('acquires withWasmClientLock for buildClaimPacketCreate and getClaimPacketSyncHeight when inline', async () => {
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce({
+      requestBytes: new Uint8Array([1, 2, 3]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' } as never,
+      secretBundle: { packId: 'p1' } as never,
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    });
+    jest.spyOn(midenClientProxy, 'getSyncHeight').mockResolvedValueOnce(512);
+
+    await buildClaimPacketCreate({
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 0
+    });
+    expect(mockWithWasmClientLock).toHaveBeenCalledTimes(1);
+
+    await getClaimPacketSyncHeight();
+    expect(mockWithWasmClientLock).toHaveBeenCalledTimes(2);
   });
 });

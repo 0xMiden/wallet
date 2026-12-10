@@ -60,6 +60,7 @@ export interface BuildCreateRedPacketParams {
   displayDecimals?: number;
   baseUrl?: string;
   rng?: () => number;
+  assertLive?: (step?: string) => void;
 }
 
 export interface BuiltCreateRedPacketResult {
@@ -88,7 +89,8 @@ export async function buildCreateRedPacketRequest(
     displaySymbol,
     displayDecimals,
     baseUrl = DEFAULT_CLAIM_LINK_BASE_URL,
-    rng
+    rng,
+    assertLive
   } = params;
 
   if (!Number.isInteger(slotCount) || slotCount < 1 || slotCount > MAX_RED_PACKET_SLOTS) {
@@ -131,6 +133,7 @@ export async function buildCreateRedPacketRequest(
 
   const script = await loadClaimPacketScript();
   const senderAccount = await client.accounts.get(senderHex);
+  assertLive?.('after loading sender account');
 
   const slots = [];
   for (let i = 0; i < slotCount; i++) {
@@ -187,6 +190,7 @@ export async function buildCreateRedPacketRequest(
   const packId = await computePackId(approvedOutputNoteIds);
   const feeSalt = randomFeeSalt();
   const baseBuilder = await feeAwareRequestBuilder(client, senderHex, feeSalt);
+  assertLive?.('after fee-aware create request builder');
   const request = baseBuilder.withOwnOutputNotes(new NoteArray(slots.map(s => s.note))).build();
   const requestBytes = request.serialize();
   const now = Date.now();
@@ -441,6 +445,7 @@ export async function buildConsumeClaimRequestFromLink(params: {
   accountId?: string;
   slots: readonly IConsumeClaimPacketLink[];
   secretWordBytes32?: Uint8Array;
+  assertLive?: (step?: string) => void;
 }): Promise<Uint8Array> {
   if (params.slots.length === 0) {
     throw new ClaimPacketPayloadError('Cannot build consume request with zero claimPacket slots');
@@ -477,6 +482,7 @@ export async function buildConsumeClaimRequestFromLink(params: {
     params.client && params.accountId
       ? await feeAwareRequestBuilder(params.client, walletAccountIdToSdk(params.accountId).toString(), randomFeeSalt())
       : new TransactionRequestBuilder();
+  params.assertLive?.('after fee-aware consume request builder');
   const agedBuilder = typeof builder.withExpirationDelta === 'function' ? builder.withExpirationDelta(180) : builder;
   const tolerantBuilder =
     isReclaim && typeof agedBuilder.ignoreInvalidInputNotes === 'function'
@@ -536,6 +542,7 @@ export async function buildReclaimPacketRequest(params: {
     params.client && params.accountId
       ? await feeAwareRequestBuilder(params.client, walletAccountIdToSdk(params.accountId).toString(), randomFeeSalt())
       : new TransactionRequestBuilder();
+  params.assertLive?.('after fee-aware consume request builder');
   const agedBuilder = typeof builder.withExpirationDelta === 'function' ? builder.withExpirationDelta(180) : builder;
   const tolerantBuilder =
     typeof agedBuilder.ignoreInvalidInputNotes === 'function' ? agedBuilder.ignoreInvalidInputNotes() : agedBuilder;

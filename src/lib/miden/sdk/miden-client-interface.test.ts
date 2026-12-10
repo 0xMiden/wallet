@@ -6269,6 +6269,88 @@ describe('MidenClientInterface', () => {
       );
     });
   });
+
+  it('buildClaimPacketConsumeRequest frees temporary RpcClient on failure and rethrows WASM traps from notes.get', async () => {
+    const freeRpc = jest.fn();
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+        RpcClient: jest.fn(() => ({ free: freeRpc })),
+        Endpoint: jest.fn((url: string) => ({ url }))
+      }));
+      jest.doMock('lib/miden/claim-links/transport', () => ({
+        reconstructPacketSlotForReclaim: jest.fn(async () => ({ noteId: '0xn0' })),
+        importReconstructedPacketNote: jest.fn(async () => {
+          throw new Error('rpc import failed');
+        })
+      }));
+      jest.doMock('lib/miden/claim-links/lifecycle', () => ({
+        buildConsumeClaimRequestFromLink: jest.fn(),
+        buildCreateRedPacketRequest: jest.fn()
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const fake = buildFakeMidenClient({
+        notes: { get: jest.fn(async () => null) }
+      });
+      const client = await MidenClientInterface.fromClient(fake as any, 'testnet');
+      await expect(
+        client.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow('rpc import failed');
+      expect(freeRpc).toHaveBeenCalledTimes(1);
+
+      const trapClient = await MidenClientInterface.fromClient(
+        buildFakeMidenClient({
+          notes: {
+            get: jest.fn(async () => {
+              throw new WebAssembly.RuntimeError('unreachable');
+            })
+          }
+        }) as any,
+        'testnet'
+      );
+      await expect(
+        trapClient.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow(WebAssembly.RuntimeError);
+      expect(freeRpc).toHaveBeenCalledTimes(2);
+    });
+  });
 });
 
 // Vault arithmetic has its own SDK-read regressions; these fixtures isolate staged proof routing.

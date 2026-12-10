@@ -2117,6 +2117,48 @@ describe('a throw after the leaf resolved', () => {
     expect(row.status).toBe(ITransactionStatus.Failed);
   });
 
+  it('acquires withWasmClientLock around single-key inline buildClaimPacketConsumeRequest', async () => {
+    const id = 'tx-red-packet-inline-lock';
+    const slotLink = {
+      packId: 'pack-lock',
+      slotIndex: 0,
+      noteId: '0xnote0',
+      faucetId: '0xf1',
+      amount: '100',
+      senderAccountId: '0xs1',
+      serialHex: '0x01',
+      digestHex: '0x02',
+      tag: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 100,
+      isReclaim: false
+    };
+    setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x33));
+    queuedRow(id, {
+      type: 'consume',
+      noteId: slotLink.noteId,
+      noteIds: [slotLink.noteId],
+      faucetId: '0xf1',
+      amount: 100n,
+      delegateTransaction: false,
+      extraInputs: { claimPacketClaim: slotLink }
+    });
+
+    let sawHoldDuringBuild: unknown = null;
+    const buildClaimPacketConsumeRequest = jest.fn(async () => {
+      sawHoldDuringBuild = gapsHold;
+      return new Uint8Array([9, 9]);
+    });
+    const newTransaction = jest.fn(async () => ({
+      executedTransaction: () => ({ id: () => ({ toHex: () => '0xok' }) }),
+      serialize: () => new Uint8Array([])
+    }));
+
+    await runLoopAgainstOffscreen({ buildClaimPacketConsumeRequest, newTransaction });
+    expect(buildClaimPacketConsumeRequest).toHaveBeenCalledTimes(1);
+    expect(sawHoldDuringBuild).not.toBeNull();
+  });
+
   it('a loop epoch bridged-send that is already Failed still records the landed id', async () => {
     const id = 'tx-tail-epoch-already-failed';
     queuedRow(id, {

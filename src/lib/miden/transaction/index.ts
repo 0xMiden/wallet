@@ -225,7 +225,12 @@ import { isLikelyNetworkError, isPermanentHttpRejection } from '../activity/conn
 import { clearConnectivityIssue, markConnectivityIssue } from '../activity/connectivity-state';
 import { importAllNotes } from '../activity/notes';
 import { compareAccountIds } from '../activity/utils';
-import { dispatchGuardianPipeline, midenClientProxy, type SubmitGate } from '../back/miden-client-proxy';
+import {
+  dispatchGuardianPipeline,
+  midenClientProxy,
+  runsWasmInThisRealm,
+  type SubmitGate
+} from '../back/miden-client-proxy';
 import { isOperationAbortedError } from '../back/offscreen-codec';
 import { isOffscreenAvailable } from '../back/offscreen-prover';
 import { getRecoveryAction } from '../back/recovery-authorization';
@@ -2778,13 +2783,22 @@ const generateTransactionWithProvider = async (
             // across pre-submit deferrals/unlocks and is cleared on terminal status or wallet lock.
             const delegate = isReclaim ? transaction.delegateTransaction : false;
             while (true) {
+              const currentSlots = claimPacketSlots;
               const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
               try {
-                const preparedPacketBytes = await midenClientProxy.buildClaimPacketConsumeRequest(
-                  transaction.accountId,
-                  claimPacketSlots,
-                  secretBytes32
-                );
+                const buildConsume = (assertLive?: (step?: string) => void) =>
+                  midenClientProxy.buildClaimPacketConsumeRequest(
+                    transaction.accountId,
+                    currentSlots,
+                    secretBytes32,
+                    assertLive
+                  );
+                const preparedPacketBytes = runsWasmInThisRealm()
+                  ? await withWasmClientLock(
+                      hold => buildConsume(step => assertWasmHoldCurrent(hold, 'in claim-packet-consume', step)),
+                      { label: 'claim-packet-consume' }
+                    )
+                  : await buildConsume();
                 return await runStampedWriteLeaf(
                   transaction.id,
                   attempt,

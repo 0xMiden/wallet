@@ -21,7 +21,7 @@ import {
   revertGuardianEndpointAfterDiscard as revertDiscardedGuardianEndpoint
 } from 'lib/miden/back/guardian-drift';
 import { maybeStartGuardianRecovery, releaseGuardianRecoveriesOnLock } from 'lib/miden/back/guardian-recovery';
-import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
+import { midenClientProxy, runsWasmInThisRealm } from 'lib/miden/back/miden-client-proxy';
 import * as PlatformUnlock from 'lib/miden/back/platform-unlock-store';
 import {
   toFront,
@@ -64,6 +64,7 @@ import {
   uninstallRealmKeystore,
   withWasmClientLock
 } from 'lib/miden/sdk/miden-client';
+import type { AssertLive } from 'lib/miden/sdk/miden-client-interface';
 import {
   readSpendingLimit as readStoredSpendingLimit,
   saveSpendingLimit as saveStoredSpendingLimit
@@ -2118,7 +2119,13 @@ export async function deleteEphemeralClaimSecretByTxId(txId: string): Promise<vo
 
 export function buildClaimPacketCreate(input: BuildClaimPacketCreateInput): Promise<BuiltClaimPacketCreateWireResult> {
   return withUnlocked(async () => {
-    const { requestBytes, ...rest } = await midenClientProxy.buildClaimPacketCreateRequest(input);
+    const build = (assertLive?: AssertLive) => midenClientProxy.buildClaimPacketCreateRequest(input, assertLive);
+    const { requestBytes, ...rest } = runsWasmInThisRealm()
+      ? await withWasmClientLock(
+          hold => build(step => assertWasmHoldCurrent(hold, 'in buildClaimPacketCreate', step)),
+          { label: 'claim-packet-create' }
+        )
+      : await build();
     return {
       ...rest,
       requestBytesB64: u8ToB64(requestBytes)
@@ -2127,5 +2134,9 @@ export function buildClaimPacketCreate(input: BuildClaimPacketCreateInput): Prom
 }
 
 export function getClaimPacketSyncHeight(): Promise<number> {
-  return withUnlocked(() => midenClientProxy.getSyncHeight());
+  return withUnlocked(() =>
+    runsWasmInThisRealm()
+      ? withWasmClientLock(() => midenClientProxy.getSyncHeight(), { label: 'claim-packet-sync-height' })
+      : midenClientProxy.getSyncHeight()
+  );
 }

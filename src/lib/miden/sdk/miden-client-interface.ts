@@ -2362,52 +2362,69 @@ export class MidenClientInterface {
   async buildClaimPacketConsumeRequest(
     accountId: string,
     slots: readonly IConsumeClaimPacketLink[],
-    secretWordBytes32?: Uint8Array
+    secretWordBytes32?: Uint8Array,
+    assertLive: AssertLive = noAssertLive
   ): Promise<Uint8Array> {
     const rpcClient = this.network !== 'mock' ? new RpcClient(new Endpoint(getEffectiveRpcUrl())) : undefined;
-    let importedAny = false;
-    for (const link of slots) {
-      const existing = await this.client.notes.get(link.noteId).catch(() => null);
-      if (existing) continue;
-      const reconstructed = await reconstructPacketSlotForReclaim({
-        slot: {
-          index: link.slotIndex,
-          serialHex: link.serialHex,
-          digestHex: link.digestHex,
-          tag: link.tag,
-          amount: link.amount,
-          feeDustAmount: link.feeDustAmount
-        },
-        senderAccountId: link.senderAccountId,
-        faucetId: link.faucetId,
-        feeDustFaucetId: link.feeDustFaucetId,
-        reclaimHeight: link.reclaimHeight
-      });
-      await importReconstructedPacketNote({
+    try {
+      let importedAny = false;
+      for (const link of slots) {
+        const existing = await this.client.notes.get(link.noteId).catch(err => {
+          rethrowTrapOrKill(err);
+          return null;
+        });
+        assertLive('after claim packet note lookup');
+        if (existing) continue;
+        const reconstructed = await reconstructPacketSlotForReclaim({
+          slot: {
+            index: link.slotIndex,
+            serialHex: link.serialHex,
+            digestHex: link.digestHex,
+            tag: link.tag,
+            amount: link.amount,
+            feeDustAmount: link.feeDustAmount
+          },
+          senderAccountId: link.senderAccountId,
+          faucetId: link.faucetId,
+          feeDustFaucetId: link.feeDustFaucetId,
+          reclaimHeight: link.reclaimHeight
+        });
+        assertLive('after reconstructing claim packet note');
+        await importReconstructedPacketNote({
+          client: this.client,
+          reconstructed,
+          createdAtBlock: link.createdAtBlock,
+          rpcClient
+        });
+        assertLive('after importing reconstructed claim packet note');
+        importedAny = true;
+      }
+      if (importedAny && this.network === 'mock') {
+        await this.client.sync();
+        assertLive('after mock sync for claim packet consume');
+      }
+      return await buildConsumeClaimRequestFromLink({
         client: this.client,
-        reconstructed,
-        createdAtBlock: link.createdAtBlock,
-        rpcClient
+        accountId,
+        slots,
+        secretWordBytes32,
+        assertLive
       });
-      importedAny = true;
+    } finally {
+      (rpcClient as { free?: () => void } | undefined)?.free?.();
     }
-    if (importedAny && this.network === 'mock') {
-      await this.client.sync();
-    }
-    return buildConsumeClaimRequestFromLink({
-      client: this.client,
-      accountId,
-      slots,
-      secretWordBytes32
-    });
   }
 
   /**
    * Build the fee-aware create request + encrypted secret bundle against this realm's
    * canonical synced `MidenClient` so UI Extension views never open a parallel client.
    */
-  async buildClaimPacketCreateRequest(input: BuildClaimPacketCreateInput): Promise<BuiltCreateRedPacketResult> {
+  async buildClaimPacketCreateRequest(
+    input: BuildClaimPacketCreateInput,
+    assertLive: AssertLive = noAssertLive
+  ): Promise<BuiltCreateRedPacketResult> {
     const createdAtBlock = await this.client.getSyncHeight();
+    assertLive('after reading sync height for claim packet create');
     const reclaimHeight = input.blocksUntilExpiry > 0 ? createdAtBlock + input.blocksUntilExpiry : 0;
     return buildCreateRedPacketRequest({
       client: this.client,
@@ -2425,7 +2442,8 @@ export class MidenClientInterface {
       memo: input.memo,
       displaySymbol: input.displaySymbol,
       displayDecimals: input.displayDecimals,
-      baseUrl: input.baseUrl
+      baseUrl: input.baseUrl,
+      assertLive
     });
   }
 
