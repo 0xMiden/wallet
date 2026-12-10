@@ -118,13 +118,20 @@ describe('CommandPalette', () => {
     const { rerender } = render(palette());
     const input = screen.getByRole('combobox', { name: 'commandSearch' });
     fireEvent.change(input, { target: { value: 'eth' } });
+    const option = screen.getByRole('option', { name: /Ethereum/ });
+    const scrollIntoView = jest.fn();
+    option.scrollIntoView = scrollIntoView;
     fireEvent.keyDown(input, { key: 'ArrowDown' });
-    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Ethereum');
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
 
     jest.mocked(useMarketsCatalog).mockReturnValue(catalog);
     rerender(palette());
 
     expect(screen.getByRole('option', { name: /marketsPerpTicker/ })).toBeVisible();
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(input).toHaveFocus();
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(navigate).toHaveBeenCalledWith('/token-detail/faucet-eth?from=markets');
   });
