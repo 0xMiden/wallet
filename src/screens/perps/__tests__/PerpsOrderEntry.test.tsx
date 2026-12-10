@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
 import { useRewardsStore } from 'lib/rewards/store';
@@ -915,6 +916,37 @@ describe('PerpsOrderEntry', () => {
       mockRuntime.snapshot = prevSnapshot;
       useRewardsStore.getState().resetMemory();
     }
+  });
+
+  it.each([false, true])('invalidates pending agent approval on deactivation (resumed: %s)', async resume => {
+    let resolveAgent!: (address: string) => void;
+    mockEnsureAgentApproved.mockImplementationOnce(
+      () =>
+        new Promise<string>(resolve => {
+          resolveAgent = resolve;
+        })
+    );
+    const page = (active: boolean) => (
+      <PageActiveContext.Provider value={active}>
+        <PerpsOrderEntry coin="BTC" />
+      </PageActiveContext.Provider>
+    );
+    const { rerender } = render(page(true));
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    await waitFor(() => expect(mockEnsureAgentApproved).toHaveBeenCalledTimes(1));
+
+    rerender(page(false));
+    if (resume) rerender(page(true));
+    await act(async () => {
+      resolveAgent('0xagent');
+    });
+
+    expect(mockUpdateLeverage).not.toHaveBeenCalled();
+    expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(goBack).not.toHaveBeenCalled();
   });
 
   it('aborts stale Perps consent, placement, refresh, navigation, and errors across unmount, account switch, and burner switch during approveBuilderFee', async () => {

@@ -556,6 +556,42 @@ describe('PredictionsOrderEntry', () => {
     burnerErrView.unmount();
   });
 
+  it.each([false, true])('invalidates pending builder approval on deactivation (resumed: %s)', async resume => {
+    act(() => {
+      usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+    });
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    let resolveApprove!: () => void;
+    mockApproveBuilderFee.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveApprove = resolve;
+        })
+    );
+    const page = (active: boolean) => (
+      <PageActiveContext.Provider value={active}>
+        <PredictionsOrderEntry outcomeId={101} />
+      </PageActiveContext.Provider>
+    );
+    const { rerender } = render(page(true));
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    const submit = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+
+    rerender(page(false));
+    if (resume) rerender(page(true));
+    await act(async () => {
+      resolveApprove();
+    });
+
+    expect(usePredictionsStore.getState().builderFeeConsentedByAddress).toEqual({});
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('unsubscribes L2 orderBook WS on pageActive=false and re-fetches plus re-subscribes on resume (F33)', async () => {
     const { rerender, unmount } = render(
       <PageActiveContext.Provider value={true}>

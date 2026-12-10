@@ -170,6 +170,37 @@ describe('useRewardsPrivacyHidden', () => {
     expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');
   });
 
+  it('ignores a stale unhidden privacy cache while loading the stored setting', async () => {
+    await mutate(COMMAND_HIDE_BALANCES_KEY, false, { revalidate: false });
+    let resolveInitial!: (value: boolean) => void;
+    jest.mocked(fetchFromStorage).mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          resolveInitial = resolve;
+        })
+    );
+    jest.mocked(onStorageChanged).mockReturnValueOnce(Object.assign(() => {}, { attached: Promise.resolve() }));
+
+    render(<Harness />);
+    await waitFor(() => expect(fetchFromStorage).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');
+
+    await act(async () => {
+      resolveInitial(true);
+    });
+    expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');
+  });
+
+  it('honors a stored unhide even when the privacy cache still says hidden', async () => {
+    await mutate(COMMAND_HIDE_BALANCES_KEY, true, { revalidate: false });
+    jest.mocked(fetchFromStorage).mockResolvedValueOnce(false);
+    jest.mocked(onStorageChanged).mockReturnValueOnce(Object.assign(() => {}, { attached: Promise.resolve() }));
+
+    render(<Harness />);
+    expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');
+    await waitFor(() => expect(screen.getByTestId('privacy-val')).toHaveTextContent('false'));
+  });
+
   it('updates mounted Rewards consumers when Command putToStorage toggles off-extension', async () => {
     mockIsExt = false;
     mockMemStore[COMMAND_HIDE_BALANCES_KEY] = false;

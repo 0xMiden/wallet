@@ -837,6 +837,16 @@ describe('usePredictionsRuntime', () => {
         await Promise.resolve();
       });
       await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(3));
+
+      mockFetchSettledOutcomes.mockResolvedValue({
+        101: { ...settled101, settledAt: 1_700_000_001 }
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(4));
       hook.unmount();
     } finally {
       ingestSpy.mockRestore();

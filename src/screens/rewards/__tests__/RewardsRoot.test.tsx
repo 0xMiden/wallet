@@ -330,6 +330,20 @@ describe('RewardsRoot & satellite components', () => {
     expect(hydrateSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the Mainnet notice without hydrating Rewards on a cold Testnet mount', () => {
+    mockNetworkId = 'testnet';
+    const hydrate = jest.fn(async () => {});
+    seedStore({ hydrated: false });
+    useRewardsStore.setState({ hydrate });
+
+    render(<RewardsRoot />);
+
+    expect(hydrate).not.toHaveBeenCalled();
+    expect(mockRefresh).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('rewards-loading-skeleton')).not.toBeInTheDocument();
+    expect(screen.getByTestId('rewards-mainnet-notice')).toBeInTheDocument();
+  });
+
   it('stays completely silent on trading fee discounts, bps, and Est. Fees Saved when maxBuilderFeeBps === 0', () => {
     seedStore();
     render(<RewardsRoot />);
@@ -582,6 +596,48 @@ describe('RewardsRoot & satellite components', () => {
       </>
     );
     expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+  });
+
+  it('dispatches a queued quest claim once when its button is clicked twice', async () => {
+    seedStore({
+      quests: makeQuests().map(quest =>
+        quest.id === 'wk-send-1' ? { ...quest, completed: true, claimed: false, current: 1 } : quest
+      )
+    });
+    let resolveFirst!: (ok: boolean) => void;
+    mockClaimQuest.mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          resolveFirst = resolve;
+        })
+    );
+
+    render(<RewardsRoot />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+    const queuedClaim = screen.getByTestId('rewards-claim-quest-wk-send-1');
+    fireEvent.click(queuedClaim);
+    fireEvent.click(queuedClaim);
+
+    await act(async () => {
+      resolveFirst(true);
+    });
+
+    expect(mockClaimQuest.mock.calls.filter(([key]) => key === '2026-W42:wk-send-1')).toHaveLength(1);
+  });
+
+  it.each(['Testnet', 'disabled Rewards'])('does not hydrate Rewards during %s', scenario => {
+    mockNetworkId = scenario === 'Testnet' ? 'testnet' : 'mainnet';
+    mockRewardsEnabled = scenario !== 'disabled Rewards';
+    seedStore({ hydrated: false });
+    const hydrate = jest.spyOn(useRewardsStore.getState(), 'hydrate').mockResolvedValue(undefined);
+    try {
+      render(<RewardsRoot />);
+      expect(hydrate).not.toHaveBeenCalled();
+      expect(mockRefresh).not.toHaveBeenCalled();
+      expect(screen.getByTestId('rewards-mainnet-notice')).toBeInTheDocument();
+    } finally {
+      hydrate.mockRestore();
+    }
   });
 
   it('serializes concurrent quest claims so overlapping claims do not double-count one tier-up or shield grant', async () => {
