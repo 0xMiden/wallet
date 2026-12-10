@@ -1,9 +1,10 @@
 import React from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
-import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
@@ -122,6 +123,35 @@ describe('HomeWatchlistStrip', () => {
 
     render(<HomeWatchlistStrip />);
     expect(screen.getByTestId('home-watchlist-card-spot:faucet-miden')).toHaveTextContent('••••••');
+  });
+
+  it('clears Home watchlist cards on an account change while the next hydration is pending', () => {
+    const account = {
+      publicKey: 'acct-home-first',
+      name: 'First account',
+      type: WalletType.OnChain,
+      isPublic: true,
+      hdIndex: 0,
+      authScheme: 'falcon'
+    };
+    const hydrate = jest.fn(() => new Promise<void>(() => undefined));
+    const networkScope = getEffectiveNetworkName();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: account as never });
+    useMarketsWatchlistStore.setState({
+      hydrated: true,
+      storageKey: buildWatchlistStorageKey(account.publicKey, networkScope),
+      items: [{ key: 'spot:faucet-miden', kind: 'spot', id: 'faucet-miden', addedAt: 1000 }],
+      hydrate
+    });
+    render(<HomeWatchlistStrip />);
+    expect(screen.getByTestId('home-watchlist-card-spot:faucet-miden')).toBeInTheDocument();
+
+    const nextAccount = { ...account, publicKey: 'acct-home-second' };
+    act(() => useWalletStore.setState({ currentAccount: nextAccount as never }));
+
+    expect(useMarketsWatchlistStore.getState().items).toEqual([]);
+    expect(hydrate).toHaveBeenCalledWith({ accountPublicKey: nextAccount.publicKey, networkScope });
+    expect(screen.queryByTestId('home-watchlist-strip')).not.toBeInTheDocument();
   });
 
   it('hydrates scoped watchlist only when wallet is Ready with currentAccount and renders nothing while empty', () => {
