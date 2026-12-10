@@ -12,6 +12,12 @@ export function formatSignedUsd(value: number | string, decimals = 2): string {
   return `${sign}$${Math.abs(num).toFixed(decimals)}`;
 }
 
+export function formatGroupedSignedUsd(value: number): string {
+  if (!Number.isFinite(value)) return '$0.00';
+  const sign = value >= 0 ? '+' : '-';
+  return `${sign}${formatUsdDisplay(Math.abs(value).toFixed(2), { formatting: 'fixed' })}`;
+}
+
 export function formatSignedPct(value: number | string, decimals = 2): string {
   const num = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(num)) return '0.00%';
