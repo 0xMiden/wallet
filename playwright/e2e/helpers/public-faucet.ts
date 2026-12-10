@@ -418,7 +418,10 @@ export async function fundFreshGuardianThroughUi(page: Page, network: string, ou
       .or(page.getByTestId('command-activity-button'))
       .click({ timeout: 10_000 });
     await page.waitForURL(/#\/history/, { timeout: 10_000 });
-    await page.getByTestId('page-back').click({ timeout: 10_000 });
+    await page
+      .getByTestId('page-back')
+      .or(page.getByTestId('command-workbench').getByRole('button', { name: 'Back', exact: true }))
+      .click({ timeout: 10_000 });
     await page.waitForURL(/#\/$/, { timeout: 10_000 });
     await screenshot('public-faucet-navigation-responsive');
     const deadline = Date.now() + 240_000;
