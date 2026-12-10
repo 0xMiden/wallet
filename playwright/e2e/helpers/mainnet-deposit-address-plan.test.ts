@@ -22,6 +22,7 @@ import {
   parseRelayEstimate,
   parseRelayHealth,
   planDepositAddressLegs,
+  pollRelayedArrivals,
   relayedBatchFacts,
   relayFeeCapMicros,
   relayFeeCheckApplies,
@@ -413,5 +414,68 @@ describe('depositAddressMoneyProblems', () => {
     expect(depositAddressMoneyProblems({ mode: 'sponsor', typed: 100n, fee: 1n, bridged: 99n, residue: 0n })).toEqual([
       'a sponsor-mode batch paid a fee of 1'
     ]);
+  });
+});
+
+describe('pollRelayedArrivals', () => {
+  /** A fake clock that only `sleep` moves, and a row reader that answers from a script per row. */
+  function effects(
+    phases: Record<string, (read: number) => { phase?: string; error?: string }>,
+    claims: number[] = []
+  ) {
+    let clock = 0;
+    let claimCalls = 0;
+    const reads: Record<string, number> = {};
+    return {
+      reads,
+      effects: {
+        now: () => clock,
+        sync: async () => undefined,
+        claim: async () => {
+          claimCalls += 1;
+          if (claims.includes(claimCalls)) throw new Error('a pending note did not drain');
+        },
+        readRow: async (rowId: string) => {
+          reads[rowId] = (reads[rowId] ?? 0) + 1;
+          const script = phases[rowId];
+          if (script === undefined) throw new Error(`No script for the row ${rowId}`);
+          return script(reads[rowId]);
+        },
+        sleep: async (ms: number) => {
+          clock += ms;
+        }
+      }
+    };
+  }
+
+  it('reads every row on each pass, so a slow first leg does not starve a later one', async () => {
+    const { effects: fx } = effects({ slow: () => ({ phase: 'claiming' }), fast: () => ({ phase: 'received' }) });
+    const result = await pollRelayedArrivals(['slow', 'fast'], { deadline: 60_000, pollMs: 30_000 }, fx);
+    expect(result.get('fast')).toEqual({ status: 'arrived' });
+    expect(result.get('slow')).toEqual({ status: 'unobserved' });
+  });
+
+  it('reads each row once more after the deadline', async () => {
+    const { effects: fx, reads } = effects({ late: read => ({ phase: read >= 3 ? 'received' : 'claiming' }) });
+    const result = await pollRelayedArrivals(['late'], { deadline: 60_000, pollMs: 30_000 }, fx);
+    expect(result.get('late')).toEqual({ status: 'arrived' });
+    expect(reads.late).toBe(3);
+  });
+
+  it('takes a claim that throws as no note yet', async () => {
+    const { effects: fx } = effects({ row: read => ({ phase: read >= 2 ? 'received' : 'claiming' }) }, [1]);
+    const result = await pollRelayedArrivals(['row'], { deadline: 60_000, pollMs: 30_000 }, fx);
+    expect(result.get('row')).toEqual({ status: 'arrived' });
+  });
+
+  it('ends the wait of a failed row and reads it no more', async () => {
+    const { effects: fx, reads } = effects({
+      failed: () => ({ phase: 'failed', error: 'the claim was refused' }),
+      other: read => ({ phase: read >= 2 ? 'received' : 'claiming' })
+    });
+    const result = await pollRelayedArrivals(['failed', 'other'], { deadline: 120_000, pollMs: 30_000 }, fx);
+    expect(result.get('failed')).toEqual({ status: 'failed', error: 'the claim was refused' });
+    expect(result.get('other')).toEqual({ status: 'arrived' });
+    expect(reads.failed).toBe(1);
   });
 });

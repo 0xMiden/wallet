@@ -52,6 +52,7 @@ import {
   parseRelayEstimate,
   parseRelayHealth,
   planDepositAddressLegs,
+  pollRelayedArrivals,
   relayedBatchFacts,
   relayFeeCapMicros,
   relayFeeCheckApplies,
@@ -587,19 +588,37 @@ test('bridges one inbound leg of each relay route through the deposit address', 
   writeFileSync(`${CHECKPOINT}.done.ready`, '', { mode: 0o600 });
 
   // 3. The arrival on Miden of every leg that reached the relay tonight.
-  const arrivalDeadline = Date.now() + ARRIVAL_MS;
+  const arrivals = await pollRelayedArrivals(
+    [...receiveRows.values()],
+    { deadline: Date.now() + ARRIVAL_MS, pollMs: POLL_MS },
+    {
+      now: Date.now,
+      sync: () => walletA.triggerSync(true),
+      claim: () => walletA.claimAllNotes(),
+      readRow: async rowId => {
+        const { phase, error, displayMessage } = await bridgeReceiveState(walletA, rowId);
+        return { phase, error: error ?? displayMessage };
+      },
+      sleep
+    }
+  );
   for (const [hash, rowId] of receiveRows) {
     const entry = night.legs.find(item => item.fundingHash === hash);
-    let phase: string | undefined;
-    while (phase !== 'received' && Date.now() < arrivalDeadline) {
-      await walletA.triggerSync(true);
-      await walletA.claimAllNotes();
-      phase = (await bridgeReceiveState(walletA, rowId)).phase;
-      if (phase !== 'received') await sleep(POLL_MS);
+    const arrival = arrivals.get(rowId);
+    if (arrival?.status === 'arrived') {
+      save(updateDepositLeg(checkpoint, hash, { phase: 'complete', outcome: 'arrived' }));
+      if (entry) entry.outcome = 'arrived';
+    } else if (arrival?.status === 'failed') {
+      // A failed receive row is the wallet's failure, which fails the night. The leg stays `relayed`: the batch moved
+      // the funds, and the next night's recovery checks the relay address.
+      save(updateDepositLeg(checkpoint, hash, { outcome: 'wallet-failure' }));
+      if (entry) {
+        entry.outcome = 'wallet-failure';
+        entry.problems = [...(entry.problems ?? []), `the receive row failed: ${arrival.error ?? 'no message'}`];
+      }
+    } else if (entry) {
+      entry.outcome = 'arrival-unobserved';
     }
-    const arrived = phase === 'received';
-    if (arrived) save(updateDepositLeg(checkpoint, hash, { phase: 'complete', outcome: 'arrived' }));
-    if (entry) entry.outcome = arrived ? 'arrived' : 'arrival-unobserved';
     record();
   }
 

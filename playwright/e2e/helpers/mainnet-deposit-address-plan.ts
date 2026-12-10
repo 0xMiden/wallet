@@ -433,3 +433,45 @@ export function depositAddressMoneyProblems(args: {
   }
   return problems;
 }
+
+export type RelayedArrival = { status: 'arrived' } | { status: 'unobserved' } | { status: 'failed'; error?: string };
+
+export interface RelayedArrivalEffects {
+  now: () => number;
+  sync: () => Promise<void>;
+  claim: () => Promise<void>;
+  readRow: (rowId: string) => Promise<{ phase?: string; error?: string }>;
+  sleep: (ms: number) => Promise<void>;
+}
+
+/**
+ * Waits for the receive rows of all relayed legs together, until `deadline`. Each pass syncs, claims and reads every
+ * row that is not settled; a claim that fails means there is no note yet. A `received` or `failed` row is settled and
+ * is not read again. The pass that starts at or after the deadline is the last.
+ */
+export async function pollRelayedArrivals(
+  rowIds: readonly string[],
+  { deadline, pollMs }: { deadline: number; pollMs: number },
+  effects: RelayedArrivalEffects
+): Promise<Map<string, RelayedArrival>> {
+  const arrivals = new Map<string, RelayedArrival>(rowIds.map(rowId => [rowId, { status: 'unobserved' }]));
+  const open = new Set(rowIds);
+  while (open.size > 0) {
+    const last = effects.now() >= deadline;
+    await effects.sync();
+    try {
+      await effects.claim();
+    } catch {
+      // No note yet: the next pass claims again.
+    }
+    for (const rowId of open) {
+      const { phase, error } = await effects.readRow(rowId);
+      if (phase !== 'received' && phase !== 'failed') continue;
+      arrivals.set(rowId, phase === 'received' ? { status: 'arrived' } : { status: 'failed', error });
+      open.delete(rowId);
+    }
+    if (last) break;
+    if (open.size > 0) await effects.sleep(pollMs);
+  }
+  return arrivals;
+}
