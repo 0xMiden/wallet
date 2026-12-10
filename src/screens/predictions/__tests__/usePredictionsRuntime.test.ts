@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import { usePredictionsStore } from 'lib/predictions/store';
+import { rewardsEngine } from 'lib/rewards/engine';
 
 import { usePredictionsRuntime } from '../usePredictionsRuntime';
 
@@ -106,6 +107,7 @@ const mockFetchCh = jest.fn().mockResolvedValue({
 const mockFetchOpenOrders = jest.fn().mockResolvedValue([]);
 const mockReconcilePendingOrders = jest.fn().mockResolvedValue(undefined);
 const mockFetchUserFillsByTime = jest.fn().mockResolvedValue([]);
+const mockFetchSettledOutcomes = jest.fn().mockResolvedValue({});
 
 const createdClients: Array<{ venueId: string }> = [];
 const mockCreateVenueClient = jest.fn();
@@ -120,7 +122,7 @@ jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
       fetchFrontendOpenOrders: mockFetchOpenOrders,
       reconcilePendingOrders: mockReconcilePendingOrders,
       fetchUserRole: jest.fn().mockResolvedValue('user'),
-      fetchSettledOutcomesForHoldings: jest.fn().mockResolvedValue({}),
+      fetchSettledOutcomesForHoldings: mockFetchSettledOutcomes,
       fetchUserFillsByTime: mockFetchUserFillsByTime,
       getWsConnection: () => ({ reset: mockResetWs }),
       ...(mockDispose ? { dispose: mockDispose } : {})
@@ -143,6 +145,7 @@ describe('usePredictionsRuntime', () => {
     });
     mockFetchOpenOrders.mockResolvedValue([]);
     mockFetchUserFillsByTime.mockResolvedValue([]);
+    mockFetchSettledOutcomes.mockResolvedValue({});
     createdClients.length = 0;
     mockDispose = undefined;
     act(() => {
@@ -152,7 +155,8 @@ describe('usePredictionsRuntime', () => {
         activeBurnerIndex: 0,
         burnerSnapshots: {},
         markets: [],
-        questionGroups: []
+        questionGroups: [],
+        settledOutcomes: {}
       });
     });
   });
@@ -642,6 +646,121 @@ describe('usePredictionsRuntime', () => {
       hook.unmount();
     } finally {
       jest.useRealTimers();
+    }
+  });
+
+  it('ingests newly discovered settled holdings on first refresh with empty fills and even when fetchUserFillsByTime rejects', async () => {
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(() => {});
+    const settled101 = {
+      outcomeId: 101,
+      settledPxBySide: ['1', '0'] as [string, string],
+      settleFractionSide0: 1,
+      winningSide: 0 as const,
+      settledAt: 1700000000
+    };
+    mockFetchSpot.mockResolvedValue({
+      balances: [
+        { coin: 'USDC', token: 0, total: '20', hold: '0' },
+        { coin: '+1010', token: 1010, total: '15', hold: '0' }
+      ]
+    });
+    mockFetchSettledOutcomes.mockResolvedValue({ 101: settled101 });
+    mockFetchUserFillsByTime.mockResolvedValueOnce([]);
+
+    try {
+      const hook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      expect(ingestSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: 'mid1acct',
+          burnerAddress: '0x1111111111111111111111111111111111111111',
+          fills: [],
+          holdings: [expect.objectContaining({ outcomeId: 101, shares: '15' })],
+          settledOutcomes: expect.objectContaining({ 101: expect.objectContaining({ outcomeId: 101 }) })
+        })
+      );
+      hook.unmount();
+
+      // Also when fetchUserFillsByTime rejects on a fresh discovery (account switch to clear alert session):
+      ingestSpy.mockClear();
+      mockFetchUserFillsByTime.mockClear();
+      mockAccountPublicKey = 'mid1other';
+      act(() => {
+        usePredictionsStore.setState({ settledOutcomes: {}, burnerSnapshots: {} });
+      });
+      mockFetchSettledOutcomes.mockResolvedValue({ 101: settled101 });
+      mockFetchUserFillsByTime.mockRejectedValueOnce(new Error('fills network blip'));
+
+      const hook2 = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      expect(ingestSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: 'mid1other',
+          fills: [],
+          settledOutcomes: expect.objectContaining({ 101: expect.objectContaining({ outcomeId: 101 }) })
+        })
+      );
+      hook2.unmount();
+
+      // Unmounting while fetchUserFillsByTime is pending and later rejects must not ingest stale settlement
+      ingestSpy.mockClear();
+      mockFetchUserFillsByTime.mockClear();
+      mockAccountPublicKey = 'mid1third';
+      act(() => {
+        usePredictionsStore.setState({ settledOutcomes: {}, burnerSnapshots: {} });
+      });
+      let rejectFillsUnmount!: (err: Error) => void;
+      mockFetchUserFillsByTime.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFillsUnmount = reject;
+          })
+      );
+      const hook3 = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+      hook3.unmount();
+      await act(async () => {
+        rejectFillsUnmount(new Error('aborted on unmount'));
+        await Promise.resolve();
+      });
+      expect(ingestSpy).not.toHaveBeenCalled();
+
+      // Non-empty live fill still delivers fills to rewardsEngine alongside holdings/settlements
+      ingestSpy.mockClear();
+      mockFetchUserFillsByTime.mockClear();
+      mockAccountPublicKey = 'mid1fourth';
+      act(() => {
+        usePredictionsStore.setState({ settledOutcomes: {}, burnerSnapshots: {} });
+      });
+      mockFetchSettledOutcomes.mockResolvedValue({});
+      const liveFill = {
+        coin: '#1010',
+        px: '0.6',
+        sz: '10',
+        side: 'B' as const,
+        time: Date.now() + 5_000,
+        hash: '0xfill',
+        tid: 1,
+        oid: 1,
+        fee: '0.01',
+        feeToken: 'USDC',
+        startPosition: '0',
+        dir: 'Open Long',
+        closedPnl: '0',
+        crossed: true
+      };
+      mockFetchUserFillsByTime.mockResolvedValueOnce([liveFill]);
+      const hook4 = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      expect(ingestSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: 'mid1fourth',
+          fills: [liveFill]
+        })
+      );
+      hook4.unmount();
+    } finally {
+      ingestSpy.mockRestore();
     }
   });
 });

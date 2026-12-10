@@ -412,6 +412,14 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
             if (heldOutcomeIds.length > 0 && Object.keys(result.settledOutcomes).length > 0) {
               session.monitor.evaluateSettlements(result.settledOutcomes, heldOutcomeIds);
             }
+            const settledOutcomes = {
+              ...usePredictionsStore.getState().settledOutcomes,
+              ...result.settledOutcomes
+            };
+            const hasSettledHolding = result.snapshot.holdings.some(
+              h => Number(h.shares) > 0 && Boolean(settledOutcomes[h.outcomeId])
+            );
+            let liveFills: Awaited<ReturnType<typeof venueEntry.client.fetchUserFillsByTime>> = [];
             const addrKey = burner.address.toLowerCase();
             if (!session.inFlightFillBurners.has(addrKey)) {
               session.inFlightFillBurners.add(addrKey);
@@ -432,31 +440,35 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
                 ) {
                   return;
                 }
-                const liveFills = fills.filter(f => f.time >= session.alertSinceMs);
-                const hasSettledHolding = result.snapshot.holdings.some(
-                  h => Number(h.shares) > 0 && Boolean(latestStore.settledOutcomes[h.outcomeId])
-                );
+                liveFills = fills.filter(f => f.time >= session.alertSinceMs);
                 if (liveFills.length > 0) {
                   const maxTime = liveFills.reduce((max, item) => Math.max(max, item.time), sinceMs);
                   session.sinceByBurner.set(addrKey, maxTime + 1);
                   session.monitor.evaluateFills(liveFills);
-                }
-                if (liveFills.length > 0 || hasSettledHolding) {
-                  rewardsEngine.ingestPredictionsSnapshot({
-                    accountId: accountPublicKey,
-                    burnerAddress: burner.address,
-                    fills: liveFills,
-                    holdings: result.snapshot.holdings,
-                    settledOutcomes: latestStore.settledOutcomes,
-                    isTestnet: predictionsConfig?.isTestnet !== false,
-                    minOrderNotionalUsd: predictionsConfig?.minOrderNotionalUsd
-                  });
                 }
               } catch {
                 // Non-fatal alert poll error
               } finally {
                 session.inFlightFillBurners.delete(addrKey);
               }
+            }
+            if (
+              !venueEntry.disposed &&
+              !sharedController.signal.aborted &&
+              activeAlertSession === session &&
+              accountPublicKeyRef.current === accountPublicKey &&
+              venueEntry.snapshotGen.get(flightKey) === gen &&
+              (liveFills.length > 0 || hasSettledHolding)
+            ) {
+              rewardsEngine.ingestPredictionsSnapshot({
+                accountId: accountPublicKey,
+                burnerAddress: burner.address,
+                fills: liveFills,
+                holdings: result.snapshot.holdings,
+                settledOutcomes,
+                isTestnet: predictionsConfig?.isTestnet !== false,
+                minOrderNotionalUsd: predictionsConfig?.minOrderNotionalUsd
+              });
             }
           }
         } finally {
