@@ -16,7 +16,7 @@ jest.mock('../sdk/helpers', () => ({
 }));
 
 // The reclaim of the account's own order note: 70 offered, sent by the account itself.
-function reclaimOfOrderNote(): TransactionResult {
+function reclaimOfOrderNote(noteId = 'order-note'): TransactionResult {
   const result: TransactionResult = Object.create(null);
   Object.assign(result, {
     executedTransaction: () => ({
@@ -25,7 +25,7 @@ function reclaimOfOrderNote(): TransactionResult {
         notes: () => [
           {
             note: () => ({
-              id: () => ({ toString: () => 'order-note' }),
+              id: () => ({ toString: () => noteId }),
               metadata: () => ({ sender: () => 'account', noteType: () => 0 }),
               assets: () => ({ fungibleAssets: () => [{ faucetId: () => 'offer', amount: () => 70n }] })
             })
@@ -252,6 +252,73 @@ it('purges ephemeral claim secret and marks claimPacket slot claimed when Red Pa
   const updatedPack = await Repo.claimPackets.get('pack-c1');
   expect(updatedPack?.slots[0]?.status).toBe('claimed');
   expect((await Repo.transactions.get('claim-row'))?.displayMessage).toBe('Red Packet claimed');
+});
+
+it('stamps only executed inputs when completing a partial Red Packet reclaim', async () => {
+  const packId = 'pack-partial-reclaim';
+  const consumedNoteId = `0x${'b'.repeat(64)}`;
+  const skippedNoteId = `0x${'a'.repeat(64)}`;
+  const claimPacketReclaimSlots = [skippedNoteId, consumedNoteId].map((noteId, slotIndex) => ({
+    packId,
+    slotIndex,
+    noteId,
+    faucetId: 'offer',
+    amount: '70',
+    senderAccountId: 'account',
+    serialHex: '0x01',
+    digestHex: '0x02',
+    tag: slotIndex + 1,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    isReclaim: true
+  }));
+  await Repo.transactions.add({
+    id: 'partial-reclaim-row',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.GeneratingTransaction,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: { claimPacketReclaimSlots }
+  });
+  await Repo.claimPackets.put({
+    packId,
+    role: 'sent',
+    mode: 'group',
+    network: 'testnet',
+    senderAccountId: 'account',
+    faucetId: 'offer',
+    totalAmount: '140',
+    slotCount: 2,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    createdAt: 1,
+    updatedAt: 1,
+    slots: claimPacketReclaimSlots.map(link => ({
+      index: link.slotIndex,
+      noteId: link.noteId,
+      nullifier: '',
+      serialHex: link.serialHex,
+      digestHex: link.digestHex,
+      tag: link.tag,
+      amount: link.amount,
+      status: 'unclaimed'
+    }))
+  });
+
+  await completeConsumeTransaction('partial-reclaim-row', reclaimOfOrderNote(consumedNoteId));
+
+  expect((await Repo.claimPackets.get(packId))?.slots).toEqual([
+    expect.objectContaining({ noteId: skippedNoteId, status: 'unclaimed' }),
+    expect.objectContaining({ noteId: consumedNoteId, status: 'reclaimed', txId: 'chain-tx' })
+  ]);
+  expect(await Repo.transactions.get('partial-reclaim-row')).toMatchObject({
+    status: ITransactionStatus.Completed,
+    extraInputs: {
+      claimPacketReclaimSlots,
+      claimPacketReclaimSettlement: { packId, noteIds: [consumedNoteId] }
+    }
+  });
 });
 
 it('upserts settled fallback slot 1 as claimed while removing superseded pending slot 0 and survives backup/import', async () => {

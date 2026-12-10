@@ -144,6 +144,52 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertNil(ClaimPayloadCodec.decodeBytes(overflowData, canonicalUrl: "https://bread.miden.xyz/claim#v=1&p=overflow"))
     }
 
+    func testSelectedMessageHandoffPreservesPayloadAndFallbackOrder() throws {
+        for fragment in [Self.tsGoldenGroupFragment, Self.tsGoldenIndividualFragment] {
+            let canonical = "https://bread.miden.xyz/claim\(fragment)"
+            let selected = try XCTUnwrap(URL(string: "\(canonical)&source=messages-fixture"))
+            let decoded = try XCTUnwrap(ClaimPayloadCodec.parseUrl(selected.absoluteString))
+
+            XCTAssertEqual(decoded.handoffURLs(selectedMessageURL: selected).map(\.absoluteString), [
+                canonical,
+                "com.miden.wallet://claim\(fragment)",
+                selected.absoluteString,
+            ])
+        }
+    }
+
+    func testInsertionRejectsAStalePacketAfterRemovalOrExpiry() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rp-insert-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = AppGroupRedPacketStore(baseDirectory: tempDir)
+        let packet = StagedRedPacket(
+            id: "fixture:0",
+            packId: "fixture",
+            shareUrl: "https://bread.miden.xyz/claim\(Self.tsGoldenGroupFragment)",
+            mode: "group",
+            network: "testnet",
+            slotCount: 3,
+            slotIndex: 0,
+            amountDisplay: "3",
+            symbol: "USDCx",
+            memo: "Gift",
+            hasFeeDust: true,
+            createdAtEpochSec: 1_000,
+            expiresAtEpochSec: 1_100
+        )
+
+        try store.stage(packet, now: 1_000)
+        let captured = try XCTUnwrap(store.listActive(now: 1_050).first)
+        XCTAssertEqual(store.packetForInsertion(captured, now: 1_050), packet)
+
+        store.remove(id: packet.id, now: 1_075)
+        XCTAssertNil(store.packetForInsertion(captured, now: 1_075))
+
+        try store.stage(packet, now: 1_080)
+        XCTAssertEqual(store.packetForInsertion(captured, now: 1_099), packet)
+        XCTAssertNil(store.packetForInsertion(captured, now: 1_100))
+    }
+
     func testAppGroupStorePersistsPrunesByTtlAndWipesCleanly() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rp-store-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tempDir) }

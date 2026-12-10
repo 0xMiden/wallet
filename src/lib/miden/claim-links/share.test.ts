@@ -81,6 +81,10 @@ const LINK = encodeClaimLinkUrl({
 });
 
 describe('claim-links Level-1 messenger share engine', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   beforeEach(() => {
     mockIsMobile.mockReturnValue(false);
     mockIsIOS.mockReturnValue(false);
@@ -149,21 +153,20 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(android.system).toBe(true);
   });
 
-  it('shares via native plugin on mobile, web links on desktop, and redacts secrets on errors', async () => {
+  it('shares via native plugin on mobile and falls back to the system sheet or clipboard', async () => {
     const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
 
     // iMessage blocked on non-iOS
     expect(await shareRedPacket('imessage', { url: LINK })).toEqual({ shared: false, method: 'imessage' });
     expect(await shareRedPacket('qr', { url: LINK })).toEqual({ shared: true, method: 'qr' });
 
-    // Web copy + Telegram + WhatsApp
     expect(await shareRedPacket('copy', { url: LINK })).toEqual({ shared: true, method: 'copy' });
     expect(await shareRedPacket('telegram', { url: LINK, amountDisplay: '3', symbol: 'USDCx' })).toEqual({
       shared: true,
-      method: 'telegram'
+      method: 'copy-fallback'
     });
-    expect(await shareRedPacket('whatsapp', { url: LINK })).toEqual({ shared: true, method: 'whatsapp' });
-    expect(openSpy).toHaveBeenCalledTimes(2);
+    expect(await shareRedPacket('whatsapp', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
+    expect(openSpy).not.toHaveBeenCalled();
 
     // Signal falls back cleanly on web to navigator.share -> clipboard on unsupported error, but stops on cancel
     const navShare = jest.fn(async () => undefined);
@@ -223,8 +226,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockShareToMessenger.mockRejectedValue(new Error(`failed for ${LINK}`));
     await shareRedPacket('telegram', { url: LINK });
-    expect(warnSpy.mock.calls[0]?.[1]).toContain('[REDACTED]');
-    expect(warnSpy.mock.calls[0]?.[1]).not.toContain('p=');
+    expect(warnSpy.mock.calls[0]).toEqual([expect.stringContaining('native shareToMessenger failed')]);
 
     expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'system' });
     mockSharePlugin.mockRejectedValueOnce(new Error('Share canceled'));
@@ -236,7 +238,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     openSpy.mockRestore();
   });
 
-  it('stages and clears App Group packets only on iOS and redacts plugin errors', async () => {
+  it('stages and clears App Group packets only on iOS and logs fixed diagnostics on failure', async () => {
     mockIsIOS.mockReturnValue(false);
     expect(await stagePacketForIMessage({ url: LINK })).toBe(false);
     await clearStagedIMessagePackets();
@@ -254,7 +256,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockStagePacket.mockRejectedValueOnce(new Error(`fail ${LINK}`));
     expect(await stagePacketForIMessage({ url: LINK })).toBe(false);
-    expect(warnSpy.mock.calls[0]?.[1]).toContain('[REDACTED]');
+    expect(warnSpy.mock.calls[0]).toEqual([expect.stringContaining('stagePacketForIMessage failed')]);
 
     mockClearStagedPackets.mockRejectedValueOnce(new Error('wipe err'));
     await clearStagedIMessagePackets();
@@ -272,38 +274,67 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     mockUnstagePacket.mockRejectedValueOnce(new Error(`unstage fail ${LINK}`));
     await unstageIMessagePacket('pack-2');
-    expect(warnSpy.mock.calls.at(-1)?.[1]).toContain('[REDACTED]');
+    expect(warnSpy.mock.calls.at(-1)).toEqual([expect.stringContaining('unstageIMessagePacket failed')]);
     warnSpy.mockRestore();
   });
 
-  it('uses openUrlInNewTab on Extension and Tauri shell open on Desktop, falling back on errors', async () => {
+  it('uses confirmed platform openers and reports the real fallback result when either opener rejects', async () => {
     const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
-    mockIsExtension.mockReturnValue(true);
-    expect(await shareRedPacket('telegram', { url: LINK })).toEqual({ shared: true, method: 'telegram' });
-    expect(mockOpenUrlInNewTab).toHaveBeenCalledWith(expect.stringContaining('https://t.me/share/url?'));
-    expect(openSpy).not.toHaveBeenCalled();
+    try {
+      mockIsExtension.mockReturnValue(true);
+      expect(await shareRedPacket('telegram', { url: LINK })).toEqual({ shared: true, method: 'telegram' });
+      expect(mockOpenUrlInNewTab).toHaveBeenCalledWith(expect.stringContaining('https://t.me/share/url?'));
 
-    mockOpenUrlInNewTab.mockRejectedValueOnce(new Error(`tab fail ${LINK}`));
-    expect(await shareRedPacket('telegram', { url: LINK })).toEqual({ shared: true, method: 'telegram' });
-    expect(warnSpy.mock.calls.at(-1)?.[1]).toContain('[REDACTED]');
-    expect(openSpy).toHaveBeenCalledTimes(1);
+      mockOpenUrlInNewTab.mockRejectedValueOnce(new Error('tab failed'));
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+      expect(await shareRedPacket('telegram', { url: LINK })).toEqual({ shared: false, method: 'copy-fallback' });
 
-    mockIsExtension.mockReturnValue(false);
-    mockIsDesktop.mockReturnValue(true);
-    expect(await shareRedPacket('whatsapp', { url: LINK })).toEqual({ shared: true, method: 'whatsapp' });
-    expect(mockTauriInvoke).toHaveBeenCalledWith('plugin:shell|open', {
-      path: expect.stringContaining('https://wa.me/?text=')
-    });
+      mockIsExtension.mockReturnValue(false);
+      mockIsDesktop.mockReturnValue(true);
+      expect(await shareRedPacket('whatsapp', { url: LINK })).toEqual({ shared: true, method: 'whatsapp' });
+      expect(mockTauriInvoke).toHaveBeenCalledWith('plugin:shell|open', {
+        path: expect.stringContaining('https://wa.me/?text=')
+      });
 
-    mockTauriInvoke.mockRejectedValueOnce(new Error(`desktop fail ${LINK}`));
-    expect(await shareRedPacket('whatsapp', { url: LINK })).toEqual({ shared: true, method: 'whatsapp' });
-    expect(warnSpy.mock.calls.at(-1)?.[1]).toContain('[REDACTED]');
-    expect(openSpy).toHaveBeenCalledTimes(2);
+      mockTauriInvoke.mockRejectedValueOnce(new Error('shell failed'));
+      const nativeShare = jest.fn(async () => undefined);
+      Object.defineProperty(navigator, 'share', { configurable: true, value: nativeShare });
+      expect(await shareRedPacket('whatsapp', { url: LINK })).toEqual({ shared: true, method: 'system-fallback' });
+      expect(nativeShare).toHaveBeenCalledTimes(1);
+      expect(openSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+      openSpy.mockRestore();
+    }
+  });
 
-    warnSpy.mockRestore();
-    openSpy.mockRestore();
+  it('keeps encoded claim URLs out of messenger opener warnings', async () => {
+    const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      mockIsExtension.mockReturnValue(true);
+      mockOpenUrlInNewTab.mockImplementationOnce(async (url: string) => {
+        throw new Error(url);
+      });
+      await shareRedPacket('telegram', { url: LINK });
+
+      mockIsExtension.mockReturnValue(false);
+      mockIsDesktop.mockReturnValue(true);
+      mockTauriInvoke.mockImplementationOnce(async (_command: string, { path }: { path: string }) => {
+        throw new Error(path);
+      });
+      await shareRedPacket('whatsapp', { url: LINK });
+
+      expect(warnSpy.mock.calls).toEqual([
+        [expect.stringContaining('openUrlInNewTab failed')],
+        [expect.stringContaining('tauri shell open failed')]
+      ]);
+    } finally {
+      warnSpy.mockRestore();
+      openSpy.mockRestore();
+    }
   });
 
   it('covers message fallbacks, clipboard errors, and missing window.open', async () => {

@@ -3,6 +3,10 @@ import React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import type { SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
+import { createSpendingLimitAuthorization } from 'lib/miden/spending-limits/authorization';
+import { SpendingLimitAuthorizationRequiredError } from 'lib/miden/spending-limits/types';
+
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
 
@@ -38,22 +42,44 @@ jest.mock('lib/miden/claim-links/queue', () => ({
   queueCreateRedPacketTransaction: (...args: unknown[]) => mockQueueCreate(...args)
 }));
 
+jest.mock('components/SpendingLimitChallenge', () => ({
+  SpendingLimitChallenge: ({ assessment, spends, onResult }: SpendingLimitChallengeProps) => (
+    <button
+      type="button"
+      onClick={() => {
+        if (assessment && spends) {
+          onResult(createSpendingLimitAuthorization(assessment, spends, 100, () => 'authorization-1'));
+        }
+      }}
+    >
+      Authorize spending
+    </button>
+  )
+}));
+
 jest.mock('./ShareRedPacketSheet', () => ({
   ShareRedPacketSheet: ({
     open,
     shareUrls,
     amount,
     decimals,
+    slotAmounts,
     onOpenChange
   }: {
     open: boolean;
     shareUrls: string[];
     amount?: bigint;
     decimals?: number;
+    slotAmounts?: readonly bigint[];
     onOpenChange: (o: boolean) => void;
   }) =>
     open ? (
-      <div data-testid="create-share-sheet" data-amount={amount?.toString() ?? ''} data-decimals={decimals ?? ''}>
+      <div
+        data-testid="create-share-sheet"
+        data-amount={amount?.toString() ?? ''}
+        data-decimals={decimals ?? ''}
+        data-slot-amounts={slotAmounts?.join(',') ?? ''}
+      >
         <span>{shareUrls.join(',')}</span>
         <button type="button" data-testid="close-create-share" onClick={() => onOpenChange(false)}>
           close
@@ -118,7 +144,7 @@ describe('CreateRedPacketScreen', () => {
     ];
     mockQueueCreate.mockResolvedValue({
       txId: 'tx-1',
-      packetRecord: { packId: 'pack-1' },
+      packetRecord: { packId: 'pack-1', slots: [{ index: 0, amount: '1000000' }] },
       shareUrls: ['https://bread.miden.xyz/claim#v=1&p=created']
     });
   });
@@ -148,6 +174,14 @@ describe('CreateRedPacketScreen', () => {
     fireEvent.click(screen.getByTestId('red-packet-expiry-24h'));
     fireEvent.click(screen.getByTestId('red-packet-fee-dust-toggle'));
     fireEvent.click(screen.getByTestId('red-packet-fee-dust-toggle'));
+    mockQueueCreate.mockResolvedValueOnce({
+      txId: 'tx-1',
+      packetRecord: {
+        packId: 'pack-1',
+        slots: [1_000_000, 2_000_000, 3_000_000, 4_000_000].map((amount, index) => ({ index, amount: String(amount) }))
+      },
+      shareUrls: ['created', 'second', 'third', 'fourth'].map(suffix => `https://bread.miden.xyz/claim#v=1&p=${suffix}`)
+    });
     fireEvent.click(screen.getByTestId('create-red-packet-submit'));
 
     await waitFor(() => {
@@ -168,6 +202,10 @@ describe('CreateRedPacketScreen', () => {
       expect(screen.getByTestId('create-share-sheet')).toHaveTextContent('https://bread.miden.xyz/claim#v=1&p=created');
       expect(screen.getByTestId('create-share-sheet')).toHaveAttribute('data-amount', '10000000');
       expect(screen.getByTestId('create-share-sheet')).toHaveAttribute('data-decimals', '6');
+      expect(screen.getByTestId('create-share-sheet')).toHaveAttribute(
+        'data-slot-amounts',
+        '1000000,2000000,3000000,4000000'
+      );
     });
 
     fireEvent.click(screen.getByTestId('close-create-share'));
@@ -227,6 +265,33 @@ describe('CreateRedPacketScreen', () => {
     render(<CreateRedPacketScreen />);
     fireEvent.click(screen.getByTestId('create-red-packet-submit'));
     expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsSelectTokenError');
+  });
+
+  it('resubmits the same gift with spending-limit authorization after a breach', async () => {
+    const assessment = {
+      accountId: '0x112233445566778899001122334455',
+      usdAmount: 5_000_000n,
+      revision: 'limit-revision',
+      assessedAt: 100,
+      breach: { spent: 8_000_000n, proposedTotal: 13_000_000n, limit: 10_000_000n, overBy: 3_000_000n, resetAt: 200 }
+    };
+    mockQueueCreate.mockRejectedValueOnce(new SpendingLimitAuthorizationRequiredError(assessment));
+    render(<CreateRedPacketScreen />);
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '5' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Authorize spending' }));
+    await waitFor(() => {
+      expect(mockQueueCreate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          faucetId: '0xusdcx',
+          totalAmount: 5_000_000n,
+          spendingLimitAuthorization: expect.objectContaining({ kind: 'usd', id: 'authorization-1' })
+        })
+      );
+    });
+    expect(mockQueueCreate).toHaveBeenCalledTimes(2);
+    expect(await screen.findByTestId('create-share-sheet')).toBeInTheDocument();
   });
 
   it('rejects insufficient active balance and insufficient native fee-dust balance before queueing', async () => {
@@ -320,7 +385,7 @@ describe('CreateRedPacketScreen', () => {
     ];
     mockQueueCreate.mockResolvedValueOnce({
       txId: 'tx-dyn',
-      packetRecord: { packId: 'pack-dyn' },
+      packetRecord: { packId: 'pack-dyn', slots: [{ index: 0, amount: '1000000' }] },
       shareUrls: ['https://bread.miden.xyz/claim#v=1&p=dyn']
     });
     const dynView = render(<CreateRedPacketScreen />);
@@ -384,7 +449,7 @@ describe('CreateRedPacketScreen', () => {
     ];
     mockQueueCreate.mockResolvedValueOnce({
       txId: 'tx-unscaled-fee',
-      packetRecord: { packId: 'pack-unscaled-fee' },
+      packetRecord: { packId: 'pack-unscaled-fee', slots: [{ index: 0, amount: '100000000' }] },
       shareUrls: ['https://bread.miden.xyz/claim#v=1&p=uf']
     });
     render(<CreateRedPacketScreen />);

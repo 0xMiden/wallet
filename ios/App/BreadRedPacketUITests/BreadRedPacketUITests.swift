@@ -155,7 +155,7 @@ final class BreadRedPacketUITests: XCTestCase {
         )
         breadExtensionCell.tap()
 
-        // Verify BreadMessagesExtension remote view controller renders cleanly inside Messages
+        // The drawer covers the extension shelf. A selected packet message needs a separate Messages fixture.
         let extensionMarker = messages.descendants(matching: .any).matching(
             NSPredicate(
                 format: "identifier == 'bread-extension-create-cta' OR label CONTAINS[c] 'Create in Bread' OR label CONTAINS[c] 'Bread Red Packets'"

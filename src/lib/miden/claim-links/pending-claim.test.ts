@@ -174,6 +174,30 @@ describe('pending-claim link store & capture', () => {
     stop();
   });
 
+  it('keeps replaced, taken, and dismissed bearer URLs out of stored dedupe history', () => {
+    expect(acceptClaimLink(LINK, 1_000)).toBe(true);
+    expect(acceptClaimLink(LINK_2, 2_000)).toBe(true);
+    expect(takePendingClaimLink()?.url).toBe(LINK_2);
+    expect(acceptClaimLink(LINK_2, 5_000)).toBe(true);
+    clearPendingClaimLink();
+
+    const history = JSON.parse(sessionStorage.getItem(PENDING_CLAIM_TAKEN_KEY) ?? '[]');
+    expect(history).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/), expect.stringMatching(/^[0-9a-f]{64}$/)]);
+    expect(sessionStorage.getItem(PENDING_CLAIM_LINK_KEY)).toBeNull();
+    expect(acceptClaimLink(LINK, 8_000, { fromLaunch: true })).toBe(false);
+    expect(acceptClaimLink(LINK_2, 8_001, { fromLaunch: true })).toBe(false);
+  });
+
+  it('migrates legacy bearer URLs while suppressing the corresponding launch replay', () => {
+    sessionStorage.setItem(PENDING_CLAIM_TAKEN_KEY, JSON.stringify([LINK]));
+
+    expect(acceptClaimLink(SCHEME_LINK, 1_000, { fromLaunch: true })).toBe(false);
+    expect(JSON.parse(sessionStorage.getItem(PENDING_CLAIM_TAKEN_KEY) ?? '[]')).toEqual([
+      expect.stringMatching(/^[0-9a-f]{64}$/)
+    ]);
+    expect(getPendingClaimLink()).toBeNull();
+  });
+
   it('captures web hash fragment on load and hashchange, and survives corrupted/unavailable storage & plugin failure', async () => {
     window.history.replaceState(null, '', `/claim${new URL(LINK).hash}`);
     sessionStorage.setItem(PENDING_CLAIM_LINK_KEY, 'not-valid');

@@ -22,6 +22,68 @@ const jobBlock = (id: string, source = workflow, file = 'e2e-dapp.yml'): string 
   return next === -1 ? source.slice(start) : source.slice(start, start + 1 + next);
 };
 
+describe('Red Packets Android instrumentation gate', () => {
+  const script = resolve(__dirname, '../../../.github/scripts/run-red-packets-android-e2e.sh');
+  const testClass = 'com.miden.wallet.RedPacketShareAndClaimTest';
+  const testMethod = 'incomingClaimDeepLinkRendersSealedEnvelopeAndMessengerShareBridge';
+  const completed = [
+    `INSTRUMENTATION_STATUS: class=${testClass}`,
+    `INSTRUMENTATION_STATUS: test=${testMethod}`,
+    'INSTRUMENTATION_STATUS_CODE: 0'
+  ];
+
+  it.each([
+    { name: 'zero executed tests', lines: ['OK (0 tests)'], runnerStatus: 0, expectedStatus: 1 },
+    { name: 'wrong test count', lines: [...completed, 'OK (2 tests)'], runnerStatus: 0, expectedStatus: 1 },
+    {
+      name: 'activity failure',
+      lines: [...completed, 'FAILURES!!!', 'OK (1 test)'],
+      runnerStatus: 0,
+      expectedStatus: 1
+    },
+    { name: 'nonzero runner status', lines: [...completed, 'OK (1 test)'], runnerStatus: 7, expectedStatus: 1 },
+    { name: 'one completed test with CRLF', lines: [...completed, 'OK (1 test)'], runnerStatus: 0, expectedStatus: 0 }
+  ])('qualifies the expected Android test: $name', ({ lines, runnerStatus, expectedStatus }) => {
+    const cwd = mkdtempSync(resolve(tmpdir(), 'red-packets-android-'));
+    try {
+      writeFileSync(
+        resolve(cwd, 'adb'),
+        [
+          '#!/bin/sh',
+          'case "$1 $2 $3" in',
+          "  'install -r '*) exit 0 ;;",
+          "  'shell rm -f /sdcard/demo_part_*.mp4 ') exit 0 ;;",
+          "  'shell am instrument')",
+          '    printf "%s\\n" "$@" > adb-args',
+          '    printf "%s" "$FAKE_INSTRUMENTATION_OUTPUT"',
+          '    exit "$FAKE_INSTRUMENTATION_STATUS" ;;',
+          '  *) exit 127 ;;',
+          'esac'
+        ].join('\n'),
+        { mode: 0o700 }
+      );
+      const result = spawnSync('/bin/bash', [script], {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          PATH: `${cwd}:/usr/bin:/bin`,
+          RECORD_DEMO_MP4: 'false',
+          FAKE_INSTRUMENTATION_OUTPUT: `${lines.join('\r\n')}\r\n`,
+          FAKE_INSTRUMENTATION_STATUS: String(runnerStatus)
+        },
+        timeout: 5_000
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(expectedStatus);
+      const selectors = readFileSync(resolve(cwd, 'adb-args'), 'utf8').split('\n');
+      const expectedSelectors = expectedStatus === 0 ? [`${testClass}#${testMethod}`] : [];
+      expect(selectors).toEqual(expect.arrayContaining(expectedSelectors));
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('dApp E2E workflow', () => {
   it('runs only by dispatch (Release E2E starts it), never on a push, a pull request or a timer of its own', () => {
     expect(workflow).toMatch(/\non:\n {2}workflow_dispatch:/);

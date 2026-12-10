@@ -243,7 +243,7 @@ jobs:
             build_for_testing
           }
 
-      - name: Run BreadRedPacketUITests (with optional H.264 recording)
+      - name: Run Red Packet extension and UI tests
         shell: bash
         run: |
           UDID="${{ steps.sim.outputs.udid }}"
@@ -268,6 +268,7 @@ jobs:
             -configuration Debug \
             -destination "id=$UDID" \
             -derivedDataPath ios/App/build \
+            -only-testing:AppTests/RedPacketExtensionTests \
             -only-testing:BreadRedPacketUITests \
             CODE_SIGNING_ALLOWED=NO
           stop_recording

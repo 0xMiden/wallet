@@ -4,7 +4,12 @@ import { ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
 import { restoreClaimPacketsFromHistoryTransactions, syncClaimPacketStatuses } from './recovery';
+import { checkPacketSlotStatuses } from './transport';
 import type { IClaimPacketRecord } from './types';
+
+const reclaimSettlement = (packId: string, noteId: string) => ({
+  claimPacketReclaimSettlement: { packId, noteIds: [noteId] }
+});
 
 jest.mock('./transport', () => ({
   checkPacketSlotStatuses: jest.fn(async ({ slots }: { slots: { noteId: string; nullifierHex: string }[] }) => {
@@ -66,6 +71,102 @@ describe('claim-links recovery reconciliation', () => {
       }
     ],
     ...overrides
+  });
+
+  it('attributes a partial reclaim only to its recorded executed inputs', async () => {
+    const packet = makePacket('partial-reclaim', { txId: undefined });
+    packet.slots = packet.slots.map(slot => ({ ...slot, status: 'unclaimed' }));
+    await Repo.claimPackets.put(packet);
+    const claimPacketReclaimSlots = packet.slots.map(slot => ({
+      packId: packet.packId,
+      slotIndex: slot.index,
+      noteId: slot.noteId,
+      faucetId: packet.faucetId,
+      amount: slot.amount,
+      senderAccountId: packet.senderAccountId,
+      serialHex: slot.serialHex,
+      digestHex: slot.digestHex,
+      tag: slot.tag,
+      createdAtBlock: packet.createdAtBlock,
+      reclaimHeight: packet.reclaimHeight,
+      isReclaim: true
+    }));
+    const extraInputs = {
+      claimPacketReclaimSlots,
+      ...reclaimSettlement(packet.packId, '0xnote1')
+    };
+    await Repo.transactions.add({
+      id: 'tx-partial-reclaim',
+      type: 'consume',
+      accountId: packet.senderAccountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: 'RECEIVE',
+      extraInputs
+    });
+    jest
+      .mocked(checkPacketSlotStatuses)
+      .mockResolvedValueOnce(
+        new Map(
+          packet.slots.map(slot => [
+            slot.noteId,
+            { noteId: slot.noteId, nullifierHex: slot.nullifier, isCommitted: true, isSpent: true }
+          ])
+        )
+      );
+    const rpcClient: RpcClient = Object.create(null);
+
+    await syncClaimPacketStatuses({ rpcClient, currentBlockHeight: 60 });
+
+    expect((await Repo.claimPackets.get(packet.packId))?.slots.map(slot => slot.status)).toEqual([
+      'claimed',
+      'reclaimed'
+    ]);
+  });
+
+  it('preserves a settlement written while packet refresh waits for RPC', async () => {
+    const packet = makePacket('refresh-race', { txId: undefined });
+    packet.slots = packet.slots.map(slot => ({ ...slot, status: 'unclaimed' }));
+    await Repo.claimPackets.put(packet);
+    let finishLookup = () => {};
+    const lookupCanFinish = new Promise<void>(resolve => {
+      finishLookup = resolve;
+    });
+    let startLookup = () => {};
+    const lookupStarted = new Promise<void>(resolve => {
+      startLookup = resolve;
+    });
+    jest.mocked(checkPacketSlotStatuses).mockImplementationOnce(async ({ slots }) => {
+      startLookup();
+      await lookupCanFinish;
+      return new Map(
+        slots.map(slot => [
+          slot.noteId,
+          { noteId: slot.noteId, nullifierHex: slot.nullifierHex, isCommitted: true, isSpent: false }
+        ])
+      );
+    });
+    const rpcClient: RpcClient = Object.create(null);
+    const refresh = syncClaimPacketStatuses({ rpcClient, currentBlockHeight: 60 });
+
+    await lookupStarted;
+    try {
+      await Repo.claimPackets.update(packet.packId, {
+        slots: packet.slots.map(slot =>
+          slot.index === 0 ? { ...slot, status: 'reclaimed', txId: 'chain-reclaim', claimedAt: 1300 } : slot
+        )
+      });
+    } finally {
+      finishLookup();
+    }
+
+    const [refreshed] = await refresh;
+    const slots = [
+      expect.objectContaining({ status: 'reclaimed', txId: 'chain-reclaim', claimedAt: 1300 }),
+      expect.objectContaining({ status: 'expired' })
+    ];
+    expect((await Repo.claimPackets.get(packet.packId))?.slots).toEqual(slots);
+    expect(refreshed?.slots).toEqual(slots);
   });
 
   it('transitions pending sent slots on Completed tx and reconciles RPC nullifiers and expiry', async () => {
@@ -135,6 +236,7 @@ describe('claim-links recovery reconciliation', () => {
       displayIcon: 'RECEIVE',
       faucetId: '0x222222222222222222222222222222',
       extraInputs: {
+        ...reclaimSettlement('pack-local-expiry', '0xnote0'),
         claimPacketClaim: {
           packId: 'pack-local-expiry',
           slotIndex: 0,
@@ -477,6 +579,7 @@ describe('claim-links recovery reconciliation', () => {
         initiatedAt: 2,
         status: ITransactionStatus.Completed,
         extraInputs: {
+          ...reclaimSettlement('pack-per-note', '0xnote1'),
           claimPacketReclaimSlots: [
             {
               packId: 'pack-per-note',

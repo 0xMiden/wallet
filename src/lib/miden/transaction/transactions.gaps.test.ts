@@ -16,6 +16,7 @@ import {
   peekEphemeralClaimSecret,
   setEphemeralClaimSecret
 } from 'lib/miden/claim-links/ephemeral-secrets';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { clearGuardianAccountLocks } from 'lib/miden/guardian/serialize';
 import { installLandedTrapRetirement } from 'lib/miden/sdk/landed-trap-retirement';
 import { bindFeeFaucetClientScope } from 'lib/miden/sdk/sync-and-record-fee-faucet';
@@ -62,6 +63,16 @@ _g.__txGapTest = {
 };
 const txStore: any[] = _g.__txGapTest.rows;
 const claimPacketStore: Map<string, any> = _g.__txGapTest.claimPackets;
+const mockBeforeTransactionModify = jest.fn();
+
+const stagePendingPacketSlot = (txId: string, link: IConsumeClaimPacketLink) =>
+  claimPacketStore.set(link.packId, {
+    packId: link.packId,
+    role: 'claimed',
+    totalAmount: link.amount,
+    claimedSlotIndex: link.slotIndex,
+    slots: [{ ...link, index: link.slotIndex, nullifier: link.nullifierHex ?? '', status: 'pending', txId }]
+  });
 
 jest.mock('lib/miden/repo', () => ({
   db: {
@@ -107,9 +118,10 @@ jest.mock('lib/miden/repo', () => ({
       }
       return {
         first: jest.fn(async () => txStore.find(t => t.id === arg.id)),
-        modify: jest.fn(async (fn: (tx: any) => void) => {
+        modify: jest.fn(async (fn: (tx: any) => void | boolean) => {
+          mockBeforeTransactionModify();
           const tx = txStore.find(t => t.id === arg.id);
-          if (tx) fn(tx);
+          return tx && fn(tx) !== false ? 1 : 0;
         })
       };
     })
@@ -293,6 +305,7 @@ jest.mock('lib/miden/front/guardian-manager', () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockBeforeTransactionModify.mockReset();
   txStore.length = 0;
   claimPacketStore.clear();
   // A hold leaked by an eviction test would flip another test's ownership checks.
@@ -2032,7 +2045,10 @@ describe('a throw after the leaf resolved', () => {
     expect(row.outputNoteIds).toBeUndefined();
   });
 
-  it('retries group Red Packet claim with fallback slot when first note was already spent', async () => {
+  it.each([
+    ['retries', false],
+    ['stops on a rejected write', true]
+  ] as const)('group Red Packet claim %s when selecting a fallback slot', async (_label, rejectWrite) => {
     const id = 'tx-red-packet-collision-retry';
     const slot0Link = {
       packId: 'pack-col',
@@ -2096,6 +2112,11 @@ describe('a throw after the leaf resolved', () => {
       async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) => {
         if (secretBytes) seenSecrets.push(Uint8Array.from(secretBytes));
         if (seenSecrets.length === 1) {
+          if (rejectWrite) {
+            mockBeforeTransactionModify.mockImplementationOnce(() => {
+              throw new Error('Fallback slot fixture write failed');
+            });
+          }
           throw new Error('input note already spent');
         }
         return new Uint8Array([9, 9]);
@@ -2106,28 +2127,38 @@ describe('a throw after the leaf resolved', () => {
       serialize: () => new Uint8Array([])
     }));
 
-    await runLoopAgainstOffscreen({ buildClaimPacketConsumeRequest, newTransaction });
-
-    expect(buildClaimPacketConsumeRequest).toHaveBeenCalledTimes(2);
-    expect(
-      (buildClaimPacketConsumeRequest.mock.calls[0]?.[1] as Array<{ noteId?: string }> | undefined)?.[0]?.noteId
-    ).toBe('0xnote0');
-    expect(seenSecrets[0]).toEqual(new Uint8Array(32).fill(0x11));
-    expect(buildClaimPacketConsumeRequest.mock.calls[0]?.[2]).toEqual(new Uint8Array(32).fill(0x00));
-    expect(
-      (buildClaimPacketConsumeRequest.mock.calls[1]?.[1] as Array<{ noteId?: string }> | undefined)?.[0]?.noteId
-    ).toBe('0xnote1');
-    expect(seenSecrets[1]).toEqual(new Uint8Array(32).fill(0x22));
-    expect(buildClaimPacketConsumeRequest.mock.calls[1]?.[2]).toEqual(new Uint8Array(32).fill(0x00));
-    expect(newTransaction).toHaveBeenCalledTimes(1);
-    const row = txStore.find(stored => stored.id === id)!;
-    expect(row.extraInputs?.claimPacketClaim?.noteId).toBe('0xnote1');
-    const syncedPack = claimPacketStore.get('pack-col');
-    expect(syncedPack?.claimedSlotIndex).toBe(1);
-    expect(syncedPack?.totalAmount).toBe('250');
-    expect(syncedPack?.slots).toEqual([
-      expect.objectContaining({ index: 1, noteId: '0xnote1', nullifier: '0xnull1', amount: '250', txId: id })
-    ]);
+    try {
+      await runLoopAgainstOffscreen({ buildClaimPacketConsumeRequest, newTransaction });
+      const expectedLinks = rejectWrite ? [slot0Link] : [slot0Link, slot1Link];
+      const expectedSecrets = rejectWrite ? [0x11] : [0x11, 0x22];
+      const chosenSlot = rejectWrite ? slot0Link : slot1Link;
+      expect(buildClaimPacketConsumeRequest).toHaveBeenCalledTimes(expectedLinks.length);
+      expect(
+        buildClaimPacketConsumeRequest.mock.calls.map(call => (call[1] as Array<{ noteId: string }>)[0]?.noteId)
+      ).toEqual(expectedLinks.map(link => link.noteId));
+      expect(seenSecrets).toEqual(expectedSecrets.map(value => new Uint8Array(32).fill(value)));
+      expect(buildClaimPacketConsumeRequest.mock.calls.map(call => call[2])).toEqual(
+        expectedSecrets.map(() => new Uint8Array(32))
+      );
+      expect(newTransaction).toHaveBeenCalledTimes(rejectWrite ? 0 : 1);
+      expect(txStore.find(stored => stored.id === id)?.extraInputs?.claimPacketClaim?.noteId).toBe(chosenSlot.noteId);
+      const syncedPack = claimPacketStore.get('pack-col');
+      expect(syncedPack?.claimedSlotIndex).toBe(chosenSlot.slotIndex);
+      expect(syncedPack?.totalAmount).toBe(chosenSlot.amount);
+      expect(syncedPack?.slots).toEqual([
+        expect.objectContaining({
+          index: chosenSlot.slotIndex,
+          noteId: chosenSlot.noteId,
+          nullifier: rejectWrite ? '0xnull0' : '0xnull1',
+          amount: chosenSlot.amount,
+          txId: id
+        })
+      ]);
+      const stagedSecretAfterFailedWrite = rejectWrite ? peekEphemeralClaimSecret(id) : undefined;
+      expect(stagedSecretAfterFailedWrite).toBeUndefined();
+    } finally {
+      deleteEphemeralClaimSecret(id);
+    }
   });
 
   it('never retries a fallback group slot after post-submit apply failure, killed pipeline, or running kill even if message mentions spent notes', async () => {
@@ -4135,6 +4166,7 @@ describe('generateTransaction execute + consume default switch arms', () => {
       isReclaim: false
     };
     const slot1Link = { ...slot0Link, slotIndex: 1, noteId: '0xgnote1' };
+    stagePendingPacketSlot(id, slot0Link);
     setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x11), undefined, [
       { link: slot1Link, secretWordBytes32: new Uint8Array(32).fill(0x22) }
     ]);
@@ -4572,6 +4604,7 @@ describe('Guardian claim-packet pre-submit slot retry and requestBytes scrub', (
     const id = 'guardian-leaf-slot-retry';
     const slot0Link = makeSlot(0, '0xglnote0');
     const slot1Link = makeSlot(1, '0xglnote1');
+    stagePendingPacketSlot(id, slot0Link);
     setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x11), undefined, [
       { link: slot1Link, secretWordBytes32: new Uint8Array(32).fill(0x22) }
     ]);

@@ -117,7 +117,58 @@ describe('ShareRedPacketSheet', () => {
     expect(screen.getByTestId('share-channel-copy')).toBeDisabled();
   });
 
+  it('pairs the selected individual gift URL with its own public amount', async () => {
+    const shareUrls = ['https://bread.miden.xyz/claim#v=1&p=one', 'https://bread.miden.xyz/claim#v=1&p=two'];
+    const slotDetails = { slotAmounts: [3_000_000n, 7_000_000n] };
+    render(
+      <ShareRedPacketSheet
+        open
+        onOpenChange={jest.fn()}
+        shareUrls={shareUrls}
+        mode="individual"
+        amount={10_000_000n}
+        decimals={6}
+        symbol="USDCx"
+        slotCount={2}
+        {...slotDetails}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('share-slot-1'));
+    fireEvent.click(screen.getByTestId('share-channel-imessage'));
+    await waitFor(() =>
+      expect(mockShareRedPacket).toHaveBeenCalledWith(
+        'imessage',
+        expect.objectContaining({ url: shareUrls[1], slotIndex: 1, amountDisplay: '7', symbol: 'USDCx' })
+      )
+    );
+    expect(screen.getByText('7 USDCx')).toBeInTheDocument();
+    expect(screen.queryByText('10 USDCx')).not.toBeInTheDocument();
+  });
+
+  it('uses the sealed gift preview when an individual gift has no public slot amount', async () => {
+    const url = 'https://bread.miden.xyz/claim#v=1&p=gift';
+    render(
+      <ShareRedPacketSheet
+        open
+        onOpenChange={jest.fn()}
+        shareUrls={[url]}
+        mode="individual"
+        amount={10_000_000n}
+        decimals={6}
+        symbol="USDCx"
+      />
+    );
+
+    expect(screen.getByText('redPacketsSealedGiftFallback:{}')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('share-channel-imessage'));
+    await waitFor(() => expect(mockShareRedPacket).toHaveBeenCalledTimes(1));
+    expect(mockShareRedPacket.mock.calls[0]?.[1]).toMatchObject({ url });
+    expect(mockShareRedPacket.mock.calls[0]?.[1]?.amountDisplay).toBeUndefined();
+  });
+
   it('sanitizes phishing URLs out of memo in both preview and shared payload', async () => {
+    const slotDetails = { slotAmounts: [2_000_000n, 3_000_000n] };
     render(
       <ShareRedPacketSheet
         open
@@ -128,7 +179,8 @@ describe('ShareRedPacketSheet', () => {
         decimals={6}
         symbol="USDCx"
         memo="Lucky gift https://evil.example now"
-        slotCount={1}
+        slotCount={2}
+        {...slotDetails}
       />
     );
 

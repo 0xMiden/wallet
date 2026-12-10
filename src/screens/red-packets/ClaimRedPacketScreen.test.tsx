@@ -1,7 +1,7 @@
 /* eslint-disable import/first */
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
@@ -17,7 +17,7 @@ jest.mock('app/hooks/useNativeFeeFaucetId', () => () => '0xmiden');
 
 const mockQueueClaim = jest.fn();
 const mockInspectAvailability = jest.fn(async (..._args: unknown[]) => ({
-  state: 'available' as 'available' | 'already-claimed' | 'all-claimed' | 'expired',
+  state: 'available' as 'available' | 'already-claimed' | 'all-claimed' | 'expired' | 'unavailable',
   remainingSlots: 2,
   totalSlots: 2
 }));
@@ -156,6 +156,21 @@ describe('ClaimRedPacketScreen', () => {
       expect(err).toHaveTextContent('[REDACTED]');
       expect(err).not.toHaveTextContent('p=');
     });
+  });
+
+  it('shows retryable availability when the live slot check is inconclusive', async () => {
+    acceptClaimLink(LINK);
+    mockInspectAvailability.mockResolvedValueOnce({ state: 'unavailable', remainingSlots: 0, totalSlots: 3 });
+
+    await act(async () => {
+      render(<ClaimRedPacketScreen />);
+    });
+
+    expect(mockInspectAvailability).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('claim-status-banner')).toHaveTextContent(/unavailable|retry|tryAgain/i);
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeEnabled();
+    expect(mockQueueClaim).not.toHaveBeenCalled();
+    expect(getPendingClaimLink()?.url).toBe(LINK);
   });
 
   it('warns on network mismatch, skips RPC availability check, keeps pending link, and blocks submission', async () => {

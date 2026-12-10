@@ -160,6 +160,7 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
       const statusBanner = walletB.page.getByTestId('claim-status-banner');
       const submitBtn = walletB.page.getByTestId('claim-red-packet-submit');
       await expect(statusBanner).toBeVisible({ timeout: 15_000 });
+      await expect(statusBanner).toHaveText('You already claimed a gift from this Red Packet.');
       await expect(submitBtn).toBeDisabled();
     });
   });

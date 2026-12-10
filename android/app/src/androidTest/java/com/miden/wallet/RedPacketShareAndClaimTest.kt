@@ -1,5 +1,8 @@
 package com.miden.wallet
 
+import android.app.Activity
+import android.app.Instrumentation.ActivityMonitor
+import android.app.Instrumentation.ActivityResult
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -9,6 +12,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.charset.StandardCharsets
@@ -103,27 +107,57 @@ class RedPacketShareAndClaimTest {
         assertTrue("Expected memo in sealed banner, got: $bannerText", bannerText.contains("Android Bread Link"))
         assertFalse("Discord must never appear", bannerText.lowercase().contains("discord"))
 
-        // 2. Verify real MessengerShare Capacitor plugin bridge (unsupported Discord stays closed)
-        evaluateJavaScript(
-            launched,
-            """
-            window.__redPacketBridgeCheck = null;
-            (async () => {
-              const discordRes = await window.Capacitor.nativePromise('MessengerShare', 'shareToMessenger', {
-                channel: 'discord',
-                url: ${JSONObject.quote(claimUri.toString())},
-                text: 'Bread Link'
-              });
-              window.__redPacketBridgeCheck = { discordRes };
-            })();
-            true;
-            """.trimIndent()
-        )
-        val bridgeRaw = awaitJavaScriptValue(launched, "JSON.stringify(window.__redPacketBridgeCheck)") {
-            it != "null" && it != "\"null\""
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val outboundIntent = AtomicReference<Intent>()
+        val monitor = object : ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): ActivityResult {
+                outboundIntent.compareAndSet(null, Intent(intent))
+                return ActivityResult(Activity.RESULT_OK, null)
+            }
         }
-        val bridgeJson = JSONObject(JSONArray("[$bridgeRaw]").getString(0))
+        instrumentation.addMonitor(monitor)
+        val bridgeJson = try {
+            evaluateJavaScript(
+                launched,
+                """
+                window.__redPacketBridgeCheck = null;
+                (async () => {
+                  const share = channel => window.Capacitor.nativePromise('MessengerShare', 'shareToMessenger', {
+                    channel,
+                    url: ${JSONObject.quote(claimUri.toString())},
+                    text: 'Bread Link'
+                  });
+                  const discordRes = await share('discord');
+                  const telegramRes = await share('telegram');
+                  window.__redPacketBridgeCheck = { discordRes, telegramRes };
+                })();
+                true;
+                """.trimIndent()
+            )
+            val bridgeRaw = awaitJavaScriptValue(launched, "JSON.stringify(window.__redPacketBridgeCheck)") {
+                it != "null" && it != "\"null\""
+            }
+            JSONObject(JSONArray("[$bridgeRaw]").getString(0))
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
         assertFalse(bridgeJson.getJSONObject("discordRes").getBoolean("opened"))
+        val sharedIntent = requireNotNull(outboundIntent.get()) { "Telegram share did not start an activity" }
+        assertEquals(1, monitor.hits)
+        assertTrue(bridgeJson.getJSONObject("telegramRes").getBoolean("opened"))
+        if (sharedIntent.action == Intent.ACTION_SEND) {
+            assertEquals("org.telegram.messenger", sharedIntent.`package`)
+            assertEquals("text/plain", sharedIntent.type)
+            assertEquals("Bread Link\n$claimUri", sharedIntent.getStringExtra(Intent.EXTRA_TEXT))
+        } else {
+            assertEquals(Intent.ACTION_VIEW, sharedIntent.action)
+            val browserUri = requireNotNull(sharedIntent.data)
+            assertEquals("https", browserUri.scheme)
+            assertEquals("t.me", browserUri.host)
+            assertEquals("/share/url", browserUri.path)
+            assertEquals(claimUri.toString(), browserUri.getQueryParameter("url"))
+            assertEquals("Bread Link", browserUri.getQueryParameter("text"))
+        }
         assertTrue(MessengerShareLogic.supportedChannels().containsAll(listOf("telegram", "whatsapp", "signal")))
         assertFalse(MessengerShareLogic.supportedChannels().contains("imessage"))
         assertFalse(MessengerShareLogic.supportedChannels().contains("discord"))
@@ -163,3 +197,5 @@ class RedPacketShareAndClaimTest {
         error("WebView did not reach expected state for $script")
     }
 }
+
+class RedPacketShareResolver : Activity()
