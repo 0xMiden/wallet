@@ -95,36 +95,89 @@ final class BreadRedPacketUITests: XCTestCase {
         messages.launch()
         XCTAssertTrue(messages.wait(for: .runningForeground, timeout: 15), "Messages app should foreground on simulator")
 
-        let continueBtn = messages.buttons["Continue"]
-        if continueBtn.waitForExistence(timeout: 3) {
-            continueBtn.tap()
-        }
-
-        // Open existing thread or start new compose message
-        if messages.buttons["Compose"].waitForExistence(timeout: 5) {
-            messages.buttons["Compose"].tap()
-        } else if messages.cells.firstMatch.waitForExistence(timeout: 5) {
-            messages.cells.firstMatch.tap()
-        }
-        attachScreenshot(name: "ios-messages-conversation", app: messages)
-
-        // Open iMessage Apps drawer via '+' button when available on modern iOS simulators
-        let plusButton = messages.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] 'Apps' OR label == 'Add' OR identifier == 'appStripExpandButton'")
-        ).firstMatch
-        if plusButton.waitForExistence(timeout: 5) {
-            plusButton.tap()
-            let breadExtensionCell = messages.descendants(matching: .any).matching(
-                NSPredicate(format: "label CONTAINS[c] 'Bread'")
+        // Dismiss first-launch Messages onboarding sheets ('Continue' or 'Shared with You' -> 'OK')
+        for _ in 0..<3 {
+            let dismissBtn = messages.buttons.matching(
+                NSPredicate(format: "label == 'Continue' OR label == 'OK'")
             ).firstMatch
-            if breadExtensionCell.waitForExistence(timeout: 5) {
-                breadExtensionCell.tap()
+            if dismissBtn.waitForExistence(timeout: 2) && dismissBtn.isHittable {
+                dismissBtn.tap()
+                Thread.sleep(forTimeInterval: 0.5)
+            } else {
+                break
             }
         }
+
+        // Open existing conversation thread or start new compose message
+        let conversationCell = messages.collectionViews["ConversationList"].cells.firstMatch
+        if conversationCell.waitForExistence(timeout: 5) {
+            conversationCell.tap()
+        } else if messages.buttons["Compose"].waitForExistence(timeout: 5) {
+            messages.buttons["Compose"].tap()
+        }
+        Thread.sleep(forTimeInterval: 1.0)
+        attachScreenshot(name: "ios-messages-conversation", app: messages)
+
+        // Open iMessage Apps Send Menu via '+' ('add') button and assert BreadMessagesExtension mounts
+        let plusButton = messages.buttons.matching(
+            NSPredicate(
+                format: "label ==[c] 'add' OR label CONTAINS[c] 'Apps' OR identifier CONTAINS[c] 'sendMenu' OR identifier == 'appStripExpandButton'"
+            )
+        ).firstMatch
+        XCTAssertTrue(plusButton.waitForExistence(timeout: 8), "Messages Send Menu '+' button must exist")
+        plusButton.tap()
         attachScreenshot(name: "ios-messages-drawer", app: messages)
+
+        var breadExtensionCell = messages.cells.matching(
+            NSPredicate(
+                format: "identifier ENDSWITH 'com.miden.bread.messages' OR label CONTAINS[c] 'Bread Red Packet' OR label CONTAINS[c] 'Bread'"
+            )
+        ).firstMatch
+        if !breadExtensionCell.waitForExistence(timeout: 4) || !breadExtensionCell.isHittable {
+            let sendMenuList = messages.popovers.collectionViews.firstMatch
+            let moreCell = messages.cells.matching(NSPredicate(format: "label ==[c] 'More'")).firstMatch
+            if moreCell.exists && moreCell.isHittable {
+                moreCell.tap()
+            } else if sendMenuList.exists {
+                sendMenuList.swipeUp()
+            } else {
+                messages.swipeUp()
+            }
+            breadExtensionCell = messages.cells.matching(
+                NSPredicate(
+                    format: "identifier ENDSWITH 'com.miden.bread.messages' OR label CONTAINS[c] 'Bread Red Packet' OR label CONTAINS[c] 'Bread'"
+                )
+            ).firstMatch
+        }
+        XCTAssertTrue(
+            breadExtensionCell.waitForExistence(timeout: 8),
+            "Bread Red Packet iMessage extension must appear in Messages Send Menu"
+        )
+        breadExtensionCell.tap()
+
+        // Verify BreadMessagesExtension remote view controller renders cleanly inside Messages
+        let extensionMarker = messages.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier == 'bread-extension-create-cta' OR label CONTAINS[c] 'Create in Bread' OR label CONTAINS[c] 'Bread Red Packets'"
+            )
+        ).firstMatch
+        XCTAssertTrue(
+            extensionMarker.waitForExistence(timeout: 8),
+            "BreadMessagesExtension UI must visibly render inside Apple Messages"
+        )
+        Thread.sleep(forTimeInterval: 2.0)
+        attachScreenshot(name: "ios-messages-extension-open", app: messages)
+
+        // Check zero Discord inside Messages extension UI as well
+        XCTAssertEqual(
+            messages.staticTexts.matching(discordPredicate).count,
+            0,
+            "Discord must never appear inside BreadMessagesExtension UI"
+        )
 
         // Return to Bread Wallet cleanly
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        Thread.sleep(forTimeInterval: 1.0)
     }
 }

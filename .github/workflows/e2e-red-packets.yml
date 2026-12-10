@@ -402,13 +402,24 @@ jobs:
             local folder="$1"
             local title="$2"
             local out="$3"
+            local -a all_sources=()
             local -a sources=()
             while IFS= read -r file; do
-              sources+=("$file")
+              all_sources+=("$file")
             done < <(find "artifacts/$folder" -type f \( -name '*.mp4' -o -name '*.webm' \) | sort)
-            if [[ ${#sources[@]} -eq 0 ]]; then
+            if [[ ${#all_sources[@]} -eq 0 ]]; then
               echo "Missing recorded video inside artifacts/$folder"
               exit 1
+            fi
+            for file in "${all_sources[@]}"; do
+              local size_bytes
+              size_bytes=$(wc -c < "$file")
+              if [[ "$file" != *.webm || "$size_bytes" -ge 20480 ]]; then
+                sources+=("$file")
+              fi
+            done
+            if [[ ${#sources[@]} -eq 0 ]]; then
+              sources=("${all_sources[@]}")
             fi
             ffmpeg -y -f lavfi -i "color=c=#0F172A:s=1280x720:r=30:d=1.5" \
               -vf "drawtext=fontfile=$FONT:text='${title}':fontcolor=white:fontsize=44:x=(w-text_w)/2:y=(h-text_h)/2" \
