@@ -77,6 +77,16 @@ function ingestBinanceSpotPayload(
   }
 }
 
+const KRAKEN_BASE_ALIASES: Record<string, string> = {
+  BTC: 'XBT',
+  DOGE: 'XDG'
+};
+
+function toKrakenBaseSymbol(sym: string): string {
+  const upper = sym.trim().toUpperCase();
+  return KRAKEN_BASE_ALIASES[upper] ?? upper;
+}
+
 function ingestKrakenSpotPayload(
   target: Record<string, { price: number; pct24h?: number }>,
   body: { error?: unknown[]; result?: Record<string, { c?: [string, string]; o?: string }> },
@@ -84,11 +94,12 @@ function ingestKrakenSpotPayload(
 ): void {
   if (!body.result || typeof body.result !== 'object') return;
   for (const sym of symbols) {
-    const krakenSym = sym === 'BTC' ? 'XBT' : sym;
+    const krakenSym = toKrakenBaseSymbol(sym);
     const entry =
       body.result[`${krakenSym}USD`] ??
+      body.result[`${krakenSym}ZUSD`] ??
       body.result[`X${krakenSym}ZUSD`] ??
-      Object.entries(body.result).find(([k]) => k.includes(krakenSym))?.[1];
+      body.result[`Z${krakenSym}ZUSD`];
     const last = Number(entry?.c?.[0]);
     const open = Number(entry?.o);
     if (Number.isFinite(last) && last > 0) {
@@ -306,7 +317,7 @@ export async function resolveCronMarketData(
       let krakenBatchSucceeded = false;
       let krakenSymbolRejection = false;
       try {
-        const krakenPairs = missingAfterBinance.map(s => `${s === 'BTC' ? 'XBT' : s}USD`).join(',');
+        const krakenPairs = missingAfterBinance.map(s => `${toKrakenBaseSymbol(s)}USD`).join(',');
         const res = await boundedFetch(fetchImpl, `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(krakenPairs)}`);
         if (res.ok) {
           const body = (await res.json()) as {
@@ -327,7 +338,7 @@ export async function resolveCronMarketData(
       if (!krakenBatchSucceeded && krakenSymbolRejection && missingAfterBinance.length > 1) {
         await runSpotPerSymbolFallback(missingAfterBinance, fallbackDeadlineMs, async (sym, remainingMs) => {
           try {
-            const pair = `${sym === 'BTC' ? 'XBT' : sym}USD`;
+            const pair = `${toKrakenBaseSymbol(sym)}USD`;
             const res = await boundedFetch(fetchImpl, `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(pair)}`, {}, remainingMs);
             if (res.ok) {
               const body = (await res.json()) as {
@@ -1208,7 +1219,7 @@ export async function evaluateActiveRules(
               const coin = pos.coin.trim();
               const urgentPct = Number(params.urgentDistancePct ?? 8);
               const cautionPct = Number(params.cautionDistancePct ?? 15);
-              const dedupKey = `${rule.profile_id}:margin:${burner}:${coin.toUpperCase()}`;
+              const dedupKey = `${rule.profile_id}:${net}:margin:${burner}:${coin.toUpperCase()}`;
               if (pos.distancePct >= cautionPct) {
                 await writeGuarded('DELETE FROM deliveries WHERE delivery_key = ?', [dedupKey], rule);
                 continue;

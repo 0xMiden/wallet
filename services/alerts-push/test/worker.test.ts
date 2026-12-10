@@ -2973,7 +2973,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       .prepare(
         "INSERT OR REPLACE INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, 'ak_pm_rec', 'caution', ?, ?)"
       )
-      .run(`${authAll1.profileId}:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`, authAll1.profileId, nowMs, nowMs + 100_000);
+      .run(`${authAll1.profileId}:mainnet:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`, authAll1.profileId, nowMs, nowMs + 100_000);
 
     let allKindsRecreated = false;
     const allKindsFetch = (async () => {
@@ -2998,7 +2998,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
           .prepare(
             "INSERT OR REPLACE INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, 'ak_pm_rec', 'caution', ?, ?)"
           )
-          .run(`${authAll1.profileId}:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`, authAll1.profileId, nowMs, nowMs + 100_000);
+          .run(`${authAll1.profileId}:mainnet:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`, authAll1.profileId, nowMs, nowMs + 100_000);
       }
       return new Response(JSON.stringify([{ symbol: 'BTCUSDT', lastPrice: '95000', priceChangePercent: '10.0' }]), { status: 200 });
     }) as unknown as typeof fetch;
@@ -3079,7 +3079,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(
       d1.db
         .prepare("SELECT severity FROM deliveries WHERE delivery_key = ?")
-        .get(`${authAll1.profileId}:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`)
+        .get(`${authAll1.profileId}:mainnet:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`)
     ).toEqual({ severity: 'caution' });
 
     // Shared fallback budget stops per-symbol fan-out for BOTH Binance and Kraken using default SPOT_FALLBACK_BUDGET_MS + empty-cursor wrap-around + mid-page soft-deadline save
@@ -3363,5 +3363,173 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(row.status).toBe('active');
     expect(row.armed).toBe(1);
     expect(row.last_fired_at).toBeNull();
+  });
+
+  it('C-08: isolates perps_margin_health delivery keys by network and matches Kraken USD pairs strictly', async () => {
+    const id = makeIdentity(120);
+    const auth = await loginAs(id);
+    const dev = makeDeviceE2eeKeyPair();
+    const t0 = nowMs;
+    const burner = '0xcccccccccccccccccccccccccccccccccccccccc';
+
+    const devPut = await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_c08_ios',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: dev.publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      },
+      auth.accessToken
+    );
+    expect(devPut.status).toBe(200);
+    const syncPut = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_c08_ios',
+        rules: [
+          {
+            id: 'r_c08_main',
+            kind: 'perps_margin_health',
+            category: 'perps',
+            network: 'mainnet',
+            status: 'active',
+            params: { burnerAddress: burner, cautionDistancePct: 15, urgentDistancePct: 8 },
+            cooldownSec: 600,
+            updatedAt: t0
+          },
+          {
+            id: 'r_c08_test',
+            kind: 'perps_margin_health',
+            category: 'perps',
+            network: 'testnet',
+            status: 'active',
+            params: { burnerAddress: burner, cautionDistancePct: 15, urgentDistancePct: 8 },
+            cooldownSec: 600,
+            updatedAt: t0
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    expect(syncPut.status).toBe(200);
+    expect(d1.db.prepare('SELECT COUNT(*) AS n FROM rules WHERE profile_id = ?').get(auth.profileId)).toEqual({ n: 2 });
+
+    // Tick 1: mainnet urgent + testnet healthy -> testnet healthy must NOT suppress mainnet or wipe its cooldown later
+    apnsCalls.length = 0;
+    const run1 = await evaluateActiveRules(
+      d1,
+      env,
+      {
+        perpsPositionsByNetwork: {
+          mainnet: { [burner]: [{ coin: 'BTC', distancePct: 3 }] },
+          testnet: { [burner]: [{ coin: 'BTC', distancePct: 40 }] }
+        }
+      },
+      t0,
+      transports
+    );
+    expect(run1.triggered).toBe(1);
+    expect(apnsCalls).toHaveLength(1);
+    const mainKey = `${auth.profileId}:mainnet:margin:${burner}:BTC`;
+    expect(d1.db.prepare('SELECT severity FROM deliveries WHERE delivery_key = ?').get(mainKey)).toEqual({
+      severity: 'urgent'
+    });
+
+    // Tick 2 within cooldown: testnet urgent fires independently; mainnet stays suppressed by its own cooldown
+    apnsCalls.length = 0;
+    const run2 = await evaluateActiveRules(
+      d1,
+      env,
+      {
+        perpsPositionsByNetwork: {
+          mainnet: { [burner]: [{ coin: 'BTC', distancePct: 3 }] },
+          testnet: { [burner]: [{ coin: 'BTC', distancePct: 4 }] }
+        }
+      },
+      t0 + 60_000,
+      transports
+    );
+    expect(run2.triggered).toBe(1);
+    expect(apnsCalls).toHaveLength(1);
+    expect(apnsCalls[0]!.body.ruleId).toBe('r_c08_test');
+
+    // Exact Kraken multi-symbol USD pair matching (rejects EUR->EURCUSD and short-symbol S->XXBTZUSD substring collisions)
+    let seenKrakenUrl = '';
+    const krakenBatchFetch = (async (input: RequestInfo | URL) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes('binance.vision')) return new Response('blocked', { status: 451 });
+      if (url.includes('api.kraken.com')) {
+        seenKrakenUrl = url;
+        return new Response(
+          JSON.stringify({
+            error: [],
+            result: {
+              EURCUSD: { c: ['999.99', '1'], o: '999.0' },
+              ZEURZUSD: { c: ['1.09', '1'], o: '1.08' },
+              USDTZUSD: { c: ['1.001', '1'], o: '1.000' },
+              XXBTZUSD: { c: ['95000', '1'], o: '90000' },
+              XDGUSD: { c: ['0.32', '1'], o: '0.30' }
+            }
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const spotRules: RuleRecord[] = ['EUR', 'S', 'DOGE', 'BTC', 'USDT'].map((symbol, idx) => ({
+      profile_id: auth.profileId,
+      rule_id: `r_krk_${idx}`,
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      owner_device_id: null,
+      status: 'active',
+      params_json: JSON.stringify({ symbol }),
+      cooldown_sec: 60,
+      expires_at: null,
+      snoozed_until: null,
+      armed: 1,
+      last_fired_at: null,
+      reactivated_at: null,
+      created_at: t0,
+      updated_at: t0
+    }));
+    const market = await resolveCronMarketData(spotRules, krakenBatchFetch, env, t0);
+    expect(seenKrakenUrl).toContain('XDGUSD');
+    expect(seenKrakenUrl).toContain('XBTUSD');
+    expect(market.spotPrices?.EUR?.price).toBeCloseTo(1.09);
+    expect(market.spotPrices?.USDT?.price).toBeCloseTo(1.001);
+    expect(market.spotPrices?.S).toBeUndefined();
+    expect(market.spotPrices?.DOGE?.price).toBeCloseTo(0.32);
+    expect(market.spotPrices?.BTC?.price).toBeCloseTo(95_000);
+
+    // Kraken per-symbol fallback also normalizes aliases (DOGE -> XDGUSD) without substring fallback
+    const fallbackUrls: string[] = [];
+    const krakenFallbackAliasFetch = (async (input: RequestInfo | URL) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes('binance.vision')) return new Response('blocked', { status: 451 });
+      if (url.includes('api.kraken.com')) {
+        fallbackUrls.push(url);
+        if (url.includes(',')) {
+          return new Response(JSON.stringify({ error: ['EQuery:Unknown asset pair'] }), { status: 200 });
+        }
+        if (url.includes('pair=XDGUSD')) {
+          return new Response(JSON.stringify({ error: [], result: { XDGUSD: { c: ['0.34', '1'], o: '0.30' } } }), {
+            status: 200
+          });
+        }
+        return new Response(JSON.stringify({ error: ['EQuery:Unknown asset pair'] }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+    const fallbackMarket = await resolveCronMarketData(spotRules.slice(1, 3), krakenFallbackAliasFetch, env, t0);
+    expect(fallbackUrls.some(u => u.endsWith('pair=XDGUSD'))).toBe(true);
+    expect(fallbackMarket.spotPrices?.DOGE?.price).toBeCloseTo(0.34);
+    expect(fallbackMarket.spotPrices?.S).toBeUndefined();
   });
 });
