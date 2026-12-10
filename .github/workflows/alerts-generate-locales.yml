@@ -1,0 +1,40 @@
+name: Generate alerts locales for exact source
+on:
+  push:
+    branches: [ci/alerts-2592-locale-generator-20261210]
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d0293e396b0a87b93b10495b7a29735a8e5500a0
+          persist-credentials: false
+      - name: Verify source
+        run: test "$(git rev-parse HEAD)" = d0293e396b0a87b93b10495b7a29735a8e5500a0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Generate locale files
+        env:
+          DEEPL_API_KEY: ${{ secrets.DEEPL_API_KEY }}
+        run: |
+          test -n "$DEEPL_API_KEY"
+          yarn createTranslationFile
+      - name: Save generated locale patch
+        run: |
+          test -z "$(git diff --name-only -- . ':(exclude)public/_locales/**')"
+          git diff --binary -- public/_locales/ > "$RUNNER_TEMP/alerts-locales.patch"
+          test -s "$RUNNER_TEMP/alerts-locales.patch"
+          git rev-parse HEAD > "$RUNNER_TEMP/alerts-locales-source.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: generated-alerts-locales
+          path: |
+            ${{ runner.temp }}/alerts-locales.patch
+            ${{ runner.temp }}/alerts-locales-source.txt
+          if-no-files-found: error
