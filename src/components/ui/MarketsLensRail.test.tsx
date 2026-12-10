@@ -59,6 +59,7 @@ describe('MarketsLensRail', () => {
     const group = screen.getByRole('radiogroup', { name: 'Markets views' });
     fireEvent.keyDown(group, { key: 'ArrowLeft' });
     expect(onChange).toHaveBeenLastCalledWith('predictions');
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Predict' }));
 
     fireEvent.keyDown(group, { key: 'ArrowLeft' });
     expect(onChange).toHaveBeenLastCalledWith('perps');
@@ -71,6 +72,7 @@ describe('MarketsLensRail', () => {
 
     fireEvent.keyDown(group, { key: 'ArrowRight' });
     expect(onChange).toHaveBeenLastCalledWith('pulse');
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Pulse' }));
   });
 
   it('keeps one enabled radio in the tab order when the selected lens is unavailable', () => {
@@ -99,7 +101,7 @@ describe('MarketsLensRail', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it('renders searchMode count badges and command variant icons without clipping', () => {
+  it('renders search count badges and a named command icon in each lens', () => {
     const searchOptions: readonly MarketLensOption[] = [
       { id: 'pulse', label: 'All', badge: 24, icon: IconName.Markets },
       { id: 'spot', label: 'Spot', badge: 12, icon: IconName.Convert },
@@ -124,6 +126,10 @@ describe('MarketsLensRail', () => {
     expect(screen.getByTestId('markets-lens-count-pulse')).toHaveTextContent('24');
     expect(screen.getByTestId('markets-lens-count-spot')).toHaveTextContent('12');
     expect(screen.getByRole('radio', { name: 'All, 24' })).toBeInTheDocument();
+    expect(screen.getByTestId('markets-lens-pulse').querySelector('svg[name="markets"]')).toBeInTheDocument();
+    expect(screen.getByTestId('markets-lens-spot').querySelector('svg[name="convert"]')).toBeInTheDocument();
+    expect(screen.getByTestId('markets-lens-perps').querySelector('svg[name="perps"]')).toBeInTheDocument();
+    expect(screen.getByTestId('markets-lens-predictions').querySelector('svg[name="predictions"]')).toBeInTheDocument();
   });
 
   it('keeps the lens switch spring running when the observer reports unchanged geometry', () => {
@@ -327,22 +333,36 @@ describe('MarketsLensRail', () => {
       return new DOMRect(0, 0, 90, 44);
     });
     const scrollToSpy = jest.fn();
+    const originalScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: scrollToSpy, configurable: true });
 
     try {
       const { container, unmount } = render(
         <MarketsLensRail options={BASE_OPTIONS} value="predictions" onChange={jest.fn()} ariaLabel="Markets views" />
       );
-      expect(scrollToSpy).toHaveBeenCalled();
+      expect(scrollToSpy).toHaveBeenCalledWith({ left: 278, behavior: 'smooth' });
       const scroller = screen.getByRole('radiogroup');
+      const leftFade = () => container.querySelector('.bg-gradient-to-r');
+      const rightFade = () => container.querySelector('.bg-gradient-to-l');
+      expect(leftFade()).not.toBeInTheDocument();
+      expect(rightFade()).toBeInTheDocument();
+
       scroller.scrollLeft = 40;
       fireEvent.scroll(scroller);
-      expect(container.querySelectorAll('[aria-hidden="true"].pointer-events-none').length).toBeGreaterThanOrEqual(2);
+      expect(leftFade()).toBeInTheDocument();
+      expect(rightFade()).toBeInTheDocument();
+
+      scroller.scrollLeft = 360;
+      fireEvent.scroll(scroller);
+      expect(leftFade()).toBeInTheDocument();
+      expect(rightFade()).not.toBeInTheDocument();
       unmount();
     } finally {
       scrollWSpy.mockRestore();
       clientWSpy.mockRestore();
       boundsSpy.mockRestore();
+      if (originalScrollTo) Object.defineProperty(HTMLElement.prototype, 'scrollTo', originalScrollTo);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
     }
   });
 });
