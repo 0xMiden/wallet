@@ -1247,11 +1247,35 @@ describe('usePerpsStore', () => {
         await isoStore.getState().hydratePrefs();
         expect(isoStore.getState().prefsHydrated).toBe(true);
 
-        // Later settling of the superseded pre-deletion get cannot corrupt subsequent write tracking
+        // Enqueue post-deletion write W2 while superseded pre-deletion releaseStalledGet is still parked,
+        // park W2 on storageMock.local.set, settle releaseStalledGet, and verify hydratePrefs still waits for W2.
+        let releasePostDeleteSet!: () => void;
+        storageMock.local.set.mockImplementationOnce(
+          (items: Record<string, unknown>) =>
+            new Promise<void>(resolve => {
+              Object.assign(disk, items);
+              releasePostDeleteSet = resolve;
+            })
+        );
+        isoStore.getState().setSlippageBps(444);
         releaseStalledGet({});
         await new Promise(resolve => setTimeout(resolve, 0));
-        isoStore.getState().setSlippageBps(444);
-        await isoStore.getState().hydratePrefs();
+        expect(releasePostDeleteSet).toBeDefined();
+
+        let postDeleteHydrateFinished = false;
+        const postDeleteHydrate = isoStore
+          .getState()
+          .hydratePrefs()
+          .then(() => {
+            postDeleteHydrateFinished = true;
+          });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(postDeleteHydrateFinished).toBe(false);
+
+        releasePostDeleteSet();
+        await postDeleteHydrate;
+        expect(postDeleteHydrateFinished).toBe(true);
+        expect(isoStore.getState().slippageBps).toBe(444);
         expect(disk[PERPS_PREFS_STORAGE_KEY]).toMatchObject({ slippageBps: 444 });
       } finally {
         jest.dontMock('lib/platform');

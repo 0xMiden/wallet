@@ -1377,7 +1377,8 @@ describe('Predictions Zustand store', () => {
 
         // Phase 2 (sync.pendingWrites = 0 + epoch-gated finally):
         // Park a second write W2 on set, delete via extListener while W2 is still suspended,
-        // and verify keyB -> keyA hydratePrefs resolves BEFORE W2 ever finishes.
+        // verify keyB -> keyA hydratePrefs resolves BEFORE W2 settles, AND verify W2's finally does not
+        // decrement a concurrently queued post-deletion write W3 while W3 is still parked on set.
         pendingRelease = null;
         isoPred.getState().setProMode(true);
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -1394,12 +1395,29 @@ describe('Predictions Zustand store', () => {
         expect(isoPred.getState().prefsHydratedScopeKey).toBe(keyA);
         expect(isoPred.getState().proMode).toBe(false);
 
-        // Allow superseded W2 to settle, then ensure a fresh post-deletion write still drains before hydratePrefs.
+        // Enqueue W3 while W2 is still suspended, arm pendingRelease=null so W3 parks on set after W2 settles.
+        pendingRelease = null;
+        isoPred.getState().setSlippageBps(275);
         releaseW2();
         await new Promise(resolve => setTimeout(resolve, 0));
-        isoPred.getState().setSlippageBps(275);
+        expect(pendingRelease).not.toBeNull();
+        const releaseW3 = pendingRelease!;
+
+        // Switch to keyB and back to keyA while W3 is parked on set: hydratePrefs(keyA) MUST wait on W3.
         await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'mainnet' });
-        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' });
+        let hydrateWaitedForW3 = false;
+        const waitForW3 = isoPred
+          .getState()
+          .hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' })
+          .then(() => {
+            hydrateWaitedForW3 = true;
+          });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(hydrateWaitedForW3).toBe(false);
+
+        releaseW3();
+        await waitForW3;
+        expect(hydrateWaitedForW3).toBe(true);
         expect(isoPred.getState().slippageBps).toBe(275);
         expect(disk[keyA]).toMatchObject({ slippageBps: 275 });
       } finally {
@@ -1545,6 +1563,52 @@ describe('Predictions Zustand store', () => {
           proMode: true,
           slippageBps: 275,
           acceptedTermsVersion: 'v-remote'
+        });
+
+        // F94: Mid-read onChanged + same-account network switch (keyA -> keyB and keyA -> keyB -> keyA) must NOT leak keyB or DEFAULT_PREFS into keyA.
+        const keyA = buildKey('acct-f94', 'testnet');
+        const keyB = buildKey('acct-f94', 'mainnet');
+        disk[keyA] = { proMode: false, slippageBps: 100, acceptedTermsVersion: '' };
+        disk[keyB] = { proMode: true, slippageBps: 999, acceptedTermsVersion: 'v-mainnet', builderFeeConsentedBps: 99 };
+
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f94' } as never });
+        storageMock.local.get.mockRejectedValueOnce(new Error('leave keyA disk-unhydrated'));
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f94', networkScope: 'testnet' });
+
+        holdNextGet = true;
+        isoPred.getState().setProMode(true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(holdGet).toBeDefined();
+
+        extListener!(
+          {
+            [keyA]: {
+              newValue: {
+                proMode: false,
+                slippageBps: 250,
+                acceptedTermsVersion: 'v1',
+                builderFeeConsentedBps: 15,
+                hasRestoredBurners: true
+              }
+            }
+          },
+          'local'
+        );
+
+        // Switch active Zustand state to keyB (different network on same account) BEFORE resolving keyA storage.get
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f94', networkScope: 'mainnet' });
+        expect(isoPred.getState().prefsScopeKey).toBe(keyB);
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-mainnet');
+
+        holdGet({ [keyA]: { proMode: false, slippageBps: 100, acceptedTermsVersion: '' } });
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(disk[keyA]).toMatchObject({
+          proMode: true,
+          slippageBps: 250,
+          acceptedTermsVersion: 'v1',
+          builderFeeConsentedBps: 15,
+          hasRestoredBurners: true
         });
       } finally {
         jest.dontMock('lib/platform');

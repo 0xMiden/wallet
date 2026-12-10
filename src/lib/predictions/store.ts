@@ -179,6 +179,7 @@ interface ScopePrefSyncState {
   writeEpoch: number;
   pendingWrites: number;
   onChangedSeq: number;
+  lastOnChangedPrefs: PredictionsPersistedPrefs | null;
   lastMutatedSeq: Partial<Record<PredictionsPrefKey, number>>;
   dirtyPrefKeys: Set<PredictionsPrefKey>;
   pendingPatch: Partial<PredictionsPersistedPrefs>;
@@ -194,6 +195,7 @@ function getScopePrefSync(storageKey: string): ScopePrefSyncState {
       writeEpoch: 0,
       pendingWrites: 0,
       onChangedSeq: 0,
+      lastOnChangedPrefs: null,
       lastMutatedSeq: {},
       dirtyPrefKeys: new Set<PredictionsPrefKey>(),
       pendingPatch: {},
@@ -258,6 +260,7 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
             activePrefsEpoch += 1;
             sync.writeEpoch += 1;
             sync.pendingWrites = 0;
+            sync.lastOnChangedPrefs = null;
             sync.dirtyPrefKeys.clear();
             sync.pendingPatch = {};
             sync.lastMutatedSeq = {};
@@ -269,6 +272,7 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
             return;
           }
           const source = isRecord(change.newValue) ? normalizePredictionsPrefs(change.newValue) : { ...DEFAULT_PREFS };
+          sync.lastOnChangedPrefs = { ...source };
           const patch: Partial<PredictionsPersistedPrefs> = {};
           for (const key of PREF_KEYS) {
             if (!sync.dirtyPrefKeys.has(key)) {
@@ -445,7 +449,21 @@ function mutateAndPersistPrefs(
             return;
           }
           if (sync.onChangedSeq !== startOnChangedSeq) {
-            base = extractPrefsFromState(get());
+            if (sync.lastOnChangedPrefs) {
+              base = { ...sync.lastOnChangedPrefs };
+            } else {
+              const latestAfterGet = get();
+              if (
+                latestAfterGet.prefsScopeKey === storageKey &&
+                latestAfterGet.prefsHydratedScopeKey === storageKey &&
+                prefsDiskHydratedScopeKey === storageKey
+              ) {
+                base = extractPrefsFromState(latestAfterGet);
+              } else {
+                const raw = res?.[storageKey];
+                base = isRecord(raw) ? normalizePredictionsPrefs(raw) : { ...DEFAULT_PREFS };
+              }
+            }
           } else {
             const raw = res?.[storageKey];
             base = isRecord(raw) ? normalizePredictionsPrefs(raw) : { ...DEFAULT_PREFS };
