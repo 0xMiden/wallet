@@ -110,6 +110,7 @@ const mockFadePreset = {
   transition: { type: 'tween', duration: 0.42 }
 };
 jest.mock('lib/animation', () => ({
+  ...jest.requireActual('lib/animation'),
   springs: { standard: { type: 'spring' }, snappy: { type: 'spring' } },
   useMotion: (transition: Transition) => transition,
   usePreset: (name: string) => (name === 'fade' ? mockFadePreset : undefined),
