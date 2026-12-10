@@ -1063,6 +1063,7 @@ describe('RewardsRoot & satellite components', () => {
   });
 
   it('closes all remaining handlers, drawers, overview states, obsidian cap, reduced motion, and strips', async () => {
+    const realSetTimeout = globalThis.setTimeout;
     jest.useFakeTimers();
     mockPerpsMaxBps = 5;
     mockPredictionsMaxBps = 5;
@@ -1276,15 +1277,109 @@ describe('RewardsRoot & satellite components', () => {
         jest.advanceTimersByTime(60);
       });
       const banners = screen.getAllByTestId('rewards-tier-up-banner');
-      const banner = banners[banners.length - 1]!;
-      fireEvent.mouseEnter(banner);
-      fireEvent.mouseLeave(banner);
-      fireEvent.click(screen.getAllByTestId('rewards-tier-up-dismiss').pop()!);
+      const banner = banners.find(el => el.getAttribute('data-tier') === 'gold')!;
+      expect(banner).toBeDefined();
+      expect(banner).toHaveTextContent('rewardsTierUpTitle(tier=Gold)');
+      expect(banner).toHaveTextContent('rewardsTierUpShieldPlural(count=2)');
 
-      // Reduced motion overview & initialTab='quests' render
+      const flushBannerExit = async (checkGone: () => boolean) => {
+        for (let i = 0; i < 40; i += 1) {
+          if (checkGone()) return;
+          await act(async () => {
+            jest.advanceTimersByTime(30);
+            await new Promise(resolve => realSetTimeout(resolve, 20));
+          });
+        }
+      };
+
+      // Hover pauses 4800ms auto-dismissal; mouseLeave resumes it
+      fireEvent.mouseEnter(banner);
+      act(() => {
+        jest.advanceTimersByTime(5000);
+      });
+      await flushBannerExit(() => screen.queryAllByTestId('rewards-tier-up-banner').length === 1);
+      const hoveredBanner = screen.getByTestId('rewards-tier-up-banner');
+      expect(hoveredBanner).toHaveAttribute('data-tier', 'gold');
+
+      fireEvent.mouseLeave(hoveredBanner);
+      act(() => {
+        jest.advanceTimersByTime(4700);
+      });
+      expect(screen.getByTestId('rewards-tier-up-banner')).toHaveAttribute('data-tier', 'gold');
+      act(() => {
+        jest.advanceTimersByTime(200);
+      });
+      await flushBannerExit(() => screen.queryByTestId('rewards-tier-up-banner') === null);
+      expect(screen.queryByTestId('rewards-tier-up-banner')).toBeNull();
+
+      // Dismiss removes an active tier-up banner immediately (settled after exit transition)
+      act(() => {
+        seedStore({
+          state: makeState({
+            tierId: 'gold',
+            feeTierId: 'gold',
+            totalPoints: 5600,
+            streak: { ...makeState().streak, shieldsHeld: 2 }
+          }),
+          quests: [
+            { ...makeQuests()[0]!, id: 'q-up-c', points: 30_000, completed: true, claimed: false },
+            { ...makeQuests()[0]!, id: 'q-reduced', points: 100, completed: true, claimed: false }
+          ]
+        });
+      });
+      fireEvent.click(screen.getByTestId('rewards-tab-quests'));
+      mockClaimQuest.mockImplementationOnce(async () => {
+        act(() => {
+          seedStore({
+            state: makeState({
+              tierId: 'obsidian',
+              feeTierId: 'obsidian',
+              totalPoints: 35_600,
+              streak: { ...makeState().streak, shieldsHeld: 3 }
+            }),
+            quests: [
+              { ...makeQuests()[0]!, id: 'q-up-c', points: 30_000, completed: true, claimed: true },
+              { ...makeQuests()[0]!, id: 'q-reduced', points: 100, completed: true, claimed: false }
+            ]
+          });
+        });
+        return true;
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-q-up-c'));
+      });
+      expect(screen.getByTestId('rewards-tier-up-banner')).toHaveAttribute('data-tier', 'obsidian');
+      fireEvent.click(screen.getByTestId('rewards-tier-up-dismiss'));
+      await flushBannerExit(() => screen.queryByTestId('rewards-tier-up-banner') === null);
+      expect(screen.queryByTestId('rewards-tier-up-banner')).toBeNull();
+
+      // Reduced motion omits burst portal & sheen while preserving claim feedback HUD
       mockReduceMotion = true;
       rerender(<RewardsRoot initialTab="quests" />);
       expect(screen.getByTestId('rewards-quests-tab')).toBeInTheDocument();
+      mockClaimQuest.mockImplementationOnce(async () => {
+        act(() => {
+          seedStore({
+            state: makeState({
+              tierId: 'obsidian',
+              feeTierId: 'obsidian',
+              totalPoints: 35_700,
+              streak: { ...makeState().streak, shieldsHeld: 3 }
+            }),
+            quests: [
+              { ...makeQuests()[0]!, id: 'q-up-c', points: 30_000, completed: true, claimed: true },
+              { ...makeQuests()[0]!, id: 'q-reduced', points: 100, completed: true, claimed: true }
+            ]
+          });
+        });
+        return true;
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-claim-quest-q-reduced'));
+      });
+      expect(screen.queryByTestId('rewards-celebration-portal')).toBeNull();
+      expect(screen.getByTestId('rewards-quests-tab').querySelector('[data-celebrating="true"]')).toBeNull();
+      expect(screen.getByTestId('rewards-claim-feedback')).toHaveTextContent('rewardsQuestClaimSuccess');
 
       // HomeStrip null state, plural claimable, privacyHidden, streak-active & ArcadeQuestStrip unhydrated branches
       act(() => {
