@@ -92,6 +92,7 @@ export interface RecordedWorkerRequest {
   method: string;
   path: string;
   origin?: string;
+  deviceId?: string;
 }
 
 export interface FakeQuietHoursConfig {
@@ -261,8 +262,6 @@ export async function startFakeAlertsPushServer(): Promise<FakeAlertsPushServer>
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
     const reqUrl = `http://127.0.0.1:${serverPort}${req.url ?? '/'}`;
     const parsedUrl = new URL(reqUrl);
-    requests.push({ method: req.method ?? 'GET', path: parsedUrl.pathname, origin });
-
     const bodyBuf = await readRawBody(req);
     const headers = new Headers();
     for (const [key, val] of Object.entries(req.headers)) {
@@ -277,6 +276,15 @@ export async function startFakeAlertsPushServer(): Promise<FakeAlertsPushServer>
       ...(method === 'GET' || method === 'HEAD' ? {} : { body: new Uint8Array(bodyBuf) })
     };
     const webReq = new Request(reqUrl, init);
+    const recorded: RecordedWorkerRequest = { method, path: parsedUrl.pathname, origin };
+    if (method === 'PUT' && parsedUrl.pathname === '/v1/devices') {
+      const registration = await webReq
+        .clone()
+        .json()
+        .catch(() => null);
+      if (typeof registration?.deviceId === 'string') recorded.deviceId = registration.deviceId;
+    }
+    requests.push(recorded);
 
     const allowedOrigins = origin?.startsWith('chrome-extension://') ? origin : undefined;
     const reqEnv: WorkerEnvLike = allowedOrigins ? { ...baseEnv, ALLOWED_ORIGINS: allowedOrigins } : baseEnv;

@@ -273,8 +273,11 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   await expect.poll(() => fakeAlerts.getProfileCount(), { timeout: 20_000 }).toBe(1);
   await expect.poll(() => fakeAlerts.getDeviceCount(), { timeout: 20_000 }).toBe(1);
   await expect.poll(() => fakeAlerts.getSyncedRuleCount(), { timeout: 20_000 }).toBe(1);
+  const registration = fakeAlerts.getRequests().find(req => req.method === 'PUT' && req.path === '/v1/devices');
+  expect(registration?.deviceId).toBeTruthy();
   const walletDevice = await fakeAlerts.d1
-    .prepare('SELECT profile_id, device_id FROM devices')
+    .prepare('SELECT profile_id, device_id FROM devices WHERE device_id = ?')
+    .bind(registration!.deviceId)
     .first<{ profile_id: string; device_id: string }>();
   expect(walletDevice).not.toBeNull();
 
