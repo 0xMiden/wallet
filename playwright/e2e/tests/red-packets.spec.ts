@@ -91,7 +91,7 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
       await walletA.page.getByTestId('share-channel-copy').click();
       await expect(walletA.page.getByTestId('share-feedback')).toBeVisible();
       shareUrl = await walletA.page.evaluate(() => navigator.clipboard.readText());
-      expect(shareUrl).toMatch(/^https:\/\/bread\.miden\.xyz\/claim#v=1&p=[A-Za-z0-9_-]+$/);
+      expect(/^https:\/\/bread\.miden\.xyz\/claim#v=1&p=[A-Za-z0-9_-]+$/.test(shareUrl)).toBe(true);
 
       await walletA.page.evaluate(() => {
         Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
@@ -108,11 +108,14 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
         await walletA.page.evaluate(() => navigator.clipboard.writeText(''));
         await walletA.page.getByTestId(`share-channel-${channel}`).click();
         await expect(walletA.page.getByTestId('share-feedback')).toBeVisible();
+        await expect
+          .poll(async () => {
+            const copiedMessage = await walletA.page.evaluate(() => navigator.clipboard.readText());
+            return copiedMessage.includes(shareUrl) && copiedMessage.includes('Bread Link E2E');
+          })
+          .toBe(true);
         expect(messengerRequests).toBe(0);
         expect(context.pages().length).toBe(initialTabCount);
-        const copiedMessage = await walletA.page.evaluate(() => navigator.clipboard.readText());
-        expect(copiedMessage.includes(shareUrl)).toBe(true);
-        expect(copiedMessage.includes('Bread Link E2E')).toBe(true);
       }
 
       // Wait for Wallet A's local proof & submission to debit sender vault
