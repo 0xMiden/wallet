@@ -29,11 +29,11 @@ const HUB_TAB_RE = /^(?:inbox|rules|settings)$/;
 type QueryPair = { key: string; value: string };
 
 function firstValidValue(pairs: QueryPair[], key: string, validate: (value: string) => boolean): string | undefined {
-  return pairs.find((pair) => pair.key === key && validate(pair.value))?.value;
+  return pairs.find(pair => pair.key === key && validate(pair.value))?.value;
 }
 
 function appendAlertId(pairs: QueryPair[], out: URLSearchParams): void {
-  const alertId = firstValidValue(pairs, 'alertId', (value) => ALERT_ID_RE.test(value));
+  const alertId = firstValidValue(pairs, 'alertId', value => ALERT_ID_RE.test(value));
   if (alertId) {
     out.set('alertId', alertId);
   }
@@ -62,7 +62,8 @@ export function parseAlertDeepLink(raw: unknown): ParsedAlertDeepLink {
   const fallback: ParsedAlertDeepLink = { pathname: '/', search: '', fullRoute: '/' };
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.length > 512 || /[\s]/.test(trimmed) || CONTROL_CHARS.test(trimmed)) return fallback;
+  if (trimmed.length === 0 || trimmed.length > 512 || /[\s]/.test(trimmed) || CONTROL_CHARS.test(trimmed))
+    return fallback;
   if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\') || trimmed.includes('#')) {
     return fallback;
   }
@@ -97,15 +98,15 @@ export function parseAlertDeepLink(raw: unknown): ParsedAlertDeepLink {
     return buildResult(rawPath, out);
   }
   if (rawPath === '/alerts') {
-    const tab = firstValidValue(queryPairs, 'tab', (value) => HUB_TAB_RE.test(value));
-    const filter = firstValidValue(queryPairs, 'filter', (value) => FILTER_RE.test(value));
+    const tab = firstValidValue(queryPairs, 'tab', value => HUB_TAB_RE.test(value));
+    const filter = firstValidValue(queryPairs, 'filter', value => FILTER_RE.test(value));
     if (tab) out.set('tab', tab);
     if (filter) out.set('filter', filter);
     return buildResult('/alerts', out);
   }
   if (rawPath === '/history') {
-    if (firstValidValue(queryPairs, 'filter', (value) => value === 'pending')) out.set('filter', 'pending');
-    if (firstValidValue(queryPairs, 'view', (value) => value === 'list')) out.set('view', 'list');
+    if (firstValidValue(queryPairs, 'filter', value => value === 'pending')) out.set('filter', 'pending');
+    if (firstValidValue(queryPairs, 'view', value => value === 'list')) out.set('view', 'list');
     appendAlertId(queryPairs, out);
     return buildResult('/history', out);
   }
@@ -121,20 +122,20 @@ export function parseAlertDeepLink(raw: unknown): ParsedAlertDeepLink {
     return buildResult(`/receive/near-intents/${segments[2]!}`, out);
   }
   if (segments.length === 2 && segments[0] === 'token-detail' && TOKEN_ID_RE.test(segments[1]!)) {
-    const action = firstValidValue(queryPairs, 'action', (value) => value === 'trade') as 'trade' | undefined;
+    const action = firstValidValue(queryPairs, 'action', value => value === 'trade') as 'trade' | undefined;
     if (action) out.set('action', action);
     appendAlertId(queryPairs, out);
     return buildResult(`/token-detail/${segments[1]!}`, out, { action, alertId: out.get('alertId') ?? undefined });
   }
   if (rawPath === '/swap') {
-    const to = firstValidValue(queryPairs, 'to', (value) => /^[A-Za-z0-9._-]{1,80}$/.test(value));
+    const to = firstValidValue(queryPairs, 'to', value => /^[A-Za-z0-9._-]{1,80}$/.test(value));
     if (to) out.set('to', to);
     appendAlertId(queryPairs, out);
     return buildResult('/swap', out, { alertId: out.get('alertId') ?? undefined });
   }
   if (segments.length === 3 && segments[0] === 'perps' && segments[1] === 'market' && COIN_RE.test(segments[2]!)) {
-    const action = firstValidValue(queryPairs, 'action', (value) => value === 'trade') as 'trade' | undefined;
-    const rawSide = firstValidValue(queryPairs, 'side', (value) => value === 'long' || value === 'short');
+    const action = firstValidValue(queryPairs, 'action', value => value === 'trade') as 'trade' | undefined;
+    const rawSide = firstValidValue(queryPairs, 'side', value => value === 'long' || value === 'short');
     const side = rawSide === 'long' || rawSide === 'short' ? rawSide : undefined;
     if (action) out.set('action', action);
     if (side) out.set('side', side);
@@ -146,7 +147,11 @@ export function parseAlertDeepLink(raw: unknown): ParsedAlertDeepLink {
     });
   }
   if (segments.length === 3 && segments[0] === 'perps' && segments[1] === 'position' && COIN_RE.test(segments[2]!)) {
-    const action = firstValidValue(queryPairs, 'action', (value) => value === 'add-margin' || value === 'close' || value === 'tpsl') as 'add-margin' | 'close' | 'tpsl' | undefined;
+    const action = firstValidValue(
+      queryPairs,
+      'action',
+      value => value === 'add-margin' || value === 'close' || value === 'tpsl'
+    ) as 'add-margin' | 'close' | 'tpsl' | undefined;
     if (action) out.set('action', action);
     appendAlertId(queryPairs, out);
     return buildResult(`/perps/position/${segments[2]!}`, out, {
@@ -155,8 +160,8 @@ export function parseAlertDeepLink(raw: unknown): ParsedAlertDeepLink {
     });
   }
   if (segments.length === 3 && segments[0] === 'predictions' && segments[1] === 'event' && UINT_RE.test(segments[2]!)) {
-    const action = firstValidValue(queryPairs, 'action', (value) => value === 'trade') as 'trade' | undefined;
-    const rawSide = firstValidValue(queryPairs, 'side', (value) => value === '0' || value === '1');
+    const action = firstValidValue(queryPairs, 'action', value => value === 'trade') as 'trade' | undefined;
+    const rawSide = firstValidValue(queryPairs, 'side', value => value === '0' || value === '1');
     const side = rawSide === '0' || rawSide === '1' ? rawSide : undefined;
     if (action) out.set('action', action);
     if (side) out.set('side', side);

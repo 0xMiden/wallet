@@ -130,7 +130,9 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
     );
     expect(swSanitize('/history-details/tx:abc.1')).toBe('/history-details/tx:abc.1');
     expect(swSanitize('/receive/near-intents/row.99')).toBe('/receive/near-intents/row.99');
-    expect(swSanitize('/token-detail/MIDEN?action=trade&alertId=a1')).toBe('/token-detail/MIDEN?action=trade&alertId=a1');
+    expect(swSanitize('/token-detail/MIDEN?action=trade&alertId=a1')).toBe(
+      '/token-detail/MIDEN?action=trade&alertId=a1'
+    );
     expect(swSanitize('/perps/position/ETH?action=close&redirect=https://evil.com')).toBe(
       '/perps/position/ETH?action=close'
     );

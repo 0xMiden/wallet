@@ -192,6 +192,8 @@ export default {
     '<rootDir>/ios/App/build/',
     '<rootDir>/.worktrees/',
     '<rootDir>/.claude/',
+    // Shared test-only E2EE helper imported by alert tests (not a test suite).
+    '<rootDir>/src/lib/alerts/__tests__/e2ee-test-helper\\.ts$',
     // Opt-in: seven 1,214-record recoveries take about 12 minutes, and their fake-clock budgets include real
     // IndexedDB latency, which a shared shard's load inflates (first persisted 210 against 200, the overlap test past
     // its 90 s limit). Run it with GUARDIAN_HISTORY_BENCHMARK=1, as the Red-before workflow does.

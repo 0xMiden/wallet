@@ -423,7 +423,6 @@ export function useAlertsCoordinator(): void {
   const snapshot = useBridgeConfigSnapshot();
   const hydrated = useAlertsStore(s => s.hydrated);
   const preferences = useAlertsStore(s => s.preferences);
-  const remoteSyncState = useAlertsStore(s => s.remoteSyncState);
   const rulesByScope = useAlertsStore(s => s.rulesByScope);
   const [mobilePushToken, setMobilePushToken] = useState<string | null>(() => getCachedMobilePushToken());
 
@@ -460,6 +459,10 @@ export function useAlertsCoordinator(): void {
 
   const prevRuleSigRef = useRef<string>('');
   const spotPricesObservedAtRef = useRef<number>(Date.now());
+  const latestPreferencesRef = useRef(preferences);
+  latestPreferencesRef.current = preferences;
+  const effectiveSyncRulesRef = useRef(effectiveSyncRules);
+  effectiveSyncRulesRef.current = effectiveSyncRules;
   const isLocked = !ready || walletStatus !== WalletStatus.Ready;
 
   useEffect(() => {
@@ -721,13 +724,15 @@ export function useAlertsCoordinator(): void {
   useEffect(() => {
     if (!hydrated || isLocked || !accountPublicKey) return;
     const platform = detectPerpsPlatform();
-    const context = { remoteConfig: snapshot, preferences, platform };
+    const currentPreferences = latestPreferencesRef.current;
+    const context = { remoteConfig: snapshot, preferences: currentPreferences, platform };
     const eligible = isRemoteAlertsEligible(context);
 
     if (!eligible) {
       prevRuleSigRef.current = '';
-      if (snapshot.status === 'ready' && remoteSyncState.profileRegistered && remoteSyncState.deviceId) {
-        const deviceId = remoteSyncState.deviceId;
+      const currentRemoteState = useAlertsStore.getState().remoteSyncState;
+      if (snapshot.status === 'ready' && currentRemoteState.profileRegistered && currentRemoteState.deviceId) {
+        const deviceId = currentRemoteState.deviceId;
         void sharedAlertsApiClient
           .unregisterDevice(snapshot, deviceId, platform)
           .then(unregistered => {
@@ -749,7 +754,7 @@ export function useAlertsCoordinator(): void {
 
     let cancelled = false;
     let inFlight = false;
-    const quietJson = JSON.stringify(preferences.quietHours);
+    const quietJson = JSON.stringify(currentPreferences.quietHours);
     const syncRemote = async () => {
       if (cancelled || inFlight) return;
       inFlight = true;
@@ -771,15 +776,15 @@ export function useAlertsCoordinator(): void {
           !currentRemote.profileRegistered ||
           !currentRemote.deviceId ||
           currentRemote.registeredAccountPublicKey !== accountPublicKey ||
-          currentRemote.lastSyncedPrivacyMode !== preferences.privacyMode ||
+          currentRemote.lastSyncedPrivacyMode !== currentPreferences.privacyMode ||
           currentRemote.lastSyncedQuietHoursJson !== quietJson ||
           Boolean(tokenHash && currentRemote.pushTokenHash !== tokenHash);
         let activeDeviceId = currentRemote.deviceId;
         if (needsRegister) {
           const regRes = await sharedAlertsApiClient.registerDevice(context, {
             platform,
-            privacyMode: preferences.privacyMode,
-            quietHours: preferences.quietHours,
+            privacyMode: currentPreferences.privacyMode,
+            quietHours: currentPreferences.quietHours,
             accountPublicKey,
             ...(effectiveToken ? { pushToken: effectiveToken } : {})
           });
@@ -787,9 +792,10 @@ export function useAlertsCoordinator(): void {
         }
         if (cancelled) return;
         if (needsRegister || prevRuleSigRef.current !== rulesSignature) {
+          const currentEffectiveRules = effectiveSyncRulesRef.current;
           const rulesForSync = activeDeviceId
-            ? scopeWatchRulesForDevice(effectiveSyncRules, activeDeviceId)
-            : effectiveSyncRules;
+            ? scopeWatchRulesForDevice(currentEffectiveRules, activeDeviceId)
+            : currentEffectiveRules;
           await sharedAlertsApiClient.syncRules(context, rulesForSync);
           prevRuleSigRef.current = rulesSignature;
         }

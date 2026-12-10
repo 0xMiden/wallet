@@ -57,9 +57,7 @@ jest.mock('lib/remote-config/runtime', () => ({
 
 const actualApiClient = jest.requireActual('lib/alerts/api-client') as typeof import('lib/alerts/api-client');
 const mockDecryptRemote = jest.fn((...args: unknown[]) =>
-  actualApiClient.decryptRemoteAlertPayload(
-    ...(args as Parameters<typeof actualApiClient.decryptRemoteAlertPayload>)
-  )
+  actualApiClient.decryptRemoteAlertPayload(...(args as Parameters<typeof actualApiClient.decryptRemoteAlertPayload>))
 );
 jest.mock('lib/alerts/api-client', () => ({
   ...jest.requireActual('lib/alerts/api-client'),

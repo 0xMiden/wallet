@@ -3,8 +3,8 @@ import { sha256 } from '@noble/hashes/sha2';
 import { hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { privateKeyToAccount } from 'viem/accounts';
 
-import { alertsLoginMessage, alertsPublicKeyHex, deriveAlertsSecretKey } from 'lib/alerts/alert-key';
 import { encryptAlertPayloadEnvelope } from 'lib/alerts/__tests__/e2ee-test-helper';
+import { alertsLoginMessage, alertsPublicKeyHex, deriveAlertsSecretKey } from 'lib/alerts/alert-key';
 import { fromBase64Url } from 'lib/alerts/crypto';
 import * as Passworder from 'lib/miden/passworder';
 

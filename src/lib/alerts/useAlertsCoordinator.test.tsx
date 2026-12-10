@@ -45,7 +45,10 @@ const mockFetchBurnerSnap = jest.fn(async () => ({
   }
 }));
 const mockPredDispose = jest.fn();
-const mockPredFetchMarkets = jest.fn(async () => ({
+const mockPredFetchMarkets = jest.fn<
+  Promise<{ outcomes: Array<{ outcomeId: number; title: string; yesPx: string }>; groups: unknown[] }>,
+  []
+>(async () => ({
   outcomes: [{ outcomeId: 5, title: 'Cut', yesPx: '0.7' }],
   groups: []
 }));
@@ -1305,14 +1308,12 @@ describe('useAlertsCoordinator', () => {
         usePredictionsStore.setState({
           wsStatus: 'disconnected',
           hasAnyExposure: true,
-          markets: {},
+          markets: [],
           settledOutcomes: {},
           burners: [{ index: 0, address: '0x2222222222222222222222222222222222222222' } as any],
           burnerSnapshots: {},
-          applyMarkets: (outcomes: any[]) => {
-            const next: Record<string, any> = {};
-            for (const o of outcomes) next[String(o.outcomeId)] = o;
-            usePredictionsStore.setState({ markets: next });
+          applyMarkets: outcomes => {
+            usePredictionsStore.setState({ markets: outcomes });
           }
         });
       });
@@ -1324,12 +1325,17 @@ describe('useAlertsCoordinator', () => {
             resolveMids = resolve;
           })
       );
-      let resolveMarkets!: (val: { outcomes: any[]; groups: any[] }) => void;
+      let resolveMarkets!: (val: {
+        outcomes: Array<{ outcomeId: number; title: string; yesPx: string }>;
+        groups: unknown[];
+      }) => void;
       mockPredFetchMarkets.mockImplementationOnce(
         () =>
-          new Promise<{ outcomes: any[]; groups: any[] }>(resolve => {
-            resolveMarkets = resolve;
-          })
+          new Promise<{ outcomes: Array<{ outcomeId: number; title: string; yesPx: string }>; groups: unknown[] }>(
+            resolve => {
+              resolveMarkets = resolve;
+            }
+          )
       );
 
       rerender(<CoordinatorHarness />);
@@ -1357,7 +1363,7 @@ describe('useAlertsCoordinator', () => {
       expect(mockPredFetchBurner).toHaveBeenCalledWith(
         expect.anything(),
         expect.anything(),
-        expect.objectContaining({ '99': expect.objectContaining({ outcomeId: 99 }) }),
+        [expect.objectContaining({ outcomeId: 99 })],
         undefined
       );
 

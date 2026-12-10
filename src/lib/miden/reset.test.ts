@@ -123,7 +123,8 @@ jest.mock('lib/alerts/store', () => ({
 }));
 jest.mock('lib/alerts/api-client', () => ({
   sharedAlertsApiClient: {
-    deleteRemoteProfileBestEffort: (...args: unknown[]) => (mockDeleteRemoteProfile as (...a: unknown[]) => unknown)(...args)
+    deleteRemoteProfileBestEffort: (...args: unknown[]) =>
+      (mockDeleteRemoteProfile as (...a: unknown[]) => unknown)(...args)
   }
 }));
 jest.mock('lib/remote-config/runtime', () => ({

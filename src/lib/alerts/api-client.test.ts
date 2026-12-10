@@ -554,7 +554,11 @@ describe('alerts API client & triple-gate zero egress', () => {
     expect(await freshClient.reactivateRule(noPlatformDisabled, 'r1')).toBe(false);
     expect(
       await freshClient.reactivateRule(
-        { remoteConfig: makeSnapshot(true, ''), preferences: { ...createDefaultAlertPreferences(), remotePushOptIn: true }, envOverride: '' },
+        {
+          remoteConfig: makeSnapshot(true, ''),
+          preferences: { ...createDefaultAlertPreferences(), remotePushOptIn: true },
+          envOverride: ''
+        },
         'r1'
       )
     ).toBe(false);
@@ -641,7 +645,11 @@ describe('alerts API client & triple-gate zero egress', () => {
       category: 'predictions' as const,
       network: 'mainnet',
       status: 'active' as const,
-      params: { venue: 'hyperliquid-hip4' as const, burnerAddress: '0x1111111111111111111111111111111111111111', outcomeIds: [101] },
+      params: {
+        venue: 'hyperliquid-hip4' as const,
+        burnerAddress: '0x1111111111111111111111111111111111111111',
+        outcomeIds: [101]
+      },
       cooldownSec: 60,
       triggerCount: 0,
       createdAt: 0,

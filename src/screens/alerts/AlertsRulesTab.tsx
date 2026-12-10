@@ -49,9 +49,7 @@ function buildEditTargetForRule(
       const mids = usePerpsStore.getState().mids;
       const upper = rule.params.coin.toUpperCase();
       const mid =
-        mids[rule.params.coin] ??
-        mids[upper] ??
-        Object.entries(mids).find(([k]) => k.toUpperCase() === upper)?.[1];
+        mids[rule.params.coin] ?? mids[upper] ?? Object.entries(mids).find(([k]) => k.toUpperCase() === upper)?.[1];
       const parsed = mid ? Number(mid) : NaN;
       return {
         kind: 'perps',
