@@ -2135,17 +2135,18 @@ describe('a throw after the leaf resolved', () => {
       {
         name: 'apply-after-submit',
         buildError: () =>
-          new ApplyAfterSubmitError('input note already spent', {
-            errorCode: 'ApplyTransactionAfterSubmitFailed'
+          Object.assign(new ApplyAfterSubmitError(new Error('input note already spent')), {
+            message: 'input note already spent'
           })
       },
       {
         name: 'killed-pipeline-poison',
-        buildError: () => new WasmClientPoisonedError('nullifier already exists')
+        buildError: () =>
+          Object.assign(new WasmClientPoisonedError('watchdog'), { message: 'nullifier already exists' })
       },
       {
         name: 'running-pipeline-kill',
-        buildError: () => new OperationAbortedError('note already consumed')
+        buildError: () => new OperationAbortedError('op-kill', 'note already consumed')
       }
     ];
 

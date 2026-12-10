@@ -788,7 +788,6 @@ describe('claim-links lifecycle & transport', () => {
         faucetIdHex: FAUCET,
         slotCount: 1,
         slotIndex: 0,
-        equalSplit: true,
         amounts: [100n],
         keyBytes: new Uint8Array(16).fill(7)
       })
@@ -821,7 +820,7 @@ describe('claim-links lifecycle & transport', () => {
     const importSpy2 = jest.fn(async () => undefined);
     const rpcKill = {
       getNotesById: jest.fn(async () => {
-        throw new WasmClientPoisonedError('poisoned');
+        throw new WasmClientPoisonedError('watchdog');
       })
     } as unknown as RpcClient;
     await expect(

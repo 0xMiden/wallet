@@ -18,6 +18,7 @@ import {
   queueReclaimRedPacketTransaction
 } from './queue';
 import { checkPacketSlotStatuses, reconstructPacketSlotFromPayload } from './transport';
+import type { IClaimPacketRecord } from './types';
 
 const CREATED_WIRE_RESULT = {
   requestBytesB64: 'AQID',
@@ -57,7 +58,7 @@ const CREATED_WIRE_RESULT = {
         status: 'pending'
       }
     ]
-  },
+  } satisfies IClaimPacketRecord,
   shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
 };
 

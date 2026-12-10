@@ -10,6 +10,7 @@ import {
   NoteDetails,
   NoteFile,
   NoteId,
+  type NoteInclusionProof,
   NoteMetadata,
   NoteRecipient,
   NoteScript,
@@ -311,7 +312,7 @@ export async function importReconstructedPacketNote(params: {
   const { client, reconstructed, createdAtBlock, rpcClient } = params;
   await ensureSdkWasmReady();
 
-  let inclusionProof: NonNullable<Awaited<ReturnType<RpcClient['getNotesById']>>[number]>['inclusionProof'];
+  let inclusionProof: NoteInclusionProof | undefined;
   if (rpcClient) {
     try {
       const fetchedList = await withRpcTimeout(
