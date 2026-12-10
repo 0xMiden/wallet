@@ -134,22 +134,48 @@ export interface MarketsWatchlistState {
   resetPrefs: () => void;
 }
 
+interface ScopeWatchlistSync {
+  writeEpoch: number;
+  pendingItemsWrites: number;
+  pendingSearchesWrites: number;
+}
+
+const scopeWatchlistSyncs = new Map<string, ScopeWatchlistSync>();
+
+function getScopeWatchlistSync(storageKey: string): ScopeWatchlistSync {
+  let sync = scopeWatchlistSyncs.get(storageKey);
+  if (!sync) {
+    sync = {
+      writeEpoch: 0,
+      pendingItemsWrites: 0,
+      pendingSearchesWrites: 0
+    };
+    scopeWatchlistSyncs.set(storageKey, sync);
+  }
+  return sync;
+}
+
+function resetScopeWatchlistSync(sync: ScopeWatchlistSync): void {
+  sync.writeEpoch += 1;
+  sync.pendingItemsWrites = 0;
+  sync.pendingSearchesWrites = 0;
+}
+
 let lastWatchlistScope: { accountPublicKey?: string | null; networkScope?: string | null } | undefined;
 let unsubScopedWatchlistStorage: (() => void) | null = null;
 let subscribedStorageKey: string | null = null;
 let hydrateEpoch = 0;
-let writeEpoch = 0;
+let scopeResetEpoch = 0;
 let itemsMutationSeq = 0;
 let searchMutationSeq = 0;
-let itemsDirty = false;
-let searchesDirty = false;
 let inFlightHydrate: { storageKey: string; epoch: number; promise: Promise<void> } | null = null;
 
 function resetWatchlistScope(): void {
   hydrateEpoch += 1;
-  writeEpoch += 1;
-  itemsDirty = false;
-  searchesDirty = false;
+  scopeResetEpoch += 1;
+  for (const sync of scopeWatchlistSyncs.values()) {
+    resetScopeWatchlistSync(sync);
+  }
   inFlightHydrate = null;
   lastWatchlistScope = undefined;
   if (unsubScopedWatchlistStorage) {
@@ -164,6 +190,10 @@ async function rereadWatchlistFromStorage(): Promise<void> {
     return;
   }
   hydrateEpoch += 1;
+  scopeResetEpoch += 1;
+  for (const sync of scopeWatchlistSyncs.values()) {
+    resetScopeWatchlistSync(sync);
+  }
   inFlightHydrate = null;
   useMarketsWatchlistStore.setState({ hydrated: false });
   await useMarketsWatchlistStore.getState().hydrate(lastWatchlistScope);
@@ -184,12 +214,12 @@ function ensureWatchlistStorageListener(storageKey: string): void {
   unsubScopedWatchlistStorage = onStorageChanged<unknown>(storageKey, nextValue => {
     if (isWalletScopeDisallowed(getWalletScopeSnapshot())) return;
     if (useMarketsWatchlistStore.getState().storageKey !== storageKey) return;
+    const sync = getScopeWatchlistSync(storageKey);
     if (nextValue === undefined) {
-      writeEpoch += 1;
+      resetScopeWatchlistSync(sync);
       hydrateEpoch += 1;
+      scopeResetEpoch += 1;
       inFlightHydrate = null;
-      itemsDirty = false;
-      searchesDirty = false;
       itemsMutationSeq += 1;
       searchMutationSeq += 1;
       useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
@@ -197,7 +227,7 @@ function ensureWatchlistStorageListener(storageKey: string): void {
     }
     const parsed = parsePersistedWatchlist(nextValue);
     if (!parsed) {
-      if (!itemsDirty && !searchesDirty) {
+      if (sync.pendingItemsWrites === 0 && sync.pendingSearchesWrites === 0) {
         itemsMutationSeq += 1;
         searchMutationSeq += 1;
         useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
@@ -205,11 +235,11 @@ function ensureWatchlistStorageListener(storageKey: string): void {
       return;
     }
     const patch: Partial<MarketsWatchlistState> = { hydrated: true };
-    if (!itemsDirty) {
+    if (sync.pendingItemsWrites === 0) {
       itemsMutationSeq += 1;
       patch.items = parsed.items;
     }
-    if (!searchesDirty) {
+    if (sync.pendingSearchesWrites === 0) {
       searchMutationSeq += 1;
       patch.recentSearches = parsed.recentSearches;
     }
@@ -221,36 +251,78 @@ async function persistSnapshot(
   storageKey: string,
   startHydrateEpoch: number,
   startWriteEpoch: number,
-  options: { migratedPredictions?: boolean; touchItems?: boolean; touchSearches?: boolean } = {}
+  options: {
+    migratedPredictions?: boolean;
+    touchItems?: boolean;
+    touchSearches?: boolean;
+    readMergeUntouched?: boolean;
+  } = {}
 ): Promise<void> {
-  await inStorageTurn(storageKey, async () => {
-    if (
-      hydrateEpoch !== startHydrateEpoch ||
-      writeEpoch !== startWriteEpoch ||
-      useMarketsWatchlistStore.getState().storageKey !== storageKey ||
-      isWalletScopeDisallowed(getWalletScopeSnapshot())
-    ) {
-      return;
-    }
-    const live = useMarketsWatchlistStore.getState();
-    const capturedItemsSeq = itemsMutationSeq;
-    const capturedSearchSeq = searchMutationSeq;
-    try {
+  const sync = getScopeWatchlistSync(storageKey);
+  try {
+    await inStorageTurn(storageKey, async () => {
+      const isStale = () =>
+        hydrateEpoch !== startHydrateEpoch ||
+        sync.writeEpoch !== startWriteEpoch ||
+        useMarketsWatchlistStore.getState().storageKey !== storageKey ||
+        isWalletScopeDisallowed(getWalletScopeSnapshot());
+
+      if (isStale()) return;
+
+      let diskParsed: PersistedWatchlistData | undefined;
+      if (options.readMergeUntouched && (!options.touchItems || !options.touchSearches)) {
+        const diskRaw = await fetchFromStorage<unknown>(storageKey).catch(() => null);
+        if (isStale()) return;
+        diskParsed = parsePersistedWatchlist(diskRaw);
+      }
+
+      const live = useMarketsWatchlistStore.getState();
+      const itemsToPersist =
+        options.touchItems || sync.pendingItemsWrites > 0 ? live.items : (diskParsed?.items ?? live.items);
+      const searchesToPersist =
+        options.touchSearches || sync.pendingSearchesWrites > 0
+          ? live.recentSearches
+          : (diskParsed?.recentSearches ?? live.recentSearches);
+
       await putToStorage(
         storageKey,
-        toPersisted({ items: live.items, recentSearches: live.recentSearches }, options.migratedPredictions ?? true)
+        toPersisted({ items: itemsToPersist, recentSearches: searchesToPersist }, options.migratedPredictions ?? true)
       );
-    } finally {
-      if (writeEpoch === startWriteEpoch && hydrateEpoch === startHydrateEpoch) {
-        if (options.touchItems && itemsMutationSeq === capturedItemsSeq) {
-          itemsDirty = false;
-        }
-        if (options.touchSearches && searchMutationSeq === capturedSearchSeq) {
-          searchesDirty = false;
-        }
+    });
+  } finally {
+    if (sync.writeEpoch === startWriteEpoch) {
+      if (options.touchItems) {
+        sync.pendingItemsWrites = Math.max(0, sync.pendingItemsWrites - 1);
+      }
+      if (options.touchSearches) {
+        sync.pendingSearchesWrites = Math.max(0, sync.pendingSearchesWrites - 1);
       }
     }
-  });
+  }
+}
+
+async function applyWatchlistFieldWrite(
+  storageKey: string,
+  field: 'items' | 'recentSearches',
+  patch: Partial<MarketsWatchlistState>,
+  set: (partial: Partial<MarketsWatchlistState>) => void
+): Promise<void> {
+  const sync = getScopeWatchlistSync(storageKey);
+  if (field === 'items') {
+    sync.pendingItemsWrites += 1;
+    itemsMutationSeq += 1;
+  } else {
+    sync.pendingSearchesWrites += 1;
+    searchMutationSeq += 1;
+  }
+  const startHydrateEpoch = hydrateEpoch;
+  const startWriteEpoch = sync.writeEpoch;
+  set(patch);
+  await persistSnapshot(storageKey, startHydrateEpoch, startWriteEpoch, {
+    touchItems: field === 'items',
+    touchSearches: field === 'recentSearches',
+    readMergeUntouched: true
+  }).catch(() => undefined);
 }
 
 function toPersisted(
@@ -303,7 +375,7 @@ type SyncMutationResolution =
       status: 'needs_hydrate';
       storageKey: string;
       scope: WatchlistScope;
-      startEpoch: number;
+      startResetEpoch: number;
       expectedAccountKey: string | null;
       wasWalletReady: boolean;
     };
@@ -341,7 +413,7 @@ function resolveMutationScopeSync(get: () => MarketsWatchlistState): SyncMutatio
       status: 'needs_hydrate',
       storageKey: expectedStorageKey,
       scope: targetScope,
-      startEpoch: hydrateEpoch,
+      startResetEpoch: scopeResetEpoch,
       expectedAccountKey: wallet.accountPublicKey,
       wasWalletReady: isWalletReady
     };
@@ -355,7 +427,7 @@ async function hydrateAndValidateMutationScope(
   pending: Extract<SyncMutationResolution, { status: 'needs_hydrate' }>
 ): Promise<{ storageKey: string } | null> {
   await get().hydrate(pending.scope);
-  if (hydrateEpoch !== pending.startEpoch || get().storageKey !== pending.storageKey || !get().hydrated) {
+  if (scopeResetEpoch !== pending.startResetEpoch || get().storageKey !== pending.storageKey || !get().hydrated) {
     return null;
   }
   const postWallet = getWalletScopeSnapshot();
@@ -420,14 +492,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
             ...current
           ];
 
-      itemsDirty = true;
-      itemsMutationSeq += 1;
-      const startHydrateEpoch = hydrateEpoch;
-      const startWriteEpoch = writeEpoch;
-      set({ items: nextItems, hydrated: true });
-      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchItems: true }).catch(
-        () => undefined
-      );
+      await applyWatchlistFieldWrite(ctx.storageKey, 'items', { items: nextItems, hydrated: true }, set);
       return !exists;
     },
 
@@ -445,14 +510,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       if (dropKeys.size === 0) return;
       const nextItems = get().items.filter(item => !dropKeys.has(item.key));
       if (nextItems.length === get().items.length) return;
-      itemsDirty = true;
-      itemsMutationSeq += 1;
-      const startHydrateEpoch = hydrateEpoch;
-      const startWriteEpoch = writeEpoch;
-      set({ items: nextItems, hydrated: true });
-      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchItems: true }).catch(
-        () => undefined
-      );
+      await applyWatchlistFieldWrite(ctx.storageKey, 'items', { items: nextItems, hydrated: true }, set);
     },
 
     async seedStarterWatchlist(entries) {
@@ -474,14 +532,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       }
       if (appended.length === 0) return;
       const nextItems = [...current, ...appended];
-      itemsDirty = true;
-      itemsMutationSeq += 1;
-      const startHydrateEpoch = hydrateEpoch;
-      const startWriteEpoch = writeEpoch;
-      set({ items: nextItems, hydrated: true });
-      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchItems: true }).catch(
-        () => undefined
-      );
+      await applyWatchlistFieldWrite(ctx.storageKey, 'items', { items: nextItems, hydrated: true }, set);
     },
 
     async updateSnapshots(snapshots) {
@@ -510,14 +561,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         };
       });
       if (!dirty) return;
-      itemsDirty = true;
-      itemsMutationSeq += 1;
-      const startHydrateEpoch = hydrateEpoch;
-      const startWriteEpoch = writeEpoch;
-      set({ items: nextItems });
-      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchItems: true }).catch(
-        () => undefined
-      );
+      await applyWatchlistFieldWrite(ctx.storageKey, 'items', { items: nextItems }, set);
     },
 
     async addRecentSearch(query) {
@@ -531,14 +575,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         trimmed,
         ...get().recentSearches.filter(q => q.toLowerCase() !== trimmed.toLowerCase())
       ].slice(0, MAX_RECENT_MARKET_SEARCHES);
-      searchesDirty = true;
-      searchMutationSeq += 1;
-      const startHydrateEpoch = hydrateEpoch;
-      const startWriteEpoch = writeEpoch;
-      set({ recentSearches: nextSearches });
-      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchSearches: true }).catch(
-        () => undefined
-      );
+      await applyWatchlistFieldWrite(ctx.storageKey, 'recentSearches', { recentSearches: nextSearches }, set);
     },
 
     async clearRecentSearches() {
@@ -547,14 +584,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       const ctx = syncCtx.status === 'ready' ? syncCtx : await hydrateAndValidateMutationScope(get, syncCtx);
       if (!ctx) return;
       if (get().recentSearches.length === 0) return;
-      searchesDirty = true;
-      searchMutationSeq += 1;
-      const startHydrateEpoch = hydrateEpoch;
-      const startWriteEpoch = writeEpoch;
-      set({ recentSearches: [] });
-      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchSearches: true }).catch(
-        () => undefined
-      );
+      await applyWatchlistFieldWrite(ctx.storageKey, 'recentSearches', { recentSearches: [] }, set);
     },
 
     async hydrate(scope) {
@@ -578,20 +608,12 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         lastWatchlistScope = scope;
       }
       if (get().hydrated && get().storageKey === nextStorageKey) return;
-      if (inFlightHydrate && inFlightHydrate.storageKey === nextStorageKey && inFlightHydrate.epoch === hydrateEpoch) {
-        return inFlightHydrate.promise;
-      }
-
-      const startEpoch = hydrateEpoch;
-      const startWriteEpoch = writeEpoch;
-      const startItemsSeq = itemsMutationSeq;
-      const startSearchSeq = searchMutationSeq;
-      const isAborted = () =>
-        hydrateEpoch !== startEpoch ||
-        get().storageKey !== nextStorageKey ||
-        isWalletScopeDisallowed(getWalletScopeSnapshot());
-
-      if (get().storageKey !== nextStorageKey) {
+      const prevStorageKey = get().storageKey;
+      if (prevStorageKey !== nextStorageKey) {
+        hydrateEpoch += 1;
+        resetScopeWatchlistSync(getScopeWatchlistSync(prevStorageKey));
+        resetScopeWatchlistSync(getScopeWatchlistSync(nextStorageKey));
+        inFlightHydrate = null;
         set({
           storageKey: nextStorageKey,
           hydrated: false,
@@ -599,6 +621,19 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
           recentSearches: []
         });
       }
+      if (inFlightHydrate && inFlightHydrate.storageKey === nextStorageKey && inFlightHydrate.epoch === hydrateEpoch) {
+        return inFlightHydrate.promise;
+      }
+
+      const startEpoch = hydrateEpoch;
+      const startWriteEpoch = getScopeWatchlistSync(nextStorageKey).writeEpoch;
+      const startItemsSeq = itemsMutationSeq;
+      const startSearchSeq = searchMutationSeq;
+      const isAborted = () =>
+        hydrateEpoch !== startEpoch ||
+        get().storageKey !== nextStorageKey ||
+        isWalletScopeDisallowed(getWalletScopeSnapshot());
+
       ensureWatchlistStorageListener(nextStorageKey);
 
       const runPromise = (async () => {

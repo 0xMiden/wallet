@@ -625,6 +625,139 @@ describe('markets watchlist store', () => {
         }
         await Promise.all([tLock1, tLock2]);
         expect(extStorage.local.set.mock.calls.length).toBe(setCountBeforeLock);
+
+        // 5. Same-field overlapping mutations: write #1 settling does not let echo clobber queued write #2.
+        walletStore.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-ext-f34' } as never });
+        await store.getState().hydrate({ accountPublicKey: 'acct-ext-f34' });
+        holdAllSets = true;
+        const ov1 = store.getState().toggleWatchlist('perps', 'OV1');
+        await Promise.resolve();
+        const ov2 = store.getState().toggleWatchlist('perps', 'OV2');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        // Resolve write #1 while write #2 is still queued; echo of write #1 must be ignored while write #2 is pending.
+        holdAllSets = false;
+        holdSetResolvers.shift()!();
+        await Promise.resolve();
+        extListener!(
+          {
+            [scopedKey]: {
+              newValue: {
+                version: 1,
+                items: [{ key: 'perps:OV1', kind: 'perps', id: 'OV1', addedAt: 20 }],
+                recentSearches: [],
+                migratedPredictions: true
+              }
+            }
+          },
+          'local'
+        );
+        expect(store.getState().items.map(i => i.key)).toContain('perps:OV2');
+        while (holdSetResolvers.length > 0) {
+          holdSetResolvers.shift()!();
+          await Promise.resolve();
+        }
+        await Promise.all([ov1, ov2]);
+        expect((disk[scopedKey] as { items: Array<{ key: string }> }).items.map(i => i.key)).toContain('perps:OV2');
+
+        // 6. rereadStorageCache() overlapping a queued/in-flight write clears pending dirty counters cleanly so later cross-tab onChanged updates still apply.
+        holdAllSets = true;
+        const rereadMut = store.getState().toggleWatchlist('perps', 'WEDGE_TEST');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        await rereadCache();
+        holdAllSets = false;
+        while (holdSetResolvers.length > 0) {
+          holdSetResolvers.shift()!();
+          await Promise.resolve();
+        }
+        await rereadMut;
+        extListener!(
+          {
+            [scopedKey]: {
+              newValue: {
+                version: 1,
+                items: [{ key: 'spot:after-reread', kind: 'spot', id: 'after-reread', addedAt: 50 }],
+                recentSearches: ['after-reread'],
+                migratedPredictions: true
+              }
+            }
+          },
+          'local'
+        );
+        expect(store.getState().items.map(i => i.key)).toEqual(['spot:after-reread']);
+
+        // 7a. Direct scope switch hydrate(scopeB) with queued write on scopeA aborts stale write & resets pending counter.
+        const scopeA = buildKey('acct-ab', 'testnet');
+        const scopeB = buildKey('acct-ab', 'mainnet');
+        walletStore.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-ab' } as never });
+        disk[scopeA] = {
+          version: 1,
+          items: [{ key: 'spot:v1', kind: 'spot', id: 'v1', addedAt: 1 }],
+          recentSearches: [],
+          migratedPredictions: true
+        };
+        disk[scopeB] = {
+          version: 1,
+          items: [{ key: 'spot:b0', kind: 'spot', id: 'b0', addedAt: 1 }],
+          recentSearches: [],
+          migratedPredictions: true
+        };
+        await store.getState().hydrate({ accountPublicKey: 'acct-ab', networkScope: 'testnet' });
+        holdAllSets = true;
+        const mutOnA = store.getState().addRecentSearch('stale-on-a');
+        await Promise.resolve();
+        await store.getState().hydrate({ accountPublicKey: 'acct-ab', networkScope: 'mainnet' });
+        expect(store.getState().items.map(i => i.key)).toEqual(['spot:b0']);
+        holdAllSets = false;
+        while (holdSetResolvers.length > 0) {
+          holdSetResolvers.shift()!();
+          await Promise.resolve();
+        }
+        await mutOnA;
+        expect((disk[scopeA] as { recentSearches: string[] }).recentSearches).toEqual([]);
+
+        // 7b. A -> B -> A stale read protection + queued counter stays clean when returning to scopeA.
+        holdNextGet = true;
+        const slowHydrateA = store.getState().hydrate({ accountPublicKey: 'acct-ab', networkScope: 'testnet' });
+        await Promise.resolve();
+        await store.getState().hydrate({ accountPublicKey: 'acct-ab', networkScope: 'mainnet' });
+        // Switch back to scopeA with updated disk V2 while slowHydrateA (V1) hasn't resolved yet.
+        disk[scopeA] = {
+          version: 1,
+          items: [{ key: 'spot:v2', kind: 'spot', id: 'v2', addedAt: 2 }],
+          recentSearches: ['fresh-a'],
+          migratedPredictions: true
+        };
+        await store.getState().hydrate({ accountPublicKey: 'acct-ab', networkScope: 'testnet' });
+        expect(store.getState().items.map(i => i.key)).toEqual(['spot:v2']);
+        releaseGet!({
+          [scopeA]: {
+            version: 1,
+            items: [{ key: 'spot:v1', kind: 'spot', id: 'v1', addedAt: 1 }],
+            recentSearches: ['stale-a'],
+            migratedPredictions: true
+          }
+        });
+        await slowHydrateA;
+        expect(store.getState().items.map(i => i.key)).toEqual(['spot:v2']);
+        extListener!(
+          {
+            [scopeA]: {
+              newValue: {
+                version: 1,
+                items: [{ key: 'spot:cross-a', kind: 'spot', id: 'cross-a', addedAt: 3 }],
+                recentSearches: ['cross-a'],
+                migratedPredictions: true
+              }
+            }
+          },
+          'local'
+        );
+        expect(store.getState().recentSearches).toEqual(['cross-a']);
+
+        // 8. Concurrent cross-tab edit on untouched field (recentSearches) in storage survives toggleWatchlist persistSnapshot.
+        (disk[scopeA] as { recentSearches: string[] }).recentSearches = ['other-tab-search'];
+        await store.getState().toggleWatchlist('perps', 'SOL');
+        expect((disk[scopeA] as { recentSearches: string[] }).recentSearches).toEqual(['other-tab-search']);
       });
     } finally {
       (globalThis as Record<string, unknown>).__wlMockExt = false;
