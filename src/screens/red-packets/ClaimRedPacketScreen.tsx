@@ -24,6 +24,7 @@ import {
   queueClaimRedPacketTransaction,
   type ClaimPacketAvailability
 } from 'lib/miden/claim-links/queue';
+import type { ParsedClaimLinkPayload } from 'lib/miden/claim-links/types';
 import { useAccount, useNetwork } from 'lib/miden/front';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -34,12 +35,16 @@ import { formatPayloadHeadline, formatSanitizedMemo, isPacketNetworkMismatch } f
 export const ClaimRedPacketScreen: FC = () => {
   const { t } = useTranslation();
   const account = useAccount();
-  const network = useNetwork();
+  const { id: networkId } = useNetwork();
   const pending = useSyncExternalStore(subscribePendingClaimLink, getPendingClaimLink, getPendingClaimLink);
 
   const [rawInput, setRawInput] = useState(() => pending?.url ?? '');
   const [unwrapped, setUnwrapped] = useState(false);
-  const [availability, setAvailability] = useState<ClaimPacketAvailability | null>(null);
+  const [availabilityResult, setAvailabilityResult] = useState<{
+    payload: ParsedClaimLinkPayload;
+    networkId: string;
+    result: ClaimPacketAvailability;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
   const [claimedTxId, setClaimedTxId] = useState<string | null>(null);
@@ -59,29 +64,36 @@ export const ClaimRedPacketScreen: FC = () => {
     return parseIncomingClaimUrl(trimmed)?.payload ?? null;
   }, [rawInput]);
 
+  const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, networkId) : false;
+
   useEffect(() => {
     setUnwrapped(false);
   }, [rawInput]);
 
   useEffect(() => {
-    if (!parsedPayload || claimedTxId) {
-      setAvailability(null);
-      return;
-    }
+    setAvailabilityResult(null);
+    if (!parsedPayload || networkMismatch || claimedTxId) return;
+
     let cancelled = false;
     inspectClaimPacketAvailability(parsedPayload)
       .then(result => {
-        if (!cancelled) setAvailability(result);
+        if (!cancelled) setAvailabilityResult({ payload: parsedPayload, networkId, result });
       })
       .catch(() => {
-        if (!cancelled) setAvailability(null);
+        if (!cancelled) setAvailabilityResult(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [parsedPayload, claimedTxId]);
+  }, [parsedPayload, networkId, networkMismatch, claimedTxId]);
 
-  const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, network.id) : false;
+  const availability =
+    !claimedTxId &&
+    availabilityResult &&
+    availabilityResult.payload === parsedPayload &&
+    availabilityResult.networkId === networkId
+      ? availabilityResult.result
+      : null;
   const blockedStatusErrorId: UserErrorId | null =
     availability?.state === 'already-claimed'
       ? 'redPacketsErrorAlreadyClaimed'
@@ -92,6 +104,7 @@ export const ClaimRedPacketScreen: FC = () => {
           : null;
 
   const handleClaim = async () => {
+    if (networkMismatch) return;
     if (!parsedPayload) {
       setErrorState({ id: 'redPacketsInvalidClaimLink', message: t('redPacketsInvalidClaimLink') });
       return;
@@ -264,7 +277,7 @@ export const ClaimRedPacketScreen: FC = () => {
           size="lg"
           variant={ButtonVariant.Primary}
           isLoading={submitting}
-          disabled={!parsedPayload || submitting || Boolean(blockedStatusErrorId)}
+          disabled={!parsedPayload || networkMismatch || submitting || Boolean(blockedStatusErrorId)}
           data-testid="claim-red-packet-submit"
           onClick={() => void handleClaim()}
         >
