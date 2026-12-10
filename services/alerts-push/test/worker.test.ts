@@ -2957,6 +2957,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       insertRule('ak_oc', 'one_click_settlement', 'wallet', { depositAddress: 'near_ok_1' });
       insertRule('ak_nt', 'miden_notetag_wakeup', 'wallet', { prefix: 7 });
       insertRule('ak_sp_rearm', 'spot_price_target', 'prices', { symbol: 'BTC', direction: 'above', targetPrice: '200000', repeat: true }, { armed: 0 });
+      insertRule('ak_sp_fire', 'spot_price_target', 'prices', { symbol: 'BTC', direction: 'above', targetPrice: '80000' });
       insertRule('ak_sp_pct', 'spot_pct_move_24h', 'prices', { symbol: 'BTC', direction: 'up', thresholdPct: '5' });
       insertRule('ak_pp_fire', 'perps_price_target', 'perps', { coin: 'ETH', direction: 'above', targetPrice: '2000' });
       insertRule('ak_pp_rearm', 'perps_price_target', 'perps', { coin: 'ETH', direction: 'above', targetPrice: '9000', repeat: true }, { armed: 0 });
@@ -2965,74 +2966,48 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       insertRule('ak_pm_rec', 'perps_margin_health', 'perps', { burnerAddress: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' });
       insertRule('ak_po_fire', 'prediction_odds_target', 'predictions', { outcomeId: 41, side: 0, direction: 'above', targetProbability: '50' });
       insertRule('ak_po_rearm', 'prediction_odds_target', 'predictions', { outcomeId: 41, side: 0, direction: 'above', targetProbability: '95', repeat: true }, { armed: 0 });
+      insertRule('ak_perp_fill', 'perps_fill', 'perps', { burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
       insertRule('ak_pf', 'prediction_fill', 'predictions', { burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
       insertRule('ak_ps', 'prediction_settlement', 'predictions', { outcomeIds: [41] });
     };
-    seedAllKinds(authAll1.profileId, nowMs + 100);
-    d1.db
-      .prepare(
-        "INSERT OR REPLACE INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, 'ak_pm_rec', 'caution', ?, ?)"
-      )
-      .run(`${authAll1.profileId}:mainnet:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`, authAll1.profileId, nowMs, nowMs + 100_000);
-
-    let allKindsRecreated = false;
-    const allKindsFetch = (async () => {
-      if (!allKindsRecreated) {
-        allKindsRecreated = true;
-        await req('DELETE', '/v1/profile', undefined, authAll1.accessToken);
-        const authAll2 = await loginAs(id);
-        await req(
-          'PUT',
-          '/v1/devices',
-          {
-            deviceId: 'dev_cron_race',
-            platform: 'ios',
-            privacyMode: 'private',
-            e2eePublicKey: dev.publicKeyB64Url,
-            pushToken: VALID_APNS_TOKEN_A
-          },
-          authAll2.accessToken
-        );
-        seedAllKinds(authAll1.profileId, nowMs + 200);
-        d1.db
-          .prepare(
-            "INSERT OR REPLACE INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, 'ak_pm_rec', 'caution', ?, ?)"
-          )
-          .run(`${authAll1.profileId}:mainnet:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`, authAll1.profileId, nowMs, nowMs + 100_000);
-      }
-      return new Response(JSON.stringify([{ symbol: 'BTCUSDT', lastPrice: '95000', priceChangePercent: '10.0' }]), { status: 200 });
-    }) as unknown as typeof fetch;
+    const recoveredMarginKey = `${authAll1.profileId}:mainnet:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`;
+    const seedRuleState = (t: number) => {
+      seedAllKinds(authAll1.profileId, t);
+      d1.db
+        .prepare(
+          "INSERT OR REPLACE INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES (?, ?, 'ak_pm_rec', 'caution', ?, ?)"
+        )
+        .run(recoveredMarginKey, authAll1.profileId, nowMs, nowMs + 100_000);
+    };
+    seedRuleState(nowMs + 100);
 
     const envAllKinds: Env = {
       ...env,
       ONE_CLICK_API_URL: 'https://oneclick.invalid',
       MIDEN_NOTE_TAG_API_URL: 'https://miden.invalid'
     };
-    // Seed overrides via wrapper? Instead drive with overrides=undefined and mock fetch per endpoint!
-    const allKindsEndpointFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = decodeURIComponent(String(input));
-      if (!allKindsRecreated) {
-        await allKindsFetch(input, init);
+    const allKindsEndpointFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'oneclick.invalid') {
+        const terminal = url.searchParams.get('depositAddress') === 'near_ok_1';
+        return Response.json({ status: terminal ? 'SUCCESS' : 'PROCESSING' });
       }
-      if (url.includes('oneclick')) {
-        return new Response(JSON.stringify({ items: [{ depositAddress: 'near_ok_1', status: 'SUCCESS' }] }), { status: 200 });
-      }
-      if (url.includes('miden.invalid')) {
+      if (url.hostname === 'miden.invalid') {
         return new Response(JSON.stringify({ matchedPrefixes: [7] }), { status: 200 });
       }
-      if (url.includes('binance.vision')) {
+      if (url.hostname.endsWith('binance.vision')) {
         return new Response(JSON.stringify([{ symbol: 'BTCUSDT', lastPrice: '95000', priceChangePercent: '10.0' }]), { status: 200 });
       }
-      if (url.includes('hyperliquid')) {
+      if (url.hostname.includes('hyperliquid')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as { type?: string; user?: string };
         if (body.type === 'spotMetaAndAssetCtxs') {
-          return new Response(JSON.stringify([{ universe: [{ tokens: [1, 0], index: 0 }] }, [{ midPx: '0.65' }]]), { status: 200 });
+          return new Response(JSON.stringify([{ tokens: [{ index: 1, name: '+410' }, { index: 0, name: 'USDC' }], universe: [{ tokens: [1, 0], index: 0 }] }, [{ midPx: '0.65' }]]), { status: 200 });
         }
         if (body.type === 'outcomeMeta') {
           return new Response(
             JSON.stringify({
               outcomes: [{ outcome: 41, name: 'Test', description: 'Outcome', sideSpecs: [{ name: 'Yes' }, { name: 'No' }] }],
-              questions: []
+              questions: [{ settledNamedOutcomes: [41] }]
             }),
             { status: 200 }
           );
@@ -3047,17 +3022,72 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
           return new Response(JSON.stringify({ assetPositions: [{ position: { coin: 'SOL', szi: '1', entryPx: '100', liquidationPx: '50' } }] }), { status: 200 });
         }
         if (body.type === 'userFillsByTime') {
-          return new Response(JSON.stringify([{ coin: '#410', tid: 808 }]), { status: 200 });
+          return new Response(JSON.stringify([{ coin: '#410', tid: 808 }, { coin: 'ETH', tid: 809 }]), { status: 200 });
         }
         if (body.type === 'userRole') {
           return new Response(JSON.stringify({ role: 'user' }), { status: 200 });
         }
       }
       return new Response('{}', { status: 200 });
-    }) as unknown as typeof fetch;
+    };
+
+    const inboxRuleIds = () =>
+      d1.db
+        .prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ? ORDER BY rule_id')
+        .all(authAll1.profileId)
+        .map(row => row.rule_id);
+    const ruleState = (ruleId: string) =>
+      d1.db.prepare('SELECT status, armed FROM rules WHERE profile_id = ? AND rule_id = ?').get(authAll1.profileId, ruleId);
 
     apnsCalls.length = 0;
-    const allKindsRes = await evaluateActiveRules(d1, envAllKinds, undefined, nowMs + 15_000, transports, allKindsEndpointFetch);
+    const positiveControl = await evaluateActiveRules(d1, envAllKinds, undefined, nowMs + 10_000, transports, allKindsEndpointFetch);
+    const firingRules = [
+      'ak_nt', 'ak_oc', 'ak_perp_fill', 'ak_pf', 'ak_pm_urg', 'ak_po_fire',
+      'ak_pp_fire', 'ak_pp_pct', 'ak_ps', 'ak_sp_fire', 'ak_sp_pct'
+    ];
+    expect(inboxRuleIds()).toEqual(firingRules);
+    expect(positiveControl.triggered).toBe(firingRules.length);
+    expect(positiveControl.hardDeleted).toBe(2);
+    expect(ruleState('ak_exp_oc')).toBeUndefined();
+    expect(ruleState('ak_oc')).toBeUndefined();
+    expect(ruleState('ak_exp_sp')).toMatchObject({ status: 'expired' });
+    for (const ruleId of ['ak_sp_rearm', 'ak_pp_rearm', 'ak_po_rearm']) {
+      expect(ruleState(ruleId)).toMatchObject({ armed: 1 });
+    }
+    expect(d1.db.prepare('SELECT 1 FROM deliveries WHERE delivery_key = ?').get(recoveredMarginKey)).toBeUndefined();
+
+    d1.db.prepare('DELETE FROM inbox_events WHERE profile_id = ?').run(authAll1.profileId);
+    d1.db.prepare('DELETE FROM deliveries WHERE profile_id = ?').run(authAll1.profileId);
+    seedRuleState(nowMs + 100);
+
+    let recreation: Promise<void> | undefined;
+    const recreateProfile = async () => {
+      await req('DELETE', '/v1/profile', undefined, authAll1.accessToken);
+      const authAll2 = await loginAs(id);
+      await req(
+        'PUT',
+        '/v1/devices',
+        {
+          deviceId: 'dev_cron_race',
+          platform: 'ios',
+          privacyMode: 'private',
+          e2eePublicKey: dev.publicKeyB64Url,
+          pushToken: VALID_APNS_TOKEN_A
+        },
+        authAll2.accessToken
+      );
+      seedRuleState(nowMs + 200);
+    };
+    const allKindsRaceFetch: typeof fetch = async (input, init) => {
+      recreation ??= recreateProfile();
+      await recreation;
+      return allKindsEndpointFetch(input, init);
+    };
+    apnsCalls.length = 0;
+    const allKindsRes = await evaluateActiveRules(d1, envAllKinds, undefined, nowMs + 15_000, transports, allKindsRaceFetch);
+    expect(recreation).toBeDefined();
+    expect(inboxRuleIds()).toEqual([]);
+    expect(ruleState('ak_oc')).toMatchObject({ status: 'active', armed: 1 });
     expect(allKindsRes.triggered).toBe(0);
     expect(allKindsRes.hardDeleted).toBe(0);
     expect(apnsCalls).toHaveLength(0);
@@ -3083,9 +3113,9 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     ).toEqual({ severity: 'caution' });
 
     // Shared fallback budget stops per-symbol fan-out for BOTH Binance and Kraken using default SPOT_FALLBACK_BUDGET_MS + empty-cursor wrap-around + mid-page soft-deadline save
-    let budgetCalls = 0;
+    let fallbackStarted = false;
     const baseWall = Date.now();
-    const dateNowSpy = jest.spyOn(Date, 'now').mockImplementation(() => baseWall + (budgetCalls > 2 ? 20_000 : 0));
+    const dateNowSpy = jest.spyOn(Date, 'now').mockImplementation(() => baseWall + (fallbackStarted ? 20_000 : 0));
     try {
       const budgetRules: any[] = ['BTC', 'ETH', 'SOL', 'DOGE', 'AVAX', 'LINK', 'ADA', 'XRP', 'DOT', 'ATOM'].map(
         (symbol, idx) => ({
@@ -3106,31 +3136,29 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
           updated_at: nowMs
         })
       );
-      const binanceBudgetFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-        budgetCalls += 1;
-        expect(init?.signal).toBeInstanceOf(AbortSignal);
-        const u = decodeURIComponent(String(input));
-        if (u.includes('binance.vision') && u.includes('symbols=')) {
-          return new Response(JSON.stringify({ code: -1121, msg: 'Invalid symbol.' }), { status: 400 });
+      for (const provider of ['binance', 'kraken']) {
+        fallbackStarted = false;
+        const requests: Array<{ single: boolean; signal: RequestInit['signal'] }> = [];
+        const budgetFetch: typeof fetch = async (input, init) => {
+          const url = new URL(String(input));
+          const isBinance = url.hostname.endsWith('binance.vision');
+          if (isBinance && provider === 'kraken') return new Response('blocked', { status: 451 });
+          const single = isBinance ? url.searchParams.has('symbol') : !url.searchParams.get('pair')?.includes(',');
+          requests.push({ single, signal: init?.signal });
+          fallbackStarted ||= single;
+          return isBinance
+            ? Response.json({ code: -1121, msg: 'Invalid symbol.' }, { status: 400 })
+            : Response.json({ error: ['EQuery:Unknown asset pair'] });
+        };
+        await resolveCronMarketData(budgetRules, budgetFetch, env, nowMs);
+        expect(requests.some(request => !request.single)).toBe(true);
+        const singles = requests.filter(request => request.single);
+        expect(singles.length).toBeGreaterThan(0);
+        expect(singles.length).toBeLessThan(budgetRules.length);
+        for (const { signal } of singles) {
+          expect(signal).toBeInstanceOf(AbortSignal);
         }
-        return new Response('err', { status: 503 });
-      }) as unknown as typeof fetch;
-      await resolveCronMarketData(budgetRules, binanceBudgetFetch, env, nowMs);
-      expect(budgetCalls).toBeLessThan(budgetRules.length + 2);
-
-      budgetCalls = 0;
-      const krakenBudgetFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-        budgetCalls += 1;
-        expect(init?.signal).toBeInstanceOf(AbortSignal);
-        const u = decodeURIComponent(String(input));
-        if (u.includes('binance.vision')) return new Response('blocked', { status: 451 });
-        if (u.includes('api.kraken.com') && u.includes('XBTUSD,ETHUSD')) {
-          return new Response(JSON.stringify({ error: ['EQuery:Unknown asset pair'] }), { status: 200 });
-        }
-        return new Response(JSON.stringify({ error: ['EQuery:Unknown asset pair'] }), { status: 200 });
-      }) as unknown as typeof fetch;
-      await resolveCronMarketData(budgetRules, krakenBudgetFetch, env, nowMs);
-      expect(budgetCalls).toBeLessThan(budgetRules.length + 2);
+      }
     } finally {
       dateNowSpy.mockRestore();
     }
@@ -3531,5 +3559,543 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(fallbackUrls.some(u => u.endsWith('pair=XDGUSD'))).toBe(true);
     expect(fallbackMarket.spotPrices?.DOGE?.price).toBeCloseTo(0.34);
     expect(fallbackMarket.spotPrices?.S).toBeUndefined();
+  });
+
+  it('C-09: commits cron dispatch atomically under lease/rule guards before pushing and resumes slow market pages without starvation', async () => {
+    const id = makeIdentity(121);
+    const auth = await loginAs(id);
+    const devIos = makeDeviceE2eeKeyPair();
+    const devAnd = makeDeviceE2eeKeyPair();
+    const t0 = nowMs;
+
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_c09_ios',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devIos.publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      },
+      auth.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_c09_zzz_and',
+        platform: 'android',
+        privacyMode: 'private',
+        e2eePublicKey: devAnd.publicKeyB64Url,
+        pushToken: VALID_FCM_TOKEN
+      },
+      auth.accessToken
+    );
+
+    const insertDirectRule = (ruleId: string, kind: string, category: string, paramsObj: Record<string, unknown>, cooldown = 60) => {
+      d1.db
+        .prepare(
+          "INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, armed, created_at, updated_at) VALUES (?, ?, ?, ?, 'mainnet', 'dev_c09_ios', 'active', ?, ?, NULL, 1, ?, ?)"
+        )
+        .run(auth.profileId, ruleId, kind, category, JSON.stringify(paramsObj), cooldown, t0, t0);
+    };
+
+    // 1. Lease takeover while APNs/FCM push is in flight (threshold, terminal 1Click, cooldown, and margin dedup)
+    const branches: Array<{
+      ruleId: string;
+      kind: string;
+      category: string;
+      network?: string;
+      params: Record<string, unknown>;
+    }> = [
+      {
+        ruleId: 'r_c09_thr',
+        kind: 'spot_price_target',
+        category: 'prices',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '80000' }
+      },
+      {
+        ruleId: 'r_c09_oc',
+        kind: 'one_click_settlement',
+        category: 'wallet',
+        params: { depositAddress: 'near_c09_ok' }
+      },
+      {
+        ruleId: 'r_c09_cd',
+        kind: 'spot_pct_move_24h',
+        category: 'prices',
+        params: { symbol: 'BTC', direction: 'up', thresholdPct: '5' }
+      },
+      {
+        ruleId: 'r_c09_mar',
+        kind: 'perps_margin_health',
+        category: 'perps',
+        params: { burnerAddress: '0xdddddddddddddddddddddddddddddddddddddddd', cautionDistancePct: 15, urgentDistancePct: 8 }
+      },
+      {
+        ruleId: 'r_c09_nt',
+        kind: 'miden_notetag_wakeup',
+        category: 'wallet',
+        params: { prefix: 7, bitLength: 14 }
+      },
+      {
+        ruleId: 'r_c09_pp',
+        kind: 'perps_price_target',
+        category: 'perps',
+        params: { coin: 'ETH', direction: 'above', targetPrice: '1500' }
+      },
+      {
+        ruleId: 'r_c09_ppct',
+        kind: 'perps_pct_move_24h',
+        category: 'perps',
+        params: { coin: 'ETH', direction: 'up', thresholdPct: '5' }
+      },
+      {
+        ruleId: 'r_c09_pfill',
+        kind: 'perps_fill',
+        category: 'perps',
+        params: { burnerAddress: '0xdddddddddddddddddddddddddddddddddddddddd' }
+      },
+      {
+        ruleId: 'r_c09_po',
+        kind: 'prediction_odds_target',
+        category: 'predictions',
+        params: { outcomeId: 77, side: 0, direction: 'above', targetProbability: '50' }
+      },
+      {
+        ruleId: 'r_c09_pf',
+        kind: 'prediction_fill',
+        category: 'predictions',
+        params: { burnerAddress: '0xdddddddddddddddddddddddddddddddddddddddd' }
+      },
+      {
+        ruleId: 'r_c09_ps',
+        kind: 'prediction_settlement',
+        category: 'predictions',
+        params: { outcomeIds: [77] }
+      }
+    ];
+
+    const emptyFetch = (async () => new Response('[]', { status: 200 })) as unknown as typeof fetch;
+    for (let idx = 0; idx < branches.length; idx += 1) {
+      const b = branches[idx]!;
+      d1.db.prepare('DELETE FROM rules WHERE profile_id = ?').run(auth.profileId);
+      d1.db.prepare('DELETE FROM inbox_events WHERE profile_id = ?').run(auth.profileId);
+      d1.db.prepare('DELETE FROM deliveries WHERE profile_id = ?').run(auth.profileId);
+      d1.db.prepare("DELETE FROM cron_locks WHERE lock_name = 'evaluator'").run();
+      insertDirectRule(b.ruleId, b.kind, b.category, b.params, 600);
+
+      // Re-add Android device last after 8 iOS devices fill PUSH_DISPATCH_CONCURRENCY so Android waits in queue
+      const extraIosCount = idx === 0 ? 7 : 0;
+      if (idx === 0) {
+        d1.db
+          .prepare("DELETE FROM devices WHERE profile_id = ? AND device_id = 'dev_c09_zzz_and'")
+          .run(auth.profileId);
+      }
+      for (let e = 0; e < extraIosCount; e += 1) {
+        const extraDev = makeDeviceE2eeKeyPair();
+        const extraPut = await req(
+          'PUT',
+          '/v1/devices',
+          {
+            deviceId: `dev_c09_q_${e}`,
+            platform: 'ios',
+            privacyMode: 'private',
+            e2eePublicKey: extraDev.publicKeyB64Url,
+            pushToken: `${e}`.repeat(64)
+          },
+          auth.accessToken
+        );
+        expect(extraPut.status).toBe(200);
+      }
+      const andPut = await req(
+        'PUT',
+        '/v1/devices',
+        {
+          deviceId: 'dev_c09_zzz_and',
+          platform: 'android',
+          privacyMode: 'private',
+          e2eePublicKey: devAnd.publicKeyB64Url,
+          pushToken: VALID_FCM_TOKEN
+        },
+        auth.accessToken
+      );
+      expect(andPut.status).toBe(200);
+
+      apnsCalls.length = 0;
+      fcmCalls.length = 0;
+      let tookOver = false;
+      let successorTriggered = -1;
+      let releaseFirstApns!: () => void;
+      const firstApnsGate = new Promise<void>(resolve => {
+        releaseFirstApns = resolve;
+      });
+      const racingTransports = {
+        apns: async (url: string, init: RequestInit) => {
+          if (!tookOver) {
+            tookOver = true;
+            // Supersede cron lease & run successor tick (while also unregistering queued Android device on idx === 0!)
+            d1.db.prepare("DELETE FROM cron_locks WHERE lock_name = 'evaluator'").run();
+            if (idx === 0) {
+              await req('DELETE', '/v1/devices/dev_c09_zzz_and', undefined, auth.accessToken);
+            }
+            const envAllProviders: Env = {
+              ...env,
+              ONE_CLICK_API_URL: 'https://oneclick.invalid',
+              MIDEN_NOTE_TAG_API_URL: 'https://miden.invalid'
+            };
+            const branchMockFetch = (async (input: RequestInfo | URL, fetchInit?: RequestInit) => {
+              const u = decodeURIComponent(String(input));
+              if (u.includes('binance.vision')) {
+                return new Response(JSON.stringify([{ symbol: 'BTCUSDT', lastPrice: '90000', priceChangePercent: '8.0' }]), { status: 200 });
+              }
+              if (u.includes('oneclick')) {
+                return new Response(JSON.stringify({ status: 'SUCCESS' }), { status: 200 });
+              }
+              if (u.includes('miden.invalid')) {
+                return new Response(JSON.stringify({ matchedPrefixes: [7] }), { status: 200 });
+              }
+              if (u.includes('hyperliquid')) {
+                const reqBody = JSON.parse(String(fetchInit?.body ?? '{}')) as { type?: string };
+                if (reqBody.type === 'clearinghouseState') {
+                  return new Response(JSON.stringify({ assetPositions: [{ position: { coin: 'ETH', szi: '1', entryPx: '2000', liquidationPx: '1960' } }] }), { status: 200 });
+                }
+                if (reqBody.type === 'userFillsByTime') {
+                  return new Response(
+                    JSON.stringify([
+                      { coin: 'ETH', tid: 901 },
+                      { coin: '#770', tid: 902 }
+                    ]),
+                    { status: 200 }
+                  );
+                }
+                if (reqBody.type === 'outcomeMeta') {
+                  return new Response(
+                    JSON.stringify({
+                      outcomes: [{ outcome: 77, yesPx: '0.75', settled: true }],
+                      questions: [{ settledNamedOutcomes: [77] }]
+                    }),
+                    { status: 200 }
+                  );
+                }
+                if (reqBody.type === 'spotMetaAndAssetCtxs') {
+                  return new Response(JSON.stringify([{ tokens: [], universe: [] }, []]), { status: 200 });
+                }
+                return new Response(JSON.stringify([{ universe: [{ name: 'ETH' }] }, [{ markPx: '2000', prevDayPx: '1800' }]]), { status: 200 });
+              }
+              return new Response('{}', { status: 200 });
+            }) as unknown as typeof fetch;
+            const successor = await evaluateActiveRules(
+              d1,
+              envAllProviders,
+              undefined,
+              t0 + 60_000,
+              transports,
+              branchMockFetch
+            );
+            successorTriggered = successor.triggered;
+            releaseFirstApns();
+          } else if (idx === 0) {
+            await firstApnsGate;
+          }
+          return transports.apns!(url, init);
+        },
+        fcm: transports.fcm
+      };
+
+      const worker1Fetch = (async (input: RequestInfo | URL, fetchInit?: RequestInit) => {
+        const u = decodeURIComponent(String(input));
+        if (u.includes('binance.vision')) {
+          return new Response(JSON.stringify([{ symbol: 'BTCUSDT', lastPrice: '90000', priceChangePercent: '8.0' }]), { status: 200 });
+        }
+        if (u.includes('oneclick')) {
+          return new Response(JSON.stringify({ status: 'SUCCESS' }), { status: 200 });
+        }
+        if (u.includes('miden.invalid')) {
+          return new Response(JSON.stringify({ matchedPrefixes: [7] }), { status: 200 });
+        }
+        if (u.includes('hyperliquid')) {
+          const reqBody = JSON.parse(String(fetchInit?.body ?? '{}')) as { type?: string };
+          if (reqBody.type === 'clearinghouseState') {
+            return new Response(JSON.stringify({ assetPositions: [{ position: { coin: 'ETH', szi: '1', entryPx: '2000', liquidationPx: '1960' } }] }), { status: 200 });
+          }
+          if (reqBody.type === 'userFillsByTime') {
+            return new Response(
+              JSON.stringify([
+                { coin: 'ETH', tid: 901 },
+                { coin: '#770', tid: 902 }
+              ]),
+              { status: 200 }
+            );
+          }
+          if (reqBody.type === 'outcomeMeta') {
+            return new Response(
+              JSON.stringify({
+                outcomes: [{ outcome: 77, yesPx: '0.75', settled: true }],
+                questions: [{ settledNamedOutcomes: [77] }]
+              }),
+              { status: 200 }
+            );
+          }
+          if (reqBody.type === 'spotMetaAndAssetCtxs') {
+            return new Response(JSON.stringify([{ tokens: [], universe: [] }, []]), { status: 200 });
+          }
+          return new Response(JSON.stringify([{ universe: [{ name: 'ETH' }] }, [{ markPx: '2000', prevDayPx: '1800' }]]), { status: 200 });
+        }
+        return new Response('{}', { status: 200 });
+      }) as unknown as typeof fetch;
+
+      await evaluateActiveRules(
+        d1,
+        { ...env, ONE_CLICK_API_URL: 'https://oneclick.invalid', MIDEN_NOTE_TAG_API_URL: 'https://miden.invalid' },
+        undefined,
+        t0 + 10_000,
+        racingTransports,
+        worker1Fetch
+      );
+      const inboxRows = d1.db.prepare('SELECT event_id FROM inbox_events WHERE profile_id = ?').all(auth.profileId);
+      expect(successorTriggered).toBe(0);
+      expect(inboxRows).toHaveLength(1);
+      if (idx === 0) {
+        // Android device unregistered while queued behind iOS sends -> 0 stale FCM sends, and 8 total APNs pushes (worker1 only)
+        expect(apnsCalls).toHaveLength(8);
+        expect(fcmCalls.filter(c => !c.url.includes('oauth2.googleapis.com'))).toHaveLength(0);
+        for (let e = 0; e < extraIosCount; e += 1) {
+          d1.db.prepare('DELETE FROM devices WHERE profile_id = ? AND device_id = ?').run(auth.profileId, `dev_c09_q_${e}`);
+        }
+      } else {
+        expect(apnsCalls).toHaveLength(1);
+      }
+    }
+
+    // 1b. Lease loss right before atomic commit aborts batch cleanly with ZERO inbox_events, ZERO rule updates, ZERO pushes
+    d1.db.prepare('DELETE FROM rules WHERE profile_id = ?').run(auth.profileId);
+    d1.db.prepare('DELETE FROM inbox_events WHERE profile_id = ?').run(auth.profileId);
+    d1.db.prepare("DELETE FROM cron_locks WHERE lock_name = 'evaluator'").run();
+    insertDirectRule('r_c09_precommit_lease', 'spot_price_target', 'prices', { symbol: 'BTC', direction: 'above', targetPrice: '80000' });
+    apnsCalls.length = 0;
+    const origBatch = d1.batch.bind(d1);
+    let corruptedOnce = false;
+    const preCommitRaceDb: D1Database = {
+      prepare: d1.prepare.bind(d1),
+      dump: d1.dump.bind(d1),
+      exec: d1.exec.bind(d1),
+      withSession: d1.withSession.bind(d1),
+      batch: async <T = unknown>(stmts: D1PreparedStatement[]) => {
+        if (!corruptedOnce) {
+          corruptedOnce = true;
+          d1.db.prepare("UPDATE cron_locks SET lease_token = 'stolen_pre_batch', locked_until = ? WHERE lock_name = 'evaluator'").run(t0 + 200_000);
+        }
+        return origBatch<T>(stmts);
+      }
+    };
+    const abortedRun = await evaluateActiveRules(
+      preCommitRaceDb,
+      env,
+      undefined,
+      t0 + 70_000,
+      transports,
+      (async () => new Response(JSON.stringify([{ symbol: 'BTCUSDT', lastPrice: '90000', priceChangePercent: '1.0' }]), { status: 200 })) as unknown as typeof fetch
+    );
+    expect(abortedRun.triggered).toBe(0);
+    expect(apnsCalls).toHaveLength(0);
+    expect(d1.db.prepare('SELECT event_id FROM inbox_events WHERE profile_id = ?').all(auth.profileId)).toHaveLength(0);
+    expect(
+      d1.db.prepare("SELECT status, armed FROM rules WHERE profile_id = ? AND rule_id = 'r_c09_precommit_lease'").get(auth.profileId)
+    ).toEqual({ status: 'active', armed: 1 });
+
+    // 2. Concurrent same-ID params edit during slow market I/O must prevent stale evaluation from firing edited rule
+    d1.db.prepare('DELETE FROM rules WHERE profile_id = ?').run(auth.profileId);
+    d1.db.prepare('DELETE FROM inbox_events WHERE profile_id = ?').run(auth.profileId);
+    d1.db.prepare("DELETE FROM cron_locks WHERE lock_name = 'evaluator'").run();
+    insertDirectRule('r_c09_edit_race', 'spot_price_target', 'prices', { symbol: 'BTC', direction: 'above', targetPrice: '80000' });
+    apnsCalls.length = 0;
+    const editRaceFetch = (async () => {
+      await req(
+        'PUT',
+        '/v1/rules/sync',
+        {
+          deviceId: 'dev_c09_ios',
+          rules: [
+            {
+              id: 'r_c09_edit_race',
+              kind: 'spot_price_target',
+              category: 'prices',
+              network: 'mainnet',
+              status: 'active',
+              params: { symbol: 'BTC', direction: 'above', targetPrice: '150000' },
+              cooldownSec: 60,
+              updatedAt: t0 + 500
+            }
+          ]
+        },
+        auth.accessToken
+      );
+      return new Response(JSON.stringify([{ symbol: 'BTCUSDT', lastPrice: '90000', priceChangePercent: '1.0' }]), { status: 200 });
+    }) as unknown as typeof fetch;
+    const editRaceRes = await evaluateActiveRules(d1, env, undefined, t0 + 80_000, transports, editRaceFetch);
+    expect(editRaceRes.triggered).toBe(0);
+    expect(apnsCalls).toHaveLength(0);
+    expect(
+      d1.db.prepare("SELECT status, armed FROM rules WHERE profile_id = ? AND rule_id = 'r_c09_edit_race'").get(auth.profileId)
+    ).toEqual({ status: 'active', armed: 1 });
+
+    // 3. Slow market-data page prioritizes earlier rules (leading prediction before trailing slow burners) and resumes across ticks without skipping unresolved rules or starving trailing rules
+    d1.db.prepare('DELETE FROM rules WHERE profile_id = ?').run(auth.profileId);
+    d1.db.prepare('DELETE FROM inbox_events WHERE profile_id = ?').run(auth.profileId);
+    d1.db.prepare("DELETE FROM cron_progress WHERE job_name = 'evaluator'").run();
+    d1.db.prepare("DELETE FROM cron_locks WHERE lock_name = 'evaluator'").run();
+
+    insertDirectRule('r_c09_00_pred', 'prediction_odds_target', 'predictions', { outcomeId: 77, side: 0, direction: 'above', targetProbability: '50' });
+    for (let i = 1; i <= 8; i += 1) {
+      const burnerAddr = `0x${String(i).repeat(40)}`;
+      insertDirectRule(`r_c09_${String(i).padStart(2, '0')}_mar`, 'perps_margin_health', 'perps', {
+        burnerAddress: burnerAddr,
+        cautionDistancePct: 15,
+        urgentDistancePct: 8
+      });
+    }
+    insertDirectRule('r_c09_95_fill', 'perps_fill', 'perps', { burnerAddress: `0x${'9'.repeat(40)}` });
+    insertDirectRule('r_c09_96_oc', 'one_click_settlement', 'wallet', { depositAddress: 'near_c09_slow' });
+    insertDirectRule('r_c09_97_nt', 'miden_notetag_wakeup', 'wallet', { prefix: 9, bitLength: 14 });
+    d1.db
+      .prepare(
+        "INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, armed, created_at, updated_at) VALUES (?, 'r_c09_98_test_pp', 'perps_price_target', 'perps', 'testnet', 'dev_c09_ios', 'active', '{\"coin\":\"ETH\",\"direction\":\"above\",\"targetPrice\":\"1500\"}', 60, NULL, 1, ?, ?)"
+      )
+      .run(auth.profileId, t0, t0);
+    insertDirectRule('r_c09_99_spot', 'spot_price_target', 'prices', { symbol: 'ETH', direction: 'above', targetPrice: '2000' });
+
+    let fakeWallMs = Date.now();
+    const wallSpy = jest.spyOn(Date, 'now').mockImplementation(() => fakeWallMs);
+    const seenBurnersAllTicks: string[] = [];
+    try {
+      const envSlow: Env = {
+        ...env,
+        ONE_CLICK_API_URL: 'https://oneclick.invalid',
+        MIDEN_NOTE_TAG_API_URL: 'https://miden.invalid'
+      };
+      const slowPageFetch = (async (input: RequestInfo | URL, fetchInit?: RequestInit) => {
+        const u = decodeURIComponent(String(input));
+        if (u.includes('binance.vision')) {
+          return new Response(JSON.stringify([{ symbol: 'ETHUSDT', lastPrice: '3000', priceChangePercent: '2.0' }]), { status: 200 });
+        }
+        if (u.includes('oneclick')) {
+          return new Response(JSON.stringify({ status: 'SUCCESS' }), { status: 200 });
+        }
+        if (u.includes('miden.invalid')) {
+          return new Response(JSON.stringify({ matchedPrefixes: [9] }), { status: 200 });
+        }
+        if (u.includes('hyperliquid')) {
+          const reqBody = JSON.parse(String(fetchInit?.body ?? '{}')) as { type?: string; user?: string };
+          if (reqBody.type === 'outcomeMeta') {
+            return new Response(JSON.stringify({ outcomes: [{ outcome: 77, yesPx: '0.75' }], questions: [] }), { status: 200 });
+          }
+          if (reqBody.type === 'spotMetaAndAssetCtxs') {
+            return new Response(JSON.stringify([{ tokens: [], universe: [] }, []]), { status: 200 });
+          }
+          if (reqBody.type === 'metaAndAssetCtxs') {
+            return new Response(JSON.stringify([{ universe: [{ name: 'ETH' }] }, [{ markPx: '2500', prevDayPx: '2400' }]]), { status: 200 });
+          }
+          if (reqBody.type === 'userFillsByTime') {
+            return new Response(JSON.stringify([{ coin: 'ETH', tid: 995 }]), { status: 200 });
+          }
+          if (reqBody.type === 'clearinghouseState' && reqBody.user) {
+            seenBurnersAllTicks.push(reqBody.user);
+            fakeWallMs += 8_000;
+            const isTargetBurner = reqBody.user === `0x${'7'.repeat(40)}`;
+            return new Response(
+              JSON.stringify({
+                assetPositions: [{ position: { coin: 'ETH', szi: '1', entryPx: '2500', liquidationPx: isTargetBurner ? '2450' : '1000' } }]
+              }),
+              { status: 200 }
+            );
+          }
+        }
+        return new Response('{}', { status: 200 });
+      }) as unknown as typeof fetch;
+
+      apnsCalls.length = 0;
+      const tick1 = await evaluateActiveRules(d1, envSlow, undefined, t0 + 100_000, transports, slowPageFetch);
+      // Prioritized rule 0 (r_c09_00_pred) MUST fire on tick 1 instead of being starved behind slow burners, and progress advances!
+      expect(tick1.triggered).toBeGreaterThanOrEqual(1);
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_00_pred')).toBe(true);
+      // Trailing fill, 1Click, NoteTag, testnet perps, and ETH spot must NOT be skipped in tick 1 (waiting cleanly behind cursor)
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_95_fill')).toBe(false);
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_96_oc')).toBe(false);
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_97_nt')).toBe(false);
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_98_test_pp')).toBe(false);
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_99_spot')).toBe(false);
+
+      for (let step = 0; step < 6; step += 1) {
+        if (!d1.db.prepare("SELECT 1 FROM cron_progress WHERE job_name = 'evaluator'").get()) break;
+        await evaluateActiveRules(d1, envSlow, undefined, t0 + 110_000 + step * 10_000, transports, slowPageFetch);
+      }
+      expect(d1.db.prepare("SELECT * FROM cron_progress WHERE job_name = 'evaluator'").get()).toBeUndefined();
+      // Every burner including #7 and trailing fill/1Click/NoteTag/testnet perps/ETH spot rules MUST execute & fire without getting skipped!
+      expect(seenBurnersAllTicks).toContain(`0x${'7'.repeat(40)}`);
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_07_mar')).toBe(true);
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_95_fill')).toBe(true);
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_96_oc')).toBe(true);
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_97_nt')).toBe(true);
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_98_test_pp')).toBe(true);
+      expect(apnsCalls.some(c => c.body.ruleId === 'r_c09_99_spot')).toBe(true);
+
+      // Leading slow burner leaves <8s budget for trailing prediction outcomeMeta -> remainingBudgetMs clamps AbortSignal.timeout below 8_000ms
+      d1.db.prepare('DELETE FROM rules WHERE profile_id = ?').run(auth.profileId);
+      d1.db.prepare("DELETE FROM cron_progress WHERE job_name = 'evaluator'").run();
+      d1.db.prepare("DELETE FROM cron_locks WHERE lock_name = 'evaluator'").run();
+      insertDirectRule('r_c09_z0_mar', 'perps_margin_health', 'perps', {
+        burnerAddress: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+        cautionDistancePct: 15,
+        urgentDistancePct: 8
+      });
+      insertDirectRule('r_c09_z1_pred', 'prediction_odds_target', 'predictions', {
+        outcomeId: 88,
+        side: 0,
+        direction: 'above',
+        targetProbability: '50'
+      });
+      let latestTimeout: number | undefined;
+      let outcomeTimeout: number | undefined;
+      const origTimeout = AbortSignal.timeout;
+      const timeoutSpy = jest.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+        latestTimeout = ms;
+        return origTimeout(ms);
+      });
+      try {
+        await evaluateActiveRules(
+          d1,
+          env,
+          undefined,
+          t0 + 200_000,
+          transports,
+          (async (input: RequestInfo | URL, fetchInit?: RequestInit) => {
+            if (String(input).includes('hyperliquid')) {
+              const reqBody = JSON.parse(String(fetchInit?.body ?? '{}')) as { type?: string };
+              if (reqBody.type === 'clearinghouseState') {
+                fakeWallMs += 20_000;
+                return new Response(JSON.stringify({ assetPositions: [] }), { status: 200 });
+              }
+              if (reqBody.type === 'outcomeMeta') {
+                outcomeTimeout = latestTimeout;
+                return new Response(JSON.stringify({ outcomes: [{ outcome: 88, yesPx: '0.2' }], questions: [] }), { status: 200 });
+              }
+              if (reqBody.type === 'spotMetaAndAssetCtxs') {
+                return new Response(JSON.stringify([{ tokens: [], universe: [] }, []]), { status: 200 });
+              }
+              return new Response(JSON.stringify([{ universe: [] }, []]), { status: 200 });
+            }
+            return new Response('{}', { status: 200 });
+          }) as unknown as typeof fetch
+        );
+        expect(outcomeTimeout).toBe(5_000);
+      } finally {
+        timeoutSpy.mockRestore();
+      }
+    } finally {
+      wallSpy.mockRestore();
+      void emptyFetch;
+    }
   });
 });
