@@ -139,11 +139,21 @@ export const PredictionsRoot: FC = () => {
     return () => window.removeEventListener('markets-tab-reset', onReset);
   }, []);
 
+  const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
+  const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
+  const snapshotReady = loaded && (burners.length === 0 || snapshot !== undefined);
   const prefsHydrated = prefsScopeKey !== null && prefsHydratedScopeKey === prefsScopeKey;
   const termsVersion = predictionsConfig?.termsVersion || 'v1';
   const needsOnboarding = prefsHydrated && !closeOnly && acceptedTermsVersion !== termsVersion;
   const showEnableBanner =
-    loaded && prefsHydrated && needsOnboarding && burners.length === 0 && !hasAnyExposure && !hasRestoredBurners;
+    snapshotReady &&
+    prefsHydrated &&
+    needsOnboarding &&
+    !hasAnyExposure &&
+    !hasRestoredBurners &&
+    burners.length <= 1 &&
+    !snapshot?.activated &&
+    !acceptedTermsVersion;
 
   const openGatedRoute = (path: string) => {
     if (needsOnboarding && termsVersion) {
@@ -154,9 +164,6 @@ export const PredictionsRoot: FC = () => {
     navigate(path);
   };
 
-  const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
-  const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
-  const snapshotReady = loaded && (burners.length === 0 || snapshot !== undefined);
   const holdings = snapshot?.holdings ?? [];
   const openOrders = snapshot?.openOrders ?? [];
   const spotUsdcAvailableUsd = snapshot ? Number(snapshot.spotUsdcAvailableUsd ?? snapshot.spotUsdcUsd) : 0;

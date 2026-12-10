@@ -279,6 +279,74 @@ describe('PredictionsRoot', () => {
     expect(screen.getByTestId('predictions-enable-banner')).toBeInTheDocument();
   });
 
+  it('waits for seeded Burner #0 snapshot before showing enable banner for unactivated accounts', () => {
+    act(() => {
+      usePredictionsStore.setState({
+        loaded: true,
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: 'mid1acct:testnet',
+        acceptedTermsVersion: undefined,
+        hasAnyExposure: false,
+        hasRestoredBurners: false,
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+        burnerSnapshots: {}
+      });
+    });
+    const { rerender } = render(<PredictionsRoot />);
+
+    expect(screen.getByTestId('predictions-cash-skeleton')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-enable-banner')).not.toBeInTheDocument();
+
+    act(() => {
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: false,
+            spotUsdcUsd: '0',
+            perpWithdrawableUsd: '0',
+            perpAccountValueUsd: '0',
+            outcomeSharesValueUsd: '0',
+            clearinghouse: null,
+            spotBalances: [],
+            holdings: [],
+            openOrders: [],
+            updatedAt: 1
+          }
+        }
+      });
+    });
+    rerender(<PredictionsRoot />);
+    expect(screen.getByTestId('predictions-enable-banner')).toBeInTheDocument();
+
+    act(() => {
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            spotUsdcUsd: '0',
+            perpWithdrawableUsd: '0',
+            perpAccountValueUsd: '0',
+            outcomeSharesValueUsd: '0',
+            clearinghouse: null,
+            spotBalances: [],
+            holdings: [],
+            openOrders: [],
+            updatedAt: 2
+          }
+        }
+      });
+    });
+    rerender(<PredictionsRoot />);
+    expect(screen.queryByTestId('predictions-enable-banner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$0.00');
+  });
+
   it('resets filters and sort and scrolls parent overflow container to top on markets-tab-reset across presentations', () => {
     const scrollToSpy = jest.fn();
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });

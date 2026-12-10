@@ -8,6 +8,7 @@ import {
   FIXTURE_GROUPS,
   FIXTURE_MARKETS,
   FIXTURE_PERPS_ACTIVE_SNAPSHOT,
+  FIXTURE_PERPS_EMPTY_SNAPSHOT,
   FIXTURE_PERPS_MARKETS,
   FIXTURE_PERPS_MIDS,
   getVisualFixtureMode,
@@ -39,15 +40,18 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
   });
 
   usePerpsStore.setState({
-    loaded: !loading && !onboarding,
+    loaded: !loading,
     prefsHydrated: !loading,
     burnerLoadError: null,
     closeOnly,
     acceptedTermsVersion: onboarding || loading ? undefined : '1',
-    burners:
-      onboarding || loading ? [] : [{ index: 0, address: BURNER_0, alias: 'Perps 1', createdAt: NOW_MS - 7 * DAY_MS }],
+    burners: loading ? [] : [{ index: 0, address: BURNER_0, alias: 'Perps 1', createdAt: NOW_MS - 7 * DAY_MS }],
     activeBurnerIndex: 0,
-    burnerSnapshots: onboarding || loading ? {} : { 0: FIXTURE_PERPS_ACTIVE_SNAPSHOT },
+    burnerSnapshots: loading
+      ? {}
+      : onboarding
+        ? { 0: FIXTURE_PERPS_EMPTY_SNAPSHOT }
+        : { 0: FIXTURE_PERPS_ACTIVE_SNAPSHOT },
     hasAnyExposure: !onboarding && !loading,
     totalExposureUsd: onboarding || loading ? 0 : 1485.4,
     markets: FIXTURE_PERPS_MARKETS,
@@ -56,7 +60,7 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
   });
 
   usePredictionsStore.setState({
-    loaded: !predictionsLoading && !onboarding,
+    loaded: !predictionsLoading,
     prefsScopeKey: predPrefsKey,
     prefsHydratedScopeKey: predictionsLoading ? null : predPrefsKey,
     exposureChecking: false,

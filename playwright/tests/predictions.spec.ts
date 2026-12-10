@@ -306,9 +306,9 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   await expect(page.getByTestId('predictions-root')).not.toContainText('fed_decision');
   await expect(page.getByTestId('predictions-root')).not.toContainText('category:macro|');
 
-  const burnerChip = page.getByTestId('predictions-burner-address');
-  await expect(burnerChip).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 15_000 });
-  const burnerAddress = (await burnerChip.getAttribute('data-address'))!;
+  const predictionsRoot = page.getByTestId('predictions-root');
+  await expect(predictionsRoot).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 15_000 });
+  const burnerAddress = (await predictionsRoot.getAttribute('data-address'))!;
   await snap(page, '03-markets-root-desktop-light.png');
   await groupCard.scrollIntoViewIfNeeded();
   await snap(page, '03b-markets-root-desktop-groups.png');

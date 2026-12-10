@@ -280,8 +280,9 @@ export const PerpsRoot: FC = () => {
 
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
+  const snapshotReady = loaded && (burners.length === 0 || snapshot !== undefined);
   const showEnableBanner =
-    loaded &&
+    snapshotReady &&
     prefsHydrated &&
     needsOnboarding &&
     !hasAnyExposure &&
@@ -363,7 +364,6 @@ export const PerpsRoot: FC = () => {
     withdrawableNum !== null && Number.isFinite(withdrawableNum)
       ? formatPrivateAmount(formatUsdDisplay(withdrawableNum), hideBalances)
       : EMPTY_METRIC_DASH;
-  const snapshotReady = loaded && snapshot !== undefined;
   const bodyScrollClass = command ? 'px-0 pt-0 pb-4' : 'px-4 pt-1 pb-28';
   const activeBurnerLabel =
     activeBurner?.alias ||

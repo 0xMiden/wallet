@@ -312,6 +312,65 @@ describe('PerpsRoot', () => {
     }
   });
 
+  it('waits for seeded Burner #0 snapshot before showing enable banner or portfolio card', () => {
+    usePerpsStore.setState({
+      loaded: true,
+      prefsHydrated: true,
+      acceptedTermsVersion: undefined,
+      hasAnyExposure: false,
+      hasRestoredBurners: false,
+      burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+      burnerSnapshots: {}
+    });
+    const { rerender } = render(<PerpsRoot />);
+
+    expect(screen.getByTestId('perps-equity-skeleton')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-enable-banner')).not.toBeInTheDocument();
+
+    act(() =>
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: false,
+            accountValueUsd: '0.00',
+            withdrawableUsd: '0.00',
+            spotUsdcUsd: '0',
+            clearinghouse: null,
+            openOrders: [],
+            updatedAt: 1
+          }
+        }
+      })
+    );
+    rerender(<PerpsRoot />);
+    expect(screen.getByTestId('perps-enable-banner')).toBeInTheDocument();
+
+    act(() =>
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            accountValueUsd: '10.00',
+            withdrawableUsd: '10.00',
+            spotUsdcUsd: '10',
+            clearinghouse: null,
+            openOrders: [],
+            updatedAt: 2
+          }
+        }
+      })
+    );
+    rerender(<PerpsRoot />);
+    expect(screen.queryByTestId('perps-enable-banner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('perps-equity-value')).toHaveTextContent('$10.00');
+  });
+
   it('reorders markets on column sort and resets stale sort when switching filters', () => {
     const [btcMarket, ethMarket] = usePerpsStore.getState().markets;
     usePerpsStore.setState({
