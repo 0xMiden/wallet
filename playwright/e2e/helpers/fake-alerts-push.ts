@@ -9,11 +9,17 @@ export interface MarketEvalOverrides {
   perpsPct24h?: Record<string, number>;
   perpsMidsByNetwork?: Record<string, Record<string, number>>;
   perpsPct24hByNetwork?: Record<string, Record<string, number>>;
+  perpsCanonicalCoinsByNetwork?: Record<string, Record<string, string>>;
   perpsPositions?: Record<string, Array<{ coin: string; distancePct: number }>>;
+  perpsPositionsByNetwork?: Record<string, Record<string, Array<{ coin: string; distancePct: number }>>>;
   perpsFills?: Record<string, Array<{ coin: string; tid: number }>>;
+  perpsFillsByNetwork?: Record<string, Record<string, Array<{ coin: string; tid: number }>>>;
   predictionOdds?: Record<number, number>;
+  predictionOddsByNetwork?: Record<string, Record<number, number>>;
   predictionFills?: Record<string, Array<{ outcomeId: number; tid: number }>>;
+  predictionFillsByNetwork?: Record<string, Record<string, Array<{ outcomeId: number; tid: number }>>>;
   settledOutcomes?: number[];
+  settledOutcomesByNetwork?: Record<string, number[]>;
   oneClickStatuses?: Record<string, 'PENDING_DEPOSIT' | 'PROCESSING' | 'SUCCESS' | 'REFUNDED' | 'FAILED'>;
   matchedNoteTagPrefixes?: number[];
 }

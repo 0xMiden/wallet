@@ -269,6 +269,7 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
 
   // 6. Trigger coordinator inbox poll & verify Vault E2EE decryption, unread bell badge, Privacy preview, Snooze, and 1-tap CTA
   await page.goto(`chrome-extension://${extensionId}/fullpage.html#/`, { waitUntil: 'domcontentloaded' });
+  await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('home-alerts-bell-unread')).toBeVisible({ timeout: 25_000 });
   await expect(page.getByTestId('home-alerts-bell-unread')).toContainText('1');
   await snap(page, '05-home-bell-badge-unread.png');
@@ -425,7 +426,9 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
 
   const evalUrgent = await fakeAlerts.evaluateNow(
     {
-      perpsPositions: { [burner0Address.toLowerCase()]: [{ coin: 'BTC', distancePct: 3.5 }] }
+      perpsPositionsByNetwork: {
+        testnet: { [burner0Address.toLowerCase()]: [{ coin: 'BTC', distancePct: 3.5 }] }
+      }
     },
     Date.now() + 500
   );

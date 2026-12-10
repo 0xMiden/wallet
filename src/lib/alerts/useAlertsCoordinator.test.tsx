@@ -1638,4 +1638,81 @@ describe('useAlertsCoordinator', () => {
       jest.useRealTimers();
     }
   });
+
+  it('refreshes remote inbox on focus/visible resume with 5s cooldown and skips hidden or unmounted', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-12-10T12:00:00Z'));
+    const origVisDesc = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    let visState: DocumentVisibilityState = 'visible';
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visState
+    });
+    try {
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'pk_resume_1', name: 'Resume' } as any
+      });
+      useAlertsStore.setState({
+        hydrated: true,
+        remoteSyncState: {
+          profileRegistered: true,
+          deviceId: 'dev_resume_1',
+          registeredAccountPublicKey: 'pk_resume_1',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours),
+          lastError: null
+        }
+      });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+
+      const { unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+
+      // Within 5s cooldown -> focus event is throttled
+      await act(async () => {
+        jest.advanceTimersByTime(2_000);
+        window.dispatchEvent(new Event('focus'));
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+
+      // After 5s cooldown while hidden -> visibilitychange is skipped
+      await act(async () => {
+        jest.advanceTimersByTime(4_000);
+        visState = 'hidden';
+        document.dispatchEvent(new Event('visibilitychange'));
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+
+      // Visible resume after cooldown -> immediate fetchInbox
+      await act(async () => {
+        visState = 'visible';
+        document.dispatchEvent(new Event('visibilitychange'));
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(2);
+
+      // Unmount removes resume listeners cleanly
+      unmount();
+      await act(async () => {
+        jest.advanceTimersByTime(6_000);
+        window.dispatchEvent(new Event('focus'));
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(2);
+    } finally {
+      if (origVisDesc) {
+        Object.defineProperty(document, 'visibilityState', origVisDesc);
+      } else {
+        delete (document as unknown as Record<string, unknown>).visibilityState;
+      }
+      jest.useRealTimers();
+    }
+  });
 });

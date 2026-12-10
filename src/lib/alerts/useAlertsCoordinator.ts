@@ -231,6 +231,7 @@ export function buildEffectiveSyncRules(params: {
 
 const OFF_TAB_POLL_INTERVAL_MS = 30_000;
 const REMOTE_INBOX_POLL_INTERVAL_MS = 60_000;
+const REMOTE_INBOX_RESUME_MIN_GAP_MS = 5_000;
 const MAX_OFF_TAB_BURNERS = 5;
 
 function applyRuleEvaluationOutcome(
@@ -754,10 +755,12 @@ export function useAlertsCoordinator(): void {
 
     let cancelled = false;
     let inFlight = false;
+    let lastSyncAttemptAt = 0;
     const quietJson = JSON.stringify(currentPreferences.quietHours);
     const syncRemote = async () => {
       if (cancelled || inFlight) return;
       inFlight = true;
+      lastSyncAttemptAt = Date.now();
       try {
         let effectiveToken: string | undefined;
         if (isMobile()) {
@@ -845,10 +848,29 @@ export function useAlertsCoordinator(): void {
       void syncRemote();
     }, REMOTE_INBOX_POLL_INTERVAL_MS);
 
+    const handleResumeSync = () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (Date.now() - lastSyncAttemptAt < REMOTE_INBOX_RESUME_MIN_GAP_MS) return;
+      void syncRemote();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleResumeSync);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleResumeSync);
+    }
+
     return () => {
       cancelled = true;
       clearTimeout(debounceTimer);
       clearInterval(inboxTimer);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleResumeSync);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleResumeSync);
+      }
     };
   }, [
     hydrated,
