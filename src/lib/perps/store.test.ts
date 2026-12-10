@@ -81,6 +81,22 @@ describe('usePerpsStore', () => {
     usePerpsStore.getState().resetOnLock();
   });
 
+  it('retains the last market cache when publication has no source API URL', () => {
+    const store = usePerpsStore.getState();
+    const apiUrl = 'https://perps-a.example';
+    const markets = [{ coin: 'BTC', markPx: '100' } as never];
+    store.applyMarkets(markets, apiUrl);
+
+    Reflect.apply(store.applyMarkets, store, [[], undefined]);
+    expect(usePerpsStore.getState()).toMatchObject({ markets, marketsApiUrl: apiUrl });
+
+    store.applyMarkets([], '');
+    expect(usePerpsStore.getState()).toMatchObject({ markets, marketsApiUrl: apiUrl });
+
+    store.applyMarkets([], apiUrl);
+    expect(usePerpsStore.getState()).toMatchObject({ markets: [], marketsApiUrl: apiUrl });
+  });
+
   it('distinguishes loaded=false initial sentinel from $0 hydrated state and aggregates multi-burner exposure', () => {
     expect(usePerpsStore.getState().loaded).toBe(false);
     expect(usePerpsStore.getState().hasAnyExposure).toBe(false);
