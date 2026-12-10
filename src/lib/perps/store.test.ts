@@ -68,6 +68,11 @@ function makeSnapshot(
 }
 
 describe('usePerpsStore', () => {
+  it('requires the Perps market publisher to supply its API URL', () => {
+    // @ts-expect-error applyMarkets requires the configured API URL.
+    usePerpsStore.getState().applyMarkets([]);
+  });
+
   beforeEach(() => {
     useWalletStore.setState({
       status: WalletStatus.Ready,
