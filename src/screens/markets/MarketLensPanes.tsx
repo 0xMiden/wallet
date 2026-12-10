@@ -69,7 +69,10 @@ export const MarketLensPanes: FC<{
   const visitedRef = useRef(new Set<MarketLensId>([activeLens]));
   const renderedRef = useRef<Partial<Record<MarketLensId, ReactNode>>>({});
   const containerRef = useRef<HTMLDivElement>(null);
+  const hasInitializedRef = useRef(false);
   const prevLensRef = useRef<MarketLensId>(activeLens);
+  const prevSearchActiveRef = useRef<boolean>(searchActive);
+  const mountedPanesRef = useRef<Set<MarketLensId>>(new Set());
   const scrollTopsRef = useRef<Partial<Record<MarketLensId, number>>>({});
 
   const validIds = new Set(panes.map(p => p.id));
@@ -90,6 +93,8 @@ export const MarketLensPanes: FC<{
     }
   }
 
+  const paneIdsKey = panes.map(p => p.id).join(',');
+
   useLayoutEffect(() => {
     const focused = document.activeElement;
     if (focused instanceof HTMLElement) {
@@ -103,43 +108,82 @@ export const MarketLensPanes: FC<{
     if (!container) return;
     const elements = Array.from(container.querySelectorAll<HTMLElement>(':scope > [data-markets-pane]'));
     const previousLens = prevLensRef.current;
-    prevLensRef.current = activeLens;
+    const previousSearchActive = prevSearchActiveRef.current;
+    const lensChanged = previousLens !== activeLens;
+    const searchChanged = previousSearchActive !== searchActive;
+    const shouldSyncVisibility = !hasInitializedRef.current || lensChanged || searchChanged;
+
+    const currentMounted = new Set<MarketLensId>();
+    const newlyMountedElements: HTMLElement[] = [];
+    for (const el of elements) {
+      const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
+      if (paneId) {
+        currentMounted.add(paneId);
+        if (!mountedPanesRef.current.has(paneId)) {
+          newlyMountedElements.push(el);
+        }
+      }
+    }
 
     const getScrollContainer = (el: HTMLElement): HTMLElement =>
       el.scrollHeight > el.clientHeight + 1 ? el : (el.parentElement?.closest<HTMLElement>('.overflow-y-auto') ?? el);
 
-    // Pass 1: save scroll positions and hide inactive panes before restoring the active pane's scrollTop
-    // (when Desktop Command shares an ancestor .overflow-y-auto scroller, writing active before reading inactive clobbers it).
-    for (const el of elements) {
-      const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
-      if (paneId === activeLens && !searchActive) continue;
-      if (paneId && el.style.display !== 'none') {
-        scrollTopsRef.current[paneId] = getScrollContainer(el).scrollTop;
+    if (shouldSyncVisibility) {
+      // Clear container display before measuring/restoring scrollTop so hidden ancestor rules do not zero or drop it.
+      container.style.display = '';
+
+      // Pass 1: save scroll positions and hide inactive panes before restoring the active pane's scrollTop
+      // (when Desktop Command shares an ancestor .overflow-y-auto scroller, writing active before reading inactive clobbers it).
+      for (const el of elements) {
+        const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
+        if (paneId === activeLens && !searchActive) continue;
+        if (paneId && el.style.display !== 'none') {
+          scrollTopsRef.current[paneId] = getScrollContainer(el).scrollTop;
+        }
+        hidePane(el);
       }
-      hidePane(el);
+
+      container.style.display = searchActive ? 'none' : '';
+
+      // Pass 2: show the active pane and restore its scroll position.
+      for (const el of elements) {
+        const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
+        if (paneId !== activeLens || searchActive) continue;
+        showPane(el);
+        if (paneId) {
+          getScrollContainer(el).scrollTop = scrollTopsRef.current[paneId] ?? 0;
+        }
+        if (!reduceMotion && lensChanged) {
+          playKeyframes(
+            el,
+            [
+              { opacity: 0.72, transform: 'translate3d(0, 4px, 0)' },
+              { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+            ],
+            Math.round(durations.fast * 1000),
+            { opacity: 1, transform: 'none' }
+          );
+        }
+      }
+    } else if (newlyMountedElements.length > 0) {
+      for (const el of newlyMountedElements) {
+        const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
+        if (paneId === activeLens && !searchActive) {
+          showPane(el);
+          if (paneId) {
+            getScrollContainer(el).scrollTop = scrollTopsRef.current[paneId] ?? 0;
+          }
+        } else {
+          hidePane(el);
+        }
+      }
     }
 
-    // Pass 2: show the active pane and restore its scroll position.
-    for (const el of elements) {
-      const paneId = el.getAttribute('data-markets-pane') as MarketLensId | null;
-      if (paneId !== activeLens || searchActive) continue;
-      showPane(el);
-      if (paneId) {
-        getScrollContainer(el).scrollTop = scrollTopsRef.current[paneId] ?? 0;
-      }
-      if (!reduceMotion && previousLens !== activeLens) {
-        playKeyframes(
-          el,
-          [
-            { opacity: 0.72, transform: 'translate3d(0, 4px, 0)' },
-            { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-          ],
-          Math.round(durations.fast * 1000),
-          { opacity: 1, transform: 'none' }
-        );
-      }
-    }
-  }, [activeLens, panes, reduceMotion, searchActive]);
+    hasInitializedRef.current = true;
+    prevLensRef.current = activeLens;
+    prevSearchActiveRef.current = searchActive;
+    mountedPanesRef.current = currentMounted;
+  }, [activeLens, paneIdsKey, reduceMotion, searchActive]);
 
   return (
     <div ref={containerRef} className={cn('relative flex min-h-0 flex-1 flex-col', className)}>

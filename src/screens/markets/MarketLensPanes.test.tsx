@@ -167,4 +167,55 @@ describe('MarketLensPanes', () => {
     rerender(<MarketLensPanes panes={fullPanes} activeLens="perps" searchActive={false} />);
     expect(mountCount).toBe(2);
   });
+
+  it('preserves active pane scrollTop when panes prop reference updates on live data changes', () => {
+    const makePanes = (price: number): readonly MarketLensPaneDescriptor[] => [
+      { id: 'pulse', render: () => <div data-testid="pulse-body">{price}</div> },
+      { id: 'spot', render: () => <div data-testid="spot-body">{price}</div> }
+    ];
+
+    const { rerender, container } = render(
+      <MarketLensPanes panes={makePanes(100)} activeLens="pulse" searchActive={false} />
+    );
+    const pulsePane = container.querySelector('[data-markets-pane="pulse"]') as HTMLElement;
+    Object.defineProperty(pulsePane, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(pulsePane, 'clientHeight', { value: 600, configurable: true });
+    pulsePane.scrollTop = 310;
+
+    // Live quote update creates a fresh panes array while activeLens and searchActive stay unchanged
+    rerender(<MarketLensPanes panes={makePanes(101)} activeLens="pulse" searchActive={false} />);
+    expect(pulsePane.scrollTop).toBe(310);
+
+    // Switching away and returning still preserves scroll across further live panes array updates
+    rerender(<MarketLensPanes panes={makePanes(102)} activeLens="spot" searchActive={false} />);
+    rerender(<MarketLensPanes panes={makePanes(103)} activeLens="pulse" searchActive={false} />);
+    expect(pulsePane.scrollTop).toBe(310);
+
+    pulsePane.scrollTop = 445;
+    rerender(<MarketLensPanes panes={makePanes(104)} activeLens="pulse" searchActive={false} />);
+    expect(pulsePane.scrollTop).toBe(445);
+  });
+
+  it('hides host container only after saving active scrollTop when searchActive becomes true', () => {
+    const panes: readonly MarketLensPaneDescriptor[] = [
+      { id: 'pulse', render: () => <div data-testid="pulse-body">pulse</div> },
+      { id: 'spot', render: () => <div data-testid="spot-body">spot</div> }
+    ];
+
+    const { rerender, container } = render(<MarketLensPanes panes={panes} activeLens="pulse" searchActive={false} />);
+    const rootEl = container.firstElementChild as HTMLElement;
+    const pulsePane = container.querySelector('[data-markets-pane="pulse"]') as HTMLElement;
+    Object.defineProperty(pulsePane, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(pulsePane, 'clientHeight', { value: 600, configurable: true });
+    pulsePane.scrollTop = 275;
+
+    rerender(<MarketLensPanes panes={panes} activeLens="pulse" searchActive={true} />);
+    expect(rootEl.style.display).toBe('none');
+
+    // Simulate zeroed scroll while container was hidden during search, then verify restore on close
+    pulsePane.scrollTop = 0;
+    rerender(<MarketLensPanes panes={panes} activeLens="pulse" searchActive={false} />);
+    expect(rootEl.style.display).toBe('');
+    expect(pulsePane.scrollTop).toBe(275);
+  });
 });

@@ -246,4 +246,41 @@ describe('MarketsRoot', () => {
     fireEvent.keyDown(searchInput, { key: 'Escape' });
     expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
   });
+
+  it('preserves active lens scrollTop across MarketsRoot search toggle without applying pre-layout hidden class', () => {
+    mockCatalog.perpsAvailable = true;
+    mockCatalog.predictionsAvailable = true;
+    const { container } = render(<MarketsRoot />);
+    const pulsePane = container.querySelector('[data-markets-pane="pulse"]') as HTMLElement;
+    const panesContainer = pulsePane.parentElement as HTMLElement;
+    Object.defineProperty(pulsePane, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(pulsePane, 'clientHeight', { value: 600, configurable: true });
+
+    let backingScrollTop = 260;
+    const hasHiddenAncestor = (node: HTMLElement | null): boolean => {
+      let cur: HTMLElement | null = node;
+      while (cur) {
+        if (cur.style.display === 'none' || cur.classList.contains('hidden')) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+    Object.defineProperty(pulsePane, 'scrollTop', {
+      configurable: true,
+      get: () => (hasHiddenAncestor(pulsePane) ? 0 : backingScrollTop),
+      set: (value: number) => {
+        if (!hasHiddenAncestor(pulsePane)) {
+          backingScrollTop = value;
+        }
+      }
+    });
+
+    fireEvent.click(screen.getByTestId('markets-search-toggle'));
+    expect(panesContainer).not.toHaveClass('hidden');
+    expect(panesContainer.style.display).toBe('none');
+
+    fireEvent.click(screen.getByTestId('markets-search-toggle'));
+    expect(panesContainer.style.display).toBe('');
+    expect(backingScrollTop).toBe(260);
+  });
 });

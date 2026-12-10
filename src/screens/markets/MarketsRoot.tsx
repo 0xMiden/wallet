@@ -352,12 +352,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
           onShowAllVenues={multiLens ? () => selectLens('pulse') : undefined}
         />
       )}
-      <MarketLensPanes
-        panes={panes}
-        activeLens={activeLens}
-        searchActive={searchActive}
-        className={searchActive ? 'hidden' : undefined}
-      />
+      <MarketLensPanes panes={panes} activeLens={activeLens} searchActive={searchActive} />
     </div>
   );
 };
