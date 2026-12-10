@@ -37,7 +37,7 @@ import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import * as Woozie from 'lib/woozie';
 
 import { ONBOARDING_FINISH_BUDGET_MS, markOnboardingFinishing } from './onboarding-finish';
-import PageRouter from './PageRouter';
+import PageRouter, { MARKETS_DEFAULT_LENS } from './PageRouter';
 import { resolveRootView } from './root-view';
 
 // ---------------------------------------------------------------------------
@@ -361,7 +361,7 @@ jest.mock('lib/markets/hooks', () => ({
 }));
 jest.mock('screens/markets/MarketsRoot', () => ({
   MarketsRoot: ({ initialLens, routePath }: { initialLens?: string; routePath?: string }) => (
-    <div data-testid="markets-root" data-initial-lens={initialLens ?? 'pulse'} data-route-path={routePath ?? ''} />
+    <div data-testid="markets-root" data-initial-lens={initialLens ?? 'omitted'} data-route-path={routePath ?? ''} />
   )
 }));
 jest.mock('screens/perps/PerpsRoot', () => ({ PerpsRoot: () => <div data-testid="perps-root" /> }));
@@ -1707,11 +1707,13 @@ describe('app/PageRouter - unified /markets routes', () => {
   });
 
   it.each([
-    ['/markets', 'pulse'],
-    ['/markets/spot', 'spot'],
-    ['/markets/perps', 'perps'],
-    ['/markets/predictions', 'predictions']
-  ])('renders %s inside TabLayout and Command mode with initialLens=%s', (path, lens) => {
+    ['/markets', 'omitted'],
+    ['/markets/spot', MARKETS_DEFAULT_LENS['/markets/spot']],
+    ['/markets/perps', MARKETS_DEFAULT_LENS['/markets/perps']],
+    ['/markets/predictions', MARKETS_DEFAULT_LENS['/markets/predictions']],
+    ['/perps', MARKETS_DEFAULT_LENS['/perps']],
+    ['/predictions', MARKETS_DEFAULT_LENS['/predictions']]
+  ] as const)('renders %s inside TabLayout and Command mode with initialLens=%s', (path, lens) => {
     const { unmount } = renderAt(path, ready);
     expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
     expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', lens);
@@ -1748,7 +1750,7 @@ describe('app/PageRouter - unified /markets routes', () => {
     expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
   });
 
-  it('activates PerpsRuntimeProvider on /markets when switching to the perps lens and deactivates when leaving perps lens on /markets/perps or /perps', () => {
+  it('updates PerpsRuntimeProvider when the active Markets route lens override changes', () => {
     mockPerpsRuntimeProvider.mockClear();
     const marketsView = renderAt('/markets', ready);
     expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });

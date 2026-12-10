@@ -110,6 +110,7 @@ const mockFadePreset = {
   transition: { type: 'tween', duration: 0.42 }
 };
 jest.mock('lib/animation', () => ({
+  ...jest.requireActual('lib/animation'),
   springs: { standard: { type: 'spring' }, snappy: { type: 'spring' } },
   useMotion: (transition: Transition) => transition,
   usePreset: (name: string) => (name === 'fade' ? mockFadePreset : undefined),
@@ -138,9 +139,10 @@ jest.mock('app/icons/v2', () => ({
   }
 }));
 
-// Tab labels are localized; echo the key back so assertions read as keys.
+let mockLocalizedLabels = false;
+let mockRealBottomNav = false;
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key })
+  useTranslation: () => ({ t: (key: string) => (mockLocalizedLabels ? `translated:${key}` : key) })
 }));
 
 // The Home pages are E2E territory; a marker div is enough to assert they
@@ -187,24 +189,35 @@ jest.mock('framer-motion', () => ({
 // clickable buttons plus a synthetic "unknown id" button so the layout's
 // route-lookup guard branches are all reachable.
 jest.mock('components/ui', () => ({
-  BottomNav: ({ items, activeId, onChange, className }: any) => (
-    <div data-testid="bottom-nav" data-active={activeId} className={className}>
-      {items.map((it: any) => (
-        <button
-          key={it.id}
-          data-testid={`nav-${it.id}`}
-          data-dot={String(!!it.unread)}
-          data-dot-label={it.unread?.label}
-          onClick={() => onChange(it.id)}
-        >
-          {it.label}
+  BottomNav: (props: any) => {
+    const { items, activeId, onChange, className } = props;
+    if (mockRealBottomNav) {
+      const { BottomNav } = jest.requireActual<typeof import('components/ui/BottomNav')>('components/ui/BottomNav');
+      return (
+          <div data-testid="bottom-nav">
+            <BottomNav {...props} />
+          </div>
+        );
+      }
+      return (
+      <div data-testid="bottom-nav" data-active={activeId} className={className}>
+        {items.map((it: any) => (
+          <button
+            key={it.id}
+            data-testid={`nav-${it.id}`}
+            data-dot={String(!!it.unread)}
+            data-dot-label={it.unread?.label}
+            onClick={() => onChange(it.id)}
+          >
+            {it.label}
+          </button>
+        ))}
+        <button data-testid="nav-unknown" onClick={() => onChange('__nope__')}>
+          unknown
         </button>
-      ))}
-      <button data-testid="nav-unknown" onClick={() => onChange('__nope__')}>
-        unknown
-      </button>
-    </div>
-  ),
+      </div>
+    );
+  },
   SegmentedActionBar: ({ items, activeId, onChange, className }: any) => {
     const tabActive = jest.requireActual('app/layouts/page-active').useTabActive();
     return (
@@ -446,11 +459,16 @@ describe('TabLayout — tabs list composition', () => {
     mockPlatform.isExtension = false;
     mockPerpsAvailability.canOpenPerps = true;
     mockPredictionsAvailability.canOpenPredictions = true;
-    renderLayout();
-    expect(screen.getByTestId('nav-home')).toHaveTextContent('home');
-    expect(screen.getByTestId('nav-markets')).toHaveTextContent('markets');
-    expect(screen.getByTestId('nav-explore')).toHaveTextContent('explore');
-    expect(screen.getByTestId('nav-me')).toHaveTextContent('profile');
+    mockLocalizedLabels = true;
+    try {
+      renderLayout();
+      expect(screen.getByTestId('nav-home')).toHaveTextContent('translated:home');
+      expect(screen.getByTestId('nav-markets')).toHaveTextContent('translated:markets');
+      expect(screen.getByTestId('nav-explore')).toHaveTextContent('translated:explore');
+      expect(screen.getByTestId('nav-me')).toHaveTextContent('translated:profile');
+    } finally {
+      mockLocalizedLabels = false;
+    }
   });
 
   it('localizes every action segment label, overview as home', () => {
@@ -832,19 +850,28 @@ describe('TabLayout mobile navbar presentation', () => {
     mockPerpsAvailability.canOpenPerps = true;
     mockPredictionsAvailability.canOpenPredictions = true;
     mockLocation.pathname = '/browser';
-    renderLayout();
-    scrollTo(scrollRegion(), 0, 20, 40, 60, 80);
+    mockRealBottomNav = true;
+    try {
+      renderLayout();
+      scrollTo(scrollRegion(), 0, 20, 40, 60, 80);
 
-    expect(bar()).not.toHaveClass(HIDDEN_BAR_CLASS);
-    expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
-    expect(bar()).not.toHaveClass('min-h-[calc(3.5rem+2px)]');
-    expect(bar()).not.toHaveClass('box-content');
-    expect(bar()).toHaveClass('items-end');
-    const navbar = within(screen.getByTestId('bottom-nav'));
-    for (const name of ['home', 'markets', 'explore', 'profile']) {
-      const button = navbar.getByRole('button', { name });
-      expect(button).toBeVisible();
-      expect(button).toBeEnabled();
+      expect(bar()).not.toHaveClass(HIDDEN_BAR_CLASS);
+      expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
+      expect(bar()).not.toHaveClass('min-h-[calc(3.5rem+2px)]');
+      expect(bar()).not.toHaveClass('box-content');
+      expect(bar()).toHaveClass('items-end');
+      const navigation = within(screen.getByTestId('bottom-nav')).getByRole('navigation');
+      expect(navigation).toHaveClass('mt-1', 'p-0.5');
+      const navbar = within(navigation);
+      for (const name of ['home', 'markets', 'explore', 'profile']) {
+        const button = navbar.getByRole('button', { name });
+        expect(button).toBeVisible();
+        expect(button).toBeEnabled();
+      }
+      fireEvent.click(navbar.getByRole('button', { name: 'markets' }));
+      expect(mockNavigate).toHaveBeenCalledWith('/markets', HistoryAction.Push, 'bottom_nav');
+    } finally {
+      mockRealBottomNav = false;
     }
   });
 
@@ -910,7 +937,7 @@ describe('TabLayout mobile navbar presentation', () => {
     expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
   });
 
-  it('expands when the tracked scroll region shrinks to fit', () => {
+  it('expands when the tracked scroll region shrinks to fit with horizontal overflow', () => {
     mockPlatform.isMobile = true;
     mockLocation.pathname = '/browser';
     renderLayout();
@@ -918,7 +945,11 @@ describe('TabLayout mobile navbar presentation', () => {
     scrollTo(region, 0, 80);
     expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
 
-    Object.defineProperty(region, 'scrollHeight', { value: region.clientHeight });
+    Object.defineProperties(region, {
+      clientWidth: { value: 400 },
+      scrollWidth: { value: 800 },
+      scrollHeight: { value: region.clientHeight }
+    });
     region.scrollTop = 0;
     fireEvent.scroll(region);
 

@@ -266,7 +266,7 @@ interface HomePromptsProps {
   // mint land and left arrival to the balance alone.
   fundingNotes: readonly PendingNoteValue[] | undefined;
   tokenPrices: TokenPrices;
-  /** Command-only display mask; calculation and prompt lifecycle still use the unmasked values. */
+  /** Home and Command display-only mask; calculation and prompt lifecycle keep the unmasked values. */
   maskMonetaryValues?: boolean;
   requireReadableHiddenNotes?: boolean;
 }
