@@ -560,10 +560,18 @@ describe('PredictionsRoot', () => {
     expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$158.00');
     expect(screen.getByText(/"amount":"\$99\.99"/)).toBeInTheDocument();
     expect(screen.getByTestId('predictions-positions-compact-toggle')).toHaveTextContent('$32.00');
-    expect(screen.getByTestId('predictions-position-row-9990')).toHaveTextContent('$32.00');
+    const position = screen.getByTestId('predictions-position-row-9990');
+    expect(position).toHaveTextContent('$32.00');
+    expect(position.querySelector('[title="$32.009"]')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('predictions-burner-address'));
     expect(screen.getByTestId('predictions-trading-address-switcher')).toHaveTextContent('$158.00');
+
+    await act(async () => {
+      await mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false });
+    });
+    expect(position).not.toHaveTextContent('$32.00');
+    expect(position.querySelector('[title="$32.009"]')).not.toBeInTheDocument();
   });
 
   it('locks concurrent/duplicate cancel & switcher mutations, blocks mid-rename row/drawer switches, isolates refresh errors, and ignores stale completions', async () => {
