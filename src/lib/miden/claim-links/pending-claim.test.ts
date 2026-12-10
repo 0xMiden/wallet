@@ -267,4 +267,54 @@ describe('pending-claim link store & capture', () => {
     expect(lateRemove).toHaveBeenCalledTimes(1);
     expect(getPendingClaimLink()).toBeNull();
   });
+
+  it('captures claim fragments on browser extension entry pathnames and handles helper edge cases', async () => {
+    for (const entryPath of ['/fullpage.html', '/popup.html', '/sidepanel.html']) {
+      __resetPendingClaimLinksForTest();
+      sessionStorage.clear();
+      mockGetLaunchUrl.mockResolvedValue(undefined);
+      window.history.replaceState(null, '', `${entryPath}${new URL(LINK).hash}`);
+      const stop = startClaimLinkCapture();
+      await flushPromises();
+      expect(getPendingClaimLink()?.url).toBe(LINK);
+      stop();
+    }
+
+    __resetPendingClaimLinksForTest();
+    sessionStorage.clear();
+    expect(takePendingClaimLink()).toBeNull();
+    clearPendingClaimLink();
+    window.history.replaceState(null, '', '/fullpage.html');
+    const stopEmptyHash = startClaimLinkCapture();
+    await flushPromises();
+    expect(getPendingClaimLink()).toBeNull();
+    stopEmptyHash();
+
+    window.history.replaceState(null, '', '/fullpage.html#not-a-claim');
+    const stopNonClaimHash = startClaimLinkCapture();
+    await flushPromises();
+    expect(getPendingClaimLink()).toBeNull();
+    stopNonClaimHash();
+
+    // Rejects spoofed userinfo/host on custom scheme
+    expect(parseIncomingClaimUrl('com.miden.wallet://user@claim#v=1&p=AQID')).toBeNull();
+    expect(parseIncomingClaimUrl('com.miden.wallet://notclaim#v=1&p=AQID')).toBeNull();
+
+    // Non-array or corrupt entries in taken history storage fall back safely
+    sessionStorage.setItem(PENDING_CLAIM_TAKEN_KEY, JSON.stringify({ unexpected: true }));
+    expect(acceptClaimLink(LINK, 10_000)).toBe(true);
+    sessionStorage.setItem(PENDING_CLAIM_TAKEN_KEY, JSON.stringify(['non-claim-url', 42, LINK_2]));
+    expect(acceptClaimLink(LINK_2, 11_000, { fromLaunch: true })).toBe(false);
+
+    // isRedPacketsCreateDeepLink edge cases
+    expect(isRedPacketsCreateDeepLink('')).toBe(false);
+    expect(isRedPacketsCreateDeepLink('not a url')).toBe(false);
+    expect(isRedPacketsCreateDeepLink('https://bread.miden.xyz/red-packets/new')).toBe(false);
+    expect(isRedPacketsCreateDeepLink('https://bread.miden.xyz/claim#v=1&p=AQID')).toBe(false);
+    expect(isRedPacketsCreateDeepLink('com.miden.wallet://other/route')).toBe(false);
+    expect(isRedPacketsCreateDeepLink('com.miden.wallet://red-packets/new')).toBe(true);
+    expect(isRedPacketsCreateDeepLink('com.miden.wallet://red-packets/new/')).toBe(true);
+    clearPendingCreateRedPacketRoute();
+    expect(getPendingCreateRedPacketRoute()).toBe(false);
+  });
 });

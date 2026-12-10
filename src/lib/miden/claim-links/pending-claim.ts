@@ -215,12 +215,17 @@ export function clearPendingClaimLink(): void {
   void takePendingClaimLink();
 }
 
+const WEB_CLAIM_PATH_SUFFIXES = ['/index.html', '/fullpage.html', '/popup.html', '/sidepanel.html', '/claim'];
+
+function isClaimEntryPath(pathname: string): boolean {
+  return pathname === '/' || WEB_CLAIM_PATH_SUFFIXES.some(suffix => pathname.endsWith(suffix));
+}
+
 function checkWebLocationHash(): void {
   if (typeof window === 'undefined' || !window.location) return;
   const hash = window.location.hash;
   if (!hash || !hash.includes('p=')) return;
-  const { pathname } = window.location;
-  if (pathname === '/claim' || pathname === '/' || pathname.endsWith('/index.html') || pathname.endsWith('/claim')) {
+  if (isClaimEntryPath(window.location.pathname)) {
     acceptClaimLink(`${DEFAULT_CLAIM_LINK_BASE_URL}${hash}`);
   }
 }

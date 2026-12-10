@@ -18,6 +18,14 @@ const DUST_FAUCET = '0xaabbccddeeff001122334455667788';
 const KEY = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
 
 describe('claim-links binary payload codec & URL parser', () => {
+  const withCrc = (buf: Uint8Array): Uint8Array => {
+    const next = buf.slice();
+    const crc = crc16CcittFalse(next.subarray(0, next.length - 2));
+    next[next.length - 2] = (crc >> 8) & 0xff;
+    next[next.length - 1] = crc & 0xff;
+    return next;
+  };
+
   it('round-trips group equal-split packet across all optional fields', () => {
     const url = encodeClaimLinkUrl({
       mode: 'group',
@@ -384,13 +392,6 @@ describe('claim-links binary payload codec & URL parser', () => {
       previewDecimals: 6,
       memo: 'hi'
     });
-    const withCrc = (buf: Uint8Array): Uint8Array => {
-      const next = buf.slice();
-      const crc = crc16CcittFalse(next.subarray(0, next.length - 2));
-      next[next.length - 2] = (crc >> 8) & 0xff;
-      next[next.length - 1] = crc & 0xff;
-      return next;
-    };
 
     // Uncorrected bit flip fails CRC check
     const crcFlipped = twoSlot.slice();
@@ -467,5 +468,259 @@ describe('claim-links binary payload codec & URL parser', () => {
 
     const msg2 = redactClaimUrl('Pasted fragment #v=1&p=AbCdEf_123-xyz failed');
     expect(msg2).toBe('Pasted fragment #v=1&p=[REDACTED] failed');
+
+    const msg3 = redactClaimUrl('Query ?p=AbCdEf_123-xyz&foo=bar and /CLAIM#v=1&p=secret');
+    expect(msg3).toBe('Query ?p=[REDACTED]&foo=bar and /claim#[REDACTED]');
+  });
+
+  it('covers payload boundary, validation, and URL extraction error branches', () => {
+    expect(ClaimLinks.extractClaimFragmentParams('   ')).toBeNull();
+    expect(ClaimLinks.extractClaimFragmentParams('v=1&p=AQID')).toBe('v=1&p=AQID');
+    expect(ClaimLinks.extractClaimFragmentParams('unrecognized')).toBeNull();
+
+    const customUrl = encodeClaimLinkUrl(
+      {
+        mode: 'individual',
+        network: 'devnet',
+        slotCount: 1,
+        slotIndex: 0,
+        createdAtBlock: 1,
+        reclaimHeight: 2,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        feeDustFaucetIdHex: FAUCET,
+        feeDustPerSlot: 0n,
+        amounts: [10n],
+        keyBytes: KEY
+      },
+      'https://bread.miden.xyz/claim///#stale'
+    );
+    expect(customUrl.startsWith('https://bread.miden.xyz/claim#v=1&p=')).toBe(true);
+    expect(parseClaimLinkUrl(customUrl)?.feeDustPerSlot).toBeUndefined();
+
+    // Group mode non-zero slotIndex and individual mode slotCount != 1 encode guards
+    expect(() =>
+      encodeClaimPayload({
+        mode: 'group',
+        network: 'testnet',
+        slotCount: 2,
+        slotIndex: 1,
+        createdAtBlock: 1,
+        reclaimHeight: 0,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        amounts: [5n, 5n],
+        keyBytes: KEY
+      })
+    ).toThrow(ClaimPacketPayloadError);
+
+    expect(() =>
+      encodeClaimPayload({
+        mode: 'individual',
+        network: 'testnet',
+        slotCount: 2,
+        slotIndex: 0,
+        createdAtBlock: 1,
+        reclaimHeight: 0,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        amounts: [5n, 5n],
+        keyBytes: KEY
+      })
+    ).toThrow(ClaimPacketPayloadError);
+
+    // Unsupported encode memo/symbol byte lengths & u32/u64 boundaries
+    expect(() =>
+      encodeClaimPayload({
+        mode: 'group',
+        network: 'testnet',
+        slotCount: 1,
+        slotIndex: 0,
+        createdAtBlock: -1,
+        reclaimHeight: 0,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        amounts: [1n],
+        keyBytes: KEY
+      })
+    ).toThrow(ClaimPacketPayloadError);
+
+    expect(() =>
+      encodeClaimPayload({
+        mode: 'group',
+        network: 'testnet',
+        slotCount: 1,
+        slotIndex: 0,
+        createdAtBlock: 1,
+        reclaimHeight: 0,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        amounts: [1n],
+        keyBytes: KEY,
+        previewSymbol: 'TOO-LONG-SYMBOL-XYZ',
+        previewDecimals: 6
+      })
+    ).toThrow(ClaimPacketPayloadError);
+
+    expect(() =>
+      encodeClaimPayload({
+        mode: 'group',
+        network: 'testnet',
+        slotCount: 1,
+        slotIndex: 0,
+        createdAtBlock: 1,
+        reclaimHeight: 0,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        amounts: [1n],
+        keyBytes: KEY,
+        memo: 'M'.repeat(ClaimLinks.MAX_CLAIM_MEMO_UTF8_BYTES + 1)
+      })
+    ).toThrow(ClaimPacketPayloadError);
+
+    // Decode error branches: length bounds, bad CRC, bad version, unknown network, slotIndex >= slotCount, feeDust=0
+    expect(() => decodeClaimPayload(new Uint8Array(10))).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(new Uint8Array(ClaimLinks.MAX_CLAIM_PAYLOAD_BYTES + 1))).toThrow(
+      ClaimPacketPayloadError
+    );
+
+    const withDust = encodeClaimPayload({
+      mode: 'group',
+      network: 'testnet',
+      slotCount: 2,
+      slotIndex: 0,
+      createdAtBlock: 1,
+      reclaimHeight: 2,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      feeDustFaucetIdHex: FAUCET,
+      feeDustPerSlot: 500n,
+      amounts: [10n, 20n],
+      keyBytes: KEY
+    });
+
+    const badCrc = withDust.slice();
+    badCrc[badCrc.length - 1] ^= 0xff;
+    expect(() => decodeClaimPayload(badCrc)).toThrow(ClaimPacketPayloadError);
+
+    const badVer = withDust.slice();
+    badVer[0] = 9;
+    expect(() => decodeClaimPayload(withCrc(badVer))).toThrow(ClaimPacketPayloadError);
+
+    const badNet = withDust.slice();
+    badNet[1] = (badNet[1]! & ~0b1110_0000) | (7 << 5);
+    expect(() => decodeClaimPayload(withCrc(badNet))).toThrow(ClaimPacketPayloadError);
+
+    const badSlotIdx = withDust.slice();
+    badSlotIdx[3] = 2;
+    expect(() => decodeClaimPayload(withCrc(badSlotIdx))).toThrow(ClaimPacketPayloadError);
+
+    const indivMismatch = encodeClaimPayload({
+      mode: 'individual',
+      network: 'testnet',
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 1,
+      reclaimHeight: 0,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      amounts: [10n],
+      keyBytes: KEY
+    });
+    const badGroupSlot = indivMismatch.slice();
+    badGroupSlot[1] &= ~0b0000_0001; // switch individual -> group with slotIndex=0 ok; set slotCount=2 & slotIndex=1
+    badGroupSlot[2] = 2;
+    badGroupSlot[3] = 1;
+    expect(() => decodeClaimPayload(withCrc(badGroupSlot))).toThrow(ClaimPacketPayloadError);
+
+    const badIndivSlots = withDust.slice();
+    badIndivSlots[1] |= 0b0000_0001;
+    expect(() => decodeClaimPayload(withCrc(badIndivSlots))).toThrow(ClaimPacketPayloadError);
+
+    const zeroDust = withDust.slice();
+    // Header(4)+created(4)+reclaim(4)+sender(15)+faucet(15)+dustFaucet(15) = 57..65 is feeDustPerSlot
+    zeroDust.fill(0, 57, 65);
+    expect(() => decodeClaimPayload(withCrc(zeroDust))).toThrow(ClaimPacketPayloadError);
+
+    const zeroNonEqSlot = withDust.slice();
+    // Non-equal 2 slots start at offset 65: slot0=65..73, slot1=73..81
+    zeroNonEqSlot.fill(0, 73, 81);
+    expect(() => decodeClaimPayload(withCrc(zeroNonEqSlot))).toThrow(ClaimPacketPayloadError);
+
+    // Truncated body hits BinaryReader Unexpected EOF paths and overflowing memoLen throws
+    expect(() => decodeClaimPayload(withCrc(withDust.subarray(0, 48)))).toThrow(ClaimPacketPayloadError);
+    expect(() => decodeClaimPayload(withCrc(indivMismatch.subarray(0, 46)))).toThrow(ClaimPacketPayloadError);
+    const memoOnly = encodeClaimPayload({
+      mode: 'group',
+      network: 'testnet',
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 1,
+      reclaimHeight: 0,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      amounts: [10n],
+      keyBytes: KEY,
+      memo: 'hi'
+    });
+    const badMemoOverflow = memoOnly.slice();
+    badMemoOverflow[badMemoOverflow.length - 5] = ClaimLinks.MAX_CLAIM_MEMO_UTF8_BYTES + 1;
+    expect(() => decodeClaimPayload(withCrc(badMemoOverflow))).toThrow(ClaimPacketPayloadError);
+
+    // Oversized base64url URL payload (>512 bytes), feeDustPerSlot u64 overflow, slotIndex >= slotCount,
+    // decode slotCount > MAX_RED_PACKET_SLOTS, and decode previewDecimals > 18 with valid CRC
+    expect(parseClaimLinkUrl(`https://bread.miden.xyz/claim#v=1&p=${'A'.repeat(700)}`)).toBeNull();
+    expect(() =>
+      encodeClaimPayload({
+        mode: 'group',
+        network: 'testnet',
+        slotCount: 1,
+        slotIndex: 0,
+        createdAtBlock: 1,
+        reclaimHeight: 0,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        feeDustFaucetIdHex: FAUCET,
+        feeDustPerSlot: 0x1_0000_0000_0000_0000n,
+        amounts: [10n],
+        keyBytes: KEY
+      })
+    ).toThrow(ClaimPacketPayloadError);
+    expect(() =>
+      encodeClaimPayload({
+        mode: 'group',
+        network: 'testnet',
+        slotCount: 1,
+        slotIndex: 1,
+        createdAtBlock: 1,
+        reclaimHeight: 0,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        amounts: [10n],
+        keyBytes: KEY
+      })
+    ).toThrow(ClaimPacketPayloadError);
+
+    const badSlotCount = indivMismatch.slice();
+    badSlotCount[2] = 25;
+    expect(() => decodeClaimPayload(withCrc(badSlotCount))).toThrow(ClaimPacketPayloadError);
+
+    const decPreview = encodeClaimPayload({
+      mode: 'group',
+      network: 'testnet',
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 1,
+      reclaimHeight: 0,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      amounts: [10n],
+      keyBytes: KEY,
+      previewSymbol: 'ETH',
+      previewDecimals: 6
+    });
+    const badPreviewDec = decPreview.slice();
+    badPreviewDec[badPreviewDec.length - 7] = 19;
+    expect(() => decodeClaimPayload(withCrc(badPreviewDec))).toThrow(ClaimPacketPayloadError);
   });
 });
