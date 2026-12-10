@@ -163,12 +163,8 @@ describe('usePredictionsRuntime', () => {
     });
   });
 
-  it.each([
-    ['no configured venue', false, 'mid1acct'],
-    ['no selected account', true, '']
-  ] as const)('does not fetch markets or balances with %s', async (_reason, hasConfig, accountPublicKey) => {
-    mockHasPredictionsConfig = hasConfig;
-    mockAccountPublicKey = accountPublicKey;
+  it('does not fetch markets or balances with no configured venue', async () => {
+    mockHasPredictionsConfig = false;
     const { result } = renderHook(() => usePredictionsRuntime());
 
     await act(async () => {
@@ -177,12 +173,36 @@ describe('usePredictionsRuntime', () => {
     });
     expect(mockFetchMarkets).not.toHaveBeenCalled();
     expect(mockFetchSpot).not.toHaveBeenCalled();
-    expect(mockListBurners.mock.calls).toEqual(accountPublicKey ? [[accountPublicKey]] : []);
-    expect(result.current.venueClient !== null).toBe(hasConfig);
+    expect(mockListBurners).toHaveBeenCalledTimes(1);
+    expect(mockListBurners).toHaveBeenCalledWith('mid1acct');
     expect(result.current).toMatchObject({
+      venueClient: null,
       marketsError: false,
-      ...(hasConfig ? {} : { fundingAdapters: [], marketsLoading: false })
+      fundingAdapters: [],
+      marketsLoading: false
     });
+  });
+
+  it('does not fetch markets or balances with no selected account', async () => {
+    mockAccountPublicKey = '';
+    const { result } = renderHook(() => usePredictionsRuntime());
+    act(() => {
+      usePredictionsStore.setState({
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }]
+      });
+    });
+
+    await act(async () => {
+      await result.current.refreshMarkets();
+      await result.current.refreshSnapshot(0, undefined, { force: true });
+    });
+    expect(mockFetchMarkets).not.toHaveBeenCalled();
+    expect(mockFetchCh).not.toHaveBeenCalled();
+    expect(mockFetchSpot).not.toHaveBeenCalled();
+    expect(mockFetchOpenOrders).not.toHaveBeenCalled();
+    expect(mockListBurners).not.toHaveBeenCalled();
+    expect(result.current.venueClient).not.toBeNull();
+    expect(result.current.marketsError).toBe(false);
   });
 
   it('retains cached markets on refresh failure and reports a missing signing key separately', async () => {

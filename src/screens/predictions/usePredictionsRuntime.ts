@@ -297,7 +297,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
 
   const refreshSnapshot = useCallback(
     async (burnerIndex?: number, signal?: AbortSignal, options?: { force?: boolean }) => {
-      if (!venueEntry || venueEntry.disposed || !accountPublicKey || signal?.aborted) return;
+      if (!venueEntry || venueEntry.disposed || signal?.aborted) return;
       if (!burnersReadyRef.current && !options?.force) return;
       const store = usePredictionsStore.getState();
       const targetIndex = burnerIndex ?? store.activeBurnerIndex;
