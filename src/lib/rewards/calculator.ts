@@ -1,3 +1,4 @@
+import { computeEffectiveBuilderFee } from './fee-tier';
 import {
   getIsoWeekInfo,
   isoWeekDistance,
@@ -7,7 +8,6 @@ import {
   DAY_MS
 } from './seasons';
 import { REWARDS_TIER_BY_ID, resolveCarryoverTier, resolveEffectiveFeeTier, tierForPoints } from './tiers';
-import { computeEffectiveBuilderFee } from './fee-tier';
 import type { IRewardsReceipt, RewardsPersistedState, RewardsTierId, RewardsVertical, SeasonArchive } from './types';
 
 export const MAX_STREAK_SHIELDS_HELD = 2;
@@ -450,7 +450,15 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
             multiplied: true,
             countsTowardStreak: false,
             penaltyFactor: 1,
-            statusReason: 'below-floor'
+            statusReason: 'below-floor',
+            meta: {
+              coin: ev.coin,
+              oid: ev.oid,
+              burnerLower: ev.burnerLower,
+              side: ev.side,
+              dir: ev.dir,
+              feeUsd: ev.feeUsd
+            }
           });
           break;
         }
@@ -525,7 +533,17 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
             multiplied: true,
             countsTowardStreak: false,
             penaltyFactor: 1,
-            statusReason: 'below-floor'
+            statusReason: 'below-floor',
+            meta: {
+              outcomeId: ev.outcomeId,
+              action: ev.action,
+              burnerLower: ev.burnerLower,
+              oid: ev.oid,
+              outcomeSide: ev.outcomeSide,
+              ...(typeof ev.minOrderNotionalUsd === 'number' && Number.isFinite(ev.minOrderNotionalUsd)
+                ? { minOrderNotionalUsd: ev.minOrderNotionalUsd }
+                : {})
+            }
           });
           break;
         }
@@ -571,7 +589,10 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
             action: ev.action,
             burnerLower: ev.burnerLower,
             oid: ev.oid,
-            outcomeSide: ev.outcomeSide
+            outcomeSide: ev.outcomeSide,
+            ...(typeof ev.minOrderNotionalUsd === 'number' && Number.isFinite(ev.minOrderNotionalUsd)
+              ? { minOrderNotionalUsd: ev.minOrderNotionalUsd }
+              : {})
           },
           feeEligibleNotionalUsd: ev.action === 'buy' ? ev.notionalUsd : 0,
           feeVenue: 'predictions'

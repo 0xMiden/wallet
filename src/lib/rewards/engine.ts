@@ -105,7 +105,10 @@ export function reconstructHyperCoreEvents(receipts: readonly IRewardsReceipt[])
         outcomeSide: meta.outcomeSide === 1 ? 1 : 0,
         action: meta.action === 'sell' ? 'sell' : 'buy',
         notionalUsd: r.notionalUsd,
-        settledAt: r.settledAt
+        settledAt: r.settledAt,
+        ...(typeof meta.minOrderNotionalUsd === 'number' && Number.isFinite(meta.minOrderNotionalUsd)
+          ? { minOrderNotionalUsd: meta.minOrderNotionalUsd }
+          : {})
       });
     } else if (
       r.vertical === 'pred-win' &&

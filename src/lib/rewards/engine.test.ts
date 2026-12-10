@@ -1413,4 +1413,195 @@ describe('rewards/engine', () => {
     expect(replaced.some(r => r.id === 'bridge-in:proven')).toBe(true);
     e.stop();
   });
+
+  it('retains below-floor HyperCore fill metadata and minOrderNotionalUsd across restart and cursor advancement', async () => {
+    const storage = new Map<string, unknown>();
+    let latestReceipts: any[] = [];
+    let perpsCursorPollCount = 0;
+    let predStage = 0;
+
+    const makeDeps = () => ({
+      now: () => SEASON_1_START_MS + 120_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1', evmAddress: '0xevm1' }],
+      getBridgeSnapshot: () => ({
+        ...makeBridgeSnapshot(),
+        config: {
+          ...makeBridgeSnapshot().config,
+          predictions: { apiUrl: 'https://api.hl', isTestnet: false, maxBuilderFeeBps: 5, minOrderNotionalUsd: 15 }
+        }
+      }),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => latestReceipts,
+      getSecondaryBurners: () => [
+        {
+          accountId: 'acc1',
+          venue: 'perps' as const,
+          address: '0xsec',
+          apiUrl: 'https://api.hl',
+          activated: true,
+          isTestnet: false,
+          hasEvmKey: true
+        },
+        {
+          accountId: 'acc1',
+          venue: 'predictions' as const,
+          address: '0xsec',
+          apiUrl: 'https://api.hl',
+          activated: true,
+          isTestnet: false,
+          hasEvmKey: true,
+          minOrderNotionalUsd: 15
+        }
+      ],
+      fetchBurnerFills: async (venue: 'perps' | 'predictions', _url: string, _addr: string, startMs: number) => {
+        if (venue === 'perps') {
+          perpsCursorPollCount += 1;
+          if (startMs <= SEASON_1_START_MS) {
+            return [
+              {
+                coin: 'ETH',
+                px: '6',
+                sz: '1',
+                side: 'B' as const,
+                time: SEASON_1_START_MS + 10_000,
+                oid: 50,
+                fee: '0.01',
+                tid: 501,
+                hash: '0xh501',
+                dir: 'Open Long',
+                startPosition: '0',
+                closedPnl: '0',
+                crossed: true
+              }
+            ];
+          }
+          // Cursor advanced past +10_000 -> poll only returns fill 2 ($6)
+          return [
+            {
+              coin: 'ETH',
+              px: '6',
+              sz: '1',
+              side: 'B' as const,
+              time: SEASON_1_START_MS + 20_000,
+              oid: 50,
+              fee: '0.01',
+              tid: 502,
+              hash: '0xh502',
+              dir: 'Open Long',
+              startPosition: '1',
+              closedPnl: '0',
+              crossed: true
+            }
+          ];
+        }
+        // Predictions: fill 1 ($8 < $15 floor), then fill 2 ($5 => $13 < $15 still below-floor!), then fill 3 ($4 => $17 >= $15!)
+        if (startMs <= SEASON_1_START_MS) {
+          return [
+            {
+              coin: outcomeCoin(encodeOutcome(9, 0)),
+              px: '0.5',
+              sz: '16',
+              side: 'B' as const,
+              time: SEASON_1_START_MS + 10_000,
+              oid: 60,
+              fee: '0.01',
+              tid: 601,
+              hash: '0xh601',
+              dir: 'Buy',
+              startPosition: '0',
+              closedPnl: '0',
+              crossed: true
+            }
+          ];
+        }
+        if (predStage === 1) {
+          return [
+            {
+              coin: outcomeCoin(encodeOutcome(9, 0)),
+              px: '0.5',
+              sz: '10',
+              side: 'B' as const,
+              time: SEASON_1_START_MS + 20_000,
+              oid: 60,
+              fee: '0.01',
+              tid: 602,
+              hash: '0xh602',
+              dir: 'Buy',
+              startPosition: '16',
+              closedPnl: '0',
+              crossed: true
+            }
+          ];
+        }
+        return [
+          {
+            coin: outcomeCoin(encodeOutcome(9, 0)),
+            px: '0.5',
+            sz: '8',
+            side: 'B' as const,
+            time: SEASON_1_START_MS + 30_000,
+            oid: 60,
+            fee: '0.01',
+            tid: 603,
+            hash: '0xh603',
+            dir: 'Buy',
+            startPosition: '26',
+            closedPnl: '0',
+            crossed: true
+          }
+        ];
+      },
+      canVerifyWasm: () => true,
+      verifyChainTxCommitted: async () => true,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async (k: string) => storage.get(k) ?? null,
+      putStorage: async (k: string, v: unknown) => {
+        storage.set(k, v);
+      },
+      inTurn: async (_k: string, op: any) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async (_s: string, r: any[]) => {
+        latestReceipts = r;
+      },
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+
+    // Engine 1 records initial partial fills (both below floor) & advances cursors past +10_000
+    const e1 = createRewardsEngine(makeDeps());
+    await e1.refresh({ forceSecondaryPoll: true });
+    expect(latestReceipts.find(r => r.id === 'perps:0xsec:0xh501:50:501')?.statusReason).toBe('below-floor');
+    expect(latestReceipts.find(r => r.id === 'pred:0xsec:0xh601:60:601')?.statusReason).toBe('below-floor');
+    const reconstructedBeforeRestart = reconstructHyperCoreEvents(latestReceipts);
+    expect(reconstructedBeforeRestart).toHaveLength(2);
+    expect(reconstructedBeforeRestart.find(e => e.id === 'pred:0xsec:0xh601:60:601')).toMatchObject({
+      minOrderNotionalUsd: 15
+    });
+    e1.stop();
+
+    // Restart Engine 2 (cursor now > +10_000): Perps $6+$6=$12 crosses $10 floor; Pred $8+$5=$13 stays below $15 floor!
+    predStage = 1;
+    const e2 = createRewardsEngine(makeDeps());
+    await e2.refresh({ forceSecondaryPoll: true });
+    expect(perpsCursorPollCount).toBeGreaterThanOrEqual(2);
+    expect(latestReceipts.find(r => r.id === 'perps:0xsec:0xh501:50:501')?.statusReason).toBe('credited');
+    expect(latestReceipts.find(r => r.id === 'perps:0xsec:0xh502:50:502')?.statusReason).toBe('credited');
+    expect(latestReceipts.find(r => r.id === 'pred:0xsec:0xh601:60:601')?.statusReason).toBe('below-floor');
+    expect(latestReceipts.find(r => r.id === 'pred:0xsec:0xh602:60:602')?.statusReason).toBe('below-floor');
+    e2.stop();
+
+    // Restart Engine 3: Pred fill 3 ($4 => $17 >= $15) lifts all 3 fills to credited
+    predStage = 2;
+    const e3 = createRewardsEngine(makeDeps());
+    await e3.refresh({ forceSecondaryPoll: true });
+    expect(latestReceipts.find(r => r.id === 'pred:0xsec:0xh601:60:601')?.statusReason).toBe('credited');
+    expect(latestReceipts.find(r => r.id === 'pred:0xsec:0xh601:60:601')?.meta?.minOrderNotionalUsd).toBe(15);
+    expect(latestReceipts.find(r => r.id === 'pred:0xsec:0xh602:60:602')?.statusReason).toBe('credited');
+    expect(latestReceipts.find(r => r.id === 'pred:0xsec:0xh603:60:603')?.statusReason).toBe('credited');
+    e3.stop();
+  });
 });

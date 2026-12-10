@@ -105,6 +105,14 @@ describe('rewards/calculator (economics & anti-Sybil proofs)', () => {
     const dust = res.receipts.find(r => r.id === 'p-dust');
     expect(dust?.statusReason).toBe('below-floor');
     expect(dust?.creditedPoints).toBe(0);
+    expect(dust?.meta).toEqual({
+      coin: 'ETH',
+      oid: 1,
+      burnerLower: '0xb0',
+      side: 'B',
+      dir: 'Open Long',
+      feeUsd: 0.05
+    });
 
     const whale = res.receipts.find(r => r.id === 'p-whale');
     expect(whale?.rawPoints).toBeLessThanOrEqual(DAILY_BASE_CAPS.perps);
@@ -223,6 +231,14 @@ describe('rewards/calculator (economics & anti-Sybil proofs)', () => {
 
     const predDust = res.receipts.find(r => r.id === 'pred-dust-override');
     expect(predDust?.statusReason).toBe('below-floor');
+    expect(predDust?.meta).toEqual({
+      outcomeId: 7,
+      action: 'buy',
+      burnerLower: '0xb0',
+      oid: 21,
+      outcomeSide: 0,
+      minOrderNotionalUsd: 1
+    });
 
     const hedge = res.receipts.find(r => r.id === 'pred-hedge');
     expect(hedge?.penaltyFactor).toBe(0.25);
