@@ -10,6 +10,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 
 import { decryptAlertPayloadEnvelope, fromBase64Url } from '../../../src/lib/alerts/crypto';
 import { dispatchEventToProfileDevices, evaluateActiveRules, resolveCronMarketData } from '../src/evaluator';
+import worker from '../src/index';
 import { assertRedactedPushBanner } from '../src/push/redact';
 import { routeRequest } from '../src/router';
 import type { Env, RuleRecord } from '../src/types';
@@ -143,6 +144,38 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(loginRes.status).toBe(200);
     return loginRes.json as { accessToken: string; expiresIn: number; profileId: string };
   }
+
+  it('refuses login when the profile upsert returns no row', async () => {
+    const identity = makeIdentity(3);
+    const nonce = await req('POST', '/v1/auth/nonce', { publicKey: identity.pub });
+    expect(nonce.status).toBe(200);
+    const message = `miden-alerts:login:${nonce.json.nonce}:${identity.pub}`;
+    d1.db.exec('CREATE TRIGGER ignore_profile_insert BEFORE INSERT ON profiles BEGIN SELECT RAISE(IGNORE); END');
+
+    const login = await req('POST', '/v1/auth/login', {
+      publicKey: identity.pub,
+      message,
+      signature: identity.sign(message)
+    });
+
+    expect(login.status).toBe(500);
+    expect(login.json).not.toHaveProperty('accessToken');
+  });
+
+  it('emits one aggregate diagnostic for a scheduled evaluation', async () => {
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    const waitUntil = jest.fn<ExecutionContext['waitUntil']>();
+    try {
+      await worker.scheduled({} as ScheduledController, env, { waitUntil } as unknown as ExecutionContext);
+      expect(waitUntil).toHaveBeenCalledTimes(1);
+      await waitUntil.mock.calls[0]![0];
+      expect(info.mock.calls).toEqual([
+        ['alerts-push scheduled evaluation', { ruleFailures: 0, deliveryFailures: 0, quietHoursSuppressed: 0 }]
+      ]);
+    } finally {
+      info.mockRestore();
+    }
+  });
 
   it('enforces generation-gated profile deletes, CORS on all mutations, body caps, small-order X25519 rejection, and IP rate limits', async () => {
     const health = await req('GET', '/healthz');
@@ -579,6 +612,92 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(dec.route).toBe('/receive/near-intents/row_9');
   });
 
+  it('counts one durable rule failure and still triggers its sibling', async () => {
+    const auth = await loginAs(makeIdentity(76));
+    const dev = makeDeviceE2eeKeyPair();
+    const deviceId = 'rule_failure_device';
+    expect(
+      (await req(
+        'PUT',
+        '/v1/devices',
+        { deviceId, platform: 'ios', privacyMode: 'private', e2eePublicKey: dev.publicKeyB64Url },
+        auth.accessToken
+      )).status
+    ).toBe(200);
+    expect(
+      (await req(
+        'PUT',
+        '/v1/rules/sync',
+        {
+          deviceId,
+          rules: ['rule_failing', 'rule_healthy'].map(id => ({
+            id,
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+            updatedAt: nowMs
+          }))
+        },
+        auth.accessToken
+      )).status
+    ).toBe(200);
+    d1.db.exec(
+      "CREATE TRIGGER reject_one_inbox_event BEFORE INSERT ON inbox_events WHEN NEW.rule_id = 'rule_failing' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END"
+    );
+
+    const result = await evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: 95_000 } } }, nowMs, transports);
+
+    expect(result).toMatchObject({ evaluated: 2, triggered: 1, failed: 1 });
+    expect(d1.db.prepare('SELECT rule_id FROM inbox_events').all()).toEqual([{ rule_id: 'rule_healthy' }]);
+  });
+
+  it('counts provider rejection and a transport exception as committed triggers', async () => {
+    const auth = await loginAs(makeIdentity(78));
+    const dev = makeDeviceE2eeKeyPair();
+    const deviceId = 'failed_push_device';
+    for (const [id, pushToken] of [[deviceId, VALID_APNS_TOKEN_DEAD], ['throwing_push_device', VALID_APNS_TOKEN_A]]) {
+      expect(
+        (await req(
+          'PUT',
+          '/v1/devices',
+          { deviceId: id, platform: 'ios', privacyMode: 'private', e2eePublicKey: dev.publicKeyB64Url, pushToken },
+          auth.accessToken
+        )).status
+      ).toBe(200);
+    }
+    expect(
+      (await req(
+        'PUT',
+        '/v1/rules/sync',
+        {
+          deviceId,
+          rules: [{
+            id: 'rule_failed_push',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+            updatedAt: nowMs
+          }]
+        },
+        auth.accessToken
+      )).status
+    ).toBe(200);
+
+    const rejectingTransports = {
+      apns: (url: string, init: RequestInit) => {
+        if (url.includes(VALID_APNS_TOKEN_A)) throw new Error('fixture transport failure');
+        return transports.apns(url, init);
+      }
+    };
+    const result = await evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: 95_000 } } }, nowMs, rejectingTransports);
+
+    expect(result).toMatchObject({ evaluated: 1, triggered: 1, failed: 0, deliveryFailures: 2, quietHoursSuppressed: 0 });
+  });
+
   it('honors server quiet hours (normal suppressed, urgent allowed), cron overlap lease, and Kraken Spot fallback', async () => {
     const id = makeIdentity(77);
     const auth = await loginAs(id);
@@ -627,7 +746,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       auth.accessToken
     );
 
-    await evaluateActiveRules(
+    const quietEval = await evaluateActiveRules(
       d1,
       env,
       {
@@ -646,6 +765,8 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     // Inbox STILL recorded BOTH!
     const inbox = await req('GET', '/v1/inbox?deviceId=qh_ios_dev_1', undefined, auth.accessToken);
     expect(inbox.json.items).toHaveLength(2);
+
+    expect(quietEval).toMatchObject({ triggered: 2, failed: 0, deliveryFailures: 0, quietHoursSuppressed: 1 });
 
     // Kraken fallback when Binance returns 451
     const krakenFetch = (async (input: RequestInfo | URL) => {

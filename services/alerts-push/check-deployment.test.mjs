@@ -17,9 +17,33 @@ test('validateAlertsEndpoint enforces HTTPS without trailing slash or credential
 test('checkAlertsDeployment validates /healthz ok response', async () => {
   const res = await checkAlertsDeployment({
     endpoint: 'https://alerts.bread.example',
-    fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200 })
+    fetchImpl: async (url, init) => {
+      assert.equal(url, 'https://alerts.bread.example/healthz');
+      assert.equal(init.method, 'GET');
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
   });
   assert.equal(res.ok, true);
+});
+
+test('checkAlertsDeployment rejects a non-OK HTTP response', async () => {
+  await assert.rejects(
+    checkAlertsDeployment({
+      endpoint: 'https://alerts.bread.example',
+      fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 503 })
+    }),
+    /healthz failed: 503/
+  );
+});
+
+test('checkAlertsDeployment rejects an OK HTTP response without boolean health', async () => {
+  await assert.rejects(
+    checkAlertsDeployment({
+      endpoint: 'https://alerts.bread.example',
+      fetchImpl: async () => new Response(JSON.stringify({ ok: 'true' }), { status: 200 })
+    }),
+    /returned unhealthy payload/
+  );
 });
 
 test('docs/alerts-push-release.md documents exact Worker Env secret names', () => {
