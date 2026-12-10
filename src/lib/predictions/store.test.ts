@@ -531,22 +531,32 @@ describe('Predictions Zustand store', () => {
     });
 
     // 5. Cross-tab browser.storage.onChanged survives stale suspended hydratePrefs read
-    //    AND serialized writes + dirtyPrefKeys prevent earlier write onChanged echoes from clobbering concurrent local prefs
+    //    AND serialized writes + dirtyScalarKeys prevent earlier write onChanged echoes from clobbering concurrent local prefs
     let isolatedListener:
       | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
       | null = null;
     let releaseStaleRead!: (val: Record<string, unknown>) => void;
+    let heldInitialRead = false;
+    const raceDisk: Record<string, Record<string, unknown>> = {};
     let releaseSetCalls: Array<() => void> = [];
     const setPayloads: Array<Record<string, unknown>> = [];
     const raceStorage = {
       local: {
-        get: jest.fn(
-          () =>
-            new Promise<Record<string, unknown>>(resolve => {
+        get: jest.fn((keys: string[]) => {
+          if (!heldInitialRead) {
+            heldInitialRead = true;
+            return new Promise<Record<string, unknown>>(resolve => {
               releaseStaleRead = resolve;
-            })
-        ),
-        set: jest.fn((payload: Record<string, unknown>) => {
+            });
+          }
+          const out: Record<string, unknown> = {};
+          for (const key of keys) {
+            if (key in raceDisk) out[key] = raceDisk[key];
+          }
+          return Promise.resolve(out);
+        }),
+        set: jest.fn((payload: Record<string, Record<string, unknown>>) => {
+          Object.assign(raceDisk, payload);
           setPayloads.push(payload);
           return new Promise<void>(resolve => {
             releaseSetCalls.push(resolve);
@@ -593,21 +603,16 @@ describe('Predictions Zustand store', () => {
       }
       expect(isolatedListener).not.toBeNull();
 
-      isolatedListener!(
-        {
-          [k]: {
-            newValue: {
-              proMode: true,
-              slippageBps: 125,
-              builderFeeConsentedBps: 0,
-              builderFeeConsentedByAddress: {},
-              acceptedTermsVersion: 'v-cross-tab',
-              hasRestoredBurners: false
-            }
-          }
-        },
-        'local'
-      );
+      const seedCrossTab = {
+        proMode: true,
+        slippageBps: 125,
+        builderFeeConsentedBps: 0,
+        builderFeeConsentedByAddress: {},
+        acceptedTermsVersion: 'v-cross-tab',
+        hasRestoredBurners: false
+      };
+      raceDisk[k] = seedCrossTab;
+      isolatedListener!({ [k]: { newValue: seedCrossTab } }, 'local');
       releaseStaleRead({ [k]: { proMode: false, slippageBps: 100, acceptedTermsVersion: undefined } });
       await hydratePromise;
 
@@ -620,11 +625,15 @@ describe('Predictions Zustand store', () => {
 
       // Consecutive mutations while first storage.local.set is in flight
       isolatedRace.getState().setProMode(false);
-      await Promise.resolve();
+      for (let i = 0; i < 12 && raceStorage.local.set.mock.calls.length === 0; i += 1) {
+        await Promise.resolve();
+      }
       expect(raceStorage.local.set).toHaveBeenCalledTimes(1);
 
       isolatedRace.getState().acceptTerms('v-local-2');
-      await Promise.resolve();
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
       // Second mutation must wait in the sequential write chain rather than racing concurrently!
       expect(raceStorage.local.set).toHaveBeenCalledTimes(1);
 
@@ -648,12 +657,12 @@ describe('Predictions Zustand store', () => {
       expect(isolatedRace.getState().acceptedTermsVersion).toBe('v-local-2');
 
       releaseSetCalls.shift()!();
-      for (let i = 0; i < 6 && releaseSetCalls.length === 0; i += 1) {
+      for (let i = 0; i < 12 && releaseSetCalls.length === 0; i += 1) {
         await Promise.resolve();
       }
       expect(raceStorage.local.set).toHaveBeenCalledTimes(2);
       releaseSetCalls.shift()!();
-      for (let i = 0; i < 4; i += 1) {
+      for (let i = 0; i < 6; i += 1) {
         await Promise.resolve();
       }
 
@@ -676,6 +685,7 @@ describe('Predictions Zustand store', () => {
     let failNextSet = false;
     let releaseQueuedSet: (() => void) | null = null;
     let holdNextSet = false;
+    let commitBeforeHold = false;
 
     const extStorage = {
       local: {
@@ -695,9 +705,17 @@ describe('Predictions Zustand store', () => {
         set: jest.fn(async (items: Record<string, Record<string, unknown>>) => {
           if (holdNextSet) {
             holdNextSet = false;
+            const committedFirst = commitBeforeHold;
+            commitBeforeHold = false;
+            if (committedFirst) {
+              for (const [k, v] of Object.entries(items)) {
+                disk[k] = v;
+              }
+            }
             await new Promise<void>(resolve => {
               releaseQueuedSet = resolve;
             });
+            if (committedFirst) return;
           }
           if (failNextSet) {
             failNextSet = false;
@@ -797,20 +815,41 @@ describe('Predictions Zustand store', () => {
 
       // 4. External key deletion (newValue === undefined) bumps writeEpoch/clears dirty keys and cancels queued pre-wipe writes.
       holdNextSet = true;
+      commitBeforeHold = true;
+      releaseQueuedSet = null;
       store.getState().setSlippageBps(555);
-      await Promise.resolve();
+      for (let i = 0; i < 10 && !releaseQueuedSet; i += 1) {
+        await Promise.resolve();
+      }
+      expect(releaseQueuedSet).not.toBeNull();
       const setCountBeforeQueue = extStorage.local.set.mock.calls.length;
       store.getState().acceptTerms('v-should-cancel-1');
       store.getState().setProMode(false);
       await Promise.resolve();
+      delete disk[k];
       listener!({ [k]: { newValue: undefined } }, 'local');
       expect(store.getState().acceptedTermsVersion).toBeUndefined();
       expect(store.getState().proMode).toBe(false);
       releaseQueuedSet!();
       await new Promise(resolve => setTimeout(resolve, 0));
-      delete disk[k];
-      await new Promise(resolve => setTimeout(resolve, 0));
       expect(extStorage.local.set.mock.calls.length).toBe(setCountBeforeQueue);
+      expect(disk[k]).toBeUndefined();
+      expect(store.getState().acceptedTermsVersion).toBeUndefined();
+
+      // 4b. External deletion during suspended pre-write storage.get() cancels write cleanly with zero set calls.
+      blockNextGet = true;
+      releaseHydrateGet = null;
+      store.getState().acceptTerms('v-cancel-during-get');
+      for (let i = 0; i < 10 && !releaseHydrateGet; i += 1) {
+        await Promise.resolve();
+      }
+      expect(releaseHydrateGet).not.toBeNull();
+      const setCountBeforeGetDelete = extStorage.local.set.mock.calls.length;
+      delete disk[k];
+      listener!({ [k]: { newValue: undefined } }, 'local');
+      releaseHydrateGet!({ [k]: { proMode: true, acceptedTermsVersion: 'v-stale-before-wipe' } });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(extStorage.local.set.mock.calls.length).toBe(setCountBeforeGetDelete);
       expect(disk[k]).toBeUndefined();
       expect(store.getState().acceptedTermsVersion).toBeUndefined();
 
@@ -1681,6 +1720,701 @@ describe('Predictions Zustand store', () => {
       } finally {
         jest.dontMock('lib/platform');
         jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
+  it('serializes concurrent hydrated writes across isolated store surfaces via inStorageTurn (F1)', async () => {
+    const originalLocks = (globalThis.navigator as { locks?: unknown }).locks;
+    const lockTails = new Map<string, Promise<void>>();
+    const mockLocks = {
+      request: jest.fn(async <T>(name: string, callback: () => Promise<T>): Promise<T> => {
+        const prev = lockTails.get(name) ?? Promise.resolve();
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        lockTails.set(name, gate);
+        await prev;
+        try {
+          return await callback();
+        } finally {
+          release();
+        }
+      })
+    };
+    Object.defineProperty(globalThis.navigator, 'locks', {
+      value: mockLocks,
+      configurable: true
+    });
+
+    try {
+      const disk: Record<string, unknown> = {};
+      let holdSurfaceASet = false;
+      let releaseSurfaceASet: (() => void) | null = null;
+      const surfaceBGetSpy = jest.fn();
+
+      const makeStorage = (isSurfaceB: boolean) => ({
+        local: {
+          get: jest.fn(async (keys: string[]) => {
+            if (isSurfaceB) surfaceBGetSpy(keys);
+            const out: Record<string, unknown> = {};
+            for (const k of keys) if (k in disk) out[k] = disk[k];
+            return out;
+          }),
+          set: jest.fn(async (items: Record<string, unknown>) => {
+            if (!isSurfaceB && holdSurfaceASet) {
+              holdSurfaceASet = false;
+              await new Promise<void>(resolve => {
+                releaseSurfaceASet = resolve;
+              });
+            }
+            Object.assign(disk, items);
+          }),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(),
+          removeListener: jest.fn()
+        }
+      });
+
+      const loadSurface = async (isSurfaceB: boolean) => {
+        let store!: (typeof import('./store'))['usePredictionsStore'];
+        let buildKey!: (typeof import('./store'))['buildPredictionsPrefsStorageKey'];
+        let walletMod!: typeof import('lib/store');
+        let sharedMod!: typeof import('lib/shared/types');
+        const st = makeStorage(isSurfaceB);
+        await jest.isolateModulesAsync(async () => {
+          jest.doMock('lib/platform', () => ({
+            ...jest.requireActual('lib/platform'),
+            isExtension: () => true
+          }));
+          jest.doMock('lib/platform/storage-adapter', () => ({
+            getStorageProvider: () => st.local
+          }));
+          jest.doMock('webextension-polyfill', () => ({
+            __esModule: true,
+            default: {
+              storage: st,
+              runtime: {
+                id: isSurfaceB ? 'ext-surface-b' : 'ext-surface-a',
+                onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
+              }
+            }
+          }));
+          const mod = await import('./store');
+          store = mod.usePredictionsStore;
+          buildKey = mod.buildPredictionsPrefsStorageKey;
+          walletMod = await import('lib/store');
+          sharedMod = await import('lib/shared/types');
+        });
+        return { store, buildKey, walletMod, sharedMod };
+      };
+
+      const a = await loadSurface(false);
+      const b = await loadSurface(true);
+      a.walletMod.useWalletStore.setState({
+        status: a.sharedMod.WalletStatus.Ready,
+        currentAccount: { publicKey: 'acct-f1-surfaces' } as never
+      });
+      b.walletMod.useWalletStore.setState({
+        status: b.sharedMod.WalletStatus.Ready,
+        currentAccount: { publicKey: 'acct-f1-surfaces' } as never
+      });
+
+      const key = a.buildKey('acct-f1-surfaces', 'mainnet');
+      await a.store.getState().hydratePrefs({ accountPublicKey: 'acct-f1-surfaces', networkScope: 'mainnet' });
+      await b.store.getState().hydratePrefs({ accountPublicKey: 'acct-f1-surfaces', networkScope: 'mainnet' });
+
+      surfaceBGetSpy.mockClear();
+      holdSurfaceASet = true;
+      a.store.getState().setProMode(true);
+      for (let i = 0; i < 16 && !releaseSurfaceASet; i += 1) await Promise.resolve();
+      expect(releaseSurfaceASet).not.toBeNull();
+
+      // Surface B cannot enter its read/write turn until Surface A releases the storage turn.
+      b.store.getState().acceptTerms('v-surface-2');
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      expect(surfaceBGetSpy).not.toHaveBeenCalled();
+
+      releaseSurfaceASet!();
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(surfaceBGetSpy).toHaveBeenCalled();
+      expect(disk[key]).toMatchObject({
+        proMode: true,
+        acceptedTermsVersion: 'v-surface-2'
+      });
+
+      // Disjoint burner consents from two hydrated surfaces also preserve both entries.
+      holdSurfaceASet = true;
+      releaseSurfaceASet = null;
+      a.store.getState().setBuilderFeeConsent(5, '0xAaA');
+      for (let i = 0; i < 16 && !releaseSurfaceASet; i += 1) await Promise.resolve();
+      expect(releaseSurfaceASet).not.toBeNull();
+      b.store.getState().setBuilderFeeConsent(10, '0xBbB');
+      releaseSurfaceASet!();
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(
+        (disk[key] as { builderFeeConsentedByAddress?: Record<string, number> }).builderFeeConsentedByAddress
+      ).toEqual({
+        '0xaaa': 5,
+        '0xbbb': 10
+      });
+    } finally {
+      if (originalLocks === undefined) {
+        delete (globalThis.navigator as { locks?: unknown }).locks;
+      } else {
+        Object.defineProperty(globalThis.navigator, 'locks', {
+          value: originalLocks,
+          configurable: true
+        });
+      }
+      jest.dontMock('lib/platform');
+      jest.dontMock('lib/platform/storage-adapter');
+      jest.dontMock('webextension-polyfill');
+    }
+  });
+
+  it('merges builderFeeConsentedByAddress per burner across failed hydration, disk recovery, and onChanged (F2)', async () => {
+    await jest.isolateModulesAsync(async () => {
+      let extListener:
+        | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+        | null = null;
+      const disk: Record<string, unknown> = {};
+      let failNextGet = false;
+      let failNextSet = false;
+      let holdGet!: (val: Record<string, unknown>) => void;
+      let holdNextGet = false;
+
+      const storageMock = {
+        local: {
+          get: jest.fn(async (keys: string[]) => {
+            if (failNextGet) {
+              failNextGet = false;
+              throw new Error('hydrate offline');
+            }
+            if (holdNextGet) {
+              holdNextGet = false;
+              return new Promise<Record<string, unknown>>(resolve => {
+                holdGet = resolve;
+              });
+            }
+            const out: Record<string, unknown> = {};
+            for (const k of keys) if (k in disk) out[k] = disk[k];
+            return out;
+          }),
+          set: jest.fn(async (items: Record<string, unknown>) => {
+            if (failNextSet) {
+              failNextSet = false;
+              throw new Error('set offline');
+            }
+            Object.assign(disk, items);
+          }),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(
+            (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+              extListener = fn;
+            }
+          ),
+          removeListener: jest.fn()
+        }
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: storageMock,
+          runtime: { id: 'ext-pred-f2', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      try {
+        const { usePredictionsStore: isoPred, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        const { WalletStatus: WS } = await import('lib/shared/types');
+        const k = buildKey('acct-f2-consent', 'mainnet');
+
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f2-consent' } as never });
+        disk[k] = {
+          acceptedTermsVersion: 'v-disk',
+          builderFeeConsentedByAddress: { ' 0xAaA ': 5, '0xccc': 8, '': 99 }
+        };
+
+        // 1. Failed hydratePrefs followed by failed set still recovers untouched disk terms & consents from write-turn read.
+        failNextGet = true;
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f2-consent', networkScope: 'mainnet' });
+        expect(isoPred.getState().acceptedTermsVersion).toBeUndefined();
+        failNextSet = true;
+        isoPred.getState().setBuilderFeeConsent(15, '0xDdD');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-disk');
+        expect(isoPred.getState().builderFeeConsentedByAddress).toEqual({ '0xaaa': 5, '0xccc': 8 });
+
+        // 2. Successful set after failed hydrate merges new burner consent onto disk and recovers untouched fields into Zustand.
+        isoPred.getState().resetOnLock();
+        failNextGet = true;
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f2-consent', networkScope: 'mainnet' });
+        isoPred.getState().setBuilderFeeConsent(12, ' 0xBbB ');
+        expect(isoPred.getState().builderFeeConsentedByAddress['0xbbb']).toBe(12);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(disk[k]).toMatchObject({
+          acceptedTermsVersion: 'v-disk',
+          builderFeeConsentedByAddress: { '0xaaa': 5, '0xccc': 8, '0xbbb': 12 }
+        });
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-disk');
+        expect(isoPred.getState().builderFeeConsentedByAddress).toEqual({ '0xaaa': 5, '0xccc': 8, '0xbbb': 12 });
+
+        // 3. onChanged updating '0xaaa' and removing '0xccc' while '0xeee' write is suspended applies remote updates/removals + keeps dirty '0xeee'.
+        holdNextGet = true;
+        isoPred.getState().setBuilderFeeConsent(20, '0xEeE');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        extListener!(
+          {
+            [k]: {
+              newValue: {
+                acceptedTermsVersion: 'v-disk',
+                builderFeeConsentedByAddress: { '0xaaa': 9, '0xddd': 4 }
+              }
+            }
+          },
+          'local'
+        );
+        expect(isoPred.getState().builderFeeConsentedByAddress).toEqual({ '0xaaa': 9, '0xddd': 4, '0xeee': 20 });
+        holdGet({ [k]: disk[k] });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(disk[k]).toMatchObject({
+          builderFeeConsentedByAddress: { '0xaaa': 9, '0xddd': 4, '0xeee': 20 }
+        });
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+        jest.dontMock('webextension-polyfill');
+      }
+    });
+  });
+
+  it('rolls back failed un-superseded mutations to lastConfirmedPrefs and fences overlapping hydrate/acks (F3)', async () => {
+    await jest.isolateModulesAsync(async () => {
+      let extListener:
+        | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+        | null = null;
+      const disk: Record<string, unknown> = {};
+      const getResolvers: Array<(val: Record<string, unknown>) => void> = [];
+      let queueGetResolvers = false;
+      let failNextGet = false;
+      let failNextSet = false;
+      let holdNextSet = false;
+      let releaseHeldSet: (() => void) | null = null;
+
+      const storageMock = {
+        local: {
+          get: jest.fn((keys: string[]) => {
+            if (failNextGet) {
+              failNextGet = false;
+              return Promise.reject(new Error('get error'));
+            }
+            if (queueGetResolvers) {
+              return new Promise<Record<string, unknown>>(resolve => {
+                getResolvers.push(resolve);
+              });
+            }
+            const out: Record<string, unknown> = {};
+            for (const k of keys) if (k in disk) out[k] = disk[k];
+            return Promise.resolve(out);
+          }),
+          set: jest.fn(async (items: Record<string, unknown>) => {
+            if (holdNextSet) {
+              holdNextSet = false;
+              for (const [k, v] of Object.entries(items)) disk[k] = v;
+              await new Promise<void>(resolve => {
+                releaseHeldSet = resolve;
+              });
+              return;
+            }
+            if (failNextSet) {
+              failNextSet = false;
+              throw new Error('set error');
+            }
+            Object.assign(disk, items);
+          }),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(
+            (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+              extListener = fn;
+            }
+          ),
+          removeListener: jest.fn()
+        }
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: storageMock,
+          runtime: { id: 'ext-pred-f3', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      try {
+        const { usePredictionsStore: isoPred, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        const { WalletStatus: WS } = await import('lib/shared/types');
+        const k = buildKey('acct-f3-rollback', 'mainnet');
+
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f3-rollback' } as never });
+        isoPred.setState({ prefsScopeKey: k });
+
+        // 1. Failed get on unconfirmed scope rolls acceptedTermsVersion back to undefined.
+        failNextGet = true;
+        isoPred.getState().acceptTerms('v-fail-get');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoPred.getState().acceptedTermsVersion).toBeUndefined();
+
+        // 2. Confirm baseline v1 + 0xaaa=5, then fail set on terms & on one burner while coalescing newer edits.
+        disk[k] = {
+          acceptedTermsVersion: 'v1',
+          builderFeeConsentedByAddress: { '0xaaa': 5 },
+          builderFeeConsentedBps: 5
+        };
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f3-rollback', networkScope: 'mainnet' });
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v1');
+
+        failNextSet = true;
+        isoPred.getState().acceptTerms('v-fail-set');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v1');
+
+        failNextSet = true;
+        isoPred.getState().setBuilderFeeConsent(15, '0xbbb');
+        isoPred.getState().setBuilderFeeConsent(20, '0xccc');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoPred.getState().builderFeeConsentedByAddress).toEqual({ '0xaaa': 5, '0xccc': 20 });
+        expect(
+          (disk[k] as { builderFeeConsentedByAddress?: Record<string, number> }).builderFeeConsentedByAddress
+        ).toEqual({
+          '0xaaa': 5,
+          '0xccc': 20
+        });
+
+        // 3. Overlapping same-scope hydratePrefs reads resolving newest-first cannot let older read clobber baseline.
+        isoPred.getState().resetOnLock();
+        queueGetResolvers = true;
+        const hOld = isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f3-rollback', networkScope: 'mainnet' });
+        await Promise.resolve();
+        isoPred.setState({ prefsHydratedScopeKey: null });
+        const hNew = isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f3-rollback', networkScope: 'mainnet' });
+        await Promise.resolve();
+        queueGetResolvers = false;
+        expect(getResolvers.length).toBe(2);
+        disk[k] = { acceptedTermsVersion: 'v2-newer' };
+        getResolvers[1]!({ [k]: { acceptedTermsVersion: 'v2-newer' } });
+        await hNew;
+        getResolvers[0]!({ [k]: { acceptedTermsVersion: 'v1-older' } });
+        await hOld;
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v2-newer');
+        failNextSet = true;
+        isoPred.getState().acceptTerms('v3-fail');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v2-newer');
+
+        // 3b. Overlapping same-scope hydratePrefs where newer read rejects must still reject stale older read.
+        isoPred.getState().resetOnLock();
+        getResolvers.length = 0;
+        let failSecondHydrateGet = false;
+        const origGet = storageMock.local.get;
+        storageMock.local.get = jest.fn((keys: string[]) => {
+          if (failSecondHydrateGet) {
+            failSecondHydrateGet = false;
+            return Promise.reject(new Error('newer hydrate failed'));
+          }
+          return origGet(keys);
+        });
+        queueGetResolvers = true;
+        const staleFirst = isoPred
+          .getState()
+          .hydratePrefs({ accountPublicKey: 'acct-f3-rollback', networkScope: 'mainnet' });
+        await Promise.resolve();
+        queueGetResolvers = false;
+        isoPred.setState({ prefsHydratedScopeKey: null });
+        failSecondHydrateGet = true;
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f3-rollback', networkScope: 'mainnet' });
+        getResolvers[0]!({ [k]: { acceptedTermsVersion: 'v1-stale-over-failed-new' } });
+        await staleFirst;
+        expect(isoPred.getState().acceptedTermsVersion).toBeUndefined();
+
+        // 3c. Stale hydratePrefs rejecting after a newer hydratePrefs started must not mark UI settled prematurely.
+        isoPred.getState().resetOnLock();
+        let rejectFirstHydrate!: (err: Error) => void;
+        let resolveSecondHydrate!: (val: Record<string, unknown>) => void;
+        let hydrateCallNum = 0;
+        storageMock.local.get = jest.fn((_keys: string[]) => {
+          hydrateCallNum += 1;
+          if (hydrateCallNum === 1) {
+            return new Promise<Record<string, unknown>>((_resolve, reject) => {
+              rejectFirstHydrate = reject;
+            });
+          }
+          return new Promise<Record<string, unknown>>(resolve => {
+            resolveSecondHydrate = resolve;
+          });
+        });
+        const rejFirst = isoPred
+          .getState()
+          .hydratePrefs({ accountPublicKey: 'acct-f3-rollback', networkScope: 'mainnet' });
+        await Promise.resolve();
+        isoPred.setState({ prefsHydratedScopeKey: null });
+        const okSecond = isoPred
+          .getState()
+          .hydratePrefs({ accountPublicKey: 'acct-f3-rollback', networkScope: 'mainnet' });
+        await Promise.resolve();
+        rejectFirstHydrate(new Error('stale hydrate error'));
+        await rejFirst;
+        expect(isoPred.getState().prefsHydratedScopeKey).toBeNull();
+        resolveSecondHydrate({ [k]: { acceptedTermsVersion: 'v-second-ok' } });
+        await okSecond;
+        expect(isoPred.getState().prefsHydratedScopeKey).toBe(k);
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-second-ok');
+        storageMock.local.get = origGet;
+
+        // 4. Slow v1 hydratePrefs read completing after a confirmed v2 write cannot regress lastConfirmedPrefs to v1.
+        isoPred.getState().resetOnLock();
+        getResolvers.length = 0;
+        queueGetResolvers = true;
+        const slowHydrate = isoPred
+          .getState()
+          .hydratePrefs({ accountPublicKey: 'acct-f3-rollback', networkScope: 'mainnet' });
+        await Promise.resolve();
+        queueGetResolvers = false;
+        isoPred.getState().acceptTerms('v2-confirmed');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        getResolvers[0]!({ [k]: { acceptedTermsVersion: 'v1-stale' } });
+        await slowHydrate;
+        failNextSet = true;
+        isoPred.getState().acceptTerms('v3-after-slow');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v2-confirmed');
+
+        // 5. Late set ack after onChanged deletion cannot restore deleted value into rollback baseline.
+        holdNextSet = true;
+        isoPred.getState().acceptTerms('v-pre-delete');
+        for (let i = 0; i < 12 && !releaseHeldSet; i += 1) await Promise.resolve();
+        expect(releaseHeldSet).not.toBeNull();
+        delete disk[k];
+        extListener!({ [k]: { newValue: undefined } }, 'local');
+        releaseHeldSet!();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        failNextSet = true;
+        isoPred.getState().acceptTerms('v-post-delete-fail');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoPred.getState().acceptedTermsVersion).toBeUndefined();
+
+        // 5b. Non-deletion onChanged during suspended set keeps both flushed value and concurrent remote value in rollback baseline.
+        holdNextSet = true;
+        releaseHeldSet = null;
+        disk[k] = { acceptedTermsVersion: 'v1', slippageBps: 100 };
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f3-rollback', networkScope: 'mainnet' });
+        isoPred.getState().acceptTerms('v2-in-flight');
+        for (let i = 0; i < 12 && !releaseHeldSet; i += 1) await Promise.resolve();
+        expect(releaseHeldSet).not.toBeNull();
+        extListener!({ [k]: { newValue: { acceptedTermsVersion: 'v1', slippageBps: 777 } } }, 'local');
+        releaseHeldSet!();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoPred.getState().slippageBps).toBe(777);
+        failNextGet = true;
+        isoPred.getState().acceptTerms('v3-fail-after-mid-set');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v2-in-flight');
+        expect(isoPred.getState().slippageBps).toBe(777);
+
+        // 6. Mid-write wallet mismatch (before get and after get) clears dirty state and rolls back optimistic UI.
+        disk[k] = { acceptedTermsVersion: 'v-confirmed-wallet' };
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f3-rollback', networkScope: 'mainnet' });
+        holdNextSet = true;
+        releaseHeldSet = null;
+        isoPred.getState().setProMode(true);
+        for (let i = 0; i < 12 && !releaseHeldSet; i += 1) await Promise.resolve();
+        isoPred.getState().acceptTerms('v-wallet-pre-get');
+        let walletSpy = jest.spyOn(isoWallet, 'getState').mockReturnValue({
+          ...isoWallet.getState(),
+          status: WS.Ready,
+          currentAccount: { publicKey: 'acct-other-wallet' } as never
+        });
+        releaseHeldSet!();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-confirmed-wallet');
+        walletSpy.mockRestore();
+
+        queueGetResolvers = true;
+        getResolvers.length = 0;
+        isoPred.getState().acceptTerms('v-wallet-post-get');
+        for (let i = 0; i < 12 && getResolvers.length === 0; i += 1) await Promise.resolve();
+        queueGetResolvers = false;
+        expect(getResolvers.length).toBe(1);
+        walletSpy = jest.spyOn(isoWallet, 'getState').mockReturnValue({
+          ...isoWallet.getState(),
+          status: WS.Ready,
+          currentAccount: { publicKey: 'acct-other-wallet' } as never
+        });
+        getResolvers[0]!({ [k]: { acceptedTermsVersion: 'v-confirmed-wallet' } });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-confirmed-wallet');
+        walletSpy.mockRestore();
+        extListener!({ [k]: { newValue: { acceptedTermsVersion: 'v-after-wallet-abort' } } }, 'local');
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-after-wallet-abort');
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+        jest.dontMock('webextension-polyfill');
+      }
+    });
+  });
+
+  it('handles non-current same-account scope onChanged updates and deletions without leaking into active scope (F7)', async () => {
+    await jest.isolateModulesAsync(async () => {
+      let extListener:
+        | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+        | null = null;
+      const disk: Record<string, unknown> = {};
+      let holdNextGet = false;
+      let releaseHeldGet: ((val: Record<string, unknown>) => void) | null = null;
+      const setKeys: string[] = [];
+
+      const storageMock = {
+        local: {
+          get: jest.fn((keys: string[]) => {
+            if (holdNextGet) {
+              holdNextGet = false;
+              return new Promise<Record<string, unknown>>(resolve => {
+                releaseHeldGet = resolve;
+              });
+            }
+            const out: Record<string, unknown> = {};
+            for (const k of keys) if (k in disk) out[k] = disk[k];
+            return Promise.resolve(out);
+          }),
+          set: jest.fn(async (items: Record<string, unknown>) => {
+            setKeys.push(...Object.keys(items));
+            Object.assign(disk, items);
+          }),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(
+            (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+              extListener = fn;
+            }
+          ),
+          removeListener: jest.fn()
+        }
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: storageMock,
+          runtime: { id: 'ext-pred-f7', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      try {
+        const { usePredictionsStore: isoPred, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        const { WalletStatus: WS } = await import('lib/shared/types');
+        const keyA = buildKey('acct-f7-bg', 'testnet');
+        const keyB = buildKey('acct-f7-bg', 'mainnet');
+
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f7-bg' } as never });
+        disk[keyA] = { proMode: false, slippageBps: 100 };
+        disk[keyB] = { proMode: true, slippageBps: 888, acceptedTermsVersion: 'v-mainnet' };
+
+        // Case 1: Switch keyA -> keyB BEFORE keyA update onChanged while keyA write is suspended in storage.get.
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f7-bg', networkScope: 'testnet' });
+        holdNextGet = true;
+        releaseHeldGet = null;
+        isoPred.getState().setProMode(true);
+        for (let i = 0; i < 12 && !releaseHeldGet; i += 1) await Promise.resolve();
+        expect(releaseHeldGet).not.toBeNull();
+
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f7-bg', networkScope: 'mainnet' });
+        expect(isoPred.getState().prefsScopeKey).toBe(keyB);
+
+        extListener!(
+          {
+            [keyA]: {
+              newValue: { proMode: false, slippageBps: 275, acceptedTermsVersion: 'v-remote' }
+            }
+          },
+          'local'
+        );
+        expect(isoPred.getState().slippageBps).toBe(888);
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-mainnet');
+
+        releaseHeldGet!({ [keyA]: { proMode: false, slippageBps: 100 } });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(disk[keyA]).toMatchObject({
+          proMode: true,
+          slippageBps: 275,
+          acceptedTermsVersion: 'v-remote'
+        });
+
+        // Case 2: Scope switch projects known confirmed prefs immediately and cancels write on non-current deletion.
+        holdNextGet = true;
+        releaseHeldGet = null;
+        const rehydrateA = isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f7-bg', networkScope: 'testnet' });
+        expect(isoPred.getState().slippageBps).toBe(275);
+        for (let i = 0; i < 12 && !releaseHeldGet; i += 1) await Promise.resolve();
+        releaseHeldGet!({ [keyA]: disk[keyA] });
+        await rehydrateA;
+        holdNextGet = true;
+        releaseHeldGet = null;
+        isoPred.getState().acceptTerms('v-should-cancel');
+        for (let i = 0; i < 12 && !releaseHeldGet; i += 1) await Promise.resolve();
+        expect(releaseHeldGet).not.toBeNull();
+
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f7-bg', networkScope: 'mainnet' });
+        setKeys.length = 0;
+        delete disk[keyA];
+        extListener!({ [keyA]: { newValue: undefined } }, 'local');
+        releaseHeldGet!({ [keyA]: { proMode: true, acceptedTermsVersion: 'v-stale' } });
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(setKeys).not.toContain(keyA);
+        expect(disk[keyA]).toBeUndefined();
+        expect(isoPred.getState().prefsScopeKey).toBe(keyB);
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-mainnet');
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+        jest.dontMock('webextension-polyfill');
       }
     });
   });
