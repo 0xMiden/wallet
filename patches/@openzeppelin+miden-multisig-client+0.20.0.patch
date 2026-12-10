@@ -1,0 +1,56 @@
+diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts
+--- a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts
++++ b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.d.ts
+@@ -352,7 +352,12 @@
+      * refreshed from the resulting account so callers reading `Multisig.account`
+      * (e.g. the UI) observe the current state instead of a stale snapshot.
+      */
+-    syncState(): Promise<SyncStateResult>;
++    syncState(readLocalAccount?: (
++        client: MidenClient,
++        cachedAccount: Account,
++        accountId: string,
++        readFullAccount: () => Promise<Account | null>
++    ) => Promise<Account | null>): Promise<SyncStateResult>;
+     /**
+      * The pre-check decision: GUARDIAN has nothing newer when its canonical
+      * nonce is below the local nonce, or equal to it at the same commitment.
+diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
+--- a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
++++ b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
+@@ -603,8 +603,10 @@
+      * refreshed from the resulting account so callers reading `Multisig.account`
+      * (e.g. the UI) observe the current state instead of a stale snapshot.
+      */
+-    async syncState() {
+-        const localAccount = await this.readStoreAccount();
++    async syncState(readLocalAccount) {
++        const localAccount = await (readLocalAccount
++            ? readLocalAccount(this.midenClient, this.account, this._accountId, () => this.readStoreAccount())
++            : this.readStoreAccount());
+         if (localAccount) {
+             const head = await this.guardian.getCanonicalNonce(this._accountId);
+             const localNonce = localAccount.nonce().asInt();
+diff --git a/node_modules/@openzeppelin/miden-multisig-client/src/multisig.ts b/node_modules/@openzeppelin/miden-multisig-client/src/multisig.ts
+--- a/node_modules/@openzeppelin/miden-multisig-client/src/multisig.ts
++++ b/node_modules/@openzeppelin/miden-multisig-client/src/multisig.ts
+@@ -1003,8 +1003,17 @@
+    * refreshed from the resulting account so callers reading `Multisig.account`
+    * (e.g. the UI) observe the current state instead of a stale snapshot.
+    */
+-  async syncState(): Promise<SyncStateResult> {
+-    const localAccount = await this.readStoreAccount();
++  async syncState(
++    readLocalAccount?: (
++      client: MidenClient,
++      cachedAccount: Account,
++      accountId: string,
++      readFullAccount: () => Promise<Account | null>
++    ) => Promise<Account | null>
++  ): Promise<SyncStateResult> {
++    const localAccount = await (readLocalAccount
++      ? readLocalAccount(this.midenClient, this.account, this._accountId, () => this.readStoreAccount())
++      : this.readStoreAccount());
+
+     if (localAccount) {
+       const head = await this.guardian.getCanonicalNonce(this._accountId);

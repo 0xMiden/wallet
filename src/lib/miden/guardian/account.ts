@@ -285,11 +285,15 @@ export function hasSignerCommitment(account: Account, commitmentHex: string): bo
  * registration, skipping a drift verdict), so it has to be produced rather than
  * escaped.
  */
-export function getGuardianCommitmentFromAccount(account: Account): string | undefined {
+export function getGuardianCommitmentFromAccount(
+  account: Account,
+  { rethrowClientFault = false }: { rethrowClientFault?: boolean } = {}
+): string | undefined {
   let raw: unknown;
   try {
     raw = AccountInspector.getGuardianPublicKeyCommitment(account);
-  } catch {
+  } catch (error) {
+    if (rethrowClientFault) rethrowTrapOrKill(error);
     return undefined;
   }
   if (typeof raw !== 'string') return undefined;

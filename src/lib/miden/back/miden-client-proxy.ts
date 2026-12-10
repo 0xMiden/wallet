@@ -58,6 +58,7 @@ import { checkStorage, isStorageStalledNow, StorageStalledError } from 'lib/mide
 import { readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/fee-context';
 import { tagLockedSignReason } from 'lib/miden/transaction/sign-callback';
 import { getEndpointState, whenEndpointOverridesLoaded } from 'lib/miden-chain/effective-endpoints';
+import { cacheScope } from 'lib/miden-chain/native-asset';
 import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import {
@@ -1290,6 +1291,23 @@ export const midenClientProxy = {
     // is a fast, non-wedging op — the expensive DB read ran offscreen.
     await getWasmOrThrow();
     return Account.deserialize(b64ToBytes(resultB64));
+  },
+
+  async getGuardianDriftCommitment(accountId: string, assertLive: AssertLive): Promise<string | null> {
+    if (runsWasmInThisRealm()) {
+      const client = await getMidenClient();
+      assertLive('after building the Guardian drift client');
+      return client.getGuardianDriftCommitment(accountId, assertLive);
+    }
+    const scope = cacheScope();
+    const resultB64 = await this.call('getGuardianDriftCommitment', [accountId], { deadlineMs: READ_DEADLINE_MS });
+    assertLive('after the offscreen Guardian drift read');
+    if (cacheScope() !== scope) throw new Error('Guardian drift account read endpoint changed');
+    return z
+      .string()
+      .regex(/^[0-9a-f]{64}$/i)
+      .nullable()
+      .parse(parseRecoveryResult('getGuardianDriftCommitment', resultB64));
   },
 
   async getBalanceVaultSnapshot(accountId: string, assertLive?: AssertLive): Promise<BalanceVaultSnapshotDto | null> {

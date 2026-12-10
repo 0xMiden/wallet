@@ -420,6 +420,7 @@ function resetControl() {
     // OFFSCREEN_CALL dispatch: the offscreen-owned client's getAccount returns
     // an Account-like object exposing serialize() (the SDK's real serializer).
     clientGetAccount: jest.fn(async (_id: string) => ({ serialize: () => new Uint8Array([10, 20, 30]) })),
+    clientGetGuardianDriftCommitment: jest.fn<Promise<string | null>, unknown[]>(async () => null),
     clientGetBalanceVaultSnapshot: jest.fn(async () => null),
     // Slice-3 read methods on the offscreen-owned client.
     clientSyncState: jest.fn(async () => ({ __syncSummary: true })),
@@ -626,6 +627,7 @@ function resetControl() {
         getDetailsCommitmentMatches: (...a: any[]) => (globalThis as any).__off.clientGetDetailsCommitmentMatches(...a),
         getTransactionCommitState: (...a: any[]) => (globalThis as any).__off.clientGetTransactionCommitState(...a),
         getConsumableNoteDtos: (...a: any[]) => (globalThis as any).__off.clientGetConsumableNoteDtos(...a),
+        getGuardianDriftCommitment: (...args: unknown[]) => G.__off.clientGetGuardianDriftCommitment(...args),
         getBalanceVaultSnapshot: (...args: unknown[]) => G.__off.clientGetBalanceVaultSnapshot(...args),
         buildPswapCancelRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapCancelRequest(...a),
         consumeNoteId: (...a: any[]) => (globalThis as any).__off.clientConsumeNoteId(...a),
@@ -1322,6 +1324,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       ['mtst1qqaccount'],
       'after the reader build',
       'in offscreen getConsumableNotes, after the reader build'
+    ],
+    [
+      'getGuardianDriftCommitment',
+      'clientGetGuardianDriftCommitment',
+      ['mtst1qqaccount'],
+      'after the account header read',
+      'in offscreen getGuardianDriftCommitment, after the account header read'
     ],
     [
       'getBalanceVaultSnapshot',
@@ -2614,6 +2623,26 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         swapAttachment: null
       }
     ]);
+  });
+
+  it.each(['ab'.repeat(32), null])('encodes only the Guardian drift commitment: %p', async commitment => {
+    await loadModule();
+    G.__off.clientGetGuardianDriftCommitment.mockResolvedValueOnce(commitment);
+    const sendResponse = jest.fn();
+    expect(
+      capturedListener!(
+        callReq({ method: 'getGuardianDriftCommitment', argsB64: [encodeArg('mtst1qqaccount')] }),
+        {},
+        sendResponse
+      )
+    ).toBe(true);
+    await flush();
+
+    expect(G.__off.clientGetGuardianDriftCommitment).toHaveBeenCalledWith('mtst1qqaccount', expect.any(Function));
+    expect(G.__off.clientGetAccount).not.toHaveBeenCalled();
+    const response = sendResponse.mock.calls[0][0];
+    expect(response.ok).toBe(true);
+    expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toBe(commitment);
   });
 
   it('encodes an absent balance vault snapshot as JSON null', async () => {

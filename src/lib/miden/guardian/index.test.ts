@@ -5009,7 +5009,7 @@ describe('MultisigService', () => {
   });
 
   describe('sync de-duplication', () => {
-    it('coalesces overlapping sync() calls onto a single in-flight run', async () => {
+    it('prioritizes a shared periodic sync when a submitted send joins it', async () => {
       let resolveSync: () => void = () => {};
       const syncState = jest.fn(
         () =>
@@ -5020,7 +5020,7 @@ describe('MultisigService', () => {
       const multisig = makeMultisig({ syncState });
       const service = new MultisigService(multisig as never, {} as never, 'https://x');
 
-      const first = service.sync();
+      const first = service.sync({ reuseLocalAccount: true });
       expect(service.sync()).toBe(first);
       const { queueKind } = wasmLockOptionsSeen.at(-1) as WasmClientLockOptions;
       expect(typeof queueKind === 'function' && queueKind()).toBeUndefined();
@@ -5032,6 +5032,7 @@ describe('MultisigService', () => {
       resolveSync();
       await first;
       expect(syncState).toHaveBeenCalledTimes(1);
+      expect(syncState).toHaveBeenNthCalledWith(1, expect.any(Function));
 
       // After settling, a fresh call starts a new run.
       const third = service.sync();
@@ -5042,6 +5043,7 @@ describe('MultisigService', () => {
       resolveSync();
       await third;
       expect(syncState).toHaveBeenCalledTimes(2);
+      expect(syncState).toHaveBeenNthCalledWith(2);
     });
   });
 
