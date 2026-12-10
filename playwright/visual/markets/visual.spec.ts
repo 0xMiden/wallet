@@ -490,15 +490,48 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await expect(page.getByTestId('perps-enable-banner')).toHaveCount(0);
   expect(await page.getByTestId('perps-root').textContent()).not.toContain('$0.00');
 
-  // Mechanical check: Hidden balances masks amounts across Spot / Home strips
+  // Compare each balance branch against its visible fixture value.
+  for (const { viewport, url, balances } of [
+    {
+      viewport: { width: 375, height: 812 },
+      url: '/?screen=markets-mobile&lens=spot&surface=mobile&dark=1',
+      balances: { MIDEN: '1.85K', ETH: '0.45' }
+    },
+    {
+      viewport: { width: 1440, height: 900 },
+      url: '/?screen=markets-desktop&lens=spot&surface=command&dark=1',
+      balances: { MIDEN: '2,627', ETH: '1,584' }
+    }
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto(url);
+    for (const [symbol, balance] of Object.entries(balances)) {
+      const row = page.getByTestId(`markets-spot-row-${symbol}`);
+      await expect(row).toContainText(balance, { useInnerText: true });
+    }
+    await page.goto(`${url}&state=hidden-balances`);
+    for (const [symbol, balance] of Object.entries(balances)) {
+      const row = page.getByTestId(`markets-spot-row-${symbol}`);
+      await expect(row).toContainText('••••••', { useInnerText: true });
+      await expect(row).not.toContainText(balance, { useInnerText: true });
+    }
+  }
+
+  await page.goto('/?screen=home-desktop&surface=command&dark=1');
+  await expect(page.getByTestId('command-live-balance')).toContainText('5,460', { useInnerText: true });
+  await page.goto('/?screen=home-desktop&state=hidden-balances&surface=command&dark=1');
+  const desktopHome = page.getByTestId('command-portfolio-surface');
+  await expect(desktopHome).toContainText('Hidden', { useInnerText: true });
+  await expect(desktopHome).not.toContainText('5,460', { useInnerText: true });
+  await expect(page.getByTestId('command-live-balance')).toHaveCount(0);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/?screen=home-mobile&surface=mobile&dark=1');
+  const mobileHome = page.getByText('Main Wallet · Balance', { exact: true }).locator('..');
+  await expect(mobileHome).toContainText('$5,460.00', { useInnerText: true });
   await page.goto('/?screen=home-mobile&state=hidden-balances&surface=mobile&dark=1');
-  await expect(page.getByTestId('home-watchlist-strip')).toBeVisible();
-  const homeHiddenText = (await page.getByTestId('home-watchlist-strip').textContent()) ?? '';
-  expect(homeHiddenText).not.toContain('$2,627');
-  await page.goto('/?screen=markets-mobile&lens=spot&state=hidden-balances&surface=mobile&dark=1');
-  await expect(page.getByTestId('markets-spot-view')).toBeVisible();
-  const spotHiddenText = (await page.getByTestId('markets-spot-view').textContent()) ?? '';
-  expect(spotHiddenText).toContain('••');
+  await expect(mobileHome).toContainText('••••••', { useInnerText: true });
+  await expect(mobileHome).not.toContainText('$5,460.00', { useInnerText: true });
 
   // Mechanical check: Predictions loading & browse-first onboarding state (real loaded=false + prefsHydrated=true)
   await page.goto('/?screen=predictions-loading&state=predictions-loading&surface=mobile&dark=1');
