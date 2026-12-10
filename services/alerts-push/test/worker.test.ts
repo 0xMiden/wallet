@@ -3814,6 +3814,113 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       expect(storedRule).toEqual({ snoozed_until: nowMs + 60_000 });
     });
 
+    it('keeps a newer unsnooze when an inbox request observed an older client revision', async () => {
+      const { auth, storedRule } = await setupRule('active', 4, 3);
+      const path = `${rulePath}/snooze`;
+      expect((await req('POST', path, { durationMs: 60_000, clientRevision: 5 }, auth.accessToken)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ snoozed_until: nowMs + 60_000 });
+      expect((await req('POST', path, { durationMs: 0, clientRevision: 6 }, auth.accessToken)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ snoozed_until: null });
+
+      const snoozeFromInbox = (expectedClientRevision: number, clientRevision?: number) =>
+        req(
+          'POST',
+          path,
+          { durationMs: 60_000, expectedArmRevision: 3, expectedClientRevision, clientRevision },
+          auth.accessToken
+        );
+      const staleInbox = await snoozeFromInbox(5);
+      expect(staleInbox.status).toBe(200);
+      expect(storedRule()).toMatchObject({ snoozed_until: null });
+      expect(staleInbox.json).toMatchObject({ applied: false });
+
+      const staleWrite = await snoozeFromInbox(5, 7);
+      expect(staleWrite.status).toBe(200);
+      expect(staleWrite.json).toMatchObject({ applied: false });
+      expect(storedRule()).toMatchObject({ snoozed_until: null });
+
+      const current = await snoozeFromInbox(6, 7);
+      expect(current.status).toBe(200);
+      expect(current.json).toMatchObject({ applied: true });
+      expect(storedRule()).toMatchObject({ snoozed_until: nowMs + 60_000 });
+    });
+
+    it('accepts the current arm firing without replacing the synced rule definition', async () => {
+      const { auth, rule } = await setupRule('active', 4, 3);
+      expect(
+        (await req('POST', `${rulePath}/snooze`, { durationMs: 60_000, expectedArmRevision: 3 }, auth.accessToken))
+          .status
+      ).toBe(200);
+      const readRule = () =>
+        d1.db
+          .prepare(
+            `SELECT status, owner_device_id, params_json, cooldown_sec, snoozed_until, client_rev, synced_client_rev, arm_rev
+             FROM rules WHERE profile_id = ? AND rule_id = ?`
+          )
+          .get(auth.profileId, ruleId);
+      const before = readRule();
+      expect(before).toMatchObject({ status: 'active', snoozed_until: nowMs + 60_000 });
+
+      const fired = { ...rule, status: 'triggered', cooldownSec: 15 };
+      expect(
+        (await req('PUT', '/v1/rules/sync', { deviceId, snapshotRevision: 2, rules: [fired] }, auth.accessToken)).status
+      ).toBe(200);
+      expect(readRule()).toEqual({ ...before, status: 'triggered' });
+    });
+
+    it('keeps the snapshot watermark when the same device registers again', async () => {
+      const { auth, rule } = await setupRule();
+      const sync = (snapshotRevision: number, id: string) =>
+        req('PUT', '/v1/rules/sync', { deviceId, snapshotRevision, rules: [{ ...rule, id }] }, auth.accessToken);
+      const readRuleIds = () => d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ?').all(auth.profileId);
+      expect((await sync(5, 'r_recent')).status).toBe(200);
+      expect(readRuleIds()).toEqual([{ rule_id: 'r_recent' }]);
+
+      expect((await req('DELETE', `/v1/devices/${deviceId}`, undefined, auth.accessToken)).status).toBe(200);
+      expect(readRuleIds()).toEqual([]);
+      const registration = {
+        deviceId,
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: makeDeviceE2eeKeyPair().publicKeyB64Url
+      };
+      expect((await req('PUT', '/v1/devices', registration, auth.accessToken)).status).toBe(200);
+
+      expect((await sync(4, 'r_stale')).status).toBe(200);
+      expect(readRuleIds()).toEqual([]);
+      expect((await sync(6, 'r_current')).status).toBe(200);
+      expect(readRuleIds()).toEqual([{ rule_id: 'r_current' }]);
+    });
+
+    it('keeps watches omitted from a snapshot whose burner membership is still loading', async () => {
+      const { auth, rule } = await setupRule();
+      const omitted = { ...rule, id: 'r_omitted' };
+      const watch = {
+        id: 'watch_margin_followup',
+        kind: 'perps_margin_health',
+        category: 'perps',
+        network: 'mainnet',
+        status: 'active',
+        params: { burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+        clientRevision: 1,
+        armRevision: 20
+      };
+      const complete = await req(
+        'PUT', '/v1/rules/sync',
+        { deviceId, snapshotRevision: 2, watchSnapshotComplete: true, rules: [rule, omitted, watch] },
+        auth.accessToken
+      );
+      expect(complete.status).toBe(200);
+      const partial = await req(
+        'PUT', '/v1/rules/sync',
+        { deviceId, snapshotRevision: 3, watchSnapshotComplete: false, rules: [rule] },
+        auth.accessToken
+      );
+      expect(partial.status).toBe(200);
+      const rows = d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ? ORDER BY rule_id').all(auth.profileId);
+      expect(rows).toEqual([{ rule_id: rule.id }, { rule_id: watch.id }]);
+    });
+
     it('returns the fired arm revision with the inbox event', async () => {
       const { auth } = await setupRule('active', 4, 3);
       const evaluation = await evaluateActiveRules(
