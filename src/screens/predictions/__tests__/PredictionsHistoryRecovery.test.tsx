@@ -1,7 +1,9 @@
 import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { mutate } from 'swr';
 
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { scanPredictionsBurners } from 'lib/predictions/recovery/scanner';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -247,6 +249,47 @@ describe('PredictionsHistory & PredictionsRecovery', () => {
     fireEvent.click(screen.getByText('predictionsOpenBurnerCta'));
     expect(usePredictionsStore.getState().activeBurnerIndex).toBe(1);
     expect(navigate).toHaveBeenCalledWith('/predictions');
+  });
+
+  it('hides recovered cash and shares while keeping the burner available', async () => {
+    const detail = {
+      index: 0,
+      address: '0x1111111111111111111111111111111111111111' as const,
+      activatedOnHyperCore: true,
+      spotUsdcUsd: '75.987',
+      perpWithdrawableUsd: '10',
+      outcomeSharesCount: 7,
+      hasOpenOrdersOrPositions: false
+    };
+    (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({
+      predictionsListBurners: jest.fn().mockResolvedValue([{ index: 0, address: detail.address }]),
+      predictionsRestoreBurners: jest.fn().mockResolvedValue(undefined)
+    });
+    jest.mocked(scanPredictionsBurners).mockResolvedValueOnce({
+      discovered: [detail],
+      highestScannedIndex: 5,
+      stoppedByGapLimit: true
+    });
+
+    render(<PredictionsRecovery />);
+    fireEvent.click(screen.getByTestId('predictions-recovery-scan'));
+    const card = await screen.findByTestId('predictions-recovered-burner-0');
+    const openBurner = screen.getByRole('button', { name: 'predictionsOpenBurnerCta' });
+    await waitFor(() => expect(openBurner).toBeEnabled());
+    expect(card).toHaveTextContent('$85.98');
+    expect(card).toHaveTextContent('predictionsSharesAvailableLabel:7');
+    expect(card.querySelector('[title="$85.987"]')).toBeInTheDocument();
+
+    try {
+      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false }));
+      expect(card).not.toHaveTextContent('$85.98');
+      expect(card).not.toHaveTextContent('predictionsSharesAvailableLabel:7');
+      expect(card.querySelector('[title="$85.987"]')).toBeNull();
+      expect(card).toHaveTextContent('••••••');
+      expect(openBurner).toBeEnabled();
+    } finally {
+      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false }));
+    }
   });
 
   it('handles empty fills/transfers, next-batch pagination with Perp balance & monotonic progress, active badge, Use button, and scan failure in Recovery', async () => {
