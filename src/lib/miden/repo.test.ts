@@ -1035,21 +1035,26 @@ describe('miden repo export/import', () => {
     await db.table(Table.RewardsReceipts).put(receipt);
     const rewardsTable = db.table(Table.RewardsReceipts);
     const origClear = rewardsTable.clear.bind(rewardsTable);
+    const getGen = (rewardsStore as { getRewardsLifecycleGeneration?: () => number }).getRewardsLifecycleGeneration;
+    expect(typeof getGen).toBe('function');
+    const clearGens: number[] = [];
     let injectedStaleWrite = false;
-    const clearSpy = jest.spyOn(rewardsTable, 'clear').mockImplementation(() =>
-      origClear().then(async () => {
+    const clearSpy = jest.spyOn(rewardsTable, 'clear').mockImplementation(() => {
+      clearGens.push(getGen!());
+      return origClear().then(async () => {
         if (!injectedStaleWrite) {
           injectedStaleWrite = true;
           await rewardsTable.put({ ...receipt, id: 'stale-in-flight-receipt' });
         }
-      })
-    );
+      });
+    });
     try {
-      const getGen = (rewardsStore as { getRewardsLifecycleGeneration?: () => number }).getRewardsLifecycleGeneration;
-      expect(typeof getGen).toBe('function');
       const genBefore = getGen!();
       await importDb('{}');
-      expect(getGen!()).toBeGreaterThan(genBefore);
+      expect(clearGens.length).toBeGreaterThanOrEqual(2);
+      expect(clearGens[0]!).toBeGreaterThan(genBefore);
+      expect(clearGens[1]!).toBeGreaterThan(clearGens[0]!);
+      expect(getGen!()).toBeGreaterThanOrEqual(clearGens[1]!);
       expect(await db.table(Table.RewardsReceipts).toArray()).toEqual([]);
     } finally {
       clearSpy.mockRestore();

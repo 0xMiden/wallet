@@ -256,12 +256,25 @@ describe('clearStorage', () => {
     expect(typeof getGen).toBe('function');
 
     const before = getGen!();
+    let genAtClear: number | null = null;
+    let genAtDestructiveDelete: number | null = null;
+    mockRewardsReceiptsClear.mockImplementationOnce(async () => {
+      genAtClear = getGen!();
+    });
+    mockDbDelete.mockImplementationOnce(async () => {
+      genAtDestructiveDelete = getGen!();
+    });
+
     await clearStorage();
+    expect(genAtClear).not.toBeNull();
+    expect(genAtClear!).toBeGreaterThan(before);
     const afterClear = getGen!();
-    expect(afterClear).toBeGreaterThan(before);
+    expect(afterClear).toBeGreaterThanOrEqual(genAtClear!);
 
     await resetStorageDestructive();
-    expect(getGen!()).toBeGreaterThan(afterClear);
+    expect(genAtDestructiveDelete).not.toBeNull();
+    expect(genAtDestructiveDelete!).toBeGreaterThan(afterClear);
+    expect(getGen!()).toBeGreaterThanOrEqual(genAtDestructiveDelete!);
   });
 
   it('skips the table clear when clearDb=false', async () => {
