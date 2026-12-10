@@ -118,6 +118,7 @@ import {
   PLATFORM_RESET_STORAGE_KEY,
   PLATFORM_UNLOCK_STORAGE_KEY
 } from 'lib/platform-auth/types';
+import * as rewardsStore from 'lib/rewards/store';
 import { REWARDS_ALL_KV_KEYS } from 'lib/rewards/types';
 import { ACTIVITY_READ_STORAGE_KEY } from 'lib/settings/constants';
 import { onStorageCleared } from 'lib/storage-cleared';
@@ -248,6 +249,19 @@ describe('clearStorage', () => {
     // page Dexie connection unrecoverable — see commit message.
     expect(mockDbDelete).not.toHaveBeenCalled();
     expect(mockDbOpen).not.toHaveBeenCalled();
+  });
+
+  it('advances rewards lifecycle generation before clearing rewards receipts', async () => {
+    const getGen = (rewardsStore as { getRewardsLifecycleGeneration?: () => number }).getRewardsLifecycleGeneration;
+    expect(typeof getGen).toBe('function');
+
+    const before = getGen!();
+    await clearStorage();
+    const afterClear = getGen!();
+    expect(afterClear).toBeGreaterThan(before);
+
+    await resetStorageDestructive();
+    expect(getGen!()).toBeGreaterThan(afterClear);
   });
 
   it('skips the table clear when clearDb=false', async () => {

@@ -11,6 +11,7 @@ import {
 
 import { badgesFromHistory } from '../badges/backfill';
 import { BADGE_EVIDENCE_TYPES } from '../badges/evidence';
+import * as rewardsStore from '../rewards/store';
 import { compareAccountIds } from './activity/utils';
 import { BridgedSendTransaction, ISwapExtraInputs, ITransaction, ITransactionStatus } from './db/types';
 import {
@@ -1029,6 +1030,30 @@ describe('miden repo export/import', () => {
     await db.table(Table.RewardsReceipts).put(receipt);
     await importDb('{}');
     await expect(db.table(Table.RewardsReceipts).toArray()).resolves.toEqual([]);
+
+    // In-flight receipt write racing right after the Dexie rw tx clear is wiped inside inStorageTurn purge.
+    await db.table(Table.RewardsReceipts).put(receipt);
+    const rewardsTable = db.table(Table.RewardsReceipts);
+    const origClear = rewardsTable.clear.bind(rewardsTable);
+    let injectedStaleWrite = false;
+    const clearSpy = jest.spyOn(rewardsTable, 'clear').mockImplementation(() =>
+      origClear().then(async () => {
+        if (!injectedStaleWrite) {
+          injectedStaleWrite = true;
+          await rewardsTable.put({ ...receipt, id: 'stale-in-flight-receipt' });
+        }
+      })
+    );
+    try {
+      const getGen = (rewardsStore as { getRewardsLifecycleGeneration?: () => number }).getRewardsLifecycleGeneration;
+      expect(typeof getGen).toBe('function');
+      const genBefore = getGen!();
+      await importDb('{}');
+      expect(getGen!()).toBeGreaterThan(genBefore);
+      expect(await db.table(Table.RewardsReceipts).toArray()).toEqual([]);
+    } finally {
+      clearSpy.mockRestore();
+    }
   });
 });
 

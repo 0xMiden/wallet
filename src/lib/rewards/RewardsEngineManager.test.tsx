@@ -10,7 +10,9 @@ import { onStorageCleared } from 'lib/storage-cleared';
 
 import { rewardsEngine } from './engine';
 import { RewardsEngineManager } from './RewardsEngineManager';
-import { useRewardsStore } from './store';
+import * as rewardsStore from './store';
+
+const { useRewardsStore } = rewardsStore;
 
 jest.mock('dexie', () => {
   const actual = jest.requireActual('dexie');
@@ -175,5 +177,31 @@ describe('rewards/RewardsEngineManager', () => {
     unmount();
     warnSpy.mockRestore();
     jest.useRealTimers();
+  });
+
+  it('advances rewards lifecycle generation on bridge config change and unmount', async () => {
+    const getGen = (rewardsStore as { getRewardsLifecycleGeneration?: () => number }).getRewardsLifecycleGeneration;
+    expect(typeof getGen).toBe('function');
+
+    let configListener: (() => void) | undefined;
+    jest.mocked(subscribeBridgeConfig).mockImplementation(cb => {
+      configListener = cb;
+      return jest.fn();
+    });
+    jest.mocked(useMidenContext).mockReturnValue({
+      accounts: [{ publicKey: 'acc1', isPublic: false }]
+    } as any);
+    jest.mocked(getEffectiveNetworkName).mockReturnValue('mainnet' as any);
+
+    const { unmount } = render(<RewardsEngineManager />);
+    await waitFor(() => expect(rewardsEngine.start).toHaveBeenCalled());
+
+    const genBeforeConfig = getGen!();
+    configListener?.();
+    const genAfterConfig = getGen!();
+    expect(genAfterConfig).toBeGreaterThan(genBeforeConfig);
+
+    unmount();
+    expect(getGen!()).toBeGreaterThan(genAfterConfig);
   });
 });

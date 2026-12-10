@@ -1244,6 +1244,8 @@ export async function replaceTransactionHistory(rows: readonly ITransaction[] = 
 }
 
 export async function importDb(dump: string): Promise<void> {
+  const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
+  invalidateRewardsLifecycle();
   const data = JSON.parse(dump);
   const rawTx = data[Table.Transactions];
   const rawPerps = data[Table.PerpsTransfers];
@@ -1320,6 +1322,8 @@ export async function importDb(dump: string): Promise<void> {
       import('lib/storage-cleared')
     ]);
   const purgeRewardsKv = async () => {
+    invalidateRewardsLifecycle();
+    await rewardsReceipts.clear();
     await getStorageProvider().remove([...REWARDS_ALL_KV_KEYS]);
     await storageMod.rereadStorageCache?.();
     if (!isExtension()) storageCleared();

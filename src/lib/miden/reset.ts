@@ -129,6 +129,8 @@ function removeSessionStorageExcept(keep: readonly string[]): void {
  * from other tabs/contexts" semantic, call `resetStorageDestructive` below.
  */
 export async function clearStorage(clearDb: boolean = true, keep: readonly string[] = PRESERVED_STORAGE_KEYS) {
+  const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
+  invalidateRewardsLifecycle();
   await clearPlatformKeyValueStorage(keep);
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
@@ -177,6 +179,8 @@ export async function clearStorage(clearDb: boolean = true, keep: readonly strin
 export async function resetStorageDestructive({
   keepEndpointOverride = true
 }: { keepEndpointOverride?: boolean } = {}) {
+  const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
+  invalidateRewardsLifecycle();
   // A reset wallet must not stay on the developer's network choice, so the kept override loses it before anything
   // is wiped: a failure here leaves the wallet as it was, and no later failure can leave the choice behind.
   if (keepEndpointOverride) await forgetDeveloperNetworkChoice();

@@ -13,7 +13,7 @@ import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { createRewardsEngine, reconstructHyperCoreEvents } from './engine';
 import * as notificationsMod from './notifications';
 import { SEASON_1_START_MS, SEASON_DURATION_MS } from './seasons';
-import { useRewardsStore } from './store';
+import { invalidateRewardsLifecycle, useRewardsStore } from './store';
 import { REWARDS_ARCHIVES_STORAGE_KEY, REWARDS_CURSORS_STORAGE_KEY, REWARDS_STATE_STORAGE_KEY } from './types';
 
 jest.mock('lib/miden/front/storage', () => ({
@@ -1001,6 +1001,34 @@ describe('rewards/engine', () => {
       jest.mocked(syncFuseMod.isSyncFused).mockReturnValue(true);
       await pureEngine.refresh();
 
+      // Default replaceSeasonReceipts aborts cleanly without bulkPut or lastError when resetMemory fires mid-tx
+      jest.mocked(syncFuseMod.isSyncFused).mockReturnValue(false);
+      bulkPut.mockClear();
+      del.mockClear();
+      useRewardsStore.getState().resetMemory();
+      del.mockImplementationOnce(async () => {
+        pureEngine.resetMemory();
+        return 0;
+      });
+      await pureEngine.refresh();
+      expect(del).toHaveBeenCalledTimes(1);
+      expect(bulkPut).not.toHaveBeenCalled();
+      expect(useRewardsStore.getState().lastError).toBeNull();
+
+      // Pre-delete invalidation inside Dexie rw tx handler also skips delete and bulkPut
+      del.mockClear();
+      const origTxImpl = jest.mocked(Repo.db.transaction).getMockImplementation();
+      jest.mocked(Repo.db.transaction).mockImplementationOnce((async (_m: any, _t: any, cb: () => Promise<unknown>) => {
+        pureEngine.resetMemory();
+        return cb();
+      }) as any);
+      await pureEngine.refresh();
+      expect(del).not.toHaveBeenCalled();
+      expect(bulkPut).not.toHaveBeenCalled();
+      if (origTxImpl) {
+        jest.mocked(Repo.db.transaction).mockImplementation(origTxImpl as any);
+      }
+
       // Stopped engine ignores ingest/claim
       pureEngine.stop();
       pureEngine.ingestPerpsSnapshot({ accountId: 'acc1', burnerAddress: '0x1', fills: [], isTestnet: false });
@@ -1819,5 +1847,340 @@ describe('rewards/engine', () => {
     expect(useRewardsStore.getState().state?.streak.currentWeeks).toBe(3);
     expect(receiptsBySeason.get('season-1')?.length).toBeGreaterThanOrEqual(2);
     e3.stop();
+  });
+
+  it('fences in-flight runPass against rewards disablement, off-mainnet transition, resetMemory, and stop', async () => {
+    let currentNowMs = SEASON_1_START_MS + 60_000;
+    const storage = new Map<string, unknown>();
+    let latestReceipts: any[] = [];
+    let rewardsEnabled = true;
+    let mainnetFlag = true;
+    let releaseRead!: () => void;
+    let rejectRead: ((err: Error) => void) | null = null;
+    let blockNextRead = false;
+    let rejectNextRead = false;
+    let accountsList = ['acc1'];
+    let deferNotify = false;
+    let releaseNotify!: () => void;
+    let deferReceiptsRead = false;
+    let releaseReceiptsRead!: () => void;
+    let deferBurnerFetch = false;
+    let releaseBurnerFetch!: () => void;
+    let deferVerify = false;
+    let releaseVerify!: () => void;
+    let deferWalletCheckCall: number | null = null;
+    let walletCheckCalls = 0;
+    let releaseWalletCheck!: (v: boolean) => void;
+    let deferInTurn = false;
+    let releaseInTurn!: () => void;
+    let deferConcurrentFetchCall = false;
+    let stateFetchCount = 0;
+    let releaseConcurrentFetch!: () => void;
+    let deferReplaceReceipts = false;
+    let releaseReplaceReceipts!: () => void;
+    let deferPutStorageKey: string | null = null;
+    let releasePutStorage!: () => void;
+
+    const notify = jest.fn(async () => {
+      if (deferNotify) {
+        await new Promise<void>(resolve => {
+          releaseNotify = resolve;
+        });
+      }
+      return { 'rewards:tier-up:bronze': currentNowMs };
+    });
+    const putStorage = jest.fn(async (k: string, v: unknown) => {
+      if (deferPutStorageKey === k) {
+        await new Promise<void>(resolve => {
+          releasePutStorage = resolve;
+        });
+      }
+      storage.set(k, v);
+    });
+    const replaceSeasonReceipts = jest.fn(async (_s: string, rows: any[]) => {
+      if (deferReplaceReceipts) {
+        await new Promise<void>(resolve => {
+          releaseReplaceReceipts = resolve;
+        });
+      }
+      latestReceipts = rows;
+    });
+    const readPersistedSeasonReceipts = jest.fn(async () => {
+      if (deferReceiptsRead) {
+        await new Promise<void>(resolve => {
+          releaseReceiptsRead = resolve;
+        });
+      }
+      return latestReceipts;
+    });
+    const fetchBurnerFills = jest.fn(async () => {
+      if (deferBurnerFetch) {
+        await new Promise<void>(resolve => {
+          releaseBurnerFetch = resolve;
+        });
+      }
+      return [];
+    });
+    const verifyChainTxCommitted = jest.fn(async () => {
+      if (deferVerify) {
+        await new Promise<void>(resolve => {
+          releaseVerify = resolve;
+        });
+      }
+      return true;
+    });
+    const reportWasmVerified = jest.fn();
+    const isWalletStored = jest.fn(async () => {
+      walletCheckCalls += 1;
+      if (deferWalletCheckCall === walletCheckCalls) {
+        return await new Promise<boolean>(resolve => {
+          releaseWalletCheck = resolve;
+        });
+      }
+      return true;
+    });
+    const inTurn = jest.fn(async (_k: string, op: () => Promise<unknown>) => {
+      if (deferInTurn) {
+        await new Promise<void>(resolve => {
+          releaseInTurn = resolve;
+        });
+      }
+      return op();
+    });
+    const fetchStorage = jest.fn(async (k: string) => {
+      if (k === REWARDS_STATE_STORAGE_KEY) {
+        stateFetchCount += 1;
+        if (deferConcurrentFetchCall && stateFetchCount >= 2) {
+          await new Promise<void>(resolve => {
+            releaseConcurrentFetch = resolve;
+          });
+        }
+      }
+      return storage.get(k) ?? null;
+    });
+
+    const engine = createRewardsEngine({
+      now: () => currentNowMs,
+      isMainnet: () => mainnetFlag,
+      getAccounts: () => accountsList,
+      getAccountMetas: () => accountsList.map(acc => ({ publicKey: acc, evmAddress: '0xevm1' })),
+      getBridgeSnapshot: () => ({
+        ...makeBridgeSnapshot(),
+        config: {
+          ...makeBridgeSnapshot().config,
+          rewards: { enabled: rewardsEnabled }
+        }
+      }),
+      readMidenEvents: async () => {
+        if (rejectNextRead) {
+          return await new Promise<any[]>((_resolve, reject) => {
+            rejectRead = reject;
+          });
+        }
+        if (blockNextRead) {
+          await new Promise<void>(resolve => {
+            releaseRead = resolve;
+          });
+        }
+        return [
+          {
+            kind: 'swap' as const,
+            id: 'sw-fence-1',
+            accountId: 'acc1',
+            offeredFaucetId: '0xA',
+            requestedFaucetId: '0xB',
+            notionalUsd: 10_000,
+            settledAt: SEASON_1_START_MS + 10_000,
+            verifyTxIds: ['0x' + 'c'.repeat(64)]
+          }
+        ];
+      },
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts,
+      getSecondaryBurners: () => [
+        {
+          venue: 'perps' as const,
+          accountId: 'acc1',
+          address: '0xburner1',
+          apiUrl: 'https://api.example',
+          activated: true,
+          isTestnet: false,
+          hasEvmKey: true,
+          isActiveBurner: true
+        }
+      ],
+      fetchBurnerFills,
+      canVerifyWasm: () => true,
+      verifyChainTxCommitted,
+      reportWasmVerified,
+      fetchStorage,
+      putStorage,
+      inTurn: inTurn as any,
+      isWalletStored,
+      replaceSeasonReceipts,
+      notify,
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+
+    // 1. Mid-pass rewards.enabled -> false during Promise.all reads must stop before persisted receipt reads
+    blockNextRead = true;
+    const pDisable = engine.refresh();
+    await new Promise(r => setTimeout(r, 10));
+    rewardsEnabled = false;
+    releaseRead();
+    await pDisable;
+    expect(readPersistedSeasonReceipts).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(replaceSeasonReceipts).not.toHaveBeenCalled();
+    expect(putStorage).not.toHaveBeenCalled();
+    expect(useRewardsStore.getState().state).toBeNull();
+
+    // 2. Mid-pass mainnet -> testnet switch during readPersistedSeasonReceipts stops before secondary polling
+    rewardsEnabled = true;
+    mainnetFlag = true;
+    blockNextRead = false;
+    deferReceiptsRead = true;
+    const pNetwork = engine.refresh();
+    await new Promise(r => setTimeout(r, 10));
+    mainnetFlag = false;
+    releaseReceiptsRead();
+    await pNetwork;
+    expect(fetchBurnerFills).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(replaceSeasonReceipts).not.toHaveBeenCalled();
+    expect(putStorage).not.toHaveBeenCalled();
+    expect(useRewardsStore.getState().state).toBeNull();
+
+    // 3. Mid-pass resetMemory() during pollSecondaryBurners stops before WASM chain verification
+    mainnetFlag = true;
+    deferReceiptsRead = false;
+    deferBurnerFetch = true;
+    const pReset = engine.refresh({ forceSecondaryPoll: true });
+    await new Promise(r => setTimeout(r, 10));
+    engine.resetMemory();
+    releaseBurnerFetch();
+    await pReset;
+    expect(verifyChainTxCommitted).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(replaceSeasonReceipts).not.toHaveBeenCalled();
+    expect(putStorage).not.toHaveBeenCalled();
+    expect(useRewardsStore.getState().state).toBeNull();
+
+    // 4. Invalidation during verifyChainTxCommitted suppresses reportWasmVerified
+    deferBurnerFetch = false;
+    deferVerify = true;
+    const pVerify = engine.refresh();
+    await new Promise(r => setTimeout(r, 10));
+    invalidateRewardsLifecycle();
+    releaseVerify();
+    await pVerify;
+    expect(reportWasmVerified).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+
+    // 5. Invalidation during pre-notify isWalletStored check stops before notify()
+    deferVerify = false;
+    walletCheckCalls = 0;
+    deferWalletCheckCall = 1;
+    const pWalletCheck = engine.refresh();
+    await new Promise(r => setTimeout(r, 10));
+    invalidateRewardsLifecycle();
+    releaseWalletCheck(true);
+    await pWalletCheck;
+    expect(notify).not.toHaveBeenCalled();
+
+    // 6. Invalidation via store resetMemory() during deferred notify() skips entering inTurn
+    deferWalletCheckCall = null;
+    deferNotify = true;
+    const pStoreResetDuringNotify = engine.refresh();
+    await new Promise(r => setTimeout(r, 10));
+    expect(notify).toHaveBeenCalledTimes(1);
+    useRewardsStore.getState().resetMemory();
+    releaseNotify();
+    await pStoreResetDuringNotify;
+    expect(inTurn).not.toHaveBeenCalled();
+    expect(replaceSeasonReceipts).not.toHaveBeenCalled();
+    expect(putStorage).not.toHaveBeenCalled();
+    expect(useRewardsStore.getState().state).toBeNull();
+
+    // 7. Account switch while waiting to enter inTurn skips inside-inTurn wallet/storage work
+    notify.mockClear();
+    deferNotify = false;
+    deferInTurn = true;
+    walletCheckCalls = 0;
+    const pInTurnLock = engine.refresh();
+    await new Promise(r => setTimeout(r, 10));
+    expect(walletCheckCalls).toBe(1);
+    accountsList = ['acc2'];
+    releaseInTurn();
+    await pInTurnLock;
+    expect(walletCheckCalls).toBe(1);
+    expect(replaceSeasonReceipts).not.toHaveBeenCalled();
+    expect(putStorage).not.toHaveBeenCalled();
+
+    // 8. Account switch during concurrentRaw fetch inside inTurn stops before replaceSeasonReceipts
+    accountsList = ['acc1'];
+    deferInTurn = false;
+    stateFetchCount = 0;
+    deferConcurrentFetchCall = true;
+    const pConcurrent = engine.refresh();
+    await new Promise(r => setTimeout(r, 10));
+    accountsList = ['acc2'];
+    releaseConcurrentFetch();
+    await pConcurrent;
+    expect(replaceSeasonReceipts).not.toHaveBeenCalled();
+    expect(putStorage).not.toHaveBeenCalled();
+
+    // 9. Invalidation during replaceSeasonReceipts stops before putStorage writes
+    accountsList = ['acc1'];
+    deferConcurrentFetchCall = false;
+    deferReplaceReceipts = true;
+    const pReplace = engine.refresh();
+    await new Promise(r => setTimeout(r, 10));
+    invalidateRewardsLifecycle();
+    releaseReplaceReceipts();
+    await pReplace;
+    expect(putStorage).not.toHaveBeenCalled();
+
+    // 10. Invalidation during putStorage(state) stops subsequent archive write AND applySnapshot()
+    deferReplaceReceipts = false;
+    storage.set(REWARDS_STATE_STORAGE_KEY, {
+      version: 1,
+      seasonId: 'season-1',
+      seasonNumber: 1,
+      totalPoints: 200,
+      tierId: 'starter'
+    });
+    currentNowMs = SEASON_1_START_MS + SEASON_DURATION_MS + 60_000;
+    putStorage.mockClear();
+    deferPutStorageKey = REWARDS_STATE_STORAGE_KEY;
+    const pPut = engine.refresh();
+    await new Promise(r => setTimeout(r, 10));
+    expect(putStorage).toHaveBeenCalledWith(REWARDS_STATE_STORAGE_KEY, expect.anything());
+    invalidateRewardsLifecycle();
+    releasePutStorage();
+    await pPut;
+    expect(putStorage).not.toHaveBeenCalledWith(REWARDS_ARCHIVES_STORAGE_KEY, expect.anything());
+    expect(useRewardsStore.getState().state).toBeNull();
+
+    // 11. Failure thrown after resetMemory() (while engine not stopped) does not pollute lastError
+    currentNowMs = SEASON_1_START_MS + 60_000;
+    deferPutStorageKey = null;
+    rejectNextRead = true;
+    const pErr = engine.refresh();
+    await new Promise(r => setTimeout(r, 10));
+    engine.resetMemory();
+    rejectRead!(new Error('stale pass failure'));
+    await pErr;
+    expect(useRewardsStore.getState().lastError).toBeNull();
+
+    // Clean pass afterwards works normally
+    rejectNextRead = false;
+    storage.clear();
+    latestReceipts = [];
+    await engine.refresh();
+    expect(latestReceipts.length).toBeGreaterThan(0);
+    expect(useRewardsStore.getState().state?.totalPoints).toBeGreaterThan(0);
+    engine.stop();
   });
 });

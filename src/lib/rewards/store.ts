@@ -32,6 +32,19 @@ export const DEFAULT_REWARDS_PREFS: RewardsPrefs = {
 
 const VALID_TIER_IDS = new Set<RewardsTierId>(['starter', 'bronze', 'silver', 'gold', 'obsidian']);
 
+let rewardsLifecycleGeneration = 0;
+let hydrateGeneration = 0;
+
+export function getRewardsLifecycleGeneration(): number {
+  return rewardsLifecycleGeneration;
+}
+
+export function invalidateRewardsLifecycle(): number {
+  rewardsLifecycleGeneration += 1;
+  hydrateGeneration += 1;
+  return rewardsLifecycleGeneration;
+}
+
 export function sanitizeRewardsPrefs(raw: unknown): RewardsPrefs {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_REWARDS_PREFS };
   const rec = raw as Partial<RewardsPrefs>;
@@ -187,6 +200,10 @@ export const useRewardsStore = create<RewardsStoreState>()(
     ...INITIAL_STORE_VALUES,
 
     async hydrate() {
+      const generation = rewardsLifecycleGeneration;
+      const currentHydrateGen = ++hydrateGeneration;
+      const isHydrateCurrent = () =>
+        generation === rewardsLifecycleGeneration && currentHydrateGen === hydrateGeneration;
       try {
         const [rawState, rawPrefs, rawArchives] = await Promise.all([
           fetchFromStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null),
@@ -196,6 +213,8 @@ export const useRewardsStore = create<RewardsStoreState>()(
         const nextState = sanitizeRewardsState(rawState);
         const nextPrefs = sanitizeRewardsPrefs(rawPrefs);
         const nextArchives = sanitizeSeasonArchives(rawArchives);
+
+        if (!isHydrateCurrent()) return;
 
         let nextReceipts: IRewardsReceipt[] = [];
         if (nextState) {
@@ -207,6 +226,8 @@ export const useRewardsStore = create<RewardsStoreState>()(
           }
         }
 
+        if (!isHydrateCurrent()) return;
+
         set({
           isHydrated: true,
           state: nextState,
@@ -216,6 +237,7 @@ export const useRewardsStore = create<RewardsStoreState>()(
           lastError: null
         });
       } catch (err) {
+        if (!isHydrateCurrent()) return;
         set({
           isHydrated: true,
           lastError: err instanceof Error ? err.message : String(err)
@@ -261,7 +283,8 @@ export const useRewardsStore = create<RewardsStoreState>()(
     },
 
     resetMemory() {
-      set({ ...INITIAL_STORE_VALUES, isHydrated: true });
+      invalidateRewardsLifecycle();
+      set({ ...INITIAL_STORE_VALUES });
     }
   }))
 );
@@ -302,6 +325,7 @@ try {
       if (parsed) {
         useRewardsStore.setState({ state: parsed, isHydrated: true });
       } else if (newValue == null) {
+        invalidateRewardsLifecycle();
         useRewardsStore.setState({ state: null, receipts: [], quests: [], pending: [] });
         for (const hook of resetHooks) hook();
       }

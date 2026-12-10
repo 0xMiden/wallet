@@ -16,7 +16,7 @@ import { onStorageCleared } from 'lib/storage-cleared';
 
 import { rewardsEngine } from './engine';
 import { REWARDS_EVIDENCE_ROW_TYPES } from './evidence';
-import { useRewardsStore } from './store';
+import { invalidateRewardsLifecycle, useRewardsStore } from './store';
 
 const rewardsEvidenceQuery = () =>
   Repo.transactions
@@ -83,6 +83,7 @@ export function RewardsEngineManager(): null {
     });
 
     const unsubConfig = subscribeBridgeConfig(() => {
+      invalidateRewardsLifecycle();
       void rewardsEngine.refresh();
     });
 
@@ -107,6 +108,7 @@ export function RewardsEngineManager(): null {
 
     return () => {
       cancelled = true;
+      invalidateRewardsLifecycle();
       clearInterval(pollInterval);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       unsubConfig();

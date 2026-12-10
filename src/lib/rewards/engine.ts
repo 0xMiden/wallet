@@ -32,6 +32,8 @@ import { dispatchRewardsNotifications, evaluatePendingRewardsNotifications } fro
 import { evaluateQuests, questClaimKey } from './quests';
 import { DAY_MS, resolveActiveSeason, SEASON_1_START_MS } from './seasons';
 import {
+  getRewardsLifecycleGeneration,
+  invalidateRewardsLifecycle,
   registerRewardsResetHook,
   sanitizeRewardsPrefs,
   sanitizeRewardsState,
@@ -210,10 +212,20 @@ export interface RewardsEngineDeps {
   putStorage: (key: string, value: unknown) => Promise<void>;
   inTurn: <T>(name: string, op: () => Promise<T>) => Promise<T>;
   isWalletStored: () => Promise<boolean>;
-  replaceSeasonReceipts: (seasonId: string, receipts: ComputeRewardsResult['receipts']) => Promise<void>;
+  replaceSeasonReceipts: (
+    seasonId: string,
+    receipts: ComputeRewardsResult['receipts'],
+    isCurrent?: () => boolean
+  ) => Promise<void>;
   notify: typeof dispatchRewardsNotifications;
   randomJitterMs: () => number;
   waitMs: (ms: number) => Promise<void>;
+}
+
+class RewardsLifecycleAbortedError extends Error {
+  constructor() {
+    super('Rewards lifecycle invalidated during receipt replacement');
+  }
 }
 
 function createDefaultDeps(getBridge: () => RewardsRuntimeBridge): RewardsEngineDeps {
@@ -310,9 +322,11 @@ function createDefaultDeps(getBridge: () => RewardsRuntimeBridge): RewardsEngine
     putStorage: (key, value) => putToStorage(key, value),
     inTurn: (name, op) => inStorageTurn(name, op),
     isWalletStored: () => walletStillStored(),
-    replaceSeasonReceipts: async (seasonId, receipts) => {
+    replaceSeasonReceipts: async (seasonId, receipts, isCurrent) => {
       await Repo.db.transaction('rw', Repo.rewardsReceipts, async () => {
+        if (isCurrent && !isCurrent()) return;
         await Repo.rewardsReceipts.where('seasonId').equals(seasonId).delete();
+        if (isCurrent && !isCurrent()) throw new RewardsLifecycleAbortedError();
         if (receipts.length > 0) {
           await Repo.rewardsReceipts.bulkPut(receipts);
         }
@@ -600,12 +614,11 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
   async function filterVerifiedMidenEvents(
     midenEvents: readonly RewardsCandidateEvent[],
-    accountsFingerprint: string,
-    alreadyCommittedReceiptIds: ReadonlySet<string>
+    alreadyCommittedReceiptIds: ReadonlySet<string>,
+    isStillCurrent: () => boolean
   ): Promise<RewardsCandidateEvent[]> {
     const verified: RewardsCandidateEvent[] = [];
-    const currentCheck = () =>
-      !stopped && deps.canVerifyWasm() && JSON.stringify([...deps.getAccounts()].sort()) === accountsFingerprint;
+    const currentCheck = () => isStillCurrent() && deps.canVerifyWasm();
 
     let madeWasmCall = false;
     let allProbesSucceeded = true;
@@ -640,18 +653,20 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       }
     }
     if (madeWasmCall && allProbesSucceeded) {
-      deps.reportWasmVerified();
+      if (currentCheck()) deps.reportWasmVerified();
     }
     return verified;
   }
 
   async function runPass(forceSecondaryPoll = false): Promise<void> {
+    const lifecycleGeneration = getRewardsLifecycleGeneration();
     const accounts = deps.getAccounts();
     if (stopped || accounts.length === 0) return;
 
     const fingerprint = JSON.stringify([...accounts].sort());
     const nowMs = deps.now();
     const snapshot = deps.getBridgeSnapshot();
+    const rewardsConfigFingerprint = JSON.stringify(selectRewardsConfig(snapshot));
     const rewardsCfg = selectRewardsConfig(snapshot);
     const perpsCfg = selectPerpsConfig(snapshot);
     const predCfg = selectPredictionsConfig(snapshot);
@@ -664,6 +679,13 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       hasPerpsExposure: exposure.hasPerpsExposure,
       hasPredictionsExposure: exposure.hasPredictionsExposure
     });
+
+    const isCurrent = () =>
+      !stopped &&
+      getRewardsLifecycleGeneration() === lifecycleGeneration &&
+      JSON.stringify([...deps.getAccounts()].sort()) === fingerprint &&
+      deps.isMainnet() &&
+      JSON.stringify(selectRewardsConfig(deps.getBridgeSnapshot())) === rewardsConfigFingerprint;
 
     if (!deps.isMainnet() || !eligibility.isMainnet || rewardsCfg?.enabled === false) {
       // Fail closed off-mainnet / under custom endpoint overrides / remote kill switch: purge in-memory UI exposure.
@@ -683,7 +705,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         deps.readPendingActivity(accounts)
       ]);
 
-    if (stopped) return;
+    if (!isCurrent()) return;
 
     const prevState = sanitizeRewardsState(rawPrevState);
     const archives = sanitizeSeasonArchives(rawArchives);
@@ -702,6 +724,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       deps.readPersistedSeasonReceipts(season.id),
       ...[...priorSeasonIds].map(id => deps.readPersistedSeasonReceipts(id))
     ]);
+    if (!isCurrent()) return;
     const priorReceipts = priorReceiptLists.flat();
     const { cursors: nextCursors, updated: cursorsUpdated } = await pollSecondaryBurners(
       nowMs,
@@ -709,9 +732,11 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       existingCursors,
       forceSecondaryPoll
     );
+    if (!isCurrent()) return;
 
     const prevReceiptIds = new Set(persistedReceipts.map(r => r.id));
-    const verifiedMidenEvents = await filterVerifiedMidenEvents(midenRawEvents, fingerprint, prevReceiptIds);
+    const verifiedMidenEvents = await filterVerifiedMidenEvents(midenRawEvents, prevReceiptIds, isCurrent);
+    if (!isCurrent()) return;
 
     const legacyBadgeEvents: RewardsCandidateEvent[] = [];
     if (season.id === 'season-1') {
@@ -815,7 +840,9 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       nowMs,
       remoteSeasonOverride: rewardsCfg?.season
     });
+    if (!(await deps.isWalletStored()) || !isCurrent()) return;
     const newlyDispatched = await deps.notify(notifCandidates, nowMs);
+    if (!isCurrent()) return;
     if (Object.keys(newlyDispatched).length > 0) {
       finalState = {
         ...finalState,
@@ -825,10 +852,10 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
     let addedConcurrentClaim = false;
     await deps.inTurn(BADGE_STORAGE_KEY, async () => {
-      if (stopped || !(await deps.isWalletStored())) return;
-      if (JSON.stringify([...deps.getAccounts()].sort()) !== fingerprint) return;
+      if (!isCurrent() || !(await deps.isWalletStored()) || !isCurrent()) return;
 
       const concurrentRaw = await deps.fetchStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null);
+      if (!isCurrent()) return;
       const concurrentState = sanitizeRewardsState(concurrentRaw);
       const concurrentClaims = concurrentState?.claimedQuestKeys ?? {};
       let mergedClaims = finalState.claimedQuestKeys;
@@ -845,7 +872,12 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       }
 
       if (computed.receipts.length > 0 || persistedReceipts.length > 0) {
-        await deps.replaceSeasonReceipts(computed.seasonId, computed.receipts);
+        try {
+          await deps.replaceSeasonReceipts(computed.seasonId, computed.receipts, isCurrent);
+        } catch (err) {
+          if (err instanceof RewardsLifecycleAbortedError) return;
+          throw err;
+        }
       }
       const hasPersistableState =
         prevState !== null ||
@@ -857,18 +889,23 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
           Object.keys(finalState.claimedQuestKeys).length,
           Object.keys(finalState.notifiedKeys).length
         ].some(n => n > 0);
+      const storageWrites: Array<[string, unknown]> = [];
       if (hasPersistableState) {
-        await deps.putStorage(REWARDS_STATE_STORAGE_KEY, finalState);
+        storageWrites.push([REWARDS_STATE_STORAGE_KEY, finalState]);
       }
       if (updatedArchives.length !== archives.length) {
-        await deps.putStorage(REWARDS_ARCHIVES_STORAGE_KEY, updatedArchives);
+        storageWrites.push([REWARDS_ARCHIVES_STORAGE_KEY, updatedArchives]);
       }
       if (cursorsUpdated) {
-        await deps.putStorage(REWARDS_CURSORS_STORAGE_KEY, nextCursors);
+        storageWrites.push([REWARDS_CURSORS_STORAGE_KEY, nextCursors]);
+      }
+      for (const [key, value] of storageWrites) {
+        if (!isCurrent()) return;
+        await deps.putStorage(key, value);
       }
     });
 
-    if (!stopped && !addedConcurrentClaim) {
+    if (isCurrent() && !addedConcurrentClaim) {
       useRewardsStore.getState().applySnapshot({
         state: finalState,
         receipts: computed.receipts,
@@ -882,6 +919,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
   async function refresh(options?: { forceSecondaryPoll?: boolean }): Promise<void> {
     if (stopped) return;
+    const lifecycleGeneration = getRewardsLifecycleGeneration();
     dirty = true;
     if (options?.forceSecondaryPoll === true) {
       pendingForceSecondary = true;
@@ -900,7 +938,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
           await runPass(forceNext);
         }
       } catch (err) {
-        if (!stopped) {
+        if (!stopped && getRewardsLifecycleGeneration() === lifecycleGeneration) {
           useRewardsStore.getState().setError(err instanceof Error ? err.message : String(err));
         }
       } finally {
@@ -946,6 +984,9 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
   }
 
   function resetMemory(): void {
+    invalidateRewardsLifecycle();
+    dirty = false;
+    pendingForceSecondary = false;
     activeIngestedEvents.clear();
     polledSecondaryEvents.clear();
     knownBurners.clear();

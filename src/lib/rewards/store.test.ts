@@ -5,6 +5,7 @@ import { onStorageCleared } from 'lib/storage-cleared';
 
 import {
   DEFAULT_REWARDS_PREFS,
+  getRewardsLifecycleGeneration,
   registerRewardsResetHook,
   sanitizeRewardsPrefs,
   sanitizeRewardsState,
@@ -27,6 +28,8 @@ jest.mock('lib/miden/front/storage', () => ({
 jest.mock('lib/storage-cleared', () => ({
   onStorageCleared: jest.fn()
 }));
+
+const initialStorageChangedCalls = [...jest.mocked(onStorageChanged).mock.calls];
 
 describe('rewards/store', () => {
   beforeEach(() => {
@@ -234,5 +237,144 @@ describe('rewards/store', () => {
     expect(typeof onStorageCleared).toBe('function');
     expect(typeof onStorageChanged).toBe('function');
     unsub1();
+  });
+
+  it('discards stale async hydrate writes after resetMemory or a newer hydrate overlaps', async () => {
+    let resolveFirstState!: (val: unknown) => void;
+    jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+      if (key === REWARDS_STATE_STORAGE_KEY) {
+        return await new Promise(resolve => {
+          resolveFirstState = resolve;
+        });
+      }
+      return null;
+    });
+
+    const origWhere = Repo.rewardsReceipts.where;
+    const whereSpy = jest.fn(() => ({
+      equals: jest.fn(() => ({
+        toArray: jest.fn(async () => [])
+      }))
+    }));
+    (Repo.rewardsReceipts as any).where = whereSpy;
+
+    try {
+      const p1 = useRewardsStore.getState().hydrate();
+      // Wait a microtask so hydrate() is suspended awaiting fetchFromStorage
+      await Promise.resolve();
+      useRewardsStore.getState().resetMemory();
+
+      resolveFirstState({ version: 1, seasonId: 'season-1', totalPoints: 999, tierId: 'bronze' });
+      await p1;
+
+      expect(whereSpy).not.toHaveBeenCalled();
+      expect(useRewardsStore.getState().state).toBeNull();
+      expect(useRewardsStore.getState().isHydrated).toBe(false);
+      expect(useRewardsStore.getState().receipts).toEqual([]);
+
+      // Invalidation while awaiting Repo.rewardsReceipts read discards stale state before set()
+      let resolveReceipts!: (rows: any[]) => void;
+      (Repo.rewardsReceipts as any).where = jest.fn(() => ({
+        equals: jest.fn(() => ({
+          toArray: jest.fn(
+            async () =>
+              await new Promise<any[]>(resolve => {
+                resolveReceipts = resolve;
+              })
+          )
+        }))
+      }));
+      jest
+        .mocked(fetchFromStorage)
+        .mockImplementation(async (key: string) =>
+          key === REWARDS_STATE_STORAGE_KEY
+            ? { version: 1, seasonId: 'season-1', totalPoints: 888, tierId: 'bronze' }
+            : null
+        );
+      const pReceipts = useRewardsStore.getState().hydrate();
+      await new Promise(r => setTimeout(r, 10));
+      useRewardsStore.getState().resetMemory();
+      resolveReceipts([]);
+      await pReceipts;
+      expect(useRewardsStore.getState().state).toBeNull();
+      expect(useRewardsStore.getState().isHydrated).toBe(false);
+
+      // Invalidation before an exception inside hydrate() outer try suppresses stale catch set()
+      let resolvePoisonState!: (val: unknown) => void;
+      jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+        if (key === REWARDS_STATE_STORAGE_KEY) {
+          return await new Promise(resolve => {
+            resolvePoisonState = resolve;
+          });
+        }
+        return null;
+      });
+      const pCatch = useRewardsStore.getState().hydrate();
+      await Promise.resolve();
+      useRewardsStore.getState().resetMemory();
+      resolvePoisonState({
+        version: 1,
+        seasonId: 'season-1',
+        get totalPoints() {
+          throw new Error('corrupt-after-reset');
+        }
+      });
+      await pCatch;
+      expect(useRewardsStore.getState().isHydrated).toBe(false);
+      expect(useRewardsStore.getState().lastError).toBeNull();
+    } finally {
+      (Repo.rewardsReceipts as any).where = origWhere;
+    }
+
+    // Overlapping second hydrate must win over an earlier slower hydrate
+    let resolveSlowState!: (val: unknown) => void;
+    let callIdx = 0;
+    jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+      if (key === REWARDS_STATE_STORAGE_KEY) {
+        callIdx += 1;
+        if (callIdx === 1) {
+          return await new Promise(resolve => {
+            resolveSlowState = resolve;
+          });
+        }
+        return { version: 1, seasonId: 'season-1', totalPoints: 222, tierId: 'starter' };
+      }
+      return null;
+    });
+
+    const slowHydrate = useRewardsStore.getState().hydrate();
+    await Promise.resolve();
+    await useRewardsStore.getState().hydrate();
+    expect(useRewardsStore.getState().state?.totalPoints).toBe(222);
+
+    resolveSlowState({ version: 1, seasonId: 'season-1', totalPoints: 111, tierId: 'starter' });
+    await slowHydrate;
+    expect(useRewardsStore.getState().state?.totalPoints).toBe(222);
+
+    // Routine hydrate() keeps rewardsLifecycleGeneration stable so concurrent engine passes are not invalidated,
+    // while null storage-changed notification increments lifecycle generation and fences an in-flight hydrate().
+    const genBeforeHydrate = getRewardsLifecycleGeneration();
+    const stateListener = initialStorageChangedCalls.find(call => call[0] === REWARDS_STATE_STORAGE_KEY)?.[1] as
+      | ((val: unknown) => void)
+      | undefined;
+    expect(typeof stateListener).toBe('function');
+
+    let resolveClearedRace!: (val: unknown) => void;
+    jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+      if (key === REWARDS_STATE_STORAGE_KEY) {
+        return await new Promise(resolve => {
+          resolveClearedRace = resolve;
+        });
+      }
+      return null;
+    });
+    const pRace = useRewardsStore.getState().hydrate();
+    expect(getRewardsLifecycleGeneration()).toBe(genBeforeHydrate);
+    await Promise.resolve();
+    stateListener!(null);
+    expect(getRewardsLifecycleGeneration()).toBeGreaterThan(genBeforeHydrate);
+    resolveClearedRace({ version: 1, seasonId: 'season-1', totalPoints: 777, tierId: 'bronze' });
+    await pRace;
+    expect(useRewardsStore.getState().state).toBeNull();
   });
 });
