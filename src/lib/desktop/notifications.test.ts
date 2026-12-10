@@ -62,12 +62,10 @@ describe('desktop Tauri notifications bridge', () => {
     expect(mockListen).not.toHaveBeenCalled();
   });
 
-  it('queries and requests desktop permission via Tauri IPC', async () => {
-    mockInvoke.mockResolvedValueOnce('prompt').mockResolvedValueOnce('granted');
-    expect(await getDesktopNotificationPermission()).toBe('prompt');
-    expect(await requestDesktopNotificationPermission()).toBe('granted');
-    expect(mockInvoke).toHaveBeenNthCalledWith(1, 'alerts_get_permission');
-    expect(mockInvoke).toHaveBeenNthCalledWith(2, 'alerts_request_permission');
+  it('honestly reports unsupported desktop permission without invoking stub IPC commands', async () => {
+    expect(await getDesktopNotificationPermission()).toBe('unsupported');
+    expect(await requestDesktopNotificationPermission()).toBe('unsupported');
+    expect(mockInvoke).not.toHaveBeenCalled();
   });
 
   it('registers platform sink + tray badge updater and handles alerts:navigate and alerts:snooze events', async () => {
@@ -162,11 +160,7 @@ describe('desktop Tauri notifications bridge', () => {
     await expect(handleDesktopSnoozeEvent({ alertId: 'missing' })).resolves.toBeUndefined();
   });
 
-  it('covers permission fallbacks, silent skip, double init, badge error, and unlisten error handling', async () => {
-    mockInvoke.mockResolvedValueOnce('weird').mockRejectedValueOnce(new Error('ipc down'));
-    expect(await getDesktopNotificationPermission()).toBe('prompt');
-    expect(await requestDesktopNotificationPermission()).toBe('prompt');
-
+  it('covers silent skip, double init, badge error, and unlisten error handling', async () => {
     await showDesktopAlertNotification({
       notificationId: 902,
       title: 'Silent',
@@ -179,7 +173,7 @@ describe('desktop Tauri notifications bridge', () => {
       network: 'mainnet',
       silent: true
     });
-    expect(mockInvoke).toHaveBeenCalledTimes(2); // silent skipped
+    expect(mockInvoke).not.toHaveBeenCalled(); // silent skipped
 
     // findInboxMatch rule lookup when payload omits ruleId
     const rule = useAlertsStore.getState().addRule({
@@ -244,11 +238,8 @@ describe('desktop Tauri notifications bridge', () => {
     mockListen.mockRejectedValueOnce(new Error('listen unavailable'));
     await initDesktopAlertsBridge();
 
-    // Additional branch coverage: invoke permission catch, undefined navigate event, orphan ruleId inbox scope match,
+    // Additional branch coverage: undefined navigate event, orphan ruleId inbox scope match,
     // and empty runtime network fallback
-    mockInvoke.mockRejectedValueOnce(new Error('perm err'));
-    expect(await getDesktopNotificationPermission()).toBe('prompt');
-
     jest.mocked(navigate).mockClear();
     await handleDesktopNavigateEvent(undefined);
     expect(navigate).toHaveBeenCalledWith('/alerts');

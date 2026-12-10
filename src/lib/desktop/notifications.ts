@@ -11,7 +11,7 @@ import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { isDesktop } from 'lib/platform';
 import { navigate } from 'lib/woozie';
 
-export type DesktopNotificationPermission = 'granted' | 'denied' | 'prompt';
+export type DesktopNotificationPermission = 'granted' | 'denied' | 'prompt' | 'unsupported';
 
 export interface DesktopNavigatePayload {
   route?: string;
@@ -50,29 +50,14 @@ function findRuleScope(ruleId: string): string | null {
   }
   return null;
 }
-function normalizePermission(raw: unknown): DesktopNotificationPermission {
-  if (raw === 'granted' || raw === 'denied' || raw === 'prompt') return raw;
-  return 'prompt';
-}
-
 export async function getDesktopNotificationPermission(): Promise<DesktopNotificationPermission> {
   if (!isDesktop()) return 'denied';
-  try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return normalizePermission(await invoke<string>('alerts_get_permission'));
-  } catch {
-    return 'prompt';
-  }
+  return 'unsupported';
 }
 
 export async function requestDesktopNotificationPermission(): Promise<DesktopNotificationPermission> {
   if (!isDesktop()) return 'denied';
-  try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return normalizePermission(await invoke<string>('alerts_request_permission'));
-  } catch {
-    return 'prompt';
-  }
+  return 'unsupported';
 }
 
 export async function showDesktopAlertNotification(payload: PlatformNotificationPayload): Promise<void> {

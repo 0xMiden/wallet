@@ -115,8 +115,6 @@ pub fn run() {
             dapp_browser::dapp_navigate,
             dapp_browser::dapp_get_url,
             dapp_browser::dapp_wallet_response,
-            notifications::alerts_get_permission,
-            notifications::alerts_request_permission,
             notifications::alerts_show_notification,
             notifications::alerts_set_badge,
         ])

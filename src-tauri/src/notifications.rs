@@ -84,11 +84,6 @@ pub fn truncate_utf8(input: &str, max_chars: usize) -> String {
     out
 }
 
-#[cfg(test)]
-pub fn format_badge_text(count: u32) -> String {
-    crate::tray::format_tray_badge(count)
-}
-
 fn is_safe_segment(seg: &str, max_len: usize, allow_dot: bool, allow_colon: bool) -> bool {
     !seg.is_empty()
         && seg.len() <= max_len
@@ -284,18 +279,6 @@ fn ensure_macos_app_id() {
 }
 
 #[tauri::command]
-pub fn alerts_get_permission(webview: tauri::Webview) -> Result<String, String> {
-    ensure_wallet_webview(&webview)?;
-    Ok("granted".to_string())
-}
-
-#[tauri::command]
-pub fn alerts_request_permission(webview: tauri::Webview) -> Result<String, String> {
-    ensure_wallet_webview(&webview)?;
-    Ok("granted".to_string())
-}
-
-#[tauri::command]
 pub fn alerts_show_notification(
     webview: tauri::Webview,
     app: tauri::AppHandle,
@@ -443,7 +426,7 @@ pub fn alerts_set_badge(
 
 #[cfg(test)]
 mod tests {
-    use super::{format_badge_text, sanitize_desktop_route, truncate_utf8};
+    use super::{sanitize_desktop_route, truncate_utf8};
 
     #[test]
     fn sanitize_desktop_route_permits_valid_routes_and_rejects_unsafe() {
@@ -507,10 +490,10 @@ mod tests {
 
     #[test]
     fn format_badge_text_caps_at_99_plus() {
-        assert_eq!(format_badge_text(0), "");
-        assert_eq!(format_badge_text(1), "1");
-        assert_eq!(format_badge_text(99), "99");
-        assert_eq!(format_badge_text(100), "99+");
+        assert_eq!(crate::tray::format_tray_badge(0), "");
+        assert_eq!(crate::tray::format_tray_badge(1), "1");
+        assert_eq!(crate::tray::format_tray_badge(99), "99");
+        assert_eq!(crate::tray::format_tray_badge(100), "99+");
     }
 
     #[test]
@@ -526,12 +509,7 @@ mod tests {
         let lib_rs = std::fs::read_to_string(root.join("src/lib.rs")).expect("read lib.rs");
         let app_toml =
             std::fs::read_to_string(root.join("permissions/app.toml")).expect("read app.toml");
-        for cmd in [
-            "alerts_get_permission",
-            "alerts_request_permission",
-            "alerts_show_notification",
-            "alerts_set_badge",
-        ] {
+        for cmd in ["alerts_show_notification", "alerts_set_badge"] {
             assert!(
                 lib_rs.contains(cmd),
                 "{cmd} missing from lib.rs generate_handler!"
@@ -540,6 +518,10 @@ mod tests {
                 app_toml.contains(cmd),
                 "{cmd} missing from permissions/app.toml"
             );
+        }
+        for removed in ["alerts_get_permission", "alerts_request_permission"] {
+            assert!(!lib_rs.contains(removed), "{removed} must not be wired in lib.rs");
+            assert!(!app_toml.contains(removed), "{removed} must not be wired in app.toml");
         }
     }
 }
