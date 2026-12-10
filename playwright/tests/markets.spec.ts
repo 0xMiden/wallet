@@ -103,31 +103,86 @@ async function waitForMobileLayer(page: Page, pathname: string): Promise<Locator
   return layer;
 }
 
-test.beforeAll(async () => {
-  fakeHl = await startFakeHyperliquidServer('testnet');
-  fakePred = await startFakePredictionsServer('testnet');
-  const config = await buildUnifiedTestnetConfig(fakeHl, fakePred);
-  await setEligibilityFixtureConfig(config);
-  await setEligibilityFixtureState('allowed', {
-    wallet: true,
-    earn: true,
-    swap: true,
-    perps: true,
-    predictions: true
+type MarketsCleanupStep = () => Promise<unknown>;
+
+async function releaseMarketsMock(steps: readonly MarketsCleanupStep[]): Promise<void> {
+  const errors: unknown[] = [];
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length) throw new AggregateError(errors, 'Markets mock release failed');
+}
+
+test('attempts every Markets cleanup step when restoring config fails', async () => {
+  const called: string[] = [];
+  const configError = new Error('config failed');
+  const track =
+    (step: string): MarketsCleanupStep =>
+    async () => {
+      called.push(step);
+    };
+  const failure = await releaseMarketsMock([
+    async () => {
+      called.push('config');
+      throw configError;
+    },
+    track('state'),
+    track('pred'),
+    track('hl')
+  ]).catch(error => error);
+
+  expect(called).toEqual(['config', 'state', 'pred', 'hl']);
+  expect(failure).toBeInstanceOf(AggregateError);
+  expect(failure.errors).toEqual([configError]);
+});
+
+test.describe('markets mock', () => {
+  test.beforeAll(async () => {
+    fakeHl = await startFakeHyperliquidServer('testnet');
+    fakePred = await startFakePredictionsServer('testnet');
+    const config = await buildUnifiedTestnetConfig(fakeHl, fakePred);
+    await setEligibilityFixtureConfig(config);
+    await setEligibilityFixtureState('allowed', {
+      wallet: true,
+      earn: true,
+      swap: true,
+      perps: true,
+      predictions: true
+    });
   });
+
+  test.afterAll(async () => {
+    await releaseMarketsMock([
+      async () => {
+        if (originalTestnetConfig) await setEligibilityFixtureConfig(originalTestnetConfig);
+      },
+      () => setEligibilityFixtureState('allowed'),
+      async () => {
+        if (fakePred) await fakePred.stop();
+      },
+      async () => {
+        if (fakeHl) await fakeHl.stop();
+      }
+    ]);
+  });
+
+  test(
+    'unified Markets hub: desktop Command + Cmd+K + search + watchlist persistence + mobile drilldown + geo collapse',
+    exerciseMarkets
+  );
 });
 
-test.afterAll(async () => {
-  if (originalTestnetConfig) await setEligibilityFixtureConfig(originalTestnetConfig);
-  await setEligibilityFixtureState('allowed');
-  if (fakePred) await fakePred.stop();
-  if (fakeHl) await fakeHl.stop();
-});
-
-test('unified Markets hub: desktop Command + Cmd+K + search + watchlist persistence + mobile drilldown + geo collapse', async ({
+async function exerciseMarkets({
   extensionContext,
   extensionId
-}) => {
+}: {
+  extensionContext: BrowserContext;
+  extensionId: string;
+}) {
   test.setTimeout(300_000);
   await importWallet(extensionContext, extensionId);
 
@@ -191,6 +246,7 @@ test('unified Markets hub: desktop Command + Cmd+K + search + watchlist persiste
   await expect(overlay.getByTestId('search-result-perps-BTC')).toBeVisible({ timeout: 15_000 });
   await expect(overlay.getByTestId('search-result-predictions-101')).toBeVisible({ timeout: 15_000 });
   await command.keyboard.press('Escape');
+  await expect(overlay).toBeVisible();
   await expect(searchInput).toHaveValue('');
   await command.keyboard.press('Escape');
   await expect(overlay).toHaveCount(0);
@@ -273,4 +329,4 @@ test('unified Markets hub: desktop Command + Cmd+K + search + watchlist persiste
   await expect(sidepanel.getByTestId('markets-lens-rail')).toHaveCount(0);
   await assertNoHorizontalOverflow(sidepanel);
   await sidepanel.close();
-});
+}

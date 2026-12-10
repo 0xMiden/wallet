@@ -1,5 +1,6 @@
 // Store seeder for the fast headless Predictions visual harness.
 import {
+  ACCOUNT_PUB,
   ACTIVE_SNAPSHOT,
   buildBookForMid,
   buildCandlesForMid,
@@ -13,20 +14,29 @@ import {
   SETTLED_104,
   type VisualFixtureMode
 } from './stubs';
-import { usePredictionsStore } from '../../../src/lib/predictions/store';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from '../../../src/lib/markets/watchlist-store';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from '../../../src/lib/predictions/store';
 
 export { getVisualFixtureMode, type VisualFixtureMode };
 
 export function seedPredictionsFixtureStore(mode: VisualFixtureMode = getVisualFixtureMode()): void {
   const isExposed = mode === 'active' || mode === 'closeOnly';
   const snap = isExposed ? ACTIVE_SNAPSHOT : EMPTY_SNAPSHOT;
+  const prefsKey = buildPredictionsPrefsStorageKey(ACCOUNT_PUB, 'testnet');
+  useMarketsWatchlistStore.setState({
+    hydrated: true,
+    legacyMigrationPending: false,
+    storageListenerPending: false,
+    storageKey: buildWatchlistStorageKey(ACCOUNT_PUB, 'testnet'),
+    items: [{ key: 'predictions:101', kind: 'predictions', id: '101', addedAt: NOW_MS - DAY_MS }]
+  });
   usePredictionsStore.setState({
     loaded: true,
     exposureChecking: false,
     burnerLoadError: null,
     closeOnly: mode === 'closeOnly',
-    prefsScopeKey: 'mm1fixtureaccount:testnet',
-    prefsHydratedScopeKey: 'mm1fixtureaccount:testnet',
+    prefsScopeKey: prefsKey,
+    prefsHydratedScopeKey: prefsKey,
     acceptedTermsVersion: mode === 'onboarding' ? undefined : '1',
     burners: [{ index: 0, address: BURNER_0, alias: 'Predictions 1', createdAt: NOW_MS - 7 * DAY_MS }],
     activeBurnerIndex: 0,

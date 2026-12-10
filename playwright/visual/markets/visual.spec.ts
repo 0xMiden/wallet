@@ -3,17 +3,18 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 
+import { completeSettledMarketConsent, prepareMarketHubConsent } from '../../e2e/helpers/onboarding-entry';
+
 import { collectScreenAudit, installClsObserver, markClsPhase, type ScreenAuditReport } from './a11y-audit';
 
 const OUTPUT_DIR = 'test-results/markets-visual';
 
 async function snap(page: Page, filename: string): Promise<void> {
-  mkdirSync(OUTPUT_DIR, { recursive: true });
   await page.evaluate(
     () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
   );
   const outPath = join(OUTPUT_DIR, filename);
-  const buffer = await page.screenshot({ path: outPath, animations: 'disabled', caret: 'hide' });
+  const buffer = await page.screenshot({ animations: 'disabled', caret: 'hide' });
   await sharp(buffer).resize(1800, 1800, { fit: 'inside', withoutEnlargement: true }).toFile(outPath);
 }
 
@@ -23,6 +24,294 @@ test('renders cached ETH candles in the desktop Spot trend column', async ({ pag
   const row = page.getByTestId('markets-spot-row-ETH');
   await expect(row).toBeVisible();
   await expect(row.locator('svg[viewBox="0 0 56 22"]'), 'cached ETH sparkline').toBeVisible();
+});
+
+function writeAudit(reports: ScreenAuditReport[]): void {
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+  const summary = {
+    totalScreens: reports.length,
+    maxHorizontalOverflowPx: Math.max(...reports.map(r => r.horizontalOverflowPx)),
+    totalTouchTargetViolations: reports.reduce((s, r) => s + r.touchTargetViolations.length, 0),
+    totalButtonTruncationViolations: reports.reduce((s, r) => s + r.buttonTruncationViolations.length, 0),
+    totalContrastFailures: reports.reduce((s, r) => s + r.compositedContrastFailures.length, 0),
+    totalCardShadowViolations: reports.reduce((s, r) => s + r.cardShadowViolations, 0),
+    totalTabularNumsMissing: reports.reduce((s, r) => s + r.tabularNumsMissingCount, 0),
+    totalUntranslatedKeys: reports.reduce((s, r) => s + r.untranslatedKeyViolations.length, 0),
+    minAboveFoldActionable: Math.min(...reports.map(r => r.aboveFoldActionableCount)),
+    maxInitialCls: Math.max(...reports.map(r => r.initialCls)),
+    maxInteractionCls: Math.max(...reports.map(r => r.interactionCls)),
+    maxShiftPxAcrossLenses: Math.max(0, ...reports.map(r => r.lensRailAudit.maxShiftPxAcrossLenses ?? 0))
+  };
+
+  writeFileSync(join(OUTPUT_DIR, 'audit.json'), JSON.stringify({ summary, reports }, null, 2));
+}
+
+test('waits for late Perps onboarding on a fresh burner', async ({ page }) => {
+  await page.setContent(`
+    <main data-testid="perps-root">Loading</main>
+    <script>
+      const root = document.querySelector('main');
+      setTimeout(() => {
+        root.innerHTML = '<button data-testid="perps-enable-trigger">Enable</button>';
+        root.firstElementChild.onclick = () => {
+          root.innerHTML = '<div data-testid="perps-onboarding">' +
+            '<button data-testid="perps-onboarding-consent">Consent</button>' +
+            '<button data-testid="perps-onboarding-continue" disabled>Continue</button></div>';
+          const consent = root.querySelector('[data-testid="perps-onboarding-consent"]');
+          const submit = root.querySelector('[data-testid="perps-onboarding-continue"]');
+          consent.onclick = () => { submit.disabled = false; };
+          submit.onclick = () => {
+            root.innerHTML = '<span data-testid="perps-equity-value">$0.00</span>' +
+              '<button data-testid="perps-action-deposit">Deposit</button>';
+          };
+        };
+      }, 1_000);
+    </script>
+  `);
+  await prepareMarketHubConsent(page, 'perps');
+  await expect(page.getByTestId('perps-action-deposit'), 'late Perps onboarding accepted').toBeEnabled({
+    timeout: 2_000
+  });
+});
+
+test('waits for late Predictions onboarding on a fresh burner', async ({ page }) => {
+  await page.setContent(`
+    <main data-testid="predictions-root" data-address="0x1111111111111111111111111111111111111111">
+      <span data-testid="predictions-cash-skeleton">Loading</span>
+      <button data-testid="predictions-deposit-btn">Deposit before snapshot</button>
+    </main>
+    <script>
+      const root = document.querySelector('main');
+      setTimeout(() => {
+        root.dataset.settled = 'true';
+        root.innerHTML = '<button data-testid="predictions-enable-trigger">Enable</button>';
+        root.firstElementChild.onclick = () => {
+          root.innerHTML = '<div data-testid="predictions-onboarding">' +
+            '<button data-testid="predictions-onboarding-consent">Consent</button>' +
+            '<button data-testid="predictions-onboarding-continue" disabled>Continue</button></div>';
+          const consent = root.querySelector('[data-testid="predictions-onboarding-consent"]');
+          const submit = root.querySelector('[data-testid="predictions-onboarding-continue"]');
+          consent.onclick = () => { submit.disabled = false; };
+          submit.onclick = () => {
+            root.innerHTML = '<button data-testid="predictions-deposit-btn">Deposit</button>';
+          };
+        };
+      }, 1_000);
+    </script>
+  `);
+  await prepareMarketHubConsent(page, 'predictions');
+  await expect(page.getByTestId('predictions-root')).toHaveAttribute('data-settled', 'true', { timeout: 2_000 });
+  await expect(page.getByTestId('predictions-deposit-btn'), 'late Predictions onboarding accepted').toBeEnabled({
+    timeout: 2_000
+  });
+});
+
+for (const route of [
+  { title: 'Perps order without deposit', venue: 'perps' as const, shell: 'perps-trade', ready: 'perps-size-input' },
+  {
+    title: 'Predictions sell order',
+    venue: 'predictions' as const,
+    shell: 'predictions-order-entry',
+    ready: 'predictions-max-shares-btn'
+  }
+]) {
+  test(`waits for inline consent before ${route.title}`, async ({ page }) => {
+    await page.setContent(`
+      <main data-testid="${route.shell}">
+        <div data-testid="${route.venue}-onboarding">
+          <button data-testid="${route.venue}-onboarding-consent">Consent</button>
+          <button data-testid="${route.venue}-onboarding-continue" disabled>Continue</button>
+        </div>
+      </main>
+      <script>
+        const root = document.querySelector('main');
+        const actions = root.querySelectorAll('button');
+        actions[0].onclick = () => { actions[1].disabled = false; };
+        actions[1].onclick = () => { root.innerHTML = '<button data-testid="${route.ready}">Ready</button>'; };
+      </script>
+    `);
+
+    await expect(page.getByTestId(route.shell)).toBeVisible({ timeout: 10_000 });
+    await completeSettledMarketConsent(page, route.venue, page.getByTestId(route.ready));
+    await expect(page.getByTestId(route.ready), 'settled order control after consent').toBeEnabled({ timeout: 2_000 });
+  });
+}
+
+test('holds Perps and Predictions balances until their burner snapshots arrive', async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const venue of ['perps', 'predictions'] as const) {
+    const state = venue === 'perps' ? 'loading' : 'predictions-loading';
+    const skeletonId = venue === 'perps' ? 'perps-root-loading' : 'predictions-cash-skeleton';
+    await page.goto(`/?screen=${venue}-loading&state=${state}&surface=mobile&dark=1`);
+    const root = page.getByTestId(`${venue}-root`);
+    const banner = page.getByTestId(`${venue}-enable-banner`);
+    await expect(page.getByTestId(skeletonId)).toBeVisible();
+
+    await root.evaluate((element, market) => {
+      const flashes: string[] = [];
+      const bannerSelector = `[data-testid="${market}-enable-banner"]`;
+      const record = (node: Node) => {
+        if (node.textContent?.includes('$0.00')) flashes.push('zero balance');
+        if (node instanceof Element && (node.matches(bannerSelector) || node.querySelector(bannerSelector))) {
+          flashes.push('onboarding');
+        }
+      };
+      const observer = new MutationObserver(records => {
+        for (const mutation of records) {
+          record(mutation.target);
+          mutation.addedNodes.forEach(record);
+        }
+      });
+      record(element);
+      observer.observe(element, { childList: true, characterData: true, subtree: true });
+      Object.assign(window, {
+        stopMarketsFlashAudit: () => {
+          observer.disconnect();
+          return flashes;
+        }
+      });
+    }, venue);
+
+    await page.clock.fastForward(650);
+    await page.evaluate(
+      () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    );
+    await expect(
+      page.getByTestId(skeletonId),
+      'fixture remains loading without a test-triggered advance'
+    ).toBeVisible();
+    await expect(banner).toHaveCount(0);
+    await expect(root).not.toContainText('$0.00');
+
+    await page.evaluate(market => {
+      const fixture = window.__marketsVisual!;
+      if (market === 'perps') fixture.setPerpsPhase('pending');
+      else fixture.setPredictionsPhase('pending');
+    }, venue);
+    await expect(root).toHaveAttribute('data-address', /^0x[0-9a-f]{40}$/i);
+    await expect(banner).toHaveCount(0);
+    await expect(root).not.toContainText('$0.00');
+    if (venue === 'predictions') await expect(page.getByTestId(skeletonId)).toBeVisible();
+    else await expect(page.getByTestId('perps-equity-value')).toHaveCount(0);
+
+    const flashes = await page.evaluate(() =>
+      (window as unknown as { stopMarketsFlashAudit: () => string[] }).stopMarketsFlashAudit()
+    );
+    expect(flashes).toEqual([]);
+
+    await page.evaluate(market => {
+      const fixture = window.__marketsVisual!;
+      if (market === 'perps') fixture.setPerpsPhase('resolved');
+      else fixture.setPredictionsPhase('resolved');
+    }, venue);
+    if (venue === 'predictions') {
+      await expect(page.getByTestId(skeletonId)).toHaveCount(0);
+      await expect(root).toContainText('$140.00');
+    } else {
+      await expect(page.getByTestId('perps-equity-value')).toContainText('$1,485.40');
+    }
+  }
+});
+
+test('detects contrast against the painted active lens', async ({ page }) => {
+  const surfaces = [
+    { screen: 'markets-mobile', surface: 'mobile', variant: 'compact', width: 375, height: 812 },
+    { screen: 'markets-desktop', surface: 'command', variant: 'command', width: 1440, height: 900 }
+  ];
+  for (const { screen, surface, variant, width, height } of surfaces) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/?screen=' + screen + '&lens=pulse&surface=' + surface + '&dark=1');
+    const rail = page.getByTestId('markets-lens-rail').filter({ visible: true });
+    await expect(rail).toHaveAttribute('data-variant', variant);
+    const pulse = rail.getByTestId('markets-lens-pulse');
+    await expect(pulse).toHaveAttribute('aria-checked', 'true');
+    const ink = await pulse.getByText('Pulse', { exact: true }).evaluate(node => getComputedStyle(node).color);
+    await page.addStyleTag({
+      content:
+        '.bg-lens-raised { background: ' + ink + ' !important; } .bg-lens-raised > span { display: none !important; }'
+    });
+    await expect(rail.locator('.bg-lens-raised')).toHaveCSS('background-color', ink);
+    const report = await collectScreenAudit(page, {
+      screen: 'active-lens-contrast-' + variant,
+      viewport: { width, height },
+      theme: 'dark'
+    });
+    expect(report.compositedContrastFailures.some(row => row.text === 'Pulse'), variant + ' label contrast').toBe(true);
+  }
+});
+
+test('detects contrast loss under a translucent cover', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.setContent(`
+    <div style="position:relative;width:220px;padding:10px;background:white;color:black">
+      <span>Covered label</span>
+      <div aria-hidden="true" style="position:absolute;inset:0;background:rgba(255,255,255,0.8)"></div>
+    </div>
+  `);
+  await expect(page.getByText('Covered label')).toBeVisible();
+  const report = await collectScreenAudit(page, {
+    screen: 'translucent-cover-contrast',
+    viewport: { width: 375, height: 812 },
+    theme: 'light'
+  });
+  expect(report.compositedContrastFailures.some(row => row.text === 'Covered label'), 'covered label contrast').toBe(true);
+});
+
+test('samples glyphs around whitespace and skips clipped or covered text', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.setContent(`
+    <div style="background:white;color:black">
+      <p style="word-spacing:64px;color:#aaa">Faint Words</p>
+      <p>Strong words</p>
+      <button style="opacity:0"><span>Transparent control</span></button>
+      <div style="position:relative;width:30px;height:24px;overflow:hidden">
+        <span style="position:absolute;left:50px;white-space:nowrap;color:white">Clipped label</span>
+      </div>
+      <div style="position:relative">
+        <span style="color:white">Hidden label</span>
+        <div aria-hidden="true" style="position:absolute;inset:0;background:white"></div>
+      </div>
+      <div data-tabbar-footer="true" style="position:relative">
+        <span style="color:white">Covered by navigation</span>
+        <nav style="position:absolute;inset:0;background:rgba(255,255,255,0.8)"></nav>
+      </div>
+    </div>
+  `);
+  const report = await collectScreenAudit(page, {
+    screen: 'contrast-sampling-bounds',
+    viewport: { width: 375, height: 812 },
+    theme: 'light'
+  });
+  expect(report.compositedContrastFailures.map(row => row.text)).toEqual(['Faint Words']);
+});
+
+test('attributes delayed layout shifts to their entry phase', async ({ page }) => {
+  await page.goto('about:blank');
+  await page.evaluate(() => {
+    const harness = window as Window & { deliverShift?: () => void };
+    Object.defineProperty(window, 'PerformanceObserver', {
+      value: class {
+        constructor(callback: (list: { getEntries: () => unknown[] }) => void) {
+          harness.deliverShift = () => callback({ getEntries: () => [{ startTime: 0, value: 0.4 }] });
+        }
+
+        observe() {}
+      }
+    });
+  });
+  await installClsObserver({ addInitScript: (script: () => void) => page.evaluate(script) } as Page);
+  const interactionStartMs = await markClsPhase(page);
+  await page.evaluate(() => (window as Window & { deliverShift: () => void }).deliverShift());
+
+  const report = await collectScreenAudit(page, {
+    screen: 'layout-shift-delivery',
+    viewport: page.viewportSize()!,
+    theme: 'light',
+    interactionStartMs
+  });
+  expect(report.initialCls, 'pre-phase layout shift is counted at its entry time').toBe(0.4);
+  expect(report.interactionCls).toBe(0);
 });
 
 test('captures unified Markets visual matrix and runs Grader v2.0 mechanical audit', async ({ page }) => {
@@ -64,15 +353,16 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
       report.lensRailAudit.maxShiftPxAcrossLenses = meta.maxShiftPxAcrossLenses;
     }
     reports.push(report);
+    writeAudit(reports);
+    await snap(page, filename);
 
     expect(report.horizontalOverflowPx, `${filename} horizontal overflow`).toBeLessThanOrEqual(1);
     expect(report.touchTargetViolations, `${filename} touch target violations`).toEqual([]);
     expect(report.buttonTruncationViolations, `${filename} button truncation violations`).toEqual([]);
-    expect(report.compositedContrastFailures, `${filename} composited contrast failures`).toEqual([]);
+    expect.soft(report.compositedContrastFailures, `${filename} composited contrast failures`).toEqual([]);
     expect(report.untranslatedKeyViolations, `${filename} untranslated keys`).toEqual([]);
     expect(report.cardShadowViolations, `${filename} flat card shadows`).toBe(0);
 
-    await snap(page, filename);
     return report;
   };
 
@@ -114,50 +404,41 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   // 02: 375x812 Mobile Dark Pulse + measure lens rail geometry & HeaderRule Y invariance
   await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&dark=1&unread=1');
   await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
-  const baseHeaderRuleY = await page.evaluate(() => {
-    const r = document.querySelector('[data-testid="header-rule"]');
-    return r ? r.getBoundingClientRect().y : -1;
-  });
-  const basePillBounds = await page.evaluate(() =>
-    Array.from(document.querySelectorAll('[data-testid="markets-lens-rail"] [role="radio"]')).map(el => ({
-      testId: el.getAttribute('data-testid') ?? '',
-      left: el.getBoundingClientRect().left,
-      width: el.getBoundingClientRect().width,
-      height: el.getBoundingClientRect().height
-    }))
-  );
+  const readRailGeometry = async () => {
+    const headerRule = page.getByTestId('header-rule');
+    await expect(headerRule).toBeVisible();
+    const rule = await headerRule.boundingBox();
+    expect(rule).not.toBeNull();
+    const pills = await page.getByTestId('markets-lens-rail').getByRole('radio').evaluateAll(elements =>
+      elements.map(element => {
+        const { left, width, height } = element.getBoundingClientRect();
+        return { id: element.getAttribute('data-testid'), left, width, height };
+      })
+    );
+    expect(pills.map(({ id }) => id), 'lens radio identities').toEqual([
+      'markets-lens-pulse',
+      'markets-lens-spot',
+      'markets-lens-perps',
+      'markets-lens-predictions'
+    ]);
+    return { ruleY: rule!.y, pills };
+  };
+  const baseRailGeometry = await readRailGeometry();
   await captureWithRail('02-markets-pulse-375-dark.png', {
     screen: 'markets-pulse-375-dark',
     viewport: { width: 375, height: 812 },
     theme: 'dark'
   });
 
-  const measureRailShift = (
-    origRuleY: number,
-    origBounds: Array<{ testId: string; left: number; width: number; height: number }>
-  ) =>
-    page.evaluate(
-      ([baseY, bounds]) => {
-        const rule = document.querySelector('[data-testid="header-rule"]');
-        const nextRuleY = rule ? rule.getBoundingClientRect().y : -1;
-        let maxDelta = baseY >= 0 && nextRuleY >= 0 ? Math.abs(nextRuleY - baseY) : 0;
-        const nextTabs = Array.from(document.querySelectorAll('[data-testid="markets-lens-rail"] [role="radio"]'));
-        nextTabs.forEach((el, idx) => {
-          const b = el.getBoundingClientRect();
-          const o = bounds[idx];
-          if (o) {
-            maxDelta = Math.max(
-              maxDelta,
-              Math.abs(b.left - o.left),
-              Math.abs(b.width - o.width),
-              Math.abs(b.height - o.height)
-            );
-          }
-        });
-        return Math.round(maxDelta * 100) / 100;
-      },
-      [origRuleY, origBounds] as const
-    );
+  const measureRailShift = async () => {
+    const current = await readRailGeometry();
+    const deltas = current.pills.flatMap(({ left, width, height }, index) => {
+      const base = baseRailGeometry.pills[index]!;
+      return [Math.abs(left - base.left), Math.abs(width - base.width), Math.abs(height - base.height)];
+    });
+    const maxDelta = Math.max(Math.abs(current.ruleY - baseRailGeometry.ruleY), ...deltas);
+    return Math.round(maxDelta * 100) / 100;
+  };
 
   // Switch Pulse -> Spot and verify <= 0.5px shift across ALL 4 lenses (Pulse -> Spot -> Perps -> Predict)
   const interactionStart = await markClsPhase(page);
@@ -165,19 +446,19 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await expect(page.getByTestId('markets-spot-view')).toBeVisible();
   await page.waitForTimeout(220);
 
-  const spotShift = await measureRailShift(baseHeaderRuleY, basePillBounds);
+  const spotShift = await measureRailShift();
   expect(spotShift, 'lens rail pill shift Pulse->Spot').toBeLessThanOrEqual(0.5);
 
   await page.getByTestId('markets-lens-perps').click();
   await expect(page.getByTestId('perps-root')).toBeVisible();
   await page.waitForTimeout(220);
-  const perpsShift = await measureRailShift(baseHeaderRuleY, basePillBounds);
+  const perpsShift = await measureRailShift();
   expect(perpsShift, 'lens rail pill shift Spot->Perps').toBeLessThanOrEqual(0.5);
 
   await page.getByTestId('markets-lens-predictions').click();
   await expect(page.getByTestId('predictions-root')).toBeVisible();
   await page.waitForTimeout(220);
-  const predShift = await measureRailShift(baseHeaderRuleY, basePillBounds);
+  const predShift = await measureRailShift();
   expect(predShift, 'lens rail pill shift Perps->Predictions').toBeLessThanOrEqual(0.5);
 
   await page.getByTestId('markets-lens-spot').click();
@@ -300,6 +581,12 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await page.getByTestId('markets-lens-perps').click();
   await expect(page.getByTestId('perps-root')).toBeVisible();
   await page.waitForTimeout(220);
+  const quickTrade = page.getByTestId('perps-quick-trade-BTC');
+  await expect(quickTrade).toHaveCSS('opacity', '0');
+  await page.getByTestId('perps-market-row-BTC').hover();
+  await expect(quickTrade).toHaveCSS('opacity', '1');
+  await page.mouse.move(0, 0);
+  await expect(quickTrade).toHaveCSS('opacity', '0');
   await captureWithRail('13-markets-perps-1440-dark.png', {
     screen: 'markets-perps-1440-dark',
     viewport: { width: 1440, height: 900 },
@@ -397,33 +684,50 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     theme: 'dark'
   });
 
-  // Mechanical check: Perps loading state at t=0ms and t=+400ms must NEVER flash $0.00 or onboarding banner
+  // Compare each balance branch against its visible fixture value.
+  for (const { viewport, url, balances } of [
+    {
+      viewport: { width: 375, height: 812 },
+      url: '/?screen=markets-mobile&lens=spot&surface=mobile&dark=1',
+      balances: { MIDEN: '$2,627.00', ETH: '$1,584.00' }
+    },
+    {
+      viewport: { width: 1440, height: 900 },
+      url: '/?screen=markets-desktop&lens=spot&surface=command&dark=1',
+      balances: { MIDEN: '$2,627.00', ETH: '$1,584.00' }
+    }
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto(url);
+    for (const [symbol, balance] of Object.entries(balances)) {
+      const row = page.getByTestId(`markets-spot-row-${symbol}`);
+      await expect(row).toContainText(balance, { useInnerText: true });
+    }
+    await page.goto(`${url}&state=hidden-balances`);
+    for (const [symbol, balance] of Object.entries(balances)) {
+      const row = page.getByTestId(`markets-spot-row-${symbol}`);
+      await expect(row).toContainText('••••••', { useInnerText: true });
+      await expect(row).not.toContainText(balance, { useInnerText: true });
+    }
+  }
+
+  await page.goto('/?screen=home-desktop&surface=command&dark=1');
+  await expect(page.getByTestId('command-live-balance')).toContainText('5,460', { useInnerText: true });
+  await page.goto('/?screen=home-desktop&state=hidden-balances&surface=command&dark=1');
+  const desktopHome = page.getByTestId('command-portfolio-surface');
+  await expect(desktopHome).toContainText('Hidden', { useInnerText: true });
+  await expect(desktopHome).not.toContainText('5,460', { useInnerText: true });
+  await expect(page.getByTestId('command-live-balance')).toHaveCount(0);
+
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto('/?screen=perps-loading&state=loading&surface=mobile&dark=1');
-  await expect(page.getByTestId('perps-root-loading')).toBeVisible();
-  await expect(page.getByTestId('perps-enable-banner')).toHaveCount(0);
-  expect(await page.getByTestId('perps-root').textContent()).not.toContain('$0.00');
-  await page.waitForTimeout(400);
-  await expect(page.getByTestId('perps-root-loading')).toBeVisible();
-  await expect(page.getByTestId('perps-enable-banner')).toHaveCount(0);
-  expect(await page.getByTestId('perps-root').textContent()).not.toContain('$0.00');
-
-  // Mechanical check: Hidden balances masks amounts across Spot / Home strips
+  await page.goto('/?screen=home-mobile&surface=mobile&dark=1');
+  const mobileHome = page.getByText('Main Wallet · Balance', { exact: true }).locator('..');
+  await expect(mobileHome).toContainText('$5,460.00', { useInnerText: true });
   await page.goto('/?screen=home-mobile&state=hidden-balances&surface=mobile&dark=1');
-  await expect(page.getByTestId('home-watchlist-strip')).toBeVisible();
-  const homeHiddenText = (await page.getByTestId('home-watchlist-strip').textContent()) ?? '';
-  expect(homeHiddenText).not.toContain('$2,627');
-  await page.goto('/?screen=markets-mobile&lens=spot&state=hidden-balances&surface=mobile&dark=1');
-  await expect(page.getByTestId('markets-spot-view')).toBeVisible();
-  const spotHiddenText = (await page.getByTestId('markets-spot-view').textContent()) ?? '';
-  expect(spotHiddenText).toContain('••');
+  await expect(mobileHome).toContainText('••••••', { useInnerText: true });
+  await expect(mobileHome).not.toContainText('$5,460.00', { useInnerText: true });
 
-  // Mechanical check: Predictions loading & browse-first onboarding state (real loaded=false + prefsHydrated=true)
-  await page.goto('/?screen=predictions-loading&state=predictions-loading&surface=mobile&dark=1');
-  await expect(page.getByTestId('predictions-root')).toBeVisible();
-  await expect(page.getByTestId('predictions-cash-skeleton')).toBeVisible();
-  expect(await page.getByTestId('predictions-root').textContent()).not.toContain('$0.00');
-
+  // Check the separate browse-first Predictions onboarding fixture.
   await page.goto('/?screen=markets-mobile&lens=predictions&state=onboarding&surface=mobile&dark=1');
   await expect(page.getByTestId('predictions-enable-banner')).toBeVisible();
 
@@ -434,6 +738,10 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
 
   await page.goto('/?screen=markets-mobile&lens=perps&state=closeOnly&surface=mobile&dark=1');
   await expect(page.getByTestId('perps-close-only-banner')).toBeVisible();
+  await expect(page.getByTestId('perps-action-deposit')).toBeDisabled();
+  await expect(page.getByTestId('perps-market-row-BTC')).toBeDisabled();
+  await expect(page.getByTestId('perps-action-withdraw')).toBeEnabled();
+  await expect(page.getByTestId('perps-quick-trade-BTC')).toHaveCount(0);
 
   // 21: +30% i18n expanded labels must fit 375px viewport with horizontal overflow <= 1px, fade scrim, and scrollable rightmost pill
   await page.setViewportSize({ width: 375, height: 812 });
@@ -452,22 +760,4 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     maxRailOverflowPx: 300
   });
   expect(i18nReport.lensRailAudit.railScrollOverflowPx, 'i18n-expanded radiogroup overflow').toBeGreaterThanOrEqual(4);
-
-  mkdirSync(OUTPUT_DIR, { recursive: true });
-  const summary = {
-    totalScreens: reports.length,
-    maxHorizontalOverflowPx: Math.max(...reports.map(r => r.horizontalOverflowPx)),
-    totalTouchTargetViolations: reports.reduce((s, r) => s + r.touchTargetViolations.length, 0),
-    totalButtonTruncationViolations: reports.reduce((s, r) => s + r.buttonTruncationViolations.length, 0),
-    totalContrastFailures: reports.reduce((s, r) => s + r.compositedContrastFailures.length, 0),
-    totalCardShadowViolations: reports.reduce((s, r) => s + r.cardShadowViolations, 0),
-    totalTabularNumsMissing: reports.reduce((s, r) => s + r.tabularNumsMissingCount, 0),
-    totalUntranslatedKeys: reports.reduce((s, r) => s + r.untranslatedKeyViolations.length, 0),
-    minAboveFoldActionable: Math.min(...reports.map(r => r.aboveFoldActionableCount)),
-    maxInitialCls: Math.max(...reports.map(r => r.initialCls)),
-    maxInteractionCls: Math.max(...reports.map(r => r.interactionCls)),
-    maxShiftPxAcrossLenses: Math.max(0, ...reports.map(r => r.lensRailAudit.maxShiftPxAcrossLenses ?? 0))
-  };
-
-  writeFileSync(join(OUTPUT_DIR, 'audit.json'), JSON.stringify({ summary, reports }, null, 2));
 });
