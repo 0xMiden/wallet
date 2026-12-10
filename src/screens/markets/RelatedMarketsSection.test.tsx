@@ -2,7 +2,7 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
+import { useEnsurePublicMarketQuotes, usePublicMarketsCatalog } from 'lib/markets/hooks';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -113,6 +113,31 @@ describe('RelatedMarketsSection', () => {
 
     fireEvent.click(perpCard);
     expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
+  });
+
+  it.each(['explicit', 'default'] as const)('uses verified spot identity before loading venues for %s rows', source => {
+    const spotRows = [
+      ...SPOT_ROWS,
+      { ...SPOT_ROWS[0], tokenId: 'faucet-other-eth', canonicalTokenId: 'faucet-other-eth', verified: false }
+    ];
+    jest.mocked(usePublicMarketsCatalog).mockReturnValue({
+      spotRows,
+      perpsMarkets: usePerpsStore.getState().markets,
+      predictionMarkets: usePredictionsStore.getState().markets,
+      perpsAvailable: true,
+      predictionsAvailable: true
+    });
+    render(
+      <RelatedMarketsSection
+        kind="spot"
+        id="faucet-other-eth"
+        symbol="ETH"
+        spotRows={source === 'explicit' ? spotRows : undefined}
+      />
+    );
+
+    expect(screen.queryByTestId('related-markets-section')).not.toBeInTheDocument();
+    expect(useEnsurePublicMarketQuotes).toHaveBeenCalledWith({ needsPerps: false, needsPredictions: false });
   });
 
   it('respects geo availability gating and hides restricted venues', () => {
