@@ -56,6 +56,17 @@ class PushAlertsLogicTest {
             "/perps/position/ETH?action=close",
             PushAlertsLogic.sanitizeAlertRoute("/perps/position/ETH?action=close&redirect=https://evil.com")
         )
+        assertEquals(
+            "/perps/market/kPEPE?action=trade&side=long",
+            PushAlertsLogic.sanitizeAlertRoute("/perps/market/kPEPE?action=trade&side=long")
+        )
+        assertEquals("/alerts", PushAlertsLogic.sanitizeAlertRoute("/alerts?filter=unread"))
+        assertEquals("/predictions/event/42", PushAlertsLogic.sanitizeAlertRoute("/predictions/event/42?side=long"))
+        assertEquals("/alerts?tab=inbox", PushAlertsLogic.sanitizeAlertRoute("/alerts?tab=inbox&tab=rules"))
+        assertEquals(
+            "/swap?to=0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd_extra",
+            PushAlertsLogic.sanitizeAlertRoute("/swap?to=0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd_extra")
+        )
     }
 
     @Test
@@ -63,6 +74,8 @@ class PushAlertsLogicTest {
         val blocked = listOf(
             null,
             "",
+            "/",
+            "/alerts foo",
             "https://evil.example/alerts",
             "javascript:alert(1)",
             "//evil.example/perps",
@@ -70,6 +83,8 @@ class PushAlertsLogicTest {
             "/perps/position/%2e%2e",
             "/send?amount=100",
             "/reset-wallet",
+            "/predictions/event/bad",
+            "/predictions/position/bad",
             "/perps/market/BTC#fragment",
             "/alerts\u0000"
         )

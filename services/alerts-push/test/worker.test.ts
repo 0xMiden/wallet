@@ -13,6 +13,7 @@ import { evaluateActiveRules, resolveCronMarketData } from '../src/evaluator';
 import { assertRedactedPushBanner } from '../src/push/redact';
 import { routeRequest } from '../src/router';
 import type { Env } from '../src/types';
+import { sanitizeServerRoute } from '../src/validation';
 import { SqliteD1Database } from './fake-d1';
 
 const VALID_APNS_TOKEN_A = 'a'.repeat(64);
@@ -1439,5 +1440,38 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const silentPush = apnsCalls.find(c => c.body.ruleId === 'watch_nt_cfg_1');
     expect(silentPush?.body.aps?.['content-available']).toBe(1);
     expect(silentPush?.headers['apns-priority']).toBe('5');
+  });
+
+  it('sanitizes server routes against the closed allowlist, stripping disallowed query params and rejecting whitespace', () => {
+    expect(sanitizeServerRoute(123)).toBe('/alerts');
+    expect(sanitizeServerRoute('/me')).toBe('/me');
+    expect(sanitizeServerRoute('/settings')).toBe('/settings');
+    expect(sanitizeServerRoute('/markets')).toBe('/markets');
+    expect(sanitizeServerRoute('/swap?to=MIDEN&alertId=a_1')).toBe('/swap?to=MIDEN&alertId=a_1');
+    expect(sanitizeServerRoute('/receive/near-intents/row.99')).toBe('/receive/near-intents/row.99');
+    expect(sanitizeServerRoute('/history-details/tx:abc.1')).toBe('/history-details/tx:abc.1');
+    expect(sanitizeServerRoute('/history?filter=pending&view=list&alertId=a_1')).toBe(
+      '/history?filter=pending&view=list&alertId=a_1'
+    );
+    expect(sanitizeServerRoute('/token-detail/MIDEN?action=trade&alertId=a_1')).toBe(
+      '/token-detail/MIDEN?action=trade&alertId=a_1'
+    );
+    expect(sanitizeServerRoute('/perps/market/kPEPE?action=trade&side=long&alertId=r3')).toBe(
+      '/perps/market/kPEPE?action=trade&side=long&alertId=r3'
+    );
+    expect(sanitizeServerRoute('/alerts?tab=inbox&tab=rules&redirect=https://evil.example')).toBe('/alerts?tab=inbox');
+    expect(sanitizeServerRoute('/alerts?filter=unread')).toBe('/alerts');
+    expect(sanitizeServerRoute('/perps/position/ETH?action=close&evil=1')).toBe('/perps/position/ETH?action=close');
+    expect(sanitizeServerRoute('/predictions/event/42?action=trade&side=1')).toBe(
+      '/predictions/event/42?action=trade&side=1'
+    );
+    expect(sanitizeServerRoute('/predictions/event/42?side=long')).toBe('/predictions/event/42');
+    expect(sanitizeServerRoute('/predictions/position/7?alertId=r6')).toBe('/predictions/position/7?alertId=r6');
+    expect(sanitizeServerRoute('/alerts foo')).toBe('/alerts');
+    expect(sanitizeServerRoute('/token-detail/MIDEN?action=trade foo')).toBe('/alerts');
+    expect(sanitizeServerRoute('/token-detail/MIDEN/')).toBe('/alerts');
+    expect(sanitizeServerRoute('/')).toBe('/alerts');
+    expect(sanitizeServerRoute('/predictions/event/notanumber')).toBe('/alerts');
+    expect(sanitizeServerRoute('/send?amount=100')).toBe('/alerts');
   });
 });

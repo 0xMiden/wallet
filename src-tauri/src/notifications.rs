@@ -103,8 +103,7 @@ fn is_safe_segment(seg: &str, max_len: usize, allow_dot: bool, allow_colon: bool
 
 fn is_allowed_path(path: &str) -> bool {
     match path {
-        "/"
-        | "/me"
+        "/me"
         | "/receive"
         | "/settings"
         | "/settings/notifications"
@@ -129,9 +128,9 @@ fn is_allowed_path(path: &str) -> bool {
             } else if let Some(seg) = path.strip_prefix("/perps/position/") {
                 is_safe_segment(seg, 32, false, false)
             } else if let Some(seg) = path.strip_prefix("/predictions/event/") {
-                is_safe_segment(seg, 64, false, false)
+                is_prediction_id(seg)
             } else if let Some(seg) = path.strip_prefix("/predictions/position/") {
-                is_safe_segment(seg, 64, false, false)
+                is_prediction_id(seg)
             } else {
                 false
             }
@@ -139,20 +138,38 @@ fn is_allowed_path(path: &str) -> bool {
     }
 }
 
-fn is_allowed_query_param(key: &str, value: &str) -> bool {
-    match key {
-        "tab" => matches!(value, "inbox" | "rules" | "settings"),
-        "filter" => matches!(
-            value,
-            "all" | "unread" | "urgent" | "pending" | "price" | "prices" | "perps" | "predictions" | "wallet"
-        ),
-        "view" => value == "list",
-        "action" => matches!(value, "add-margin" | "close" | "tpsl" | "trade"),
-        "side" => matches!(value, "long" | "short" | "yes" | "no" | "0" | "1"),
-        "alertId" => is_safe_segment(value, 80, false, false),
-        "to" => is_safe_segment(value, 64, true, false),
-        _ => false,
+fn is_prediction_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 10
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && (value == "0" || !value.starts_with('0'))
+}
+
+fn is_allowed_query_param(path: &str, key: &str, value: &str) -> bool {
+    let alert_id = is_safe_segment(value, 80, false, false);
+    if path == "/alerts" {
+        return (key == "tab" && matches!(value, "inbox" | "rules" | "settings"))
+            || (key == "filter" && matches!(value, "all" | "urgent" | "prices" | "perps" | "predictions" | "wallet"));
     }
+    if path == "/history" {
+        return (key == "filter" && value == "pending") || (key == "view" && value == "list") || (key == "alertId" && alert_id);
+    }
+    if path.starts_with("/token-detail/") {
+        return (key == "action" && value == "trade") || (key == "alertId" && alert_id);
+    }
+    if path == "/swap" {
+        return (key == "to" && is_safe_segment(value, 80, true, false)) || (key == "alertId" && alert_id);
+    }
+    if path.starts_with("/perps/market/") {
+        return (key == "action" && value == "trade") || (key == "side" && matches!(value, "long" | "short")) || (key == "alertId" && alert_id);
+    }
+    if path.starts_with("/perps/position/") {
+        return (key == "action" && matches!(value, "add-margin" | "close" | "tpsl")) || (key == "alertId" && alert_id);
+    }
+    if path.starts_with("/predictions/event/") {
+        return (key == "action" && value == "trade") || (key == "side" && matches!(value, "0" | "1")) || (key == "alertId" && alert_id);
+    }
+    path.starts_with("/predictions/position/") && key == "alertId" && alert_id
 }
 
 pub fn sanitize_desktop_route(raw: &str) -> String {
@@ -183,13 +200,15 @@ pub fn sanitize_desktop_route(raw: &str) -> String {
         return path.to_string();
     };
 
+    let mut seen = std::collections::HashSet::new();
     let safe_params: Vec<String> = query_str
         .split('&')
         .filter_map(|pair| {
             let (k, v) = pair.split_once('=')?;
-            if v.is_empty() || !is_allowed_query_param(k, v) {
+            if v.is_empty() || seen.contains(k) || !is_allowed_query_param(path, k, v) {
                 return None;
             }
+            seen.insert(k);
             Some(format!("{k}={v}"))
         })
         .collect();
@@ -455,15 +474,30 @@ mod tests {
             sanitize_desktop_route("/perps/position/ETH?action=close&evil=https://bad.test"),
             "/perps/position/ETH?action=close"
         );
+        assert_eq!(
+            sanitize_desktop_route("/perps/market/kPEPE?action=trade&side=long"),
+            "/perps/market/kPEPE?action=trade&side=long"
+        );
+        assert_eq!(sanitize_desktop_route("/alerts?filter=unread"), "/alerts");
+        assert_eq!(sanitize_desktop_route("/predictions/event/42?side=long"), "/predictions/event/42");
+        assert_eq!(
+            sanitize_desktop_route("/swap?to=0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd_extra"),
+            "/swap?to=0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd_extra"
+        );
+        assert_eq!(sanitize_desktop_route("/alerts?tab=inbox&tab=rules"), "/alerts?tab=inbox");
 
         for invalid in [
             "",
+            "/",
+            "/alerts foo",
             "https://evil.example",
             "//evil.example/perps",
             "/perps/position/../send",
             "/perps/position/%2e%2e",
             "/send?amount=100",
             "/reset-wallet",
+            "/predictions/event/bad",
+            "/predictions/position/bad",
             "/alerts#fragment",
             "/alerts\nnewline",
         ] {

@@ -76,45 +76,45 @@ function sanitizeSwAlertRoute(raw) {
   var qIdx = trimmed.indexOf('?');
   var path = qIdx >= 0 ? trimmed.slice(0, qIdx) : trimmed;
   var query = qIdx >= 0 ? trimmed.slice(qIdx + 1) : '';
-  var staticAllowed =
-    path === '/' ||
-    path === '/me' ||
-    path === '/receive' ||
-    path === '/settings' ||
-    path === '/settings/notifications' ||
-    path === '/markets' ||
-    path === '/markets/spot' ||
-    path === '/markets/perps' ||
-    path === '/markets/predictions' ||
-    path === '/alerts' ||
-    path === '/history' ||
-    path === '/swap' ||
-    path === '/perps' ||
-    path === '/predictions';
-  var paramAllowed =
-    /^\/(?:receive\/near-intents\/[A-Za-z0-9._-]{1,80}|history-details\/[A-Za-z0-9._:-]{1,96}|token-detail\/[A-Za-z0-9._-]{1,80}|perps\/(?:market|position)\/[A-Za-z0-9_-]{1,32}|predictions\/(?:event|position)\/[A-Za-z0-9_-]{1,64})$/.test(
-      path
-    );
-  if (!staticAllowed && !paramAllowed) return fallback;
-  if (!query) return path;
-
+  var staticAllowed = [
+    '/me', '/receive', '/settings', '/settings/notifications', '/markets', '/markets/spot',
+    '/markets/perps', '/markets/predictions', '/alerts', '/history', '/swap', '/perps', '/predictions'
+  ].includes(path);
+  var segs = path.split('/').filter(Boolean);
+  if (path !== '/' + segs.join('/')) return fallback;
+  var route = staticAllowed ? path : null;
+  if (!route && segs.length === 3 && segs[0] === 'receive' && segs[1] === 'near-intents' && /^[A-Za-z0-9._-]{1,80}$/.test(segs[2])) route = 'near-intent';
+  if (!route && segs.length === 2 && segs[0] === 'history-details' && /^[A-Za-z0-9._:-]{1,96}$/.test(segs[1])) route = 'history-detail';
+  if (!route && segs.length === 2 && segs[0] === 'token-detail' && /^[A-Za-z0-9._-]{1,80}$/.test(segs[1])) route = 'token-detail';
+  if (!route && segs.length === 3 && segs[0] === 'perps' && segs[1] === 'market' && /^[A-Za-z0-9_-]{1,32}$/.test(segs[2])) route = 'perps-market';
+  if (!route && segs.length === 3 && segs[0] === 'perps' && segs[1] === 'position' && /^[A-Za-z0-9_-]{1,32}$/.test(segs[2])) route = 'perps-position';
+  if (!route && segs.length === 3 && segs[0] === 'predictions' && segs[1] === 'event' && /^(?:0|[1-9][0-9]{0,9})$/.test(segs[2])) route = 'prediction-event';
+  if (!route && segs.length === 3 && segs[0] === 'predictions' && segs[1] === 'position' && /^(?:0|[1-9][0-9]{0,9})$/.test(segs[2])) route = 'prediction-position';
+  if (!route) return fallback;
+  function allowed(key, value) {
+    var alertId = /^[A-Za-z0-9_-]{1,80}$/;
+    if (route === '/alerts') return (key === 'tab' && /^(?:inbox|rules|settings)$/.test(value)) || (key === 'filter' && /^(?:all|urgent|prices|perps|predictions|wallet)$/.test(value));
+    if (route === '/history') return (key === 'filter' && value === 'pending') || (key === 'view' && value === 'list') || (key === 'alertId' && alertId.test(value));
+    if (route === 'token-detail') return (key === 'action' && value === 'trade') || (key === 'alertId' && alertId.test(value));
+    if (route === '/swap') return (key === 'to' && /^[A-Za-z0-9._-]{1,80}$/.test(value)) || (key === 'alertId' && alertId.test(value));
+    if (route === 'perps-market') return (key === 'action' && value === 'trade') || (key === 'side' && /^(?:long|short)$/.test(value)) || (key === 'alertId' && alertId.test(value));
+    if (route === 'perps-position') return (key === 'action' && /^(?:add-margin|close|tpsl)$/.test(value)) || (key === 'alertId' && alertId.test(value));
+    if (route === 'prediction-event') return (key === 'action' && value === 'trade') || (key === 'side' && /^(?:0|1)$/.test(value)) || (key === 'alertId' && alertId.test(value));
+    if (route === 'prediction-position') return key === 'alertId' && alertId.test(value);
+    return false;
+  }
   var safeParams = [];
+  var seen = new Set();
   var pairs = query.split('&');
   for (var i = 0; i < pairs.length; i += 1) {
-    var pair = pairs[i];
-    var eq = pair.indexOf('=');
-    if (eq <= 0 || eq + 1 >= pair.length) continue;
-    var k = pair.slice(0, eq);
-    var v = pair.slice(eq + 1);
-    var valid =
-      (k === 'tab' && /^(?:inbox|rules|settings)$/.test(v)) ||
-      (k === 'filter' && /^(?:all|unread|urgent|pending|prices|perps|predictions|wallet)$/.test(v)) ||
-      (k === 'view' && v === 'list') ||
-      (k === 'action' && /^(?:add-margin|close|tpsl|trade)$/.test(v)) ||
-      (k === 'side' && /^(?:long|short|yes|no|0|1)$/.test(v)) ||
-      (k === 'alertId' && /^[A-Za-z0-9_-]{1,80}$/.test(v)) ||
-      (k === 'to' && /^[A-Za-z0-9._-]{1,64}$/.test(v));
-    if (valid) safeParams.push(k + '=' + v);
+    var eq = pairs[i].indexOf('=');
+    if (eq <= 0) continue;
+    var key = pairs[i].slice(0, eq);
+    var value = pairs[i].slice(eq + 1);
+    if (!seen.has(key) && allowed(key, value)) {
+      seen.add(key);
+      safeParams.push(key + '=' + value);
+    }
   }
   return safeParams.length > 0 ? path + '?' + safeParams.join('&') : path;
 }

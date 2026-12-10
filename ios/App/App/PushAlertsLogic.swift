@@ -53,7 +53,6 @@ enum PushAlertsLogic {
     private static let maxRouteLength = 512
 
     private static let staticRoutes: Set<String> = [
-        "/",
         "/me",
         "/receive",
         "/settings",
@@ -75,21 +74,18 @@ enum PushAlertsLogic {
         ("/token-detail/", #"^[A-Za-z0-9._-]{1,80}$"#),
         ("/perps/market/", #"^[A-Za-z0-9_-]{1,32}$"#),
         ("/perps/position/", #"^[A-Za-z0-9_-]{1,32}$"#),
-        ("/predictions/event/", #"^[A-Za-z0-9_-]{1,64}$"#),
-        ("/predictions/position/", #"^[A-Za-z0-9_-]{1,64}$"#)
+        ("/predictions/event/", #"^(?:0|[1-9][0-9]{0,9})$"#),
+        ("/predictions/position/", #"^(?:0|[1-9][0-9]{0,9})$"#)
     ]
 
     private static let allowedTabs: Set<String> = ["inbox", "rules", "settings"]
-    private static let allowedFilters: Set<String> = ["all", "unread", "urgent", "pending", "price", "prices", "perps", "predictions", "wallet"]
-    private static let allowedViews: Set<String> = ["list"]
-    private static let allowedActions: Set<String> = ["add-margin", "close", "tpsl", "trade"]
-    private static let allowedSides: Set<String> = ["long", "short", "yes", "no", "0", "1"]
+    private static let allowedFilters: Set<String> = ["all", "urgent", "prices", "perps", "predictions", "wallet"]
 
     static func sanitizeAlertRoute(_ raw: String?) -> String {
         guard let raw else { return fallbackRoute }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              trimmed.count <= maxRouteLength,
+              trimmed.utf16.count <= maxRouteLength,
               trimmed.hasPrefix("/"),
               !trimmed.hasPrefix("//"),
               !trimmed.contains("\\"),
@@ -115,13 +111,15 @@ enum PushAlertsLogic {
         }
 
         var safeParams: [String] = []
+        var seen = Set<String>()
         for pair in query.split(separator: "&", omittingEmptySubsequences: false) {
             let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             guard kv.count == 2 else { continue }
             let key = String(kv[0])
             let value = String(kv[1])
             guard !value.isEmpty else { continue }
-            if isAllowedQueryParam(key: key, value: value) {
+            if !seen.contains(key), isAllowedQueryParam(path: path, key: key, value: value) {
+                seen.insert(key)
                 safeParams.append("\(key)=\(value)")
             }
         }
@@ -143,25 +141,17 @@ enum PushAlertsLogic {
         return false
     }
 
-    private static func isAllowedQueryParam(key: String, value: String) -> Bool {
-        switch key {
-        case "tab":
-            return allowedTabs.contains(value)
-        case "filter":
-            return allowedFilters.contains(value)
-        case "view":
-            return allowedViews.contains(value)
-        case "action":
-            return allowedActions.contains(value)
-        case "side":
-            return allowedSides.contains(value)
-        case "alertId":
-            return value.range(of: #"^[A-Za-z0-9_-]{1,80}$"#, options: .regularExpression) != nil
-        case "to":
-            return value.range(of: #"^[A-Za-z0-9._-]{1,64}$"#, options: .regularExpression) != nil
-        default:
-            return false
-        }
+    private static func isAllowedQueryParam(path: String, key: String, value: String) -> Bool {
+        let alertId = value.range(of: #"^[A-Za-z0-9_-]{1,80}$"#, options: .regularExpression) != nil
+        if path == "/alerts" { return (key == "tab" && allowedTabs.contains(value)) || (key == "filter" && allowedFilters.contains(value)) }
+        if path == "/history" { return (key == "filter" && value == "pending") || (key == "view" && value == "list") || (key == "alertId" && alertId) }
+        if path.hasPrefix("/token-detail/") { return (key == "action" && value == "trade") || (key == "alertId" && alertId) }
+        if path == "/swap" { return (key == "to" && value.range(of: #"^[A-Za-z0-9._-]{1,80}$"#, options: .regularExpression) != nil) || (key == "alertId" && alertId) }
+        if path.hasPrefix("/perps/market/") { return (key == "action" && value == "trade") || (key == "side" && (value == "long" || value == "short")) || (key == "alertId" && alertId) }
+        if path.hasPrefix("/perps/position/") { return (key == "action" && ["add-margin", "close", "tpsl"].contains(value)) || (key == "alertId" && alertId) }
+        if path.hasPrefix("/predictions/event/") { return (key == "action" && value == "trade") || (key == "side" && (value == "0" || value == "1")) || (key == "alertId" && alertId) }
+        if path.hasPrefix("/predictions/position/") { return key == "alertId" && alertId }
+        return false
     }
 
     static func hexToken(from deviceToken: Data) -> String {

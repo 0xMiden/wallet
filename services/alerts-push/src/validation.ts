@@ -32,18 +32,28 @@ const CATEGORIES = new Set(['prices', 'perps', 'predictions', 'wallet']);
 const SYMBOL_RE = /^[A-Z0-9_-]{1,24}$/i;
 const COIN_RE = /^[A-Z0-9-]{1,24}$/i;
 const TOKEN_ID_RE = /^(?:MIDEN|0x[0-9a-fA-F]{30}|[A-Za-z0-9_-]{1,64})$/;
-const NEAR_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const NEAR_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
+const HISTORY_ID_RE = /^[A-Za-z0-9._:-]{1,96}$/;
+const TOKEN_ROUTE_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
+const ROUTE_COIN_RE = /^[A-Za-z0-9_-]{1,32}$/;
+const ROUTE_UINT_RE = /^(?:0|[1-9][0-9]{0,9})$/;
+const ROUTE_STATIC_PATHS = new Set([
+  '/me', '/receive', '/settings', '/settings/notifications', '/markets', '/markets/spot', '/markets/perps',
+  '/markets/predictions', '/alerts', '/history', '/swap', '/perps', '/predictions'
+]);
 const ETH_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const DEPOSIT_ADDR_RE = /^[A-Za-z0-9_.:-]{6,128}$/;
 const APNS_TOKEN_RE = /^[0-9a-f]{64,256}$/i;
 const FCM_TOKEN_RE = /^[A-Za-z0-9_.:-]{16,512}$/;
 const POSITIVE_UINT_MAX = 2_000_000_000;
 
-export function sanitizeServerRoute(raw: string): string {
+export function sanitizeServerRoute(raw: unknown): string {
+  if (typeof raw !== 'string') return '/alerts';
   const trimmed = raw.trim();
   if (
     !trimmed ||
     trimmed.length > 512 ||
+    /[\u0000-\u001f\u007f\s]/.test(trimmed) ||
     !trimmed.startsWith('/') ||
     trimmed.startsWith('//') ||
     trimmed.includes('..') ||
@@ -51,38 +61,57 @@ export function sanitizeServerRoute(raw: string): string {
     trimmed.includes('\\') ||
     trimmed.includes('#')
   ) {
-    return '/';
+    return '/alerts';
   }
   const qIndex = trimmed.indexOf('?');
   const path = qIndex === -1 ? trimmed : trimmed.slice(0, qIndex);
+  const rawQuery = qIndex === -1 ? '' : trimmed.slice(qIndex + 1);
   const segs = path.split('/').filter(Boolean);
-  if (
-    path === '/receive' ||
-    path === '/settings/notifications' ||
-    path === '/markets/spot' ||
-    path === '/markets/perps' ||
-    path === '/markets/predictions' ||
-    path === '/alerts' ||
-    path === '/history' ||
-    path === '/perps' ||
-    path === '/predictions'
-  ) {
-    return trimmed;
+  if (path !== `/${segs.join('/')}`) return '/alerts';
+  const route = segs.length === 3 && segs[0] === 'receive' && segs[1] === 'near-intents' && NEAR_ID_RE.test(segs[2]!)
+    ? 'near-intent'
+    : segs.length === 2 && segs[0] === 'history-details' && HISTORY_ID_RE.test(segs[1]!)
+      ? 'history-detail'
+      : segs.length === 2 && segs[0] === 'token-detail' && TOKEN_ROUTE_ID_RE.test(segs[1]!)
+        ? 'token-detail'
+        : segs.length === 3 && segs[0] === 'perps' && segs[1] === 'market' && ROUTE_COIN_RE.test(segs[2]!)
+          ? 'perps-market'
+          : segs.length === 3 && segs[0] === 'perps' && segs[1] === 'position' && ROUTE_COIN_RE.test(segs[2]!)
+            ? 'perps-position'
+            : segs.length === 3 && segs[0] === 'predictions' && segs[1] === 'event' && ROUTE_UINT_RE.test(segs[2]!)
+              ? 'prediction-event'
+              : segs.length === 3 && segs[0] === 'predictions' && segs[1] === 'position' && ROUTE_UINT_RE.test(segs[2]!)
+                ? 'prediction-position'
+                : ROUTE_STATIC_PATHS.has(path) ? path : null;
+  if (!route) return '/alerts';
+
+  const allowedValue = (key: string, value: string): boolean => {
+    const alertId = /^[A-Za-z0-9_-]{1,80}$/;
+    switch (route) {
+      case '/alerts': return key === 'tab' ? /^(?:inbox|rules|settings)$/.test(value) : key === 'filter' && /^(?:all|urgent|prices|perps|predictions|wallet)$/.test(value);
+      case '/history': return (key === 'filter' && value === 'pending') || (key === 'view' && value === 'list') || (key === 'alertId' && alertId.test(value));
+      case 'token-detail': return (key === 'action' && value === 'trade') || (key === 'alertId' && alertId.test(value));
+      case '/swap': return (key === 'to' && /^[A-Za-z0-9._-]{1,80}$/.test(value)) || (key === 'alertId' && alertId.test(value));
+      case 'perps-market': return (key === 'action' && value === 'trade') || (key === 'side' && /^(?:long|short)$/.test(value)) || (key === 'alertId' && alertId.test(value));
+      case 'perps-position': return (key === 'action' && /^(?:add-margin|close|tpsl)$/.test(value)) || (key === 'alertId' && alertId.test(value));
+      case 'prediction-event': return (key === 'action' && value === 'trade') || (key === 'side' && /^(?:0|1)$/.test(value)) || (key === 'alertId' && alertId.test(value));
+      case 'prediction-position': return key === 'alertId' && alertId.test(value);
+      default: return false;
+    }
+  };
+  const safeParams: string[] = [];
+  const seen = new Set<string>();
+  for (const pair of rawQuery.split('&')) {
+    const eq = pair.indexOf('=');
+    if (eq <= 0) continue;
+    const key = pair.slice(0, eq);
+    const value = pair.slice(eq + 1);
+    if (!seen.has(key) && allowedValue(key, value)) {
+      seen.add(key);
+      safeParams.push(`${key}=${value}`);
+    }
   }
-  if (segs.length === 2 && segs[0] === 'token-detail' && TOKEN_ID_RE.test(segs[1]!)) return trimmed;
-  if (segs.length === 3 && segs[0] === 'perps' && (segs[1] === 'market' || segs[1] === 'position') && COIN_RE.test(segs[2]!)) {
-    return trimmed;
-  }
-  if (segs.length === 3 && segs[0] === 'predictions' && (segs[1] === 'event' || segs[1] === 'position') && /^\d{1,10}$/.test(segs[2]!)) {
-    return trimmed;
-  }
-  if (segs.length === 3 && segs[0] === 'receive' && segs[1] === 'near-intents' && NEAR_ID_RE.test(segs[2]!)) {
-    return trimmed;
-  }
-  if (segs.length === 2 && segs[0] === 'history-details' && NEAR_ID_RE.test(segs[1]!)) {
-    return trimmed;
-  }
-  return '/';
+  return safeParams.length ? `${path}?${safeParams.join('&')}` : path;
 }
 
 export function validateSecp256k1PublicKeyHex(raw: unknown): string {

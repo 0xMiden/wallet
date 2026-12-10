@@ -18,11 +18,24 @@ final class PushAlertsLogicTests: XCTestCase {
         XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/perps/position/BTC?action=add-margin&alertId=r4"), "/perps/position/BTC?action=add-margin&alertId=r4")
         XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/predictions/event/42?action=trade&side=1"), "/predictions/event/42?action=trade&side=1")
         XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/history?filter=pending&view=list"), "/history?filter=pending&view=list")
+        XCTAssertEqual(
+            PushAlertsLogic.sanitizeAlertRoute("/perps/market/kPEPE?action=trade&side=long"),
+            "/perps/market/kPEPE?action=trade&side=long"
+        )
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/alerts?filter=unread"), "/alerts")
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/predictions/event/42?side=long"), "/predictions/event/42")
+        XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/alerts?tab=inbox&tab=rules"), "/alerts?tab=inbox")
+        XCTAssertEqual(
+            PushAlertsLogic.sanitizeAlertRoute("/swap?to=0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd_extra"),
+            "/swap?to=0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd_extra"
+        )
     }
 
     func testSanitizeAlertRouteBlocksTraversalSchemesAndUnknownParams() {
         let blocked = [
             "",
+            "/",
+            "/alerts foo",
             "https://evil.example/alerts",
             "javascript:alert(1)",
             "//evil.example/perps",
@@ -30,6 +43,8 @@ final class PushAlertsLogicTests: XCTestCase {
             "/perps/position/%2e%2e",
             "/send?amount=100",
             "/reset-wallet",
+            "/predictions/event/bad",
+            "/predictions/position/bad",
             "/perps/market/BTC#frag",
             "/alerts\u{0000}"
         ]

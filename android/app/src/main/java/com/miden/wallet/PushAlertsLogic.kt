@@ -82,7 +82,6 @@ object PushAlertsLogic {
     )
 
     private val STATIC_ROUTES = setOf(
-        "/",
         "/me",
         "/receive",
         "/settings",
@@ -104,17 +103,14 @@ object PushAlertsLogic {
         "/token-detail/" to Regex("^[A-Za-z0-9._-]{1,80}$"),
         "/perps/market/" to Regex("^[A-Za-z0-9_-]{1,32}$"),
         "/perps/position/" to Regex("^[A-Za-z0-9_-]{1,32}$"),
-        "/predictions/event/" to Regex("^[A-Za-z0-9_-]{1,64}$"),
-        "/predictions/position/" to Regex("^[A-Za-z0-9_-]{1,64}$")
+        "/predictions/event/" to Regex("^(?:0|[1-9][0-9]{0,9})$"),
+        "/predictions/position/" to Regex("^(?:0|[1-9][0-9]{0,9})$")
     )
 
     private val ALLOWED_TABS = setOf("inbox", "rules", "settings")
-    private val ALLOWED_FILTERS = setOf("all", "unread", "urgent", "pending", "price", "prices", "perps", "predictions", "wallet")
-    private val ALLOWED_VIEWS = setOf("list")
-    private val ALLOWED_ACTIONS = setOf("add-margin", "close", "tpsl", "trade")
-    private val ALLOWED_SIDES = setOf("long", "short", "yes", "no", "0", "1")
+    private val ALLOWED_FILTERS = setOf("all", "urgent", "prices", "perps", "predictions", "wallet")
     private val SAFE_ALERT_ID = Regex("^[A-Za-z0-9_-]{1,80}$")
-    private val SAFE_TO_TOKEN = Regex("^[A-Za-z0-9._-]{1,64}$")
+    private val SAFE_TO_TOKEN = Regex("^[A-Za-z0-9._-]{1,80}$")
 
     fun resolveChannelId(explicitChannelId: String?, category: String?, severity: String?): String {
         if (!explicitChannelId.isNullOrEmpty() && CHANNELS.any { it.id == explicitChannelId }) {
@@ -162,12 +158,16 @@ object PushAlertsLogic {
             return path
         }
 
+        val seen = mutableSetOf<String>()
         val safeParams = query.split('&').mapNotNull { pair ->
             val eqIdx = pair.indexOf('=')
             if (eqIdx <= 0 || eqIdx + 1 >= pair.length) return@mapNotNull null
             val key = pair.substring(0, eqIdx)
             val value = pair.substring(eqIdx + 1)
-            if (isAllowedQueryParam(key, value)) "$key=$value" else null
+            if (!seen.contains(key) && isAllowedQueryParam(path, key, value)) {
+                seen.add(key)
+                "$key=$value"
+            } else null
         }
 
         return if (safeParams.isEmpty()) path else "$path?${safeParams.joinToString("&")}"
@@ -186,15 +186,17 @@ object PushAlertsLogic {
         return false
     }
 
-    private fun isAllowedQueryParam(key: String, value: String): Boolean = when (key) {
-        "tab" -> ALLOWED_TABS.contains(value)
-        "filter" -> ALLOWED_FILTERS.contains(value)
-        "view" -> ALLOWED_VIEWS.contains(value)
-        "action" -> ALLOWED_ACTIONS.contains(value)
-        "side" -> ALLOWED_SIDES.contains(value)
-        "alertId" -> SAFE_ALERT_ID.matches(value)
-        "to" -> SAFE_TO_TOKEN.matches(value)
-        else -> false
+    private fun isAllowedQueryParam(path: String, key: String, value: String): Boolean {
+        val alertId = SAFE_ALERT_ID.matches(value)
+        if (path == "/alerts") return (key == "tab" && ALLOWED_TABS.contains(value)) || (key == "filter" && ALLOWED_FILTERS.contains(value))
+        if (path == "/history") return (key == "filter" && value == "pending") || (key == "view" && value == "list") || (key == "alertId" && alertId)
+        if (path.startsWith("/token-detail/")) return (key == "action" && value == "trade") || (key == "alertId" && alertId)
+        if (path == "/swap") return (key == "to" && SAFE_TO_TOKEN.matches(value)) || (key == "alertId" && alertId)
+        if (path.startsWith("/perps/market/")) return (key == "action" && value == "trade") || (key == "side" && value in setOf("long", "short")) || (key == "alertId" && alertId)
+        if (path.startsWith("/perps/position/")) return (key == "action" && value in setOf("add-margin", "close", "tpsl")) || (key == "alertId" && alertId)
+        if (path.startsWith("/predictions/event/")) return (key == "action" && value == "trade") || (key == "side" && value in setOf("0", "1")) || (key == "alertId" && alertId)
+        if (path.startsWith("/predictions/position/")) return key == "alertId" && alertId
+        return false
     }
 
     fun extractFromIntent(intent: Intent?): PushAlertsActionEvent? {
