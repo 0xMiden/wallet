@@ -5,10 +5,25 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { PageActiveContext, TabActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { initMobileBackHandler } from 'lib/mobile/back-handler';
+import { isMobile } from 'lib/platform';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
 import { MarketsRoot } from './MarketsRoot';
+
+const mockRegisterAppListener = jest.fn();
+jest.mock('@capacitor/app', () => ({
+  App: {
+    addListener: (...args: unknown[]) => mockRegisterAppListener(...args),
+    minimizeApp: jest.fn()
+  }
+}));
+
+jest.mock('lib/platform', () => {
+  const actual = jest.requireActual('lib/platform');
+  return { ...actual, isMobile: jest.fn(actual.isMobile) };
+});
 
 class StubDOMMatrixReadOnly {
   a = 1;
@@ -120,6 +135,29 @@ jest.mock('screens/predictions/PredictionsRoot', () => ({
 }));
 
 describe('MarketsRoot', () => {
+  it('closes active Markets search before mobile Back can leave the page', async () => {
+    let pressBack: (() => void) | undefined;
+    mockRegisterAppListener.mockImplementation((event: string, callback: () => void) => {
+      if (event === 'backButton') pressBack = callback;
+      return Promise.resolve({ remove: jest.fn() });
+    });
+    jest.mocked(isMobile).mockReturnValue(true);
+    try {
+      await initMobileBackHandler();
+      expect(pressBack).toBeDefined();
+
+      render(<MarketsRoot routePath="/markets" />);
+      fireEvent.click(screen.getByTestId('markets-search-toggle'));
+      expect(screen.getByTestId('markets-root')).toHaveAttribute('data-markets-search-active', 'true');
+      act(() => pressBack?.());
+
+      expect(screen.getByTestId('markets-root')).not.toHaveAttribute('data-markets-search-active');
+      expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
+    } finally {
+      jest.mocked(isMobile).mockImplementation(jest.requireActual('lib/platform').isMobile);
+    }
+  });
+
   const prevDOMMatrix = (globalThis as Record<string, unknown>).DOMMatrixReadOnly;
 
   beforeAll(() => {
@@ -292,6 +330,26 @@ describe('MarketsRoot', () => {
     expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
   });
 
+  it.each(['perps', 'predictions'] as const)(
+    'resets an already active Pulse scroller when re-tapping Markets from /%s',
+    initialLens => {
+      const { container } = render(<MarketsRoot initialLens={initialLens} routePath={`/${initialLens}`} />);
+      expect(screen.getByTestId('markets-lens-rail')).toHaveAttribute('data-active-lens', initialLens);
+      fireEvent.click(screen.getByTestId('markets-lens-pulse'));
+      expect(screen.getByTestId('markets-lens-rail')).toHaveAttribute('data-active-lens', 'pulse');
+
+      const pulsePane = container.querySelector('[data-markets-pane="pulse"]') as HTMLElement;
+      Object.defineProperty(pulsePane, 'scrollHeight', { value: 1200, configurable: true });
+      Object.defineProperty(pulsePane, 'clientHeight', { value: 600, configurable: true });
+      pulsePane.scrollTop = 260;
+
+      act(() => window.dispatchEvent(new CustomEvent('markets-tab-reset')));
+
+      expect(screen.getByTestId('markets-lens-rail')).toHaveAttribute('data-active-lens', 'pulse');
+      expect(pulsePane.scrollTop).toBe(0);
+    }
+  );
+
   it('preserves active lens scrollTop across MarketsRoot search toggle without applying pre-layout hidden class', () => {
     mockCatalog.perpsAvailable = true;
     mockCatalog.predictionsAvailable = true;
@@ -323,6 +381,8 @@ describe('MarketsRoot', () => {
     fireEvent.click(screen.getByTestId('markets-search-toggle'));
     expect(panesContainer).not.toHaveClass('hidden');
     expect(panesContainer.style.display).toBe('none');
+
+    backingScrollTop = 0;
 
     fireEvent.click(screen.getByTestId('markets-search-toggle'));
     expect(panesContainer.style.display).toBe('');
@@ -435,6 +495,7 @@ describe('MarketsRoot', () => {
     renderOverrides.length = 0;
     fireEvent.click(screen.getByTestId('markets-search-toggle'));
     expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
+    expect(renderOverrides).not.toHaveLength(0);
     expect(renderOverrides.every(ov => ov?.pathname === '/markets' && ov.lens === 'perps')).toBe(true);
     view1.unmount();
 
@@ -470,6 +531,30 @@ describe('MarketsRoot', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
     cmdView.unmount();
+  });
+
+  it('preserves the active Command Markets search during composing Escape', () => {
+    render(
+      <FlowPresentationProvider value="command">
+        <MarketsRoot routePath="/markets" />
+      </FlowPresentationProvider>
+    );
+    fireEvent.keyDown(window, { key: '/' });
+    const input = screen.getByTestId('markets-search-input');
+    fireEvent.change(input, { target: { value: 'btc' } });
+    expect(input).toHaveValue('btc');
+
+    fireEvent.keyDown(window, { key: 'Escape', isComposing: true });
+    expect(input).toHaveValue('btc');
+
+    fireEvent.keyDown(window, { key: 'Escape', keyCode: 229 });
+    expect(input).toHaveValue('btc');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(input).toHaveValue('');
+    expect(screen.getByTestId('markets-search-overlay')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
   });
 
   it('re-syncs routeLensOverride after store resetOnLock/resetPrefs and avoids unmounting PerpsRoot on TabLayout revisits', () => {

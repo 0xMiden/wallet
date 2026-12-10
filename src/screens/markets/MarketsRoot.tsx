@@ -18,6 +18,7 @@ import { selectUnifiedSearchResults } from 'lib/markets/selectors';
 import type { MarketLensId } from 'lib/markets/types';
 import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
 import { selectDisplayQuotes } from 'lib/prices/display-cache';
 import { cn } from 'lib/ui/util';
 import { PerpsRoot } from 'screens/perps/PerpsRoot';
@@ -62,6 +63,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [scrollResetCount, setScrollResetCount] = useState(0);
   const searchActive = searchOpen || searchQuery.trim().length > 0;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -119,6 +121,8 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
     [activeLens, publishRouteLens]
   );
 
+  useCloseOnBack(searchActive, () => updateSearch(false, ''));
+
   // Sync explicit route lenses on mount/revisit and publish active route lens override for PageRouter PerpsRuntimeProvider
   const routeLensOverrideCleared = routeLensOverride === null;
   useLayoutEffect(() => {
@@ -159,7 +163,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
     };
   }, [routePath, setRouteLensOverride]);
 
-  // Tab reset listener (re-tapping active Markets BottomNav tab resets search and returns to default lens)
+  // Tab reset listener (re-tapping active Markets BottomNav tab resets search, scroll, and the default lens)
   useEffect(() => {
     const onReset = () => {
       const defaultLens = availableIds.includes('pulse') ? 'pulse' : 'spot';
@@ -168,6 +172,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       setLocalLens(defaultLens);
       setStoredLens(defaultLens);
       publishRouteLens(defaultLens, false);
+      setScrollResetCount(count => count + 1);
     };
     window.addEventListener(MARKETS_TAB_RESET_EVENT, onReset);
     return () => window.removeEventListener(MARKETS_TAB_RESET_EVENT, onReset);
@@ -249,6 +254,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
   useEffect(() => {
     if (!isCommand || !tabActive || !pageActive) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (hasForegroundDialog(rootRef.current)) return;
       const target = e.target as HTMLElement | null;
       const inInput =
@@ -454,7 +460,12 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
           onShowAllVenues={multiLens ? () => selectLens('pulse') : undefined}
         />
       )}
-      <MarketLensPanes panes={panes} activeLens={activeLens} searchActive={searchActive} />
+      <MarketLensPanes
+        panes={panes}
+        activeLens={activeLens}
+        searchActive={searchActive}
+        scrollResetCount={scrollResetCount}
+      />
     </div>
   );
 };

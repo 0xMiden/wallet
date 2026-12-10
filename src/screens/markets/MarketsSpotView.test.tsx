@@ -71,6 +71,15 @@ describe('MarketsSpotView', () => {
     expect(navigate).toHaveBeenCalledWith('/token-detail/faucet-eth?from=markets');
   });
 
+  it('shows a small known-scale holding as nonzero in the mobile and desktop balance displays', () => {
+    const tiny = { ...ROWS[0]!, title: 'Miden Token', balance: 0.000001, balanceUsd: null };
+    render(<MarketsSpotView rows={[tiny]} />);
+
+    const row = screen.getByTestId('markets-spot-row-MIDEN');
+    expect(row).toHaveTextContent('MIDEN • 0.000001');
+    expect(row).toHaveTextContent('0.000001 MIDEN');
+  });
+
   it('redacts balance when hideBalances is enabled', () => {
     render(<MarketsSpotView rows={ROWS} hideBalances />);
     expect(screen.getAllByText(/••••••/).length).toBeGreaterThanOrEqual(1);

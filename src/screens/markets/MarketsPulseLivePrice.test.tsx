@@ -108,10 +108,9 @@ it('uses only mids from the configured Perps API and WebSocket endpoints', () =>
   expect(screen.queryByTestId('pulse-mover-perps:ETH')).not.toBeInTheDocument();
 
   act(() =>
-    usePerpsStore.getState().applyMarkets(
-      [{ ...market, markPx: '200', midPx: '200', prevDayPx: '180' }],
-      mockPerpsSource.apiUrl
-    )
+    usePerpsStore
+      .getState()
+      .applyMarkets([{ ...market, markPx: '200', midPx: '200', prevDayPx: '180' }], mockPerpsSource.apiUrl)
   );
   act(() => usePerpsStore.getState().applyMids({ ETH: '115' }, source));
   expect(screen.getByTestId('pulse-mover-perps:ETH')).toHaveTextContent('$200.00');

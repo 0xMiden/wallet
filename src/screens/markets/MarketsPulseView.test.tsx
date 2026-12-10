@@ -2,6 +2,7 @@ import React from 'react';
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
 import type { SpotMarketRow } from 'lib/markets/types';
 import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
@@ -13,6 +14,11 @@ import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import { MarketsPulseView } from './MarketsPulseView';
+
+jest.mock('react-i18next', () => {
+  const t = (key: string) => key;
+  return { useTranslation: () => ({ t }) };
+});
 
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn()
@@ -164,6 +170,40 @@ describe('MarketsPulseView', () => {
     useMarketsWatchlistStore.getState().resetPrefs();
   });
 
+  it('does not replace a newer watchlist snapshot while Pulse is inactive', async () => {
+    useMarketsWatchlistStore.setState({
+      hydrated: true,
+      storageKey: buildWatchlistStorageKey('acct-pulse-test', getEffectiveNetworkName()),
+      items: [
+        {
+          key: 'spot:faucet-eth',
+          kind: 'spot',
+          id: 'faucet-eth',
+          addedAt: 1,
+          snapshot: { title: 'Ethereum', priceText: '$4,200' }
+        }
+      ]
+    });
+
+    const pulse = (
+      <MarketsPulseView
+        spotRows={SPOT}
+        perpsMarkets={[]}
+        predictionMarkets={[]}
+        perpsAvailable={false}
+        predictionsAvailable={false}
+        onSelectLens={jest.fn()}
+      />
+    );
+    const { rerender } = render(<PageActiveContext.Provider value={false}>{pulse}</PageActiveContext.Provider>);
+
+    expect(useMarketsWatchlistStore.getState().items[0]?.snapshot?.priceText).toBe('$4,200');
+    rerender(<PageActiveContext.Provider value={true}>{pulse}</PageActiveContext.Provider>);
+    await waitFor(() => {
+      expect(useMarketsWatchlistStore.getState().items[0]?.snapshot?.priceText).toBe('$3,500.00');
+    });
+  });
+
   it('seeds starter watchlist in 1 tap and hides restricted venues when unavailable', async () => {
     const onSelectLens = jest.fn();
     render(
@@ -235,6 +275,51 @@ describe('MarketsPulseView', () => {
 
     fireEvent.click(screen.getByTestId('pulse-featured-prediction-open'));
     expect(navigate).toHaveBeenCalledWith('/predictions/event/101');
+  });
+
+  it('keeps a Top Mover visible when its saved row is outside the collapsed watchlist', () => {
+    useMarketsWatchlistStore.setState({
+      hydrated: true,
+      storageKey: buildWatchlistStorageKey('acct-pulse-test', getEffectiveNetworkName()),
+      items: [
+        { key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 1 },
+        { key: 'spot:faucet-miden', kind: 'spot', id: 'faucet-miden', addedAt: 2 },
+        { key: 'perps:BTC', kind: 'perps', id: 'BTC', addedAt: 3 },
+        { key: 'predictions:101', kind: 'predictions', id: '101', addedAt: 4 },
+        { key: 'perps:FARTCOIN', kind: 'perps', id: 'FARTCOIN', addedAt: 5 }
+      ]
+    });
+    render(
+      <MarketsPulseView
+        spotRows={[
+          ...SPOT,
+          {
+            ...SPOT[3]!,
+            tokenId: 'faucet-doge',
+            canonicalTokenId: 'faucet-doge',
+            symbol: 'DOGE',
+            title: 'Dogecoin',
+            priceSymbol: 'DOGE',
+            change24hPct: 1
+          }
+        ]}
+        perpsMarkets={PERPS}
+        predictionMarkets={PREDICTIONS}
+        perpsAvailable
+        predictionsAvailable
+        onSelectLens={jest.fn()}
+      />
+    );
+
+    expect(screen.queryByTestId('pulse-watchlist-row-perps:FARTCOIN')).not.toBeInTheDocument();
+    expect(screen.getByTestId('pulse-mover-perps:FARTCOIN')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('pulse-watchlist-show-all'));
+    expect(screen.getByTestId('pulse-watchlist-row-perps:FARTCOIN')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulse-mover-perps:FARTCOIN')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('pulse-watchlist-show-all'));
+    expect(screen.getByTestId('pulse-mover-perps:FARTCOIN')).toBeInTheDocument();
   });
 
   it('safely sorts featured prediction with invalid volumes and avoids 0c/NaNc or negative pill on missing quotes', () => {
