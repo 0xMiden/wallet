@@ -3,9 +3,10 @@
  * transfer (`funding-authorized`, with the hash of the signed transfer), and the workflow uploads that record before
  * the spec broadcasts it. The next run restores the newest record and first finishes what it holds:
  *
- * - `funding-authorized`: the transfer may or may not be on chain. The chain decides: mined → `funded`; the nonce
- *   used by another mined transaction → `unspent`; the nonce still free → it stays blocking, because the signed
- *   transfer can still be included. Any transaction of the key at that nonce on that chain releases it.
+ * - `funding-authorized`: the transfer may or may not be on chain. The chain decides: mined, or the nonce used and the
+ *   leg amount at the relay address → `funded`; the nonce used, too little at the relay address and still no receipt
+ *   on a second read → `unspent`; the nonce still free → it stays blocking, because the signed transfer can still be
+ *   included. Any transaction of the key at that nonce on that chain releases it.
  * - `funded`: the funds are at the relay address, and no batch moved them. The wallet cannot send them back from the
  *   relay address: the only way out is the bridge. Recovery opens the deposit-address form again and finishes the
  *   bridge.
@@ -343,27 +344,29 @@ export function carryDepositAddressCheckpoint(
 
 /**
  * The state of a `funding-authorized` leg on chain. `receipt` is the receipt status of the recorded hash (`missing`
- * when the chain has none); the nonces are the latest and pending transaction counts of the funder.
- * - a successful receipt: `funded`;
- * - a reverted receipt, or no receipt while another mined transaction used the nonce: `unspent`;
+ * when the chain has none), `confirmReceipt` a second read of it taken after the balance; `latestNonce` is the latest
+ * transaction count of the funder; `relayBalance` is the balance of the leg's token at the relay address and `amount`
+ * is the amount of the leg. A public RPC answers from several nodes, and a lagging one can miss a mined receipt.
+ * - a successful receipt on either read: `funded`;
+ * - a reverted receipt: `unspent`;
+ * - no receipt while the nonce is used: `funded` when the relay address holds at least the amount, else `unspent`
+ *   (another mined transaction used the nonce);
  * - no receipt while the nonce is not used: `pending` (the signed transfer can still be included, even when no node
  *   holds it as pending; read again later, send nothing new).
- * Read the nonces before the receipt, so that a transfer mined between the two reads is seen as `funded`.
+ * Read the nonces, then the receipt, then the balance, then the receipt again.
  */
 export function fundingDisposition(args: {
   receipt: 'success' | 'reverted' | 'missing';
+  confirmReceipt: 'success' | 'reverted' | 'missing';
   nonce: number;
   latestNonce: number;
-  pendingNonce: number;
+  relayBalance: bigint;
+  amount: bigint;
 }): 'funded' | 'unspent' | 'pending' {
-  switch (args.receipt) {
-    case 'success':
-      return 'funded';
-    case 'reverted':
-      return 'unspent';
-    case 'missing':
-      return args.latestNonce > args.nonce ? 'unspent' : 'pending';
-  }
+  if (args.receipt === 'success' || args.confirmReceipt === 'success') return 'funded';
+  if (args.receipt === 'reverted' || args.confirmReceipt === 'reverted') return 'unspent';
+  if (args.latestNonce <= args.nonce) return 'pending';
+  return args.relayBalance >= args.amount ? 'funded' : 'unspent';
 }
 
 /**

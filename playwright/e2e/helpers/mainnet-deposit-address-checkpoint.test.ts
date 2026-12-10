@@ -169,16 +169,23 @@ describe('parseDepositAddressCheckpoint', () => {
 });
 
 type FundingCase = [Parameters<typeof fundingDisposition>[0], ReturnType<typeof fundingDisposition>];
+const AMOUNT = 2_000_000n;
+const used = { nonce: 7, latestNonce: 8, amount: AMOUNT };
 const FUNDING_CASES: FundingCase[] = [
-  [{ receipt: 'success', nonce: 7, latestNonce: 8, pendingNonce: 8 }, 'funded'],
-  [{ receipt: 'reverted', nonce: 7, latestNonce: 8, pendingNonce: 8 }, 'unspent'],
-  [{ receipt: 'missing', nonce: 7, latestNonce: 8, pendingNonce: 8 }, 'unspent'],
-  [{ receipt: 'missing', nonce: 7, latestNonce: 7, pendingNonce: 7 }, 'pending'],
-  [{ receipt: 'missing', nonce: 7, latestNonce: 7, pendingNonce: 8 }, 'pending']
+  [{ ...used, receipt: 'success', confirmReceipt: 'missing', relayBalance: 0n }, 'funded'],
+  [{ ...used, receipt: 'missing', confirmReceipt: 'success', relayBalance: 0n }, 'funded'],
+  [{ ...used, receipt: 'reverted', confirmReceipt: 'reverted', relayBalance: AMOUNT }, 'unspent'],
+  // A lagging node can miss a mined receipt: the funds at the relay address decide, and else a second read.
+  [{ ...used, receipt: 'missing', confirmReceipt: 'missing', relayBalance: AMOUNT }, 'funded'],
+  [{ ...used, receipt: 'missing', confirmReceipt: 'missing', relayBalance: AMOUNT - 1n }, 'unspent'],
+  [{ ...used, receipt: 'missing', confirmReceipt: 'missing', relayBalance: 0n }, 'unspent'],
+  // A free nonce: the signed transfer can still be included.
+  [{ ...used, latestNonce: 7, receipt: 'missing', confirmReceipt: 'missing', relayBalance: 0n }, 'pending'],
+  [{ ...used, latestNonce: 7, receipt: 'missing', confirmReceipt: 'missing', relayBalance: AMOUNT }, 'pending']
 ];
 
 describe('the recovery dispositions', () => {
-  it.each(FUNDING_CASES)('reads %j as %s', (args, expected) => {
+  it.each(FUNDING_CASES)('reads %p as %s', (args, expected) => {
     expect(fundingDisposition(args)).toBe(expected);
   });
 

@@ -356,11 +356,16 @@ test('bridges one inbound leg of each relay route through the deposit address', 
       // In this order: a transfer mined between the reads then has a receipt, and is not taken for a replaced one.
       const nonces = await readNonces(access, funder);
       const receipt = await readReceiptStatus(access, hash);
+      const relayBalance = await readTokenBalance(access, open.token.address, relayAddress);
+      // A second read: a lagging node of the public RPC can miss a mined receipt that another node has.
+      const confirmReceipt = await readReceiptStatus(access, hash);
       const disposition = fundingDisposition({
         receipt,
+        confirmReceipt,
         nonce: open.funding.nonce,
         latestNonce: nonces.latest,
-        pendingNonce: nonces.pending
+        relayBalance,
+        amount: BigInt(open.amountBaseUnits)
       });
       switch (disposition) {
         case 'pending':
@@ -466,6 +471,14 @@ test('bridges one inbound leg of each relay route through the deposit address', 
       night.skipped = [...(night.skipped ?? []), { route: leg.route, reason }];
       record();
     };
+    // First, before any other reason to skip: no unsettled leg is left, so a balance at the relay address is one that
+    // no leg tracks, and the night fails on it.
+    const residueBefore = await readTokenBalance(access, leg.token.address, relayAddress);
+    if (residueBefore !== 0n) {
+      entry.problems = [`${residueBefore} base units that no leg tracks are at the relay address`];
+      skip('the relay address already holds the token');
+      continue;
+    }
     const worst = worstCaseLegLoss(leg.route, leg.chainId, relay.mode);
     if (worst > allowance - reserved) {
       skip('the loss allowance left does not cover the worst case of the leg');
@@ -491,14 +504,7 @@ test('bridges one inbound leg of each relay route through the deposit address', 
       skip('the EVM key has a pending transaction on the chain');
       continue;
     }
-    const [funds, residueBefore] = await Promise.all([
-      readTokenBalance(access, leg.token.address, funder),
-      readTokenBalance(access, leg.token.address, relayAddress)
-    ]);
-    if (residueBefore !== 0n) {
-      skip('the relay address already holds the token');
-      continue;
-    }
+    const funds = await readTokenBalance(access, leg.token.address, funder);
     if (funds < leg.amountBaseUnits) {
       skip('the EVM key holds less than the amount');
       continue;
