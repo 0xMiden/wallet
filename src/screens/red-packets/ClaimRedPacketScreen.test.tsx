@@ -9,8 +9,11 @@ jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
 let mockNetworkId = 'testnet';
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: '0xclaimer' }),
-  useNetwork: () => ({ id: mockNetworkId, name: mockNetworkId })
+  useNetwork: () => ({ id: mockNetworkId, name: mockNetworkId }),
+  useAllTokensBaseMetadata: () => ({})
 }));
+
+jest.mock('app/hooks/useNativeFeeFaucetId', () => () => '0xmiden');
 
 const mockQueueClaim = jest.fn();
 const mockInspectAvailability = jest.fn(async (..._args: unknown[]) => ({

@@ -448,6 +448,58 @@ describe('claim-links binary payload codec & URL parser', () => {
     expect(sanitizeClaimMemo('Visit https://evil.com/claim or www.phish.xyz now!')).toBe('Visit or now!');
     expect(sanitizeClaimMemo('Free airdrop at scam-drop.click <script>')).toBe('Free airdrop at script');
     expect(sanitizeClaimMemo('Lunar\u0007\u202E Gift\n2026')).toBe('Lunar Gift 2026');
+
+    const withBidiSym = encodeClaimPayload({
+      mode: 'group',
+      network: 'testnet',
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 1,
+      reclaimHeight: 0,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      amounts: [10n],
+      keyBytes: KEY,
+      previewSymbol: 'U\u202ESx',
+      previewDecimals: 6
+    });
+    expect(decodeClaimPayload(withBidiSym).previewSymbol).toBe('U Sx');
+
+    const emptySymInput = encodeClaimPayload({
+      mode: 'group',
+      network: 'testnet',
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 1,
+      reclaimHeight: 0,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      amounts: [10n],
+      keyBytes: KEY,
+      previewSymbol: '\u202E<>',
+      previewDecimals: 6
+    });
+    expect(decodeClaimPayload(emptySymInput).previewSymbol).toBeUndefined();
+
+    // Manually forged 5-byte payload symbol consisting only of BiDi + HTML brackets -> rejected on decode
+    const forgedBidiBase = encodeClaimPayload({
+      mode: 'group',
+      network: 'testnet',
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 1,
+      reclaimHeight: 0,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      amounts: [10n],
+      keyBytes: KEY,
+      previewSymbol: 'MIDEN',
+      previewDecimals: 6
+    });
+    const forgedBidiBytes = forgedBidiBase.slice();
+    // Group equal split: header(4)+created(4)+reclaim(4)+sender(15)+faucet(15)+amount(8)+key(16)+dec(1)+symLen(1) = 68..73
+    forgedBidiBytes.set([0xe2, 0x80, 0xae, 0x3c, 0x3e], 68);
+    expect(() => decodeClaimPayload(withCrc(forgedBidiBytes))).toThrow(ClaimPacketPayloadError);
   });
 
   it('redacts claim link secrets in text and logs', () => {

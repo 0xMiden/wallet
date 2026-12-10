@@ -45,8 +45,29 @@ jest.mock('lib/miden/claim-links/lifecycle', () => ({
 }));
 
 jest.mock('./ShareRedPacketSheet', () => ({
-  ShareRedPacketSheet: ({ open, shareUrls }: { open: boolean; shareUrls: string[] }) =>
-    open ? <div data-testid="mock-share-sheet">{shareUrls.join(',')}</div> : null
+  ShareRedPacketSheet: ({
+    open,
+    shareUrls,
+    amount,
+    decimals,
+    symbol
+  }: {
+    open: boolean;
+    shareUrls: string[];
+    amount?: bigint;
+    decimals?: number;
+    symbol?: string;
+  }) =>
+    open ? (
+      <div
+        data-testid="mock-share-sheet"
+        data-amount={amount?.toString() ?? ''}
+        data-decimals={decimals === undefined ? '' : String(decimals)}
+        data-symbol={symbol ?? ''}
+      >
+        {shareUrls.join(',')}
+      </div>
+    ) : null
 }));
 
 jest.mock('components/ui/SubPageLayout', () => ({
@@ -66,6 +87,17 @@ jest.mock('app/icons/v2', () => ({
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, vars?: Record<string, unknown>) => `${key}:${JSON.stringify(vars ?? {})}` })
 }));
+
+jest.mock('lib/miden/front', () => ({
+  useAllTokensBaseMetadata: () => ({
+    '0xtst': { decimals: 8, symbol: 'TST', name: 'Test Token' },
+    '0xunknown': { decimals: 6, symbol: 'Unknown', name: 'Unknown', scaleIsUnknown: true }
+  })
+}));
+
+jest.mock('app/hooks/useNativeFeeFaucetId', () => () => '0xmiden');
+
+jest.mock('@capacitor/app', () => ({}));
 
 import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import { WalletMessageType } from 'lib/shared/types';
@@ -304,5 +336,45 @@ describe('RedPacketsScreen', () => {
     await waitFor(() => expect(second.getByTestId('red-packets-error')).toBeInTheDocument());
     expect(order).toEqual(['wasm-ready', 'rpc-new', 'rpc-free']);
     second.unmount();
+  });
+
+  it('resolves restored 8-decimal packet scale and withholds unknown-scale amounts', async () => {
+    mockSyncClaimPacketStatuses.mockResolvedValueOnce([
+      {
+        ...PACKETS[0]!,
+        packId: 'pack-restored-8dec',
+        faucetId: '0xtst',
+        totalAmount: '100000000',
+        displaySymbol: 'TST',
+        displayDecimals: undefined
+      },
+      {
+        ...PACKETS[0]!,
+        packId: 'pack-unknown-scale',
+        faucetId: '0xunknown',
+        totalAmount: '5000000',
+        displaySymbol: 'MYST',
+        displayDecimals: undefined
+      }
+    ]);
+    const scaleView = render(<RedPacketsScreen />);
+    await waitFor(() => expect(scaleView.getByTestId('packet-card-pack-restored-8dec')).toHaveTextContent('1 TST'));
+    expect(scaleView.getByTestId('packet-card-pack-restored-8dec')).not.toHaveTextContent('100 TST');
+    const unknownCard = scaleView.getByTestId('packet-card-pack-unknown-scale');
+    expect(unknownCard).toHaveTextContent('MYST');
+    expect(unknownCard).not.toHaveTextContent('5 MYST');
+
+    mockIntercomRequest.mockResolvedValueOnce({
+      type: WalletMessageType.GetClaimPacketSecretResponse,
+      bundle: { packId: 'pack-unknown-scale' }
+    });
+    fireEvent.click(scaleView.getByTestId('share-packet-pack-unknown-scale'));
+    await waitFor(() => {
+      const sheet = scaleView.getByTestId('mock-share-sheet');
+      expect(sheet).toHaveAttribute('data-amount', '');
+      expect(sheet).toHaveAttribute('data-decimals', '');
+      expect(sheet).toHaveAttribute('data-symbol', 'MYST');
+    });
+    scaleView.unmount();
   });
 });

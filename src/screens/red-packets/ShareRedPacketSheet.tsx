@@ -6,6 +6,9 @@ import { Icon, IconName } from 'app/icons/v2';
 import { QRCode } from 'components/QRCode';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Notice } from 'components/ui/Notice';
+import { TokenAmount } from 'components/ui/TokenAmount';
+import { formatAmountDisplay } from 'lib/i18n/amount-display';
+import { sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import {
   type RedPacketShareAvailability,
   type RedPacketShareChannel,
@@ -15,14 +18,14 @@ import {
 import type { ClaimPacketMode } from 'lib/miden/claim-links/types';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
-import { formatSanitizedMemo } from './format';
-
 export interface ShareRedPacketSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   packId?: string;
   shareUrls: readonly string[];
   mode: ClaimPacketMode;
+  amount?: bigint;
+  decimals?: number;
   amountDisplay?: string;
   symbol?: string;
   memo?: string;
@@ -45,6 +48,8 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
   packId,
   shareUrls,
   mode,
+  amount,
+  decimals,
   amountDisplay,
   symbol,
   memo,
@@ -65,7 +70,11 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
   const availability = useMemo(() => (open ? detectAvailableShareChannels() : DEFAULT_AVAILABILITY), [open]);
 
   const activeUrl = useMemo(() => shareUrls[selectedIndex] ?? shareUrls[0] ?? '', [shareUrls, selectedIndex]);
-  const safeMemo = useMemo(() => formatSanitizedMemo(memo), [memo]);
+  const safeMemo = useMemo(() => sanitizeClaimMemo(memo), [memo]);
+  const formattedAmountDisplay = useMemo(
+    () => (amount !== undefined && decimals !== undefined ? formatAmountDisplay(amount, { decimals }) : amountDisplay),
+    [amount, decimals, amountDisplay]
+  );
 
   const handleShare = async (channel: RedPacketShareChannel) => {
     if (!activeUrl) return;
@@ -80,7 +89,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
         url: activeUrl,
         packId,
         slotIndex: selectedIndex,
-        amountDisplay,
+        amountDisplay: formattedAmountDisplay,
         symbol,
         memo: safeMemo,
         slotCount,
@@ -100,7 +109,14 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
     }
   };
 
-  const headline = amountDisplay && symbol ? `${amountDisplay} ${symbol}` : t('redPacketsSealedGiftFallback');
+  const headline =
+    amount !== undefined && decimals !== undefined ? (
+      <TokenAmount amount={amount} decimals={decimals} symbol={symbol} />
+    ) : formattedAmountDisplay && symbol ? (
+      `${formattedAmountDisplay} ${symbol}`
+    ) : (
+      t('redPacketsSealedGiftFallback')
+    );
 
   const channels: { id: RedPacketShareChannel; label: string; visible: boolean; icon: IconName }[] = [
     { id: 'imessage', label: t('redPacketsShareIMessage'), visible: availability.imessage, icon: IconName.Share },

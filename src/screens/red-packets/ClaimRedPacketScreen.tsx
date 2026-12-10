@@ -3,16 +3,18 @@ import React, { FC, useEffect, useMemo, useState, useSyncExternalStore } from 'r
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
+import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { TokenAmount } from 'components/ui/TokenAmount';
 import {
   ClaimPacketAlreadyClaimedError,
   ClaimPacketExpiredError,
   ClaimPacketSpentError
 } from 'lib/miden/claim-links/errors';
-import { parseClaimLinkUrl, redactClaimUrl } from 'lib/miden/claim-links/payload';
+import { parseClaimLinkUrl, redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import {
   clearPendingClaimLink,
   getPendingClaimLink,
@@ -24,17 +26,19 @@ import {
   queueClaimRedPacketTransaction,
   type ClaimPacketAvailability
 } from 'lib/miden/claim-links/queue';
-import { useAccount, useNetwork } from 'lib/miden/front';
+import { useAccount, useAllTokensBaseMetadata, useNetwork } from 'lib/miden/front';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
-import { formatPayloadHeadline, formatSanitizedMemo, isPacketNetworkMismatch } from './format';
+import { isPacketNetworkMismatch, resolvePayloadAmountDisplay } from './format';
 
 export const ClaimRedPacketScreen: FC = () => {
   const { t } = useTranslation();
   const account = useAccount();
   const network = useNetwork();
+  const allTokensMetadata = useAllTokensBaseMetadata();
+  const nativeFeeFaucetId = useNativeFeeFaucetId() ?? null;
   const pending = useSyncExternalStore(subscribePendingClaimLink, getPendingClaimLink, getPendingClaimLink);
 
   const [rawInput, setRawInput] = useState(() => pending?.url ?? '');
@@ -125,8 +129,10 @@ export const ClaimRedPacketScreen: FC = () => {
     }
   };
 
-  const headline = parsedPayload ? (formatPayloadHeadline(parsedPayload) ?? t('redPacketsSealedGiftFallback')) : null;
-  const safeMemo = parsedPayload ? formatSanitizedMemo(parsedPayload.memo) : undefined;
+  const previewAmount = parsedPayload
+    ? resolvePayloadAmountDisplay(parsedPayload, allTokensMetadata, nativeFeeFaucetId)
+    : null;
+  const safeMemo = parsedPayload ? sanitizeClaimMemo(parsedPayload.memo) : undefined;
 
   return (
     <SubPageLayout
@@ -191,7 +197,15 @@ export const ClaimRedPacketScreen: FC = () => {
               transition={{ duration: 0.2 }}
               className="mt-2 font-heading text-2xl font-extrabold text-pure-white"
             >
-              {headline}
+              {previewAmount ? (
+                <TokenAmount
+                  amount={previewAmount.amount}
+                  decimals={previewAmount.decimals}
+                  symbol={previewAmount.symbol}
+                />
+              ) : (
+                t('redPacketsSealedGiftFallback')
+              )}
             </motion.div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-amber-100/90">
               <span>

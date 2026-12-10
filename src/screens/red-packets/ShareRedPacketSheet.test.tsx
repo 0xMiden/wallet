@@ -124,18 +124,23 @@ describe('ShareRedPacketSheet', () => {
         onOpenChange={jest.fn()}
         shareUrls={['https://bread.miden.xyz/claim#v=1&p=one']}
         mode="group"
-        amountDisplay="5"
+        amount={5_000_000n}
+        decimals={6}
         symbol="USDCx"
         memo="Lucky gift https://evil.example now"
         slotCount={1}
       />
     );
 
+    expect(screen.getByText('5 USDCx')).toBeInTheDocument();
     expect(screen.getByText('"Lucky gift now"')).toBeInTheDocument();
     mockShareRedPacket.mockResolvedValueOnce({ shared: true, method: 'telegram' });
     fireEvent.click(screen.getByTestId('share-channel-telegram'));
     await waitFor(() =>
-      expect(mockShareRedPacket).toHaveBeenCalledWith('telegram', expect.objectContaining({ memo: 'Lucky gift now' }))
+      expect(mockShareRedPacket).toHaveBeenCalledWith(
+        'telegram',
+        expect.objectContaining({ amountDisplay: '5', symbol: 'USDCx', memo: 'Lucky gift now' })
+      )
     );
   });
 });

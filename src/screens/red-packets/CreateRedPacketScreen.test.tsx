@@ -42,14 +42,18 @@ jest.mock('./ShareRedPacketSheet', () => ({
   ShareRedPacketSheet: ({
     open,
     shareUrls,
+    amount,
+    decimals,
     onOpenChange
   }: {
     open: boolean;
     shareUrls: string[];
+    amount?: bigint;
+    decimals?: number;
     onOpenChange: (o: boolean) => void;
   }) =>
     open ? (
-      <div data-testid="create-share-sheet">
+      <div data-testid="create-share-sheet" data-amount={amount?.toString() ?? ''} data-decimals={decimals ?? ''}>
         <span>{shareUrls.join(',')}</span>
         <button type="button" data-testid="close-create-share" onClick={() => onOpenChange(false)}>
           close
@@ -162,6 +166,8 @@ describe('CreateRedPacketScreen', () => {
         })
       );
       expect(screen.getByTestId('create-share-sheet')).toHaveTextContent('https://bread.miden.xyz/claim#v=1&p=created');
+      expect(screen.getByTestId('create-share-sheet')).toHaveAttribute('data-amount', '10000000');
+      expect(screen.getByTestId('create-share-sheet')).toHaveAttribute('data-decimals', '6');
     });
 
     fireEvent.click(screen.getByTestId('close-create-share'));
@@ -276,7 +282,7 @@ describe('CreateRedPacketScreen', () => {
         tokenId: '0xnan',
         tokenSlug: 'NAN',
         balance: Number.NaN,
-        metadata: undefined as unknown as { symbol: string; decimals: number; name: string },
+        metadata: { symbol: 'NAN', decimals: 6, name: 'NanToken' },
         fiatPrice: 0,
         change24h: 0
       }
@@ -332,5 +338,60 @@ describe('CreateRedPacketScreen', () => {
       );
     });
     dynView.unmount();
+  });
+
+  it('withholds unscaled balance in token options and blocks create when selected token scale is unknown', async () => {
+    mockBalances = [
+      {
+        tokenId: '0xunknown',
+        tokenSlug: 'MYST',
+        balance: 42,
+        metadata: { symbol: 'Unknown', decimals: 6, name: 'Unknown', scaleIsUnknown: true } as never,
+        fiatPrice: 0,
+        change24h: 0
+      }
+    ];
+    mockQueueCreate.mockClear();
+    const unknownView = render(<CreateRedPacketScreen />);
+
+    const option = screen.getByRole('option') as HTMLOptionElement;
+    expect(option.textContent).not.toContain('42');
+
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsSelectTokenError');
+    expect(mockQueueCreate).not.toHaveBeenCalled();
+    unknownView.unmount();
+
+    mockBalances = [
+      {
+        tokenId: '0xtst',
+        tokenSlug: 'TST',
+        balance: 5,
+        balanceBaseUnits: '500000000',
+        metadata: { symbol: 'TST', decimals: 8, name: 'TestToken' },
+        fiatPrice: 0,
+        change24h: 0
+      },
+      {
+        tokenId: '0xmiden',
+        tokenSlug: 'MIDEN',
+        balance: 0.0001,
+        metadata: { symbol: 'Unknown', decimals: 6, name: 'Unknown', scaleIsUnknown: true } as never,
+        fiatPrice: 0,
+        change24h: 0
+      }
+    ];
+    mockQueueCreate.mockResolvedValueOnce({
+      txId: 'tx-unscaled-fee',
+      packetRecord: { packId: 'pack-unscaled-fee' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=uf']
+    });
+    render(<CreateRedPacketScreen />);
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    await waitFor(() => {
+      expect(mockQueueCreate).toHaveBeenCalledWith(expect.objectContaining({ faucetId: '0xtst' }));
+    });
   });
 });

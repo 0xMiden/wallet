@@ -8,6 +8,7 @@ import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { stringToBigInt } from 'lib/i18n/numbers';
 import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import { MAX_CLAIM_MEMO_UTF8_BYTES, redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
@@ -21,6 +22,8 @@ import {
   useNetwork,
   type TokenBalanceData
 } from 'lib/miden/front';
+import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
+import { hasKnownScale } from 'lib/miden/metadata/scale';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
@@ -37,8 +40,10 @@ function resolveTokenBaseUnits(token: TokenBalanceData | undefined): bigint | nu
   if (typeof token.balanceBaseUnits === 'string' && /^\d+$/.test(token.balanceBaseUnits)) {
     return BigInt(token.balanceBaseUnits);
   }
+  const decimals = hasKnownScale(token.metadata) ? token.metadata?.decimals : undefined;
+  if (decimals === undefined) return null;
   try {
-    return stringToBigInt(String(token.balance), token.metadata?.decimals ?? 6);
+    return stringToBigInt(String(token.balance), decimals);
   } catch {
     return null;
   }
@@ -69,12 +74,13 @@ export const CreateRedPacketScreen: FC = () => {
     open: boolean;
     packId?: string;
     urls: string[];
-    amountDisplay: string;
+    amount?: bigint;
+    decimals?: number;
     symbol: string;
     memo: string;
     mode: ClaimPacketMode;
     slotCount: number;
-  }>({ open: false, urls: [], amountDisplay: '', symbol: '', memo: '', mode: 'group', slotCount: 1 });
+  }>({ open: false, urls: [], symbol: '', memo: '', mode: 'group', slotCount: 1 });
 
   const activeToken = useMemo(() => {
     if (selectedFaucetId) {
@@ -85,8 +91,12 @@ export const CreateRedPacketScreen: FC = () => {
   }, [balances, selectedFaucetId]);
 
   const activeFaucetId = activeToken?.tokenId ?? nativeFeeFaucetId ?? '';
-  const activeSymbol = activeToken?.metadata?.symbol ?? 'MIDEN';
-  const activeDecimals = activeToken?.metadata?.decimals ?? 6;
+  const activeMeta =
+    activeToken?.metadata ??
+    (activeFaucetId ? resolveDisplayMetadata(activeFaucetId, allTokensMetadata, nativeFeeFaucetId ?? null) : undefined);
+  const hasActiveScale = hasKnownScale(activeMeta);
+  const activeSymbol = activeMeta?.symbol ?? 'MIDEN';
+  const activeDecimals = hasActiveScale ? activeMeta?.decimals : undefined;
   const isNonNativeToken = Boolean(nativeFeeFaucetId && activeFaucetId && activeFaucetId !== nativeFeeFaucetId);
   const memoBytes = utf8ByteLength(memo);
   const memoTooLong = memoBytes > MAX_CLAIM_MEMO_UTF8_BYTES;
@@ -98,7 +108,7 @@ export const CreateRedPacketScreen: FC = () => {
     event.preventDefault();
     setErrorState(null);
 
-    if (!activeFaucetId) {
+    if (!activeFaucetId || !hasActiveScale || activeDecimals === undefined) {
       setErrorState({ id: 'redPacketsSelectTokenError', message: t('redPacketsSelectTokenError') });
       return;
     }
@@ -178,7 +188,8 @@ export const CreateRedPacketScreen: FC = () => {
         open: true,
         packId: created.packetRecord.packId,
         urls: created.shareUrls,
-        amountDisplay: amountInput.trim(),
+        amount: totalBaseUnits,
+        decimals: activeDecimals,
         symbol: activeSymbol,
         memo: safeMemo ?? '',
         mode,
@@ -232,11 +243,18 @@ export const CreateRedPacketScreen: FC = () => {
             className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
           >
             {balances.length > 0 ? (
-              balances.map(asset => (
-                <option key={asset.tokenId} value={asset.tokenId}>
-                  {`${asset.metadata?.symbol ?? asset.tokenSlug} (${asset.balance})`}
-                </option>
-              ))
+              balances.map(asset => {
+                const assetMeta =
+                  asset.metadata ?? resolveDisplayMetadata(asset.tokenId, allTokensMetadata, nativeFeeFaucetId ?? null);
+                const assetLabel = hasKnownScale(assetMeta)
+                  ? `${assetMeta.symbol} (${formatAmountDisplay(asset.balance)})`
+                  : assetMeta.symbol;
+                return (
+                  <option key={asset.tokenId} value={asset.tokenId}>
+                    {assetLabel}
+                  </option>
+                );
+              })
             ) : (
               <option value={activeFaucetId}>{activeSymbol}</option>
             )}
@@ -374,7 +392,8 @@ export const CreateRedPacketScreen: FC = () => {
         packId={shareModal.packId}
         shareUrls={shareModal.urls}
         mode={shareModal.mode}
-        amountDisplay={shareModal.amountDisplay}
+        amount={shareModal.amount}
+        decimals={shareModal.decimals}
         symbol={shareModal.symbol}
         memo={shareModal.memo || undefined}
         slotCount={shareModal.slotCount}

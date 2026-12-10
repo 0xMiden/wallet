@@ -1,21 +1,21 @@
 import type { ParsedClaimLinkPayload } from 'lib/miden/claim-links/types';
 
+import * as formatModule from './format';
 import {
   expiryBlocksFromHours,
   formatBlocksDuration,
-  formatPacketBaseUnits,
-  formatPayloadHeadline,
-  formatSanitizedMemo,
   isPacketNetworkMismatch,
   normalizeClaimPacketNetwork,
+  resolvePacketRecordAmountDisplay,
+  resolvePayloadAmountDisplay,
   summarizePacketProgress,
   utf8ByteLength
 } from './format';
 
 describe('red-packets format helpers', () => {
-  it('formats base units, UTF-8 byte lengths, and expiry block estimates', () => {
-    expect(formatPacketBaseUnits(5_000_000n, 6)).toBe('5');
-    expect(formatPacketBaseUnits(1_500_000n)).toBe('1.5');
+  it('verifies deprecated formatting wrappers are removed and computes UTF-8/expiry estimates', () => {
+    expect((formatModule as Record<string, unknown>).formatPacketBaseUnits).toBeUndefined();
+    expect((formatModule as Record<string, unknown>).formatSanitizedMemo).toBeUndefined();
     expect(utf8ByteLength('abc')).toBe(3);
     expect(utf8ByteLength('🧧')).toBe(4);
     expect(expiryBlocksFromHours(24)).toBe(17_280);
@@ -92,7 +92,7 @@ describe('red-packets format helpers', () => {
     expect(isPacketNetworkMismatch('testnet', 'custom')).toBe(true);
   });
 
-  it('formats payload headline when preview metadata is present and returns null otherwise', () => {
+  it('resolves payload and packet amount displays without inventing fallback decimals', () => {
     const base: ParsedClaimLinkPayload = {
       version: 1,
       mode: 'group',
@@ -107,14 +107,40 @@ describe('red-packets format helpers', () => {
       amounts: [2_500_000n, 2_500_000n],
       keyBytes: new Uint8Array(16)
     };
-    expect(formatPayloadHeadline(base)).toBeNull();
-    expect(formatPayloadHeadline({ ...base, previewSymbol: 'USDCx', previewDecimals: 6 })).toBe('5 USDCx');
+    expect(resolvePayloadAmountDisplay(base)).toBeNull();
+    expect(resolvePayloadAmountDisplay({ ...base, previewSymbol: 'USDCx', previewDecimals: 6 })).toEqual({
+      amount: 5_000_000n,
+      decimals: 6,
+      symbol: 'USDCx'
+    });
+    expect(resolvePayloadAmountDisplay(base, { '0x3344': { decimals: 8, symbol: 'TST', name: 'Test' } }, null)).toEqual(
+      {
+        amount: 5_000_000n,
+        decimals: 8,
+        symbol: 'TST'
+      }
+    );
+    expect(
+      resolvePacketRecordAmountDisplay(
+        {
+          faucetId: '0xunknown',
+          totalAmount: '5000000',
+          displaySymbol: 'MYST',
+          displayDecimals: undefined
+        },
+        { '0xunknown': { decimals: 6, symbol: 'Unknown', name: 'Unknown', scaleIsUnknown: true } },
+        null
+      )
+    ).toEqual({
+      amount: 5_000_000n,
+      decimals: undefined,
+      symbol: 'MYST'
+    });
     expect(formatBlocksDuration(0)).toBe('<1m');
     expect(formatBlocksDuration(6)).toBe('<1m');
     expect(formatBlocksDuration(24)).toBe('2m');
     expect(formatBlocksDuration(1440)).toBe('2h');
     expect(formatBlocksDuration(17280)).toBe('1d');
     expect(formatBlocksDuration(18720)).toBe('1d 2h');
-    expect(formatSanitizedMemo('Hi https://evil.test')).toBe('Hi');
   });
 });

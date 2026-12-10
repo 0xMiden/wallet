@@ -7,7 +7,9 @@ import { Icon, IconName } from 'app/icons/v2';
 import { useOnboardingFinishing } from 'app/onboarding-finish';
 import { useHideForegroundDappWhileOpen, useOptionalDappBrowser } from 'app/providers/DappBrowserProvider';
 import { resolveRootView } from 'app/root-view';
+import { TokenAmount } from 'components/ui/TokenAmount';
 import { OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
+import { sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import {
   clearPendingClaimLink,
   clearPendingCreateRedPacketRoute,
@@ -22,7 +24,7 @@ import { selectRedPacketsEnabled } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
 import { navigate, useLocation } from 'lib/woozie';
 
-import { formatPayloadHeadline, formatSanitizedMemo } from './format';
+import { resolvePayloadAmountDisplay } from './format';
 
 /**
  * Captures incoming claim URLs (`https://bread.miden.xyz/claim#v=1&p=...` and
@@ -84,8 +86,8 @@ export const RedPacketClaimPrompt: FC = () => {
   if (!showSealedEnvelope || !pending) return null;
 
   const { payload } = pending;
-  const headline = formatPayloadHeadline(payload) ?? t('redPacketsSealedGiftFallback');
-  const safeMemo = formatSanitizedMemo(payload.memo);
+  const previewAmount = resolvePayloadAmountDisplay(payload);
+  const safeMemo = sanitizeClaimMemo(payload.memo);
   const slotSummary =
     payload.mode === 'group' && payload.slotCount > 1
       ? t('redPacketsGroupSlotsSummary', { count: payload.slotCount })
@@ -109,7 +111,17 @@ export const RedPacketClaimPrompt: FC = () => {
             <div className="text-caption-heading font-semibold uppercase tracking-wide text-amber-100">
               {t('redPacketsSealedBadge')}
             </div>
-            <div className="truncate font-heading text-lg font-extrabold text-pure-white">{headline}</div>
+            <div className="truncate font-heading text-lg font-extrabold text-pure-white">
+              {previewAmount ? (
+                <TokenAmount
+                  amount={previewAmount.amount}
+                  decimals={previewAmount.decimals}
+                  symbol={previewAmount.symbol}
+                />
+              ) : (
+                t('redPacketsSealedGiftFallback')
+              )}
+            </div>
             <div className="text-caption text-amber-100/90">
               {slotSummary}
               {payload.feeDustPerSlot ? ` · ${t('redPacketsIncludesFeeDust')}` : ''}

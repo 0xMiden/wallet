@@ -229,7 +229,8 @@ export function encodeClaimPayload(input: Omit<ParsedClaimLinkPayload, 'version'
     throw new ClaimPacketPayloadError(`Memo exceeds ${MAX_CLAIM_MEMO_UTF8_BYTES} UTF-8 bytes`);
   }
   const hasMemo = Boolean(memoBytes && memoBytes.length > 0);
-  const symbolBytes = previewSymbol ? textEncoder.encode(previewSymbol) : undefined;
+  const sanitizedSymbol = sanitizeClaimMemo(previewSymbol);
+  const symbolBytes = sanitizedSymbol ? textEncoder.encode(sanitizedSymbol) : undefined;
   if (symbolBytes && symbolBytes.length > MAX_CLAIM_SYMBOL_UTF8_BYTES) {
     throw new ClaimPacketPayloadError(`Preview symbol exceeds ${MAX_CLAIM_SYMBOL_UTF8_BYTES} UTF-8 bytes`);
   }
@@ -382,9 +383,12 @@ export function decodeClaimPayload(bytes: Uint8Array): ParsedClaimLinkPayload {
       throw new ClaimPacketPayloadError(`Invalid preview symbol byte length: ${symbolLen}`);
     }
     try {
-      previewSymbol = textDecoder.decode(reader.readBytes(symbolLen));
+      previewSymbol = sanitizeClaimMemo(textDecoder.decode(reader.readBytes(symbolLen)));
     } catch {
       throw new ClaimPacketPayloadError('Preview symbol is not valid UTF-8');
+    }
+    if (!previewSymbol) {
+      throw new ClaimPacketPayloadError('Preview symbol is empty or invalid');
     }
   }
 

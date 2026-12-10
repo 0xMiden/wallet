@@ -2,24 +2,27 @@ import React, { FC, useCallback, useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { TokenAmount } from 'components/ui/TokenAmount';
 import { buildShareUrlsForSecretBundle } from 'lib/miden/claim-links/lifecycle';
-import { redactClaimUrl } from 'lib/miden/claim-links/payload';
+import { redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import { getClaimPacketSyncHeight, queueReclaimRedPacketTransaction } from 'lib/miden/claim-links/queue';
 import { syncClaimPacketStatuses } from 'lib/miden/claim-links/recovery';
 import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
 import { withClaimRpcClient } from 'lib/miden/claim-links/transport';
 import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
+import { useAllTokensBaseMetadata } from 'lib/miden/front';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
-import { formatBlocksDuration, formatPacketBaseUnits, formatSanitizedMemo, summarizePacketProgress } from './format';
+import { formatBlocksDuration, resolvePacketRecordAmountDisplay, summarizePacketProgress } from './format';
 import { ShareRedPacketSheet } from './ShareRedPacketSheet';
 
 type PacketTab = 'sent' | 'received';
@@ -30,6 +33,8 @@ export const RedPacketsScreen: FC = () => {
   const tRef = useRef(t);
   tRef.current = t;
   const [tab, setTab] = useState<PacketTab>('sent');
+  const allTokensMetadata = useAllTokensBaseMetadata();
+  const nativeFeeFaucetId = useNativeFeeFaucetId() ?? null;
   const [packets, setPackets] = useState<IClaimPacketRecord[]>([]);
   const [currentBlock, setCurrentBlock] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -123,6 +128,12 @@ export const RedPacketsScreen: FC = () => {
   };
 
   const visiblePackets = packets.filter(p => p.role === (tab === 'sent' ? 'sent' : 'claimed'));
+  const shareSheetData = shareModal.packet
+    ? {
+        packet: shareModal.packet,
+        ...resolvePacketRecordAmountDisplay(shareModal.packet, allTokensMetadata, nativeFeeFaucetId)
+      }
+    : null;
 
   return (
     <SubPageLayout
@@ -198,9 +209,9 @@ export const RedPacketsScreen: FC = () => {
         <div className="flex flex-col gap-3">
           {visiblePackets.map(packet => {
             const summary = summarizePacketProgress(packet.slots);
-            const displayAmount = formatPacketBaseUnits(BigInt(packet.totalAmount), packet.displayDecimals ?? 6);
-            const symbol = packet.displaySymbol ?? t('redPacketsUnknownToken');
-            const safeMemo = formatSanitizedMemo(packet.memo);
+            const resolvedDisplay = resolvePacketRecordAmountDisplay(packet, allTokensMetadata, nativeFeeFaucetId);
+            const symbol = resolvedDisplay.symbol ?? t('redPacketsUnknownToken');
+            const safeMemo = sanitizeClaimMemo(packet.memo);
             const hasRemaining = summary.unclaimed + summary.pending + summary.expired > 0;
             const canReclaim =
               packet.role === 'sent' &&
@@ -220,7 +231,17 @@ export const RedPacketsScreen: FC = () => {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="font-heading text-lg font-extrabold text-ink">{`${displayAmount} ${symbol}`}</div>
+                    <div className="font-heading text-lg font-extrabold text-ink">
+                      {resolvedDisplay.decimals !== undefined ? (
+                        <TokenAmount
+                          amount={resolvedDisplay.amount}
+                          decimals={resolvedDisplay.decimals}
+                          symbol={symbol}
+                        />
+                      ) : (
+                        symbol
+                      )}
+                    </div>
                     <div className="text-caption text-muted">
                       {t('redPacketsProgressSummary', { claimed: summary.claimed, total: summary.total })}
                     </div>
@@ -277,20 +298,18 @@ export const RedPacketsScreen: FC = () => {
         </div>
       )}
 
-      {shareModal.packet && (
+      {shareSheetData && (
         <ShareRedPacketSheet
           open={shareModal.open}
           onOpenChange={open => setShareModal(prev => ({ ...prev, open }))}
-          packId={shareModal.packet.packId}
+          packId={shareSheetData.packet.packId}
           shareUrls={shareModal.urls}
-          mode={shareModal.packet.mode}
-          amountDisplay={formatPacketBaseUnits(
-            BigInt(shareModal.packet.totalAmount),
-            shareModal.packet.displayDecimals ?? 6
-          )}
-          symbol={shareModal.packet.displaySymbol}
-          memo={formatSanitizedMemo(shareModal.packet.memo)}
-          slotCount={shareModal.packet.slotCount}
+          mode={shareSheetData.packet.mode}
+          amount={shareSheetData.decimals !== undefined ? shareSheetData.amount : undefined}
+          decimals={shareSheetData.decimals}
+          symbol={shareSheetData.symbol}
+          memo={sanitizeClaimMemo(shareSheetData.packet.memo)}
+          slotCount={shareSheetData.packet.slotCount}
         />
       )}
     </SubPageLayout>

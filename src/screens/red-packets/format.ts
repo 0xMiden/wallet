@@ -1,6 +1,13 @@
-import { formatBigInt } from 'lib/i18n/numbers';
 import { sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
-import type { ClaimPacketNetwork, IClaimPacketSlotRecord, ParsedClaimLinkPayload } from 'lib/miden/claim-links/types';
+import type {
+  ClaimPacketNetwork,
+  IClaimPacketRecord,
+  IClaimPacketSlotRecord,
+  ParsedClaimLinkPayload
+} from 'lib/miden/claim-links/types';
+import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
+import { hasKnownScale } from 'lib/miden/metadata/scale';
+import type { AssetMetadata } from 'lib/miden/metadata/types';
 
 const BLOCK_SECONDS = 5;
 const utf8Encoder = new TextEncoder();
@@ -14,8 +21,10 @@ export interface PacketProgressSummary {
   expired: number;
 }
 
-export function formatPacketBaseUnits(baseUnits: bigint, decimals = 6): string {
-  return formatBigInt(baseUnits, decimals);
+export interface ResolvedPacketAmountDisplay {
+  amount: bigint;
+  decimals: number;
+  symbol: string;
 }
 
 export function utf8ByteLength(value: string): number {
@@ -70,12 +79,44 @@ export function isPacketNetworkMismatch(payloadNetwork: ClaimPacketNetwork, wall
   return payloadNetwork !== active;
 }
 
-export function formatPayloadHeadline(payload: ParsedClaimLinkPayload): string | null {
-  if (!payload.previewSymbol || payload.previewDecimals === undefined) return null;
-  const totalBaseUnits = payload.amounts.reduce((acc, v) => acc + v, 0n);
-  return `${formatPacketBaseUnits(totalBaseUnits, payload.previewDecimals)} ${payload.previewSymbol}`;
+export function resolvePayloadAmountDisplay(
+  payload: ParsedClaimLinkPayload,
+  allTokensMetadata?: Record<string, AssetMetadata>,
+  nativeFaucetId: string | null = null
+): ResolvedPacketAmountDisplay | null {
+  const amount = payload.amounts.reduce((acc, v) => acc + v, 0n);
+  const safeSymbol = sanitizeClaimMemo(payload.previewSymbol);
+  if (safeSymbol && payload.previewDecimals !== undefined) {
+    return { amount, decimals: payload.previewDecimals, symbol: safeSymbol };
+  }
+  if (allTokensMetadata) {
+    const resolved = resolveDisplayMetadata(payload.faucetIdHex, allTokensMetadata, nativeFaucetId);
+    if (hasKnownScale(resolved)) {
+      return { amount, decimals: resolved.decimals, symbol: safeSymbol ?? resolved.symbol };
+    }
+  }
+  return null;
 }
 
-export function formatSanitizedMemo(memo?: string): string | undefined {
-  return sanitizeClaimMemo(memo);
+export function resolvePacketRecordAmountDisplay(
+  packet: Pick<IClaimPacketRecord, 'faucetId' | 'totalAmount' | 'displaySymbol' | 'displayDecimals'>,
+  allTokensMetadata?: Record<string, AssetMetadata>,
+  nativeFaucetId: string | null = null
+): { amount: bigint; decimals?: number; symbol?: string } {
+  const amount = BigInt(packet.totalAmount);
+  const safeSymbol = sanitizeClaimMemo(packet.displaySymbol);
+  if (packet.displayDecimals !== undefined && safeSymbol) {
+    return { amount, decimals: packet.displayDecimals, symbol: safeSymbol };
+  }
+  const resolved = allTokensMetadata
+    ? resolveDisplayMetadata(packet.faucetId, allTokensMetadata, nativeFaucetId)
+    : undefined;
+  if (hasKnownScale(resolved)) {
+    return {
+      amount,
+      decimals: packet.displayDecimals ?? resolved!.decimals,
+      symbol: safeSymbol ?? resolved!.symbol
+    };
+  }
+  return { amount, decimals: packet.displayDecimals, symbol: safeSymbol };
 }
