@@ -79,6 +79,36 @@ test('waits for late Predictions onboarding on a fresh burner', async ({ page })
   });
 });
 
+for (const route of [
+  { title: 'Perps order without deposit', venue: 'perps', shell: 'perps-trade', ready: 'perps-size-input' },
+  {
+    title: 'Predictions sell order',
+    venue: 'predictions',
+    shell: 'predictions-order-entry',
+    ready: 'predictions-max-shares-btn'
+  }
+]) {
+  test(`waits for inline consent before ${route.title}`, async ({ page }) => {
+    await page.setContent(`
+      <main data-testid="${route.shell}">
+        <div data-testid="${route.venue}-onboarding">
+          <button data-testid="${route.venue}-onboarding-consent">Consent</button>
+          <button data-testid="${route.venue}-onboarding-continue" disabled>Continue</button>
+        </div>
+      </main>
+      <script>
+        const root = document.querySelector('main');
+        const actions = root.querySelectorAll('button');
+        actions[0].onclick = () => { actions[1].disabled = false; };
+        actions[1].onclick = () => { root.innerHTML = '<button data-testid="${route.ready}">Ready</button>'; };
+      </script>
+    `);
+
+    await expect(page.getByTestId(route.shell)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId(route.ready), 'settled order control after consent').toBeEnabled({ timeout: 2_000 });
+  });
+}
+
 test('captures unified Markets visual matrix and runs Grader v2.0 mechanical audit', async ({ page }) => {
   await installClsObserver(page);
   page.on('pageerror', err => console.error('[pageerror]', err.message));
