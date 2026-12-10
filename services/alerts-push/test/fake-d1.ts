@@ -67,18 +67,21 @@ class SqlitePreparedStatement implements D1PreparedStatement {
   async run<T = Record<string, unknown>>(): Promise<D1Result<T>> {
     const stmt = this.db.prepare(this.sql);
     const args = this.bindings as SQLInputValue[];
-    const info = stmt.run(...args);
+    const results = /\bRETURNING\b/i.test(this.sql) ? stmt.all(...args) : undefined;
+    const info = results
+      ? this.db.prepare('SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid').get()
+      : stmt.run(...args);
     return {
-      results: [] as T[],
+      results: (results ?? []) as T[],
       success: true,
       meta: {
         duration: 0,
         size_after: 0,
-        rows_read: 0,
-        rows_written: Number(info.changes ?? 0),
-        last_row_id: Number(info.lastInsertRowid ?? 0),
-        changed_db: Number(info.changes ?? 0) > 0,
-        changes: Number(info.changes ?? 0)
+        rows_read: results?.length ?? 0,
+        rows_written: Number(info?.changes ?? 0),
+        last_row_id: Number(info?.lastInsertRowid ?? 0),
+        changed_db: Number(info?.changes ?? 0) > 0,
+        changes: Number(info?.changes ?? 0)
       }
     } as D1Result<T>;
   }

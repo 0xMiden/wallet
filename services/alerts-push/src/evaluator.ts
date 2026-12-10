@@ -56,6 +56,7 @@ const CRON_SOFT_BUDGET_MS = 45_000;
 const ACTIVE_RULES_BATCH_LIMIT = 500;
 const PUSH_DISPATCH_CONCURRENCY = 8;
 const SPOT_FETCH_CONCURRENCY = 6;
+const MARKET_FETCH_TIMEOUT_MS = 8_000;
 
 interface BinanceTickerEntry {
   symbol?: string;
@@ -88,9 +89,14 @@ function toKrakenBaseSymbol(sym: string): string {
   return KRAKEN_BASE_ALIASES[upper] ?? upper;
 }
 
+interface KrakenTickerPayload {
+  error?: unknown[];
+  result?: Record<string, { c?: [string, string]; o?: string }>;
+}
+
 function ingestKrakenSpotPayload(
   target: Record<string, { price: number; pct24h?: number }>,
-  body: { error?: unknown[]; result?: Record<string, { c?: [string, string]; o?: string }> },
+  body: KrakenTickerPayload,
   symbols: readonly string[]
 ): void {
   if (!body.result || typeof body.result !== 'object') return;
@@ -183,34 +189,53 @@ export function isDeviceSuppressedByQuietHours(
   return q.startMin < q.endMin ? cur >= q.startMin && cur < q.endMin : cur >= q.startMin || cur < q.endMin;
 }
 
-function boundedFetch(
+class MarketBudgetDeferred extends Error {}
+
+async function boundedMarketJson<T>(
   fetchImpl: typeof fetch,
   url: string,
-  init: RequestInit = {},
-  timeoutMs = 8_000
-): Promise<Response> {
-  return fetchImpl(url, {
-    redirect: 'manual',
-    signal: AbortSignal.timeout(Math.max(1, Math.min(8_000, timeoutMs))),
-    ...init
-  });
+  init: RequestInit,
+  deadlineMs = Infinity
+): Promise<{ status: number; body: T | undefined }> {
+  const remainingMs = deadlineMs - Date.now();
+  if (remainingMs <= 0) throw new MarketBudgetDeferred();
+  const signal = AbortSignal.timeout(Math.max(1, Math.min(MARKET_FETCH_TIMEOUT_MS, remainingMs)));
+  try {
+    const response = await fetchImpl(url, { redirect: 'manual', ...init, signal });
+    return { status: response.status, body: response.ok ? await response.json<T>() : undefined };
+  } catch (error) {
+    if (
+      remainingMs <= MARKET_FETCH_TIMEOUT_MS &&
+      signal.aborted &&
+      (error === signal.reason || (error instanceof Error && error.name === 'AbortError'))
+    ) {
+      throw new MarketBudgetDeferred();
+    }
+    throw error;
+  }
 }
 
 async function runSpotPerSymbolFallback(
   symbols: readonly string[],
   deadlineMs: number,
-  fn: (sym: string, remainingMs: number) => Promise<void>
+  deferredSymbols: Set<string>,
+  fn: (sym: string) => Promise<void>
 ): Promise<void> {
+  const pendingSymbols = new Set(symbols);
   await runBoundedPool(
     symbols,
     SPOT_FETCH_CONCURRENCY,
     async sym => {
-      const remainingMs = deadlineMs - Date.now();
-      if (remainingMs <= 0) return;
-      await fn(sym, remainingMs);
+      try {
+        await fn(sym);
+      } catch (error) {
+        if (error instanceof MarketBudgetDeferred) return;
+      }
+      pendingSymbols.delete(sym);
     },
     deadlineMs
   );
+  for (const sym of pendingSymbols) deferredSymbols.add(sym);
 }
 
 export interface CronMarketResolution {
@@ -246,12 +271,9 @@ async function resolveCronMarketDataInternal(
   const unresolvedMarginBurners = new Set<string>();
   const unresolvedFillBurners = new Set<string>();
   const unresolvedPredNets = new Set<string>();
+  const unresolvedPredictionOdds = new Set<string>();
   const unresolvedOneClickAddrs = new Set<string>();
   let unresolvedNoteTag = false;
-
-  const remainingBudgetMs = (defaultMs = 8_000): number =>
-    marketDeadlineMs === undefined ? defaultMs : Math.max(1, Math.min(defaultMs, marketDeadlineMs - Date.now()));
-  const budgetExpired = (): boolean => marketDeadlineMs !== undefined && Date.now() >= marketDeadlineMs;
 
   type ScheduledTask = { priority: number; subPriority: number; run: () => Promise<void> };
   const tasks: ScheduledTask[] = [];
@@ -313,12 +335,11 @@ async function resolveCronMarketDataInternal(
   }
 
   async function fetchHyperCoreNet(net: string): Promise<void> {
-    if (budgetExpired()) {
-      unresolvedHyperCoreNets.add(net);
-      return;
-    }
     try {
-      const res = await boundedFetch(
+      const { body: data } = await boundedMarketJson<[
+        { universe?: Array<{ name?: string }> },
+        Array<{ markPx?: string; prevDayPx?: string }>
+      ]>(
         fetchImpl,
         hyperliquidInfoUrl(net),
         {
@@ -326,52 +347,45 @@ async function resolveCronMarketDataInternal(
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ type: 'metaAndAssetCtxs' })
         },
-        remainingBudgetMs()
+        marketDeadlineMs
       );
-      if (res.ok) {
-        const data = (await res.json()) as [
-          { universe?: Array<{ name?: string }> },
-          Array<{ markPx?: string; prevDayPx?: string }>
-        ];
-        const universe = data?.[0]?.universe ?? [];
-        const ctxs = data?.[1] ?? [];
-        out.perpsMidsByNetwork = out.perpsMidsByNetwork ?? {};
-        out.perpsPct24hByNetwork = out.perpsPct24hByNetwork ?? {};
-        out.perpsCanonicalCoinsByNetwork = out.perpsCanonicalCoinsByNetwork ?? {};
-        const netMids: Record<string, number> = {};
-        const netPct: Record<string, number> = {};
-        const netCanonical: Record<string, string> = {};
-        for (let i = 0; i < universe.length; i += 1) {
-          const rawCoin = universe[i]?.name?.trim();
-          const upperCoin = rawCoin?.toUpperCase();
-          const mark = Number(ctxs[i]?.markPx);
-          const prev = Number(ctxs[i]?.prevDayPx);
-          if (rawCoin && upperCoin && Number.isFinite(mark) && mark > 0) {
-            netMids[upperCoin] = mark;
-            netCanonical[upperCoin] = rawCoin;
-            if (Number.isFinite(prev) && prev > 0) {
-              netPct[upperCoin] = ((mark - prev) / prev) * 100;
-            }
+      if (!data) return;
+      const universe = data[0]?.universe ?? [];
+      const ctxs = data[1] ?? [];
+      out.perpsMidsByNetwork = out.perpsMidsByNetwork ?? {};
+      out.perpsPct24hByNetwork = out.perpsPct24hByNetwork ?? {};
+      out.perpsCanonicalCoinsByNetwork = out.perpsCanonicalCoinsByNetwork ?? {};
+      const netMids: Record<string, number> = {};
+      const netPct: Record<string, number> = {};
+      const netCanonical: Record<string, string> = {};
+      for (let i = 0; i < universe.length; i += 1) {
+        const rawCoin = universe[i]?.name?.trim();
+        const upperCoin = rawCoin?.toUpperCase();
+        const mark = Number(ctxs[i]?.markPx);
+        const prev = Number(ctxs[i]?.prevDayPx);
+        if (rawCoin && upperCoin && Number.isFinite(mark) && mark > 0) {
+          netMids[upperCoin] = mark;
+          netCanonical[upperCoin] = rawCoin;
+          if (Number.isFinite(prev) && prev > 0) {
+            netPct[upperCoin] = ((mark - prev) / prev) * 100;
           }
         }
-        out.perpsMidsByNetwork[net] = netMids;
-        out.perpsPct24hByNetwork[net] = netPct;
-        out.perpsCanonicalCoinsByNetwork[net] = netCanonical;
       }
-    } catch {
-      // Non-fatal HyperCore market failure
+      out.perpsMidsByNetwork[net] = netMids;
+      out.perpsPct24hByNetwork[net] = netPct;
+      out.perpsCanonicalCoinsByNetwork[net] = netCanonical;
+    } catch (error) {
+      if (error instanceof MarketBudgetDeferred) unresolvedHyperCoreNets.add(net);
     }
   }
 
   async function fetchMarginBurner(net: string, burner: string, key: string): Promise<void> {
     out.perpsPositionsByNetwork = out.perpsPositionsByNetwork ?? {};
     out.perpsPositionsByNetwork[net] = out.perpsPositionsByNetwork[net] ?? {};
-    if (budgetExpired()) {
-      unresolvedMarginBurners.add(key);
-      return;
-    }
     try {
-      const res = await boundedFetch(
+      const { body: ch } = await boundedMarketJson<{
+        assetPositions?: Array<{ position?: { coin?: string; szi?: string; entryPx?: string; liquidationPx?: string | null } }>;
+      }>(
         fetchImpl,
         hyperliquidInfoUrl(net),
         {
@@ -379,12 +393,9 @@ async function resolveCronMarketDataInternal(
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ type: 'clearinghouseState', user: burner })
         },
-        remainingBudgetMs()
+        marketDeadlineMs
       );
-      if (!res.ok) return;
-      const ch = (await res.json()) as {
-        assetPositions?: Array<{ position?: { coin?: string; szi?: string; entryPx?: string; liquidationPx?: string | null } }>;
-      };
+      if (!ch) return;
       const list: Array<{ coin: string; distancePct: number }> = [];
       for (const item of ch.assetPositions ?? []) {
         const pos = item.position;
@@ -400,8 +411,8 @@ async function resolveCronMarketDataInternal(
         list.push({ coin, distancePct: Math.max(0, (diff / refPx) * 100) });
       }
       out.perpsPositionsByNetwork[net]![burner] = list;
-    } catch {
-      // Non-fatal burner fetch error
+    } catch (error) {
+      if (error instanceof MarketBudgetDeferred) unresolvedMarginBurners.add(key);
     }
   }
 
@@ -410,12 +421,8 @@ async function resolveCronMarketDataInternal(
     out.perpsFillsByNetwork[net] = out.perpsFillsByNetwork[net] ?? {};
     out.predictionFillsByNetwork = out.predictionFillsByNetwork ?? {};
     out.predictionFillsByNetwork[net] = out.predictionFillsByNetwork[net] ?? {};
-    if (budgetExpired()) {
-      unresolvedFillBurners.add(key);
-      return;
-    }
     try {
-      const res = await boundedFetch(
+      const { body: rawFills } = await boundedMarketJson<Array<{ coin?: string; tid?: number }>>(
         fetchImpl,
         hyperliquidInfoUrl(net),
         {
@@ -423,10 +430,9 @@ async function resolveCronMarketDataInternal(
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ type: 'userFillsByTime', user: burner, startTime: nowMs - 5 * 60_000 })
         },
-        remainingBudgetMs()
+        marketDeadlineMs
       );
-      if (!res.ok) return;
-      const rawFills = (await res.json()) as Array<{ coin?: string; tid?: number }>;
+      if (!rawFills) return;
       out.perpsFillsByNetwork[net]![burner] = rawFills
         .filter(f => typeof f.coin === 'string' && !f.coin.startsWith('#') && typeof f.tid === 'number')
         .map(f => ({ coin: f.coin!, tid: f.tid! }));
@@ -434,18 +440,17 @@ async function resolveCronMarketDataInternal(
         .filter(f => typeof f.coin === 'string' && f.coin.startsWith('#') && typeof f.tid === 'number')
         .map(f => ({ outcomeId: Math.floor(Number(f.coin!.slice(1)) / 10), tid: f.tid! }))
         .filter(f => Number.isFinite(f.outcomeId) && f.outcomeId >= 0);
-    } catch {
-      // Non-fatal fills error
+    } catch (error) {
+      if (error instanceof MarketBudgetDeferred) unresolvedFillBurners.add(key);
     }
   }
 
   async function fetchPredNet(net: string): Promise<void> {
-    if (budgetExpired()) {
-      unresolvedPredNets.add(net);
-      return;
-    }
     try {
-      const res = await boundedFetch(
+      const { body: meta } = await boundedMarketJson<{
+        outcomes?: Array<{ outcome?: number; quoteToken?: string; settled?: boolean; yesPx?: string }>;
+        questions?: Array<{ settledNamedOutcomes?: number[] }>;
+      }>(
         fetchImpl,
         hyperliquidInfoUrl(net),
         {
@@ -453,96 +458,90 @@ async function resolveCronMarketDataInternal(
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ type: 'outcomeMeta' })
         },
-        remainingBudgetMs()
+        marketDeadlineMs
       );
-      if (res.ok) {
-        const meta = (await res.json()) as {
-          outcomes?: Array<{ outcome?: number; quoteToken?: string; settled?: boolean; yesPx?: string }>;
-          questions?: Array<{ settledNamedOutcomes?: number[] }>;
-        };
-        const spotPrices = new Map<string, number>();
-        if (!budgetExpired()) {
-          const spotRes = await boundedFetch(
-            fetchImpl,
-            hyperliquidInfoUrl(net),
-            {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ type: 'spotMetaAndAssetCtxs' })
-            },
-            remainingBudgetMs()
-          );
-          if (spotRes.ok) {
-            const spotData = (await spotRes.json()) as [
-              {
-                tokens?: Array<{ index: number; name: string }>;
-                universe?: Array<{ index: number; tokens: [number, number] }>;
-              },
-              Array<{ coin?: string; midPx?: string | null; markPx?: string | null }>
-            ];
-            const ctxs = spotData?.[1] ?? [];
-            const tokensByIndex = new Map((spotData?.[0]?.tokens ?? []).map(token => [token.index, token.name]));
-            for (const asset of spotData?.[0]?.universe ?? []) {
-              const tokenName = tokensByIndex.get(asset.tokens[0]);
-              const coin = tokenName?.startsWith('+') ? `#${tokenName.slice(1)}` : tokenName;
-              const ctx = ctxs[asset.index];
-              const price = Number(ctx?.midPx ?? ctx?.markPx);
-              if (coin?.startsWith('#') && Number.isFinite(price) && price >= 0 && price <= 1) {
-                spotPrices.set(coin, price);
-              }
-            }
-            for (const ctx of ctxs) {
-              const price = Number(ctx.midPx ?? ctx.markPx);
-              if (ctx.coin && Number.isFinite(price) && price >= 0 && price <= 1) spotPrices.set(ctx.coin, price);
-            }
+      if (!meta) return;
+      const spotPrices = new Map<string, number>();
+      let spotDeferred = false;
+      try {
+        const { body: spotData } = await boundedMarketJson<[
+          {
+            tokens?: Array<{ index: number; name: string }>;
+            universe?: Array<{ index: number; tokens: [number, number] }>;
+          },
+          Array<{ coin?: string; midPx?: string | null; markPx?: string | null }>
+        ]>(
+          fetchImpl,
+          hyperliquidInfoUrl(net),
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ type: 'spotMetaAndAssetCtxs' })
+          },
+          marketDeadlineMs
+        );
+        const ctxs = spotData?.[1] ?? [];
+        const tokensByIndex = new Map((spotData?.[0]?.tokens ?? []).map(token => [token.index, token.name]));
+        for (const asset of spotData?.[0]?.universe ?? []) {
+          const tokenName = tokensByIndex.get(asset.tokens[0]);
+          const coin = tokenName?.startsWith('+') ? `#${tokenName.slice(1)}` : tokenName;
+          const ctx = ctxs[asset.index];
+          const price = Number(ctx?.midPx ?? ctx?.markPx);
+          if (coin?.startsWith('#') && Number.isFinite(price) && price >= 0 && price <= 1) {
+            spotPrices.set(coin, price);
           }
         }
-        out.predictionOddsByNetwork = out.predictionOddsByNetwork ?? {};
-        out.predictionOddsByNetwork[net] = out.predictionOddsByNetwork[net] ?? {};
-        out.settledOutcomesByNetwork = out.settledOutcomesByNetwork ?? {};
-        out.settledOutcomesByNetwork[net] = out.settledOutcomesByNetwork[net] ?? [];
-        const settled = new Set((meta.questions ?? []).flatMap(question => question.settledNamedOutcomes ?? []));
-        for (const item of meta.outcomes ?? []) {
-          if (typeof item.outcome !== 'number' || !Number.isSafeInteger(item.outcome) || item.outcome < 0) continue;
-          if (item.quoteToken && item.quoteToken.toUpperCase() !== 'USDC') continue;
-          const yes = Number(spotPrices.get(`#${item.outcome * 10}`) ?? item.yesPx);
-          if (Number.isFinite(yes) && yes >= 0 && yes <= 1) out.predictionOddsByNetwork[net]![item.outcome] = yes * 100;
-          if (item.settled || settled.has(item.outcome)) out.settledOutcomesByNetwork[net]!.push(item.outcome);
+        for (const ctx of ctxs) {
+          const price = Number(ctx.midPx ?? ctx.markPx);
+          if (ctx.coin && Number.isFinite(price) && price >= 0 && price <= 1) spotPrices.set(ctx.coin, price);
         }
+      } catch (error) {
+        spotDeferred = error instanceof MarketBudgetDeferred;
       }
-    } catch {
-      // Non-fatal HIP-4 error
+      out.predictionOddsByNetwork = out.predictionOddsByNetwork ?? {};
+      out.predictionOddsByNetwork[net] = out.predictionOddsByNetwork[net] ?? {};
+      out.settledOutcomesByNetwork = out.settledOutcomesByNetwork ?? {};
+      out.settledOutcomesByNetwork[net] = out.settledOutcomesByNetwork[net] ?? [];
+      const settled = new Set((meta.questions ?? []).flatMap(question => question.settledNamedOutcomes ?? []));
+      for (const item of meta.outcomes ?? []) {
+        if (typeof item.outcome !== 'number' || !Number.isSafeInteger(item.outcome) || item.outcome < 0) continue;
+        if (item.quoteToken && item.quoteToken.toUpperCase() !== 'USDC') continue;
+        const yes = Number(spotPrices.get(`#${item.outcome * 10}`) ?? item.yesPx);
+        if (Number.isFinite(yes) && yes >= 0 && yes <= 1) {
+          out.predictionOddsByNetwork[net]![item.outcome] = yes * 100;
+        } else if (spotDeferred) {
+          unresolvedPredictionOdds.add(`${net}:${item.outcome}`);
+        }
+        if (item.settled || settled.has(item.outcome)) out.settledOutcomesByNetwork[net]!.push(item.outcome);
+      }
+    } catch (error) {
+      if (error instanceof MarketBudgetDeferred) unresolvedPredNets.add(net);
     }
   }
 
   async function fetchOneClickAddr(addr: string): Promise<void> {
     out.oneClickStatuses = out.oneClickStatuses ?? {};
     if (!env.ONE_CLICK_API_URL) return;
-    if (budgetExpired()) {
-      unresolvedOneClickAddrs.add(addr);
-      return;
-    }
     const base = env.ONE_CLICK_API_URL.replace(/\/+$/, '');
     try {
-      const res = await boundedFetch(
+      const { body } = await boundedMarketJson<{ status?: string }>(
         fetchImpl,
         `${base}/v0/status?depositAddress=${encodeURIComponent(addr)}`,
         {},
-        remainingBudgetMs()
+        marketDeadlineMs
       );
-      if (!res.ok) return;
-      const body = (await res.json()) as { status?: string };
+      const status = body?.status;
       if (
-        body.status === 'PENDING_DEPOSIT' ||
-        body.status === 'PROCESSING' ||
-        body.status === 'SUCCESS' ||
-        body.status === 'REFUNDED' ||
-        body.status === 'FAILED'
+        status === 'PENDING_DEPOSIT' ||
+        status === 'PROCESSING' ||
+        status === 'SUCCESS' ||
+        status === 'REFUNDED' ||
+        status === 'FAILED'
       ) {
-        out.oneClickStatuses[addr] = body.status;
+        out.oneClickStatuses[addr] = status;
       }
-    } catch {
-      // A failed status request leaves the rule eligible for the next tick.
+    } catch (error) {
+      if (error instanceof MarketBudgetDeferred) unresolvedOneClickAddrs.add(addr);
     }
   }
 
@@ -553,108 +552,85 @@ async function resolveCronMarketDataInternal(
       subPriority: 0,
       run: async () => {
         const allSpotSymbols = [...spotSymbols];
-        if (budgetExpired()) {
-          for (const sym of allSpotSymbols) unresolvedSpotSymbols.add(sym);
-          return;
-        }
-        const effectiveSpotDeadline =
-          marketDeadlineMs === undefined ? fallbackDeadlineMs : Math.min(fallbackDeadlineMs, marketDeadlineMs);
+        const effectiveSpotDeadline = Math.min(fallbackDeadlineMs, marketDeadlineMs ?? Infinity);
         const spotPrices: Record<string, { price: number; pct24h?: number }> = {};
-        let binanceBatchSucceeded = false;
         let binanceSymbolRejection = false;
 
         try {
           const pairs = allSpotSymbols.map(s => `${s}USDT`);
-          const res = await boundedFetch(
+          const { status, body } = await boundedMarketJson<unknown>(
             fetchImpl,
             `${BINANCE_VISION_API}?symbols=${encodeURIComponent(JSON.stringify(pairs))}`,
             {},
-            remainingBudgetMs()
+            marketDeadlineMs
           );
-          if (res.ok) {
-            ingestBinanceSpotPayload(spotPrices, await res.json());
-            binanceBatchSucceeded = true;
-          } else if (res.status === 400) {
-            binanceSymbolRejection = true;
+          binanceSymbolRejection = status === 400;
+          ingestBinanceSpotPayload(spotPrices, body);
+        } catch (error) {
+          if (error instanceof MarketBudgetDeferred) {
+            for (const sym of allSpotSymbols) unresolvedSpotSymbols.add(sym);
           }
-        } catch {
-          // Non-fatal Binance batch failure
         }
 
-        const attemptedFallback = new Set<string>();
-        if (!binanceBatchSucceeded && binanceSymbolRejection && allSpotSymbols.length > 1) {
-          await runSpotPerSymbolFallback(allSpotSymbols, effectiveSpotDeadline, async (sym, remainingMs) => {
-            attemptedFallback.add(sym);
-            try {
-              const res = await boundedFetch(
+        if (binanceSymbolRejection && allSpotSymbols.length > 1) {
+          await runSpotPerSymbolFallback(
+            allSpotSymbols,
+            effectiveSpotDeadline,
+            unresolvedSpotSymbols,
+            async sym => {
+              const { body } = await boundedMarketJson<unknown>(
                 fetchImpl,
                 `${BINANCE_VISION_API}?symbol=${encodeURIComponent(`${sym}USDT`)}`,
                 {},
-                remainingMs
+                effectiveSpotDeadline
               );
-              if (res.ok) ingestBinanceSpotPayload(spotPrices, await res.json());
-            } catch {
-              // Skip unlisted symbol
+              ingestBinanceSpotPayload(spotPrices, body);
             }
-          });
+          );
         }
 
         const missingAfterBinance = allSpotSymbols.filter(sym => !spotPrices[sym]);
-        if (missingAfterBinance.length > 0 && !budgetExpired()) {
-          let krakenBatchSucceeded = false;
+        if (missingAfterBinance.length > 0) {
           let krakenSymbolRejection = false;
           try {
             const krakenPairs = missingAfterBinance.map(s => `${toKrakenBaseSymbol(s)}USD`).join(',');
-            const res = await boundedFetch(
+            const { body } = await boundedMarketJson<KrakenTickerPayload>(
               fetchImpl,
               `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(krakenPairs)}`,
               {},
-              remainingBudgetMs()
+              marketDeadlineMs
             );
-            if (res.ok) {
-              const body = (await res.json()) as {
-                error?: unknown[];
-                result?: Record<string, { c?: [string, string]; o?: string }>;
-              };
+            if (body) {
               if (!Array.isArray(body.error) || body.error.length === 0) {
                 ingestKrakenSpotPayload(spotPrices, body, missingAfterBinance);
-                krakenBatchSucceeded = true;
               } else if (body.error.some(err => /unknown asset pair/i.test(String(err)))) {
                 krakenSymbolRejection = true;
               }
             }
-          } catch {
-            // Non-fatal Kraken batch failure
+          } catch (error) {
+            if (error instanceof MarketBudgetDeferred) {
+              for (const sym of missingAfterBinance) unresolvedSpotSymbols.add(sym);
+            }
           }
 
-          if (!krakenBatchSucceeded && krakenSymbolRejection && missingAfterBinance.length > 1) {
-            await runSpotPerSymbolFallback(missingAfterBinance, effectiveSpotDeadline, async (sym, remainingMs) => {
-              attemptedFallback.add(sym);
-              try {
+          if (krakenSymbolRejection && missingAfterBinance.length > 1) {
+            await runSpotPerSymbolFallback(
+              missingAfterBinance,
+              effectiveSpotDeadline,
+              unresolvedSpotSymbols,
+              async sym => {
                 const pair = `${toKrakenBaseSymbol(sym)}USD`;
-                const res = await boundedFetch(
+                const { body } = await boundedMarketJson<KrakenTickerPayload>(
                   fetchImpl,
                   `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(pair)}`,
                   {},
-                  remainingMs
+                  effectiveSpotDeadline
                 );
-                if (res.ok) {
-                  const body = (await res.json()) as {
-                    error?: unknown[];
-                    result?: Record<string, { c?: [string, string]; o?: string }>;
-                  };
-                  if (!Array.isArray(body.error) || body.error.length === 0) {
-                    ingestKrakenSpotPayload(spotPrices, body, [sym]);
-                  }
+                if (body && (!Array.isArray(body.error) || body.error.length === 0)) {
+                  ingestKrakenSpotPayload(spotPrices, body, [sym]);
                 }
-              } catch {
-                // Skip failing Kraken pair
               }
-            });
-          }
-        } else if (budgetExpired()) {
-          for (const sym of missingAfterBinance) {
-            if (!attemptedFallback.has(sym)) unresolvedSpotSymbols.add(sym);
+            );
           }
         }
 
@@ -671,21 +647,16 @@ async function resolveCronMarketDataInternal(
       priority: ntPri,
       subPriority: 0,
       run: async () => {
-        if (budgetExpired()) {
-          unresolvedNoteTag = true;
-          return;
-        }
         try {
           const base = env.MIDEN_NOTE_TAG_API_URL!.replace(/\/+$/, '');
           const prefixes = [...noteTagPrefixes].sort((a, b) => a - b).join(',');
-          const res = await boundedFetch(
+          const { body } = await boundedMarketJson<{ matchedPrefixes?: unknown }>(
             fetchImpl,
             `${base}/v1/matched-notetags?prefixes=${encodeURIComponent(prefixes)}`,
             {},
-            remainingBudgetMs()
+            marketDeadlineMs
           );
-          if (res.ok) {
-            const body = (await res.json()) as { matchedPrefixes?: unknown };
+          if (body) {
             const validPrefixes = new Set(noteTagPrefixes);
             out.matchedNoteTagPrefixes = Array.isArray(body.matchedPrefixes)
               ? body.matchedPrefixes.filter(
@@ -693,8 +664,8 @@ async function resolveCronMarketDataInternal(
                 )
               : [];
           }
-        } catch {
-          // Non-fatal NoteTag indexer error
+        } catch (error) {
+          if (error instanceof MarketBudgetDeferred) unresolvedNoteTag = true;
         }
       }
     });
@@ -716,7 +687,9 @@ async function resolveCronMarketDataInternal(
     const net = rule.network === 'testnet' ? 'testnet' : 'mainnet';
     if (rule.kind === 'spot_price_target' || rule.kind === 'spot_pct_move_24h') {
       const sym = String(p.symbol ?? '').trim().toUpperCase();
-      return Boolean(sym && unresolvedSpotSymbols.has(sym));
+      const quote = out.spotPrices?.[sym];
+      const hasQuote = rule.kind === 'spot_price_target' ? quote?.price !== undefined : quote?.pct24h !== undefined;
+      return unresolvedSpotSymbols.has(sym) && !hasQuote;
     }
     if (rule.kind === 'perps_price_target' || rule.kind === 'perps_pct_move_24h') {
       return unresolvedHyperCoreNets.has(net);
@@ -731,7 +704,10 @@ async function resolveCronMarketDataInternal(
       const burner = String(p.burnerAddress ?? '').trim().toLowerCase();
       return Boolean(burner && unresolvedFillBurners.has(`${net}:${burner}`));
     }
-    if (rule.kind === 'prediction_odds_target' || rule.kind === 'prediction_settlement') {
+    if (rule.kind === 'prediction_odds_target') {
+      return unresolvedPredNets.has(net) || unresolvedPredictionOdds.has(`${net}:${Number(p.outcomeId)}`);
+    }
+    if (rule.kind === 'prediction_settlement') {
       return unresolvedPredNets.has(net);
     }
     if (rule.kind === 'one_click_settlement') {
@@ -859,8 +835,7 @@ async function deliverPreparedPushes(
   prepared: PreparedDispatchPayload,
   candidate: DispatchEventCandidate,
   nowMs: number,
-  transports?: { apns?: ApnsTransport; fcm?: FcmTransport },
-  verifyLiveDevice = false
+  transports?: { apns?: ApnsTransport; fcm?: FcmTransport }
 ): Promise<number> {
   const { eventId, profileGeneration, safeBanner, safeRoute, devices, envelopesByDevice } = prepared;
   let deliveredDevices = 0;
@@ -869,18 +844,36 @@ async function deliverPreparedPushes(
   const dispatchDevice = async (device: DeviceRecord): Promise<void> => {
     try {
       const envelope = envelopesByDevice[device.device_id];
-      if (!envelope || !device.push_token) return;
+      const pushToken = device.push_token;
+      if (!envelope || !pushToken || (device.platform !== 'ios' && device.platform !== 'android')) return;
       if (isDeviceSuppressedByQuietHours(device.quiet_hours_json, candidate.severity, nowMs)) {
         return;
       }
 
-      if (verifyLiveDevice) {
+      const canSend = async () => {
         const live = await db
-          .prepare('SELECT 1 AS ok FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?')
-          .bind(device.profile_id, device.device_id, profileGeneration)
+          .prepare(
+            `SELECT 1 AS ok FROM devices
+             WHERE profile_id = ? AND device_id = ? AND profile_generation = ?
+               AND platform = ? AND push_token = ? AND privacy_mode = ? AND e2ee_public_key = ?
+               AND quiet_hours_json IS ?
+               AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)`
+          )
+          .bind(
+            device.profile_id,
+            device.device_id,
+            profileGeneration,
+            device.platform,
+            pushToken,
+            device.privacy_mode,
+            device.e2ee_public_key,
+            device.quiet_hours_json,
+            device.profile_id,
+            profileGeneration
+          )
           .first<{ ok: number }>();
-        if (!live?.ok) return;
-      }
+        return live?.ok === 1;
+      };
 
       // Even in 'rich' mode, NEVER include numeric USD amounts, balances, sizes, PnL, or addresses on OS banners.
       const banner =
@@ -899,62 +892,41 @@ async function deliverPreparedPushes(
             )
           : '/alerts';
 
-      if (device.platform === 'ios') {
-        const res = await sendApnsPush(
-          env,
-          {
-            deviceToken: device.push_token,
-            eventId,
-            alertId: eventId,
-            ...(candidate.ruleId ? { ruleId: candidate.ruleId } : {}),
-            kind: candidate.kind,
-            title: banner.title,
-            body: banner.body,
-            severity: candidate.severity,
-            route: wireRoute,
-            primaryRoute: wirePrimaryRoute,
-            category: candidate.category,
-            e2eeEnvelope: envelope
-          },
-          transports?.apns
-        );
-        if (res.delivered) deliveredDevices += 1;
-        if (res.deadToken) {
-          await db
-            .prepare(
-              'UPDATE devices SET push_token = NULL, push_token_hash = NULL, updated_at = ? WHERE profile_id = ? AND device_id = ? AND profile_generation = ?'
+      const message = {
+        eventId,
+        alertId: eventId,
+        ...(candidate.ruleId ? { ruleId: candidate.ruleId } : {}),
+        title: banner.title,
+        body: banner.body,
+        severity: candidate.severity,
+        route: wireRoute,
+        primaryRoute: wirePrimaryRoute,
+        category: candidate.category,
+        e2eeEnvelope: envelope
+      };
+      const res =
+        device.platform === 'ios'
+          ? await sendApnsPush(
+              env,
+              { ...message, deviceToken: pushToken, kind: candidate.kind },
+              transports?.apns,
+              canSend
             )
-            .bind(nowMs, device.profile_id, device.device_id, profileGeneration)
-            .run();
-        }
-      } else if (device.platform === 'android') {
-        const res = await sendFcmPush(
-          env,
-          {
-            fcmToken: device.push_token,
-            eventId,
-            alertId: eventId,
-            ...(candidate.ruleId ? { ruleId: candidate.ruleId } : {}),
-            title: banner.title,
-            body: banner.body,
-            severity: candidate.severity,
-            route: wireRoute,
-            primaryRoute: wirePrimaryRoute,
-            category: candidate.category,
-            channelId: channelFor(candidate.category, candidate.severity),
-            e2eeEnvelope: envelope
-          },
-          transports?.fcm
-        );
-        if (res.delivered) deliveredDevices += 1;
-        if (res.deadToken) {
-          await db
-            .prepare(
-              'UPDATE devices SET push_token = NULL, push_token_hash = NULL, updated_at = ? WHERE profile_id = ? AND device_id = ? AND profile_generation = ?'
-            )
-            .bind(nowMs, device.profile_id, device.device_id, profileGeneration)
-            .run();
-        }
+          : await sendFcmPush(
+              env,
+              { ...message, fcmToken: pushToken, channelId: channelFor(candidate.category, candidate.severity) },
+              transports?.fcm,
+              canSend
+            );
+      if (res.delivered) deliveredDevices += 1;
+      if (res.deadToken) {
+        await db
+          .prepare(
+            `UPDATE devices SET push_token = NULL, push_token_hash = NULL, updated_at = ?
+             WHERE profile_id = ? AND device_id = ? AND profile_generation = ? AND platform = ? AND push_token = ?`
+          )
+          .bind(nowMs, device.profile_id, device.device_id, profileGeneration, device.platform, pushToken)
+          .run();
       }
     } catch {
       // Isolate per-device crypto/transport errors so healthy devices and other rules are unaffected
@@ -986,7 +958,7 @@ export async function dispatchEventToProfileDevices(
     return { eventId: '', deliveredDevices: 0 };
   }
 
-  const deliveredDevices = await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports, false);
+  const deliveredDevices = await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports);
 
   const inboxRes = await buildInboxInsertStatement(
     db,
@@ -1129,6 +1101,7 @@ export async function evaluateActiveRules(
   const currentRuleSql = `EXISTS (
     SELECT 1 FROM rules WHERE profile_id = ? AND rule_id = ? AND status = 'active'
       AND armed = ? AND params_json = ? AND snoozed_until IS ? AND client_rev IS ? AND client_updated_at IS ?
+      AND last_fired_at IS ?
   )`;
   const currentRuleBindings = (rule: ActiveRuleRow) => [
     rule.profile_id,
@@ -1137,7 +1110,8 @@ export async function evaluateActiveRules(
     rule.params_json,
     rule.snoozed_until,
     rule.client_rev ?? null,
-    rule.client_updated_at ?? null
+    rule.client_updated_at ?? null,
+    rule.last_fired_at ?? null
   ];
 
   const writeGuarded = async (sql: string, binds: unknown[], rule: ActiveRuleRow): Promise<boolean> => {
@@ -1184,7 +1158,7 @@ export async function evaluateActiveRules(
       }
       throw err;
     }
-    await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports, true);
+    await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports);
     return true;
   };
 
@@ -1225,7 +1199,7 @@ export async function evaluateActiveRules(
     let cursor: { profileId: string; ruleId: string } | null = isManualOverrideRun ? null : await loadCronCursor(db);
     let usedSavedCursor = cursor !== null;
     while (true) {
-      if (leaseToken && Date.now() >= cronSoftDeadlineWallMs) {
+      if (leaseToken && (Date.now() >= cronSoftDeadlineWallMs || (cursor && Date.now() >= cronMarketDeadlineMs))) {
         if (cursor) await saveCronCursor(db, cursor, leaseToken, currentEvalNowMs());
         stoppedEarly = true;
         break;
@@ -1278,7 +1252,8 @@ export async function evaluateActiveRules(
         const unresolved = Boolean(leaseToken && resolution.isRuleUnresolved(rule));
         if (
           leaseToken &&
-          ((ruleIdx > 0 && (unresolved || Date.now() >= cronSoftDeadlineWallMs)) ||
+          (unresolved ||
+            (ruleIdx > 0 && Date.now() >= cronSoftDeadlineWallMs) ||
             !(await hasValidCronLease(db, leaseToken, currentEvalNowMs())))
         ) {
           if (cursor) await saveCronCursor(db, cursor, leaseToken, currentEvalNowMs());

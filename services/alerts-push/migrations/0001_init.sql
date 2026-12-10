@@ -41,7 +41,6 @@ CREATE TABLE rules (
   kind            TEXT NOT NULL,
   category        TEXT NOT NULL,
   network         TEXT NOT NULL,
-  owner_device_id TEXT,
   status          TEXT NOT NULL CHECK (status IN ('active', 'paused', 'triggered', 'expired')),
   params_json     TEXT NOT NULL,
   cooldown_sec    INTEGER NOT NULL DEFAULT 300,
@@ -49,13 +48,11 @@ CREATE TABLE rules (
   snoozed_until   INTEGER,
   armed           INTEGER NOT NULL DEFAULT 1,
   last_fired_at   INTEGER,
-  reactivated_at  INTEGER,
   created_at      INTEGER NOT NULL,
   updated_at      INTEGER NOT NULL,
   PRIMARY KEY (profile_id, rule_id)
 );
 CREATE INDEX rules_active_lookup ON rules (status, kind);
-CREATE INDEX rules_owner_device ON rules (profile_id, owner_device_id);
 
 CREATE TABLE inbox_events (
   event_id        TEXT PRIMARY KEY,
@@ -69,19 +66,11 @@ CREATE TABLE inbox_events (
   route           TEXT NOT NULL,
   e2ee_envelope   TEXT,
   created_at      INTEGER NOT NULL,
-  expires_at      INTEGER
+  expires_at      INTEGER,
+  acked_at        INTEGER
 );
 CREATE INDEX inbox_profile_created ON inbox_events (profile_id, created_at DESC);
 CREATE INDEX inbox_expiry ON inbox_events (expires_at);
-
-CREATE TABLE inbox_event_acks (
-  profile_id      TEXT NOT NULL,
-  event_id        TEXT NOT NULL,
-  device_id       TEXT NOT NULL,
-  acked_at        INTEGER NOT NULL,
-  PRIMARY KEY (profile_id, event_id, device_id)
-);
-CREATE INDEX inbox_event_acks_device ON inbox_event_acks (profile_id, device_id, event_id);
 
 CREATE TABLE deliveries (
   delivery_key TEXT PRIMARY KEY,
@@ -102,21 +91,5 @@ CREATE INDEX rate_limits_expiry ON rate_limits (reset_at);
 
 CREATE TABLE cron_locks (
   lock_name    TEXT PRIMARY KEY,
-  locked_until INTEGER NOT NULL,
-  lease_token  TEXT NOT NULL
+  locked_until INTEGER NOT NULL
 );
-
-CREATE TABLE cron_progress (
-  job_name          TEXT PRIMARY KEY,
-  cursor_profile_id TEXT NOT NULL,
-  cursor_rule_id    TEXT NOT NULL,
-  updated_at        INTEGER NOT NULL
-);
-
-CREATE TABLE batch_assert (
-  code TEXT NOT NULL
-);
-CREATE TRIGGER trg_batch_assert BEFORE INSERT ON batch_assert
-BEGIN
-  SELECT RAISE(ABORT, NEW.code);
-END;

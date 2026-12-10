@@ -285,7 +285,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
       const updatedRule = useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === rule.id);
       void sharedAlertsApiClient
         .snoozeRule(
-          { remoteConfig, preferences },
+          { remoteConfig, preferences, resolveCurrentPreferences: () => useAlertsStore.getState().preferences },
           rule.remoteRuleId ?? rule.id,
           24 * 60 * 60 * 1000,
           updatedRule?.clientRevision
@@ -295,8 +295,9 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
   };
 
   const handleDeleteRule = (rule: AlertRule) => {
-    deleteRule(scope, rule.id);
+    const clientRevision = deleteRule(scope, rule.id);
     if (
+      clientRevision !== undefined &&
       isRemoteAlertsEligible({
         remoteConfig,
         preferences,
@@ -304,7 +305,11 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
       })
     ) {
       void sharedAlertsApiClient
-        .deleteRule({ remoteConfig, preferences }, rule.remoteRuleId ?? rule.id)
+        .deleteRule(
+          { remoteConfig, preferences, resolveCurrentPreferences: () => useAlertsStore.getState().preferences },
+          rule.remoteRuleId ?? rule.id,
+          clientRevision
+        )
         .catch(() => false);
     }
   };

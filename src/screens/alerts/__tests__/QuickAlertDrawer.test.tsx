@@ -55,6 +55,7 @@ const SCOPE = buildAlertScopeKey(ACCOUNT_PUBKEY, 'mainnet');
 describe('QuickAlertDrawer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    localStorage.clear();
     useAlertsStore.getState().reset();
     useAlertsStore.setState({ hydrated: true });
     useWalletStore.setState({
@@ -284,7 +285,8 @@ describe('QuickAlertDrawer', () => {
       expect.anything(),
       'remote-pct-1',
       expect.any(Number),
-      expect.objectContaining({ clientRevision: expect.any(Number), armRevision: expect.any(Number) })
+      expect.objectContaining({ clientRevision: expect.any(Number), armRevision: expect.any(Number) }),
+      pctEditRule.clientRevision
     );
     fireEvent.click(screen.getAllByText('alertsSnooze24h')[0]!);
     expect(snoozeRemote).toHaveBeenCalled();

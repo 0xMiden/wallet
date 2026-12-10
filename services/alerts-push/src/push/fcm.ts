@@ -76,7 +76,8 @@ async function fetchGoogleAccessToken(sa: GoogleServiceAccount, transport: FcmTr
 export async function sendFcmPush(
   env: Env,
   msg: FcmDispatchMessage,
-  transport: FcmTransport = fetch
+  transport: FcmTransport = fetch,
+  canSend?: () => Promise<boolean>
 ): Promise<{ delivered: boolean; status: number; deadToken: boolean }> {
   const safeBanner = assertRedactedPushBanner({ title: msg.title, body: msg.body });
   if (!env.FCM_SERVICE_ACCOUNT_JSON) {
@@ -110,6 +111,7 @@ export async function sendFcmPush(
     }
   };
 
+  if (canSend && !(await canSend())) return { delivered: false, status: 0, deadToken: false };
   const res = await transport(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`, {
     method: 'POST',
     headers: {

@@ -688,9 +688,7 @@ describe('native-notifications', () => {
         expect(actionCb).not.toBeNull();
         useAlertsStore.setState({ hydrated: false });
         actionCb!({ type: 'navigate', route: '/perps' });
-        await Promise.resolve();
-        await Promise.resolve();
-        jest.advanceTimersByTime(300);
+        await jest.advanceTimersByTimeAsync(300);
         expect(InAppBrowser.closeAll).toHaveBeenCalled();
 
         // Additional branch coverage: already granted PushAlerts, non-Error throw on registerForPush,
