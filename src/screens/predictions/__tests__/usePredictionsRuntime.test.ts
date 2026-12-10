@@ -1,9 +1,15 @@
 import React, { StrictMode } from 'react';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
+import browser from 'webextension-polyfill';
 
 import { PageActiveContext } from 'app/layouts/page-active';
-import { usePredictionsStore } from 'lib/predictions/store';
+import * as platform from 'lib/platform';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import { usePredictionsRuntime } from '../usePredictionsRuntime';
 
@@ -16,6 +22,15 @@ jest.mock('lib/miden/front', () => ({
 jest.mock('lib/mobile/native-notifications', () => ({
   showPredictionsAlertNotification: (...args: unknown[]) => mockShowNotification(...args)
 }));
+jest.mock('lib/platform', () => {
+  const actual = jest.requireActual('lib/platform');
+  return { ...actual, isExtension: jest.fn(actual.isExtension) };
+});
+jest.mock('webextension-polyfill', () => {
+  const mock = jest.requireActual('../../../../__mocks__/webextension-polyfill').default;
+  const storage = { ...mock.storage, onChanged: { addListener: jest.fn() } };
+  return { ...mock, __esModule: true, default: { ...mock, storage }, storage };
+});
 jest.mock('lib/predictions/use-predictions-availability', () => ({
   usePredictionsAvailability: () => ({
     closeOnly: false,
@@ -171,6 +186,41 @@ describe('usePredictionsRuntime', () => {
     expect(result.current.canOpenPredictions).toBe(true);
     unmount();
     expect(mockResetWs).toHaveBeenCalled();
+  });
+
+  it('refreshes consent after the mounted runtime recovers its storage listener', async () => {
+    const extension = jest.spyOn(platform, 'isExtension').mockReturnValue(true);
+    const attach = jest.mocked(browser.storage.onChanged.addListener);
+    attach.mockImplementationOnce(() => {
+      throw new Error('Extension storage listener is temporarily unavailable');
+    });
+    const { status, currentAccount } = useWalletStore.getState();
+    const key = buildPredictionsPrefsStorageKey(mockAccountPublicKey, 'testnet');
+    const storage = getStorageProvider();
+    await storage.set({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'test-vault', [key]: { acceptedTermsVersion: '1' } });
+    usePredictionsStore.getState().resetOnLock();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: mockAccountPublicKey } as never });
+
+    jest.useFakeTimers();
+    const { unmount } = renderHook(() => usePredictionsRuntime({ skipAlerts: true }));
+    try {
+      await act(async () => jest.advanceTimersByTimeAsync(10));
+      expect(usePredictionsStore.getState()).toMatchObject({ prefsHydratedScopeKey: key, acceptedTermsVersion: '1' });
+      expect(attach).toHaveBeenCalledTimes(1);
+
+      await storage.set({ [key]: {} });
+      await act(async () => jest.advanceTimersByTimeAsync(45_000));
+
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
+      expect(attach).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+      usePredictionsStore.getState().resetOnLock();
+      useWalletStore.setState({ status, currentAccount });
+      await storage.set({ [key]: undefined, [VAULT_KEY_PASSWORD_STORAGE_KEY]: undefined });
+      jest.useRealTimers();
+      extension.mockRestore();
+    }
   });
 
   it('can suppress private alert reads without suppressing snapshot refreshes', async () => {
