@@ -77,16 +77,22 @@ describe('usePredictionsAvailability', () => {
     expect(res.configResolved).toBe(false);
   });
 
-  it('detects apiUrlMismatch against default mainnet apiUrl when predictions config omits apiUrl', () => {
+  it('detects apiUrlMismatch against configured apiUrl and clears it when matching', () => {
     const base = mockSnapshot();
-    const basePred = (base.config as unknown as { predictions: Record<string, unknown> }).predictions;
-    const { apiUrl: _omitted, ...predWithoutUrl } = basePred;
+    const baseConfig = base.config as NonNullable<BridgeConfigSnapshot['config']>;
+    const basePred = baseConfig.predictions!;
+
     jest.mocked(useBridgeConfigSnapshot).mockReturnValue(
       mockSnapshot({
+        network: 'mainnet',
         config: {
-          ...(base.config as unknown as Record<string, unknown>),
-          predictions: predWithoutUrl
-        } as unknown as BridgeConfigSnapshot['config'],
+          ...baseConfig,
+          predictions: {
+            ...basePred,
+            apiUrl: 'https://api.hyperliquid.xyz',
+            isTestnet: false
+          }
+        },
         geo: {
           state: 'ready',
           allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
@@ -101,9 +107,34 @@ describe('usePredictionsAvailability', () => {
       });
     });
 
-    const mismatch = renderHook(() => usePredictionsAvailability()).result.current;
-    expect(mismatch.closeOnly).toBe(false);
-    expect(mismatch.canOpenPredictions).toBe(false);
-    expect(mismatch.configResolved).toBe(false);
+    const { result, rerender } = renderHook(() => usePredictionsAvailability());
+    expect(result.current.tradeAvailable).toBe(false);
+    expect(result.current.closeOnly).toBe(false);
+    expect(result.current.canOpenPredictions).toBe(false);
+    expect(result.current.configResolved).toBe(false);
+
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(
+      mockSnapshot({
+        network: 'testnet',
+        config: {
+          ...baseConfig,
+          predictions: {
+            ...basePred,
+            apiUrl: 'https://api.hyperliquid-testnet.xyz',
+            wsBaseUrl: 'wss://api.hyperliquid-testnet.xyz/ws',
+            isTestnet: true
+          }
+        },
+        geo: {
+          state: 'ready',
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+        } as unknown as BridgeConfigSnapshot['geo']
+      })
+    );
+    rerender();
+    expect(result.current.tradeAvailable).toBe(false);
+    expect(result.current.closeOnly).toBe(true);
+    expect(result.current.canOpenPredictions).toBe(true);
+    expect(result.current.configResolved).toBe(true);
   });
 });
