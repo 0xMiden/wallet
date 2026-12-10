@@ -53,10 +53,13 @@ function coldFallbackParent(pathname: string): string | undefined {
  * - Home with no history: return false (let system handle - minimize on Android)
  */
 export const MobileBackBridge: FC = () => {
-  const { pathname, historyPosition } = useLocation();
+  const { pathname, search, historyPosition } = useLocation();
 
   const inHome = pathname === '/';
-  const fallbackParent = coldFallbackParent(pathname);
+  const fallbackParent =
+    pathname.startsWith('/token-detail/') && new URLSearchParams(search).get('from') === 'markets'
+      ? '/markets'
+      : coldFallbackParent(pathname);
   const isTabPage = TAB_ROOTS.has(pathname) || pathname.startsWith('/browser/');
 
   useMobileBackHandler(() => {

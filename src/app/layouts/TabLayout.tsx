@@ -174,7 +174,11 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
           return;
         }
 
-        if (target.scrollWidth > target.clientWidth && target.scrollHeight <= target.clientHeight + 2) {
+        if (
+          scroll.current?.target !== target &&
+          target.scrollWidth > target.clientWidth &&
+          target.scrollHeight <= target.clientHeight + 2
+        ) {
           return;
         }
         const max = target.scrollHeight - target.clientHeight;
@@ -210,7 +214,7 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
         data-navbar-presentation={mobile ? presentation : undefined}
         className={classNames(
           'pointer-events-none flex-1 min-w-0 flex justify-center',
-          items.length >= 5 ? 'px-2.5' : 'px-4',
+          'px-4',
           !isIOS() && 'pb-2',
           mobile && 'items-end'
         )}
