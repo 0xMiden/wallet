@@ -2771,6 +2771,32 @@ describe('TokenDetail market discovery (?from=markets)', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/markets', HistoryAction.Replace);
   });
 
+  it('renders quoteContext once across inline Notice and TokenInfo for warning and neutral ?from=markets quotes', () => {
+    mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?from=markets' };
+    const { rerender } = renderPage({
+      balances: [{ tokenId: TOKEN_ID, balance: 2, metadata: { symbol: 'ETH', decimals: 8 } }],
+      tokenPrices: {},
+      tokenPricesStatus: 'error'
+    });
+
+    const warningContexts = screen.getAllByTestId('token-detail-quote-context');
+    expect(warningContexts).toHaveLength(1);
+    expect(warningContexts[0]).toHaveTextContent('tokenDetailQuoteUnavailableTitle');
+    expect(within(screen.getByTestId('token-detail-info')).queryByTestId('token-detail-quote-context')).toBeNull();
+
+    configure({
+      balances: [{ tokenId: TOKEN_ID, balance: 2, metadata: { symbol: 'ETH', decimals: 8 } }],
+      priceInfo: { price: 2000, change24h: 3.2, percentageChange24h: 0.1, observedAt: Date.now(), provider: 'binance' }
+    });
+    rerender(<TokenDetail tokenId={TOKEN_ID} />);
+
+    const infoContexts = screen.getAllByTestId('token-detail-quote-context');
+    expect(infoContexts).toHaveLength(1);
+    expect(within(screen.getByTestId('token-detail-info')).getByTestId('token-detail-quote-context')).toHaveTextContent(
+      'Binance'
+    );
+  });
+
   it('registers command flow back handler falling back to / on cold-open without ?from=markets and /markets with ?from=markets', () => {
     const CommandBackTrigger = () => {
       const flowBack = useCommandFlowBack();

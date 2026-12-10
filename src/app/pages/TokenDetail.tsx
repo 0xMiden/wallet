@@ -427,6 +427,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
     tokenPricesStatus,
     t
   );
+  const showInlineQuoteNotice = Boolean(quoteContext && (!fromMarkets || quoteContext.tone === 'warning'));
   const sendReason = resolveSendDisabledReason({
     retired: isRetiredTransferToken(bridgeConfig, tokenId, nativeFaucetId),
     balance,
@@ -643,7 +644,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             </div>
           )}
 
-          {quoteContext && (!fromMarkets || quoteContext.tone === 'warning') && (
+          {showInlineQuoteNotice && quoteContext && (
             <Notice
               variant="inline"
               tone={quoteContext.tone}
@@ -751,7 +752,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                 tokenId={tokenId}
                 address={account.publicKey}
                 metadata={metadata}
-                quoteSource={fromMarkets ? quoteContext : undefined}
+                quoteSource={fromMarkets && !showInlineQuoteNotice ? quoteContext : undefined}
               />
             );
 
