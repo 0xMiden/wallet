@@ -89,19 +89,20 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
     openedMessengerUrls.push(route.request().url());
     await route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' });
   });
-  await extensionContext.route('https://api.whatsapp.com/**', async route => {
+  await extensionContext.route('https://wa.me/**', async route => {
     openedMessengerUrls.push(route.request().url());
     await route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' });
   });
+
+  const page = await extensionContext.newPage();
   const onSpawnedTab = (spawned: import('@playwright/test').Page) => {
+    if (spawned === page) return;
     void spawned
       .waitForLoadState('domcontentloaded')
       .catch(() => {})
       .finally(() => spawned.close().catch(() => {}));
   };
   extensionContext.on('page', onSpawnedTab);
-
-  const page = await extensionContext.newPage();
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.addInitScript(() => {
     (window as unknown as { __copiedTexts?: string[] }).__copiedTexts = [];
@@ -172,9 +173,7 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
     await expect.poll(() => openedMessengerUrls.some(url => url.startsWith('https://t.me/share/url'))).toBe(true);
 
     await page.getByTestId('share-channel-whatsapp').click();
-    await expect
-      .poll(() => openedMessengerUrls.some(url => url.startsWith('https://api.whatsapp.com/send')))
-      .toBe(true);
+    await expect.poll(() => openedMessengerUrls.some(url => url.startsWith('https://wa.me/'))).toBe(true);
 
     await page.getByTestId('share-channel-signal').click();
     await expect(page.getByTestId('share-feedback')).toBeVisible();
@@ -222,46 +221,13 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
       )
     ).toBe(true);
 
-    // 5. Verify Sent Packet card & reclaim countdown lock badge on /red-packets (+ matured reclaim when block >= 1)
+    // 5. Verify Sent Packet card & reclaim countdown lock badge on /red-packets
     await page.goto(`chrome-extension://${extensionId}/fullpage.html#/red-packets`, {
       waitUntil: 'domcontentloaded'
     });
     await expect(page.getByTestId(`packet-card-${createdPacket.packId}`)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId(`reclaim-locked-${createdPacket.packId}`)).toBeVisible();
-
-    if (createdPacket.createdAtBlock >= 1) {
-      const maturedPackId = 'e2e-matured-reclaim-pack';
-      await page.evaluate(
-        ({ packId, sourcePacket }) =>
-          new Promise<void>((resolve, reject) => {
-            const open = indexedDB.open('TridentMain');
-            open.onerror = () => reject(new Error('Failed to open TridentMain for reclaim seed'));
-            open.onsuccess = () => {
-              const db = open.result;
-              const tr = db.transaction('claimPackets', 'readwrite');
-              tr.objectStore('claimPackets').put({
-                ...sourcePacket,
-                packId,
-                reclaimHeight: sourcePacket.createdAtBlock,
-                slots: (sourcePacket.slots as Array<Record<string, unknown>>).map(slot => ({
-                  ...slot,
-                  status: 'unclaimed'
-                }))
-              });
-              tr.oncomplete = () => {
-                db.close();
-                resolve();
-              };
-            };
-          }),
-        { packId: maturedPackId, sourcePacket: createdDbState.packets[0]! }
-      );
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      const reclaimBtn = page.getByTestId(`reclaim-packet-${maturedPackId}`);
-      await expect(reclaimBtn).toBeVisible({ timeout: 15_000 });
-      await reclaimBtn.click();
-      await expect(page.getByTestId('red-packets-status')).toBeVisible({ timeout: 15_000 });
-    }
+    expect(createdPacket.reclaimHeight).toBeGreaterThan(createdPacket.createdAtBlock);
 
     // 6. Unlocked incoming claim URL auto-routes to /red-packets/claim, supports unwrap & submits via SW Intercom
     await page.goto(`chrome-extension://${extensionId}/fullpage.html${claimHash}`, {

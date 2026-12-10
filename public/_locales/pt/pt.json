@@ -3098,6 +3098,7 @@
   "redPacketsQrHint": "Escaneie no Bread ou em qualquer câmera para resgatar",
   "redPacketsReclaimButton": "Recuperar não resgatados",
   "redPacketsReclaimFailed": "Falha ao recuperar notes não resgatadas",
+  "redPacketsReclaimLockedUntil": "Bloqueado até o bloco #$block$ (~$duration$)",
   "redPacketsReclaimSubmitted": "Transação de recuperação na fila",
   "redPacketsRecipientsLabel": "Destinatários",
   "redPacketsSealedBadge": "Envelope Vermelho Lacrado",
@@ -3120,12 +3121,15 @@
   "redPacketsShareTitle": "Compartilhar Envelope Vermelho",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "Link de presente para único destinatário",
+  "redPacketsSlotsRemaining": "$remaining$ de $total$ restantes",
   "redPacketsSplitEqual": "Divisão igual",
   "redPacketsSplitLucky": "Aleatório da sorte",
   "redPacketsSplitModeLabel": "Distribuição do valor",
   "redPacketsTabReceived": "Recebidos",
   "redPacketsTabSent": "Enviados",
+  "redPacketsTapToUnwrap": "Toque para abrir o envelope",
   "redPacketsTitle": "Envelopes Vermelhos",
   "redPacketsTokenLabel": "Token",
-  "redPacketsUnknownToken": "Tokens"
+  "redPacketsUnknownToken": "Tokens",
+  "redPacketsUnwrappedBadge": "Envelope aberto"
 }

@@ -3101,6 +3101,7 @@
   "redPacketsQrHint": "Scannez dans Bread ou avec n’importe quelle caméra pour réclamer",
   "redPacketsReclaimButton": "Récupérer les non réclamés",
   "redPacketsReclaimFailed": "Échec de la récupération des notes non réclamées",
+  "redPacketsReclaimLockedUntil": "Verrouillé jusqu’au bloc #$block$ (~$duration$)",
   "redPacketsReclaimSubmitted": "Transaction de récupération en file",
   "redPacketsRecipientsLabel": "Destinataires",
   "redPacketsSealedBadge": "Enveloppe Rouge Scellée",
@@ -3123,12 +3124,15 @@
   "redPacketsShareTitle": "Partager l’Enveloppe Rouge",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "Lien cadeau pour un seul destinataire",
+  "redPacketsSlotsRemaining": "$remaining$ sur $total$ restant(s)",
   "redPacketsSplitEqual": "Partage égal",
   "redPacketsSplitLucky": "Aléatoire porte-bonheur",
   "redPacketsSplitModeLabel": "Répartition du montant",
   "redPacketsTabReceived": "Reçues",
   "redPacketsTabSent": "Envoyées",
+  "redPacketsTapToUnwrap": "Appuyez pour ouvrir l’enveloppe",
   "redPacketsTitle": "Enveloppes Rouges",
   "redPacketsTokenLabel": "Jeton",
-  "redPacketsUnknownToken": "Jetons"
+  "redPacketsUnknownToken": "Jetons",
+  "redPacketsUnwrappedBadge": "Enveloppe ouverte"
 }

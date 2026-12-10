@@ -3106,6 +3106,7 @@
   "redPacketsQrHint": "Scan in Bread or any camera to claim",
   "redPacketsReclaimButton": "Reclaim unclaimed",
   "redPacketsReclaimFailed": "Failed to reclaim unclaimed notes",
+  "redPacketsReclaimLockedUntil": "Locked until Block #$block$ (~$duration$)",
   "redPacketsReclaimSubmitted": "Reclaim transaction queued",
   "redPacketsRecipientsLabel": "Recipients",
   "redPacketsSealedBadge": "Sealed Red Packet",
@@ -3128,12 +3129,15 @@
   "redPacketsShareTitle": "Share Red Packet",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "Single-recipient gift link",
+  "redPacketsSlotsRemaining": "$remaining$ of $total$ left",
   "redPacketsSplitEqual": "Equal Split",
   "redPacketsSplitLucky": "Lucky Random",
   "redPacketsSplitModeLabel": "Amount distribution",
   "redPacketsTabReceived": "Received",
   "redPacketsTabSent": "Sent",
+  "redPacketsTapToUnwrap": "Tap to Unwrap Envelope",
   "redPacketsTitle": "Red Packets",
   "redPacketsTokenLabel": "Token",
-  "redPacketsUnknownToken": "Tokens"
+  "redPacketsUnknownToken": "Tokens",
+  "redPacketsUnwrappedBadge": "Envelope Unwrapped"
 }

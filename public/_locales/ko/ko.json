@@ -3106,6 +3106,7 @@
   "redPacketsQrHint": "Bread 또는 카메라로 스캔하여 받기",
   "redPacketsReclaimButton": "미수령 회수",
   "redPacketsReclaimFailed": "미수령 notes 회수에 실패했습니다",
+  "redPacketsReclaimLockedUntil": "블록 #$block$까지 잠금 (약 $duration$)",
   "redPacketsReclaimSubmitted": "회수 트랜잭션이 대기열에 추가되었습니다",
   "redPacketsRecipientsLabel": "수령인 수",
   "redPacketsSealedBadge": "봉인된 레드 패킷",
@@ -3128,12 +3129,15 @@
   "redPacketsShareTitle": "레드 패킷 공유",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "단일 수령인 선물 링크",
+  "redPacketsSlotsRemaining": "$total$개 중 $remaining$개 남음",
   "redPacketsSplitEqual": "균등 분배",
   "redPacketsSplitLucky": "랜덤 분배",
   "redPacketsSplitModeLabel": "금액 분배 방식",
   "redPacketsTabReceived": "받은 내역",
   "redPacketsTabSent": "보낸 내역",
+  "redPacketsTapToUnwrap": "탭하여 봉투 개봉",
   "redPacketsTitle": "레드 패킷",
   "redPacketsTokenLabel": "토큰",
-  "redPacketsUnknownToken": "토큰"
+  "redPacketsUnknownToken": "토큰",
+  "redPacketsUnwrappedBadge": "봉투 개봉됨"
 }

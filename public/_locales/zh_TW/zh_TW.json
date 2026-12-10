@@ -3106,6 +3106,7 @@
   "redPacketsQrHint": "使用 Bread 或任何相機掃描即可領取",
   "redPacketsReclaimButton": "收回未領取項目",
   "redPacketsReclaimFailed": "未能取回未領取的 notes",
+  "redPacketsReclaimLockedUntil": "鎖定至區塊 #$block$（約 $duration$）",
   "redPacketsReclaimSubmitted": "收回交易已加入佇列",
   "redPacketsRecipientsLabel": "收款人數",
   "redPacketsSealedBadge": "密封紅包",
@@ -3128,12 +3129,15 @@
   "redPacketsShareTitle": "分享紅包",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "單人禮物連結",
+  "redPacketsSlotsRemaining": "剩餘 $remaining$ / $total$",
   "redPacketsSplitEqual": "平均分配",
   "redPacketsSplitLucky": "手氣隨機",
   "redPacketsSplitModeLabel": "金額分配方式",
   "redPacketsTabReceived": "已收到",
   "redPacketsTabSent": "已發出",
+  "redPacketsTapToUnwrap": "輕觸拆開紅包",
   "redPacketsTitle": "紅包",
   "redPacketsTokenLabel": "代幣",
-  "redPacketsUnknownToken": "代幣"
+  "redPacketsUnknownToken": "代幣",
+  "redPacketsUnwrappedBadge": "紅包已拆開"
 }

@@ -3104,6 +3104,7 @@
   "redPacketsQrHint": "Відскануйте у Bread або будь-якою камерою, щоб отримати",
   "redPacketsReclaimButton": "Повернути незатребуване",
   "redPacketsReclaimFailed": "Не вдалося повернути незатребувані notes",
+  "redPacketsReclaimLockedUntil": "Заблоковано до блоку #$block$ (~$duration$)",
   "redPacketsReclaimSubmitted": "Транзакцію повернення додано в чергу",
   "redPacketsRecipientsLabel": "Отримувачі",
   "redPacketsSealedBadge": "Запечатаний червоний конверт",
@@ -3126,12 +3127,15 @@
   "redPacketsShareTitle": "Поділитися червоним конвертом",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "Подарункове посилання для одного отримувача",
+  "redPacketsSlotsRemaining": "Залишилось $remaining$ з $total$",
   "redPacketsSplitEqual": "Порівну",
   "redPacketsSplitLucky": "Випадковий розподіл",
   "redPacketsSplitModeLabel": "Розподіл суми",
   "redPacketsTabReceived": "Отримані",
   "redPacketsTabSent": "Надіслані",
+  "redPacketsTapToUnwrap": "Торкніться, щоб відкрити конверт",
   "redPacketsTitle": "Червоні конверти",
   "redPacketsTokenLabel": "Токен",
-  "redPacketsUnknownToken": "Токени"
+  "redPacketsUnknownToken": "Токени",
+  "redPacketsUnwrappedBadge": "Конверт відкрито"
 }

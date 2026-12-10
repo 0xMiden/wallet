@@ -3096,6 +3096,7 @@
   "redPacketsQrHint": "In Bread oder mit jeder Kamera zum Einlösen scannen",
   "redPacketsReclaimButton": "Nicht eingelöste zurückfordern",
   "redPacketsReclaimFailed": "Nicht eingelöste notes konnten nicht zurückgefordert werden",
+  "redPacketsReclaimLockedUntil": "Gesperrt bis Block #$block$ (~$duration$)",
   "redPacketsReclaimSubmitted": "Rückforderung eingereiht",
   "redPacketsRecipientsLabel": "Empfänger",
   "redPacketsSealedBadge": "Versiegeltes Rotes Paket",
@@ -3118,12 +3119,15 @@
   "redPacketsShareTitle": "Rotes Paket teilen",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "Geschenklink für einen Empfänger",
+  "redPacketsSlotsRemaining": "$remaining$ von $total$ übrig",
   "redPacketsSplitEqual": "Gleichmäßig aufteilen",
   "redPacketsSplitLucky": "Zufällige Aufteilung",
   "redPacketsSplitModeLabel": "Betragsverteilung",
   "redPacketsTabReceived": "Erhalten",
   "redPacketsTabSent": "Gesendet",
+  "redPacketsTapToUnwrap": "Tippen zum Öffnen des Umschlags",
   "redPacketsTitle": "Rote Pakete",
   "redPacketsTokenLabel": "Token",
-  "redPacketsUnknownToken": "Token"
+  "redPacketsUnknownToken": "Token",
+  "redPacketsUnwrappedBadge": "Umschlag geöffnet"
 }

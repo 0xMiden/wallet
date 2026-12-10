@@ -3098,6 +3098,7 @@
   "redPacketsQrHint": "Escanea en Bread o con cualquier cámara para reclamar",
   "redPacketsReclaimButton": "Recuperar no reclamados",
   "redPacketsReclaimFailed": "No se pudieron recuperar las notes sin reclamar",
+  "redPacketsReclaimLockedUntil": "Bloqueado hasta el bloque #$block$ (~$duration$)",
   "redPacketsReclaimSubmitted": "Transacción de recuperación en cola",
   "redPacketsRecipientsLabel": "Destinatarios",
   "redPacketsSealedBadge": "Sobre Rojo Sellado",
@@ -3120,12 +3121,15 @@
   "redPacketsShareTitle": "Compartir Sobre Rojo",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "Enlace de regalo para un solo destinatario",
+  "redPacketsSlotsRemaining": "Quedan $remaining$ de $total$",
   "redPacketsSplitEqual": "Reparto equitativo",
   "redPacketsSplitLucky": "Aleatorio de la suerte",
   "redPacketsSplitModeLabel": "Distribución del importe",
   "redPacketsTabReceived": "Recibidos",
   "redPacketsTabSent": "Enviados",
+  "redPacketsTapToUnwrap": "Toca para abrir el sobre",
   "redPacketsTitle": "Sobres Rojos",
   "redPacketsTokenLabel": "Token",
-  "redPacketsUnknownToken": "Tokens"
+  "redPacketsUnknownToken": "Tokens",
+  "redPacketsUnwrappedBadge": "Sobre abierto"
 }

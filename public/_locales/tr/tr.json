@@ -3104,6 +3104,7 @@
   "redPacketsQrHint": "Talep etmek için Bread veya herhangi bir kamera ile tarayın",
   "redPacketsReclaimButton": "Talep edilmeyenleri geri al",
   "redPacketsReclaimFailed": "Talep edilmeyen notes geri alınamadı",
+  "redPacketsReclaimLockedUntil": "#$block$ numaralı bloka kadar kilitli (~$duration$)",
   "redPacketsReclaimSubmitted": "Geri alma işlemi sıraya alındı",
   "redPacketsRecipientsLabel": "Alıcılar",
   "redPacketsSealedBadge": "Mühürlü Kırmızı Paket",
@@ -3126,12 +3127,15 @@
   "redPacketsShareTitle": "Kırmızı Paketi Paylaş",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "Tek alıcılı hediye bağlantısı",
+  "redPacketsSlotsRemaining": "$total$ paketten $remaining$ kaldı",
   "redPacketsSplitEqual": "Eşit Bölüştürme",
   "redPacketsSplitLucky": "Şanslı Rastgele",
   "redPacketsSplitModeLabel": "Tutar dağılımı",
   "redPacketsTabReceived": "Alınan",
   "redPacketsTabSent": "Gönderilen",
+  "redPacketsTapToUnwrap": "Zarfı açmak için dokun",
   "redPacketsTitle": "Kırmızı Paketler",
   "redPacketsTokenLabel": "Token",
-  "redPacketsUnknownToken": "Tokenler"
+  "redPacketsUnknownToken": "Tokenler",
+  "redPacketsUnwrappedBadge": "Zarf açıldı"
 }

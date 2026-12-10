@@ -3106,6 +3106,7 @@
   "redPacketsQrHint": "Breadまたはカメラでスキャンして受け取る",
   "redPacketsReclaimButton": "未受取分を回収",
   "redPacketsReclaimFailed": "未請求の notes の回収に失敗しました",
+  "redPacketsReclaimLockedUntil": "ブロック #$block$ までロック中（約 $duration$）",
   "redPacketsReclaimSubmitted": "回収トランザクションをキューに登録しました",
   "redPacketsRecipientsLabel": "受取人数",
   "redPacketsSealedBadge": "封印されたレッドパケット",
@@ -3128,12 +3129,15 @@
   "redPacketsShareTitle": "レッドパケットを共有",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "1人専用のギフトリンク",
+  "redPacketsSlotsRemaining": "残り $remaining$ / $total$",
   "redPacketsSplitEqual": "均等割り",
   "redPacketsSplitLucky": "ラッキーランダム",
   "redPacketsSplitModeLabel": "金額の配分方法",
   "redPacketsTabReceived": "受取済み",
   "redPacketsTabSent": "送信済み",
+  "redPacketsTapToUnwrap": "タップして封筒を開封",
   "redPacketsTitle": "レッドパケット",
   "redPacketsTokenLabel": "トークン",
-  "redPacketsUnknownToken": "トークン"
+  "redPacketsUnknownToken": "トークン",
+  "redPacketsUnwrappedBadge": "開封済み"
 }

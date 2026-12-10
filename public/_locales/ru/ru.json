@@ -3100,6 +3100,7 @@
   "redPacketsQrHint": "Отсканируйте в Bread или любой камерой, чтобы получить",
   "redPacketsReclaimButton": "Вернуть невостребованное",
   "redPacketsReclaimFailed": "Не удалось вернуть невостребованные notes",
+  "redPacketsReclaimLockedUntil": "Заблокировано до блока #$block$ (~$duration$)",
   "redPacketsReclaimSubmitted": "Транзакция возврата поставлена в очередь",
   "redPacketsRecipientsLabel": "Получатели",
   "redPacketsSealedBadge": "Запечатанный красный конверт",
@@ -3122,12 +3123,15 @@
   "redPacketsShareTitle": "Поделиться красным конвертом",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "Ссылка для одного получателя",
+  "redPacketsSlotsRemaining": "Осталось $remaining$ из $total$",
   "redPacketsSplitEqual": "Поровну",
   "redPacketsSplitLucky": "Случайный выбор",
   "redPacketsSplitModeLabel": "Распределение суммы",
   "redPacketsTabReceived": "Полученные",
   "redPacketsTabSent": "Отправленные",
+  "redPacketsTapToUnwrap": "Нажмите, чтобы открыть конверт",
   "redPacketsTitle": "Красные конверты",
   "redPacketsTokenLabel": "Токен",
-  "redPacketsUnknownToken": "Токены"
+  "redPacketsUnknownToken": "Токены",
+  "redPacketsUnwrappedBadge": "Конверт открыт"
 }

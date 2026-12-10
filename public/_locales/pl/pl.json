@@ -3101,6 +3101,7 @@
   "redPacketsQrHint": "Zeskanuj w Bread lub dowolnym aparatem, aby odebrać",
   "redPacketsReclaimButton": "Odzyskaj nieodebrane",
   "redPacketsReclaimFailed": "Nie udało się odzyskać nieodebranych notes",
+  "redPacketsReclaimLockedUntil": "Zablokowane do bloku #$block$ (~$duration$)",
   "redPacketsReclaimSubmitted": "Transakcja odzyskania w kolejce",
   "redPacketsRecipientsLabel": "Odbiorcy",
   "redPacketsSealedBadge": "Zapieczętowana Czerwona Koperta",
@@ -3123,12 +3124,15 @@
   "redPacketsShareTitle": "Udostępnij Czerwoną Kopertę",
   "redPacketsShareWhatsApp": "WhatsApp",
   "redPacketsSingleRecipient": "Link prezentowy dla jednego odbiorcy",
+  "redPacketsSlotsRemaining": "Pozostało $remaining$ z $total$",
   "redPacketsSplitEqual": "Równy podział",
   "redPacketsSplitLucky": "Losowy podział",
   "redPacketsSplitModeLabel": "Podział kwoty",
   "redPacketsTabReceived": "Odebrane",
   "redPacketsTabSent": "Wysłane",
+  "redPacketsTapToUnwrap": "Dotknij, aby otworzyć kopertę",
   "redPacketsTitle": "Czerwone Koperty",
   "redPacketsTokenLabel": "Token",
-  "redPacketsUnknownToken": "Tokeny"
+  "redPacketsUnknownToken": "Tokeny",
+  "redPacketsUnwrappedBadge": "Koperta otwarta"
 }
