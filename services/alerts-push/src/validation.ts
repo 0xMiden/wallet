@@ -386,7 +386,8 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
     typeof obj.cooldownSec === 'number' && Number.isFinite(obj.cooldownSec)
       ? Math.max(0, Math.min(86400, Math.floor(obj.cooldownSec)))
       : 300;
-  const updatedAt = typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) ? obj.updatedAt : nowMs;
+  const updatedAt =
+    typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt > 0 ? obj.updatedAt : nowMs;
 
   return {
     id,

@@ -1449,4 +1449,119 @@ describe('useAlertsCoordinator', () => {
       jest.useRealTimers();
     }
   });
+
+  it('namespaces synthetic watch rules per device with non-zero updatedAt and syncs prediction holding updates', async () => {
+    jest.useFakeTimers();
+    try {
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'pk_watch_1', name: 'A1' } as any
+      });
+      useAlertsStore.setState({
+        hydrated: true,
+        remoteSyncState: {
+          profileRegistered: true,
+          deviceId: 'dev_multi_one',
+          registeredAccountPublicKey: 'pk_watch_1',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
+        }
+      });
+      useAlertsStore.getState().setPreferences({
+        remotePushOptIn: true,
+        burnerWatchOptIn: true,
+        noteTagWakeupOptIn: true
+      });
+      usePredictionsStore.setState({
+        burners: [{ index: 0, address: '0x2222222222222222222222222222222222222222' } as any],
+        burnerSnapshots: {
+          0: {
+            holdings: [{ outcomeId: 101, side: 0, shares: '4', markPx: '0.5', marketValueUsd: '2' }]
+          } as any
+        }
+      });
+
+      const { rerender, unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+
+      const synced1 = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{
+        id: string;
+        kind: string;
+        updatedAt: number;
+        params: { outcomeIds?: number[]; prefix?: number };
+      }>;
+      const prs1 = synced1.find(r => r.kind === 'prediction_settlement');
+      const nt1 = synced1.find(r => r.kind === 'miden_notetag_wakeup');
+      expect(prs1?.updatedAt).toBeGreaterThan(0);
+      expect(nt1?.updatedAt).toBeGreaterThan(0);
+      expect(prs1?.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      expect(nt1?.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      expect(prs1?.params.outcomeIds).toEqual([101]);
+
+      // Updating outcomeIds triggers a second sync with updated outcomeIds and positive updatedAt
+      act(() => {
+        usePredictionsStore.setState({
+          burnerSnapshots: {
+            0: {
+              holdings: [
+                { outcomeId: 101, side: 0, shares: '4', markPx: '0.5', marketValueUsd: '2' },
+                { outcomeId: 205, side: 0, shares: '5', markPx: '0.6', marketValueUsd: '3' }
+              ]
+            } as any
+          }
+        });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+
+      const synced2 = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{
+        id: string;
+        kind: string;
+        updatedAt: number;
+        params: { outcomeIds?: number[] };
+      }>;
+      const prs2 = synced2.find(r => r.kind === 'prediction_settlement');
+      expect(prs2?.params.outcomeIds).toEqual([101, 205]);
+      expect(prs2?.updatedAt).toBeGreaterThan(0);
+      expect(prs2?.id).toBe(prs1?.id);
+
+      // Different deviceId yields a distinct watch rule ID (multi-device isolation)
+      act(() => {
+        useAlertsStore.setState({
+          remoteSyncState: {
+            ...useAlertsStore.getState().remoteSyncState,
+            deviceId: 'dev_multi_two'
+          }
+        });
+        usePredictionsStore.setState({
+          burnerSnapshots: {
+            0: {
+              holdings: [{ outcomeId: 309, side: 0, shares: '2', markPx: '0.5', marketValueUsd: '1' }]
+            } as any
+          }
+        });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      const synced3 = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{ id: string; kind: string }>;
+      const prs3 = synced3.find(r => r.kind === 'prediction_settlement');
+      const nt3 = synced3.find(r => r.kind === 'miden_notetag_wakeup');
+      expect(prs3?.id).not.toBe(prs1?.id);
+      expect(nt3?.id).not.toBe(nt1?.id);
+      expect(prs3?.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      expect(nt3?.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

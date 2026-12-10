@@ -1474,4 +1474,184 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(sanitizeServerRoute('/predictions/event/notanumber')).toBe('/alerts');
     expect(sanitizeServerRoute('/send?amount=100')).toBe('/alerts');
   });
+
+  it('isolates rules per deviceId, updates watch_prs/watch_nt even when updatedAt <= 0, and cleans up only unregistered device rules', async () => {
+    const id = makeIdentity(101);
+    const auth = await loginAs(id);
+    const devAKeys = makeDeviceE2eeKeyPair();
+    const devBKeys = makeDeviceE2eeKeyPair();
+
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_multi_a',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devAKeys.publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      },
+      auth.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_multi_b',
+        platform: 'android',
+        privacyMode: 'private',
+        e2eePublicKey: devBKeys.publicKeyB64Url,
+        pushToken: VALID_FCM_TOKEN
+      },
+      auth.accessToken
+    );
+
+    // Sync Device A with user rule + watch rules (including legacy updatedAt: 0 fallback)
+    const syncA1 = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_multi_a',
+        rules: [
+          {
+            id: 'r_dev_a_1',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+            updatedAt: nowMs
+          },
+          {
+            id: 'watch_prs_mainnet_devA',
+            kind: 'prediction_settlement',
+            category: 'predictions',
+            network: 'mainnet',
+            status: 'active',
+            params: {
+              venue: 'hyperliquid-hip4',
+              burnerAddress: '0x1111111111111111111111111111111111111111',
+              outcomeIds: [101]
+            },
+            cooldownSec: 60,
+            updatedAt: 0
+          },
+          {
+            id: 'watch_nt_mainnet_devA',
+            kind: 'miden_notetag_wakeup',
+            category: 'wallet',
+            network: 'mainnet',
+            status: 'active',
+            params: { prefix: 12, bitLength: 14 },
+            cooldownSec: 60,
+            updatedAt: 0
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    expect(syncA1.status).toBe(200);
+
+    // Sync Device B -> must NOT wipe Device A's rules
+    const syncB = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_multi_b',
+        rules: [
+          {
+            id: 'r_dev_b_1',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'ETH', direction: 'above', targetPrice: '5000' },
+            updatedAt: nowMs
+          },
+          {
+            id: 'watch_prs_mainnet_devB',
+            kind: 'prediction_settlement',
+            category: 'predictions',
+            network: 'mainnet',
+            status: 'active',
+            params: {
+              venue: 'hyperliquid-hip4',
+              burnerAddress: '0x1111111111111111111111111111111111111111',
+              outcomeIds: [101]
+            },
+            cooldownSec: 60,
+            updatedAt: 0
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    expect(syncB.status).toBe(200);
+
+    // Advance clock and update Device A watch_prs outcomeIds and watch_nt prefix (even with updatedAt: 0!)
+    nowMs += 1000;
+    const syncA2 = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_multi_a',
+        rules: [
+          {
+            id: 'r_dev_a_1',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+            updatedAt: nowMs
+          },
+          {
+            id: 'watch_prs_mainnet_devA',
+            kind: 'prediction_settlement',
+            category: 'predictions',
+            network: 'mainnet',
+            status: 'active',
+            params: {
+              venue: 'hyperliquid-hip4',
+              burnerAddress: '0x1111111111111111111111111111111111111111',
+              outcomeIds: [101, 205]
+            },
+            cooldownSec: 60,
+            updatedAt: 0
+          },
+          {
+            id: 'watch_nt_mainnet_devA',
+            kind: 'miden_notetag_wakeup',
+            category: 'wallet',
+            network: 'mainnet',
+            status: 'active',
+            params: { prefix: 88, bitLength: 14 },
+            cooldownSec: 60,
+            updatedAt: 0
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    expect(syncA2.status).toBe(200);
+
+    const prsRow = d1.db
+      .prepare('SELECT params_json, updated_at FROM rules WHERE profile_id = ? AND rule_id = ?')
+      .get(auth.profileId, 'watch_prs_mainnet_devA') as { params_json: string; updated_at: number };
+    expect(JSON.parse(prsRow.params_json).outcomeIds).toEqual([101, 205]);
+    expect(prsRow.updated_at).toBe(nowMs);
+
+    const ntRow = d1.db
+      .prepare('SELECT params_json FROM rules WHERE profile_id = ? AND rule_id = ?')
+      .get(auth.profileId, 'watch_nt_mainnet_devA') as { params_json: string };
+    expect(JSON.parse(ntRow.params_json).prefix).toBe(88);
+
+    // Unregister Device A -> deletes ONLY Device A rules while preserving Device B rules
+    const delA = await req('DELETE', '/v1/devices/dev_multi_a', undefined, auth.accessToken);
+    expect(delA.status).toBe(200);
+    const remaining = d1.db
+      .prepare('SELECT rule_id FROM rules WHERE profile_id = ? ORDER BY rule_id')
+      .all(auth.profileId) as Array<{ rule_id: string }>;
+    expect(remaining.map(r => r.rule_id)).toEqual(['r_dev_b_1', 'watch_prs_mainnet_devB']);
+  });
 });

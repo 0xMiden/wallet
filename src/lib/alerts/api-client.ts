@@ -289,7 +289,9 @@ export function createIntercomAlertsVaultSigner(): AlertsVaultSigner {
   };
 }
 
-function serializeRemoteRule(rule: AlertRule): Record<string, unknown> {
+function serializeRemoteRule(rule: AlertRule, syncTimestamp: number): Record<string, unknown> {
+  const updatedAt =
+    rule.id.startsWith('watch_') || rule.updatedAt <= 0 ? Math.max(rule.updatedAt, syncTimestamp) : rule.updatedAt;
   return {
     id: rule.id,
     kind: rule.kind,
@@ -300,8 +302,29 @@ function serializeRemoteRule(rule: AlertRule): Record<string, unknown> {
     cooldownSec: rule.cooldownSec,
     ...(typeof rule.expiresAt === 'number' ? { expiresAt: rule.expiresAt } : {}),
     ...(typeof rule.snoozedUntilMs === 'number' ? { snoozedUntilMs: rule.snoozedUntilMs } : {}),
-    updatedAt: rule.updatedAt
+    updatedAt
   };
+}
+
+export function scopeWatchRuleIdForDevice(ruleId: string, deviceId: string): string {
+  const trimmedDeviceId = deviceId.trim();
+  if (!ruleId.startsWith('watch_') || !trimmedDeviceId) return ruleId;
+  const devSuffix = `d${bytesToHex(sha256(utf8ToBytes(trimmedDeviceId))).slice(0, 10)}`;
+  if (ruleId.endsWith(`_${devSuffix}`)) return ruleId;
+  const candidate = `${ruleId}_${devSuffix}`;
+  if (candidate.length <= 64) return candidate;
+  const tailHash = bytesToHex(sha256(utf8ToBytes(ruleId))).slice(0, 16);
+  const headLen = Math.max(8, 64 - tailHash.length - devSuffix.length - 2);
+  return `${ruleId.slice(0, headLen)}_${tailHash}_${devSuffix}`;
+}
+
+export function scopeWatchRulesForDevice(rules: AlertRule[], deviceId: string): AlertRule[] {
+  const trimmedDeviceId = deviceId.trim();
+  if (!trimmedDeviceId) return rules;
+  return rules.map(rule => {
+    const scopedId = scopeWatchRuleIdForDevice(rule.id, trimmedDeviceId);
+    return scopedId === rule.id ? rule : { ...rule, id: scopedId };
+  });
 }
 
 const syncableKindSet = new Set<string>(REMOTE_SYNCABLE_KINDS);
@@ -340,6 +363,7 @@ export class AlertsApiClient {
   private authPromise: Promise<string> | null = null;
   private profileId: string | null = null;
   private sessionEpoch = 0;
+  private lastRuleSyncAt = 0;
 
   constructor(
     private readonly deps: {
@@ -605,13 +629,18 @@ export class AlertsApiClient {
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
     if (!baseUrl) return { synced: 0, skipped: 'no_endpoint' };
 
-    const syncable = rules
-      .filter(rule => syncableKindSet.has(rule.kind) && isRuleAllowedByPreferences(rule, context.preferences))
-      .map(serializeRemoteRule);
-    await this.requestAuthed(baseUrl, 'PUT', '/v1/rules/sync', { rules: syncable });
+    const deviceId = await getOrCreateAlertsDeviceId();
+    const syncTimestamp = Math.max(1, this.now(), this.lastRuleSyncAt + 1);
+    this.lastRuleSyncAt = syncTimestamp;
+    const syncable = scopeWatchRulesForDevice(
+      rules.filter(rule => syncableKindSet.has(rule.kind) && isRuleAllowedByPreferences(rule, context.preferences)),
+      deviceId
+    ).map(rule => serializeRemoteRule(rule, syncTimestamp));
+    await this.requestAuthed(baseUrl, 'PUT', '/v1/rules/sync', { deviceId, rules: syncable });
     useAlertsStore.getState().setRemoteSyncState({
       profileRegistered: true,
-      lastSyncAt: this.now(),
+      deviceId,
+      lastSyncAt: syncTimestamp,
       lastError: null
     });
     return { synced: syncable.length };

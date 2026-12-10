@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { sha256 } from '@noble/hashes/sha2';
-import { utf8ToBytes } from '@noble/hashes/utils';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 
 import { useMidenContext } from 'lib/miden/front';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -36,6 +36,7 @@ import {
   hashPushTokenForState,
   isRemoteAlertsEligible,
   isRuleAllowedByPreferences,
+  scopeWatchRulesForDevice,
   sharedAlertsApiClient
 } from './api-client';
 import {
@@ -71,7 +72,7 @@ export function deriveMidenNoteTagPrefix14(accountPublicKey: string): number {
   return ((digest[0]! << 8) | digest[1]!) >>> 2;
 }
 
-function buildEffectiveSyncRules(params: {
+export function buildEffectiveSyncRules(params: {
   allRules: AlertRule[];
   preferences: AlertPreferences;
   accountPublicKey: string | null;
@@ -82,6 +83,8 @@ function buildEffectiveSyncRules(params: {
     number,
     { holdings?: Array<{ outcomeId: number; shares: string; settled?: unknown }> }
   >;
+  deviceId?: string | null;
+  watchUpdatedAt?: number;
 }): AlertRule[] {
   const {
     allRules,
@@ -90,7 +93,9 @@ function buildEffectiveSyncRules(params: {
     network,
     perpsBurners,
     predictionsBurners,
-    predictionsBurnerSnapshots
+    predictionsBurnerSnapshots,
+    deviceId,
+    watchUpdatedAt = Math.max(1, Date.now())
   } = params;
   const out = allRules.filter(rule => isRuleAllowedByPreferences(rule, preferences));
   const seenKeys = new Set<string>();
@@ -124,8 +129,9 @@ function buildEffectiveSyncRules(params: {
         const addr = burner.address?.trim();
         if (!addr || !EVM_ADDR_RE.test(addr)) continue;
         const lower = addr.toLowerCase();
+        const addrTag = bytesToHex(sha256(utf8ToBytes(lower))).slice(0, 20);
         pushWatchRule(`perps_margin_health:${lower}`, {
-          id: `watch_pm_${safeNet}_${lower.slice(2)}`,
+          id: `watch_pm_${safeNet}_${addrTag}`,
           kind: 'perps_margin_health',
           category: 'perps',
           network,
@@ -137,11 +143,11 @@ function buildEffectiveSyncRules(params: {
           },
           cooldownSec: 60,
           triggerCount: 0,
-          createdAt: 0,
-          updatedAt: 0
+          createdAt: watchUpdatedAt,
+          updatedAt: watchUpdatedAt
         });
         pushWatchRule(`perps_fill:${lower}`, {
-          id: `watch_pf_${safeNet}_${lower.slice(2)}`,
+          id: `watch_pf_${safeNet}_${addrTag}`,
           kind: 'perps_fill',
           category: 'perps',
           network,
@@ -149,8 +155,8 @@ function buildEffectiveSyncRules(params: {
           params: { burnerAddress: addr },
           cooldownSec: 60,
           triggerCount: 0,
-          createdAt: 0,
-          updatedAt: 0
+          createdAt: watchUpdatedAt,
+          updatedAt: watchUpdatedAt
         });
       }
     }
@@ -159,8 +165,9 @@ function buildEffectiveSyncRules(params: {
         const addr = burner.address?.trim();
         if (!addr || !EVM_ADDR_RE.test(addr)) continue;
         const lower = addr.toLowerCase();
+        const addrTag = bytesToHex(sha256(utf8ToBytes(lower))).slice(0, 20);
         pushWatchRule(`prediction_fill:${lower}`, {
-          id: `watch_prf_${safeNet}_${lower.slice(2)}`,
+          id: `watch_prf_${safeNet}_${addrTag}`,
           kind: 'prediction_fill',
           category: 'predictions',
           network,
@@ -168,8 +175,8 @@ function buildEffectiveSyncRules(params: {
           params: { venue: 'hyperliquid-hip4', burnerAddress: addr },
           cooldownSec: 60,
           triggerCount: 0,
-          createdAt: 0,
-          updatedAt: 0
+          createdAt: watchUpdatedAt,
+          updatedAt: watchUpdatedAt
         });
         const heldOutcomeIds = Array.from(
           new Set(
@@ -181,7 +188,7 @@ function buildEffectiveSyncRules(params: {
           .sort((a, b) => a - b)
           .slice(0, 50);
         pushWatchRule(`prediction_settlement:${lower}`, {
-          id: `watch_prs_${safeNet}_${lower.slice(2)}`,
+          id: `watch_prs_${safeNet}_${addrTag}`,
           kind: 'prediction_settlement',
           category: 'predictions',
           network,
@@ -193,8 +200,8 @@ function buildEffectiveSyncRules(params: {
           },
           cooldownSec: 60,
           triggerCount: 0,
-          createdAt: 0,
-          updatedAt: 0
+          createdAt: watchUpdatedAt,
+          updatedAt: watchUpdatedAt
         });
       }
     }
@@ -214,12 +221,12 @@ function buildEffectiveSyncRules(params: {
       },
       cooldownSec: 60,
       triggerCount: 0,
-      createdAt: 0,
-      updatedAt: 0
+      createdAt: watchUpdatedAt,
+      updatedAt: watchUpdatedAt
     });
   }
 
-  return out;
+  return deviceId ? scopeWatchRulesForDevice(out, deviceId) : out;
 }
 
 const OFF_TAB_POLL_INTERVAL_MS = 30_000;
@@ -747,22 +754,28 @@ export function useAlertsCoordinator(): void {
         const currentRemote = useAlertsStore.getState().remoteSyncState;
         const needsRegister =
           !currentRemote.profileRegistered ||
+          !currentRemote.deviceId ||
           currentRemote.registeredAccountPublicKey !== accountPublicKey ||
           currentRemote.lastSyncedPrivacyMode !== preferences.privacyMode ||
           currentRemote.lastSyncedQuietHoursJson !== quietJson ||
           Boolean(tokenHash && currentRemote.pushTokenHash !== tokenHash);
+        let activeDeviceId = currentRemote.deviceId;
         if (needsRegister) {
-          await sharedAlertsApiClient.registerDevice(context, {
+          const regRes = await sharedAlertsApiClient.registerDevice(context, {
             platform,
             privacyMode: preferences.privacyMode,
             quietHours: preferences.quietHours,
             accountPublicKey,
             ...(effectiveToken ? { pushToken: effectiveToken } : {})
           });
+          activeDeviceId = regRes.deviceId ?? useAlertsStore.getState().remoteSyncState.deviceId;
         }
         if (cancelled) return;
         if (prevRuleSigRef.current !== rulesSignature) {
-          await sharedAlertsApiClient.syncRules(context, effectiveSyncRules);
+          const rulesForSync = activeDeviceId
+            ? scopeWatchRulesForDevice(effectiveSyncRules, activeDeviceId)
+            : effectiveSyncRules;
+          await sharedAlertsApiClient.syncRules(context, rulesForSync);
           prevRuleSigRef.current = rulesSignature;
         }
         if (cancelled) return;

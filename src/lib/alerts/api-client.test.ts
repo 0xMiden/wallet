@@ -580,4 +580,107 @@ describe('alerts API client & triple-gate zero egress', () => {
       await freshClient.deleteRemoteProfileBestEffort(makeSnapshot(true), { envOverride: 'http://127.0.0.1:8788' })
     ).toBe(true);
   });
+
+  it('includes deviceId, namespaces synthetic watch IDs per device, and stamps monotonic positive updatedAt in syncRules', async () => {
+    const priv = new Uint8Array(32).fill(7);
+    const pub = bytesToHex(secp256k1.getPublicKey(priv, true));
+    const fetchMock = jest.fn();
+    let fixedClock = 5_000_000;
+    const signer = {
+      getPublicKey: async () => pub,
+      signLogin: async (msg: string) =>
+        bytesToHex(secp256k1.sign(sha256(utf8ToBytes(msg)), priv, { prehash: false }).toCompactRawBytes()),
+      getE2eePublicKey: async () => 'e2ee_pub',
+      decryptEnvelope: async () => null
+    };
+    const client = new AlertsApiClient({
+      signer,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      sleepMs: async () => {},
+      nowMs: () => fixedClock
+    });
+    const ctx = {
+      remoteConfig: makeSnapshot(true),
+      preferences: {
+        ...createDefaultAlertPreferences(),
+        remotePushOptIn: true,
+        burnerWatchOptIn: true,
+        noteTagWakeupOptIn: true
+      },
+      platform: 'ios' as const,
+      envOverride: 'http://127.0.0.1:8788'
+    };
+
+    mockStorage.set('wallet_alerts_device_id:v1', 'dev_alpha_1111');
+    const deviceA = await getOrCreateAlertsDeviceId();
+    expect(deviceA).toBe('dev_alpha_1111');
+
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n_m1' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ accessToken: 'jwt_m1', expiresIn: 600, profileId: 'prof_m' })
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+
+    const watchRule = {
+      id: 'watch_prs_mainnet_0123456789abcdef0123',
+      kind: 'prediction_settlement' as const,
+      category: 'predictions' as const,
+      network: 'mainnet',
+      status: 'active' as const,
+      params: { venue: 'hyperliquid-hip4' as const, burnerAddress: '0x1111111111111111111111111111111111111111', outcomeIds: [101] },
+      cooldownSec: 60,
+      triggerCount: 0,
+      createdAt: 0,
+      updatedAt: 0
+    };
+    await client.syncRules(ctx, [watchRule]);
+    const body1 = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
+      deviceId?: string;
+      rules: Array<{ id: string; updatedAt: number }>;
+    };
+    expect(body1.deviceId).toBe('dev_alpha_1111');
+    expect(body1.rules[0]!.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(body1.rules[0]!.id.startsWith('watch_prs_')).toBe(true);
+    expect(body1.rules[0]!.updatedAt).toBeGreaterThan(0);
+
+    // Same millisecond clock -> second sync of synthetic rule still advances updatedAt monotonically
+    await client.syncRules(ctx, [
+      {
+        ...watchRule,
+        params: { ...watchRule.params, outcomeIds: [101, 205] }
+      }
+    ]);
+    const body2 = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
+      deviceId?: string;
+      rules: Array<{ id: string; updatedAt: number; params: { outcomeIds?: number[] } }>;
+    };
+    expect(body2.deviceId).toBe('dev_alpha_1111');
+    expect(body2.rules[0]!.updatedAt).toBeGreaterThan(body1.rules[0]!.updatedAt);
+    expect(body2.rules[0]!.params.outcomeIds).toEqual([101, 205]);
+
+    // Second device gets distinct watch rule ID
+    mockStorage.set('wallet_alerts_device_id:v1', 'dev_beta_2222');
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    await client.syncRules(ctx, [watchRule]);
+    const bodyBeta = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
+      deviceId?: string;
+      rules: Array<{ id: string }>;
+    };
+    expect(bodyBeta.deviceId).toBe('dev_beta_2222');
+    expect(bodyBeta.rules[0]!.id).not.toBe(body1.rules[0]!.id);
+    expect(bodyBeta.rules[0]!.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+
+    // Long (>64 when suffixed) synthetic watch rule IDs compact deterministically to <=64 chars
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    await client.syncRules(ctx, [{ ...watchRule, id: `watch_prs_mainnet_${'f'.repeat(40)}` }]);
+    const bodyLong = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
+      rules: Array<{ id: string }>;
+    };
+    expect(bodyLong.rules[0]!.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(bodyLong.rules[0]!.id.startsWith('watch_prs_')).toBe(true);
+  });
 });
