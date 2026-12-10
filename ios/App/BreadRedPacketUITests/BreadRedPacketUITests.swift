@@ -112,15 +112,26 @@ final class BreadRedPacketUITests: XCTestCase {
         let plusButton = messages.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] 'Apps' OR label == 'Add' OR identifier == 'appStripExpandButton'")
         ).firstMatch
-        if plusButton.waitForExistence(timeout: 5) {
-            plusButton.tap()
-            let breadExtensionCell = messages.descendants(matching: .any).matching(
-                NSPredicate(format: "label CONTAINS[c] 'Bread'")
-            ).firstMatch
-            if breadExtensionCell.waitForExistence(timeout: 5) {
-                breadExtensionCell.tap()
-            }
+        XCTAssertTrue(plusButton.waitForExistence(timeout: 10), "Messages app drawer should be available")
+        plusButton.tap()
+
+        let breadExtension = messages.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "Bread Red Packet")
+        ).firstMatch
+        if !breadExtension.waitForExistence(timeout: 5) {
+            let more = messages.buttons["More"].firstMatch
+            XCTAssertTrue(more.waitForExistence(timeout: 5), "Messages should show more apps")
+            more.tap()
         }
+        XCTAssertTrue(breadExtension.waitForExistence(timeout: 10), "Bread Red Packet should be available")
+        breadExtension.tap()
+
+        let createButtons = messages.buttons.matching(identifier: "bread-extension-create-cta")
+        let extensionReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            createButtons.allElementsBoundByIndex.contains { $0.isHittable }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [extensionReady], timeout: 15), .completed,
+                       "Bread Red Packet should show its Create action in Messages")
         attachScreenshot(name: "ios-messages-drawer", app: messages)
 
         // Return to Bread Wallet cleanly
