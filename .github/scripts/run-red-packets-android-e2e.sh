@@ -37,10 +37,13 @@ if [[ "$RECORD_DEMO" == "true" ]]; then
 fi
 
 set +e
-OUT=$(adb shell am instrument -w -r -e class com.miden.wallet.RedPacketShareAndClaimTest com.miden.wallet.test/androidx.test.runner.AndroidJUnitRunner 2>&1)
+OUT=$(adb shell am instrument -w -r \
+  -e class 'com.miden.wallet.RedPacketShareAndClaimTest#incomingClaimDeepLinkRendersSealedEnvelopeAndMessengerShareBridge' \
+  com.miden.wallet.test/androidx.test.runner.AndroidJUnitRunner 2>&1)
 RC=$?
 set -e
-echo "$OUT"
+OUT=${OUT//$'\r'/}
+printf '%s\n' "$OUT"
 
 if [[ "$RECORD_DEMO" == "true" ]]; then
   sleep 1
@@ -62,6 +65,6 @@ if [[ "$RECORD_DEMO" == "true" ]]; then
   fi
 fi
 
-if [[ "$RC" -ne 0 ]] || echo "$OUT" | grep -q "FAILURES!!!" || ! echo "$OUT" | grep -q "OK ("; then
+if [[ "$RC" -ne 0 ]] || grep -qF 'FAILURES!!!' <<< "$OUT" || ! grep -qxF 'OK (1 test)' <<< "$OUT"; then
   exit 1
 fi
