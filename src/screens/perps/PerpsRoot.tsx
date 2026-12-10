@@ -119,13 +119,15 @@ const PerpsPositionRow = memo<{ position: PerpsAssetPosition; hideBalances: bool
   );
 });
 
+const perpsMarketLivePrice = (market: PerpsMarket, mid: string | undefined): string => mid ?? market.markPx;
+
 const PerpsMarketRow = memo<{
   market: PerpsMarket;
   closeOnly: boolean;
   onQuickTrade: (coin: string) => void;
 }>(function PerpsMarketRow({ market, closeOnly, onQuickTrade }) {
   const { t } = useTranslation();
-  const livePrice = usePerpsStore(state => state.mids[market.coin]) ?? market.markPx;
+  const livePrice = perpsMarketLivePrice(market, usePerpsStore(state => state.mids[market.coin]));
   const changePct = resolvePerpsChange24hPct(market);
   const changeTone = deltaTextToneClass(changePct);
   const changeText = formatSignedDeltaPct(changePct, 2);
@@ -244,6 +246,7 @@ export const PerpsRoot: FC = () => {
   const [filter, setFilter] = useState<MarketFilter>('all');
   const [sortColumn, setSortColumn] = useState<PerpsSortColumn>('default');
   const [sortAsc, setSortAsc] = useState(false);
+  const sortMids = usePerpsStore(state => (sortColumn === 'price' || sortColumn === 'oi' ? state.mids : null));
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
@@ -351,7 +354,11 @@ export const PerpsRoot: FC = () => {
           return dir === 'asc' ? a.coin.localeCompare(b.coin) : b.coin.localeCompare(a.coin);
         }
         if (sortColumn === 'price') {
-          return compareFiniteValues(parseFiniteNumber(a.markPx), parseFiniteNumber(b.markPx), dir);
+          return compareFiniteValues(
+            parseFiniteNumber(perpsMarketLivePrice(a, sortMids?.[a.coin])),
+            parseFiniteNumber(perpsMarketLivePrice(b, sortMids?.[b.coin])),
+            dir
+          );
         }
         if (sortColumn === 'change24h') {
           return compareFiniteValues(
@@ -363,23 +370,13 @@ export const PerpsRoot: FC = () => {
         if (sortColumn === 'funding') {
           return compareFiniteValues(parseFiniteNumber(a.fundingRate), parseFiniteNumber(b.fundingRate), dir);
         }
-        return compareFiniteValues(
-          (() => {
-            const oi = parseFiniteNumber(a.openInterest);
-            const px = parseFiniteNumber(a.markPx);
-            return oi !== null && px !== null && oi >= 0 && px > 0 ? oi * px : null;
-          })(),
-          (() => {
-            const oi = parseFiniteNumber(b.openInterest);
-            const px = parseFiniteNumber(b.markPx);
-            return oi !== null && px !== null && oi >= 0 && px > 0 ? oi * px : null;
-          })(),
-          dir
-        );
+        const aOi = computePerpsOpenInterestUsd(a.openInterest, perpsMarketLivePrice(a, sortMids?.[a.coin]));
+        const bOi = computePerpsOpenInterestUsd(b.openInterest, perpsMarketLivePrice(b, sortMids?.[b.coin]));
+        return compareFiniteValues(aOi > 0 ? aOi : null, bOi > 0 ? bOi : null, dir);
       });
     }
     return matched;
-  }, [filter, markets, sortAsc, sortColumn, watchlistedCoins]);
+  }, [filter, markets, sortAsc, sortColumn, sortMids, watchlistedCoins]);
 
   const togglePerpsSort = (col: Exclude<PerpsSortColumn, 'default'>) => {
     if (sortColumn === col) {

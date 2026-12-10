@@ -476,6 +476,27 @@ describe('PerpsRoot', () => {
     expect(headerSort('perps-sort-change')).toHaveAttribute('aria-sort', 'none');
   });
 
+  it.each([{ column: 'price' }, { column: 'oi' }])(
+    'sorts $column in both directions using the displayed live mids',
+    ({ column }) => {
+      usePerpsStore.setState({ mids: { BTC: '1', ETH: '1000' } });
+      render(<PerpsRoot />);
+      const rowOrder = () => screen.getAllByTestId(/^perps-market-row-/).map(row => row.dataset.testid);
+
+      fireEvent.click(screen.getByTestId(`perps-sort-${column}`));
+      expect(rowOrder()).toEqual(['perps-market-row-ETH', 'perps-market-row-BTC']);
+
+      act(() => {
+        usePerpsStore.setState({ mids: { ETH: '10' } });
+      });
+      expect(rowOrder()).toEqual(['perps-market-row-BTC', 'perps-market-row-ETH']);
+      expect(screen.getByTestId('perps-market-row-BTC')).toHaveTextContent('$98,000.00');
+
+      fireEvent.click(screen.getByTestId(`perps-sort-${column}`));
+      expect(rowOrder()).toEqual(['perps-market-row-ETH', 'perps-market-row-BTC']);
+    }
+  );
+
   it('keeps non-finite and missing values behind finite rows across filters and ascending/descending sorts', () => {
     const template = usePerpsStore.getState().markets[0]!;
     usePerpsStore.setState({
