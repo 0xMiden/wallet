@@ -229,4 +229,19 @@ describe('MarketsLensRail', () => {
       boundsSpy.mockRestore();
     }
   });
+
+  it('lets native lens buttons handle Enter and Space exactly once', () => {
+    const onChange = jest.fn();
+    render(<MarketsLensRail options={BASE_OPTIONS} value="pulse" onChange={onChange} ariaLabel="Market lenses" />);
+    const spot = screen.getByRole('radio', { name: 'Spot' });
+
+    for (const key of ['Enter', ' ']) {
+      expect(fireEvent.keyDown(spot, { key })).toBe(true);
+      expect(onChange).not.toHaveBeenCalled();
+      fireEvent.click(spot);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith('spot');
+      onChange.mockClear();
+    }
+  });
 });
