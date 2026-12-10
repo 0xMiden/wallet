@@ -33,8 +33,12 @@ it('puts the current header owner in the real workbench outlets and restores the
   function HeaderOwner({ name }: { name: string }) {
     const presentation = useFlowPresentation();
     const { node } = useCommandWorkbenchHeaderSlots(
-      <span>{name} {presentation} center</span>,
-      <button type="button" onClick={() => onAction(name)}>{name} action</button>
+      <span>
+        {name} {presentation} center
+      </span>,
+      <button type="button" onClick={() => onAction(name)}>
+        {name} action
+      </button>
     );
     return <div data-testid={`owner-${name}`}>{node}</div>;
   }

@@ -88,14 +88,17 @@ describe('MarketsLensRail', () => {
     expect(screen.getByRole('radio', { name: 'Perps' })).toHaveAttribute('tabindex', '-1');
 
     rerender(
-      <MarketsLensRail options={options.slice(0, 3)} value="predictions" onChange={onChange} ariaLabel="Markets views" />
+      <MarketsLensRail
+        options={options.slice(0, 3)}
+        value="predictions"
+        onChange={onChange}
+        ariaLabel="Markets views"
+      />
     );
     expect(screen.getByRole('radio', { name: 'Pulse' })).toHaveAttribute('tabindex', '0');
 
     const disabledOptions = BASE_OPTIONS.map(option => ({ ...option, disabled: true }));
-    rerender(
-      <MarketsLensRail options={disabledOptions} value="spot" onChange={onChange} ariaLabel="Markets views" />
-    );
+    rerender(<MarketsLensRail options={disabledOptions} value="spot" onChange={onChange} ariaLabel="Markets views" />);
     expect(screen.getAllByRole('radio').map(radio => radio.tabIndex)).toEqual([-1, -1, -1, -1]);
     expect(screen.getByRole('radio', { name: 'Spot' })).toHaveAttribute('aria-checked', 'true');
     expect(onChange).not.toHaveBeenCalled();
