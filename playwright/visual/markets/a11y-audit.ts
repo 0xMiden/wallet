@@ -235,6 +235,15 @@ export async function collectScreenAudit(
     interactionStartMs?: number;
   }
 ): Promise<ScreenAuditReport> {
+  // Keep the measured text bounds aligned with both screenshots as drawers settle.
+  await page.evaluate(async () => {
+    const transitions = document.getAnimations().filter(animation =>
+      (animation.pending || animation.playState === 'running') &&
+      (animation.effect?.getComputedTiming().endTime ?? Infinity) < Infinity
+    );
+    await Promise.allSettled(transitions.map(animation => animation.finished));
+  });
+
   const { contrastSamples, ...raw } = await page.evaluate(({ interactionStartMs, contrastMarker }) => {
     const isVisible = (el: Element): boolean => {
       const style = getComputedStyle(el);
