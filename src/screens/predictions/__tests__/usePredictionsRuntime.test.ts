@@ -701,7 +701,34 @@ describe('usePredictionsRuntime', () => {
         for (let i = 0; i < 6; i++) await Promise.resolve();
       });
       expect(sink).toHaveBeenCalledTimes(2);
+      registerPlatformNotificationSink(null);
+      mockShowNotification.mockClear();
       hook.unmount();
+
+      // Verify fallback path redacts OS copy in private mode when no platform sink is registered
+      useAlertsStore.getState().setPreferences({ privacyMode: 'private' });
+      const baseNow2 = Date.now() + 20_000;
+      mockFetchUserFillsByTime.mockResolvedValueOnce([
+        {
+          tid: 1099,
+          coin: '#1010',
+          px: '0.60',
+          sz: '12',
+          side: 'B',
+          time: baseNow2 + 100,
+          dir: 'Buy Yes',
+          closedPnl: '0'
+        }
+      ]);
+      const hook2 = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(mockShowNotification).toHaveBeenCalled());
+      expect(mockShowNotification).toHaveBeenCalledWith(
+        expect.any(Number),
+        'Bread',
+        'An order was filled.',
+        '/predictions/event/101'
+      );
+      hook2.unmount();
     } finally {
       registerPlatformNotificationSink(null);
       jest.useRealTimers();

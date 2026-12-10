@@ -1066,6 +1066,23 @@ describe('usePerpsRuntime', () => {
       expect(inboxItems.some(item => item.detailedBody.includes('Bought 1.0 ETH'))).toBe(true);
 
       registerPlatformNotificationSink(null);
+      mockShowPerpsAlertNotification.mockClear();
+      act(() => {
+        useAlertsStore.getState().setPreferences({ privacyMode: 'private' });
+        (capturedAlertNotify as any)({
+          idOffset: 4,
+          kind: 'fill',
+          title: 'BTC filled',
+          body: 'Bought 0.5 BTC',
+          route: '/perps/market/BTC'
+        });
+      });
+      expect(mockShowPerpsAlertNotification).toHaveBeenCalledWith(
+        4,
+        'Bread',
+        'An order was filled.',
+        '/perps/market/BTC'
+      );
       unmount();
     } finally {
       jest.useRealTimers();

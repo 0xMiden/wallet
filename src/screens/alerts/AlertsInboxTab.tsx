@@ -39,6 +39,7 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
   }, [initialFilter]);
 
   const inboxByScope = useAlertsStore(s => s.inboxByScope);
+  const rulesByScope = useAlertsStore(s => s.rulesByScope);
   const preferences = useAlertsStore(s => s.preferences);
   const markInboxRead = useAlertsStore(s => s.markInboxRead);
   const markAllInboxRead = useAlertsStore(s => s.markAllInboxRead);
@@ -65,7 +66,10 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
         platform: detectPerpsPlatform()
       })
     ) {
-      void sharedAlertsApiClient.snoozeRule({ remoteConfig, preferences }, ruleId, 24 * 60 * 60 * 1000);
+      const remoteId = (rulesByScope[scope] ?? []).find(r => r.id === ruleId)?.remoteRuleId ?? ruleId;
+      void sharedAlertsApiClient
+        .snoozeRule({ remoteConfig, preferences }, remoteId, 24 * 60 * 60 * 1000)
+        .catch(() => false);
     }
   };
 

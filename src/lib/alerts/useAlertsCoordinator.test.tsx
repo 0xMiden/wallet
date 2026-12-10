@@ -869,7 +869,49 @@ describe('useAlertsCoordinator', () => {
         burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111' } as any]
       });
       usePredictionsStore.setState({
-        burners: [{ index: 0, address: '0x2222222222222222222222222222222222222222' } as any]
+        burners: [{ index: 0, address: '0x2222222222222222222222222222222222222222' } as any],
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x2222222222222222222222222222222222222222',
+            spotWithdrawableUsd: '0',
+            outcomeSharesValueUsd: '25',
+            openOrders: [],
+            holdings: [
+              // Valid unsettled positive holdings (duplicates + unsorted + capped at 50)
+              ...Array.from({ length: 52 }, (_, idx) => ({
+                outcomeId: 100 - idx,
+                side: 0 as const,
+                shares: '5',
+                markPx: '0.5',
+                marketValueUsd: '2.5'
+              })),
+              {
+                outcomeId: 99,
+                side: 1 as const,
+                shares: '3',
+                markPx: '0.5',
+                marketValueUsd: '1.5'
+              },
+              // Zero-share and already-settled holdings must be excluded from watch outcomeIds
+              {
+                outcomeId: 999,
+                side: 0 as const,
+                shares: '0',
+                markPx: '0.5',
+                marketValueUsd: '0'
+              },
+              {
+                outcomeId: 888,
+                side: 0 as const,
+                shares: '10',
+                markPx: '1',
+                marketValueUsd: '10',
+                settled: { outcomeId: 888, settledPxBySide: ['1', '0'] }
+              }
+            ] as any
+          } as any
+        }
       });
       useAlertsStore.setState({ hydrated: true });
       useAlertsStore.getState().setPreferences({
@@ -924,6 +966,15 @@ describe('useAlertsCoordinator', () => {
       // Verify dedup: still only 1 margin health & 1 notetag wakeup rule
       expect(firstSyncedRules.filter(r => r.kind === 'perps_margin_health')).toHaveLength(1);
       expect(firstSyncedRules.filter(r => r.kind === 'miden_notetag_wakeup')).toHaveLength(1);
+      const settlementRule = firstSyncedRules.find(r => r.kind === 'prediction_settlement') as
+        | { id: string; params: { outcomeIds?: number[] } }
+        | undefined;
+      expect(settlementRule?.id.startsWith('watch_prs_')).toBe(true);
+      expect(settlementRule?.params.outcomeIds).toHaveLength(50);
+      expect(settlementRule?.params.outcomeIds?.[0]).toBe(49);
+      expect(settlementRule?.params.outcomeIds?.[49]).toBe(98);
+      expect(settlementRule?.params.outcomeIds).not.toContain(888);
+      expect(settlementRule?.params.outcomeIds).not.toContain(999);
       for (const syncedRule of firstSyncedRules) {
         expect(syncedRule.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
       }

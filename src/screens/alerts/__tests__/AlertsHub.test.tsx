@@ -474,6 +474,22 @@ describe('AlertsHub', () => {
         route: '/alerts',
         createdAt: 100
       });
+      useAlertsStore.getState().recordInboxItem(SCOPE, {
+        id: 'evt-in-local',
+        notificationId: 10,
+        dedupKey: 'k10',
+        ruleId: 'local-only-id',
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        network: 'mainnet',
+        redactedTitle: 'R2',
+        redactedBody: 'RB2',
+        detailedTitle: 'DT2',
+        detailedBody: 'DB2',
+        route: '/alerts',
+        createdAt: 101
+      });
     });
 
     mockSearch = '?tab=inbox';
@@ -488,6 +504,14 @@ describe('AlertsHub', () => {
     fireEvent.click(screen.getByTestId('alerts-clear-inbox-btn'));
     fireEvent.click(screen.getByTestId('alerts-cancel-clear-btn'));
     expect(screen.getByTestId('alert-inbox-card-evt-in-1')).toBeInTheDocument();
+
+    snoozeRemoteSpy.mockRejectedValueOnce(new Error('network offline'));
+    fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-in-1'));
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-1', 24 * 60 * 60 * 1000);
+    await Promise.resolve();
+    snoozeRemoteSpy.mockResolvedValue(true);
+    fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-in-local'));
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'local-only-id', 24 * 60 * 60 * 1000);
 
     // Switch to rules tab
     fireEvent.click(screen.getByText(/alertsTabRules/));

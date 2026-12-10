@@ -1,4 +1,4 @@
-import { fromBase64Url, toBase64Url } from '../encoding';
+import { pemToPkcs8Der, toBase64Url } from '../encoding';
 import type { AlertSeverity, Env } from '../types';
 import { assertRedactedPushBanner } from './redact';
 
@@ -18,15 +18,6 @@ export type ApnsTransport = (url: string, init: RequestInit) => Promise<Response
 const encoder = new TextEncoder();
 const APNS_JWT_TTL_SEC = 45 * 60;
 let cachedApnsJwt: { cacheKey: string; jwt: string; expiresAtSec: number } | null = null;
-
-function pemToPkcs8Der(pem: string): ArrayBuffer {
-  const b64 = pem
-    .replace(/-----BEGIN [A-Z0-9 ]+-----/g, '')
-    .replace(/-----END [A-Z0-9 ]+-----/g, '')
-    .replace(/[\s=]+/g, '');
-  const bytes = fromBase64Url(b64.replace(/\+/g, '-').replace(/\//g, '_'));
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-}
 
 export async function buildApnsJwt(
   keyId: string,

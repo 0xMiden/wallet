@@ -60,3 +60,12 @@ export function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
   }
   return diff === 0;
 }
+
+export function pemToPkcs8Der(pem: string): ArrayBuffer {
+  const b64 = pem
+    .replace(/-----BEGIN [A-Z0-9 ]+-----/g, '')
+    .replace(/-----END [A-Z0-9 ]+-----/g, '')
+    .replace(/[\s=]+/g, '');
+  const bytes = fromBase64Url(b64.replace(/\+/g, '-').replace(/\//g, '_'));
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}

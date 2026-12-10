@@ -19,10 +19,6 @@ const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 const encoder = new TextEncoder();
 
 async function readJsonBody(req: Request): Promise<unknown> {
-  const rawLenHeader = req.headers.get('content-length');
-  if (rawLenHeader !== null && Number(rawLenHeader) > MAX_REQUEST_BODY_BYTES) {
-    throw new HttpError(413, 'payload_too_large', 'Request body exceeds 64 KiB limit');
-  }
   const text = await req.text();
   if (encoder.encode(text).byteLength > MAX_REQUEST_BODY_BYTES) {
     throw new HttpError(413, 'payload_too_large', 'Request body exceeds 64 KiB limit');

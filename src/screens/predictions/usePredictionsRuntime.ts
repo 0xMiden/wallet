@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePageActive } from 'app/layouts/page-active';
-import { dispatchAlertEvent, hasRegisteredPlatformSink, isOsDeliverySuppressed } from 'lib/alerts/dispatcher';
+import {
+  dispatchAlertEvent,
+  hasRegisteredPlatformSink,
+  isOsDeliverySuppressed,
+  selectOsNotificationCopy
+} from 'lib/alerts/dispatcher';
 import { buildFillAlertDispatch, sharedFillCoalescer } from 'lib/alerts/engine';
 import { useAlertsStore } from 'lib/alerts/store';
+import type { AlertDispatchInput } from 'lib/alerts/types';
 import { useAccount } from 'lib/miden/front';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { showPredictionsAlertNotification } from 'lib/mobile/native-notifications';
@@ -158,28 +164,14 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
               latestPrefs.categories.predictions &&
               !isOsDeliverySuppressed(latestPrefs, 'normal', false, emitNow);
             if (shouldShowFallback) {
-              void showPredictionsAlertNotification(
-                payload.idOffset,
-                input.detailedTitle,
-                input.detailedBody,
-                input.route
-              );
+              const osCopy = selectOsNotificationCopy(input, latestPrefs);
+              void showPredictionsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, input.route);
             }
             void dispatchAlertEvent(input, { nowMs: emitNow });
           },
           nowMs
         );
         return;
-      }
-
-      const { preferences } = useAlertsStore.getState();
-      const shouldShowFallback =
-        !hasRegisteredPlatformSink() &&
-        preferences.enabled &&
-        preferences.categories.predictions &&
-        !isOsDeliverySuppressed(preferences, 'normal', false, nowMs);
-      if (shouldShowFallback) {
-        void showPredictionsAlertNotification(payload.idOffset, payload.title, payload.body, payload.route);
       }
 
       const outcomeId = payload.route.startsWith('/predictions/event/')
@@ -192,31 +184,41 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
         ? `predictions:settled:${outcomeId}`
         : `predictions:${payload.kind}:${payload.idOffset}:${payload.route}`;
 
-      void dispatchAlertEvent(
-        {
-          entityKey,
-          dedupKey,
-          kind: 'prediction_settled',
-          category: 'predictions',
-          severity: 'normal',
-          accountPublicKey,
-          network,
-          redactedTitle: payload.title,
-          redactedBody: payload.body,
-          detailedTitle: payload.title,
-          detailedBody: payload.body,
-          route: payload.route,
-          primaryAction: {
-            id: 'claim',
-            labelKey: 'alertsActionViewMarket',
-            fallbackLabel: 'View Market',
-            route: payload.route
-          },
-          bypassCooldown: true,
-          isPublicMarketAlert: false
+      const settledInput: AlertDispatchInput = {
+        entityKey,
+        dedupKey,
+        kind: 'prediction_settled',
+        category: 'predictions',
+        severity: 'normal',
+        accountPublicKey,
+        network,
+        redactedTitle: payload.title,
+        redactedBody: payload.body,
+        detailedTitle: payload.title,
+        detailedBody: payload.body,
+        route: payload.route,
+        primaryAction: {
+          id: 'claim',
+          labelKey: 'alertsActionViewMarket',
+          fallbackLabel: 'View Market',
+          route: payload.route
         },
-        { nowMs }
-      );
+        bypassCooldown: true,
+        isPublicMarketAlert: false
+      };
+
+      const { preferences } = useAlertsStore.getState();
+      const shouldShowFallback =
+        !hasRegisteredPlatformSink() &&
+        preferences.enabled &&
+        preferences.categories.predictions &&
+        !isOsDeliverySuppressed(preferences, 'normal', false, nowMs);
+      if (shouldShowFallback) {
+        const osCopy = selectOsNotificationCopy(settledInput, preferences);
+        void showPredictionsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, payload.route);
+      }
+
+      void dispatchAlertEvent(settledInput, { nowMs });
     }
   });
   let session: AlertRuntimeSession;

@@ -10,9 +10,15 @@ import {
   useRef
 } from 'react';
 
-import { dispatchAlertEvent, hasRegisteredPlatformSink, isOsDeliverySuppressed } from 'lib/alerts/dispatcher';
+import {
+  dispatchAlertEvent,
+  hasRegisteredPlatformSink,
+  isOsDeliverySuppressed,
+  selectOsNotificationCopy
+} from 'lib/alerts/dispatcher';
 import { buildFillAlertDispatch, sharedFillCoalescer } from 'lib/alerts/engine';
 import { useAlertsStore } from 'lib/alerts/store';
+import type { AlertDispatchInput } from 'lib/alerts/types';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { showPerpsAlertNotification } from 'lib/mobile/native-notifications';
 import { buildPerpsAlertMonitor, type PerpsAlertMonitor } from 'lib/perps/alerts/monitor';
@@ -91,23 +97,14 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
               latestPrefs.categories.perps &&
               !isOsDeliverySuppressed(latestPrefs, 'normal', false, emitNow);
             if (shouldShowFallback) {
-              void showPerpsAlertNotification(payload.idOffset, input.detailedTitle, input.detailedBody, input.route);
+              const osCopy = selectOsNotificationCopy(input, latestPrefs);
+              void showPerpsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, input.route);
             }
             void dispatchAlertEvent(input, { nowMs: emitNow });
           },
           nowMs
         );
         return;
-      }
-
-      const { preferences } = useAlertsStore.getState();
-      const shouldShowFallback =
-        !hasRegisteredPlatformSink() &&
-        preferences.enabled &&
-        preferences.categories.perps &&
-        !isOsDeliverySuppressed(preferences, isUrgent ? 'urgent' : 'caution', isUrgent, nowMs);
-      if (shouldShowFallback) {
-        void showPerpsAlertNotification(payload.idOffset, payload.title, payload.body, payload.route);
       }
 
       const actionRoute = `${payload.route}?action=add-margin`;
@@ -118,32 +115,42 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
         ? `perps_margin:${accountPublicKey || 'anon'}:${network}:${coin}`
         : `perps:${payload.kind}:${payload.idOffset}:${payload.route}`;
 
-      void dispatchAlertEvent(
-        {
-          entityKey,
-          dedupKey,
-          kind: isUrgent ? 'liquidation_urgent' : 'liquidation_caution',
-          category: 'perps',
-          severity: isUrgent ? 'urgent' : 'caution',
-          accountPublicKey,
-          network,
-          redactedTitle: payload.title,
-          redactedBody: payload.body,
-          detailedTitle: payload.title,
-          detailedBody: payload.body,
-          route: actionRoute,
-          primaryAction: {
-            id: 'add_margin',
-            labelKey: 'alertsActionAddMargin',
-            fallbackLabel: 'Add Margin',
-            route: actionRoute
-          },
-          bypassCooldown: true,
-          bypassQuietHours: isUrgent,
-          isPublicMarketAlert: false
+      const liquidationInput: AlertDispatchInput = {
+        entityKey,
+        dedupKey,
+        kind: isUrgent ? 'liquidation_urgent' : 'liquidation_caution',
+        category: 'perps',
+        severity: isUrgent ? 'urgent' : 'caution',
+        accountPublicKey,
+        network,
+        redactedTitle: payload.title,
+        redactedBody: payload.body,
+        detailedTitle: payload.title,
+        detailedBody: payload.body,
+        route: actionRoute,
+        primaryAction: {
+          id: 'add_margin',
+          labelKey: 'alertsActionAddMargin',
+          fallbackLabel: 'Add Margin',
+          route: actionRoute
         },
-        { nowMs }
-      );
+        bypassCooldown: true,
+        bypassQuietHours: isUrgent,
+        isPublicMarketAlert: false
+      };
+
+      const { preferences } = useAlertsStore.getState();
+      const shouldShowFallback =
+        !hasRegisteredPlatformSink() &&
+        preferences.enabled &&
+        preferences.categories.perps &&
+        !isOsDeliverySuppressed(preferences, isUrgent ? 'urgent' : 'caution', isUrgent, nowMs);
+      if (shouldShowFallback) {
+        const osCopy = selectOsNotificationCopy(liquidationInput, preferences);
+        void showPerpsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, payload.route);
+      }
+
+      void dispatchAlertEvent(liquidationInput, { nowMs });
     }
   });
   let session: AlertRuntimeSession;

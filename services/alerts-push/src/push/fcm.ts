@@ -1,4 +1,4 @@
-import { fromBase64Url, toBase64Url } from '../encoding';
+import { pemToPkcs8Der, toBase64Url } from '../encoding';
 import type { AlertSeverity, Env } from '../types';
 import { assertRedactedPushBanner } from './redact';
 
@@ -23,15 +23,6 @@ interface GoogleServiceAccount {
   client_email: string;
   private_key: string;
   project_id?: string;
-}
-
-function pemToPkcs8Der(pem: string): ArrayBuffer {
-  const b64 = pem
-    .replace(/-----BEGIN [A-Z0-9 ]+-----/g, '')
-    .replace(/-----END [A-Z0-9 ]+-----/g, '')
-    .replace(/[\s=]+/g, '');
-  const bytes = fromBase64Url(b64.replace(/\+/g, '-').replace(/\//g, '_'));
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
 async function fetchGoogleAccessToken(sa: GoogleServiceAccount, transport: FcmTransport): Promise<string> {

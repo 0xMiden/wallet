@@ -72,9 +72,21 @@ function buildEffectiveSyncRules(params: {
   accountPublicKey: string | null;
   network: string;
   perpsBurners: Array<{ address: string }>;
-  predictionsBurners: Array<{ address: string }>;
+  predictionsBurners: Array<{ index: number; address: string }>;
+  predictionsBurnerSnapshots: Record<
+    number,
+    { holdings?: Array<{ outcomeId: number; shares: string; settled?: unknown }> }
+  >;
 }): AlertRule[] {
-  const { allRules, preferences, accountPublicKey, network, perpsBurners, predictionsBurners } = params;
+  const {
+    allRules,
+    preferences,
+    accountPublicKey,
+    network,
+    perpsBurners,
+    predictionsBurners,
+    predictionsBurnerSnapshots
+  } = params;
   const out = allRules.filter(rule => isRuleAllowedByPreferences(rule, preferences));
   const seenKeys = new Set<string>();
   for (const rule of out) {
@@ -146,13 +158,26 @@ function buildEffectiveSyncRules(params: {
           createdAt: 0,
           updatedAt: 0
         });
+        const heldOutcomeIds = Array.from(
+          new Set(
+            (predictionsBurnerSnapshots[burner.index]?.holdings ?? [])
+              .filter(h => Number.isInteger(h.outcomeId) && h.outcomeId >= 0 && Number(h.shares) > 0 && !h.settled)
+              .map(h => h.outcomeId)
+          )
+        )
+          .sort((a, b) => a - b)
+          .slice(0, 50);
         pushWatchRule(`prediction_settlement:${lower}`, {
           id: `watch_prs_${safeNet}_${lower.slice(2)}`,
           kind: 'prediction_settlement',
           category: 'predictions',
           network,
           status: 'active',
-          params: { venue: 'hyperliquid-hip4', burnerAddress: addr },
+          params: {
+            venue: 'hyperliquid-hip4',
+            burnerAddress: addr,
+            ...(heldOutcomeIds.length > 0 ? { outcomeIds: heldOutcomeIds } : {})
+          },
           cooldownSec: 60,
           triggerCount: 0,
           createdAt: 0,
@@ -367,6 +392,7 @@ export function useAlertsCoordinator(): void {
   const predictionsHasExposure = usePredictionsStore(s => s.hasAnyExposure);
   const predictionsWsStatus = usePredictionsStore(s => s.wsStatus);
   const predictionsBurners = usePredictionsStore(s => s.burners);
+  const predictionsBurnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
 
   const snapshot = useBridgeConfigSnapshot();
   const hydrated = useAlertsStore(s => s.hydrated);
@@ -389,9 +415,10 @@ export function useAlertsCoordinator(): void {
         accountPublicKey,
         network,
         perpsBurners,
-        predictionsBurners
+        predictionsBurners,
+        predictionsBurnerSnapshots
       }),
-    [accountPublicKey, allRules, network, perpsBurners, predictionsBurners, preferences]
+    [accountPublicKey, allRules, network, perpsBurners, predictionsBurnerSnapshots, predictionsBurners, preferences]
   );
   const currentRules = useMemo(() => rulesByScope[scope] ?? [], [rulesByScope, scope]);
   const rulesSignature = useMemo(() => stableRulesSignature(effectiveSyncRules), [effectiveSyncRules]);
