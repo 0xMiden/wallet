@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import YAML from 'yaml';
 
 import { listPlaywrightTests } from './playwright-list';
 
@@ -40,7 +41,8 @@ const overridingConfigs = [
   'playwright.swap.config.ts',
   'playwright.usdcx.config.ts',
   'playwright.stored-override.config.ts',
-  'playwright.deposit-address.config.ts'
+  'playwright.deposit-address.config.ts',
+  'playwright.multi-device.config.ts'
 ];
 
 /** A config's `testIgnore` value: one line, or a whole array literal however prettier wraps it. */
@@ -58,6 +60,7 @@ describe('dedicated e2e configs override the base testIgnore', () => {
     expect(testIgnore).toMatch(/usdcx/);
     expect(testIgnore).toMatch(/stored-override/);
     expect(testIgnore).toMatch(/deposit-address/);
+    expect(testIgnore).toMatch(/multi-device/);
   });
 });
 
@@ -112,13 +115,12 @@ const USDCX_LIVE_SPECS: Array<[file: string, describes: number]> = [
 ];
 /**
  * R21 and R22: every burn to the shared harness Arc key runs `harnessPayoutLeg` (usdcx-legs.ts, unit-tested in
- * arc-usdcx.test.ts), which reads the key right before the burn, and the wallet's saved baseline must equal that read;
+ * arc-usdcx.test.ts), which reads the key right before the burn;
  * the test ends only once the leg's delta-mode payout gate has proven Circle paid exactly this burn, so no run leaves a
  * payout to land in a later run's window. Where each spec calls the leg is live wiring, so its source is pinned here.
  */
 const USDCX_PAYOUT_WIRING: RegExp[] = [
-  /= await harnessPayoutLeg\(step, \{[\s\S]*'burn_via_ui'[\s\S]*'burn_confirmed'[\s\S]*await waitForPayout\(burn, xreserve\.depositor\);/,
-  /keySnapshot: snapshot,/
+  /= await harnessPayoutLeg\(step, \{[\s\S]*'burn_via_ui'[\s\S]*'burn_confirmed'[\s\S]*await waitForPayout\(burn, xreserve\.depositor\);/
 ];
 /**
  * A burn xReserve cannot pay out fails only at the payout gate's deadline and leaves a deferred payout to land in a later
@@ -235,6 +237,48 @@ describe('the stored-override suite runs on a build that reads stored overrides,
   });
 });
 
+const MULTI_DEVICE_SMOKE_TEST =
+  'harness-smoke.spec.ts › Multi-device harness › a recovery with role "add" keeps the first device and adds the second';
+
+describe('the multi-device suite runs only under its own config, on a testnet build with the local wallet-api', () => {
+  it('playwright.multi-device.config.ts lists the harness smoke test, and the core and Guardian configs no multi-device spec', () => {
+    expect(listedTests(listPlaywrightTests('playwright.multi-device.config.ts'))).toContain(MULTI_DEVICE_SMOKE_TEST);
+    expect(listPlaywrightTests('playwright.e2e.config.ts')).not.toMatch(/multi-device|harness-smoke/);
+    expect(listPlaywrightTests('playwright.guardian.config.ts')).not.toMatch(/multi-device|harness-smoke/);
+  });
+
+  it('no multi-device spec is named like a Guardian spec, which the Guardian config would select', () => {
+    const specs = readdirSync(resolve(repoRoot, 'playwright/e2e/tests/multi-device')).filter(name =>
+      name.endsWith('.spec.ts')
+    );
+    expect(specs).toContain('harness-smoke.spec.ts');
+    expect(specs.filter(name => name.startsWith('guardian-'))).toEqual([]);
+  });
+
+  it('the config runs one worker with the Worker global setup and teardown', () => {
+    const source = configSource('playwright.multi-device.config.ts');
+    expect(source).toMatch(/\.\.\.base,/);
+    expect(source).toMatch(/testDir: '\.\/playwright\/e2e\/tests\/multi-device',/);
+    expect(source).toMatch(/workers: 1,/);
+    expect(source).toMatch(/timeout: 1_200_000,/);
+    expect(source).toMatch(/globalSetup: '\.\/playwright\/e2e\/harness\/multi-device-global-setup\.ts',/);
+    expect(source).toMatch(/globalTeardown: '\.\/playwright\/e2e\/harness\/multi-device-global-teardown\.ts'/);
+  });
+
+  it('the build bakes the local wallet-api URL on testnet, and the run drives testnet', () => {
+    const scripts: unknown = JSON.parse(configSource('package.json')).scripts;
+    const script = (name: string): unknown =>
+      typeof scripts === 'object' && scripts !== null ? Reflect.get(scripts, name) : undefined;
+    expect(script('test:e2e:multi-device:build')).toBe(
+      'cross-env E2E_NETWORK=testnet MIDEN_WALLET_API_URL=http://127.0.0.1:8787 yarn test:e2e:blockchain:build'
+    );
+    expect(script('test:e2e:multi-device:run')).toBe(
+      'cross-env E2E_NETWORK=testnet playwright test --config playwright.multi-device.config.ts'
+    );
+    expect(script('test:e2e:multi-device')).toBe('yarn test:e2e:multi-device:build && yarn test:e2e:multi-device:run');
+  });
+});
+
 function listGuardianTests(suite?: string): string {
   return listPlaywrightTests('playwright.guardian.config.ts', { GUARDIAN_E2E_SUITE: suite });
 }
@@ -316,7 +360,7 @@ describe('PR workflows skip the heavy swap and earn jobs', () => {
     const src = configSource('.github/workflows/pr-e2e-local.yml');
     expect(src).not.toMatch(/fast blocks/);
     expect(matrixJobIds(LOCAL, src)).toEqual([]);
-    expect(src).toMatch(/'local-e2e \(chrome\)'/);
+    expect(jobsOf(LOCAL, src).find(job => job.jobId === 'chrome-local')?.rawName).toBe('local-e2e (chrome)');
     expect(src).toMatch(/runs-on: warp-ubuntu-latest-x64-8x/);
     expect(src).not.toMatch(/MIDEN_NODE_BLOCK_INTERVAL:/);
   });
@@ -561,7 +605,7 @@ const TERNARY_NAME = /^\$\{\{\s*\(([\s\S]+?)\)\s*&&\s*'([^']*)'\s*\|\|\s*'([^']*
  */
 const REMEDY = {
   jobName:
-    'a job would report a required E2E check name outside the designated FULL-ternary form, so rename the job or use the FULL ternary on its designated job',
+    'a job would report a required E2E check name outside its designated form, so rename the job or restrict its pull request bases as required',
   designatedStrategy:
     'the designated job carries a strategy the checker reads as a matrix, whose combination suffix would change its reported name, so remove the matrix, or write `strategy:` as block lines with no `matrix:` key',
   plainShape:
@@ -585,9 +629,24 @@ const REMEDY = {
 
 type NameViolation = { file: string; jobId: string; name: string; text: string };
 
-/** The FULL_NAME_JOBS entry for `job`'s file and job id when its name is exactly that entry's FULL ternary, whatever its strategy. */
-const designatedEntryOf = (file: string, job: ParsedJob): (typeof FULL_NAME_JOBS)[number] | undefined => {
+const hasProtectedLocalTriggers = (source: string): boolean => {
+  const events = YAML.parse(source)?.on;
+  const branches = events?.pull_request?.branches;
+  return (
+    Array.isArray(branches) &&
+    branches.length === 2 &&
+    branches.includes('main') &&
+    branches.includes('next') &&
+    Object.keys(events).every(event => ['pull_request', 'workflow_call', 'workflow_dispatch'].includes(event))
+  );
+};
+
+/** The designated job and name, before checking its matrix strategy. */
+const designatedEntryOf = (file: string, job: ParsedJob, source = ''): (typeof FULL_NAME_JOBS)[number] | undefined => {
   const designated = FULL_NAME_JOBS.find(entry => entry.file === file && entry.jobId === job.jobId);
+  if (file === LOCAL && designated && job.rawName === designated.name && hasProtectedLocalTriggers(source)) {
+    return designated;
+  }
   const ternary = TERNARY_NAME.exec(job.rawName ?? '');
   const matches =
     designated !== undefined &&
@@ -598,9 +657,8 @@ const designatedEntryOf = (file: string, job: ParsedJob): (typeof FULL_NAME_JOBS
   return matches ? designated : undefined;
 };
 
-/** Whether `job` is its workflow's designated job, named exactly the FULL ternary of its own required name, with no matrix. */
-const isDesignatedFullName = (file: string, job: ParsedJob): boolean =>
-  job.matrix === null && designatedEntryOf(file, job) !== undefined;
+const isDesignatedFullName = (file: string, job: ParsedJob, source?: string): boolean =>
+  job.matrix === null && designatedEntryOf(file, job, source) !== undefined;
 
 /**
  * Every required name one job could report other than as its designated FULL name. A
@@ -610,10 +668,10 @@ const isDesignatedFullName = (file: string, job: ParsedJob): boolean =>
  * combination suffix off a name that references the matrix, which an expression may or may
  * not do.
  */
-const jobViolations = (file: string, job: ParsedJob, required: string[]): NameViolation[] => {
-  if (isDesignatedFullName(file, job)) return [];
-  const designated = designatedEntryOf(file, job);
+const jobViolations = (file: string, job: ParsedJob, required: string[], source: string): NameViolation[] => {
+  const designated = designatedEntryOf(file, job, source);
   if (designated) {
+    if (job.matrix === null) return [];
     return [{ file, jobId: job.jobId, name: designated.name, text: `${REMEDY.designatedStrategy}: jobs.${job.jobId}` }];
   }
   const combos = job.matrix?.combos?.map(escapeRegExp).join('|') ?? '.*';
@@ -654,7 +712,7 @@ const jobIf = (file: string, jobId: string, text = configSource(file)): string |
 
 /** Every C-06 violation in one workflow file's text, taking (file, text) so the real tree and synthetic cases share this one code path. */
 const workflowViolations = (file: string, text: string): NameViolation[] =>
-  jobsOf(file, text).flatMap(job => jobViolations(file, job, REQUIRED_NAMES));
+  jobsOf(file, text).flatMap(job => jobViolations(file, job, REQUIRED_NAMES, text));
 
 /** This file, which names every required name and API pattern in order to test the rules below. */
 const THIS_FILE = relative(repoRoot, __filename);
@@ -780,7 +838,7 @@ const requiredNameLiteralViolations = (file: string, text: string): Array<Litera
 const API_WRITER_ALLOWLIST = [
   {
     file: '.github/workflows/check-linked-web-sdk-pr.yml',
-    sha256: '0c799a091daf3cfbdfc36fa71051c9648dee174a0285cd5aa81e657e967cbc38'
+    sha256: '17bce38b43a88f494d10db2e47203dddf056d335b05b77d46bca9287c591d289'
   }
 ];
 
@@ -908,11 +966,31 @@ const apiWriterViolations = (file: string, text: string): Violation[] => {
 };
 
 describe('a stacked pull request reports its E2E checks under names no branch requires', () => {
-  it.each(FULL_NAME_JOBS)('the designated $jobId job in $file computes its required name from FULL', entry => {
-    const job = jobsOf(entry.file, configSource(entry.file)).find(({ jobId }) => jobId === entry.jobId);
-    expect(job).toBeDefined();
-    expect(isDesignatedFullName(entry.file, job!)).toBe(true);
+  it('only creates the literal Local E2E check on protected PR bases', () => {
+    const src = configSource(LOCAL);
+    expect(YAML.parse(src).on.pull_request).toEqual({ branches: ['main', 'next'] });
+    expect(jobIf(LOCAL, 'chrome-local', src)).toBe("github.event_name != 'pull_request'");
   });
+
+  it.each(['    branches: [main, next, "**"]', '    branches: ["**"]'])(
+    'rejects the literal Local E2E name with %s',
+    branches => {
+      const src = configSource(LOCAL).replace('    branches: [main, next]', branches);
+      expect(workflowViolations(LOCAL, src)).toEqual([
+        { file: LOCAL, jobId: 'chrome-local', name: 'local-e2e (chrome)', text: `${REMEDY.jobName}: jobs.chrome-local` }
+      ]);
+    }
+  );
+
+  it.each(FULL_NAME_JOBS)(
+    'the designated $jobId job in $file reports its required name only on protected bases',
+    entry => {
+      const src = configSource(entry.file);
+      const job = jobsOf(entry.file, src).find(({ jobId }) => jobId === entry.jobId);
+      expect(job).toBeDefined();
+      expect(isDesignatedFullName(entry.file, job!, src)).toBe(true);
+    }
+  );
 
   it('every required name has a designated job', () => {
     expect(FULL_NAME_JOBS.map(({ name }) => name)).toEqual(REQUIRED_NAMES);
@@ -929,8 +1007,8 @@ describe('a stacked pull request reports its E2E checks under names no branch re
     expect(isDesignatedFullName(GUARDIAN, gate!)).toBe(false);
   });
 
-  it("chrome-local's if: matches the FULL condition inside its own computed name", () => {
-    expect(jobIf(LOCAL, 'chrome-local')).toBe(`\${{ ${FULL} }}`);
+  it('chrome-local runs off pull_request only; on a pull request it reports its required name as skipped', () => {
+    expect(jobIf(LOCAL, 'chrome-local')).toBe("github.event_name != 'pull_request'");
   });
 
   it('bridge-guardian-e2e runs off pull_request only; its gate alone reports the required name', () => {
@@ -957,8 +1035,8 @@ describe("jobIf reads a job's own job-level if:, never another if: in the file",
   it("a FULL if: on a job above chrome-local does not stand in for chrome-local's own", () => {
     const lines = configSource(LOCAL).split('\n');
     const local = lines.indexOf('  chrome-local:');
-    const at = lines.indexOf(`    if: \${{ ${FULL} }}`, local);
-    expect(lines[at]).toBe(`    if: \${{ ${FULL} }}`);
+    const at = lines.indexOf("    if: github.event_name != 'pull_request'", local);
+    expect(lines[at]).toBe("    if: github.event_name != 'pull_request'");
     const mainOnly = `\${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main' }}`;
     lines.splice(at, 1, `    if: ${mainOnly}`);
     lines.splice(
@@ -1404,6 +1482,56 @@ const READABLE_GRANTS = ['permissions:\n  checks: read', 'permissions:\n  status
 
 const LINKED = '.github/workflows/check-linked-web-sdk-pr.yml';
 const LINKED_POST = '              | gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - >/dev/null\n';
+
+it('routes main PR edits through the trusted readiness evaluator', () => {
+  expect(YAML.parse(configSource(LINKED))).toMatchObject({
+    on: { pull_request_target: { branches: ['main'], types: expect.arrayContaining(['edited']) } },
+    concurrency: {
+      group: expect.stringContaining('github.event.pull_request.number || inputs.pr_number')
+    },
+    jobs: {
+      gate: {
+        if: expect.stringContaining("github.event_name == 'pull_request_target'"),
+        strategy: { matrix: { pr: expect.stringContaining('github.event.pull_request.number') } }
+      }
+    }
+  });
+});
+
+it('schedules linked PRs and unlinked heads missing readiness', () => {
+  const ready = (conclusion: string) => [{ name: 'linked-web-sdk-pr-ready', conclusion }];
+  const linked = { number: 2, body: 'Web SDK PR: #698', statusCheckRollup: ready('SUCCESS') };
+  const openPrs = [
+    { number: 1, body: 'Ordinary PR', statusCheckRollup: [] },
+    linked,
+    { number: 3, body: 'Link removed', statusCheckRollup: ready('PENDING') },
+    { number: 4, body: 'Ordinary PR', statusCheckRollup: ready('SUCCESS') }
+  ];
+  const gh = `gh() {
+    local prs='${JSON.stringify(openPrs)}'
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --search) prs='[${JSON.stringify(linked)}]' ;;
+        --jq) jq -c "$2" <<< "$prs"; return ;;
+      esac
+      shift
+    done
+    return 1
+  }`;
+
+  const dir = mkdtempSync(join(tmpdir(), 'web-sdk-readiness-'));
+  const output = join(dir, 'output');
+  try {
+    const script = runBlockAfter(LINKED, 'scheduled-fanout:');
+    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', `${gh}\n${script}`], {
+      env: { ...process.env, GITHUB_REPOSITORY: 'fixture/wallet', GITHUB_OUTPUT: output }
+    });
+    expect(result.status).toBe(0);
+    expect(readFileSync(output, 'utf8')).toBe('prs=[1,2,3]\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 /**
  * A case text: the real LINKED text, read when its case runs, with `from`, which must occur in
@@ -2046,7 +2174,9 @@ describe('PR workflows run the heavy E2E jobs only on a pull request based on ma
   });
 
   it('the E2E workflows trigger on exactly their intended events, so no label re-runs a gate', () => {
-    expect(onBlock('.github/workflows/pr-e2e-local.yml')).toBe('  pull_request:\n  workflow_dispatch: {}');
+    expect(onBlock('.github/workflows/pr-e2e-local.yml')).toBe(
+      '  pull_request:\n    branches: [main, next]\n  workflow_dispatch: {}\n  workflow_call: {}'
+    );
     expect(onBlock('.github/workflows/pr-e2e-guardian-lifecycle.yml')).toBe(
       [
         '  pull_request:',
@@ -2077,6 +2207,15 @@ const jestSharingConfigs = [
   { config: 'playwright.stress.config.ts', spec: 'stress.spec.ts' },
   { config: 'playwright.store-listing.config.ts', spec: 'store-listing.capture.spec.ts' }
 ];
+
+it('runs the offline SDK claim proofs against the checkout in PR CI', () => {
+  const workflow = YAML.parse(readFileSync(resolve(repoRoot, '.github/workflows/pr.yml'), 'utf8'));
+  const harness = workflow.jobs.unit.steps.find((step: { name?: string }) => step.name === 'Check mainnet harness');
+  expect(harness?.run).toMatch(
+    /playwright\/e2e\/helpers\/mainnet-swap-claim\.ts[^\n]*--outfile=node_modules\/\.cache\/nightly-swap-claim\.mjs/
+  );
+  expect(harness?.run).toMatch(/^\s*node --test scripts\/mainnet-swap-claim\.test\.mjs\s*$/m);
+});
 
 describe('configs whose testDir holds Jest suites load only their Playwright specs', () => {
   it.each(jestSharingConfigs)('$config', ({ config, spec }) => {

@@ -1,4 +1,4 @@
-import type { ReportDeposit } from 'app/hooks/useFundTelemetry';
+import type { FundFlowTelemetry, ReportDeposit } from 'app/hooks/useFundTelemetry';
 import type { RelaySource } from 'lib/evm-relay/source';
 import type { RelayGasMode } from 'lib/evm-relay/types';
 import type { WalletAccount } from 'lib/shared/types';
@@ -80,6 +80,9 @@ export interface EvmBridgeDepositScreenProps {
   onOtherRoute?: (id: string) => void;
   /** A relay source only: called with the chain, token, amount and step each time one of them changes. */
   onFormChange?: (form: RelayFormReport) => void;
+  /** Optional step-progression reporter shared with the hosting funding flow. */
+  fundFlow?: FundFlowTelemetry;
+  retainDepositAttempt?: () => () => void;
 }
 
 /** What a confirm did: a row exists, nothing started (the deposit was not ready), or the row creation failed. */

@@ -1,9 +1,10 @@
-import React, { FC, useEffect, useLayoutEffect, useMemo } from 'react';
+import React, { FC, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 
 import RootSuspenseFallback from 'app/a11y/RootSuspenseFallback';
 import { OpenInFullPage, useAppEnv } from 'app/env';
 import { useAppLifecycleTelemetry } from 'app/hooks/useAppLifecycleTelemetry';
 import { useDappApprovalTelemetry } from 'app/hooks/useDappApprovalTelemetry';
+import { useScreenVisitTelemetry } from 'app/hooks/useScreenVisitTelemetry';
 import FullScreenPage, { defaultPageEntrance, FullScreenPageProps } from 'app/layouts/FullScreenPage';
 import MobilePageLayers from 'app/layouts/MobilePageLayers';
 import TabLayout from 'app/layouts/TabLayout';
@@ -19,12 +20,15 @@ import Unlock, { useRetireLockoutOnReady } from 'app/pages/Unlock';
 import Welcome from 'app/pages/Welcome';
 import { MainnetCountdownBanner } from 'components/MainnetCountdownBanner';
 import { ARCADE_COINS_PATH } from 'lib/arcade';
-import { OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
+import { ONBOARDING_HANDOFF_ROUTES, OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
 import { useMidenContext } from 'lib/miden/front';
+import { isMidenNameSupported } from 'lib/miden/name/config';
+import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { isExtension } from 'lib/platform';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { hasTelemetryChoice } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
 import * as Woozie from 'lib/woozie';
@@ -34,6 +38,7 @@ import { CommandShell } from 'screens/command/CommandShell';
 import { ADDRESS_BOOK_PATH } from 'screens/contacts/contact-paths';
 import { ContactDetailPage } from 'screens/contacts/ContactDetailPage';
 import { NewContactPage } from 'screens/contacts/NewContactPage';
+import { isDepositScreenPath, PENDING_DEPOSIT_PARAM } from 'screens/deposit-flow/pending-deposit-route';
 import DeveloperSettings from 'screens/developer-settings/DeveloperSettings';
 import EarnDepositAmount from 'screens/earn-flow/EarnDepositAmount';
 import EarnDepositReview from 'screens/earn-flow/EarnDepositReview';
@@ -44,12 +49,14 @@ import EarnWithdrawAmount from 'screens/earn-flow/EarnWithdrawAmount';
 import EarnWithdrawReview from 'screens/earn-flow/EarnWithdrawReview';
 import EarnWithdrawStatus from 'screens/earn-flow/EarnWithdrawStatus';
 import { GeneratingTransactionPage } from 'screens/generating-transaction/GeneratingTransaction';
+import MidenNameClaim from 'screens/miden-name/MidenNameClaim';
+import MidenNameStatus from 'screens/miden-name/MidenNameStatus';
 import { NearIntentsDepositPage } from 'screens/near-intents-flow/NearIntentsDepositPage';
 import { ReviewTransaction } from 'screens/send-flow/ReviewTransaction';
 import { SendFlow } from 'screens/send-flow/SendManager';
 import { SwapFlow } from 'screens/swap-flow/SwapManager';
 
-import { armHeldOnboardingMark, useOnboardingFinishing } from './onboarding-finish';
+import { armHeldOnboardingMark, clearOnboardingPasskeyPassword, useOnboardingFinishing } from './onboarding-finish';
 import { ACTIVITY_PENDING_PATH } from './pages/activity-paths';
 import { ActivityGroupPage } from './pages/ActivityGroup';
 import AllHistory from './pages/AllHistory';
@@ -90,6 +97,25 @@ function decodeParam(value: string | null | undefined): string | undefined {
     return undefined;
   }
 }
+
+const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
+  const snapshot = useBridgeConfigSnapshot({ load: false });
+  const scope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope, getMidenNameScope);
+  const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported, isMidenNameSupported);
+  if (supported) {
+    return txId ? (
+      <FullScreenPage key={`miden-name-status-${txId}`}>
+        <MidenNameStatus txId={txId} />
+      </FullScreenPage>
+    ) : (
+      <FullScreenPage entrance="slide" key={scope}>
+        <MidenNameClaim />
+      </FullScreenPage>
+    );
+  }
+  if (snapshot.status === 'loading' && !snapshot.config) return <RootSuspenseFallback />;
+  return <Woozie.Redirect to="/" />;
+};
 
 const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   // Onboarding → side panel handoff (Chrome). Placed before the `*`
@@ -221,7 +247,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
     ))
   ],
   // One activity group's own page: the feed narrowed to that counterparty or category. `:id` is
-  // the counterparty's address and is absent for a category group (`/activity/group/swap`).
+  // the counterparty's address or dApp origin. A category group needs only its kind.
   [
     '/activity/group/:kind/:id?',
     onlyReady(({ kind, id }) => (
@@ -384,7 +410,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   [
     '/token-detail/:tokenId',
     onlyReady(({ tokenId }) => (
-      <FullScreenPage>
+      <FullScreenPage key={`token-detail-${tokenId}`}>
         <TokenDetail tokenId={tokenId!} />
       </FullScreenPage>
     ))
@@ -417,7 +443,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ],
   [
     // Swap is disabled on iOS (App Store Guideline 3.1.5(iii) — see
-    // isSwapEnabled). The tab and swipe pane are already hidden there; this
+    // isSwapEnabled). The tab and the Swap pane are already hidden there; this
     // redirects any deep link / stale navigation to `/swap` back home so the
     // exchange surface is unreachable on iOS.
     '/swap',
@@ -569,12 +595,16 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ],
   // The retired Pending notes page: an old link or a restored URL still lands where it went.
   ['/pending-notes', () => <Woozie.Redirect to={ACTIVITY_PENDING_PATH} />],
+  // Miden Name: the status page first, so that `/miden-name` does not take its path.
+  // The claim form navigates here with Replace, so Back from the status page skips the form.
+  ['/miden-name/status/:txId', onlyReady(({ txId }) => <MidenNameRoute txId={txId ?? undefined} />)],
+  ['/miden-name', onlyReady(() => <MidenNameRoute />)],
   ['*', () => <Woozie.Redirect to="/" />]
 ]);
 
 const PageRouter: FC = () => {
   const location = Woozie.useLocation();
-  const { trigger, pathname } = location;
+  const { trigger, pathname, search, navigationSource } = location;
 
   // Scroll to top after new location pushed.
   useLayoutEffect(() => {
@@ -592,7 +622,14 @@ const PageRouter: FC = () => {
   const finishingOnboarding = useOnboardingFinishing();
   const accountId = useWalletStore(state => state.currentAccount?.publicKey);
   const lockPending = backgroundLockPending.useValue();
-  const commandRoute = resolveCommandRoute(pathname);
+  useLayoutEffect(() => {
+    if (miden.locked || lockPending || !ONBOARDING_HANDOFF_ROUTES.has(pathname)) clearOnboardingPasskeyPassword();
+  }, [miden.locked, lockPending, pathname]);
+  // A pending-deposit link (`/bridge/deposit?pending=<id>`: the arrival notice, the Home row) names one relay deposit,
+  // which only the Deposit flow shows. It gets no Command route, so the full-page window draws `BridgeDeposit` for it
+  // and not the Command bridge, which reads no pending deposit.
+  const pendingDepositLink = isDepositScreenPath(pathname) && new URLSearchParams(search).has(PENDING_DEPOSIT_PARAM);
+  const commandRoute = pendingDepositLink ? null : resolveCommandRoute(pathname);
   const commandEnabled =
     isExtension() &&
     appEnv.fullPage &&
@@ -651,7 +688,10 @@ const PageRouter: FC = () => {
   const walletOpen = ctx.ready && !ctx.locked && ctx.hydrated;
   // The banner follows the router's own root view (not locked, hydrated, ready, and not holding for
   // onboarding to finish) and stays off the onboarding and recovery routes.
-  const showCountdown = resolveRootView(ctx) === 'app' && !OUTSIDE_WALLET_SHELL_ROUTES.has(pathname);
+  const appView = resolveRootView(ctx) === 'app';
+  const showCountdown = appView && !OUTSIDE_WALLET_SHELL_ROUTES.has(pathname);
+  // Which screen the usable wallet shows, and for how long it is visible.
+  useScreenVisitTelemetry(appView, pathname, trigger, navigationSource);
   // The full cover is `BackgroundLockCover` in App. Dropping the pages here unmounts them, which parks the foreground
   // dApp and hides its native window, which a DOM cover cannot do.
   const layered =
@@ -678,7 +718,10 @@ const PageRouter: FC = () => {
   // left under it. The test network itself is named on the screens that commit value
   // (NetworkModeBanner), not here.
   return (
-    <div className="relative flex h-full min-h-0 w-full flex-col">
+    <div
+      className="relative flex h-full min-h-0 w-full flex-col"
+      data-sidebar-home-view={ctx.sidePanel && pathname === '/' && appView ? '' : undefined}
+    >
       {showCountdown && <MainnetCountdownBanner />}
       <div className="relative min-h-0 flex-1">{layered}</div>
     </div>

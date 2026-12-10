@@ -2,6 +2,8 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
+
 import { AccountsListDrawer } from './AccountsList';
 import { Contact } from './types';
 
@@ -28,18 +30,22 @@ jest.mock('react-i18next', () => ({
 const drawerOpenChangeSpy = jest.fn();
 // The sheet's closeOnBack, captured so a test can see which tier owns its mobile back.
 let mockDrawerCloseOnBack: boolean | undefined;
+let mockDrawerAnchor: unknown;
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({
     open,
     onOpenChange,
     closeOnBack,
+    anchorRef,
     children
   }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     closeOnBack?: boolean;
+    anchorRef?: unknown;
     children: React.ReactNode;
   }) => {
+    mockDrawerAnchor = anchorRef;
     drawerOpenChangeSpy(open);
     mockDrawerCloseOnBack = closeOnBack;
     // Expose the handler so a test can invoke the drawer's own close path.
@@ -86,14 +92,16 @@ jest.mock('components/ui/EmptyState', () => ({
     icon,
     title,
     description,
-    className
+    className,
+    surface
   }: {
     icon: string;
     title: string;
     description: string;
     className?: string;
+    surface?: string;
   }) => (
-    <div data-testid="empty-state" data-icon={icon} data-classname={className}>
+    <div data-testid="empty-state" data-icon={icon} data-classname={className} data-surface={surface}>
       <span data-testid="empty-title">{title}</span>
       <span data-testid="empty-description">{description}</span>
     </div>
@@ -187,7 +195,8 @@ describe('AccountsListDrawer', () => {
 
       const empty = await screen.findByTestId('empty-state');
       expect(empty).toHaveAttribute('data-icon', 'Users');
-      expect(empty).toHaveAttribute('data-classname', 'flex-1');
+      expect(empty).toHaveAttribute('data-surface', 'dashed');
+      expect(empty).toHaveAttribute('data-classname', 'face-heading');
       expect(screen.getByTestId('empty-title')).toHaveTextContent('noOtherAccounts');
       expect(screen.getByTestId('empty-description')).toHaveTextContent('noOtherAccountsDescription');
       expect(screen.getByTestId('send-contacts-list')).toContainElement(empty);
@@ -369,4 +378,23 @@ it('ignores a previous refresh when the drawer closes and opens again', async ()
   expect(screen.getByRole('status')).toBeInTheDocument();
   await act(async () => finishSecond());
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+it('hands its anchor to the drawer, so Command opens it as a dropdown under the control', () => {
+  const anchorRef = React.createRef<HTMLElement>();
+  renderDrawer({ anchorRef });
+  expect(mockDrawerAnchor).toBe(anchorRef);
+});
+
+it('sizes the Command dropdown to its content instead of the sheet height', () => {
+  const view = renderDrawer();
+  expect(screen.getByTestId('send-contacts-list')).toHaveClass('h-120');
+  view.unmount();
+  render(
+    <FlowPresentationProvider value="command">
+      <AccountsListDrawer open onOpenChange={jest.fn()} accounts={[]} onSelectContact={jest.fn()} />
+    </FlowPresentationProvider>
+  );
+  expect(screen.getByTestId('send-contacts-list')).toHaveClass('max-h-120');
+  expect(screen.getByTestId('send-contacts-list')).not.toHaveClass('h-120');
 });

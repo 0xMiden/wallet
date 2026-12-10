@@ -11,6 +11,7 @@ import { TokenAmountInput } from 'components/TokenAmountInput';
 import { TokenLogo } from 'components/TokenLogo';
 import { Avatar } from 'components/ui/Avatar';
 import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
+import { balanceLowerBound } from 'lib/i18n/numbers';
 import { tokenQuote } from 'lib/miden/swap/tokens';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isMobile } from 'lib/platform';
@@ -46,6 +47,10 @@ export interface SelectAmountProps {
   confirmTitle?: string;
   showNetworkPill?: boolean;
   showBalanceHelper?: boolean;
+  /** The USD value of the available balance, under the Available line. Defaults to true. */
+  showBalanceFiat?: boolean;
+  /** See `TokenAmountInput`: the amount's USD line in the helper's heading type, zero when empty. */
+  prominentEstimate?: boolean;
   /** Show spendable-balance shortcuts on amount-entry fields that support them. */
   showAmountShortcuts?: boolean;
   children?: React.ReactNode;
@@ -119,6 +124,8 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
   confirmTitle,
   showNetworkPill = true,
   showBalanceHelper = true,
+  showBalanceFiat = true,
+  prominentEstimate = false,
   showAmountShortcuts = false,
   children,
   onAmountChange,
@@ -148,7 +155,6 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
   const quote = token ? tokenQuote(prices, token.id, token.name) : undefined;
   useQuoteClock(quoteExpiryMs(quote));
   const price = usdQuoteStatus(quote) === 'ready' ? quote?.price : undefined;
-  const availableFiat = token && token.balance !== null && price ? token.balance * price : null;
   // An amount typed here is converted to base units with `token.decimals`. When
   // those decimals are the unknown-token placeholder's guess, that conversion
   // does not mean what the user thinks: "1" becomes 10^6 base units for a faucet
@@ -162,7 +168,9 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
   const amountError = !hideErrorText && error && (amount || error !== 'invalidAmount') ? t(error) : undefined;
   useUserVisibleError(
     !amountError && showBalanceHelper && token && token.balance !== null && !scaleIsKnown ? 'unknownTokenScale' : null,
-    'inline'
+    'inline',
+    undefined,
+    { kind: 'token_scale', tokenScaleProducer: 'select_amount' }
   );
 
   const tokenSelector = (
@@ -256,6 +264,9 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
 
   let helper: React.ReactNode = null;
   if (token && showBalanceHelper) {
+    const availableBalance =
+      scaleIsKnown && token.balance !== null ? balanceLowerBound(token.balance, token.decimals) : null;
+    const availableFiat = availableBalance !== null && price !== undefined ? availableBalance * price : null;
     // Built once per render, not per frame: `token` is only known here, inside the branch.
     helper = (
       <>
@@ -269,7 +280,7 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
           {scaleIsKnown || token.balance === null ? (
             <TokenAmount
               key={token.id}
-              amount={token.balance}
+              amount={availableBalance}
               placeholder={t('loading')}
               prefix={`${t('available')} `}
               symbol={tokenLabel ?? token.name}
@@ -283,7 +294,7 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
         </span>
         {/* Only show the fiat approximation when we actually have a price — swap
             DEX tokens carry no fiatPrice, so a "$0.00" line would be misleading. */}
-        {scaleIsKnown && price !== undefined && (
+        {showBalanceFiat && scaleIsKnown && price !== undefined && (
           <UsdAmount
             key={token.id}
             className="font-heading text-gray text-base font-bold"
@@ -307,6 +318,7 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
       label={label ?? (title ? undefined : t('selectAmount'))}
       value={amount}
       tokenIntentKey={shortcutSelection}
+      prominentEstimate={prominentEstimate}
       unfocusedDisplayValue={amountDisplayValue}
       decimalsLimit={amountDecimalsLimit ?? (token ? token.decimals : 6)}
       maxLength={amountMaxLength}

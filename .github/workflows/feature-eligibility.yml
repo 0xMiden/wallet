@@ -17,6 +17,7 @@ on:
       - '.github/workflows/build-chrome.yml'
       - '.github/workflows/build-mobile.yml'
       - '.github/workflows/build-desktop.yml'
+      - 'scripts/store-publishing/**'
   push:
     branches:
       - 'ci/feature-eligibility-*'
@@ -88,6 +89,7 @@ jobs:
           .github/workflows/e2e-dapp-browser.yml
           .github/workflows/e2e-dapp.yml
           .github/workflows/e2e-deposit-address.yml
+          .github/workflows/e2e-multi-device.yml
           .github/workflows/e2e-resilience.yml
           .github/workflows/e2e-stress.yml
           .github/workflows/e2e-telemetry.yml
@@ -95,6 +97,7 @@ jobs:
           .github/workflows/e2e-usdcx.yml
           .github/workflows/pr-e2e-bridge-guardian.yml
           .github/workflows/pr-e2e-earn.yml
+          .github/workflows/pr-e2e-force-update.yml
           .github/workflows/pr-e2e-guardian-lifecycle.yml
           .github/workflows/pr-e2e-local.yml
           .github/workflows/pr-e2e-swap.yml

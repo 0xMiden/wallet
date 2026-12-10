@@ -1,6 +1,14 @@
 import { keccak256, toBytes } from 'viem';
 
-import { DEFAULT_RELAY_MAX_FEE, EARN_VAULT_PROTOCOLS, parseBridgeConfig, SUPPORTED_EVM_CHAIN_IDS } from './schema';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
+
+import {
+  DEFAULT_RELAY_MAX_FEE,
+  EARN_VAULT_PROTOCOLS,
+  MAX_HARD_UPDATE_BREAKPOINTS,
+  parseBridgeConfig,
+  SUPPORTED_EVM_CHAIN_IDS
+} from './schema';
 import testnet from './testing/testnet.json';
 
 describe('EARN_VAULT_PROTOCOLS', () => {
@@ -59,6 +67,43 @@ const doc = (overrides: Record<string, ConfigValue> = {}) => ({
   earn: { vaults: [DUMMY_VAULT] },
   mainnetCountdown: { enabled: true, launchAt: '2026-10-26T00:00:00Z' },
   ...overrides
+});
+
+describe('Miden Name deployment', () => {
+  it('reads an enabled Mainnet deployment and a disabled Testnet deployment', () => {
+    const mainnet = {
+      ...TESTNET_MIDEN_NAME_DEPLOYMENT,
+      registryAccountIdHex: '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      paymentFaucetIdHex: '0xBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
+      registryCreationBlock: 1
+    };
+    const testnet = { ...TESTNET_MIDEN_NAME_DEPLOYMENT, enabled: false };
+    const parsedMainnet = parseBridgeConfig(
+      { network: 'mainnet', version: 1, midenName: mainnet },
+      'mainnet'
+    )?.midenName;
+    expect(parsedMainnet).toEqual({
+      enabled: true,
+      registryAccountIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      paymentFaucetIdHex: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      registryCreationBlock: 1
+    });
+    expect(parsedMainnet).not.toEqual(TESTNET_MIDEN_NAME_DEPLOYMENT);
+    expect(parseBridgeConfig(doc({ midenName: testnet }), 'testnet')?.midenName).toEqual(testnet);
+    expect(parseBridgeConfig(doc(), 'testnet')?.midenName).toBeUndefined();
+  });
+
+  it.each([
+    { enabled: 'true' },
+    { registryAccountIdHex: 'invalid' },
+    { paymentFaucetIdHex: null },
+    { registryCreationBlock: -1 },
+    { registryCreationBlock: 0x1_0000_0000 }
+  ])('rejects an invalid deployment field (%p)', badField => {
+    expect(
+      parseBridgeConfig(doc({ midenName: { ...TESTNET_MIDEN_NAME_DEPLOYMENT, ...badField } }), 'testnet')
+    ).toBeNull();
+  });
 });
 
 type Section = 'evm' | 'agglayer' | 'epoch' | 'features' | 'mainnetCountdown';
@@ -1635,5 +1680,40 @@ describe('geo place rules', () => {
 
   it('omits the section when the document names none', () => {
     expect(parseBridgeConfig(doc(), 'testnet')?.geo).toBeUndefined();
+  });
+});
+
+describe('updates.hardBreakpoints', () => {
+  it('omits updates when absent or when hardBreakpoints is omitted', () => {
+    expect(parseBridgeConfig(doc(), 'testnet')?.updates).toBeUndefined();
+    expect(parseBridgeConfig(doc({ updates: {} }), 'testnet')?.updates).toBeUndefined();
+  });
+
+  it('accepts an empty hardBreakpoints list and deduplicates repeated entries', () => {
+    expect(parseBridgeConfig(doc({ updates: { hardBreakpoints: [] } }), 'testnet')?.updates).toEqual({
+      hardBreakpoints: []
+    });
+    expect(
+      parseBridgeConfig(doc({ updates: { hardBreakpoints: ['1.18.0', '1.19.2', '1.18.0'] } }), 'testnet')?.updates
+    ).toEqual({
+      hardBreakpoints: ['1.18.0', '1.19.2']
+    });
+  });
+
+  it.each<[string, ConfigValue]>([
+    ['a non-object updates section', '1.18.0'],
+    ['an array updates section', ['1.18.0']],
+    ['a non-array hardBreakpoints field', { hardBreakpoints: '1.18.0' }],
+    ['a non-string entry in hardBreakpoints', { hardBreakpoints: [123] }],
+    ['an invalid semver entry', { hardBreakpoints: ['not-a-version'] }],
+    ['a prerelease semver entry', { hardBreakpoints: ['1.18.0-rc.1'] }],
+    ['a v-prefixed version entry', { hardBreakpoints: ['v1.18.0'] }],
+    ['a leading-zero version entry', { hardBreakpoints: ['01.18.0'] }],
+    [
+      'more entries than MAX_HARD_UPDATE_BREAKPOINTS allows',
+      { hardBreakpoints: Array.from({ length: MAX_HARD_UPDATE_BREAKPOINTS + 1 }, (_, i) => `1.0.${i}`) }
+    ]
+  ])('rejects %s', (_label, updates) => {
+    expect(parseBridgeConfig(doc({ updates }), 'testnet')).toBeNull();
   });
 });

@@ -1,9 +1,5 @@
 /**
- * Read model of the Miden Name registrations.
- *
- * The record of a registration is its `register-name` transaction row (see
- * `IRegisterNameExtraInputs`). The functions here only read these rows. The
- * tracker (`tracker.ts`) writes the phase.
+ * Read Miden Name registrations and bind an exact consume to a failed delivery claim.
  */
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -12,6 +8,9 @@ import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import {
   IRegisterNameExtraInputs,
+  isLiveTransaction,
+  type IConsumeMidenNameExtraInputs,
+  type IMidenNameClaimLink,
   ITransaction,
   ITransactionStatus,
   type MidenNameFailure,
@@ -19,9 +18,13 @@ import {
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { awaitingVerdict } from 'lib/miden/transaction/verdict-rules';
-import { getEffectiveNetworkName, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 
 import { isMidenNameSupported } from './config';
+import { getMidenNameDeployment } from './deployment';
+import { normalizeMidenNameInput } from './encoding';
+import { getMidenNameScope, subscribeMidenNameScope } from './scope';
 
 export type { MidenNameFailure, MidenNamePhase };
 
@@ -80,6 +83,88 @@ export function isLiveRegistrationRow(row: ITransaction, network: string = getEf
   return inputs !== undefined && row.restoredFromBackup !== true && inputs.network === network;
 }
 
+/** Check the registry and payment faucet saved on the registration. */
+export function isRegistrationForDeployment(row: ITransaction, network: string): boolean {
+  const deployment = getMidenNameDeployment(network);
+  return (
+    deployment !== undefined &&
+    deployment.enabled &&
+    compareAccountIds(row.secondaryAccountId ?? '', deployment.registryAccountIdHex) &&
+    compareAccountIds(row.faucetId ?? '', deployment.paymentFaucetIdHex)
+  );
+}
+
+export function claimForNote(row: ITransaction, noteId: string): IMidenNameClaimLink | undefined {
+  const inputs: Partial<IConsumeMidenNameExtraInputs> | undefined = row.extraInputs;
+  const normalized = noteId.toLowerCase();
+  const byNote = inputs?.midenNameClaims?.[normalized];
+  if (byNote) return byNote;
+  if ((row.noteIds?.length ?? 0) <= 1) return inputs?.midenNameClaim;
+  if (inputs?.midenNameClaim && row.noteId?.toLowerCase() === normalized) return inputs.midenNameClaim;
+  return undefined;
+}
+
+export async function bindMidenNameClaimRegistration(
+  registerId: string,
+  consumeId: string,
+  mode: 'manual' | 'completed',
+  assertCurrent?: () => void
+): Promise<boolean> {
+  return Repo.db.transaction('rw', Repo.transactions, async () => {
+    const consume = await Repo.transactions.where({ id: consumeId }).first();
+    assertCurrent?.();
+    let written = false;
+    await Repo.transactions.where({ id: registerId }).modify(row => {
+      const inputs = registerNameInputsOf(row);
+      if (
+        row.id !== registerId ||
+        !isLiveRegistrationRow(row) ||
+        row.status !== ITransactionStatus.Completed ||
+        inputs?.phase !== 'failed' ||
+        inputs.failure !== 'claim-failed' ||
+        !inputs.deliveryNoteId ||
+        consume?.id !== consumeId ||
+        consume.type !== 'consume' ||
+        consume.restoredFromBackup ||
+        !compareAccountIds(row.accountId, consume.accountId)
+      ) {
+        return false;
+      }
+
+      const deliveryNoteId = inputs.deliveryNoteId.toLowerCase();
+      const noteIds = consume.noteIds?.length ? consume.noteIds : [consume.noteId];
+      if (!noteIds.some(id => id?.toLowerCase() === deliveryNoteId)) return false;
+      const link = claimForNote(consume, deliveryNoteId);
+      if (
+        link?.registerTxId !== registerId ||
+        normalizeMidenNameInput(link.label) !== normalizeMidenNameInput(inputs.label)
+      ) {
+        return false;
+      }
+
+      const completed = consume.status === ITransactionStatus.Completed;
+      if (mode === 'completed') {
+        if (!completed || inputs.claimTxId !== consumeId) return false;
+      } else if (!completed && !isLiveTransaction(consume) && !awaitingVerdict(consume)) {
+        return false;
+      }
+
+      const next: IRegisterNameExtraInputs = {
+        ...inputs,
+        phase: completed ? 'owned' : 'claiming',
+        phaseUpdatedAt: Date.now(),
+        claimTxId: consumeId
+      };
+      delete next.failure;
+      delete next.lastError;
+      row.extraInputs = next;
+      written = true;
+      return undefined;
+    });
+    return written;
+  });
+}
+
 function newestFirst(a: ITransaction, b: ITransaction): number {
   return b.initiatedAt - a.initiatedAt || (b.queuedSeq ?? 0) - (a.queuedSeq ?? 0);
 }
@@ -91,12 +176,17 @@ function newestFirst(a: ITransaction, b: ITransaction): number {
 export async function listMidenNameRegistrations(accountId: string): Promise<ITransaction[]> {
   const network = getEffectiveNetworkName();
   const accountBase = accountId.split('_')[0] ?? accountId;
-  const rows = await Repo.transactions
+  // Query Repo.transactions before awaiting WASM so Dexie liveQuery keeps its table subscription.
+  const candidates = await Repo.transactions
     .where('accountId')
     .startsWith(accountBase)
-    .filter(row => compareAccountIds(row.accountId, accountId) && isLiveRegistrationRow(row, network))
+    .filter(row => isLiveRegistrationRow(row, network))
     .toArray();
-  return rows.sort(newestFirst);
+  if (candidates.length === 0) return [];
+  await ensureSdkWasmReady();
+  return candidates
+    .filter(row => compareAccountIds(row.accountId, accountId) && isRegistrationForDeployment(row, network))
+    .sort(newestFirst);
 }
 
 export interface MidenNameRegistrationsState {
@@ -107,7 +197,7 @@ export interface MidenNameRegistrationsState {
 
 interface RegistrationsSnapshot {
   accountId: string | undefined;
-  network: string;
+  scope: string;
   supported: boolean;
   state: MidenNameRegistrationsState;
 }
@@ -121,29 +211,29 @@ function defaultRegistrationsState(accountId: string | undefined, supported: boo
 function sameRegistrationsQuery(
   snapshot: RegistrationsSnapshot,
   accountId: string | undefined,
-  network: string,
+  scope: string,
   supported: boolean
 ): boolean {
-  return snapshot.accountId === accountId && snapshot.network === network && snapshot.supported === supported;
+  return snapshot.accountId === accountId && snapshot.scope === scope && snapshot.supported === supported;
 }
 
 /** Live list of the registrations of an account (see `listMidenNameRegistrations`). */
 export function useMidenNameRegistrations(accountId: string | undefined): MidenNameRegistrationsState {
-  const network = useSyncExternalStore(subscribeEffectiveEndpoints, getEffectiveNetworkName, getEffectiveNetworkName);
-  const supported = useSyncExternalStore(subscribeEffectiveEndpoints, isMidenNameSupported, isMidenNameSupported);
+  const scope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope);
+  const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported, isMidenNameSupported);
   const fallback = useMemo(() => defaultRegistrationsState(accountId, supported), [accountId, supported]);
   const [snapshot, setSnapshot] = useState<RegistrationsSnapshot>(() => ({
     accountId,
-    network,
+    scope,
     supported,
     state: fallback
   }));
 
   useEffect(() => {
     setSnapshot(prev =>
-      sameRegistrationsQuery(prev, accountId, network, supported)
+      sameRegistrationsQuery(prev, accountId, scope, supported)
         ? prev
-        : { accountId, network, supported, state: fallback }
+        : { accountId, scope, supported, state: fallback }
     );
     if (!accountId || !supported) {
       return undefined;
@@ -151,7 +241,7 @@ export function useMidenNameRegistrations(accountId: string | undefined): MidenN
     let cancelled = false;
     const unsubscribe = subscribeToLiveQuery(() => listMidenNameRegistrations(accountId), {
       next: rows => {
-        if (!cancelled) setSnapshot({ accountId, network, supported, state: { rows, loaded: true } });
+        if (!cancelled) setSnapshot({ accountId, scope, supported, state: { rows, loaded: true } });
       },
       error: error => console.error('[miden-name] Failed to read registrations:', error)
     });
@@ -159,9 +249,9 @@ export function useMidenNameRegistrations(accountId: string | undefined): MidenN
       cancelled = true;
       unsubscribe();
     };
-  }, [accountId, network, supported, fallback]);
+  }, [accountId, scope, supported, fallback]);
 
-  return sameRegistrationsQuery(snapshot, accountId, network, supported) ? snapshot.state : fallback;
+  return sameRegistrationsQuery(snapshot, accountId, scope, supported) ? snapshot.state : fallback;
 }
 
 /** The label of the newest owned registration, or undefined. */
@@ -176,7 +266,7 @@ export function ownedLabelOf(rows: ITransaction[]): string | undefined {
  * deployment.
  */
 export function useOwnedMidenName(accountId: string | undefined): string | undefined {
-  const supported = useSyncExternalStore(subscribeEffectiveEndpoints, isMidenNameSupported, isMidenNameSupported);
+  const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported, isMidenNameSupported);
   const { rows } = useMidenNameRegistrations(supported ? accountId : undefined);
   return supported ? ownedLabelOf(rows) : undefined;
 }

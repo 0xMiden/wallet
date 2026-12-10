@@ -18,7 +18,10 @@ import {
   createSchemaFor,
   db,
   exportDb,
+  hasSentToRecipient,
   importDb,
+  prepareRecipientHistory,
+  replaceTransactionHistory,
   spendingLimits,
   transactions,
   Table,
@@ -330,6 +333,9 @@ describe('miden repo export/import', () => {
   // writing anything, so that rejection destroyed the user's history and left
   // nothing to restore from; the replacement has to be atomic.
   it('keeps existing history when the import write itself fails', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    const previous = { id: 'history', complete: false, lastId: 'survivor' };
+    await checkpoints.put(previous);
     await transactions.bulkAdd([
       {
         id: 'survivor',
@@ -349,11 +355,15 @@ describe('miden repo export/import', () => {
       ]
     });
 
-    await expect(importDb(duplicateIdDump)).rejects.toThrow();
-
-    const survivors = await transactions.toArray();
-    expect(survivors.map(tx => tx.id)).toEqual(['survivor']);
-    expect(survivors[0]!.amount).toBe(BigInt(1));
+    try {
+      await expect(importDb(duplicateIdDump)).rejects.toThrow();
+      const survivors = await transactions.toArray();
+      expect(survivors.map(tx => tx.id)).toEqual(['survivor']);
+      expect(survivors[0]!.amount).toBe(BigInt(1));
+      await expect(checkpoints.get('history')).resolves.toEqual(previous);
+    } finally {
+      await checkpoints.delete('history');
+    }
   });
 
   // `safeGenerateTransactionsLoop` drives EVERY queued row through the signer
@@ -461,7 +471,7 @@ describe('miden repo export/import', () => {
 
   // A backup must not record which dApps the user used, and a restored row is never waitable by one (#1416). Asserted
   // on the dump itself: import drops the field too, so a round trip passes even when the export keeps it.
-  it('leaves dappOrigins out of the dump', async () => {
+  it('leaves local dApp origins out of the dump', async () => {
     await transactions.bulkAdd([
       {
         id: 'dapp-row',
@@ -471,16 +481,18 @@ describe('miden repo export/import', () => {
         initiatedAt: 5,
         completedAt: 6,
         displayIcon: 'SEND',
-        dappOrigins: ['https://dapp.example']
+        dappOrigins: ['https://dapp.example'],
+        initiatingDappOrigin: 'https://dapp.example'
       }
     ]);
 
     const [dumped] = JSON.parse(await exportDb())[Table.Transactions];
     expect(dumped.id).toBe('dapp-row');
     expect(dumped).not.toHaveProperty('dappOrigins');
+    expect(dumped).not.toHaveProperty('initiatingDappOrigin');
   });
 
-  it('drops a dappOrigins the dump supplies', async () => {
+  it('drops dApp origins the dump supplies', async () => {
     const dump = JSON.stringify({
       [Table.Transactions]: [
         {
@@ -491,7 +503,8 @@ describe('miden repo export/import', () => {
           initiatedAt: 1,
           completedAt: 2,
           displayIcon: 'SEND',
-          dappOrigins: ['https://dapp.example']
+          dappOrigins: ['https://dapp.example'],
+          initiatingDappOrigin: 'https://dapp.example'
         }
       ]
     });
@@ -501,6 +514,7 @@ describe('miden repo export/import', () => {
     const [restored] = await transactions.toArray();
     expect(restored!.restoredFromBackup).toBe(true);
     expect(restored).not.toHaveProperty('dappOrigins');
+    expect(restored).not.toHaveProperty('initiatingDappOrigin');
   });
 
   it('keeps local badge provenance out of exports and ignores provenance supplied by a dump', async () => {
@@ -908,7 +922,7 @@ describe('portfolio observation migration', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(3.3);
+      expect(upgraded.verno).toBe(3.7);
       await expect(upgraded.table(Table.Transactions).get('existing-tx')).resolves.toMatchObject({ accountId: 'a' });
       await expect(upgraded.table(Table.SpendingLimits).get('a')).resolves.toMatchObject({ limit: '10' });
       expect(upgraded.table(Table.PortfolioObservations).schema.primKey.keyPath).toEqual([
@@ -921,6 +935,15 @@ describe('portfolio observation migration', () => {
       expect(upgraded.table(Table.PortfolioObservations).schema.indexes.map(index => index.name)).toEqual([
         '[accountId+network+rpcUrl+currency+capturedAt]'
       ]);
+      const positionEvents = upgraded.table(Table.PositionEvents).schema;
+      expect(positionEvents.primKey).toMatchObject({ keyPath: 'seq', auto: true });
+      expect(positionEvents.indexes.map(index => [index.name, index.unique])).toEqual([
+        ['key', true],
+        ['txId', false],
+        ['[accountId+network+faucetId+seq]', false],
+        ['[accountId+network+eventAt]', false]
+      ]);
+      await expect(upgraded.table(Table.PositionEvents).count()).resolves.toBe(0);
     } finally {
       upgraded.close();
       await upgraded.delete();
@@ -937,7 +960,7 @@ describe('spending limits schema', () => {
   it('keeps spending limits keyed by account alone after the observation migration', () => {
     const schema = spendingLimits.schema;
 
-    expect(db.verno).toBe(3.3);
+    expect(db.verno).toBe(3.7);
     expect(schema.primKey.keyPath).toBe('accountId');
     expect(schema.indexes.map(index => index.name)).toEqual(expect.arrayContaining(['revision']));
   });
@@ -1115,7 +1138,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
     const upgraded = createSchemaFor(name);
 
     await expect(upgraded.open()).resolves.toBeDefined();
-    expect(upgraded.verno).toBe(3.3);
+    expect(upgraded.verno).toBe(3.7);
     expect(upgraded.table(Table.SpendingLimits).schema.primKey.keyPath).toBe('accountId');
     expect(upgraded.table(Table.Transactions).schema.indexes.map(index => index.name)).toContain('type');
     await expect(upgraded.table(Table.SpendingLimits).count()).resolves.toBe(0);
@@ -1166,7 +1189,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
 
     const upgraded = createSchemaFor(name);
     await upgraded.open();
-    expect(upgraded.verno).toBe(3.3);
+    expect(upgraded.verno).toBe(3.7);
     await expect(upgraded.table(Table.SpendingLimits).get('account-a')).resolves.toMatchObject({
       revision: 'rev-1',
       limit: '100'
@@ -1213,7 +1236,7 @@ describe('writing a transaction row', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(3.3);
+      expect(upgraded.verno).toBe(3.7);
       const upgradedLegacy = await upgraded.table(Table.Transactions).get(legacy.id);
       expect(upgradedLegacy).toMatchObject(legacy);
       expect(upgradedLegacy).not.toHaveProperty('badgeEvidenceRevision');
@@ -2227,7 +2250,7 @@ describe('wallet storage rejection boundaries', () => {
         target.close();
         let upgrades = 0;
         target
-          .version(3.4)
+          .version(3.8)
           .stores({ [Table.Transactions]: TRANSACTIONS_V2_STORE })
           .upgrade(async tx => {
             upgrades++;
@@ -2259,7 +2282,7 @@ describe('wallet storage rejection boundaries', () => {
       await target.open();
       target.close();
       target
-        .version(3.4)
+        .version(3.8)
         .stores({ [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE })
         .upgrade(() => {
           throw failure;
@@ -2409,6 +2432,218 @@ describe('bounded transaction history', () => {
     } finally {
       isolated.close();
       await Dexie.delete(name);
+    }
+  });
+});
+
+describe('recipient history evidence', () => {
+  const sender = 'mtst1sender';
+  const first = '0x0000000000000000000000000000000000000001';
+  const second = '0x0000000000000000000000000000000000000002';
+  const forged = '0x0000000000000000000000000000000000000003';
+
+  it('promotes new writes behind the migration checkpoint and invalidates partial changes', async () => {
+    await transactions.add({
+      id: 'last-row',
+      accountId: sender,
+      type: 'consume',
+      displayIcon: 'RECEIVE',
+      initiatedAt: 1,
+      status: ITransactionStatus.Completed
+    });
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(false);
+
+    await transactions.add({
+      id: 'earlier-row',
+      accountId: sender,
+      type: 'bridged-send',
+      displayIcon: 'SEND',
+      initiatedAt: 2,
+      status: ITransactionStatus.Queued,
+      extraInputs: { destinationAddress: first, destinationNetwork: 1 },
+      recipientEvidence: [sender, forged]
+    });
+    await expect(hasSentToRecipient(sender, forged)).resolves.toBe(false);
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(true);
+
+    await transactions.bulkUpdate([{ key: 'earlier-row', changes: { 'extraInputs.destinationAddress': second } }]);
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(false);
+    await expect(hasSentToRecipient(sender, second)).resolves.toBe(true);
+
+    await transactions.bulkUpdate([{ key: 'earlier-row', changes: { status: ITransactionStatus.Failed } }]);
+    await expect(hasSentToRecipient(sender, second)).resolves.toBe(false);
+
+    await transactions.update('earlier-row', { status: ITransactionStatus.Completed });
+    await expect(hasSentToRecipient(sender, second)).resolves.toBe(true);
+    await transactions.delete('earlier-row');
+    await expect(hasSentToRecipient(sender, second)).resolves.toBe(false);
+  });
+
+  it('leaves sends without a recipient unindexed until a partial write supplies one', async () => {
+    await transactions.add({
+      id: 'draft-send',
+      accountId: sender,
+      type: 'send',
+      displayIcon: 'SEND',
+      status: ITransactionStatus.Queued,
+      initiatedAt: 1,
+      secondaryAccountId: '   '
+    });
+    expect((await transactions.get('draft-send'))?.recipientEvidencePending).toBeUndefined();
+
+    await transactions.bulkUpdate([{ key: 'draft-send', changes: { secondaryAccountId: first } }]);
+    expect((await transactions.get('draft-send'))?.recipientEvidencePending).toBe(1);
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(true);
+  });
+
+  it('does not publish stale evidence after another realm changes or deletes selected rows', async () => {
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(false);
+    const writer = createSchemaFor(db.name);
+    await writer.open();
+    const writerTransactions = writer.table<ITransaction, string>(Table.Transactions);
+    const write = {
+      accountId: sender,
+      type: 'send',
+      displayIcon: 'SEND',
+      secondaryAccountId: first,
+      initiatedAt: 1,
+      status: ITransactionStatus.Queued
+    } satisfies Omit<ITransaction, 'id'>;
+    await transactions.bulkAdd([
+      { ...write, id: 'change' },
+      { ...write, id: 'delete' }
+    ]);
+    let concurrent: Promise<void> | undefined;
+    const read = transactions.bulkGet.bind(transactions);
+    const spy = jest.spyOn(transactions, 'bulkGet').mockImplementation(keys =>
+      read(keys).then(rows => {
+        if (!concurrent && keys.includes('change')) {
+          concurrent = Dexie.ignoreTransaction(() =>
+            writer.transaction('rw', writerTransactions, async () => {
+              await writerTransactions.update('change', { secondaryAccountId: second });
+              await writerTransactions.delete('delete');
+            })
+          );
+        }
+        return rows;
+      })
+    );
+    try {
+      await expect(hasSentToRecipient(sender, first)).resolves.toBe(false);
+      expect(concurrent).toBeDefined();
+      await concurrent;
+      await expect(hasSentToRecipient(sender, second)).resolves.toBe(true);
+      await expect(transactions.get('delete')).resolves.toBeUndefined();
+    } finally {
+      spy.mockRestore();
+      writer.close();
+    }
+  });
+
+  it('neither exports recipient evidence nor accepts it from backups', async () => {
+    await transactions.add({
+      id: 'send',
+      accountId: sender,
+      type: 'send',
+      displayIcon: 'SEND',
+      secondaryAccountId: first,
+      initiatedAt: 1,
+      completedAt: 2,
+      status: ITransactionStatus.Completed
+    });
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(true);
+    const [row] = JSON.parse(await exportDb())[Table.Transactions];
+    expect(row).not.toHaveProperty('recipientEvidence');
+    expect(row).not.toHaveProperty('recipientEvidencePending');
+
+    await importDb(
+      JSON.stringify({
+        [Table.Transactions]: [{ ...row, recipientEvidence: [sender, forged], recipientEvidencePending: 1 }]
+      })
+    );
+    const restored = await transactions.get('send');
+    expect(restored).toMatchObject({ restoredFromBackup: true });
+    expect(restored).not.toHaveProperty('recipientEvidence');
+    expect(restored).not.toHaveProperty('recipientEvidencePending');
+    await expect(hasSentToRecipient(sender, first)).resolves.toBe(false);
+    await expect(hasSentToRecipient(sender, forged)).resolves.toBe(false);
+  });
+
+  it('drops the prior checkpoint key when history is replaced', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    await checkpoints.put({ id: 'history', complete: false, lastId: 'previous-history-row' });
+
+    await importDb(
+      JSON.stringify({
+        [Table.Transactions]: [
+          {
+            id: 'restored-row',
+            accountId: 'synthetic-account',
+            type: 'send',
+            displayIcon: 'SEND',
+            initiatedAt: 1,
+            completedAt: 2,
+            status: ITransactionStatus.Completed
+          }
+        ]
+      })
+    );
+
+    await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+  });
+
+  it('cleans a finished checkpoint without reading an empty page', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    await checkpoints.put({ id: 'history', complete: true, lastId: 'previous-history-row' });
+    const bulkGet = jest.spyOn(transactions, 'bulkGet');
+    try {
+      await prepareRecipientHistory();
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+      expect(bulkGet).not.toHaveBeenCalled();
+    } finally {
+      bulkGet.mockRestore();
+      await checkpoints.delete('history');
+    }
+  });
+
+  it('keeps the replacement checkpoint when an earlier history read finishes', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    await transactions.clear();
+    await checkpoints.put({ id: 'history', complete: false });
+    await transactions.bulkAdd(
+      Array.from(
+        { length: 16 },
+        (_, i): ITransaction => ({
+          id: `previous-row-${i}`,
+          accountId: sender,
+          type: 'consume',
+          displayIcon: 'RECEIVE',
+          initiatedAt: i,
+          status: ITransactionStatus.Completed
+        })
+      )
+    );
+    const put = jest.spyOn(checkpoints, 'put');
+    const transaction = db.transaction.bind(db);
+    let replaced = false;
+    const spy = jest.spyOn(db, 'transaction').mockImplementation((mode, ...args) => {
+      if (mode !== 'rw' || replaced) return Reflect.apply(transaction, db, [mode, ...args]);
+      replaced = true;
+      return Dexie.Promise.resolve(replaceTransactionHistory()).then(() =>
+        Reflect.apply(transaction, db, [mode, ...args])
+      );
+    });
+    try {
+      await prepareRecipientHistory();
+      expect(replaced).toBe(true);
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+      await expect(transactions.count()).resolves.toBe(0);
+      expect(put.mock.calls.map(([row]) => row)).toEqual([{ id: 'history', complete: true }]);
+    } finally {
+      spy.mockRestore();
+      put.mockRestore();
+      await checkpoints.delete('history');
+      await transactions.clear();
     }
   });
 });

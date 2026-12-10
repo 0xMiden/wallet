@@ -92,10 +92,12 @@ async function clearPlatformKeyValueStorage(keep: readonly string[]): Promise<vo
 }
 
 // Desktop's key-value store lives in localStorage, so its kept keys carry DesktopStorage's prefix.
-function removeLocalStorageExcept(keep: readonly string[]): void {
+function removeLocalStorageExcept(keep: readonly string[], preserveDesktopKeys = false): void {
   const kept = new Set(keep.map(key => DESKTOP_STORAGE_PREFIX + key));
   for (const key of Object.keys(localStorage)) {
-    if (!kept.has(key)) localStorage.removeItem(key);
+    if (kept.has(key)) continue;
+    if (preserveDesktopKeys && key.startsWith(DESKTOP_STORAGE_PREFIX)) continue;
+    localStorage.removeItem(key);
   }
 }
 
@@ -128,8 +130,9 @@ function removeSessionStorageExcept(keep: readonly string[]): void {
 export async function clearStorage(clearDb: boolean = true, keep: readonly string[] = PRESERVED_STORAGE_KEYS) {
   await clearPlatformKeyValueStorage(keep);
   await Repo.portfolioObservations.clear();
+  await Repo.positionEvents.clear();
   if (clearDb) {
-    await Repo.transactions.clear();
+    await Repo.replaceTransactionHistory();
     // The spend history and the caps computed from it go together. Recovery from the same mnemonic
     // reproduces the same account ids, so a surviving configuration would key-match the recovered
     // account and keep enforcing a cap over a total that was just zeroed - and the disclosure copy
@@ -182,9 +185,10 @@ export async function resetStorageDestructive({
     await Repo.db.open();
   } catch (err) {
     await Repo.db.open().catch(() => {});
-    await Repo.transactions.clear().catch(() => {});
+    await Repo.replaceTransactionHistory().catch(() => {});
     await Repo.spendingLimits.clear().catch(() => {});
     await Repo.portfolioObservations.clear().catch(() => {});
+    await Repo.positionEvents.clear().catch(() => {});
     throw err;
   }
   await resetNativeAssetCache();
@@ -196,16 +200,34 @@ export async function resetStorageDestructive({
 // open-link's and Bread Connect's records, because the platform keeps reporting the launch link for the rest of the
 // app session. The badge storage turn stays held across that localStorage snapshot and removal, the
 // session-storage removal, the cache re-read and the clear announcement.
-export async function clearClientStorage(): Promise<void> {
+async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackupCache: boolean): Promise<void> {
   await inStorageTurn(BADGE_STORAGE_KEY, async () => {
     try {
-      removeLocalStorageExcept(PRESERVED_STORAGE_KEYS);
+      removeLocalStorageExcept(PRESERVED_STORAGE_KEYS, preserveDesktopKeys);
       removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS]);
     } finally {
+      if (clearBackupCache) {
+        onBackupStorageCleared();
+      }
       await rereadStorageCache();
       // localStorage was cleared in this document, which gets no storage event for it (activity-read caches it).
       storageCleared();
     }
   });
   await Repo.portfolioObservations.clear();
+  await Repo.positionEvents.clear();
+}
+
+export async function clearClientStorage(): Promise<void> {
+  await runClientStorageCleanup(false, false);
+}
+
+/**
+ * Cleans client-side session caches and non-vault localStorage after a
+ * non-destructive backend restore has committed. On Desktop, KV entries live in
+ * localStorage under `miden_wallet_*` and have already been replaced by Vault;
+ * keep them so post-restore UI cleanup never deletes the new vault.
+ */
+export async function clearClientStorageAfterRestore(): Promise<void> {
+  await runClientStorageCleanup(isDesktop(), true);
 }

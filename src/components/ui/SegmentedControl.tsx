@@ -3,7 +3,7 @@ import React, { KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react'
 import { cva } from 'class-variance-authority';
 import { animate, motion, useMotionTemplate, useMotionValue, useReducedMotion } from 'framer-motion';
 
-import { useTabShownAgain } from 'app/layouts/page-active';
+import { usePageActive, useTabShownAgain } from 'app/layouts/page-active';
 import { ACCENT_CLASSES, FlowAccent } from 'components/flow/accent';
 import { Highlight, HighlightItem } from 'components/ui/animate/highlight';
 import { raisedBubbleClassName } from 'components/ui/animate/raised-bubble';
@@ -37,9 +37,11 @@ export type SegmentedControlSize = 'sm' | 'md';
 export type SegmentedControlLayout = 'scroll' | 'fill';
 
 /**
- * `tint`: the selected item on the accent tint with its ink label, the 4.5:1 pairing every control
- * takes by default. `solid`: on the brand orange with a white label, for the tab roots' filter rows
- * only; white on the accent is 3:1, so it is a design call for those bold labels, not a default.
+ * `solid`, the default and the system rule: the selected item on the brand orange with a white
+ * label, the pairing the app's buttons already use, or on the flow's own colour with its `on` label
+ * when the control takes an `accent`. White on the accent is 3:1; that is the accepted exception to
+ * the 4.5:1 text rule for a selected pill's bold label (design-system.md, "Segmented control").
+ * `tint` is the earlier look, the accent tint with its ink label; no control takes it by default.
  */
 export type SegmentedControlBubble = 'tint' | 'solid';
 
@@ -98,9 +100,9 @@ const segment = cva(
       },
       // Every item is an outlined pill on the page; the selected one hands its outline over to
       // the raised bubble that covers it, keeping the border transparent so the item's width,
-      // and so the row, never shifts as the selection moves. The selected label is
-      // `accent-tint-ink` on the `accent-tint` bubble, the tested 4.5:1 pairing: a 14px label
-      // needs text contrast, which white on the accent (3:1) does not meet.
+      // and so the row, never shifts as the selection moves. The selected label's colour comes
+      // from the bubble (`Segment` below): white on the solid accent by default, and
+      // `accent-tint-ink` only on the `tint` bubble.
       active: {
         true: 'border border-transparent text-accent-tint-ink',
         false: 'border border-hairline bg-page text-ink'
@@ -134,15 +136,17 @@ const RING_MASK = 'linear-gradient(#000 0 0) content-box, linear-gradient(#000 0
  * move, so the pill keeps its shape. Under reduced motion the ring shows without the turn.
  */
 function RainbowRing() {
+  const pageActive = usePageActive();
   const reduce = useReducedMotion();
   const angle = useMotionValue(0);
   const backgroundImage = useMotionTemplate`conic-gradient(from ${angle}deg, ${RAINBOW_STOPS})`;
 
   useEffect(() => {
-    if (reduce) return undefined;
+    if (!pageActive || reduce) return undefined;
+    angle.set(0);
     const controls = animate(angle, 360, { duration: RAINBOW_TURN_SECONDS, ease: 'linear', repeat: Infinity });
     return () => controls.stop();
-  }, [angle, reduce]);
+  }, [angle, pageActive, reduce]);
 
   return (
     <motion.span
@@ -213,8 +217,8 @@ function Segment<T extends string>({
         className={cn(
           segment({ size, layout, active }),
           decorated && 'w-full',
-          active && accent && ACCENT_CLASSES[accent].ink,
-          active && bubble === 'solid' && 'text-accent-brand-on',
+          active && bubble === 'tint' && accent && ACCENT_CLASSES[accent].ink,
+          active && bubble === 'solid' && (accent ? ACCENT_CLASSES[accent].on : 'text-accent-brand-on'),
           swap && 'transition-none'
         )}
       >
@@ -268,7 +272,7 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   accent,
-  bubble = 'tint',
+  bubble = 'solid',
   size = 'md',
   layout = 'scroll',
   'aria-label': ariaLabel,
@@ -391,7 +395,13 @@ export function SegmentedControl<T extends string>({
         className={cn(
           '-inset-px',
           raisedBubbleClassName,
-          bubble === 'solid' ? 'bg-accent-primary' : accent ? ACCENT_CLASSES[accent].tint : 'bg-accent-tint'
+          bubble === 'solid'
+            ? accent
+              ? ACCENT_CLASSES[accent].bg
+              : 'bg-accent-primary'
+            : accent
+              ? ACCENT_CLASSES[accent].tint
+              : 'bg-accent-tint'
         )}
       >
         {items.map((item, index) => (

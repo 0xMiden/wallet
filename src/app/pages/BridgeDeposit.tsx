@@ -1,7 +1,7 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
-import { useFundTelemetry } from 'app/hooks/useFundTelemetry';
+import { useFundFlow } from 'app/hooks/useFundTelemetry';
 import { DepositFlow } from 'app/templates/EvmConnectModal/DepositFlow';
 import { type DepositUnavailableCause, DepositUnavailable } from 'app/templates/EvmConnectModal/DepositUnavailable';
 import { WalletDepositEntry } from 'app/templates/EvmConnectModal/WalletDepositEntry';
@@ -52,26 +52,32 @@ export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
   );
   // Without the relay the hook gives `connect-wallet`.
   const depositMode = useDepositMode(relaySource !== null);
-  // This surface owns the `fund` flow, in both modes: the connect step is part of funding, and dropping out of it is
-  // exactly the abandonment worth seeing.
-  const reportDeposit = useFundTelemetry();
+  // This surface owns the `fund` flow, in both modes. The flow starts at the amount.
+  const fundFlow = useFundFlow();
+
+  useEffect(() => {
+    if (fundFlow.depositRetained) return;
+    fundFlow.enterStep('select_amount');
+  }, [fundFlow]);
 
   const handleClose = useCallback(() => {
+    fundFlow.transitionStep('close');
     if (onClose) {
       onClose();
       return;
     }
     goBack();
-  }, [goBack, onClose]);
+  }, [fundFlow, goBack, onClose]);
 
   // The X leaves the flow altogether: back returns to the previous screen, close returns Home.
   const handleExit = useCallback(() => {
+    fundFlow.transitionStep('close');
     if (onClose) {
       onClose();
       return;
     }
     navigate('/');
-  }, [onClose]);
+  }, [fundFlow, onClose]);
 
   if (!currentMidenAccount) {
     return <DepositUnavailable cause={relayOffCauseOf()} onBack={handleClose} onClose={handleExit} />;
@@ -85,7 +91,7 @@ export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
       pendingDepositId={pendingDepositId}
       onClose={handleClose}
       onExit={handleExit}
-      reportDeposit={reportDeposit}
+      reportDeposit={fundFlow.reportDeposit}
       relayOffCause={relayOffCauseOf()}
     />
   );
@@ -103,7 +109,7 @@ export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
           nearConfig={nearConfig}
           onClose={handleClose}
           onExit={handleExit}
-          reportDeposit={reportDeposit}
+          reportDeposit={fundFlow.reportDeposit}
         />
       );
   }

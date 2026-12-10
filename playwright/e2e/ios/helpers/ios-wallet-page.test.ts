@@ -9,6 +9,7 @@ import type { CdpSession } from './cdp-bridge';
 import { IosWalletPage, networkRowNames, routeOf } from './ios-wallet-page';
 import type { SimulatorControl } from './simulator-control';
 import { enText, usdcxPayoutRowsText, type BridgedSendRow } from '../../helpers/bridge';
+import { buildClickAcceptAllScript } from '../../helpers/claim-drain';
 import { fakeConfirmationApp, type CreateAttemptOutcome } from '../../helpers/confirmation-app-fake';
 import { readTransactionRowsInPage } from '../../helpers/history';
 import { BRIDGE_SOURCE_NETWORK_JS } from '../../helpers/send-flow-scripts';
@@ -100,6 +101,8 @@ describe('IosWalletPage app switching', () => {
 });
 
 describe('IosWalletPage.prepareSendReview', () => {
+  afterEach(() => jest.useRealTimers());
+
   it('scopes shared amount controls to the Send flow', async () => {
     const evalJs = jest.fn(async () => true);
     const page = new IosWalletPage({
@@ -131,6 +134,97 @@ describe('IosWalletPage.prepareSendReview', () => {
     expect(click).toHaveBeenCalledWith(`${sendFlow} [data-testid="send-token-selector"]`);
     expect(pollForSelector).toHaveBeenCalledWith(`${sendFlow} [data-testid="send-amount-input"]`, 30_000);
     expect(pollForSelector).toHaveBeenCalledWith('[data-testid="send-review-submit"]', 45_000);
+  });
+
+  function evalWithMountedTokens(mountedForPoll: (pollIndex: number) => string[], clickedTokenIds: string[]) {
+    let pollCalls = 0;
+    return {
+      getPollCalls: () => pollCalls,
+      evalJs: jest.fn(async (js: string) => {
+        if (js.includes('[data-testid^="send-token-"]')) {
+          const isPoll = !js.includes('.click(');
+          if (isPoll) pollCalls += 1;
+          const nodes = mountedForPoll(pollCalls).map(testId => ({
+            getAttribute: (name: string) => (name === 'data-testid' ? testId : null),
+            click: () => {
+              clickedTokenIds.push(testId);
+            }
+          }));
+          const fakeDocument = {
+            querySelector: (sel: string) => {
+              if (sel === '[data-testid^="send-token-"]') return nodes[0] ?? null;
+              const exact = /^\[data-testid="([^"]+)"\]$/.exec(sel);
+              return exact ? (nodes.find(n => n.getAttribute('data-testid') === exact[1]) ?? null) : null;
+            },
+            querySelectorAll: (sel: string) => (sel === '[data-testid^="send-token-"]' ? nodes : [])
+          };
+          return vm.runInNewContext(`(function () { ${js} })()`, { document: fakeDocument });
+        }
+        return true;
+      })
+    };
+  }
+
+  function stubNonTokenSteps(page: IosWalletPage) {
+    Object.assign(page as unknown as Record<string, unknown>, {
+      navigateTo: jest.fn(async () => undefined),
+      pollForSelector: jest.fn(async () => undefined),
+      fillInput: jest.fn(async () => undefined),
+      click: jest.fn(async () => undefined),
+      clickWhenEnabled: jest.fn(async () => undefined)
+    });
+  }
+
+  it('waits past picker chrome and skeletons when tokenSymbol is omitted and clicks the mounted token row', async () => {
+    const clickedTokenIds: string[] = [];
+    const { evalJs, getPollCalls } = evalWithMountedTokens(
+      pollCalls =>
+        pollCalls >= 2
+          ? ['send-token-selector', 'send-token-search', 'send-token-skeleton', 'send-token-TST']
+          : ['send-token-selector', 'send-token-search', 'send-token-skeleton'],
+      clickedTokenIds
+    );
+    const page = pageWith(evalJs);
+    stubNonTokenSteps(page);
+
+    jest.useFakeTimers();
+    const pending = page.prepareSendReview({
+      recipientAddress: 'mtst1recipient',
+      amount: '10',
+      isPrivate: false
+    });
+    await jest.advanceTimersByTimeAsync(1_500);
+    await pending;
+
+    expect(getPollCalls()).toBeGreaterThanOrEqual(2);
+    expect(clickedTokenIds).toEqual(['send-token-TST']);
+  });
+
+  it('never falls back to rows[0] when no real token option exists, and falls back to USDCX only when mounted', async () => {
+    const chromeOnlyClicks: string[] = [];
+    const chromeOnly = evalWithMountedTokens(
+      () => ['send-token-selector', 'send-token-search', 'send-token-skeleton'],
+      chromeOnlyClicks
+    );
+    const chromePage = pageWith(chromeOnly.evalJs);
+    stubNonTokenSteps(chromePage);
+    Object.assign(chromePage as unknown as Record<string, unknown>, {
+      pollForCondition: jest.fn(async () => undefined)
+    });
+    await expect(
+      chromePage.prepareSendReview({ recipientAddress: 'mtst1recipient', amount: '10', isPrivate: false })
+    ).rejects.toThrow('IosWalletPage.sendTokens: no token row to select');
+    expect(chromeOnlyClicks).toEqual([]);
+
+    const usdcxClicks: string[] = [];
+    const usdcxOnly = evalWithMountedTokens(
+      () => ['send-token-selector', 'send-token-search', 'send-token-skeleton', 'send-token-USDCX'],
+      usdcxClicks
+    );
+    const usdcxPage = pageWith(usdcxOnly.evalJs);
+    stubNonTokenSteps(usdcxPage);
+    await usdcxPage.prepareSendReview({ recipientAddress: 'mtst1recipient', amount: '10', isPrivate: false });
+    expect(usdcxClicks).toEqual(['send-token-USDCX']);
   });
 });
 
@@ -234,26 +328,80 @@ describe('IosWalletPage.hexToBech32Faucet', () => {
     expect(script).toContain('window.__TEST_HEX_TO_BECH32_FAUCET__("0xtracked")');
     expect(script).not.toMatch(/testnet|devnet/);
   });
+});
 
-  it('injects metadata through the same hex-only hook contract', async () => {
-    const evalJs = jest.fn(async (script: string) => {
-      if (script.includes('typeof window.__TEST_HEX_TO_BECH32_FAUCET__')) return true;
-      return { before: [], injected: ['mlcl1tracked'], after: ['mlcl1tracked'] };
+describe('IosWalletPage.claimAllNotes', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('injects metadata through the hex-only hook before the first Accept All attempt and drains to home', async () => {
+    const existing = { name: 'Existing Token', symbol: 'OLD', decimals: 6, thumbnailUri: 'existing.png' };
+    const faucet = 'mlcl1tracked';
+    type MetadataByFaucet = Record<string, typeof existing>;
+    const state: { assetsMetadata: MetadataByFaucet } = {
+      assetsMetadata: { existing }
+    };
+    const win = {
+      location: { hash: '#/' },
+      __TEST_HEX_TO_BECH32_FAUCET__: jest.fn(() => faucet),
+      __TEST_STORE__: {
+        getState: () => state,
+        setState: (next: Pick<typeof state, 'assetsMetadata'>) => Object.assign(state, next)
+      }
+    };
+    let claimed = false;
+    const acceptAll = {
+      getAttribute: () => null,
+      click: jest.fn(() => {
+        claimed = true;
+      })
+    };
+    const activityPane = {
+      querySelector: (selector: string) =>
+        selector === '[data-testid="pending-row-accept-all"]' &&
+        !claimed &&
+        state.assetsMetadata[faucet]?.symbol === 'TST'
+          ? acceptAll
+          : null,
+      querySelectorAll: () => (claimed ? [] : [{}])
+    };
+    const document = {
+      querySelector: (selector: string) =>
+        selector === '[data-tab-pane="activity"]:not([inert])' ? activityPane : null
+    };
+    let metadataAtFirstAttempt: MetadataByFaucet | undefined;
+    const scripts: string[] = [];
+    const clickScript = buildClickAcceptAllScript();
+    const page = pageWith(async js => {
+      scripts.push(js);
+      if (js === clickScript) metadataAtFirstAttempt ??= { ...state.assetsMetadata };
+      return vm.runInNewContext(`(function () { ${js} })()`, {
+        window: win,
+        location: win.location,
+        document,
+        URLSearchParams
+      });
     });
-    const page = new IosWalletPage({
-      cdp: { eval: evalJs } as unknown as CdpSession,
-      sim: {} as SimulatorControl,
-      udid: 'udid',
-      bundleId: 'bundle'
+
+    jest.useFakeTimers();
+    let settled = false;
+    const pending = page.claimAllNotes(180_000, ['0xtracked']).finally(() => {
+      settled = true;
     });
+    for (let elapsed = 0; elapsed < 60_000 && !settled; elapsed += 500) {
+      await jest.advanceTimersByTimeAsync(500);
+    }
+    await pending;
 
-    await (
-      page as unknown as { injectTestMetadataForFaucets(ids: string[]): Promise<void> }
-    ).injectTestMetadataForFaucets(['0xtracked']);
-
-    const injectionScript = evalJs.mock.calls.find(([script]) => script.includes('var conv'))?.[0];
+    const injectionScript = scripts.find(script => script.includes('var conv'));
     expect(injectionScript).toContain('.map(hex => conv(hex))');
     expect(injectionScript).not.toMatch(/testnet|devnet/);
+    expect(win.__TEST_HEX_TO_BECH32_FAUCET__).toHaveBeenCalledWith('0xtracked');
+    expect(metadataAtFirstAttempt).toEqual({
+      existing,
+      [faucet]: { name: 'Test Token', symbol: 'TST', decimals: 8, thumbnailUri: '' }
+    });
+    expect(acceptAll.click).toHaveBeenCalledTimes(1);
+    expect(win.location.hash).toBe('#/');
   });
 });
 
@@ -501,8 +649,9 @@ interface SpikeOverrides {
   outcome?: unknown;
   /** NetworkField renders the four rows only while its sheet is open. */
   sheetOpen?: boolean;
-  /** What the closed field names: Arc Testnet, the default, until another row is picked. */
   summary?: string;
+  pressed?: string;
+  extraRow?: string;
 }
 
 // Each reader is answered by its own root test id: the route card and the sheet rows both carry aria-pressed.
@@ -511,7 +660,10 @@ function spikeAnswer(js: string, overrides: SpikeOverrides = {}): unknown {
     return {
       summary: overrides.summary ?? 'Arc Testnet',
       rows: overrides.sheetOpen
-        ? CHIPS.map(testId => ({ testId, pressed: testId === CHIPS[0] ? 'true' : 'false' }))
+        ? [...CHIPS, ...(overrides.extraRow ? [overrides.extraRow] : [])].map(testId => ({
+            testId,
+            pressed: testId === overrides.pressed ? 'true' : 'false'
+          }))
         : []
     };
   }
@@ -520,7 +672,7 @@ function spikeAnswer(js: string, overrides: SpikeOverrides = {}): unknown {
       pressed: 'true',
       cardText: ROUTE_CARD_TEXT,
       fee: enText('usdcxPayoutFeeVaries'),
-      notice: enText('usdcxWithdrawalNotice')
+      notice: enText('usdcxCircleWithdrawalNotice')
     };
   }
   if (js.includes('location.href')) return { href: HREF, hash: HREF.slice(HREF.indexOf('#')), submit: true };
@@ -529,7 +681,7 @@ function spikeAnswer(js: string, overrides: SpikeOverrides = {}): unknown {
       network: 'Arc Testnet',
       networkFee: '0.000289 USDCXPaid in USDCX, including faucet execution sponsorship',
       fee: enText('usdcxPayoutFeeVaries'),
-      notice: enText('usdcxWithdrawalNotice')
+      notice: enText('usdcxCircleWithdrawalNotice')
     };
   }
   if (js.includes("state: 'enabled'")) return overrides.ready ?? { state: 'enabled' };
@@ -593,7 +745,8 @@ describe('IosWalletPage.burnUsdcxViaSendFlow', () => {
     const root = {
       querySelectorAll: (selector: string) => (selector === 'span' ? spans : []),
       querySelector: (selector: string) => {
-        if (selector === '[data-testid="usdcx-burn-notice"]') return { textContent: enText('usdcxWithdrawalNotice') };
+        if (selector === '[data-testid="usdcx-burn-notice"]')
+          return { textContent: enText('usdcxCircleWithdrawalNotice') };
         if (selector === '[data-testid="usdcx-payout-fee"]')
           return { querySelector: () => ({ textContent: 'Deducted from the payout. Varies with network fees.' }) };
         return null;
@@ -621,7 +774,7 @@ describe('IosWalletPage.burnUsdcxViaSendFlow', () => {
       rowId: 'row-1',
       reviewRoute: HREF.slice(HREF.indexOf('#')),
       generatingRoute: '#/generating-transaction-full/row-1',
-      defaultPressed: ['send-network-arc-testnet']
+      defaultPressed: []
     });
     expect(JSON.stringify(result)).not.toContain('password');
     expect(selectors.filter(selector => !selector.startsWith(SEND) && !selector.startsWith(REVIEW))).toEqual([ARC_ROW]);
@@ -686,37 +839,45 @@ describe('IosWalletPage.burnUsdcxViaSendFlow', () => {
     );
   }, 15_000);
 
-  it('picks the payout chain it is given and holds the route and the review to that chain', async () => {
-    const baseRow = `${SHEET} [data-testid="send-network-${BASE_SEPOLIA_PAYOUT.reviewNetwork}"]`;
-    const href = HREF.replace('network=arc-testnet', `network=${BASE_SEPOLIA_PAYOUT.reviewNetwork}`);
-    const rows = usdcxPayoutRowsText(BASE_SEPOLIA_PAYOUT.chainId, BURN.amount);
-    const { page, selectors } = burnPage((js, sheetOpen) => {
-      if (js.includes('location.href')) return { href, hash: href.slice(href.indexOf('#')), submit: true };
-      if (js.includes('function row(')) {
-        return {
-          network: BASE_SEPOLIA_PAYOUT.networkName,
-          networkFee: '0.000289 USDCXPaid in USDCX, including faucet execution sponsorship',
-          fee: rows.fee,
-          notice: enText('usdcxWithdrawalNotice')
-        };
-      }
-      if (js.includes('bridge-route-usdcx')) {
-        return {
-          pressed: 'true',
-          cardText: ROUTE_CARD_TEXT,
-          fee: rows.fee,
-          notice: enText('usdcxWithdrawalNotice')
-        };
-      }
-      return spikeAnswer(js, { sheetOpen, summary: BASE_SEPOLIA_PAYOUT.networkName });
-    });
+  it.each([
+    { label: 'fresh Base', pressed: undefined, extraRow: undefined },
+    { label: 'another EVM row', pressed: undefined, extraRow: 'send-network-optimism' },
+    { label: 'a reused Arc selection', pressed: CHIPS[0], extraRow: undefined }
+  ])(
+    'picks the Base payout with $label and checks the route and review',
+    async ({ pressed, extraRow }) => {
+      const baseRow = `${SHEET} [data-testid="send-network-${BASE_SEPOLIA_PAYOUT.reviewNetwork}"]`;
+      const href = HREF.replace('network=arc-testnet', `network=${BASE_SEPOLIA_PAYOUT.reviewNetwork}`);
+      const rows = usdcxPayoutRowsText(BASE_SEPOLIA_PAYOUT.chainId, BURN.amount);
+      const { page, selectors } = burnPage((js, sheetOpen) => {
+        if (js.includes('location.href')) return { href, hash: href.slice(href.indexOf('#')), submit: true };
+        if (js.includes('function row(')) {
+          return {
+            network: BASE_SEPOLIA_PAYOUT.networkName,
+            networkFee: '0.000289 USDCXPaid in USDCX, including faucet execution sponsorship',
+            fee: rows.fee,
+            notice: enText('usdcxCircleWithdrawalNotice')
+          };
+        }
+        if (js.includes('bridge-route-usdcx')) {
+          return {
+            pressed: 'true',
+            cardText: ROUTE_CARD_TEXT,
+            fee: rows.fee,
+            notice: enText('usdcxCircleWithdrawalNotice')
+          };
+        }
+        return spikeAnswer(js, { sheetOpen, summary: BASE_SEPOLIA_PAYOUT.networkName, pressed, extraRow });
+      });
 
-    const result = await page.burnUsdcxViaSendFlow({ ...BURN, payout: BASE_SEPOLIA_PAYOUT });
+      const result = await page.burnUsdcxViaSendFlow({ ...BURN, payout: BASE_SEPOLIA_PAYOUT });
 
-    expect(result.reviewRoute).toBe(href.slice(href.indexOf('#')));
-    expect(result.defaultPressed).toEqual(['send-network-arc-testnet']);
-    expect(selectors.filter(selector => selector.includes('send-network-'))).toEqual([PICKER, PICKER, baseRow]);
-  }, 15_000);
+      expect(result.reviewRoute).toBe(href.slice(href.indexOf('#')));
+      expect(result.defaultPressed).toEqual(pressed === undefined ? [] : [pressed]);
+      expect(selectors.filter(selector => selector.includes('send-network-'))).toEqual([PICKER, PICKER, baseRow]);
+    },
+    15_000
+  );
 
   // The carousel keeps Send mounted with its step and its network across hash navigations.
   it('backs the persistent Send pane out to the recipient step before it fills the address', async () => {

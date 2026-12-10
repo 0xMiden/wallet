@@ -40,6 +40,17 @@ chrome.runtime.onConnect.addListener(function (port) {
       });
     });
   }
+  if (port.name !== 'sidebar-home-read' && port.name !== 'sidebar-home') return;
+  if (typeof self.__midenSidebarHomeConnect === 'function') {
+    self.__midenSidebarHomeConnect(port);
+  } else if (
+    port.name === 'sidebar-home-read' &&
+    chrome.runtime.id &&
+    port.sender?.id === chrome.runtime.id &&
+    port.sender.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('sidepanel.html')
+  ) {
+    port.postMessage(null);
+  }
 });
 
 chrome.runtime.onMessage.addListener(function () {

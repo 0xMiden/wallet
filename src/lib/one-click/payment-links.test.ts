@@ -118,6 +118,15 @@ describe('deposit payment links', () => {
     expect(depositPaymentLinks(trackedAsset(usdc, { network: 'testnet' }), PAYMENT_NOW)).toEqual([]);
   });
 
+  it('stops offering links at the earlier request deadline for a legacy deposit', () => {
+    const tracking = trackedAsset(usdc, { fundingDeadline: undefined });
+    tracking.quote.quote.deadline = '2026-11-10T14:40:00Z';
+    const cutoff = Date.parse('2026-11-10T14:32:00Z');
+
+    expect(depositPaymentLinks(tracking, cutoff - 1)).toHaveLength(3);
+    expect(depositPaymentLinks(tracking, cutoff)).toEqual([]);
+  });
+
   it.each(['0', '-1', '1.5', '1e18', '', '1&address=other'])('refuses an invalid amount %s', amount => {
     const tracking = trackedAsset(usdc);
     tracking.quote.quote.amountIn = amount;

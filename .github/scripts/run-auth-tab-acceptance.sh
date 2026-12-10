@@ -70,13 +70,10 @@ run_instrumentation_test() {
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
-# Once the PIN below is set, a sleeping screen comes back on the PIN keyguard, which hides every app the run opens;
-# the APK installs alone can outlast the default screen timeout.
+# APK installs can outlast the default screen timeout.
 adb shell svc power stayon true
 adb shell settings put system screen_off_timeout 2147483647
 adb shell wm dismiss-keyguard
-device_pin=1234
-adb shell locksettings set-pin "$device_pin" >/dev/null
 # Play Protect verifies each adb install on Play images; skipping it removes one source of dropped install commits.
 adb shell settings put global verifier_verify_adb_installs 0
 adb shell settings put global package_verifier_enable 0
@@ -134,6 +131,9 @@ adb push "$RUNNER_TEMP/auth-tab-cert/auth-tab-root-ca.crt" /sdcard/Download/auth
 # An adb push is invisible to the file picker until MediaStore indexes it.
 adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null || true
 
+# Set the fixture PIN after browser setup so the Android keyguard cannot cover first-run screens.
+device_pin=1234
+adb shell locksettings set-pin "$device_pin" >/dev/null
 run_instrumentation_test com.miden.wallet.AuthTabCertificateSetupTest certificate-setup.log \
   caSubject "$AUTH_TAB_CA_SUBJECT" devicePin "$device_pin"
 grep -F "fixtureCaInstalled=true subject=$AUTH_TAB_CA_SUBJECT" "$results_dir/certificate-setup.log"

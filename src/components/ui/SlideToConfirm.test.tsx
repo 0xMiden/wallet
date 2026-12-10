@@ -70,6 +70,24 @@ describe('SlideToConfirm', () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
+  it('does not confirm a drag that the system cancels, however far the knob is', () => {
+    const onConfirm = jest.fn();
+    render(<SlideToConfirm label={LABEL} onConfirm={onConfirm} data-testid="slide" />);
+    const knob = withLayout();
+    fireEvent.pointerDown(knob, { clientX: 10, pointerId: 1 });
+    fireEvent.pointerMove(knob, { clientX: 10 + 240, pointerId: 1 });
+    fireEvent.pointerCancel(knob, { clientX: 10 + 240, pointerId: 1 });
+
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(hapticSuccess).not.toHaveBeenCalled();
+    expect(screen.getByTestId('slide')).toHaveAttribute('data-done', 'false');
+
+    // The control still works: a complete drag confirms once.
+    drag(knob, 240);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('slide')).toHaveAttribute('data-done', 'true');
+  });
+
   it('confirms when the knob is dragged past 90% of the track', () => {
     const onConfirm = jest.fn();
     render(<SlideToConfirm label={LABEL} onConfirm={onConfirm} data-testid="slide" />);

@@ -11,7 +11,7 @@ const mockJsSignHotDigest = jest.fn();
 const mockJsDeleteHotKey = jest.fn();
 const mockJsRevealHotKey = jest.fn();
 jest.mock('./jsFallback', () => ({
-  generateHotKey: () => mockJsGenerateHotKey(),
+  generateHotKey: (...args: unknown[]) => mockJsGenerateHotKey(...args),
   signHotDigest: (ciphertext: string, wordHex: string) => mockJsSignHotDigest(ciphertext, wordHex),
   deleteHotKey: (ciphertext: string) => mockJsDeleteHotKey(ciphertext),
   revealHotKey: (ciphertext: string) => mockJsRevealHotKey(ciphertext)
@@ -22,7 +22,7 @@ const mockNativeSignHotDigest = jest.fn();
 const mockNativeDeleteHotKey = jest.fn();
 const mockNativeRevealHotKey = jest.fn();
 jest.mock('./nativePlugin', () => ({
-  generateHotKey: () => mockNativeGenerateHotKey(),
+  generateHotKey: (...args: unknown[]) => mockNativeGenerateHotKey(...args),
   signHotDigest: (ciphertext: string, wordHex: string) => mockNativeSignHotDigest(ciphertext, wordHex),
   deleteHotKey: (ciphertext: string) => mockNativeDeleteHotKey(ciphertext),
   revealHotKey: (ciphertext: string) => mockNativeRevealHotKey(ciphertext)
@@ -123,6 +123,20 @@ describe('secure-hot-key facade', () => {
     expect(mockJsGenerateHotKey).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses Falcon generation without protected mobile storage', async () => {
+    mockIsMobile.mockReturnValue(true);
+    const unavailable = Object.assign(new Error('Secure hardware unavailable'), { code: 'HARDWARE_UNAVAILABLE' });
+    mockNativeGenerateHotKey.mockRejectedValueOnce(unavailable);
+
+    const error = await Reflect.apply(secureHotKey.generateHotKey, undefined, ['falcon']).catch(
+      (failure: unknown) => failure
+    );
+
+    expect(error).toBe(unavailable);
+    expect(mockNativeGenerateHotKey).toHaveBeenCalledWith('falcon');
+    expect(mockJsGenerateHotKey).not.toHaveBeenCalled();
+  });
+
   it('re-throws other native generate errors without falling back', async () => {
     mockIsMobile.mockReturnValue(true);
     mockNativeGenerateHotKey.mockRejectedValue(
@@ -181,6 +195,9 @@ describe('secure-hot-key facade', () => {
     ['AUTH_UNAVAILABLE'],
     ['AUTH_FAILED'],
     ['BIOMETRIC_BUSY'],
+    // A one-use reveal approval that lapsed or named another key.
+    ['APPROVAL_EXPIRED'],
+    ['APPROVAL_MISMATCH'],
     ['DEVICE_LOCKED'],
     // Caller/input fault — must not read as a hardware failure.
     ['INVALID_INPUT']

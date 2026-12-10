@@ -9,6 +9,7 @@ import { findRelaySource, relayServesChain } from 'lib/evm-relay/source';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 import { getEpochAllocatorUrl, getRelayChain } from 'lib/remote-config/values';
+import type { ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import { buildEpochReadOnlyWalletClient, buildEpochWalletClient, epochChain, getEvmConnection } from './client';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
@@ -23,17 +24,22 @@ let defaultCache: SdkCache | null = null;
 let midenCache: SdkCache | null = null;
 let readOnlyCache: SdkCache | null = null;
 let signingCache: SdkCache | null = null;
-// The SDK of a relay source. Its relay provider keeps the relay entry of the config that it was built with, so a new
-// relay entry (a new document) builds a new SDK.
-let relayCache: (SdkCache & { relayChain: RelayChainConfig }) | null = null;
+// The SDK of a relay source. Its relay provider keeps the relay entry of the config that it was built with, so a relay
+// entry with another value (a new document) builds a new SDK. `getRelayChain` gives a new object on each read, so the
+// cache keeps the entry's value (`relayChainKey`), never the object.
+let relayCache: (SdkCache & { relayChainKey: string }) | null = null;
+
+/** The value of a relay entry, for the cache: every field, so any change of the entry builds a new SDK. */
+function relayChainKeyOf(relayChain: RelayChainConfig): string {
+  return JSON.stringify(relayChain);
+}
 
 async function buildSdk(
   address: `0x${string}`,
   apiBaseUrl: string,
-  chainOverride?: number,
-  relayHooks?: RelaySendHooks
+  walletOptions: Parameters<typeof buildEpochWalletClient>[1]
 ): Promise<EpochIntentSDK> {
-  const walletClient = await buildEpochWalletClient(address, { chainOverride, relayHooks });
+  const walletClient = await buildEpochWalletClient(address, walletOptions);
   return new EpochIntentSDK({ apiBaseUrl, walletClient });
 }
 
@@ -62,6 +68,7 @@ export async function getEpochSdk(opts?: {
   allocatorUrl?: string;
   account?: `0x${string}`;
   relayHooks?: RelaySendHooks;
+  onNativeSendFailure?: (failure: ReownNativeFailure) => void;
 }): Promise<EpochIntentSDK | null> {
   if (opts?.account !== undefined && !opts.forMidenFlow) {
     await initBridgeConfig();
@@ -70,6 +77,7 @@ export async function getEpochSdk(opts?: {
       return getRelaySdk(relay.address, opts.chainId ?? sepolia.id, opts.allocatorUrl, opts.relayHooks);
     }
   }
+  const onNativeSendFailure = opts?.onNativeSendFailure;
   const { address } = await getEvmConnection();
   if (!address) {
     // WC disconnected — invalidate any SDK still pointing at a now-stale
@@ -82,11 +90,13 @@ export async function getEpochSdk(opts?: {
   await initBridgeConfig();
   const apiBaseUrl = opts?.allocatorUrl ?? getEpochAllocatorUrl();
   const chainId = opts?.forMidenFlow ? MIDEN_DESTINATION_CHAIN_ID : (opts?.chainId ?? sepolia.id);
+  const account = opts?.account ?? (address as `0x${string}`);
+  if (onNativeSendFailure) return buildSdk(account, apiBaseUrl, { chainOverride: chainId, onNativeSendFailure });
   const slot = opts?.forMidenFlow ? midenCache : defaultCache;
   if (slot && slot.address === address && slot.chainId === chainId && slot.apiBaseUrl === apiBaseUrl) {
     return slot.sdk;
   }
-  const sdk = await buildSdk(opts?.account ?? (address as `0x${string}`), apiBaseUrl, chainId);
+  const sdk = await buildSdk(account, apiBaseUrl, { chainOverride: chainId });
   const entry: SdkCache = { address, chainId, apiBaseUrl, sdk };
   if (opts?.forMidenFlow) {
     midenCache = entry;
@@ -109,18 +119,19 @@ async function getRelaySdk(
   const relayChain = getRelayChain(chainId);
   if (relayChain === null || !relayServesChain(chainId)) return null;
   const apiBaseUrl = allocatorUrl ?? getEpochAllocatorUrl();
-  if (relayHooks !== undefined) return buildSdk(address, apiBaseUrl, chainId, relayHooks);
+  if (relayHooks !== undefined) return buildSdk(address, apiBaseUrl, { chainOverride: chainId, relayHooks });
+  const relayChainKey = relayChainKeyOf(relayChain);
   const cached = relayCache;
   if (
     cached?.address === address &&
     cached.chainId === chainId &&
     cached.apiBaseUrl === apiBaseUrl &&
-    cached.relayChain === relayChain
+    cached.relayChainKey === relayChainKey
   ) {
     return cached.sdk;
   }
-  const sdk = await buildSdk(address, apiBaseUrl, chainId);
-  relayCache = { address, chainId, apiBaseUrl, relayChain, sdk };
+  const sdk = await buildSdk(address, apiBaseUrl, { chainOverride: chainId });
+  relayCache = { address, chainId, apiBaseUrl, relayChainKey, sdk };
   return sdk;
 }
 

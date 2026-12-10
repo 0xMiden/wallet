@@ -11,6 +11,7 @@ import { configKey } from 'lib/bridge/core/routes';
 import { assertBridgeOperationCurrent, bridgeOperationOf, hasBridgeOperation } from 'lib/bridge/operation';
 import { assertCompactEpochScope, assertEpochReviewedOutput } from 'lib/epoch/bridge';
 import { getMessage } from 'lib/i18n/core';
+import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import {
   clearGuardianServiceFor,
   getOrCreateMultisigService,
@@ -166,10 +167,12 @@ import {
   landedValueRowFields,
   type LandedWithoutResult,
   markAttemptPreSubmitEnd,
+  markAttemptPreSubmitEndOrThrow,
   markMayHaveSubmitted,
   pinGuardianCrossing,
   recordBridgeNoteLanded,
   recordKeptCandidate,
+  retractSubmitCrossing,
   recordLeafEnd,
   recordSubmitCrossing,
   setTransactionStage,
@@ -184,6 +187,7 @@ import {
   readLandedCompletion
 } from './landed-completion-reads';
 import { keptLandedTransactionId, readLandedResultFields } from './landed-result-fields';
+import { recordPositionEvents } from './position-recorder';
 import { assertProposalEffectApproved } from './proposal-effect-guard';
 import {
   noteQueueSighting,
@@ -200,15 +204,23 @@ import {
   landedExecuteDeliveryValues
 } from './reconcile-unconfirmed';
 import { bridgeProviderOf } from './retry';
+import { completeSignatureSwitch, parkSignatureSwitch } from './signature-switch';
 import { readRowWithinTerminalBudget, writeCommittedCompleted } from './terminal-write';
-import { attemptMayHaveCrossed, canAwaitVerdict, isUnresolvedEntry } from './verdict-rules';
+import {
+  attemptMayHaveCrossed,
+  canAwaitVerdict,
+  isFailedSignatureSwitchBeforeSubmit,
+  isUnresolvedEntry
+} from './verdict-rules';
 import { adoptLandedConsume } from '../activity/bridge-in';
 import { isLikelyNetworkError, isPermanentHttpRejection } from '../activity/connectivity-classify';
 import { clearConnectivityIssue, markConnectivityIssue } from '../activity/connectivity-state';
 import { importAllNotes } from '../activity/notes';
 import { compareAccountIds } from '../activity/utils';
 import { dispatchGuardianPipeline, midenClientProxy, type SubmitGate } from '../back/miden-client-proxy';
+import { isOperationAbortedError } from '../back/offscreen-codec';
 import { isOffscreenAvailable } from '../back/offscreen-prover';
+import { getRecoveryAction } from '../back/recovery-authorization';
 import {
   BridgedSendTransaction,
   ConsumeTransaction,
@@ -229,6 +241,7 @@ import {
   SendTransaction,
   StageDetail,
   STRUCTURAL_GUARDIAN_TYPES,
+  type SubmitEvidenceFields,
   SwapTransaction,
   SwitchGuardianTransaction,
   Transaction,
@@ -276,8 +289,12 @@ import {
   extractSdkErrorCode,
   hasErrorBeforeSubmit,
   isApplyAfterSubmitError,
+  isClientTerminatedKill,
   isIndefiniteSubmitOutcomeError,
+  isInsideSubmitLeaf,
+  isKilledBeforeSubmit,
   isKilledPipeline,
+  isLockEvictedError,
   isPoisonedPipeline,
   isRunningPipelineKill,
   isStaleInitialCommitmentError,
@@ -285,6 +302,9 @@ import {
   isTransactionDiscardedError,
   landedOrderFacts,
   markErrorBeforeSubmit,
+  markInsideSubmitLeaf,
+  markKilledBeforeSubmit,
+  markLockEvictedError,
   someInCauseChain,
   SubmitCrossingUnrecordedError
 } from '../sdk/sdk-error-code';
@@ -374,6 +394,7 @@ const OFFSCREEN_ROUTABLE_GUARDIAN_TYPES: ReadonlySet<ITransactionType> = new Set
   'execute',
   'switch-guardian',
   'replace-hot-key',
+  'switch-signature-scheme',
   'update-procedure-threshold',
   'bridged-send',
   'earn-deposit',
@@ -670,6 +691,9 @@ const attemptContextOf = (transaction: ITransaction, guardianProposalNonce?: num
  * submit's precondition, so its failure stops the leaf before the submit rather than
  * letting a write reach the network unrecorded.
  */
+const isConfirmedKill = (error: unknown): boolean =>
+  isLockEvictedError(error) || isOperationAbortedError(error) || isClientTerminatedKill(error);
+
 const stageStampFor =
   (
     txId: string,
@@ -708,22 +732,115 @@ const stageStampFor =
  * and while the attempt has not settled, so an attempt it never answered yes for never called submit. `settle` is
  * called first thing when the attempt's outcome is decided; a gate still recording then answers no.
  */
-const offscreenSubmitGate = (stamp: (stage: ITransactionStage, detail?: StageDetail) => Promise<void>) => {
+type OffscreenSubmitGateOptions = {
+  retractCrossing?: () => Promise<void>;
+  retireCrossing?: () => Promise<void>;
+};
+
+const offscreenSubmitGate = (
+  stamp: (stage: ITransactionStage, detail?: StageDetail) => Promise<void>,
+  options?: OffscreenSubmitGateOptions
+) => {
+  const { retractCrossing, retireCrossing } = options ?? {};
   let opened = false;
   let settled = false;
-  const gate: SubmitGate = async evidence => {
-    if (settled) return false;
-    await stamp('submitting', { evidence });
-    if (settled) return false;
-    opened = true;
-    return true;
+  let retractGeneration = 0;
+  let pending: Promise<void> = Promise.resolve();
+  const activeHandlers = new Set<Promise<unknown>>();
+  const track = (run: Promise<unknown>): void => {
+    activeHandlers.add(run);
+    void run
+      .finally(() => {
+        activeHandlers.delete(run);
+      })
+      .catch(() => undefined);
   };
+  const enqueue = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = pending.then(fn, fn);
+    pending = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  };
+  const drain = async (): Promise<void> => {
+    while (true) {
+      const currentPending = pending;
+      const handlers = [...activeHandlers];
+      await currentPending;
+      if (handlers.length > 0) {
+        await Promise.allSettled(handlers);
+      }
+      if (pending === currentPending && activeHandlers.size === 0) {
+        break;
+      }
+    }
+  };
+  const retireBestEffort = async (): Promise<boolean> => {
+    if (!retireCrossing) return false;
+    try {
+      await retireCrossing();
+      return true;
+    } catch {
+      /* retirement is best-effort so pre-submit errors remain visible */
+      return false;
+    }
+  };
+  const gate: SubmitGate = Object.assign(
+    async (evidence?: SubmitEvidenceFields) => {
+      if (settled) return false;
+      const entryGeneration = retractGeneration;
+      return enqueue(async () => {
+        if (settled || retractGeneration !== entryGeneration) return false;
+        try {
+          await stamp('submitting', { evidence });
+        } catch (error) {
+          if (settled) await retireBestEffort();
+          throw error;
+        }
+        opened = true;
+        if (settled) {
+          if (await retireBestEffort()) opened = false;
+          return false;
+        }
+        if (retractGeneration !== entryGeneration) return false;
+        return true;
+      });
+    },
+    {
+      ...(retractCrossing
+        ? {
+            retract: async () => {
+              if (settled) return false;
+              retractGeneration += 1;
+              return enqueue(async () => {
+                if (settled) return false;
+                await retractCrossing();
+                opened = false;
+                return !settled;
+              });
+            }
+          }
+        : {}),
+      settle: () => {
+        settled = true;
+      },
+      failClosed: async () => {
+        settled = true;
+        await enqueue(async () => {
+          if (await retireBestEffort()) opened = false;
+        });
+      },
+      track
+    }
+  );
   return {
     gate,
     opened: () => opened,
     settle: () => {
       settled = true;
-    }
+    },
+    drain
   };
 };
 
@@ -1333,10 +1450,9 @@ const recordLandedFacts = async (txId: string, error: unknown, attemptId: string
 /**
  * Run a landed row's post-submit tail under `retiringLandedTraps`, and reject with `LandedTailError` for whatever leaves
  * it: the leaf resolved, so the catches record the row as landed instead of failing it, and Retry cannot submit it again
- * (PR #2183). A structural row's tail is left as it is once it holds its id. It settles on the node's verdict itself (a
- * discard fails it, a rotation with no verdict never completes, nothing finalizes after an eviction), and its row offers
- * no Retry. Its id read comes before any verdict, so that read's failure leaves the tail as `LandedTailError`
- * (`readTailTransactionId`).
+ * (PR #2183). Signature switches also use this classification so their finalization can resume on the existing row.
+ * Other structural rows settle on the node's verdict themselves once they hold their id. An id read failure leaves
+ * those tails as `LandedTailError` (`readTailTransactionId`).
  *
  * Each tail first reads, under the generation the wrapper recorded, what its completion reads off the result: the
  * outgoing guardian's delta push, the commit wait and a Guardian row's sync can replace the client, and the completion
@@ -1351,20 +1467,16 @@ const runLandedTail = async (
   result: TransactionResult,
   run: () => Promise<void>
 ): Promise<void> => {
-  if (STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
-    await retiringLandedTraps(transaction.id, result, () => {
-      readLandedResultFields(result, transaction.id);
-      return run();
-    });
-    return;
-  }
+  const structural = STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type);
   let read: LandedCompletion | undefined;
   try {
     await retiringLandedTraps(transaction.id, result, () => {
-      read = readLandedCompletion(transaction, result);
+      if (structural) readLandedResultFields(result, transaction.id);
+      else read = readLandedCompletion(transaction, result);
       return run();
     });
   } catch (error) {
+    if (structural && transaction.type !== 'switch-signature-scheme') throw error;
     const kept = keptLandingFacts(read);
     throw new LandedTailError(error, {
       transactionId:
@@ -1372,7 +1484,7 @@ const runLandedTail = async (
       ...(transaction.type === 'swap' ? (kept.order ?? landedSwapOrder(transaction.id, result)) : {})
     });
   } finally {
-    forgetLandedCompletion(result);
+    if (!structural) forgetLandedCompletion(result);
   }
 };
 
@@ -1891,6 +2003,10 @@ const settleLandedStructuralRow = async (
   guardianProvider: GuardianAccountProvider,
   error: unknown
 ): Promise<void> => {
+  if (transaction.type === 'switch-signature-scheme') {
+    await parkSignatureSwitch(transaction, landedFactsOf(error).transactionId);
+    return;
+  }
   try {
     await reconcileStructuralApplyFailure(transaction, guardianProvider, landedFactsOf(error));
   } catch (reconcileError) {
@@ -2015,6 +2131,31 @@ function ownedBridgeStageStamp(
   };
 }
 
+async function cancelGeneratedTransaction(
+  transaction: Transaction,
+  error: unknown,
+  attemptId: string | undefined,
+  provider: GuardianAccountProvider
+) {
+  await cancelTransactionAfterPipelineStopped(transaction, error, attemptId);
+  if (
+    transaction.type !== 'switch-signature-scheme' ||
+    !provider.finalizeSignatureSwitch ||
+    !provider.releaseFailedSignatureSwitch ||
+    isKilledPipeline(error) ||
+    carriesIndefiniteSubmitOutcome(error)
+  ) {
+    return;
+  }
+  try {
+    if (isFailedSignatureSwitchBeforeSubmit(await Repo.transactions.get(transaction.id))) {
+      await provider.releaseFailedSignatureSwitch(transaction.id);
+    }
+  } catch {
+    logger.warning('Could not release the unused signature switch key');
+  }
+}
+
 export const generateTransaction = async (
   transaction: Transaction,
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
@@ -2026,6 +2167,11 @@ export const generateTransaction = async (
   if (guardianProvider.prepareRecoveryTransaction) {
     const preparation = await guardianProvider.prepareRecoveryTransaction(transaction.id);
     if (!preparation.ready) return;
+    if (transaction.type === 'switch-signature-scheme') {
+      const staged = await Repo.transactions.get(transaction.id);
+      if (!staged || staged.status !== ITransactionStatus.Queued) return;
+      (transaction as ITransaction).extraInputs = staged.extraInputs;
+    }
     const { coldPublicKey } = preparation;
     if (coldPublicKey) {
       // A hot-key-only import stores no cold public key. The seed prompt derived
@@ -2121,6 +2267,7 @@ const generateTransactionWithProvider = async (
         } else {
           await settleLandedValueRow(transaction.id, error, transaction.attemptId);
         }
+        await recordPositionEvents(transaction.id, { anchor: landedFactsOf(error).applied === true });
         return;
       }
       // The wallet locked (vault === null) somewhere in the guardian flow: DEFER,
@@ -2138,9 +2285,10 @@ const generateTransactionWithProvider = async (
       if (isApplyAfterSubmitError(error)) {
         if (STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
           await settleLandedStructuralRow(transaction, guardianProvider, error);
-          return;
+        } else {
+          await settleLandedValueRow(transaction.id, error, transaction.attemptId);
         }
-        await settleLandedValueRow(transaction.id, error, transaction.attemptId);
+        await recordPositionEvents(transaction.id, { anchor: landedFactsOf(error).applied === true });
         return;
       }
       // An offscreen wedge-kill (deadline / `closeDocument`) surfaces as a
@@ -2495,8 +2643,14 @@ const generateTransactionWithProvider = async (
       // 'landed-external' (not provably mine) / 'invalid' / 'not-landed' /
       // 'unknown' fall through to the funds-safe cancelTransaction below. CONSUME
       // only - send/swap/execute have no post-kill node identity (deferred #3b).
-      if (await tryCompleteKilledConsume(transaction, error)) return;
-      await cancelTransactionAfterPipelineStopped(transaction, error, transaction.attemptId);
+      if (!isInsideSubmitLeaf(error) && isConfirmedKill(error)) {
+        markKilledBeforeSubmit(error);
+      }
+      if (await tryCompleteKilledConsume(transaction, error)) {
+        await recordPositionEvents(transaction.id, { anchor: false });
+        return;
+      }
+      await cancelGeneratedTransaction(transaction, error, transaction.attemptId, guardianProvider);
     }
     return;
   }
@@ -2561,17 +2715,21 @@ const generateTransactionWithProvider = async (
             });
           }
           // A claim's own leaf keeps its fire-and-forget stamp: only a prepared request takes the gate.
-          return runStampedWriteLeaf(transaction.id, attempt, (stamp, submitGate) =>
-            preparedBytes
-              ? midenClientProxy.newTransaction(
-                  transaction.accountId,
-                  preparedBytes,
-                  transaction.delegateTransaction,
-                  signer,
-                  stamp,
-                  submitGate
-                )
-              : midenClientProxy.consumeNoteId(transaction as ConsumeTransaction, signer, stamp)
+          return runStampedWriteLeaf(
+            transaction.id,
+            attempt,
+            (stamp, submitGate) =>
+              preparedBytes
+                ? midenClientProxy.newTransaction(
+                    transaction.accountId,
+                    preparedBytes,
+                    transaction.delegateTransaction,
+                    signer,
+                    stamp,
+                    submitGate
+                  )
+                : midenClientProxy.consumeNoteId(transaction as ConsumeTransaction, signer, stamp),
+            { gated: Boolean(preparedBytes) }
           );
         }
         case 'send': {
@@ -2629,9 +2787,19 @@ const generateTransactionWithProvider = async (
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
           if (isReviewedNativeBridge(transaction)) {
             const stamp = ownedBridgeStageStamp(transaction, stageStampFor(transaction.id, attempt));
-            const submitGate = offscreenSubmitGate(stamp);
-            try {
-              return await runWriteLeaf(transaction.id, attempt, writeLeafRunsOffscreen(), () =>
+            const submitGate = offscreenSubmitGate(stamp, {
+              retireCrossing:
+                attempt === undefined
+                  ? undefined
+                  : () => markAttemptPreSubmitEndOrThrow(transaction.id, attempt.attemptId)
+            });
+            return runGatedWriteLeaf({
+              txId: transaction.id,
+              attempt,
+              offscreen: writeLeafRunsOffscreen(),
+              submitGate,
+              tagUnopenedBeforeSubmit: true,
+              leaf: () =>
                 midenClientProxy.newTransaction(
                   transaction.accountId,
                   requestBytes,
@@ -2640,12 +2808,7 @@ const generateTransactionWithProvider = async (
                   stamp,
                   submitGate.gate
                 )
-              );
-            } catch (error) {
-              throw submitGate.opened() ? error : markErrorBeforeSubmit(error);
-            } finally {
-              submitGate.settle();
-            }
+            });
           }
           return runStampedWriteLeaf(transaction.id, attempt, (stamp, submitGate) =>
             midenClientProxy.newTransaction(
@@ -2727,6 +2890,9 @@ const generateTransactionWithProvider = async (
       }
     });
   } catch (error) {
+    if (!isInsideSubmitLeaf(error) && isConfirmedKill(error)) {
+      markKilledBeforeSubmit(error);
+    }
     // An unknown chain fee stops the check before it reads the summary, so the write fails before its submit. The
     // Guardian leaf requeues the same failure for the same types (`isGuardianOutage`), and so does this one, with the
     // same doubling wait but a cause and streak of its own, since no guardian is involved.
@@ -3023,7 +3189,9 @@ const ensureGuardianRecallableSendRequestBytes = async (
  */
 const assertStillHoldingLock = (hold: WasmLockHold, where: string): void => {
   if (getCurrentWasmLockHold() === hold) return;
-  throw new WasmClientPoisonedError('watchdog', new Error(`guardian pipeline abandoned ${where}`));
+  const error = new WasmClientPoisonedError('watchdog', new Error(`guardian pipeline abandoned ${where}`));
+  markLockEvictedError(error);
+  throw error;
 };
 
 /**
@@ -3053,17 +3221,28 @@ const assertStillHoldingLock = (hold: WasmLockHold, where: string): void => {
  * `result.executedTransaction().id()`), so its shape matches what
  * `dispatchGuardianPipeline` re-hydrates from the offscreen round-trip.
  */
+type RunGuardianPipelineOptions = {
+  oneClickDeadline?: string;
+  oneClickRequired?: boolean;
+  onSubmitCallReached?: () => void;
+  onLockEvicted?: () => void;
+  testAuthorizationKind?: TestGuardianAuthorizationKind;
+  retractSubmittingStage?: () => Promise<void>;
+};
+
 const runGuardianPipeline = async (
   accountId: string,
   tr: TransactionRequest,
   delegateTransaction: boolean | undefined,
   setStage: (stage: ITransactionStage, detail?: StageDetail) => Promise<void>,
-  _chainAnchorB64?: string,
-  oneClickDeadline?: string,
-  oneClickRequired = false,
-  onSubmitCallReached?: () => void,
-  onLockEvicted?: () => void,
-  testAuthorizationKind?: TestGuardianAuthorizationKind
+  {
+    oneClickDeadline,
+    oneClickRequired = false,
+    onSubmitCallReached,
+    onLockEvicted,
+    testAuthorizationKind,
+    retractSubmittingStage
+  }: RunGuardianPipelineOptions = {}
 ): Promise<TransactionResult> => {
   // MidenClient handles the full pipeline (execute → prove → submit → apply). The
   // sign inside `executeRequest` reaches the realm's installed signer (#878).
@@ -3095,14 +3274,15 @@ const runGuardianPipeline = async (
         assertStillHoldingLock(hold, 'while preparing tip execution')
       );
       assertStillHoldingLock(hold, 'before executing at the tip');
-      await assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind);
+      const canarySubmitDeadline = await assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind);
       assertStillHoldingLock(hold, 'after exact Guardian authorization verification');
       execution = observeTransactionExecutionRequest(tr, 'guardian_signed_request');
-      return midenClient.client.transactions.executeRequest(accountId, tr);
+      const executed = await midenClient.client.transactions.executeRequest(accountId, tr);
+      return { executed, canarySubmitDeadline };
     };
     const executeAndProve = async ({ reexecuting, proveLocally, delegatedProveFailed }: ProofPass) => {
       // Marked only here: a stage the offscreen copy posts never authors the row's stage, so it has none to misread.
-      const executedTx = await executeAtTip().catch((error: unknown) => {
+      const { executed: executedTx, canarySubmitDeadline } = await executeAtTip().catch((error: unknown) => {
         throw reexecuting ? markFailedReexecution(error) : error;
       });
       // Same pre-submit checks as the offscreen copy of this pipeline: an eviction
@@ -3238,34 +3418,63 @@ const runGuardianPipeline = async (
         observe(error, 'proof_evidence');
         throw error;
       }
-      return { executedTx, provenTx, evidence };
+      return { executedTx, provenTx, evidence, canarySubmitDeadline };
     };
-    const { executedTx, provenTx, evidence } = await withFreshProof({
+    const retractStageBestEffort = async (): Promise<void> => {
+      if (!retractSubmittingStage) return;
+      try {
+        await retractSubmittingStage();
+      } catch (retractError) {
+        console.warn('[Guardian] failed to retract submitting stage', retractError);
+      }
+    };
+    const { executedTx, provenTx, canarySubmitDeadline } = await withFreshProof({
       executeAndProve,
       expirationBlockOf: proven => proven.evidence.expirationBlock,
       readTip: readChainTip,
       assertLive: () => assertStillHoldingLock(hold, 'after reading the chain tip'),
-      budgetMs: INLINE_PROOF_BUDGET_MS
+      budgetMs: INLINE_PROOF_BUDGET_MS,
+      submitGate: {
+        commit: async proven => {
+          if (oneClickRequired) assertOneClickDeadline(oneClickDeadline);
+          // Deliberately AFTER the stage write, not before it. Stamping 'submitting'
+          // turns into `markMayHaveSubmitted`, and on an eviction that record is wanted:
+          // the abandoned callback keeps running and can still reach `submit()`, so a
+          // row that throws here must carry the crossing rather than look never-
+          // broadcast to Retry. `abandonCandidate` re-derives the same conclusion from
+          // the error shape, and exempts only the stages that are provably pre-WRITE;
+          // checking before the write would drop this pipeline's own record of it.
+          //
+          // Still pre-submit as to the BROADCAST - that is the next step after the
+          // post-gate freshness check - so throwing here cannot orphan a transaction
+          // the network has seen.
+          try {
+            await setStage('submitting', { evidence: proven.evidence });
+          } catch (error) {
+            observe(error, 'submitting_stage_write');
+            throw error;
+          }
+          escaped = undefined;
+          try {
+            assertStillHoldingLock(hold, 'before submit');
+          } catch (error) {
+            await retractStageBestEffort();
+            throw error;
+          }
+        },
+        retract: async () => {
+          await retractSubmittingStage?.();
+        }
+      }
     });
-    // Deliberately AFTER the stage write, not before it. Stamping 'submitting'
-    // turns into `markMayHaveSubmitted`, and on an eviction that record is wanted:
-    // the abandoned callback keeps running and can still reach `submit()`, so a
-    // row that throws here must carry the crossing rather than look never-
-    // broadcast to Retry. `abandonCandidate` re-derives the same conclusion from
-    // the error shape, and exempts only the stages that are provably pre-WRITE;
-    // checking before the write would drop this pipeline's own record of it.
-    //
-    // Still pre-submit as to the BROADCAST - that is the next line - so throwing
-    // here cannot orphan a transaction the network has seen.
     try {
-      await setStage('submitting', { evidence });
+      if (oneClickRequired) assertOneClickDeadline(oneClickDeadline);
+      if (canarySubmitDeadline !== undefined && Date.now() >= canarySubmitDeadline)
+        throw new Error('Wallet canary slot expired before submitting the order');
     } catch (error) {
-      observe(error, 'submitting_stage_write');
+      await retractStageBestEffort();
       throw error;
     }
-    escaped = undefined;
-    assertStillHoldingLock(hold, 'before submit');
-    if (oneClickRequired) assertOneClickDeadline(oneClickDeadline);
     onSubmitCallReached?.();
     const submittedTx = await provenTx.submit();
     // A rejected submit stays as it is: the node may not have the write. Once submit resolved it
@@ -3328,6 +3537,7 @@ const runWriteLeaf = async <T>(
   try {
     return await leaf();
   } catch (error) {
+    markInsideSubmitLeaf(error);
     if (
       attempt !== undefined &&
       offscreen &&
@@ -3346,19 +3556,176 @@ const runWriteLeaf = async <T>(
  * precondition on both routes, awaited by the inline leaf and through the gate by the offscreen one, which the proxy
  * alone tells apart. Without an attempt the leaf stamps nothing and gets no gate.
  */
+/**
+ * Wrap an offscreen-gated `runWriteLeaf` callback so failures settle `submitGate` synchronously before `runWriteLeaf`
+ * inspects the failure or runs `recordLeafEnd`. `tagUnopenedBeforeSubmit` is reserved for paths that do not rely on
+ * `recordLeafEnd` for untagged proxy decode errors.
+ */
+const runGatedWriteLeaf = async <T>({
+  txId,
+  attempt,
+  offscreen,
+  submitGate,
+  tagUnopenedBeforeSubmit = false,
+  deferPreSubmitKillMark = false,
+  leaf
+}: {
+  txId: string;
+  attempt: AttemptContext | undefined;
+  offscreen: boolean;
+  submitGate: ReturnType<typeof offscreenSubmitGate>;
+  tagUnopenedBeforeSubmit?: boolean;
+  deferPreSubmitKillMark?: boolean;
+  leaf: () => Promise<T>;
+}): Promise<T> =>
+  runWriteLeaf(txId, attempt, offscreen, async () => {
+    try {
+      return await leaf();
+    } catch (error) {
+      submitGate.settle();
+      await submitGate.drain();
+      if (!deferPreSubmitKillMark && offscreen && !submitGate.opened() && isKilledPipeline(error)) {
+        markKilledBeforeSubmit(error);
+      }
+      if (tagUnopenedBeforeSubmit && offscreen && !submitGate.opened()) {
+        throw markErrorBeforeSubmit(error);
+      }
+      throw error;
+    } finally {
+      submitGate.settle();
+      await submitGate.drain();
+    }
+  });
+
+const runInlineGuardianLeaf = async ({
+  txId,
+  attemptId,
+  accountId,
+  tr,
+  delegateTransaction,
+  stampStage,
+  options,
+  onSubmittingStageRecorded,
+  onSubmittingStageRetracted,
+  onPreSubmitFailure
+}: {
+  txId: string;
+  attemptId: string | undefined;
+  accountId: string;
+  tr: TransactionRequest;
+  delegateTransaction: boolean | undefined;
+  stampStage: (stage: ITransactionStage, detail?: StageDetail) => Promise<void>;
+  options?: Omit<RunGuardianPipelineOptions, 'onSubmitCallReached' | 'onLockEvicted' | 'retractSubmittingStage'>;
+  onSubmittingStageRecorded?: () => void;
+  onSubmittingStageRetracted?: () => void;
+  onPreSubmitFailure?: () => void;
+}): Promise<TransactionResult> => {
+  let inlineSubmittingStageStarted = false;
+  let submittingStampInFlight = false;
+  let submittingStampCompleted = false;
+  let submittingRetracted = false;
+  let inlineLockEvicted = false;
+  let inlineSubmitCallReached = false;
+  let endedPreSubmit = false;
+  const wrappedSetStage = async (stage: ITransactionStage, detail?: StageDetail): Promise<void> => {
+    if (stage === 'submitting') {
+      inlineSubmittingStageStarted = true;
+      submittingStampInFlight = true;
+      submittingStampCompleted = false;
+      submittingRetracted = false;
+    }
+    try {
+      await stampStage(stage, detail);
+    } finally {
+      if (stage === 'submitting') submittingStampInFlight = false;
+    }
+    if (stage === 'submitting') {
+      submittingStampCompleted = true;
+      if (endedPreSubmit) {
+        // Lock recovery can return while the detached crossing write is still pending. The catch cannot mark an entry
+        // that has not landed yet, so retire it again after the awaited stage stamp creates it, without flipping
+        // `submitStageRecorded` on the already-exited caller.
+        if (attemptId !== undefined) await markAttemptPreSubmitEnd(txId, attemptId);
+      } else {
+        onSubmittingStageRecorded?.();
+      }
+    }
+  };
+  const retractSubmittingStage = async (): Promise<void> => {
+    if (attemptId !== undefined) {
+      await retractSubmitCrossing(txId, attemptId, 'proving');
+      submittingRetracted = true;
+      onSubmittingStageRetracted?.();
+    }
+    // Keep `inlineSubmittingStageStarted` true: once an inline pass entered 'submitting' and retracted before
+    // `onSubmitCallReached`, a direct hold loss before submit must still classify as `inlineSubmitNotReached`.
+  };
+  try {
+    return await runGuardianPipeline(accountId, tr, delegateTransaction, wrappedSetStage, {
+      ...options,
+      onSubmitCallReached: () => {
+        inlineSubmitCallReached = true;
+      },
+      onLockEvicted: () => {
+        inlineLockEvicted = true;
+      },
+      retractSubmittingStage
+    });
+  } catch (error) {
+    markInsideSubmitLeaf(error);
+    const confirmedPreSubmitKill = !inlineSubmitCallReached && isConfirmedKill(error);
+    const inlineSubmitNotReached =
+      !inlineSubmitCallReached && (inlineSubmittingStageStarted || inlineLockEvicted || confirmedPreSubmitKill);
+    if (inlineSubmitNotReached) {
+      let preSubmitCleanlyRetired = !submittingStampInFlight;
+      if (preSubmitCleanlyRetired && submittingStampCompleted && !submittingRetracted) {
+        if (attemptId === undefined) {
+          preSubmitCleanlyRetired = false;
+        } else {
+          try {
+            await markAttemptPreSubmitEndOrThrow(txId, attemptId);
+            submittingRetracted = true;
+            onSubmittingStageRetracted?.();
+          } catch {
+            preSubmitCleanlyRetired = false;
+          }
+        }
+      }
+      // When `inlineLockEvicted` fired while `stampStage('submitting')` is still parked on Dexie,
+      // `assertStillHoldingLock` ('before submit') inside `runGuardianPipeline` blocks `submitProven()`,
+      // so the Guardian candidate can be safely abandoned without waiting on the parked DB write, while
+      // `markKilledBeforeSubmit` remains withheld until crossing retirement is actually confirmed.
+      if (preSubmitCleanlyRetired || (submittingStampInFlight && inlineLockEvicted)) {
+        endedPreSubmit = true;
+        onPreSubmitFailure?.();
+      }
+      if (preSubmitCleanlyRetired && isKilledPipeline(error)) {
+        markKilledBeforeSubmit(error);
+      }
+    }
+    throw error;
+  }
+};
+
 const runStampedWriteLeaf = async <T>(
   txId: string,
   attempt: AttemptContext | undefined,
-  leaf: (stamp?: ReturnType<typeof stageStampFor>, submitGate?: SubmitGate) => Promise<T>
+  leaf: (stamp?: ReturnType<typeof stageStampFor>, submitGate?: SubmitGate) => Promise<T>,
+  { gated = true }: { gated?: boolean } = {}
 ): Promise<T> => {
   if (attempt === undefined) return runWriteLeaf(txId, undefined, writeLeafRunsOffscreen(), () => leaf());
   const stamp = stageStampFor(txId, attempt);
-  const submitGate = offscreenSubmitGate(stamp);
-  try {
-    return await runWriteLeaf(txId, attempt, writeLeafRunsOffscreen(), () => leaf(stamp, submitGate.gate));
-  } finally {
-    submitGate.settle();
-  }
+  if (!gated) return runWriteLeaf(txId, attempt, writeLeafRunsOffscreen(), () => leaf(stamp));
+  const submitGate = offscreenSubmitGate(stamp, {
+    retireCrossing: () => markAttemptPreSubmitEndOrThrow(txId, attempt.attemptId)
+  });
+  return runGatedWriteLeaf({
+    txId,
+    attempt,
+    offscreen: writeLeafRunsOffscreen(),
+    submitGate,
+    leaf: () => leaf(stamp, submitGate.gate)
+  });
 };
 
 /**
@@ -3738,9 +4105,16 @@ const generateDirectSwitchGuardianTransaction = async (
     // Serialized outside the leaf: a request that cannot serialize never crossed, so it leaves no entry.
     const requestBytes = tr.serialize();
     const stamp = stageStampFor(transaction.id, attempt);
-    const submitGate = offscreenSubmitGate(stamp);
-    try {
-      result = await runWriteLeaf(transaction.id, attempt, true, () =>
+    const submitGate = offscreenSubmitGate(stamp, {
+      retractCrossing: () => retractSubmitCrossing(transaction.id, attempt.attemptId, 'sending'),
+      retireCrossing: () => markAttemptPreSubmitEndOrThrow(transaction.id, attempt.attemptId)
+    });
+    result = await runGatedWriteLeaf({
+      txId: transaction.id,
+      attempt,
+      offscreen: true,
+      submitGate,
+      leaf: () =>
         dispatchGuardianPipeline(
           transaction.accountId,
           requestBytes,
@@ -3750,17 +4124,16 @@ const generateDirectSwitchGuardianTransaction = async (
           undefined,
           submitGate.gate
         )
-      );
-    } finally {
-      submitGate.settle();
-    }
+    });
   } else {
-    result = await runGuardianPipeline(
-      transaction.accountId,
+    result = await runInlineGuardianLeaf({
+      txId: transaction.id,
+      attemptId: attempt.attemptId,
+      accountId: transaction.accountId,
       tr,
-      transaction.delegateTransaction,
-      stageStampFor(transaction.id, attempt)
-    );
+      delegateTransaction: transaction.delegateTransaction,
+      stampStage: stageStampFor(transaction.id, attempt)
+    });
   }
 
   await runLandedTail(transaction, result, async () => {
@@ -3901,11 +4274,19 @@ const generateGuardianTransactionOnFreshState = async (
  * proposal exists.
  */
 const resolveRotationHotKey = async (
-  rTx: ReplaceHotKeyTransaction
+  rTx: ReplaceHotKeyTransaction,
+  scheme: 'ecdsa' | 'falcon'
 ): Promise<{ commitmentHex: string; mintedKey?: GeneratedHotKey }> => {
   const persisted = rTx.extraInputs?.newHotPublicKey;
-  if (persisted) return { commitmentHex: await commitmentFromPublicKeyHex(persisted) };
-  const mintedKey = await generateHotKey();
+  if (persisted) {
+    return {
+      commitmentHex:
+        scheme === 'falcon'
+          ? await commitmentFromPublicKeyHex(persisted, scheme)
+          : await commitmentFromPublicKeyHex(persisted)
+    };
+  }
+  const mintedKey = scheme === 'falcon' ? await generateHotKey(scheme) : await generateHotKey();
   return { commitmentHex: mintedKey.commitmentHex, mintedKey };
 };
 
@@ -4605,6 +4986,21 @@ const generateGuardianTransaction = async (
       }
       break;
     }
+    case 'switch-signature-scheme': {
+      const action = getRecoveryAction(transaction);
+      if (action.type !== 'switch-signature-scheme' || !action.newHotCommitment || !action.newColdCommitment) {
+        throw new Error('Replacement Wallet keys are unavailable');
+      }
+      const { newHotCommitment } = action;
+      service = await buildColdServiceForAccount(transaction.accountId, guardianProvider, { forProposal: true });
+      await releaseUnabandonedCandidate(transaction, service);
+      const sdkAccount = await withWasmClientLock(async () => midenClientProxy.getAccount(transaction.accountId));
+      if (!sdkAccount) throw new Error('The account is unavailable');
+      proposalResult = await withGuardianConflictRetry(() =>
+        service.createReplaceHotKeyProposal(sdkAccount, newHotCommitment, action)
+      );
+      break;
+    }
     case 'replace-hot-key': {
       const walletAccount = (await withProposalStep('service_select', () => guardianProvider.getAccounts())).find(a =>
         sameWalletAccountId(a.publicKey, transaction.accountId)
@@ -4666,7 +5062,10 @@ const generateGuardianTransaction = async (
         );
         break;
       }
-      const { commitmentHex, mintedKey } = await resolveRotationHotKey(rTx);
+      const { commitmentHex, mintedKey } = await resolveRotationHotKey(
+        rTx,
+        walletAccount.guardianWalletAuthScheme ?? 'ecdsa'
+      );
       // The mode selects the target signer set. A row without a mode is from before
       // the field existed, and it is a replace.
       try {
@@ -5219,11 +5618,10 @@ const generateGuardianTransaction = async (
   // recallable send, swap, Earn deposit and custom execute.
   const offscreenLeaf = shouldRouteGuardianLeafOffscreen(transaction.type);
   let offscreenDispatched = false;
-  let inlineSubmittingStageStarted = false;
-  let inlineLockEvicted = false;
+  let preDispatchPinWritten = false;
+  let submitLeafEntered = false;
   let submitStageRecorded = false;
-  let inlineSubmitCallReached = false;
-  let markPreSubmitAfterStageWrite = false;
+  let inlineSubmitNotReached = false;
   // Outside the try, so `attemptContextOf` must not throw here: a throw would skip the catch's abandon of the pushed
   // proposal. Guarded only for that reason: a row without an attempt id (none reaches here through pickup) fails at
   // the leaf's own `attemptContextOf` inside the try, where the abandon runs.
@@ -5234,21 +5632,13 @@ const generateGuardianTransaction = async (
   const stampStage = isReviewedNativeBridge(transaction)
     ? ownedBridgeStageStamp(transaction, baseStampStage)
     : baseStampStage;
-  const stampAttemptStage = async (stage: ITransactionStage, detail?: StageDetail): Promise<void> => {
-    if (stage === 'submitting') inlineSubmittingStageStarted = true;
-    await stampStage(stage, detail);
-    if (stage === 'submitting') {
-      submitStageRecorded = true;
-      // Lock recovery can return while the detached crossing write is still pending. The catch cannot mark an entry
-      // that has not landed yet, so retire it again after the awaited stage stamp creates it.
-      if (markPreSubmitAfterStageWrite && transaction.attemptId !== undefined) {
-        await markAttemptPreSubmitEnd(transaction.id, transaction.attemptId);
-      }
-    }
-  };
-  // An offscreen attempt whose gate never answered yes never called submit, whatever ended it, a kill included, so
-  // its candidate is abandoned instead of held for the Guardian's grace (#1644).
-  const submitGate = offscreenSubmitGate(stampStage);
+  const attemptId = transaction.attemptId;
+  const submitGate = offscreenSubmitGate(stampStage, {
+    retractCrossing:
+      attemptId === undefined ? undefined : () => retractSubmitCrossing(transaction.id, attemptId, 'sending'),
+    retireCrossing:
+      attemptId === undefined ? undefined : () => markAttemptPreSubmitEndOrThrow(transaction.id, attemptId)
+  });
   try {
     // The LAST outgoing-guardian round trip. The three calls above it carry the
     // 30s outgoing deadline precisely because a silent operator wedges the row at
@@ -5359,43 +5749,59 @@ const generateGuardianTransaction = async (
       // Serialized before the pin and the flag: a request that cannot serialize never reached the leaf.
       const requestBytes = await withProposalStep('submit_serialize', async () => tr.serialize());
       if (transaction.requestBytes !== undefined) {
+        preDispatchPinWritten = true;
         await withProposalStep('submit_pin', () => pinGuardianCrossing(transaction.id, attempt));
       }
       offscreenDispatched = true;
-      result = await runWriteLeaf(transaction.id, attempt, true, () =>
-        dispatchGuardianPipeline(
-          transaction.accountId,
-          requestBytes,
-          transaction.delegateTransaction,
-          signCallback,
-          stampStage,
-          chainAnchorB64,
-          submitGate.gate,
+      submitLeafEntered = true;
+      result = await runGatedWriteLeaf({
+        txId: transaction.id,
+        attempt,
+        offscreen: true,
+        submitGate,
+        deferPreSubmitKillMark: preDispatchPinWritten,
+        leaf: () =>
+          dispatchGuardianPipeline(
+            transaction.accountId,
+            requestBytes,
+            transaction.delegateTransaction,
+            signCallback,
+            stampStage,
+            chainAnchorB64,
+            submitGate.gate,
+            oneClickDeadline,
+            oneClickRequired,
+            testAuthorizationKind
+          )
+      });
+    } else {
+      submitLeafEntered = true;
+      result = await runInlineGuardianLeaf({
+        txId: transaction.id,
+        attemptId,
+        accountId: transaction.accountId,
+        tr,
+        delegateTransaction: transaction.delegateTransaction,
+        stampStage,
+        options: {
           oneClickDeadline,
           oneClickRequired,
           testAuthorizationKind
-        )
-      );
-    } else {
-      result = await runGuardianPipeline(
-        transaction.accountId,
-        tr,
-        transaction.delegateTransaction,
-        stampAttemptStage,
-        chainAnchorB64,
-        oneClickDeadline,
-        oneClickRequired,
-        () => {
-          inlineSubmitCallReached = true;
         },
-        () => {
-          inlineLockEvicted = true;
+        onSubmittingStageRecorded: () => {
+          submitStageRecorded = true;
         },
-        testAuthorizationKind
-      );
+        onSubmittingStageRetracted: () => {
+          submitStageRecorded = false;
+        },
+        onPreSubmitFailure: () => {
+          inlineSubmitNotReached = true;
+        }
+      });
     }
   } catch (error) {
     submitGate.settle();
+    await submitGate.drain();
     // The message goes in the FORMAT STRING, not only in the object. Chrome
     // truncates strings nested inside a logged object's preview (~100 chars),
     // and a guardian write's whole diagnostic value is the executor's reason,
@@ -5411,13 +5817,42 @@ const generateGuardianTransaction = async (
       { error }
     );
     // The leaf proved this attempt ended before its submit (#1081): retire its pin, so the locked-sign and
-    // unauthorized requeues and the Failed tail all inherit it and it blocks no other row's notes.
-    const gateShut = offscreenDispatched && !submitGate.opened();
-    const inlineSubmitNotReached =
-      !offscreenDispatched && !inlineSubmitCallReached && (inlineSubmittingStageStarted || inlineLockEvicted);
-    if ((hasErrorBeforeSubmit(error) || gateShut || inlineSubmitNotReached) && transaction.attemptId !== undefined) {
-      if (inlineSubmitNotReached) markPreSubmitAfterStageWrite = true;
-      await markAttemptPreSubmitEnd(transaction.id, transaction.attemptId);
+    // unauthorized requeues and the Failed tail all inherit it and it blocks no other row's notes. When
+    // `pinGuardianCrossing` already wrote `mayHaveSubmitted = true`, retirement must use the throwing check and
+    // finish before `gateShut` or `markKilledBeforeSubmit` takes effect (#2325).
+    const rawGateShut = offscreenDispatched && !submitGate.opened();
+    const preSubmitConfirmed =
+      hasErrorBeforeSubmit(error) ||
+      rawGateShut ||
+      inlineSubmitNotReached ||
+      isKilledBeforeSubmit(error) ||
+      (!submitLeafEntered && isConfirmedKill(error));
+    let preDispatchPinRetired = !preDispatchPinWritten;
+    if (preSubmitConfirmed) {
+      if (preDispatchPinWritten) {
+        if (transaction.attemptId === undefined) {
+          preDispatchPinRetired = false;
+        } else {
+          try {
+            await markAttemptPreSubmitEndOrThrow(transaction.id, transaction.attemptId);
+            preDispatchPinRetired = true;
+          } catch (retireError) {
+            console.warn(
+              `[submit-evidence] could not retire the pre-dispatch pin of attempt ${transaction.attemptId} on ${transaction.id}`,
+              retireError
+            );
+            preDispatchPinRetired = false;
+          }
+        }
+      } else if (transaction.attemptId !== undefined) {
+        await markAttemptPreSubmitEnd(transaction.id, transaction.attemptId);
+      }
+    }
+    const gateShut = rawGateShut && preDispatchPinRetired;
+    if (!preDispatchPinRetired) {
+      markInsideSubmitLeaf(error);
+    } else if (isKilledPipeline(error) && (gateShut || (!submitLeafEntered && isConfirmedKill(error)))) {
+      markKilledBeforeSubmit(error);
     }
     // Kept for the node's verdict on a row that can await one (#1081): after a kill, whose pipeline may still submit,
     // or once this attempt may have crossed its submit, abandoning would retract a co-signature the chain may be about
@@ -5428,10 +5863,11 @@ const generateGuardianTransaction = async (
     // refusal after the crossing is kept too, since no classifier tells it from a lost response; a resolved submit is
     // the landed path's.
     const keptForVerdict =
-      canAwaitVerdict(transaction) &&
+      (canAwaitVerdict(transaction) || transaction.type === 'switch-signature-scheme') &&
       !isApplyAfterSubmitError(error) &&
       !gateShut &&
       !inlineSubmitNotReached &&
+      !isKilledBeforeSubmit(error) &&
       (isKilledPipeline(error) ||
         (submitStageRecorded && !hasErrorBeforeSubmit(error)) ||
         (offscreenDispatched && !hasErrorBeforeSubmit(error)));
@@ -5444,8 +5880,12 @@ const generateGuardianTransaction = async (
         const source = isKilledPipeline(error) ? 'kill' : isIndefiniteSubmitOutcomeError(error) ? 'error-text' : 'end';
         await recordKeptCandidate(transaction.id, attemptContextOf(transaction, proposalResult.nonce), source);
       }
+      if (transaction.type === 'switch-signature-scheme') {
+        await parkSignatureSwitch(transaction);
+        return;
+      }
     }
-    if (isPoisonedPipeline(error) && !inlineSubmitNotReached) {
+    if (isPoisonedPipeline(error) && !inlineSubmitNotReached && !gateShut && !isKilledBeforeSubmit(error)) {
       // A lock-recovery eviction ABANDONED this pipeline; its transaction may
       // still land. Abandoning the candidate would retract a co-signature the
       // chain may be about to consume. Let the next cycle's 409 pending-conflict
@@ -5474,7 +5914,9 @@ const generateGuardianTransaction = async (
     // when the node discards the write.
     if (
       submitResolved &&
-      (transaction.type === 'replace-hot-key' || transaction.type === 'update-procedure-threshold')
+      (transaction.type === 'replace-hot-key' ||
+        transaction.type === 'switch-signature-scheme' ||
+        transaction.type === 'update-procedure-threshold')
     ) {
       transaction.extraInputs = {
         ...transaction.extraInputs,
@@ -5515,8 +5957,10 @@ const generateGuardianTransaction = async (
           error: abandonError
         });
         if (
+          hasErrorBeforeSubmit(error) ||
           gateShut ||
           inlineSubmitNotReached ||
+          isKilledBeforeSubmit(error) ||
           (!offscreenDispatched && !isKilledPipeline(error) && !submitStageRecorded)
         ) {
           recordUnabandonedCandidate(transaction.accountId, service, proposalResult, proposalStamps);
@@ -5604,11 +6048,7 @@ const generateGuardianTransaction = async (
     // For update-procedure-threshold, we wait so the post-completion guardian
     // re-registration serializes the COMMITTED post-threshold state - otherwise it
     // could push a pre-threshold blob and leave the guardian diverged again.
-    if (
-      transaction.type === 'switch-guardian' ||
-      transaction.type === 'replace-hot-key' ||
-      transaction.type === 'update-procedure-threshold'
-    ) {
+    if (STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
       await stampPostSubmitStage(transaction.id, 'confirming');
       // The tx id, re-derived from the (possibly offscreen-round-tripped) result
       // rather than a separate handle: the offscreen pipeline returns only the
@@ -5640,15 +6080,15 @@ const generateGuardianTransaction = async (
     // The landed row's bookkeeping, before its completion writes it Completed: the on-chain submit succeeded, so a sync
     // failure here must NOT propagate (it would fail a landed transaction). The next sync tick reconciles. The tail
     // read what the completion reads before this sync, which can replace the client.
-    if (
-      transaction.type !== 'replace-hot-key' &&
-      transaction.type !== 'update-procedure-threshold' &&
-      transaction.type !== 'switch-guardian'
-    ) {
+    if (!STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
       await stampPostSubmitStage(transaction.id, 'guardian-syncing');
       let synced = false;
       try {
-        await service.sync();
+        if (transaction.type === 'send') {
+          await service.sync({ postSubmit: true });
+        } else {
+          await service.sync();
+        }
         synced = true;
       } catch (error) {
         console.warn('[Guardian] post-completion sync failed; will reconcile on next tick', error);
@@ -5673,6 +6113,9 @@ const generateGuardianTransaction = async (
         break;
       case 'replace-hot-key':
         await completeReplaceHotKeyTransaction(transaction as ReplaceHotKeyTransaction, result, guardianProvider);
+        break;
+      case 'switch-signature-scheme':
+        await completeSignatureSwitch(transaction, guardianProvider, readTailTransactionId(transaction, result));
         break;
       case 'update-procedure-threshold':
         await completeUpdateProcedureThresholdTransaction(
@@ -5760,7 +6203,11 @@ export const generateTransactionsLoop = async (
   }
 
   // Find transactions waiting to process
-  const queuedTransactions = await Repo.transactions.filter(rec => rec.status === ITransactionStatus.Queued).toArray();
+  const queuedTransactions = await readTransactionIndexChunks(
+    Repo.transactions,
+    statusIndexSpecs([ITransactionStatus.Queued]),
+    () => true
+  );
   // `initiatedAt` is whole SECONDS, so rows queued in the same second tie -- and a
   // stable sort then preserves whatever order Dexie handed back, which is primary-key
   // order over random `uuid()`s. FIFO was approximate and a deliberate enqueue order
@@ -5785,7 +6232,9 @@ export const generateTransactionsLoop = async (
   const now = Math.floor(Date.now() / 1000);
   const examined: QueueAdmissionMember[] = [];
   const nextTransaction = queuedTransactions.find(tx => {
-    const ready = isQueuedRowReady(tx, now);
+    const ready =
+      isQueuedRowReady(tx, now) &&
+      (tx.type !== 'switch-signature-scheme' || guardianProvider.finalizeSignatureSwitch !== undefined);
     examined.push(tx);
     const observation = ready ? 'selected' : 'row_ineligible';
     recordQueueAdmission(tx, observation);
@@ -5807,6 +6256,8 @@ export const generateTransactionsLoop = async (
   const endBackgroundExecution = beginBackgroundExecution();
   try {
     await generateTransaction(nextTransaction, signCallback, useWorker, guardianProvider);
+    // After the row's completion and outside every hold, so the vault it reads already holds this transaction.
+    await recordPositionEvents(nextTransaction.id);
   } catch (e) {
     logger.warning('Failed to generate transaction', e);
     // A throw after the leaf resolved is a landed row (PR #2183). It is settled before the pre-send sync, locked and kill
@@ -5814,6 +6265,7 @@ export const generateTransactionsLoop = async (
     // submit it again.
     if (isLandedTailError(e)) {
       await settleLandedValueRow(nextTransaction.id, e, nextTransaction.attemptId);
+      await recordPositionEvents(nextTransaction.id, { anchor: landedFactsOf(e).applied === true });
       return false;
     }
     // A stable code string, when the SDK attaches one (web-sdk sets `code`; the
@@ -5921,6 +6373,7 @@ export const generateTransactionsLoop = async (
     // and produce a misleading "already consumed" error.
     if (isApplyAfterSubmitError(e)) {
       await settleLandedValueRow(nextTransaction.id, e, nextTransaction.attemptId);
+      await recordPositionEvents(nextTransaction.id, { anchor: landedFactsOf(e).applied === true });
       return false;
     }
 
@@ -5945,12 +6398,15 @@ export const generateTransactionsLoop = async (
     // (incl. 'landed-external' - consumed but not provably mine) fall through to
     // the funds-safe Failed path below. Send/swap/execute are untouched
     // (deferred #3b).
-    if (await tryCompleteKilledConsume(nextTransaction, e)) return false;
+    if (await tryCompleteKilledConsume(nextTransaction, e)) {
+      await recordPositionEvents(nextTransaction.id, { anchor: false });
+      return false;
+    }
 
     // Cancel the transaction if it hasn't already been cancelled
     const tx = await Repo.transactions.where({ id: nextTransaction.id }).first();
     if (tx && !hasLeftQueue(tx)) {
-      await cancelTransactionAfterPipelineStopped(tx, e, nextTransaction.attemptId);
+      await cancelGeneratedTransaction(tx, e, nextTransaction.attemptId, guardianProvider);
     } else if (tx?.status === ITransactionStatus.Failed && isIndefiniteSubmitOutcomeError(e) && canAwaitVerdict(tx)) {
       // A row a user cancel already failed still takes the Unconfirmed write's terminal-row branch, as the Guardian
       // catch's does: the pipeline has stopped, so the cancel's in-flight window ends and the attempt gains its entry.

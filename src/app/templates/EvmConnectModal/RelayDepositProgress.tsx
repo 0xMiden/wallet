@@ -1,11 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { PageHeader } from 'components/PageHeader';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
+import { convertUnits } from 'lib/epoch/send-amount-search';
 import type { IBridgedReceiveExtraInputs, IBridgedReceivePhase } from 'lib/miden/db/types';
+import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
+import { hasKnownScale } from 'lib/miden/metadata/scale';
 import * as Repo from 'lib/miden/repo';
+import { useWalletStore } from 'lib/store';
 import { isUserErrorId, type UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import {
   type DepositBadgeSide,
@@ -13,7 +18,7 @@ import {
   type DepositProcessingStep
 } from 'screens/deposit-flow/DepositProcessingView';
 import { DepositSuccessView } from 'screens/deposit-flow/DepositSuccessView';
-import type { DepositFee } from 'screens/deposit-flow/types';
+import type { DepositAmountValue } from 'screens/deposit-flow/types';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
 
 /** What the screen shows of a tracked deposit row. */
@@ -83,6 +88,23 @@ function failureIdOf(inputs: IBridgedReceiveExtraInputs | undefined): UserErrorI
   return isUserErrorId(inputs.errorId) ? inputs.errorId : 'raw_bridge_deposit_failed';
 }
 
+function fundedDifference(
+  sent: DepositAmountValue | undefined,
+  credited: DepositAmountValue | undefined
+): DepositAmountValue | undefined {
+  if (sent?.decimals === undefined || credited?.decimals === undefined) return undefined;
+
+  try {
+    const decimals = Math.max(sent.decimals, credited.decimals);
+    const amount =
+      convertUnits(sent.amount, sent.decimals, decimals, 'down') -
+      convertUnits(credited.amount, credited.decimals, decimals, 'down');
+    return amount > 0n ? { amount, decimals } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface RelayDepositProgressProps {
   /** The `bridged-receive` row of the deposit. */
   txId: string;
@@ -90,22 +112,28 @@ export interface RelayDepositProgressProps {
   received: DepositBadgeSide;
   networkName: string;
   routeName: string;
-  bridgeFee: DepositFee;
-  feeSymbol: string;
+  onSettled?: () => void;
   /** The route takes about 30 minutes (Agglayer). */
   slow: boolean;
   onDone: () => void;
   onDepositAgain: () => void;
   /**
    * Starts the relay of the deposit again. The failure shows the "Relay again" button only for a row that recorded no
-   * deposit transaction (`evmTxHash`): the funds of such a row did not leave the relay address by this row.
+   * source effect (`canRelayAgain`): the funds of such a row did not leave the relay address by this row.
    */
   onRelayAgain?: () => void;
 }
 
-/** True for a failed row whose funds did not leave the relay address by this row: it recorded no deposit hash. */
-export function canRelayAgain(inputs: Pick<IBridgedReceiveExtraInputs, 'phase' | 'evmTxHash'> | undefined): boolean {
-  return inputs?.phase === 'failed' && !inputs.evmTxHash;
+/**
+ * True for a failed row whose funds did not leave the relay address by this row. It recorded none of the marks of a
+ * source effect: a deposit hash (`evmTxHash`), a deposit that is in The Compact with no allocation
+ * (`epochLockedDeposit`, which a row can hold with no hash; the lock has its own recovery), or an allocated Epoch
+ * deposit (`intentNonce`).
+ */
+export function canRelayAgain(
+  inputs: Pick<IBridgedReceiveExtraInputs, 'phase' | 'evmTxHash' | 'epochLockedDeposit' | 'intentNonce'> | undefined
+): boolean {
+  return inputs?.phase === 'failed' && !inputs.evmTxHash && !inputs.epochLockedDeposit && !inputs.intentNonce;
 }
 
 /**
@@ -118,8 +146,7 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
   received,
   networkName,
   routeName,
-  bridgeFee,
-  feeSymbol,
+  onSettled,
   slow,
   onDone,
   onDepositAgain,
@@ -127,23 +154,42 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
 }) => {
   const { t } = useTranslation();
   const { row } = useTransactionRow(txId);
-  const inputs: IBridgedReceiveExtraInputs | undefined = row?.id === txId ? row.extraInputs : undefined;
+  const nativeFaucetId = useMidenFaucetId();
+  const assetsMetadata = useWalletStore(state => state.assetsMetadata);
+  const matchingRow = row?.id === txId ? row : undefined;
+  const inputs: IBridgedReceiveExtraInputs | undefined = matchingRow?.extraInputs;
+  const settled = inputs?.phase === 'ready' || inputs?.phase === 'received';
+  const reportedSettlement = useRef<string | null>(null);
+  useEffect(() => {
+    if (settled && onSettled && reportedSettlement.current !== txId) {
+      reportedSettlement.current = txId;
+      onSettled();
+    }
+  }, [settled, txId, onSettled]);
+
   const progress = relayDepositProgressOf(inputs?.phase);
+  const trackedReceived =
+    inputs?.outputAmount === undefined ? received : { ...received, value: { amount: inputs.outputAmount } };
 
   switch (progress.kind) {
-    case 'success':
+    case 'success': {
+      const metadata = resolveDisplayMetadata(matchingRow?.faucetId, assetsMetadata, nativeFaucetId);
+      const credited =
+        matchingRow?.amount !== undefined && hasKnownScale(metadata)
+          ? { amount: matchingRow.amount, decimals: metadata.decimals }
+          : undefined;
       return (
         <DepositSuccessView
           sent={sent}
-          received={received}
+          received={{ ...received, value: credited }}
           networkName={networkName}
           routeName={routeName}
-          bridgeFee={bridgeFee}
-          feeSymbol={feeSymbol}
+          difference={fundedDifference(sent.value, credited)}
           onDone={onDone}
           onDepositAgain={onDepositAgain}
         />
       );
+    }
     case 'failed':
     case 'processing':
       return (
@@ -155,7 +201,7 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
           {progress.kind === 'failed' ? (
             <DepositProcessingView
               sent={sent}
-              received={received}
+              received={trackedReceived}
               activeStep={1}
               slow={slow}
               failure={{
@@ -165,7 +211,7 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
               onRelayAgain={canRelayAgain(inputs) ? onRelayAgain : undefined}
             />
           ) : (
-            <DepositProcessingView sent={sent} received={received} activeStep={progress.step} slow={slow} />
+            <DepositProcessingView sent={sent} received={trackedReceived} activeStep={progress.step} slow={slow} />
           )}
         </>
       );

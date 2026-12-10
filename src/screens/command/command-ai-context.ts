@@ -36,27 +36,36 @@ export function useCommandAiWalletData(
     return list;
   }, [settingsContacts, accounts]);
 
+  // Placeholders cover every stored row: `assets` leaves out hidden tokens and is empty when the
+  // balance proof is old, and a typed symbol is replaced in both cases.
+  const storedRows = useWalletStore(state => state.balances[scope.accountId]);
   const heldNicheTickers = useMemo(
     () =>
-      assets
+      [...assets, ...(storedRows ?? [])]
         .filter(a => a.metadata.symbol && !DEFAULT_LIQUID_TICKERS.has(a.metadata.symbol.trim().toUpperCase()))
         .map(a => ({ symbol: a.metadata.symbol, tokenId: a.tokenId })),
-    [assets]
+    [assets, storedRows]
   );
 
   const getWalletContext = useCallback(
     (earnPositions: EarnSubjectSummary[] = []): OrchestratorWalletContext => {
       const bridgeRoutes: BridgeRouteSummary[] = deriveBridgeRoutes(bridgeConfig)
         .filter(r => !(r.provider === 'epoch' && r.mode === 'receive'))
-        .map(r => ({
-          id: r.id,
-          provider: r.provider,
-          mode: r.mode,
-          sourceSymbol: r.source.symbol,
-          sourceNetwork: r.source.network,
-          destinationSymbol: r.destination.symbol,
-          destinationNetwork: r.destination.network
-        }));
+        .map(r => {
+          const evmSide = r.mode === 'receive' ? r.source : r.destination;
+          const midenSide = r.mode === 'receive' ? r.destination : r.source;
+          return {
+            id: r.id,
+            provider: r.provider,
+            mode: r.mode,
+            sourceSymbol: r.source.symbol,
+            sourceNetwork: r.source.network,
+            destinationSymbol: r.destination.symbol,
+            destinationNetwork: r.destination.network,
+            ...(evmSide.kind === 'erc20' ? { contractAddress: evmSide.address } : {}),
+            ...(midenSide.kind === 'miden' ? { midenFaucetId: midenSide.faucetId } : {})
+          };
+        });
       const catalog = selectEarnVaultCatalog(bridgeConfig);
       const earnCollateralId = selectMidenUsdcFaucetId(bridgeConfig);
       const earnVaults: EarnSubjectSummary[] = catalog

@@ -191,6 +191,8 @@ const ArrivalWatch: FC = () => {
       reading = true;
       try {
         for (const group of groupByChain(watchedRef.current)) {
+          // A watch that stopped starts no further read, also after a read that failed.
+          if (cancelled) return;
           let arrivals: Map<string, boolean> | null;
           try {
             arrivals = await readArrivals(group);

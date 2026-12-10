@@ -5,16 +5,16 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { compareAccountIds } from 'lib/miden/activity/utils';
-import { getEffectiveNetworkName, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
 
 import { isMidenNameSupported } from './config';
 import { MidenNameAbortedError } from './errors';
 import { fetchDomainRecordAccount } from './resolver';
+import { getMidenNameScope, subscribeMidenNameScope } from './scope';
 
 interface ResolvesSnapshot {
   accountId: string | undefined;
   label: string | undefined;
-  network: string;
+  scope: string;
   supported: boolean;
   resolves: boolean;
 }
@@ -23,13 +23,13 @@ function sameQuery(
   snapshot: ResolvesSnapshot,
   accountId: string | undefined,
   label: string | undefined,
-  network: string,
+  scope: string,
   supported: boolean
 ): boolean {
   return (
     snapshot.accountId === accountId &&
     snapshot.label === label &&
-    snapshot.network === network &&
+    snapshot.scope === scope &&
     snapshot.supported === supported
   );
 }
@@ -42,21 +42,21 @@ function sameQuery(
  * or label cancels the previous check.
  */
 export function useMidenNameResolvesHere(accountId: string | undefined, label: string | undefined): boolean {
-  const network = useSyncExternalStore(subscribeEffectiveEndpoints, getEffectiveNetworkName, getEffectiveNetworkName);
-  const supported = useSyncExternalStore(subscribeEffectiveEndpoints, isMidenNameSupported, isMidenNameSupported);
+  const scope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope, getMidenNameScope);
+  const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported, isMidenNameSupported);
   const [snapshot, setSnapshot] = useState<ResolvesSnapshot>(() => ({
     accountId,
     label,
-    network,
+    scope,
     supported,
     resolves: false
   }));
 
   useEffect(() => {
     setSnapshot(prev =>
-      sameQuery(prev, accountId, label, network, supported)
+      sameQuery(prev, accountId, label, scope, supported)
         ? prev
-        : { accountId, label, network, supported, resolves: false }
+        : { accountId, label, scope, supported, resolves: false }
     );
     if (!accountId || label === undefined || !supported) return undefined;
 
@@ -67,7 +67,7 @@ export function useMidenNameResolvesHere(accountId: string | undefined, label: s
           setSnapshot({
             accountId,
             label,
-            network,
+            scope,
             supported,
             resolves: record !== null && compareAccountIds(record, accountId)
           });
@@ -81,7 +81,7 @@ export function useMidenNameResolvesHere(accountId: string | undefined, label: s
     return () => {
       cancelled = true;
     };
-  }, [accountId, label, network, supported]);
+  }, [accountId, label, scope, supported]);
 
-  return sameQuery(snapshot, accountId, label, network, supported) ? snapshot.resolves : false;
+  return sameQuery(snapshot, accountId, label, scope, supported) ? snapshot.resolves : false;
 }

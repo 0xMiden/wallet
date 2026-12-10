@@ -10,6 +10,7 @@ import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
 import { wagmiConfig } from 'lib/walletconnect/appkit';
 import { EVM_CHAIN_DEFINITIONS } from 'lib/walletconnect/config';
 import { buildNativeReownProvider, isNativeReownAvailable, NativeReown } from 'lib/walletconnect/native';
+import type { ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
 
@@ -92,7 +93,11 @@ export async function switchWebWalletChain(chainId: number): Promise<void> {
  */
 export async function buildEpochWalletClient(
   address: `0x${string}`,
-  opts?: { chainOverride?: number; relayHooks?: RelaySendHooks }
+  opts?: {
+    chainOverride?: number;
+    relayHooks?: RelaySendHooks;
+    onNativeSendFailure?: (failure: ReownNativeFailure) => void;
+  }
 ): Promise<WalletClient> {
   const baseChain = epochChain(opts?.chainOverride);
   const chain = withWalletRpc(baseChain);
@@ -100,7 +105,7 @@ export async function buildEpochWalletClient(
   return createWalletClient({
     account: address,
     chain,
-    transport: await epochTransport(address, chain.id, rpcUrl, opts?.relayHooks)
+    transport: await epochTransport(address, chain.id, rpcUrl, opts?.relayHooks, opts?.onNativeSendFailure)
   });
 }
 
@@ -109,14 +114,17 @@ async function epochTransport(
   address: `0x${string}`,
   chainId: number,
   rpcUrl: string,
-  relayHooks: RelaySendHooks | undefined
+  relayHooks: RelaySendHooks | undefined,
+  onNativeSendFailure: ((failure: ReownNativeFailure) => void) | undefined
 ): Promise<Transport> {
   await initBridgeConfig();
   const relay = findRelaySource(address);
   if (relay !== null) return custom(buildRelayProvider(relay, chainId, relayHooks));
   // On mobile the EVM session lives in the native Reown plugin (wagmi is never
   // connected), so back the viem walletClient with a native EIP-1193 shim.
-  if (isNativeReownAvailable()) return custom(buildNativeReownProvider({ chainId, address, rpcUrl }));
+  if (isNativeReownAvailable()) {
+    return custom(buildNativeReownProvider({ chainId, address, rpcUrl, onNativeSendFailure }));
+  }
   return custom(await getWalletClient(wagmiConfig));
 }
 

@@ -254,6 +254,33 @@ describe('POST /v1/quote', () => {
     }
   });
 
+  it('answers 503 relayer_unfunded, not simulation_failed, when the batch reverts and the relayer cannot pay', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const harness = harnessFor();
+      const estimateRequest = { method: 'POST', body: JSON.stringify(quoteBody()), headers: CALLER };
+      // The lower bound of the gas of a batch is the signed calibration estimate, at 2.1 gwei (twice the base fee plus
+      // the priority fee). A relayer with one wei less cannot pay any batch, so a batch that reverts in the simulation
+      // (it runs as the relayer on the estimate route) says nothing about the calls.
+      const least = quoteState().calibration.signed * 2_100_000_000n;
+
+      harness.reader.quote = quoteState({ batchEstimate: null, relayerBalance: least - 1n });
+      await expectError(await postQuote(harness, quoteBody()), 503, 'relayer_unfunded');
+      await expectError(await send(harness, '/v1/estimate', estimateRequest), 503, 'relayer_unfunded');
+      const line = 'evm-relay: the relayer account cannot pay the gas on chain 8453.';
+      expect(log.mock.calls).toEqual([[line], [line]]);
+      expect(harness.prices.requests).toEqual([]);
+
+      // A relayer that can pay the lower bound: the revert is the one of the calls.
+      harness.reader.quote = quoteState({ batchEstimate: null, relayerBalance: least });
+      await expectError(await postQuote(harness, quoteBody()), 409, 'simulation_failed');
+      await expectError(await send(harness, '/v1/estimate', estimateRequest), 409, 'simulation_failed');
+      expect(log.mock.calls).toHaveLength(2);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('answers 503 price_unavailable when no price is available', async () => {
     const harness = harnessFor();
     harness.prices.prices.clear();
@@ -262,10 +289,13 @@ describe('POST /v1/quote', () => {
   });
 
   it('answers 502 rpc_unavailable when the chain read fails', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const harness = harnessFor();
-    harness.reader.error = new RpcUnavailableError('The chain RPC does not answer.');
+    harness.reader.error = new RpcUnavailableError('RPC HTTP 503');
     await expectError(await postQuote(harness, quoteBody()), 502, 'rpc_unavailable');
     expect(harness.prices.requests).toEqual([]);
+    expect(warn.mock.calls).toEqual([['evm-relay: quote RPC failed on chain 8453: RPC HTTP 503']]);
+    expect(warn.mock.calls[0]?.[0]).not.toContain('https://');
   });
 
   it('answers 503 and logs one fixed line when the calibration batch fails', async () => {
@@ -413,12 +443,15 @@ describe('POST /v1/estimate', () => {
   });
 
   it('answers 502 rpc_unavailable and 503 price_unavailable as the quote does', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const harness = harnessFor();
     harness.prices.prices.clear();
     await expectError(await postEstimate(harness, quoteBody()), 503, 'price_unavailable');
-    harness.reader.error = new RpcUnavailableError('The chain RPC does not answer.');
+    harness.reader.error = new RpcUnavailableError('RPC HTTP 503');
     await expectError(await postEstimate(harness, quoteBody()), 502, 'rpc_unavailable');
     expect(harness.reader.quoteCalls).toHaveLength(2);
+    expect(warn.mock.calls).toEqual([['evm-relay: estimate RPC failed on chain 8453: RPC HTTP 503']]);
+    expect(warn.mock.calls[0]?.[0]).not.toContain('https://');
   });
 
   it('shares the read budget of the address with the quote', async () => {

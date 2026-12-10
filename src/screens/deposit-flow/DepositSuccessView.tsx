@@ -9,9 +9,9 @@ import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
 import { type DepositBadgeSide, DepositBadge } from './DepositProcessingView';
-import { DepositAmount, DepositFactCard, DepositFactRow, DepositFeeValue } from './parts';
+import { DepositAmount, DepositFactCard, DepositFactRow } from './parts';
 import * as s from './styles';
-import type { DepositFee } from './types';
+import type { DepositAmountValue } from './types';
 
 export interface DepositSuccessViewProps {
   /** What the user sent, on the left of the badge. */
@@ -21,9 +21,7 @@ export interface DepositSuccessViewProps {
   /** The source network's name (the From row). */
   networkName: string;
   routeName: string;
-  bridgeFee: DepositFee;
-  /** The symbol a fee amount is in (the source token). */
-  feeSymbol: string;
+  difference?: DepositAmountValue;
   onDone: () => void;
   /** Starts a new deposit on the amount screen. */
   onDepositAgain: () => void;
@@ -39,8 +37,7 @@ export const DepositSuccessView: React.FC<DepositSuccessViewProps> = ({
   received,
   networkName,
   routeName,
-  bridgeFee,
-  feeSymbol,
+  difference,
   onDone,
   onDepositAgain
 }) => {
@@ -83,9 +80,11 @@ export const DepositSuccessView: React.FC<DepositSuccessViewProps> = ({
         <DepositFactCard data-testid="deposit-success-facts">
           <DepositFactRow label={t('from')}>{networkName}</DepositFactRow>
           <DepositFactRow label={t('route')}>{routeName}</DepositFactRow>
-          <DepositFactRow label={t('depositFlowBridgeFee')} data-testid="deposit-success-fee">
-            <DepositFeeValue fee={bridgeFee} symbol={feeSymbol} />
-          </DepositFactRow>
+          {difference !== undefined && (
+            <DepositFactRow label={t('depositFlowFundedMinusReceived')} data-testid="deposit-success-fee">
+              <DepositAmount value={difference} symbol={sent.symbol} rounding="exact" />
+            </DepositFactRow>
+          )}
           <DepositFactRow label={t('received')} data-testid="deposit-success-received">
             {received.value === undefined ? (
               received.symbol

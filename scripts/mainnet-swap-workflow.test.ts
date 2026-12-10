@@ -1,8 +1,9 @@
 /** @jest-environment node */
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import YAML from 'yaml';
 
@@ -22,6 +23,20 @@ function step(name: string): Record<string, unknown> {
   const found = steps.find(entry => entry.name === name);
   if (!found) throw new Error(`Missing workflow step ${name}`);
   return found;
+}
+
+function runAgglayerPreflight(env: NodeJS.ProcessEnv) {
+  const agglayer = object(jobs['mainnet-agglayer']);
+  const preflight = Array.isArray(agglayer.steps)
+    ? agglayer.steps.filter(record).find(entry => entry.id === 'agglayer-indexer-preflight')
+    : undefined;
+  if (typeof preflight?.run !== 'string') throw new Error('Missing AggLayer indexer preflight command');
+  return spawnSync('bash', ['-e', '-c', preflight.run], {
+    cwd: resolve(__dirname, '..'),
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, ...env },
+    timeout: 15_000
+  });
 }
 
 const freshSwapSteps = [
@@ -47,11 +62,19 @@ function freshSwapStep(name: string): Record<string, unknown> {
 function enabled(
   entry: Record<string, unknown>,
   inputs: { swaps_only: boolean; bridges_only: boolean; loops_only: boolean },
-  recovered = 'true'
+  recovered = 'true',
+  swapAuthorized = 'true',
+  swapForwardSkipped = ''
 ): boolean {
+  const forwardSdk = freshSwapStep('Upload swap SDK forward authority');
+  const skippedGate = swapForwardSkipped === 'true' ? object(forwardSdk.with)['alternative-gates'] : '';
   const condition = String(entry.if ?? 'true')
     .replace(/^\$\{\{\s*|\s*\}\}$/g, '')
     .replaceAll('steps.recovery-barrier.outputs.recovery_cleared', JSON.stringify(recovered))
+    .replaceAll('steps.wallet-observe-swap-prepare.outputs.authorized', JSON.stringify(swapAuthorized))
+    .replaceAll(`steps.${forwardSdk.id}.outputs.skipped`, JSON.stringify(swapForwardSkipped))
+    .replaceAll(`steps.${forwardSdk.id}.outputs.alternative-gate`, JSON.stringify(skippedGate))
+    .replaceAll('steps.wallet-wait-swap-forward.outputs.skipped', JSON.stringify(swapForwardSkipped))
     .replaceAll('always()', 'true')
     .replace(/hashFiles\('[^']+'\)/g, "'checkpoint-present'");
   return runInNewContext(condition, { inputs }) === true;
@@ -77,6 +100,196 @@ describe('funded nightly swap workflow', () => {
       expect({ name, enabled: enabled(freshSwapStep(name), inputs) }).toEqual({ name, enabled: inputs.swaps });
     for (const name of ['Prepare mainnet Epoch loop', 'Prepare mainnet NEAR loop'])
       expect({ name, enabled: enabled(step(name), inputs) }).toEqual({ name, enabled: inputs.bridges });
+  });
+  it('keeps market-unavailable preparation from uploading old authority or launching a fresh swap', () => {
+    const inputs = { swaps_only: false, bridges_only: false, loops_only: false };
+    expect(enabled(freshSwapStep(freshSwapSteps[0]), inputs, 'true', '')).toBe(true);
+    for (const name of freshSwapSteps.slice(1)) expect(enabled(freshSwapStep(name), inputs, 'true', '')).toBe(false);
+    for (const name of ['Prepare mainnet Epoch loop', 'Prepare mainnet NEAR loop'])
+      expect(enabled(step(name), inputs, 'true', '')).toBe(true);
+  });
+  it('starts the actual AggLayer preflight bundle without opening a wallet', () => {
+    const result = runAgglayerPreflight({ E2E_NETWORK: 'testnet' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('AggLayer indexer preflight failed before opening the wallet.');
+  }, 20_000);
+  it.each([
+    { fixture: 'empty history', probeStatus: 200, total: 0, malformed: false, exit: 0 },
+    { fixture: '21-page history', probeStatus: 200, total: 201, malformed: false, exit: 0 },
+    { fixture: 'malformed deposit', probeStatus: 200, total: 1, malformed: true, exit: 1 },
+    { fixture: 'incomplete page', probeStatus: 200, total: 1, malformed: false, empty: true, exit: 1 },
+    { fixture: 'HTTP 404', probeStatus: 404, total: 0, malformed: false, exit: 1 }
+  ])(
+    'marks the AggLayer indexer ready only after a successful single-page probe ($fixture)',
+    ({ probeStatus, total, malformed, empty = false, exit }) => {
+      const directory = mkdtempSync(resolve(tmpdir(), 'nightly-agglayer-preflight-'));
+      try {
+        const output = resolve(directory, 'outputs');
+        const calls = resolve(directory, 'calls');
+        const preload = resolve(directory, 'fetch.cjs');
+        const configUrl = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main/mainnet.json';
+        const address = '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf';
+        const indexerUrls = Array.from(
+          { length: Math.max(1, Math.ceil(total / 10)) },
+          (_, page) =>
+            `https://bridge-cedar-miden.eu-north-3.gateway.fm/api/bridges/${address}?limit=10&offset=${page * 10}`
+        );
+        const config = {
+          supportedEvmChains: {
+            ethereum: { chainId: 1, bridges: { agglayer: { contractAddress: `0x${'1'.repeat(40)}` } } }
+          }
+        };
+        writeFileSync(output, '');
+        writeFileSync(calls, '');
+        writeFileSync(
+          preload,
+          `const { appendFileSync } = require('node:fs');
+globalThis.fetch = async url => {
+  appendFileSync(${JSON.stringify(calls)}, url + '\\n');
+  if (url === ${JSON.stringify(configUrl)}) return Response.json(${JSON.stringify(config)});
+  const page = ${JSON.stringify(indexerUrls)}.indexOf(url);
+  if (page === -1) throw new Error('Unexpected preflight request');
+  const offset = page * 10;
+  const deposits = Array.from({ length: ${empty} ? 0 : Math.min(10, ${total} - offset) }, (_, index) => ({
+    network_id: 1,
+    dest_net: 0,
+    dest_addr: ${JSON.stringify(address)},
+    deposit_cnt: ${malformed} ? 'unreadable' : offset + index,
+    amount: '1',
+    global_index: String(offset + index),
+    ready_for_claim: false
+  }));
+  return Response.json({ deposits, total_cnt: ${total} }, { status: ${probeStatus} });
+};`
+        );
+        const result = runAgglayerPreflight({
+          E2E_NETWORK: 'mainnet',
+          E2E_MAINNET_EVM_KEY: '0x' + '1'.padStart(64, '0'),
+          GITHUB_OUTPUT: output,
+          NODE_OPTIONS: `--require ${JSON.stringify(preload)}`
+        });
+        expect(result.status).toBe(exit);
+        expect(readFileSync(output, 'utf8')).toBe(exit === 0 ? 'indexed=true\n' : '');
+        expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([configUrl, indexerUrls[0]]);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+    20_000
+  );
+  it('requires the complete AggLayer history before opening the wallet or depositing ETH', () => {
+    const source = readFileSync(
+      resolve(__dirname, '../playwright/e2e/tests/mainnet/mainnet-agglayer-loop.spec.ts'),
+      'utf8'
+    );
+    const loop = source.indexOf("test('loops ETH from Ethereum to Miden and back over AggLayer'");
+    const openWallet = source.indexOf('await openPlainAccount(walletA)');
+    const deposit = source.indexOf('bridgeEthToMiden({');
+    expect(loop).toBeGreaterThanOrEqual(0);
+    expect(openWallet).toBeGreaterThan(loop);
+    expect(deposit).toBeGreaterThan(openWallet);
+    expect(source.slice(loop, openWallet)).toMatch(
+      /^  await fetchIndexedDeposits\(\s*AGGLAYER_INDEXER,\s*evm\.address(?:,|\))/m
+    );
+  });
+  it('reserves landing, bridge-out, exit and verification time before an AggLayer deposit', () => {
+    const source = readFileSync(
+      resolve(__dirname, '../playwright/e2e/tests/mainnet/mainnet-agglayer-loop.spec.ts'),
+      'utf8'
+    );
+    const deposit = source.match(/bridgeEthToMiden\(\{[\s\S]*?\n  \);/)?.[0];
+    expect(deposit?.replace(/\s+/g, ' ')).toContain(
+      'latestDepositAtMs: started + TEST_MS - LANDING_MS - BRIDGE_OUT_MS - EXIT_WAIT_MS - VERIFY_MS'
+    );
+  });
+  it('requires a separate checkpoint verification before skipping fresh swap claim and reverse', () => {
+    const sdk = freshSwapStep('Upload swap SDK forward authority');
+    const withArgs = object(sdk.with);
+    const alternative = `${withArgs.gate}.unspent`;
+    expect(withArgs['alternative-gates']).toBe(alternative);
+
+    const wait = freshSwapStep('Wait for mainnet swap forward');
+    const waitScript = String(wait.run);
+    const fromSdk = '${{ steps.' + sdk.id + '.outputs.';
+    const waitEnv = object(wait.env);
+    expect(Object.values(waitEnv)).toContain(`${fromSdk}alternative-gate }}`);
+    expect(waitScript).toContain('skipped=true');
+    expect(waitScript).toContain('MAINNET_SWAP_FORWARD_UNSPENT_RUN_ID');
+    const inputs = { swaps_only: false, bridges_only: false, loops_only: false };
+    for (const name of ['Upload swap SDK forward claim authority', ...freshSwapSteps.slice(6)]) {
+      expect({ name, enabled: enabled(freshSwapStep(name), inputs, 'true', 'true', 'true') }).toEqual({
+        name,
+        enabled: false
+      });
+    }
+    expect(enabled(wait, inputs, 'true', 'true', 'true')).toBe(true);
+    expect(enabled(step('Prepare mainnet Epoch loop'), inputs, 'true', 'true', 'true')).toBe(true);
+
+    const directory = mkdtempSync(resolve(tmpdir(), 'nightly-swap-unspent-'));
+    try {
+      const marker = resolve(directory, `${alternative}.ready`);
+      const checkpoint = resolve(directory, String(withArgs.checkpoint));
+      const output = resolve(directory, 'outputs');
+      const workflowEnv = resolve(directory, 'workflow-env');
+      mkdirSync(dirname(marker), { recursive: true });
+      symlinkSync(__dirname, resolve(directory, 'scripts'), 'dir');
+      writeFileSync(marker, `${'a'.repeat(64)}\n`);
+      writeFileSync(resolve(directory, 'swap-forward.exit'), '0\n');
+      writeFileSync(output, '');
+      writeFileSync(workflowEnv, '');
+      const sdkOutputs: Record<string, string> = {
+        [`${fromSdk}alternative-gate }}`]: alternative,
+        [`${fromSdk}skipped }}`]: 'true'
+      };
+      const stepEnv = Object.fromEntries(
+        Object.entries(waitEnv).map(([key, value]) => [key, sdkOutputs[String(value)] ?? String(value)])
+      );
+      const runWait = () =>
+        execFileSync('bash', ['-e', '-c', waitScript], {
+          cwd: directory,
+          env: {
+            ...process.env,
+            ...stepEnv,
+            GITHUB_RUN_ID: '200',
+            GITHUB_RUN_ATTEMPT: '1',
+            GITHUB_OUTPUT: output,
+            GITHUB_ENV: workflowEnv,
+            GITHUB_STEP_SUMMARY: resolve(directory, 'summary'),
+            MAINNET_LOOP_RECOVERY_CLEARED: 'true',
+            RUNNER_TEMP: directory
+          },
+          stdio: 'pipe',
+          timeout: 5_000
+        });
+      expect(runWait).toThrow();
+      expect(readFileSync(output, 'utf8')).toBe('');
+      expect(readFileSync(workflowEnv, 'utf8')).toBe('');
+
+      const unspent = {
+        version: 1,
+        network: 'mainnet',
+        account: 'guardian',
+        phase: 'unspent',
+        sourceRunId: '200',
+        authorizationRunId: '200',
+        knownOrderIds: [],
+        paidFees: '0'
+      };
+      function publishFixture(state: object) {
+        const bytes = JSON.stringify(state);
+        writeFileSync(checkpoint, bytes);
+        writeFileSync(marker, `${createHash('sha256').update(bytes).digest('hex')}\n`);
+      }
+      publishFixture({ ...unspent, forwardOrderId: 'unexpected-order' });
+      expect(runWait).toThrow();
+      expect(readFileSync(workflowEnv, 'utf8')).toBe('');
+      publishFixture(unspent);
+      expect(runWait).not.toThrow();
+      expect(readFileSync(output, 'utf8')).toBe('skipped=true\n');
+      expect(readFileSync(workflowEnv, 'utf8')).toBe('MAINNET_SWAP_FORWARD_UNSPENT_RUN_ID=200\n');
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
   it('blocks fresh groups until original all-provider recovery has cleared in bridge-only mode', () => {
     const inputs = { swaps_only: false, bridges_only: true, loops_only: false };
@@ -234,6 +447,29 @@ describe('funded nightly swap workflow', () => {
     );
     expect(index('Sanitize NEAR process log tails')).toBeGreaterThan(index('Wait for mainnet NEAR return'));
     expect(index('Sanitize NEAR process log tails')).toBeLessThan(index('Upload public summaries'));
+  });
+  it('reports a NEAR leg whose forward closed unspent below its minimum as skipped, not failed', () => {
+    const marker = 'test-results/mainnet-1click-state/roundtrip.json.forward.unspent';
+    expect(object(step('Upload NEAR native forward authority').with)['alternative-gates']).toBe(marker);
+    const wait = String(step('Wait for mainnet NEAR forward').run);
+    expect(wait).toContain(`${marker}.ready`);
+    expect(wait).toContain("phase !== 'unspent'");
+    expect(wait).toContain('skipped=true');
+    expect(wait).toContain('GITHUB_STEP_SUMMARY');
+    expect(wait).toContain('::notice');
+    for (const name of [
+      'Run mainnet near reverse',
+      'Upload NEAR reverse authority',
+      'Upload mainnet near signed EVM 1',
+      'Upload mainnet near native return claim',
+      'Wait for mainnet NEAR return'
+    ]) {
+      // Recovery reuses two of these names, so only the fresh NEAR section is read.
+      const fresh = steps
+        .slice(index('Prepare mainnet NEAR loop'), index('Verify no new provider principal remains unresolved'))
+        .find(entry => entry.name === name);
+      expect(fresh?.if).toContain("steps.wallet-wait-near-forward.outputs.skipped != 'true'");
+    }
   });
   it('selects plain P2ID on the NEAR forward review before arming the exact-byte gate', () => {
     const source = readFileSync(resolve(__dirname, '../playwright/e2e/helpers/mainnet-near-runtime.ts'), 'utf8');

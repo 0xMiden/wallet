@@ -38,17 +38,22 @@ import { isUnconfirmedFailure } from 'lib/miden/transaction/constants';
 import { completeVerifiedLandedTransaction } from 'lib/miden/transaction/helper';
 import type { ConsumableNote } from 'lib/miden/types';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
-import { FaucetOutcomeUnknownError, mintFromMidenFaucet } from 'lib/miden-chain/faucet-api';
+import { annotateFaucetFailurePhase, FaucetOutcomeUnknownError, mintFromMidenFaucet } from 'lib/miden-chain/faucet-api';
 import { isOneClickTerminalPhase } from 'lib/one-click/expiry';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import type { TokenPrices } from 'lib/prices';
-import { isUsdcxDestinationPending, pollUsdcxDestination } from 'lib/usdcx/destination-status';
+import {
+  isUsdcxDestinationPending,
+  needsUsdcxDestinationCheck,
+  pollUsdcxDestination
+} from 'lib/usdcx/destination-status';
 
 export enum WalletPromptType {
   Bridge = 'bridge',
   Faucet = 'faucet',
   PendingNotes = 'pendingNotes',
   VerifySeedPhrase = 'verifySeedPhrase',
+  PasskeyUnlock = 'passkeyUnlock',
   // Non-dismissible, live-progress card shown while the post-seed-recovery
   // pending-note scan runs. Driven purely by the progress record the SW
   // orchestrator writes (lib/guardian-note-recovery-progress), NOT by the
@@ -174,7 +179,7 @@ export async function fetchActiveBridgePrompts(accountId: string): Promise<ITran
 const FAILED_UNCONFIRMED_BRIDGE_POLL_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // A USDCx burn's destination check may never confirm (an accepted limit in CLAUDE.md), so a Completed USDCx row is
-// checked less often as it ages instead of costing RPC calls on every tick forever. No row is closed by age.
+// checked less often as it ages instead of making requests on every tick. The wallet keeps older rows open.
 const USDCX_CHECK_INTERVALS: readonly { olderThanMs: number; everyMs: number }[] = [
   { olderThanMs: 24 * 60 * 60 * 1000, everyMs: 60 * 60 * 1000 },
   { olderThanMs: 60 * 60 * 1000, everyMs: 5 * 60 * 1000 }
@@ -182,8 +187,8 @@ const USDCX_CHECK_INTERVALS: readonly { olderThanMs: number; everyMs: number }[]
 const usdcxCheckedAt = new Map<string, number>();
 
 function isUsdcxCheckDue(tx: ITransaction, now: number): boolean {
-  const ageMs = now - (tx.completedAt ?? tx.initiatedAt) * 1000;
-  const everyMs = USDCX_CHECK_INTERVALS.find(step => ageMs >= step.olderThanMs)?.everyMs ?? 0;
+  const ageMs = now - (tx.extraInputs?.usdcxBurn?.confirmedAt ?? (tx.completedAt ?? tx.initiatedAt) * 1000);
+  const everyMs = USDCX_CHECK_INTERVALS.find(step => ageMs >= step.olderThanMs)?.everyMs ?? 10_000;
   const checkedAt = usdcxCheckedAt.get(tx.id);
   if (checkedAt !== undefined && now - checkedAt < everyMs) return false;
   usdcxCheckedAt.set(tx.id, now);
@@ -223,12 +228,20 @@ async function pollBridgedSend(tx: ITransaction): Promise<void> {
   if (inputs.provider === 'near-intents') return;
 
   if (inputs.provider === 'usdcx') {
+    const burn = inputs.usdcxBurn;
+    if (
+      tx.status !== ITransactionStatus.Completed ||
+      !burn ||
+      burn.phase === 'discarded' ||
+      (burn.phase === 'confirmed' && !needsUsdcxDestinationCheck(burn))
+    ) {
+      usdcxCheckedAt.delete(tx.id);
+      return;
+    }
     if (!isUsdcxCheckDue(tx, Date.now())) return;
     const { pollUsdcxBurn } = await import('lib/usdcx/burn-status');
     await pollUsdcxBurn(tx);
-    // A scan the chunk cap stopped below the head is due again at once, so a long gap is caught up without back-off.
-    const { more } = await pollUsdcxDestination(tx);
-    if (more) usdcxCheckedAt.delete(tx.id);
+    await pollUsdcxDestination(tx);
     return;
   }
 
@@ -714,6 +727,14 @@ export class FaucetRequestUnresolvedError extends Error {
 
 async function runFaucetRequest(address: string, marker?: FaucetFundingMarker, replaces?: number): Promise<void> {
   const controller = new AbortController();
+  const guardMarker = async (operation: () => Promise<void>) => {
+    try {
+      await withFaucetFundingMarkerLock(address, operation);
+    } catch (error) {
+      if (controller.signal.aborted && error === controller.signal.reason) throw error;
+      throw annotateFaucetFailurePhase(error, 'local_request_guard');
+    }
+  };
   let submitted = false;
   // Set once the submitted flag is being stored: from then on the flag may land, and every
   // surface would read the request as sent.
@@ -736,7 +757,7 @@ async function runFaucetRequest(address: string, marker?: FaucetFundingMarker, r
   });
   const work = (async () => {
     if (marker) {
-      await withFaucetFundingMarkerLock(address, async () => {
+      await guardMarker(async () => {
         // Another surface's request may already be minting: a surface that read no marker
         // before that tap still offers Fund, and overwriting its marker would let this one
         // pass its own check below and mint again. Nothing of that request runs here.
@@ -778,7 +799,7 @@ async function runFaucetRequest(address: string, marker?: FaucetFundingMarker, r
       controller.signal,
       async () => {
         if (marker) {
-          await withFaucetFundingMarkerLock(address, async () => {
+          await guardMarker(async () => {
             // Another surface ends an unflagged marker as abandoned once its request timeout
             // has passed; if this realm's timers were held back that long, the request is
             // over as far as every surface knows, and sending now could mint twice.

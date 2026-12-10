@@ -87,6 +87,7 @@ export type TelemetryStep =
   | 'select_route'
   // send / swap / earn / bridge shared terminal step
   | 'review'
+  | 'status'
   | 'submitting'
   // swap
   | 'swap_amounts'
@@ -233,7 +234,134 @@ export interface OperationSettledEvent {
   step?: TelemetryStep;
 }
 
-export type TelemetryEvent = FlowStartedEvent | FlowEndedEvent | OperationSettledEvent;
+/**
+ * Screens a session visit can name. Closed, and by route rather than by mount, so a tab the app keeps mounted under
+ * the visible one never counts. `tx_status` is the generating-transaction page; `other` is every route outside the
+ * list (settings, contacts, a token's detail), so no path or id has a place to land.
+ */
+export const TELEMETRY_SCREENS = [
+  'overview',
+  'send',
+  'receive',
+  'funding',
+  'swap',
+  'earn',
+  'explore',
+  'activity',
+  'me',
+  'tx_status',
+  'other'
+] as const;
+
+export type TelemetryScreen = (typeof TELEMETRY_SCREENS)[number];
+
+/** How the visit was reached. Explicit labels describe a known route change. */
+export const TELEMETRY_NAV_SOURCES = [
+  'initial',
+  'push',
+  'back',
+  'replace',
+  'resume',
+  'bottom_nav',
+  'home_actions',
+  'edge_swipe'
+] as const;
+
+export type TelemetryNavSource = (typeof TELEMETRY_NAV_SOURCES)[number];
+
+/** Where the wallet UI runs. The browser extension's approval window has its own flows and is not a surface here. */
+export const TELEMETRY_SURFACES = ['popup', 'side_panel', 'full_page', 'app'] as const;
+
+export type TelemetrySurface = (typeof TELEMETRY_SURFACES)[number];
+
+/**
+ * One qualified, visible stretch on one screen, reported when it ends.
+ *
+ * Unlike a flow there is no `started` half: a visit the popup closed on is lost and reads as missing data, which is
+ * honest, where a pair would let the receiver invent an abandonment. `visibleMs` counts only time the document was
+ * visible. `order` is a per-run counter that orders one window's visits and claims nothing across windows.
+ */
+export interface ScreenVisitEvent {
+  phase: 'visit';
+  screen: TelemetryScreen;
+  source: TelemetryNavSource;
+  surface: TelemetrySurface;
+  order: number;
+  visibleMs: number;
+  /** False when the page was torn down while the screen was still visible; a visit ended by hiding is complete. */
+  complete: boolean;
+  runId: TelemetryRunId;
+}
+
+export const TELEMETRY_DISCOVERY_FEATURES = {
+  bottom_nav: ['overview', 'explore', 'activity', 'me'],
+  home_actions: ['overview', 'send', 'receive', 'earn', 'swap'],
+  receive_tile: ['funding']
+} as const;
+
+export type TelemetryEntryPoint = keyof typeof TELEMETRY_DISCOVERY_FEATURES;
+export type TelemetryFeature = (typeof TELEMETRY_DISCOVERY_FEATURES)[TelemetryEntryPoint][number];
+export const TELEMETRY_DISCOVERY_ACTIONS = ['exposed', 'selected'] as const;
+export type TelemetryDiscoveryAction = (typeof TELEMETRY_DISCOVERY_ACTIONS)[number];
+
+export function isDiscoveryFeature(entryPoint: unknown, feature: unknown): feature is TelemetryFeature {
+  if (
+    typeof entryPoint !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(TELEMETRY_DISCOVERY_FEATURES, entryPoint)
+  ) {
+    return false;
+  }
+  return (TELEMETRY_DISCOVERY_FEATURES[entryPoint as TelemetryEntryPoint] as readonly unknown[]).includes(feature);
+}
+
+export interface FeatureDiscoveryEvent {
+  phase: 'discovery';
+  feature: TelemetryFeature;
+  entryPoint: TelemetryEntryPoint;
+  discoveryAction: TelemetryDiscoveryAction;
+  surface: TelemetrySurface;
+  runId: TelemetryRunId;
+}
+
+export const TELEMETRY_ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
+
+export const TELEMETRY_PROGRESSION_FLOWS = ['send', 'fund'] as const;
+
+export type TelemetryProgressionFlow = (typeof TELEMETRY_PROGRESSION_FLOWS)[number];
+
+export const TELEMETRY_PROGRESSION_STEPS: Readonly<Record<TelemetryProgressionFlow, readonly TelemetryStep[]>> = {
+  send: ['select_recipient', 'select_amount', 'select_route', 'review', 'submitting'],
+  fund: ['select_amount', 'select_route', 'review', 'submitting', 'status']
+};
+
+export function isProgressionStep(flow: TelemetryFlow | undefined, step: TelemetryStep | undefined): boolean {
+  if (flow !== 'send' && flow !== 'fund') return false;
+  return step !== undefined && TELEMETRY_PROGRESSION_STEPS[flow].includes(step);
+}
+
+export const TELEMETRY_STEP_ACTIONS = ['continue', 'back', 'close', 'submit', 'retry', 'repeat', 'leave'] as const;
+
+export type TelemetryStepAction = (typeof TELEMETRY_STEP_ACTIONS)[number];
+
+export interface TaskStepEvent {
+  phase: 'step';
+  flow: TelemetryProgressionFlow;
+  flowId: string;
+  runId: TelemetryRunId;
+  step: TelemetryStep;
+  stepAction: TelemetryStepAction;
+  order: number;
+  visibleMs: number;
+  complete: boolean;
+}
+
+export type TelemetryEvent =
+  | FlowStartedEvent
+  | FlowEndedEvent
+  | OperationSettledEvent
+  | ScreenVisitEvent
+  | FeatureDiscoveryEvent
+  | TaskStepEvent;
 
 /** Derived in the background. Callers cannot supply these. */
 export interface TelemetryContext {
@@ -243,8 +371,8 @@ export interface TelemetryContext {
 }
 
 export interface TelemetryWirePayload {
-  phase: 'started' | 'ended' | 'settled';
-  /** Present on the two flow phases. Absent on `settled`. */
+  phase: TelemetryEvent['phase'];
+  /** Present on the two flow phases. Absent on `settled` and `visit`. */
   flow?: TelemetryFlow;
   /** Present on `settled`. Absent on the two flow phases. */
   operation?: TelemetryOperation;
@@ -255,6 +383,16 @@ export interface TelemetryWirePayload {
   errorKind?: TelemetryErrorKind;
   durationMs?: number;
   step?: TelemetryStep;
+  stepAction?: TelemetryStepAction;
+  /** Present on `visit` only, with `navSource`, `surface`, `order` and `complete`. */
+  screen?: TelemetryScreen;
+  navSource?: TelemetryNavSource;
+  surface?: TelemetrySurface;
+  order?: number;
+  complete?: boolean;
+  feature?: TelemetryFeature;
+  entryPoint?: TelemetryEntryPoint;
+  discoveryAction?: TelemetryDiscoveryAction;
   appVersion: string;
   platform: TelemetryPlatform;
   network: TelemetryNetwork;

@@ -9,16 +9,20 @@ import BottomNavDefault, { BottomNav, BottomNavItem } from './BottomNav';
 
 let mockReduce = false;
 
-// framer-motion: motion.* render as plain elements that surface what framer would receive (the
-// unread pulse is the one framer motion left in the nav). The highlight, the press and the icon pop
-// run on Web Animations, recorded by the `animate` stub below.
+// Framer props and Web Animations are recorded separately because jsdom does not render motion.
 jest.mock('framer-motion', () => {
   const ReactActual = jest.requireActual('react');
   const make = (tag: string) =>
     ReactActual.forwardRef(({ transition, animate, children, ...props }: any, ref: React.Ref<HTMLElement>) =>
       ReactActual.createElement(
         tag,
-        { ref, 'data-transition': JSON.stringify(transition), 'data-animate': JSON.stringify(animate), ...props },
+        {
+          ref,
+          'data-transition': JSON.stringify(transition),
+          'data-animate': JSON.stringify(animate),
+          'data-repeat': transition?.repeat === undefined ? undefined : String(transition.repeat),
+          ...props
+        },
         children
       )
     );
@@ -110,8 +114,8 @@ beforeEach(() => {
       // The slot's own dip scales the bubble about the slot's centre.
       const slot = this.parentElement?.style;
       const scale = Number(/scale\(([^)]+)\)/.exec(slot?.transform ?? '')?.[1] ?? 1);
-      const centre = ROW_LEFT + parseFloat(slot?.left ?? '0') + 28 + bubbleShift;
-      return rect(centre - 28 * scale, 24 - 20 * scale, 56 * scale, 40 * scale);
+      const centre = ROW_LEFT + parseFloat(slot?.left ?? '0') + 32 + bubbleShift;
+      return rect(centre - 32 * scale, 24 - 24 * scale, 64 * scale, 48 * scale);
     }
     return rect(0, 0, 0, 0);
   });
@@ -201,7 +205,7 @@ describe('BottomNav — exports & structure', () => {
 });
 
 describe('BottomNav — sizing shared with the action bar', () => {
-  it('draws a 64 x 48 tab (a 56 x 40 highlight plus 4px) with a 24px icon', () => {
+  it('draws a 64 x 48 tab with a 24px icon', () => {
     renderNav();
 
     for (const label of ['Home', 'Activity', 'Settings']) {
@@ -210,7 +214,7 @@ describe('BottomNav — sizing shared with the action bar', () => {
     }
   });
 
-  it('draws one raised bubble in the tab row, at the active tab inset by 4px, under the icons', () => {
+  it('draws one raised bubble in the tab row, filling the active tab, under the icons', () => {
     const { container } = renderNav({ activeId: 'activity' });
 
     const bubble = bubbleOf(container)!;
@@ -223,7 +227,7 @@ describe('BottomNav — sizing shared with the action bar', () => {
     expect(slot).toHaveClass('absolute', 'pointer-events-none');
     expect(slot.parentElement).toHaveClass('relative');
     expect(getTab('Activity')).toHaveClass('relative');
-    expect(slot.style).toMatchObject({ left: `${TAB_STEP + 4}px`, top: '4px', width: '56px', height: '40px' });
+    expect(slot.style).toMatchObject({ left: `${TAB_STEP}px`, top: '0px', width: '64px', height: '48px' });
   });
 
   it('sinks the bubble while the active tab is held, and only the active tab', () => {
@@ -283,7 +287,7 @@ describe('BottomNav — motion', () => {
     const slides = playedOn(bubble);
     expect(slides).toHaveLength(1);
     // Placed at the new tab, then drawn back over the old one: home's left minus settings' left.
-    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP + 4}px`);
+    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP}px`);
     expect(slides[0]!.keyframes[0]).toMatchObject({ transform: `translate(${-2 * TAB_STEP}px, 0px)`, offset: 0 });
     expect(slides[0]!.keyframes.at(-1)).toMatchObject({ transform: 'none', offset: 1 });
     expect(slides[0]!.options).toEqual({
@@ -307,7 +311,7 @@ describe('BottomNav — motion', () => {
     expect(playedOn(bubble)).toEqual([slide]);
     expect(slide!.cancel).not.toHaveBeenCalled();
     expect(playedOn(bubble.parentElement)).toHaveLength(0);
-    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP + 4}px`);
+    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP}px`);
   });
 
   it('catches a running slide where it is drawn and goes on from there', () => {
@@ -467,7 +471,7 @@ describe('BottomNav — motion', () => {
     fireEvent.pointerUp(getTab('Settings'));
 
     expect(played).toHaveLength(0);
-    expect(bubbleOf(container)!.parentElement!.style.left).toBe(`${2 * TAB_STEP + 4}px`);
+    expect(bubbleOf(container)!.parentElement!.style.left).toBe(`${2 * TAB_STEP}px`);
   });
 
   it('cancels its running animations on unmount', () => {
@@ -528,12 +532,16 @@ describe('BottomNav — unread indicator', () => {
     expect(screen.getByRole('button', { name: 'Settings' })).toBeTruthy();
   });
 
-  it('pulses the unread icon and leaves the read ones still', () => {
-    render(<BottomNav items={dotItems} activeId="settings" onChange={jest.fn()} />);
+  it('keeps the unread Activity indicator still while Home is selected', () => {
+    const unreadActivity = { id: 'activity', label: 'Activity', icon: <svg />, unread: { label: 'Unread' } };
+    renderNav({ items: [items[0]!, unreadActivity] });
 
-    const glyphOf = (tab: HTMLElement) => iconOf(tab).querySelector('[data-animate]');
-    expect(glyphOf(getTab('Home, Unread'))).toHaveAttribute('data-animate', JSON.stringify({ scale: [1, 1.06, 1] }));
-    expect(glyphOf(getTab('Settings'))).toBeNull();
+    const activity = getTab('Activity, Unread');
+    expect(activity).toContainElement(screen.getByTestId('bottom-nav-unread'));
+    expect(activity.querySelector('[data-repeat="Infinity"]')).toBeNull();
+    expect(played.some(({ element, options }) => activity.contains(element) && options.iterations === Infinity)).toBe(
+      false
+    );
   });
 
   it('does not run the pulse under reduced motion', () => {
@@ -633,7 +641,7 @@ describe('BottomNav — selection behaviour', () => {
 
     fireEvent.click(getTab('Settings'));
 
-    expect(bubbleOf(container)!.parentElement!.style.left).toBe('4px');
+    expect(bubbleOf(container)!.parentElement!.style.left).toBe('0px');
     expect(playedOn(bubbleOf(container))).toHaveLength(0);
   });
 

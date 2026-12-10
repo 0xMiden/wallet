@@ -1,9 +1,9 @@
 import React, { FC, ReactNode, createContext, useContext } from 'react';
 
-import { AnimatePresence, motion, type Transition } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 
 import { IconName } from 'app/icons/v2';
-import { durations, easings, useMotion, useSprings } from 'lib/animation';
+import { durations, easings, useMotion } from 'lib/animation';
 
 import { IconButton } from './IconButton';
 import { SearchInput } from './SearchInput';
@@ -42,6 +42,27 @@ type TabHeaderSearch = NonNullable<TabHeaderProps['search']>;
  */
 const TabHeaderSearchContext = createContext<TabHeaderSearch | undefined>(undefined);
 
+/**
+ * The search opening out of its button. The field does not move: it sits in the title's slot and
+ * the title, on the page's own colour, slides off to the left over it, so the field is uncovered
+ * from the right, where the search action is. Closing slides the title back across it.
+ *
+ * The field must stay put because it takes focus the moment it mounts: a focused field that starts
+ * off to one side makes the browser scroll its container to reach it, and the row jumps mid-motion.
+ * So the only thing that travels is the title, on `transform` alone, given as a whole string so
+ * framer hands it to the compositor: opening search also raises the keyboard and reflows the page.
+ */
+const searchReveal = {
+  /** The title in place, and slid clear of the slot. */
+  titleShown: 'translateX(0%)',
+  titleAway: 'translateX(-100%)',
+  /** The app's soft-out for entering content, under 300ms. */
+  openSeconds: durations.normal,
+  /** Leaving is quicker than arriving. */
+  closeSeconds: durations.fast,
+  ease: easings.easeOutCubic
+} as const;
+
 const TabHeaderSearchField: FC = () => {
   const search = useContext(TabHeaderSearchContext);
   if (!search) return null;
@@ -49,6 +70,7 @@ const TabHeaderSearchField: FC = () => {
     <SearchInput
       size="sm"
       className="w-full"
+      focusRing={false}
       value={search.value}
       onChange={search.onChange}
       placeholder={search.placeholder}
@@ -102,7 +124,7 @@ export const TabHeaderAction = React.forwardRef<
  * that is what keeps one treatment across Activity, Explore and Settings.
  *
  * 56px, not the 60px of a pushed page's header: 56 plus the 4px rule under it is 60, which is what
- * Home's `SegmentedActionBar` occupies (4 + 48px segments + 8 + its hairline), so the content line
+ * Home's `SegmentedActionBar` and rule occupy (4 + 48px segments + 4 + 4px rule), so the content line
  * does not move as tabs change. The title itself stays 28px.
  *
  * That 56px is fixed and has NO vertical padding for a child to argue with: the row's height is
@@ -117,48 +139,47 @@ export const TabHeaderAction = React.forwardRef<
 export const TabHeader: FC<TabHeaderProps> = ({ title, actions, search }) => {
   const searchOpen = search?.open === true;
 
-  // Movement (position, scale) rides the shared spring; opacity gets its own
-  // tween, so a fade never feels like it's being dragged by the spring's
-  // physics. Both branches collapse to an instant swap under reduced motion —
-  // `useSprings`/`useMotion` do that once, here.
-  const springs = useSprings();
-  const fade = useMotion({ duration: durations.fast, ease: easings.easeOutCubic });
-  const transition: Transition = { default: springs.snappy, opacity: fade };
+  // The title slides clear of the field and back (`searchReveal`). Each transition collapses to
+  // an instant swap under reduced motion, which `useMotion` does once, here.
+  const revealOpen = useMotion({ duration: searchReveal.openSeconds, ease: searchReveal.ease });
+  const revealClose = useMotion({ duration: searchReveal.closeSeconds, ease: searchReveal.ease });
 
   return (
     <header className="shrink-0 px-4 flex h-14 items-center justify-between gap-3">
       <TabHeaderSearchContext.Provider value={search}>
-        <AnimatePresence initial={false} mode="popLayout">
-          {searchOpen && search ? (
-            <motion.div
-              key="search"
-              data-testid="tab-header-search"
-              // `h-9`: the same 36px box the title occupies, so the swap is height-neutral.
-              className="h-9 min-w-0 flex-1"
-              // The field grows in from just shy of full size, slightly offset toward
-              // the search icon it replaces (on the header's right edge); closing
-              // retraces the same path back toward the icon, not a plain fade.
-              initial={{ opacity: 0, scale: 0.96, x: 6 }}
-              animate={{ opacity: 1, scale: 1, x: 0 }}
-              exit={{ opacity: 0, scale: 0.96, x: 6 }}
-              transition={transition}
-            >
-              <TabHeaderSearchField />
-            </motion.div>
-          ) : (
-            <motion.h1
-              key="title"
-              data-testid="tab-header-title"
-              className="h-9 min-w-0 truncate text-title-tab text-ink"
-              initial={{ opacity: 0, x: -6 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -6 }}
-              transition={transition}
-            >
-              {title}
-            </motion.h1>
-          )}
-        </AnimatePresence>
+        {/* One 36px slot for both, so the swap is height-neutral. Clipped sideways only (`clip`, which
+            cannot be scrolled, unlike `hidden`): the title leaves through its left edge, and the
+            field's clear button keeps its full height. */}
+        <div className="relative h-9 min-w-0 flex-1 overflow-x-clip">
+          <AnimatePresence initial={false}>
+            {searchOpen && search && (
+              <motion.div
+                key="search"
+                data-testid="tab-header-search"
+                className="absolute inset-0"
+                // In place from its first frame, under the title. It only fades on the way out,
+                // while the title slides back over it.
+                initial={{ opacity: 1 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0, transition: revealClose }}
+              >
+                <TabHeaderSearchField />
+              </motion.div>
+            )}
+          </AnimatePresence>
+          <motion.h1
+            data-testid="tab-header-title"
+            // On the page's colour, so it covers the field as it crosses it.
+            className="absolute inset-0 truncate bg-app-bg text-title-tab text-ink"
+            initial={false}
+            animate={{ transform: searchOpen ? searchReveal.titleAway : searchReveal.titleShown }}
+            transition={searchOpen ? revealOpen : revealClose}
+            // Slid out of view, the title is not there for assistive tech either.
+            aria-hidden={searchOpen || undefined}
+          >
+            {title}
+          </motion.h1>
+        </div>
       </TabHeaderSearchContext.Provider>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </header>

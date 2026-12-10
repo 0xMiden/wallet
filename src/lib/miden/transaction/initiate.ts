@@ -7,12 +7,15 @@ import {
 import { assertCompactEpochScope, assertEpochReviewedOutput } from 'lib/epoch/bridge';
 import type { EpochReviewedOutput } from 'lib/epoch/types';
 import { getMessage } from 'lib/i18n/core';
+import { readTransactionIndexChunks, statusTypeIndexSpecs } from 'lib/miden/db/index-query';
 import type { HotKeyActivationMode, IOneClickTrackingData } from 'lib/miden/db/types';
 import { ClaimFeeNote, claimFeeDecisions, isWorthClaiming, totalClaimableAmount } from 'lib/miden/fees/spendable';
 import { getOrCreateMultisigService, type GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
 import { resolveGuardianEndpoint } from 'lib/miden/guardian/account';
 import { GuardianRotationInProgressError } from 'lib/miden/guardian/rotation-in-progress';
+import { MidenNameRegistryMismatchError } from 'lib/miden/name/errors';
 import { registerNameRowAccounts, type RegisterNameRequest } from 'lib/miden/name/note';
+import { getMidenNameScope } from 'lib/miden/name/scope';
 import { importedNoteIds } from 'lib/miden/note-quarantine';
 import * as Repo from 'lib/miden/repo';
 import { assertSwapQueueAvailable } from 'lib/miden/swap/admission';
@@ -169,7 +172,10 @@ export const requestCustomTransaction = async (
   );
   // On the row from its insert, before the confirm releases the carried notes' quarantine and a sync lap can list them.
   transaction.heldNoteIds = [...new Set([...(inputNoteIds ?? []), ...importedNoteIds(importNotes)])];
-  if (dappOrigin !== undefined) transaction.dappOrigins = [dappOrigin];
+  if (dappOrigin !== undefined) {
+    transaction.dappOrigins = [dappOrigin];
+    transaction.initiatingDappOrigin = dappOrigin;
+  }
   if (approvedNftOutflow !== undefined) transaction.approvedNftOutflow = approvedNftOutflow;
   if (approvedOutflow !== undefined) transaction.approvedOutflow = approvedOutflow;
   // A measured empty list is not a spend, so it keeps the plain insert. A list that moves value
@@ -577,7 +583,15 @@ export async function enqueueRotationFundingClaim(
 ): Promise<string | null> {
   let txId: string | null = null;
   await navigator.locks.request(hotKeyRotationLockName(accountPublicKey), async () => {
-    const rotation = await Repo.transactions.filter(row => isLiveRotationRow(row, accountPublicKey)).first();
+    const [rotation] = await readTransactionIndexChunks(
+      Repo.transactions,
+      statusTypeIndexSpecs([
+        [ITransactionStatus.Queued, 'replace-hot-key'],
+        [ITransactionStatus.GeneratingTransaction, 'replace-hot-key']
+      ]),
+      row => isLiveRotationRow(row, accountPublicKey),
+      { limit: 1 }
+    );
     if (rotation) return;
     txId = await initiateRotationFundingClaim(accountPublicKey, notes, opts);
   });
@@ -961,7 +975,10 @@ const queueConsumeRows = async (
         badgeNetwork: badgeNetwork()
       });
       if (rotationFunding) row.rotationFunding = true;
-      if (dappOrigin !== undefined) row.dappOrigins = [dappOrigin];
+      if (dappOrigin !== undefined) {
+        row.dappOrigins = [dappOrigin];
+        row.initiatingDappOrigin = dappOrigin;
+      }
       if (entryPoint !== undefined) row.consumeEntryPoint = entryPoint;
       initializeRow?.(row);
       return row;
@@ -1132,7 +1149,10 @@ export const initiateSendTransaction = async (
   );
   if (recipientName !== undefined) dbTransaction.recipientName = recipientName;
   if (calendarRecallTarget !== undefined) dbTransaction.extraInputs.calendarRecallTarget = calendarRecallTarget;
-  if (dappOrigin !== undefined) dbTransaction.dappOrigins = [dappOrigin];
+  if (dappOrigin !== undefined) {
+    dbTransaction.dappOrigins = [dappOrigin];
+    dbTransaction.initiatingDappOrigin = dappOrigin;
+  }
   await queueOutgoingTransaction(
     { ...dbTransaction, badgeNetwork: badgeNetwork() },
     spendsOf(dbTransaction),
@@ -1382,6 +1402,9 @@ export interface InitiateRegisterNameArgs {
  * through the spending-limit chokepoint like every other outgoing transaction.
  */
 export const initiateRegisterNameTransaction = async (args: InitiateRegisterNameArgs): Promise<string> => {
+  if (args.request.registryScope !== getMidenNameScope()) {
+    throw new MidenNameRegistryMismatchError('the deployment changed after the request was built');
+  }
   const accounts = registerNameRowAccounts();
   const dbTransaction = new RegisterNameTransaction({
     accountId: args.accountId,
@@ -1562,6 +1585,7 @@ export const initiateBridgedReceiveTransaction = async (args: {
   sourceSymbol: string;
   outputAmount?: string;
   outputSymbol?: string;
+  pendingRelayDepositId?: string;
   operation?: BridgeOperationInput;
 }): Promise<string> => {
   const walletScope = args.operation ? captureBridgeWalletScope() : undefined;
@@ -1576,6 +1600,8 @@ export const initiateBridgedReceiveTransaction = async (args: {
     args.outputAmount,
     args.outputSymbol
   );
+  // A pending deposit and its tracking row share a durable identity across the storage handoff.
+  if (args.pendingRelayDepositId !== undefined) dbTransaction.id = args.pendingRelayDepositId;
   dbTransaction.extraInputs.sourceChainId = args.sourceChainId;
   if (args.provider === 'agglayer') {
     if (!args.agglayerRoute) throw new Error('AggLayer recovery values are required');
@@ -1667,15 +1693,15 @@ export const initiateSwitchGuardianTransaction = async (
   // which is why `compareAccountIds` exists. A scan of the transaction table is
   // what `getAllUncompletedTransactions` already does per queue lap.
   return Repo.db.transaction('rw', Repo.transactions, async () => {
-    const inFlightRows = await Repo.transactions
-      .filter(
-        row =>
-          row.type === 'switch-guardian' &&
-          !row.restoredFromBackup &&
-          (row.status === ITransactionStatus.Queued || row.status === ITransactionStatus.GeneratingTransaction)
-      )
-      .toArray();
-    const inFlight = inFlightRows.find(row => compareAccountIds(row.accountId, storedAccountId));
+    const [inFlight] = await readTransactionIndexChunks(
+      Repo.transactions,
+      statusTypeIndexSpecs([
+        [ITransactionStatus.Queued, 'switch-guardian'],
+        [ITransactionStatus.GeneratingTransaction, 'switch-guardian']
+      ]),
+      row => !row.restoredFromBackup && compareAccountIds(row.accountId, storedAccountId),
+      { limit: 1 }
+    );
     if (inFlight) {
       // Returning the live id is right only for a genuine duplicate - the same
       // rotation, asked for twice. When the in-flight row targets a DIFFERENT
@@ -1894,18 +1920,23 @@ function activationModeOf(transaction: ITransaction): HotKeyActivationMode | und
 
 async function queueRecoveryChange(transaction: ITransaction): Promise<string> {
   return Repo.db.transaction('rw', Repo.transactions, async () => {
-    const existing = await Repo.transactions
-      .filter(
-        row =>
-          !row.restoredFromBackup &&
-          row.type === transaction.type &&
-          compareAccountIds(row.accountId, transaction.accountId) &&
-          (row.status === ITransactionStatus.Queued || row.status === ITransactionStatus.GeneratingTransaction) &&
-          row.extraInputs?.revokedSignerCommitment === transaction.extraInputs?.revokedSignerCommitment &&
-          row.extraInputs?.procedure === transaction.extraInputs?.procedure &&
-          row.extraInputs?.threshold === transaction.extraInputs?.threshold
-      )
-      .first();
+    const matchExisting = (row: ITransaction) =>
+      !row.restoredFromBackup &&
+      row.type === transaction.type &&
+      compareAccountIds(row.accountId, transaction.accountId) &&
+      (row.status === ITransactionStatus.Queued || row.status === ITransactionStatus.GeneratingTransaction) &&
+      row.extraInputs?.revokedSignerCommitment === transaction.extraInputs?.revokedSignerCommitment &&
+      row.extraInputs?.procedure === transaction.extraInputs?.procedure &&
+      row.extraInputs?.threshold === transaction.extraInputs?.threshold;
+    const [existing] = await readTransactionIndexChunks(
+      Repo.transactions,
+      statusTypeIndexSpecs([
+        [ITransactionStatus.Queued, transaction.type],
+        [ITransactionStatus.GeneratingTransaction, transaction.type]
+      ]),
+      matchExisting,
+      { limit: 1 }
+    );
     if (existing) {
       // One live rotation per account, run in the mode it was queued with: a Replace cuts every other
       // device off and an Add keeps them, so returning one for the other would let the recovery seed

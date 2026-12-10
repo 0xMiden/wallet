@@ -6,6 +6,7 @@ import { hapticLight } from 'lib/mobile/haptics';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { DepositAmountView, type DepositAmountViewProps } from './DepositAmountView';
+import type { DepositFee } from './types';
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
 
@@ -98,6 +99,31 @@ describe('DepositAmountView', () => {
     render(<DepositAmountView {...props({ bridgeFee: { kind: 'none' }, arrivesIn: undefined })} />);
     expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('none');
     expect(screen.queryByTestId('deposit-receipt-arrival')).not.toBeInTheDocument();
+  });
+
+  it('shows the estimated relay fee in its own receipt row, and none without an estimate', () => {
+    const { rerender } = render(
+      <DepositAmountView {...props({ relayFeeEstimate: { kind: 'amount', value: { amount: '0.05' } } })} />
+    );
+
+    const row = screen.getByTestId('deposit-receipt-relay-fee-estimate');
+    expect(row).toHaveTextContent('depositFlowRelayFeeEstimate');
+    expect(row).toHaveTextContent('0.05 USDC');
+
+    rerender(<DepositAmountView {...props()} />);
+    expect(screen.queryByTestId('deposit-receipt-relay-fee-estimate')).toBeNull();
+  });
+
+  it('names the relay fee row with the label of the route when it gives one', () => {
+    const relayFee: DepositFee = { kind: 'amount', value: { amount: '0.1' } };
+    const { rerender } = render(<DepositAmountView {...props({ relayFee, relayFeeLabel: 'Maximum relay fee' })} />);
+
+    const row = screen.getByTestId('deposit-receipt-relay-fee');
+    expect(row).toHaveTextContent('Maximum relay fee');
+    expect(row).not.toHaveTextContent('depositFlowRelayFee');
+
+    rerender(<DepositAmountView {...props({ relayFee })} />);
+    expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('depositFlowRelayFee');
   });
 
   it('accepts decimals up to the token scale and refuses anything else', () => {

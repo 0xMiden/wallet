@@ -9,19 +9,8 @@ import type { Address, Hex } from 'viem';
 import type { RelayChainConfig, RelayConfig } from 'lib/remote-config/schema';
 
 import { RelayMismatchError, RelayRefusedError } from './errors';
-import { lowerAddress } from './parse';
-import type {
-  RelayAccount,
-  RelayFeeEstimate,
-  RelayFeeQuoteProof,
-  RelayJob,
-  RelayQuote,
-  RelayService
-} from './types';
-
-function sameHex(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
-}
+import { lowerAddress, sameHex } from './parse';
+import type { RelayAccount, RelayFeeEstimate, RelayFeeQuoteProof, RelayJob, RelayQuote, RelayService } from './types';
 
 /**
  * The only recipient that the wallet pays a `deduct` fee to: the `feeRecipient` of the chain config, else its

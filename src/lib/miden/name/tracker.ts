@@ -26,8 +26,6 @@
 
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import {
-  IConsumeMidenNameExtraInputs,
-  IMidenNameClaimLink,
   IRegisterNameExtraInputs,
   isLiveTransaction,
   ITransaction,
@@ -39,10 +37,14 @@ import * as Repo from 'lib/miden/repo';
 import { patchRegisterNameExtraInputs, promoteLandedRegisterNameRow } from 'lib/miden/transaction/complete';
 import { initiateConsumeTransactionFromId, tagConsumeAsMidenNameClaim } from 'lib/miden/transaction/initiate';
 import { awaitingVerdict } from 'lib/miden/transaction/verdict-rules';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { initBridgeConfig } from 'lib/remote-config/runtime';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 
 import { isMidenNameSupported } from './config';
+import { getMidenNameDeployment } from './deployment';
+import { isMidenNameAbortedError, MidenNameAbortedError } from './errors';
 import {
   type RegistrationNoteState,
   fetchMidenNameIssued,
@@ -50,8 +52,15 @@ import {
   findRegistryDeliveryNoteIds,
   getChainTip
 } from './reads';
-import { isLiveRegistrationRow, phaseOf, registerNameInputsOf } from './registrations';
+import {
+  bindMidenNameClaimRegistration,
+  claimForNote,
+  isLiveRegistrationRow,
+  phaseOf,
+  registerNameInputsOf
+} from './registrations';
 import { fetchDomainRecordAccount } from './resolver';
+import { getMidenNameScope } from './scope';
 
 const LOG_PREFIX = '[miden-name]';
 const MAX_CLAIM_ATTEMPTS = 3;
@@ -64,8 +73,12 @@ export interface MidenNameTrackerDeps {
 /** State that the rows of one pass share. */
 interface PassContext {
   deps: MidenNameTrackerDeps;
+  assertCurrent: () => void;
   /** The chain tip. Read one time per pass, only when a row needs it. */
   chainTip: () => Promise<number>;
+  /** Registry and payment faucet copied before the row query. */
+  registryAccountIdHex: string;
+  paymentFaucetIdHex: string;
 }
 
 function errorMessage(error: unknown): string {
@@ -89,23 +102,55 @@ function needsTracking(row: ITransaction, network: string): boolean {
   return inputs !== undefined && isLiveRegistrationRow(row, network) && isNonTerminal(inputs);
 }
 
-/**
- * Do one tracker pass over the non-terminal registrations of all accounts on
- * the effective network. Does nothing when the network has no deployment.
- */
+/** Compare a row with the registry and payment faucet copied for this pass. */
+function matchesPassDeployment(row: ITransaction, registryAccountIdHex: string, paymentFaucetIdHex: string): boolean {
+  return (
+    compareAccountIds(row.secondaryAccountId ?? '', registryAccountIdHex) &&
+    compareAccountIds(row.faucetId ?? '', paymentFaucetIdHex)
+  );
+}
+
+function completedClaimRecoveryCandidate(row: ITransaction, network: string): string | undefined {
+  const inputs = registerNameInputsOf(row);
+  if (
+    isLiveRegistrationRow(row, network) &&
+    row.status === ITransactionStatus.Completed &&
+    inputs?.phase === 'failed' &&
+    inputs.failure === 'claim-failed' &&
+    inputs.claimTxId
+  ) {
+    return inputs.claimTxId;
+  }
+  return undefined;
+}
+
+/** Reconcile active registrations and recover their exact completed claims on the effective network. */
 export async function reconcileMidenNameRegistrations(deps: MidenNameTrackerDeps): Promise<void> {
+  await initBridgeConfig();
   if (!isMidenNameSupported()) return;
   const network = getEffectiveNetworkName();
-  const rows = await Repo.transactions
+  const scope = getMidenNameScope();
+  const deployment = getMidenNameDeployment(network);
+  if (getMidenNameScope() !== scope || deployment === undefined || !deployment.enabled) return;
+  const registryAccountIdHex = deployment.registryAccountIdHex;
+  const paymentFaucetIdHex = deployment.paymentFaucetIdHex;
+  const candidates = await Repo.transactions
     .where('type')
     .equals('register-name')
-    .filter(row => needsTracking(row, network))
+    .filter(row => needsTracking(row, network) || completedClaimRecoveryCandidate(row, network) !== undefined)
     .toArray();
+  if (candidates.length === 0) return;
+  await ensureSdkWasmReady();
+  if (getMidenNameScope() !== scope) return;
+  const rows = candidates.filter(row => matchesPassDeployment(row, registryAccountIdHex, paymentFaucetIdHex));
   if (rows.length === 0) return;
 
   let tip: Promise<number> | undefined;
   const context: PassContext = {
     deps,
+    assertCurrent: () => {
+      if (getMidenNameScope() !== scope) throw new MidenNameAbortedError();
+    },
     chainTip: () => {
       if (!tip) {
         tip = getChainTip();
@@ -115,13 +160,27 @@ export async function reconcileMidenNameRegistrations(deps: MidenNameTrackerDeps
         });
       }
       return tip;
-    }
+    },
+    registryAccountIdHex,
+    paymentFaucetIdHex
   };
 
   for (const row of rows) {
+    if (getMidenNameScope() !== scope) return;
     try {
-      await reconcileRow(row, context);
+      if (needsTracking(row, network)) {
+        await reconcileRow(row, context);
+      } else {
+        const claimId = completedClaimRecoveryCandidate(row, network);
+        if (!claimId) continue;
+        const claim = await Repo.transactions.where({ id: claimId }).first();
+        context.assertCurrent();
+        if (claim?.type === 'consume' && !claim.restoredFromBackup && claim.status === ITransactionStatus.Completed) {
+          await bindMidenNameClaimRegistration(row.id, claim.id, 'completed', context.assertCurrent);
+        }
+      }
     } catch (error) {
+      if (isMidenNameAbortedError(error)) return;
       console.warn(`${LOG_PREFIX} tracker step failed`, { txId: row.id, error });
     }
   }
@@ -131,8 +190,10 @@ async function sealFailed(
   rowId: string,
   expectPhase: MidenNamePhase,
   failure: MidenNameFailure,
+  context: PassContext,
   lastError?: string
 ): Promise<void> {
+  context.assertCurrent();
   await patchRegisterNameExtraInputs(
     rowId,
     { phase: 'failed', failure, ...(lastError !== undefined ? { lastError } : {}) },
@@ -144,10 +205,12 @@ async function sealDiscarded(
   rowId: string,
   expectPhase: MidenNamePhase,
   label: string,
+  context: PassContext,
   lastError?: string
 ): Promise<void> {
+  context.assertCurrent();
   const taken = await fetchMidenNameIssued(label);
-  await sealFailed(rowId, expectPhase, taken ? 'taken' : 'discarded', lastError);
+  await sealFailed(rowId, expectPhase, taken ? 'taken' : 'discarded', context, lastError);
 }
 
 async function sealExpiredIfPastReclaim(
@@ -158,18 +221,29 @@ async function sealExpiredIfPastReclaim(
   lastError?: string,
   checkTaken = true
 ): Promise<void> {
+  context.assertCurrent();
   const tip = await context.chainTip();
   if (tip <= inputs.reclaimHeight) return;
+  context.assertCurrent();
   const taken = checkTaken ? await fetchMidenNameIssued(inputs.label) : false;
-  await sealFailed(rowId, expectPhase, taken ? 'taken' : 'expired', lastError);
+  await sealFailed(rowId, expectPhase, taken ? 'taken' : 'expired', context, lastError);
 }
 
-async function hasSiblingClaimOrOwner(row: ITransaction, inputs: IRegisterNameExtraInputs): Promise<boolean> {
+async function hasSiblingClaimOrOwner(
+  row: ITransaction,
+  inputs: IRegisterNameExtraInputs,
+  context: PassContext
+): Promise<boolean> {
   const siblings = await Repo.transactions
     .where('type')
     .equals('register-name')
     .filter(other => {
-      if (other.id === row.id || !isLiveRegistrationRow(other, inputs.network)) return false;
+      if (
+        other.id === row.id ||
+        !isLiveRegistrationRow(other, inputs.network) ||
+        !matchesPassDeployment(other, context.registryAccountIdHex, context.paymentFaucetIdHex)
+      )
+        return false;
       const otherInputs = registerNameInputsOf(other);
       if (!otherInputs || otherInputs.label !== inputs.label) return false;
       const phase = phaseOf(other);
@@ -198,7 +272,7 @@ async function reconcileRow(row: ITransaction, context: PassContext): Promise<vo
       await claimDeliveryNote(row, inputs, context);
       return;
     case 'claiming':
-      await checkClaim(row, inputs);
+      await checkClaim(row, inputs, context);
       return;
     default:
       return;
@@ -218,11 +292,12 @@ async function reconcileFailedRow(
   if (awaitingVerdict(row)) return;
   const neverSubmitted = !row.mayHaveSubmitted && !row.submitEvidence?.length && row.transactionId === undefined;
   if (row.neverCommittedAt !== undefined || neverSubmitted) {
-    await sealFailed(row.id, inputs.phase, 'tx-failed', row.error);
+    await sealFailed(row.id, inputs.phase, 'tx-failed', context, row.error);
     return;
   }
 
   const state = await fetchRegistrationNoteState(inputs.registrationNoteId);
+  context.assertCurrent();
   switch (state.status) {
     case 'consumed':
     case 'pending':
@@ -233,12 +308,13 @@ async function reconcileFailedRow(
       return;
     }
     case 'discarded':
-      await sealDiscarded(row.id, inputs.phase, inputs.label, state.lastError ?? row.error);
+      await sealDiscarded(row.id, inputs.phase, inputs.label, context, state.lastError ?? row.error);
       return;
     case 'unknown':
       // The builder may not have seen the note of a submit that crossed yet: wait until it can no longer be consumed.
+      context.assertCurrent();
       if ((await context.chainTip()) > inputs.reclaimHeight) {
-        await sealFailed(row.id, inputs.phase, 'tx-failed', row.error);
+        await sealFailed(row.id, inputs.phase, 'tx-failed', context, row.error);
       }
       return;
   }
@@ -253,15 +329,21 @@ async function checkRegisterNote(
 ): Promise<void> {
   const expectPhase = inputs.phase;
   const state = prefetchedState ?? (await fetchRegistrationNoteState(inputs.registrationNoteId));
+  context.assertCurrent();
   switch (state.status) {
     case 'consumed': {
       if (await fetchMidenNameIssued(inputs.label)) {
+        context.assertCurrent();
         const owner = await fetchDomainRecordAccount(inputs.label);
-        if (
-          (owner !== null && !compareAccountIds(owner, row.accountId)) ||
-          (await hasSiblingClaimOrOwner(row, inputs))
-        ) {
-          await sealFailed(row.id, expectPhase, 'taken', state.lastError);
+        context.assertCurrent();
+        if (owner !== null && !compareAccountIds(owner, row.accountId)) {
+          await sealFailed(row.id, expectPhase, 'taken', context, state.lastError);
+          return;
+        }
+        const siblingClaim = await hasSiblingClaimOrOwner(row, inputs, context);
+        context.assertCurrent();
+        if (siblingClaim) {
+          await sealFailed(row.id, expectPhase, 'taken', context, state.lastError);
           return;
         }
         await patchRegisterNameExtraInputs(row.id, { phase: 'issued' }, { expectPhase });
@@ -271,7 +353,7 @@ async function checkRegisterNote(
       return;
     }
     case 'discarded':
-      await sealDiscarded(row.id, expectPhase, inputs.label, state.lastError);
+      await sealDiscarded(row.id, expectPhase, inputs.label, context, state.lastError);
       return;
     case 'unknown':
       return;
@@ -299,18 +381,6 @@ async function consumeRowsForNote(accountId: string, noteId: string): Promise<IT
   return [...rows.values()].filter(
     row => row.type === 'consume' && row.restoredFromBackup !== true && compareAccountIds(row.accountId, accountId)
   );
-}
-
-function claimForNote(row: ITransaction, noteId: string): IMidenNameClaimLink | undefined {
-  const inputs: Partial<IConsumeMidenNameExtraInputs> | undefined = row.extraInputs;
-  const normalized = normalizeNoteId(noteId);
-  const byNote = inputs?.midenNameClaims?.[normalized];
-  if (byNote) return byNote;
-  if ((row.noteIds?.length ?? 0) <= 1) return inputs?.midenNameClaim;
-  if (inputs?.midenNameClaim && row.noteId !== undefined && normalizeNoteId(row.noteId) === normalized) {
-    return inputs.midenNameClaim;
-  }
-  return undefined;
 }
 
 /** The id of the register row that a tagged consume row belongs to for `noteId`. */
@@ -376,6 +446,7 @@ async function markClaimOrOwned(
   completed: boolean,
   context: PassContext
 ): Promise<void> {
+  context.assertCurrent();
   if (completed) {
     await patchRegisterNameExtraInputs(
       row.id,
@@ -396,6 +467,7 @@ async function tryClaimNote(
   context: PassContext
 ): Promise<ClaimAttemptOutcome> {
   const state = deliveryNoteState(row.id, await consumeRowsForNote(row.accountId, noteId), noteId);
+  context.assertCurrent();
   switch (state.kind) {
     case 'ours':
       // A claim was queued, but the phase write did not occur (for example the realm closed).
@@ -439,6 +511,7 @@ async function claimDeliveryNote(
   }
 
   const fromBlock = inputs.deliveryScanFrom ?? inputs.builtAtBlock;
+  context.assertCurrent();
   const scan = await findRegistryDeliveryNoteIds({ accountId: row.accountId, fromBlock, label: inputs.label });
 
   let canAdvance = true;
@@ -449,6 +522,7 @@ async function claimDeliveryNote(
   }
 
   if (canAdvance && scan.scannedTo + 1 > fromBlock) {
+    context.assertCurrent();
     await patchRegisterNameExtraInputs(row.id, { deliveryScanFrom: scan.scannedTo + 1 }, { expectPhase: 'issued' });
   }
 }
@@ -514,8 +588,9 @@ async function handleClaimFailure(rowId: string, inputs: IRegisterNameExtraInput
 }
 
 /** Step 4: follow the claim consume row. */
-async function checkClaim(row: ITransaction, inputs: IRegisterNameExtraInputs): Promise<void> {
+async function checkClaim(row: ITransaction, inputs: IRegisterNameExtraInputs, context: PassContext): Promise<void> {
   const claimRow = inputs.claimTxId ? await Repo.transactions.where({ id: inputs.claimTxId }).first() : undefined;
+  context.assertCurrent();
   if (!claimRow) {
     await handleClaimFailure(row.id, inputs, 'The claim transaction is missing');
     return;

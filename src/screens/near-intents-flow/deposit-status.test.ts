@@ -1,4 +1,10 @@
 import type { IOneClickPhase } from 'lib/miden/db/types';
+import {
+  isNearIntentsDeadlinePassed,
+  isNearIntentsDepositShownExpired,
+  nearIntentsDepositDeadlineMs
+} from 'lib/one-click/expiry';
+import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 
 import {
   depositDeadlineMs,
@@ -7,7 +13,20 @@ import {
   nearIntentsTrackingOf,
   waitsForDeposit
 } from './deposit-status';
-import { NEAR_TEST_DEADLINE, nearRowFixture, nearTrackingFixture } from './testing';
+import { nearRowFixture, nearTrackingFixture } from './testing';
+
+const PHASES: IOneClickPhase[] = [
+  'depositing',
+  'pending-deposit',
+  'incomplete-deposit',
+  'known-deposit-tx',
+  'processing',
+  'arriving',
+  'delivered',
+  'refunded',
+  'failed',
+  'expired'
+];
 
 describe('nearIntentsTrackingOf', () => {
   it('reads the tracking of a row with a deposit address, else nothing', () => {
@@ -19,15 +38,13 @@ describe('nearIntentsTrackingOf', () => {
 });
 
 describe('depositDeadlineMs', () => {
-  it('takes the funding deadline, else the quote deadline, else the request deadline', () => {
-    const base = nearTrackingFixture();
-    expect(depositDeadlineMs(base)).toBe(Date.parse(NEAR_TEST_DEADLINE));
-    const noFunding = nearTrackingFixture({ fundingDeadline: undefined });
-    noFunding.quote = { ...noFunding.quote, quote: { ...noFunding.quote.quote, deadline: '2026-11-10T15:00:00Z' } };
-    expect(depositDeadlineMs(noFunding)).toBe(Date.parse('2026-11-10T15:00:00Z'));
-    noFunding.quote = { ...noFunding.quote, quote: { ...noFunding.quote.quote, deadline: undefined } };
-    expect(depositDeadlineMs(noFunding)).toBe(Date.parse(NEAR_TEST_DEADLINE));
-    expect(depositDeadlineMs(nearTrackingFixture({ fundingDeadline: 'not a date' }))).toBeNaN();
+  it('reads the one deadline that Activity also reads', () => {
+    const stored = paymentTracking();
+    const legacy = paymentTracking({ fundingDeadline: undefined });
+    const invalid = paymentTracking({ fundingDeadline: 'soon' });
+    expect(depositDeadlineMs(stored)).toBe(nearIntentsDepositDeadlineMs(stored));
+    expect(depositDeadlineMs(legacy)).toBe(nearIntentsDepositDeadlineMs(legacy));
+    expect(depositDeadlineMs(invalid)).toBeNaN();
   });
 });
 
@@ -47,5 +64,18 @@ describe('nearIntentsDepositScreenOf', () => {
   ])('maps %s (deadline passed: %s) to its screen', (phase, deadlinePassed, screen, waits) => {
     expect(nearIntentsDepositScreenOf(phase, deadlinePassed)).toEqual(screen);
     expect(waitsForDeposit(phase)).toBe(waits);
+  });
+
+  // The page decides `deadlinePassed` with `useDeadlinePassed` (`now >= deadline`, never for an unknown deadline);
+  // Activity decides it in `isNearIntentsDepositShownExpired`. Both must read Expired from the same millisecond for
+  // every phase.
+  it.each(PHASES)('agrees with Activity at the deadline for phase %s', phase => {
+    const tracking = paymentTracking({ phase });
+    const deadline = depositDeadlineMs(tracking);
+    for (const now of [deadline - 1, deadline, deadline + 1]) {
+      const screen = nearIntentsDepositScreenOf(phase, isNearIntentsDeadlinePassed(deadline, now));
+      const pageExpired = screen.kind === 'address' && screen.state === 'expired';
+      expect(pageExpired).toBe(isNearIntentsDepositShownExpired(tracking, now));
+    }
   });
 });

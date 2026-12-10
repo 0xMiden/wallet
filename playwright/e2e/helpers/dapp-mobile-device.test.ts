@@ -362,6 +362,8 @@ describe('the iOS device', () => {
 
 describe('iOS native typing', () => {
   const describe_ = ['sim-a', 'ui', 'describe-all', '--udid', 'sim-a', '--api', 'axbridge'];
+  const axTimeout =
+    "The simulator's accessibility service did not answer within the query's 10.0s timeout, 10.0s into the read; retry the read.";
 
   /** A simulated keyboard: shift toggles case, numbers and letters switch layouts, a letter leaves the mode as is. */
   function simulatedKeyboard(
@@ -403,6 +405,35 @@ describe('iOS native typing', () => {
       keyboardVisible: true,
       keyboardTop: 471
     });
+  });
+
+  it('retries a timed-out iOS accessibility read before tapping the fresh key', async () => {
+    const calls: string[][] = [];
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      if (calls.length === 1) throw new Error(axTimeout);
+      return iosTypingTree('upper');
+    };
+    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+
+    await expect(device.typeText('A', 'N')).resolves.toBeUndefined();
+
+    expect(calls).toEqual([describe_, describe_, ['sim-a', 'ui', 'tap', '--udid', 'sim-a', '281', '725']]);
+  });
+
+  it.each([
+    ['repeated timeout', axTimeout, [describe_, describe_]],
+    ['other error', 'idb companion disconnected', [describe_]]
+  ])('does not tap a key after a %s', async (_label, message, expectedCalls) => {
+    const calls: string[][] = [];
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      throw new Error(message);
+    };
+    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+
+    await expect(device.typeText('A', 'N')).rejects.toThrow(message);
+    expect(calls).toEqual(expectedCalls);
   });
 
   it('re-reads a keyboard that is still switching to lowercase before it gives up on a key', async () => {
@@ -469,6 +500,47 @@ describe('iOS native typing', () => {
     ]);
     expect(keyboard.calls.at(-1)).toEqual(describe_);
     expect(keyboard.typed()).toBe('N');
+  });
+
+  it('waits for the editing field to reappear before tapping the next iOS key', async () => {
+    const calls: string[][] = [];
+    const snapshots = [
+      iosTypingTree('upper'),
+      JSON.stringify([IOS_SCREEN, IOS_HOST, IOS_DONE, IOS_KEYBOARD, ...iosKeys('lower')]),
+      iosTypingTree('lower')
+    ];
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      return args.includes('describe-all') ? (snapshots.shift() ?? '') : '';
+    };
+    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+
+    await expect(device.typeText('A', 'Na')).resolves.toBeUndefined();
+
+    const lowerA = iosKeys('lower').find(key => key.AXLabel === 'a');
+    const tap = ['sim-a', 'ui', 'tap', '--udid', 'sim-a'];
+    expect(calls).toEqual([
+      describe_,
+      [...tap, '281', '725'],
+      describe_,
+      describe_,
+      [...tap, ...center(lowerA?.frame)]
+    ]);
+  });
+
+  it.each([0, 2])('types nothing when %i editing fields remain in the iOS accessibility tree', async fieldCount => {
+    const calls: string[][] = [];
+    const fields = Array.from({ length: fieldCount }, (_, index) =>
+      iosEditing(`Input ${index}`, { x: 16, y: 302 + index * 33, width: 370, height: 33 })
+    );
+    const run: IdbRun = async (udid, args) => {
+      calls.push([udid, ...args]);
+      return JSON.stringify([IOS_SCREEN, ...fields, IOS_HOST, IOS_DONE, IOS_KEYBOARD, ...iosKeys('upper')]);
+    };
+    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+
+    await expect(device.typeText('A', 'N')).rejects.toThrow('iOS keyboard has no unique editing field');
+    expect(calls).toEqual([describe_, describe_, describe_, describe_]);
   });
 
   it('types nothing while the software keyboard is off screen', async () => {

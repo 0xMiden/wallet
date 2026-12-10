@@ -16,7 +16,7 @@ import type { UsdcxSourceChain } from 'lib/usdcx/constant';
 import { BridgeRoute } from 'screens/send-flow/types';
 
 import { RELAY_ROUTES_BY_COST } from './deposit-routes';
-import { NATIVE_TOKEN_ADDRESS, sourceTokenDecimalsOf } from './deposit-screen-helpers';
+import { NATIVE_TOKEN_ADDRESS, pendingEstimateRoutesOf, sourceTokenDecimalsOf } from './deposit-screen-helpers';
 import type { DepositToken, OfferedErc20 } from './deposit-token';
 import { pricedFeesOf, type RelayArrivalPricing } from './relay-arrival-fee';
 import type { RelayRoute } from './relay-deposit-record';
@@ -195,7 +195,7 @@ export function useRelayFees({
     source: relaySource?.address,
     active: estimateActive,
     estimateCalls: relayEstimateCalls,
-    pendingRoutes: circleEstimate.pending ? [...epochLock.pendingRoutes, 'usdcx'] : epochLock.pendingRoutes
+    pendingRoutes: pendingEstimateRoutesOf(circleEstimate.pending, epochLock.pendingRoutes)
   });
   const arrivalFees = pricedFeesOf(pendingDeposit, arrivalPricing);
   const arrivalCircleBurn = arrivalFees?.circleBurn;
@@ -231,10 +231,9 @@ export function useRelayFees({
         reserveUnits: relayReserves[feeRoute],
         relays: relayCountOf(feeRoute, sourceTokenAddress),
         texts: relayFeeTexts,
-        prepared: arrivalFees?.route === feeRoute ? arrivalFees.fee : undefined,
-        preparedAmountChangedText: feeRoute === 'usdcx' ? t('depositFlowTermsChanged') : undefined
+        prepared: arrivalFees?.route === feeRoute ? arrivalFees.fee : undefined
       }),
-    [arrivalFees, feeTokenDecimals, gasMode, relayFeeTexts, relayReserves, sourceTokenAddress, t]
+    [arrivalFees, feeTokenDecimals, gasMode, relayFeeTexts, relayReserves, sourceTokenAddress]
   );
 
   return {

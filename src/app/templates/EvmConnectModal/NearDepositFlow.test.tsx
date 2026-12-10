@@ -30,7 +30,8 @@ jest.mock('react-i18next', () => ({
     t: (key: string, params?: Record<string, string>) => (params ? `${key} ${JSON.stringify(params)}` : key)
   })
 }));
-jest.mock('lib/miden/front', () => ({ useAccount: () => ({ publicKey: 'miden-account' }) }));
+let mockPublicKey = 'miden-account';
+jest.mock('lib/miden/front', () => ({ useAccount: () => ({ publicKey: mockPublicKey }) }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'mainnet',
   getEffectiveRpcUrl: () => 'https://rpc.test'
@@ -47,7 +48,8 @@ jest.mock('lib/one-click/tracking', () => ({ persistNearIntentsDeposit: jest.fn(
 let mockMobile = false;
 jest.mock('lib/platform', () => ({ isExtension: () => false, isMobile: () => mockMobile }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
-jest.mock('app/layouts/page-active', () => ({ usePageActive: () => true }));
+let mockPageActive = true;
+jest.mock('app/layouts/page-active', () => ({ usePageActive: () => mockPageActive }));
 let mockClipboard: { value: string; type?: string } | Error = { value: '', type: 'text/plain' };
 jest.mock('@capacitor/clipboard', () => ({
   Clipboard: {
@@ -323,6 +325,8 @@ beforeEach(() => {
   mockCap = { state: 'none' };
   mockExpired = false;
   mockMobile = false;
+  mockPublicKey = 'miden-account';
+  mockPageActive = true;
   mockBackHandler = undefined;
   amountProps = undefined;
   reviewProps = undefined;
@@ -630,6 +634,60 @@ describe('NearDepositFlow review and slide', () => {
     expect(reviewProps?.confirmDisabled).toBe(false);
   });
 
+  it('ends a submit when the account changes while the deposit quote is out, and frees the review', async () => {
+    const view = toReview();
+    let answer: (value: OneClickQuoteResponse) => void = () => undefined;
+    jest.mocked(requestOneClickQuote).mockReturnValue(new Promise(resolve => (answer = resolve)));
+    fireEvent.click(screen.getByRole('button', { name: 'slide' }));
+    expect(reviewProps?.confirmDisabled).toBe(true);
+    const resetKey = reviewProps?.confirmResetKey;
+    const [, , , , signal] = jest.mocked(requestOneClickQuote).mock.calls[0] ?? [];
+
+    mockPublicKey = 'other-account';
+    view.rerender(<NearDepositFlow {...props()} />);
+    await act(async () => {
+      answer(quote(SOL_REFUND, false));
+    });
+
+    expect(persistNearIntentsDeposit).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('near-deposit-submit-failed')).not.toBeInTheDocument();
+    expect(reviewProps?.confirmDisabled).toBe(false);
+    // The slide is put back: a completed slide takes no second confirmation until its reset key changes.
+    expect(reviewProps?.confirmResetKey).not.toBe(resetKey);
+    expect(signal?.aborted).toBe(true);
+    // The back works again: the review is not a dead end.
+    act(() => {
+      mockBackHandler?.();
+    });
+    expect(screen.getByTestId('header')).toHaveTextContent('depositFlowTitle');
+  });
+
+  it('ends a submit when another page covers the flow while the deposit quote is out', async () => {
+    const view = toReview();
+    let answer: (value: OneClickQuoteResponse) => void = () => undefined;
+    jest.mocked(requestOneClickQuote).mockReturnValue(new Promise(resolve => (answer = resolve)));
+    jest.mocked(persistNearIntentsDeposit).mockResolvedValue('row 1');
+    fireEvent.click(screen.getByRole('button', { name: 'slide' }));
+    const resetKey = reviewProps?.confirmResetKey;
+    const [, , , , signal] = jest.mocked(requestOneClickQuote).mock.calls[0] ?? [];
+
+    mockPageActive = false;
+    view.rerender(<NearDepositFlow {...props()} />);
+    await act(async () => {
+      answer(quote(SOL_REFUND, false));
+    });
+
+    expect(persistNearIntentsDeposit).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(signal?.aborted).toBe(true);
+    // Back on screen, the slide can run again: it is enabled and put back.
+    mockPageActive = true;
+    view.rerender(<NearDepositFlow {...props()} />);
+    expect(reviewProps?.confirmDisabled).toBe(false);
+    expect(reviewProps?.confirmResetKey).not.toBe(resetKey);
+  });
+
   it('refuses a second slide and the back while a submit is out, and says a failed save', async () => {
     toReview();
     let answer: (value: OneClickQuoteResponse) => void = () => undefined;
@@ -725,9 +783,15 @@ describe('NearDepositFlow hand-over', () => {
     expect(
       routeSheetProps?.routes.map(option => [option.id, option.best, option.fastest, option.selected, option.fee])
     ).toEqual([
-      ['usdcx', true, false, false, undefined],
-      ['epoch', false, true, false, undefined],
-      ['near-intents', false, false, true, { kind: 'amount', value: { amount: 40_000_000n, decimals: 6 } }]
+      // Only NEAR Intents has a quote here, so only its row has an amount and a fee; the relay rows follow it.
+      ['near-intents', true, false, true, { kind: 'amount', value: { amount: 40_000_000n, decimals: 6 } }],
+      ['usdcx', false, false, false, undefined],
+      ['epoch', false, true, false, undefined]
+    ]);
+    expect(routeSheetProps?.routes.map(option => [option.id, option.received, option.less])).toEqual([
+      ['near-intents', { amount: 1_960_000n, decimals: 6 }, undefined],
+      ['usdcx', undefined, undefined],
+      ['epoch', undefined, undefined]
     ]);
     expect(routeSheetProps).toMatchObject({ receivedSymbol: 'USDCx', feeSymbol: 'USDC' });
 
@@ -737,7 +801,7 @@ describe('NearDepositFlow hand-over', () => {
     expect(onRelay).toHaveBeenCalledWith({ pairId: '1:CIRCLE_USDC', amount: '2', route: 'epoch' });
   });
 
-  it('gives Agglayer no fee in the route sheet', () => {
+  it('gives a relay route no amount and no fee in the route sheet, Agglayer too', () => {
     const pairs: DepositPairs = {
       ...PAIRS,
       pairs: PAIRS.pairs.map(pair =>
@@ -746,7 +810,12 @@ describe('NearDepositFlow hand-over', () => {
           : { ...pair, relay: { ...pair.relay, routes: ['agglayer'] } }
       )
     };
-    render(<NearDepositFlow {...props({ pairs, initialPairId: '1:CIRCLE_USDC', initialAmount: '' })} />);
-    expect(routeSheetProps?.routes[0]).toMatchObject({ id: 'agglayer', fee: { kind: 'none' }, received: undefined });
+    // An amount is typed and NEAR Intents has no quote yet: the flow knows the numbers of no route.
+    mockQuote = { loading: true, request: request(RELAY), amountUnits: 2_000_000n };
+    render(<NearDepositFlow {...props({ pairs, initialPairId: '1:CIRCLE_USDC' })} />);
+    const agglayer = routeSheetProps?.routes.find(option => option.id === 'agglayer');
+    expect(agglayer).toBeDefined();
+    expect(agglayer?.received).toBeUndefined();
+    expect(agglayer?.fee).toBeUndefined();
   });
 });

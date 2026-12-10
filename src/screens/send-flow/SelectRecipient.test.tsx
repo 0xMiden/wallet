@@ -1,9 +1,11 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MotionConfig } from 'framer-motion';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
+import { Drawer, DrawerContent, DrawerTitle } from 'lib/ui/drawer';
 
 import type { BridgeNetwork } from './bridge-networks';
 import type { NetworkOption } from './NetworkField';
@@ -83,27 +85,90 @@ describe('SelectRecipient', () => {
     expect(title).toHaveClass('text-title-tab');
     expect(screen.getByTestId('send-recipient-input')).toHaveClass('text-hero-name');
 
-    // The row used to be a sideways scroller bleeding past the page margin. A horizontally
-    // scrollable element is the handler for a sideways pan, so it — not HomeSwipeContainer — took
-    // the swipe, and the Send pane could no longer be swiped to the next tab; the bleed also let
-    // the column be dragged out from under its own title. Scan QR code goes to a second line
-    // instead.
+    // The row used to be a sideways scroller bleeding past the page margin, and the bleed let the
+    // column be dragged out from under its own title. Scan QR code goes to a second line instead.
     const pills = screen.getByTestId('send-address-book').parentElement;
     expect(pills).toHaveClass('flex-wrap');
     expect(pills?.className).not.toMatch(/overflow-x-|-mx-/);
   });
 
-  it('hides the network selector before an address is entered', () => {
-    renderRecipient();
+  // Focus returns in a microtask after the panel closes; the panel's exit animates, as it does in
+  // the app. A case per dropdown, so cleanup clears the floating portals between mounts.
+  describe('command dropdown anchors', () => {
+    const anchors: Record<string, HTMLElement | null> = {};
+    // One drawer per case: two modal focus managers mounted together fight over the return in jsdom.
+    const Harness: React.FC<{ paste: boolean; target: 'book' | 'scan' }> = ({ paste, target }) => {
+      const addressBookAnchorRef = React.useRef<HTMLElement>(null);
+      const scanAnchorRef = React.useRef<HTMLElement>(null);
+      React.useEffect(() => {
+        anchors.book = addressBookAnchorRef.current;
+        anchors.scan = scanAnchorRef.current;
+      });
+      const [open, setOpen] = React.useState(false);
+      const anchorRef = target === 'book' ? addressBookAnchorRef : scanAnchorRef;
+      return (
+        <MotionConfig reducedMotion="never">
+          <FlowPresentationProvider value="command">
+            <SelectRecipient
+              {...baseRecipientProps({
+                onPaste: paste ? jest.fn() : undefined,
+                onScan: () => setOpen(true),
+                onAddressBook: () => setOpen(true),
+                addressBookAnchorRef,
+                scanAnchorRef
+              })}
+            />
+            <Drawer open={open} onOpenChange={next => !next && setOpen(false)} anchorRef={anchorRef}>
+              <DrawerContent>
+                <DrawerTitle>{target}</DrawerTitle>
+                <button>inside</button>
+              </DrawerContent>
+            </Drawer>
+          </FlowPresentationProvider>
+        </MotionConfig>
+      );
+    };
 
-    expect(screen.queryByTestId('send-network-options')).not.toBeInTheDocument();
+    it.each([
+      ['with Paste mounted, the scan dropdown', true, 'scanQrTitle', 'scan'],
+      ['with Paste mounted, the address-book dropdown', true, 'addressBook', 'book'],
+      ['with no Paste, the scan dropdown', false, 'scanQrTitle', 'scan']
+    ] as const)('returns Escape focus to its own pill: %s', async (_label, paste, name, target) => {
+      render(<Harness paste={paste} target={target} />);
+      const pill = screen.getByRole('button', { name });
+      expect(anchors[target]).toBe(pill);
+      pill.focus();
+      fireEvent.click(pill);
+      const dlg = await screen.findByRole('dialog', { name: target });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'inside' })).toHaveFocus());
+      fireEvent.keyDown(dlg, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: target })).toBeNull());
+      await waitFor(() => expect(pill).toHaveFocus());
+    });
   });
 
-  it('hides the placeholder while the recipient field is focused, as the other text fields do', () => {
+  it('hands the add-contact dropdown the add-to-contacts pill', () => {
+    const addContactAnchorRef = React.createRef<HTMLElement>();
+    renderRecipient({
+      address: MIDEN_ADDRESS,
+      isValidAddress: true,
+      canAddContact: true,
+      onAddContact: jest.fn(),
+      addContactAnchorRef
+    });
+    expect(addContactAnchorRef.current).toBe(screen.getByRole('button', { name: 'addToContactsPrompt' }));
+  });
+
+  it('keeps the prompt while the recipient field is focused, with a blinking caret before it while empty', () => {
     renderRecipient({ onScan: jest.fn() });
     const field = screen.getByTestId('send-recipient-input');
-    expect(field).toHaveClass('focus:placeholder:text-transparent');
+    expect(field).not.toHaveClass('focus:placeholder:text-transparent');
     expect(field).toHaveAttribute('placeholder');
+    // Idle and empty: a decorative caret sits before the prompt.
+    expect(document.querySelector('span[aria-hidden="true"].bg-accent-send')).toBeInTheDocument();
+    // Focused and still empty, it stays: iOS draws no caret over a placeholder.
+    fireEvent.focus(field);
+    expect(document.querySelector('span[aria-hidden="true"].bg-accent-send')).toBeInTheDocument();
   });
 
   it('uses the chain-aware address placeholder and leaves unknown recipients plain', () => {
@@ -113,20 +178,25 @@ describe('SelectRecipient', () => {
     // be English literals held in a `const`, which `lint:i18n` cannot see (it only reads JSX).
     expect(screen.getByTestId('send-recipient-input')).toHaveAttribute('placeholder', 'sendRecipientPlaceholder');
     expect(screen.queryByTestId('send-recipient-avatar')).not.toBeInTheDocument();
-    expect(screen.queryByText('scanQrTitle')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'scanQrTitle' })).not.toBeInTheDocument();
   });
 
   it('shows Scan QR code with extracted icons and compact action pills while the address field is empty', () => {
     renderRecipient({ onScan: jest.fn() });
 
-    expect(screen.getByText('scanQrTitle')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'scanQrTitle' })).toBeInTheDocument();
     expect(screen.getByTestId('send-address-book-icon')).toBeInTheDocument();
-    expect(screen.getByTestId('send-scan-icon')).toBeInTheDocument();
+    expect(screen.getByTestId('send-scan')).toBeInTheDocument();
     // Both pills are the app's shared Pill, so they are the same height, padding and type
     // scale as every other chip (the network chip beside them included).
-    for (const label of ['addressBook', 'scanQrTitle']) {
-      expect(screen.getByText(label).closest('button')).toHaveClass('h-8', 'px-3', 'rounded-full', 'text-pill');
-    }
+    expect(screen.getByText('addressBook').closest('button')).toHaveClass('h-8', 'px-3', 'rounded-full', 'text-pill');
+    // Scan is the same pill with only its QR icon, named for assistive tech by its label.
+    expect(screen.getByRole('button', { name: 'scanQrTitle' })).toHaveClass(
+      'h-8',
+      'aspect-square',
+      'px-0',
+      'rounded-full'
+    );
   });
 
   it('shows the saved contact identity when a recipient name is provided', () => {
@@ -139,6 +209,21 @@ describe('SelectRecipient', () => {
 
     expect(screen.getByText('Charlie')).toBeInTheDocument();
     expect(screen.getByTestId('send-recipient-avatar')).toHaveTextContent('C');
+    expect(screen.getByTestId('send-recipient-input')).toHaveClass('text-body-sm');
+    expect(screen.getByTestId('send-recipient-input')).toHaveValue(ETH_ADDRESS);
+  });
+
+  it('keeps a typed Miden Name primary and shows its resolved destination below it', () => {
+    renderRecipient({
+      address: 'alice.miden',
+      recipientName: 'alice.miden',
+      resolvedAddress: MIDEN_ADDRESS,
+      isValidAddress: true
+    });
+    expect(screen.getByTestId('send-recipient-input')).toHaveValue('alice.miden');
+    expect(screen.getByTestId('send-recipient-input')).toHaveClass('text-hero-name');
+    expect(screen.queryByTestId('send-recipient-name')).not.toBeInTheDocument();
+    expect(screen.getByTestId('send-resolved-address')).toHaveTextContent(MIDEN_ADDRESS);
   });
 
   it('shows the only bridge network as a fact rather than a lone selectable chip', () => {
@@ -164,10 +249,40 @@ describe('SelectRecipient', () => {
     }
   });
 
-  it('hides the network selector for an incomplete EVM address', () => {
-    renderRecipient({ address: '0x1234', isValidAddress: false, chain: 'ethereum' });
+  it.each(['', '0x1234'])('defaults to Miden before the recipient address is valid (%j)', address => {
+    const networks: NetworkOption[] = [...mockBridgeNetworks, { id: 'solana', name: 'Solana', kind: 'solana' }];
+    const props = renderRecipient({ address, isValidAddress: false, chain: address ? 'ethereum' : 'miden', networks });
 
-    expect(screen.queryByTestId('send-network-options')).not.toBeInTheDocument();
+    const picker = screen.getByRole('button', { name: 'miden' });
+    fireEvent.click(picker);
+    expect(screen.getByTestId('send-network-miden')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('send-network-sepolia')).toHaveTextContent('Sepolia');
+    expect(screen.queryByTestId('send-network-solana')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('send-network-solana'));
+
+    expect(props.onSelectNetwork).toHaveBeenCalledWith('solana');
+    expect(screen.getByTestId('send-recipient-confirm')).toBeDisabled();
+  });
+
+  it('offers Miden after a cross-chain network has been selected', () => {
+    const props = renderRecipient({ network: 'sepolia' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sepolia' }));
+    expect(screen.getByTestId('send-network-sepolia')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('send-network-miden'));
+
+    expect(props.onSelectNetwork).toHaveBeenCalledWith('miden');
+  });
+
+  it('offers only EVM networks for a valid EVM recipient', () => {
+    const networks: NetworkOption[] = [...mockBridgeNetworks, { id: 'solana', name: 'Solana', kind: 'solana' }];
+    renderRecipient({ address: ETH_ADDRESS, isValidAddress: true, chain: 'ethereum', networks });
+
+    fireEvent.click(screen.getByTestId('send-network-picker'));
+    expect(screen.getByTestId('send-network-sepolia')).toBeInTheDocument();
+    expect(screen.queryByTestId('send-network-miden')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('send-network-solana')).not.toBeInTheDocument();
+    expect(screen.getByTestId('send-recipient-confirm')).toBeDisabled();
   });
 
   it('enables EVM confirmation once the network is set', () => {
@@ -188,6 +303,7 @@ describe('SelectRecipient', () => {
 
     expect(screen.getByTestId('send-network-solana')).toHaveTextContent('Solana');
     expect(screen.queryByTestId('send-network-picker')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('send-network-sepolia')).not.toBeInTheDocument();
     expect(screen.getByTestId('send-recipient-confirm')).toBeEnabled();
   });
 
@@ -201,7 +317,8 @@ describe('SelectRecipient', () => {
     renderRecipient({ address: SOLANA_ADDRESS, isValidAddress: false, error: 'recipientNetworkUnsupported' });
 
     expect(screen.getByText('recipientNetworkUnsupported')).toBeInTheDocument();
-    expect(screen.queryByTestId('send-network-options')).not.toBeInTheDocument();
+    expect(screen.getByTestId('send-network-options')).toBeInTheDocument();
+    expect(screen.getByTestId('send-recipient-confirm')).toBeDisabled();
   });
 
   it('shows Miden as the network for a valid Miden recipient', () => {
@@ -566,7 +683,7 @@ describe('SelectRecipient user-visible errors', () => {
         <Owner />
       </MotionConfig>
     );
-    fireEvent.click(screen.getByTestId('send-scan-icon').closest('button')!);
+    fireEvent.click(screen.getByTestId('send-scan'));
     await settleMotion();
     expect(screen.getByText('cameraPermissionDenied')).toBeVisible();
 
@@ -606,5 +723,35 @@ describe('SelectRecipient user-visible errors', () => {
 
     expect(screen.queryByText('invalidMidenAccountId')).not.toBeInTheDocument();
     expect(reportUserVisibleError).not.toHaveBeenCalled();
+  });
+});
+
+// The idle caret blinks on the compositor: one animation for as long as the caret is shown.
+describe('SelectRecipient idle caret', () => {
+  const originalAnimate = HTMLElement.prototype.animate;
+  const cancel = jest.fn();
+  const animate = jest.fn(() => ({ cancel }) as unknown as Animation);
+
+  beforeEach(() => {
+    animate.mockClear();
+    cancel.mockClear();
+    HTMLElement.prototype.animate = animate;
+  });
+  afterEach(() => {
+    HTMLElement.prototype.animate = originalAnimate;
+  });
+
+  it('starts one blink however often the empty field re-renders, and stops it once an address is typed', () => {
+    const props = baseRecipientProps();
+    const { rerender } = render(<SelectRecipient {...props} />);
+    rerender(<SelectRecipient {...props} />);
+    rerender(<SelectRecipient {...props} />);
+    rerender(<SelectRecipient {...props} />);
+
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(cancel).not.toHaveBeenCalled();
+
+    rerender(<SelectRecipient {...props} address="m" />);
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });
