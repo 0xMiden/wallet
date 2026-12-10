@@ -117,9 +117,9 @@ public final class AppGroupRedPacketStore {
 
     func packetForInsertion(
         _ packet: StagedRedPacket,
-        now _: TimeInterval = Date().timeIntervalSince1970
+        now: TimeInterval = Date().timeIntervalSince1970
     ) -> StagedRedPacket? {
-        packet
+        listActive(now: now).first { $0 == packet }
     }
 
     public func remove(id: String, now: TimeInterval = Date().timeIntervalSince1970) {

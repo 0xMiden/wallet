@@ -447,12 +447,13 @@ public final class MessagesViewController: MSMessagesAppViewController {
         headline: String,
         slotsLabel: String
     ) {
-        guard let conversation = activeConversation,
-              let packet = store.packetForInsertion(stagedPacket),
-              let shareUrl = URL(string: packet.shareUrl)
-        else {
+        guard let conversation = activeConversation else { return }
+        guard let packet = store.packetForInsertion(stagedPacket) else {
+            stagedPackets = store.listActive()
+            rebuildUI(for: conversation)
             return
         }
+        guard let shareUrl = URL(string: packet.shareUrl) else { return }
 
         let session = conversation.selectedMessage?.session ?? MSSession()
         let message = MSMessage(session: session)
