@@ -3462,6 +3462,48 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       expect(storedRule()).toMatchObject({ status: 'paused', snoozed_until: null });
     });
 
+    it('applies a full rule snapshot after a partial mutation at the same revision', async () => {
+      const { auth, rule, sendRule, storedRule } = await setupRule();
+      const snooze = await req(
+        'POST',
+        `${rulePath}/snooze`,
+        { durationMs: 60_000, clientRevision: 3 },
+        auth.accessToken
+      );
+      expect(snooze.status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'active', snoozed_until: nowMs + 60_000 });
+
+      const paused = { ...rule, status: 'paused', clientRevision: 3 };
+      expect((await sendRule(paused)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'paused' });
+      expect((await sendRule({ ...paused, status: 'active' })).status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'paused' });
+    });
+
+    it('snoozes a remote-only rule for the current inbox arm and rejects an older arm', async () => {
+      const { auth, storedRule } = await setupRule('active', 4, 3);
+      const snoozeFromInbox = (expectedArmRevision: number) =>
+        req('POST', `${rulePath}/snooze`, { durationMs: 60_000, expectedArmRevision }, auth.accessToken);
+
+      await snoozeFromInbox(2);
+      expect(storedRule()).toMatchObject({ snoozed_until: null });
+      expect((await snoozeFromInbox(3)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ snoozed_until: nowMs + 60_000 });
+    });
+
+    it('keeps an explicit snooze bundled with a newer threshold arm', async () => {
+      const { rule, sendRule, storedRule } = await setupRule();
+      const newerRule = {
+        ...rule,
+        params: { ...rule.params, targetPrice: '120000' },
+        clientRevision: 3,
+        armRevision: 2,
+        snoozedUntilMs: nowMs + 60_000
+      };
+      expect((await sendRule(newerRule)).status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'active', snoozed_until: nowMs + 60_000 });
+    });
+
     it('returns the fired arm revision with the inbox event', async () => {
       const { auth } = await setupRule('active', 4, 3);
       const evaluation = await evaluateActiveRules(
