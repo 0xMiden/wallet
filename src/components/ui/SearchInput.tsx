@@ -1,4 +1,4 @@
-import React, { FC, ChangeEvent, KeyboardEvent, MutableRefObject, RefObject, useCallback, useRef } from 'react';
+import React, { FC, ChangeEvent, KeyboardEvent, MutableRefObject, RefObject, useRef } from 'react';
 
 import classNames from 'clsx';
 
@@ -43,30 +43,24 @@ export const SearchInput: FC<SearchInputProps> = ({
 }) => {
   const internalRef = useRef<HTMLInputElement | null>(null);
 
-  const setMergedInputRef = useCallback(
-    (node: HTMLInputElement | null) => {
-      internalRef.current = node;
-      if (externalInputRef && 'current' in externalInputRef) {
-        (externalInputRef as MutableRefObject<HTMLInputElement | null>).current = node;
-      }
-    },
-    [externalInputRef]
-  );
+  const inputRef = externalInputRef ?? internalRef;
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.keyCode === 229) return;
     if (e.key === 'Enter' && onSubmit) {
       e.preventDefault();
       onSubmit();
     } else if (e.key === 'Escape' && onEscape) {
-      e.preventDefault();
       e.stopPropagation();
+      if (e.nativeEvent.isComposing) return;
+      e.preventDefault();
       onEscape();
     }
   };
 
   const handleClear = () => {
     onChange('');
-    internalRef.current?.focus();
+    inputRef.current?.focus();
   };
 
   return (
@@ -87,7 +81,7 @@ export const SearchInput: FC<SearchInputProps> = ({
         className={classNames('pointer-events-none absolute shrink-0 text-muted', size === 'sm' ? 'left-3' : 'left-4')}
       />
       <input
-        ref={setMergedInputRef}
+        ref={inputRef}
         type="text"
         data-testid={dataTestId}
         data-command-escape-handled={onEscape ? 'true' : undefined}
