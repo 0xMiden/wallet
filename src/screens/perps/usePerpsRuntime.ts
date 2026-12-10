@@ -122,10 +122,7 @@ function usePerpsRuntimeInternal({
   const perpsConfig = selectPerpsConfig(snapshot);
   const hasPerpsConfig = Boolean(perpsConfig);
   const burners = usePerpsStore(state => state.burners);
-  const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
-  const hasAnyExposure = usePerpsStore(state => state.hasAnyExposure);
-  const hasRestoredBurners = usePerpsStore(state => state.hasRestoredBurners);
-  const shouldListBurners = !publicOnly || Boolean(acceptedTermsVersion || hasAnyExposure || hasRestoredBurners);
+  const shouldListBurners = !publicOnly;
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
   const burnersKey = useMemo(() => burners.map(b => `${b.index}:${b.address.toLowerCase()}`).join(','), [burners]);
 
@@ -168,7 +165,7 @@ function usePerpsRuntimeInternal({
 
   const refreshSnapshot = useCallback(
     async (burnerIndex?: number) => {
-      if (!infoClient || !accountPublicKey) return;
+      if (publicOnly || !infoClient || !accountPublicKey) return;
       const store = usePerpsStore.getState();
       const targetIndex = burnerIndex ?? store.activeBurnerIndex;
       const burner = store.burners.find(b => b.index === targetIndex);
@@ -192,7 +189,7 @@ function usePerpsRuntimeInternal({
         latestStore.applyBurnerSnapshot(result.snapshot);
       }
     },
-    [accountPublicKey, infoClient]
+    [accountPublicKey, infoClient, publicOnly]
   );
 
   useEffect(() => {
@@ -289,10 +286,10 @@ function usePerpsRuntimeInternal({
 
   // Hydrate snapshots for all listed burners once Vault returns the burner list or a new burner is added.
   useEffect(() => {
-    if (!infoClient || !accountPublicKey || !burnersKey) return;
+    if (publicOnly || !infoClient || !accountPublicKey || !burnersKey) return;
     const indices = burnersKey.split(',').map(entry => Number(entry.split(':')[0]));
     void Promise.allSettled(indices.map(idx => refreshSnapshot(idx)));
-  }, [accountPublicKey, burnersKey, infoClient, refreshSnapshot]);
+  }, [accountPublicKey, burnersKey, infoClient, publicOnly, refreshSnapshot]);
 
   // Refresh the active burner snapshot whenever the user switches to a different trading address.
   const prevAccountPublicKeyRef = useRef<string>(accountPublicKey);
@@ -305,9 +302,9 @@ function usePerpsRuntimeInternal({
     }
     if (prevActiveBurnerRef.current === activeBurnerIndex) return;
     prevActiveBurnerRef.current = activeBurnerIndex;
-    if (!infoClient || !accountPublicKey || burners.length === 0) return;
+    if (publicOnly || !infoClient || !accountPublicKey || burners.length === 0) return;
     void refreshSnapshot(activeBurnerIndex);
-  }, [accountPublicKey, activeBurnerIndex, burners.length, infoClient, refreshSnapshot]);
+  }, [accountPublicKey, activeBurnerIndex, burners.length, infoClient, publicOnly, refreshSnapshot]);
 
   // Reconcile pending funding transfers and CLOID order journals on mount, burner changes, and interval.
   useEffect(() => {

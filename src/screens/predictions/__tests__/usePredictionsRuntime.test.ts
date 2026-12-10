@@ -417,7 +417,8 @@ describe('usePredictionsRuntime', () => {
           new Promise(resolve => {
             resolveBurnersB = resolve;
           })
-      );
+      )
+      .mockResolvedValueOnce([{ index: 0, address: '0x2222222222222222222222222222222222222222' }]);
 
     active = true;
     const switchHook = renderHook(() => usePredictionsRuntime(), {
@@ -643,5 +644,73 @@ describe('usePredictionsRuntime', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('fetches public markets without accountPublicKey in publicOnly mode while suppressing burner listing, snapshot hydration/polling, and order reconciliation', async () => {
+    jest.useFakeTimers();
+    try {
+      mockAccountPublicKey = '';
+      const hydratePrefsSpy = jest.spyOn(usePredictionsStore.getState(), 'hydratePrefs');
+      const emptyAcctHook = renderHook(() => usePredictionsRuntime({ publicOnly: true }));
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+      expect(hydratePrefsSpy).not.toHaveBeenCalled();
+      hydratePrefsSpy.mockRestore();
+      expect(mockListBurners).not.toHaveBeenCalled();
+      expect(mockFetchCh).not.toHaveBeenCalled();
+      expect(mockReconcilePendingOrders).not.toHaveBeenCalled();
+      emptyAcctHook.unmount();
+
+      jest.clearAllMocks();
+      mockAccountPublicKey = 'mid1acct';
+      act(() => {
+        usePredictionsStore.setState({
+          loaded: true,
+          acceptedTermsVersion: '1',
+          hasAnyExposure: true,
+          hasRestoredBurners: true,
+          burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+          activeBurnerIndex: 0,
+          burnerSnapshots: {}
+        });
+      });
+
+      const optedInPublicHook = renderHook(() => usePredictionsRuntime({ publicOnly: true, skipAlerts: true }));
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        await optedInPublicHook.result.current.refreshSnapshot(0, undefined, { force: true });
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+      });
+
+      expect(mockFetchMarkets.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(mockListBurners).not.toHaveBeenCalled();
+      expect(mockFetchCh).not.toHaveBeenCalled();
+      expect(mockFetchSpot).not.toHaveBeenCalled();
+      expect(mockReconcilePendingOrders).not.toHaveBeenCalled();
+      optedInPublicHook.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('defers predictionsListBurners when PageActiveContext is false across account switches until active', async () => {
+    let isActive = false;
+    const Wrapper = ({ active, children }: { active: boolean; children: React.ReactNode }) =>
+      React.createElement(PageActiveContext.Provider, { value: active }, children);
+
+    const hook = renderHook(() => usePredictionsRuntime(), {
+      wrapper: ({ children }) => React.createElement(Wrapper, { active: isActive, children })
+    });
+    expect(mockListBurners).not.toHaveBeenCalled();
+
+    mockAccountPublicKey = 'mid1other';
+    hook.rerender();
+    expect(mockListBurners).not.toHaveBeenCalled();
+
+    isActive = true;
+    hook.rerender();
+    await waitFor(() => expect(mockListBurners).toHaveBeenCalledWith('mid1other'));
+    hook.unmount();
   });
 });

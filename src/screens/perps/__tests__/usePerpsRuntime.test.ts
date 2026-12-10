@@ -1151,4 +1151,39 @@ describe('usePerpsRuntime', () => {
       jest.useRealTimers();
     }
   });
+
+  it('skips burner listing and snapshot hydration on burner changes in publicOnly mode even with acceptedTermsVersion', async () => {
+    act(() => {
+      usePerpsStore.setState({
+        acceptedTermsVersion: 'v1',
+        hasAnyExposure: true,
+        hasRestoredBurners: true,
+        burners: [
+          { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 },
+          { index: 1, address: '0x2222222222222222222222222222222222222222', alias: 'Alt', createdAt: 2 }
+        ],
+        activeBurnerIndex: 0,
+        burnerSnapshots: {}
+      });
+    });
+
+    const { result, unmount } = renderHook(() => usePerpsRuntime({ publicOnly: true }));
+    await waitFor(() => {
+      expect(result.current.infoClient).not.toBeNull();
+      expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(1);
+    });
+
+    act(() => {
+      usePerpsStore.getState().setActiveBurner(1);
+    });
+    await act(async () => {
+      await result.current.refreshSnapshot(0);
+    });
+
+    expect(mockPerpsListBurners).not.toHaveBeenCalled();
+    expect(mockFetchClearinghouseState).not.toHaveBeenCalled();
+    expect(mockReconcilePendingOrders).not.toHaveBeenCalled();
+    expect(mockFetchUserFillsByTime).not.toHaveBeenCalled();
+    unmount();
+  });
 });
