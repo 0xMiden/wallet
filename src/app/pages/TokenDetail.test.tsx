@@ -16,6 +16,7 @@ import {
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET
 } from 'lib/epoch/testing/bridge-config';
 import { deferred } from 'lib/epoch/testing/earn-locks';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH, TEST_TOKEN_IMIDEN } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest, normalizedFaucetId } from 'lib/miden/swap/tokens';
@@ -272,12 +273,23 @@ jest.mock('lib/mobile/haptics', () => ({
 }));
 
 jest.mock('components/PageHeader', () => ({
-  PageHeader: ({ title, onBack, className }: { title: string; onBack: () => void; className?: string }) => (
+  PageHeader: ({
+    title,
+    onBack,
+    className,
+    actions
+  }: {
+    title: string;
+    onBack: () => void;
+    className?: string;
+    actions?: React.ReactNode;
+  }) => (
     <div data-testid="nav-header" className={className}>
       <span data-testid="nav-title">{title}</span>
       <button data-testid="nav-back" onClick={onBack}>
         back
       </button>
+      {actions}
     </div>
   )
 }));
@@ -618,6 +630,21 @@ describe('TokenDetail', () => {
       expect(screen.getByTestId('token-detail-pending-claim')).toHaveTextContent('tokenDetailToClaim_2.00');
       expect(screen.getByTestId('token-detail-pending-claiming')).toHaveTextContent('tokenDetailClaiming_0.25');
       expect(within(screen.getByTestId('token-detail-hero')).getByText('12.50')).toBeInTheDocument();
+    });
+
+    it('redacts available and pending quantities when balances are hidden', () => {
+      mockHideBalances = true;
+      mockActivityItems = [
+        pendingItem('a', TOKEN_ID, 'pending', '2000000'),
+        pendingItem('c', TOKEN_ID, 'claiming', '250000')
+      ];
+      renderPage();
+
+      const hero = within(screen.getByTestId('token-detail-hero'));
+      expect(hero.queryByText('12.50')).not.toBeInTheDocument();
+      expect(hero.getAllByText('••••••').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('token-detail-pending-claim')).toHaveTextContent('tokenDetailToClaim_••••••');
+      expect(screen.getByTestId('token-detail-pending-claiming')).toHaveTextContent('tokenDetailClaiming_••••••');
     });
 
     it('draws no pending line when no authoritative claim exists', () => {
@@ -2719,6 +2746,31 @@ describe('position profit and loss', () => {
     expect(mockUseTrackedPosition).toHaveBeenCalledWith('pk-123', 'mainnet', normalizedFaucetId(TOKEN_ID), true);
   });
 
+  it('redacts the tracked position when Token Detail hides balances', () => {
+    const view = renderPage({ network: MIDEN_NETWORK_NAME.MAINNET, ...held('2000000') });
+    const values = [
+      ['token-detail-pnl-value', '+$1,000.00'],
+      ['token-detail-pnl-cost', '$3,000.00'],
+      ['token-detail-pnl-average', '$1,500.00']
+    ] as const;
+    for (const [testId, value] of values) expect(screen.getByTestId(testId)).toHaveTextContent(value);
+    expect(screen.getByTestId('token-detail-pnl-value').querySelector('[title="$1,000"]')).toBeInTheDocument();
+    expect(screen.getByTestId('token-detail-pnl-cost').querySelector('[title="$3,000"]')).toBeInTheDocument();
+
+    try {
+      mockHideBalances = true;
+      view.rerender(<TokenDetail tokenId={TOKEN_ID} />);
+      for (const [testId, value] of values) {
+        const row = screen.getByTestId(testId);
+        expect(row).toHaveTextContent('••••••');
+        expect(row).not.toHaveTextContent(value);
+        expect(row.querySelector('[title]')).toBeNull();
+      }
+    } finally {
+      mockHideBalances = false;
+    }
+  });
+
   it('shows nothing off mainnet, with nothing held, or without an exact balance', () => {
     const { unmount } = renderPage({ network: MIDEN_NETWORK_NAME.TESTNET, ...held('2000000') });
     expect(screen.queryByTestId('token-detail-position')).toBeNull();
@@ -2733,6 +2785,37 @@ describe('position profit and loss', () => {
 });
 
 describe('TokenDetail market discovery (?from=markets)', () => {
+  it('passes a quote snapshot when starring a token from its Markets detail', () => {
+    const toggle = jest.spyOn(useMarketsWatchlistStore.getState(), 'toggleWatchlist').mockResolvedValue(true);
+    try {
+      mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?from=markets' };
+      renderPage({ balances: [{ tokenId: TOKEN_ID, balance: 0, metadata: { symbol: 'ETH', decimals: 8 } }] });
+      fireEvent.click(screen.getByTestId('token-detail-watchlist-btn'));
+
+      expect(toggle).toHaveBeenCalledWith(
+        'spot',
+        TOKEN_ID,
+        expect.objectContaining({ title: expect.any(String), priceText: '$2,000.00' })
+      );
+    } finally {
+      toggle.mockRestore();
+    }
+  });
+
+  it('saves the resolved label when starring a token absent from the Spot catalog', () => {
+    const tokenId = 'metadata-only-faucet';
+    const toggle = jest.spyOn(useMarketsWatchlistStore.getState(), 'toggleWatchlist').mockResolvedValue(true);
+    try {
+      mockLocation = { pathname: `/token-detail/${tokenId}`, search: '?from=markets' };
+      renderPage({ balances: [], metadata: { [tokenId]: { symbol: 'ALT', decimals: 8 } } }, tokenId);
+      fireEvent.click(screen.getByTestId('token-detail-watchlist-btn'));
+
+      expect(toggle).toHaveBeenCalledWith('spot', tokenId, { title: 'ALT', subtitle: 'marketsVenueSpot' });
+    } finally {
+      toggle.mockRestore();
+    }
+  });
+
   it('renders price-first hero and Swap CTA for zero-balance tokens opened from Markets without pending claims', () => {
     mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?from=markets' };
     renderPage({ balances: [{ tokenId: TOKEN_ID, balance: 0, metadata: { symbol: 'ETH', decimals: 8 } }] });
@@ -2743,6 +2826,26 @@ describe('TokenDetail market discovery (?from=markets)', () => {
     expect(swapBtn).toBeEnabled();
     fireEvent.click(swapBtn);
     expect(mockNavigate).toHaveBeenCalledWith(`/swap?to=${encodeURIComponent(TOKEN_ID)}`);
+  });
+
+  it('shows the exact market quote for a token absent from wallet balance rows', () => {
+    mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?from=markets' };
+    renderPage({ balances: [] });
+
+    const marketPrice = screen.getByTestId('token-detail-market-price');
+    expect(marketPrice).toHaveTextContent('$2,000.00');
+    expect(screen.queryByTestId('token-detail-send')).not.toBeInTheDocument();
+    expect(screen.getByTestId('token-detail-swap')).toBeEnabled();
+    expect(marketPrice).toHaveAttribute('title', '$2,000');
+  });
+
+  it('keeps an unavailable discovery quote as an untitled placeholder', () => {
+    mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?from=markets' };
+    renderPage({ balances: [], tokenPrices: {}, tokenPricesStatus: 'ready' });
+
+    const marketPrice = screen.getByTestId('token-detail-market-price');
+    expect(marketPrice).toHaveTextContent('\u2014');
+    expect(marketPrice).not.toHaveAttribute('title');
   });
 
   it('masks recent activity when hideBalances is active, gates Swap with isSwapEnabled, preserves warning notices, and falls back to /markets', () => {
