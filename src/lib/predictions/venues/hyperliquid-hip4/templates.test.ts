@@ -142,6 +142,39 @@ describe('HIP-4 template resolution and zero-leak sanitizer', () => {
     expect(nonScalar.scalarBounds).toBeUndefined();
   });
 
+  it('uses template side names and cached labels for sparse scalar outcome metadata', () => {
+    const resolved = resolveHip4OutcomeCopy(
+      {
+        outcome: 19,
+        name: 'scoreRange',
+        description: 'template:scoreRange|label:template:unknown|low:10|high:20|unit:points'
+      },
+      [
+        {
+          id: 'scoreRange',
+          title: 'Total score {period} ||',
+          role: { standaloneOutcome: { sideNames: ['long', 'short'] } }
+        }
+      ],
+      {
+        '19': {
+          title: 'Cached score range',
+          shortLabel: 'Score range',
+          category: 'sports',
+          sideLabels: ['Yes', 'No'],
+          updatedAt: 1
+        }
+      }
+    );
+
+    expect(resolved).toMatchObject({
+      title: 'Total score',
+      shortLabel: 'Score range',
+      sideLabels: ['Long', 'Short'],
+      scalarBounds: { isScalar: true, low: 10, high: 20, unit: 'points' }
+    });
+  });
+
   it('scopes persisted outcome title cache keys, trims beyond 400 entries, and ignores storage errors', async () => {
     expect(buildOutcomeTitleCacheKey()).toBe('predictions_title_cache_v1');
     expect(buildOutcomeTitleCacheKey(' HTTPS://API.HYPERLIQUID.XYZ ')).toBe(
@@ -173,10 +206,14 @@ describe('HIP-4 template resolution and zero-leak sanitizer', () => {
         updatedAt: i + 1
       };
     }
+    backing[buildOutcomeTitleCacheKey('testnet')] = {
+      legacy: { title: 'Legacy market', shortLabel: 'Legacy', category: 'crypto', sideLabels: ['Yes', 'No'] }
+    };
     await writeCachedOutcomeTitles(bulk, storage as never, 'testnet');
     const saved = await readCachedOutcomeTitles(storage as never, 'testnet');
     expect(Object.keys(saved)).toHaveLength(400);
     expect(saved['0']).toBeUndefined();
+    expect(saved.legacy).toBeUndefined();
     expect(saved['404']?.title).toBe('Market 404');
 
     // Array payloads or storage errors fail safely
@@ -264,5 +301,6 @@ describe('HIP-4 template resolution and zero-leak sanitizer', () => {
     ).toBeUndefined();
 
     expect(resolveHip4QuestionTitle({ name: '', description: '' }, [])).toBeUndefined();
+    expect(resolveHip4QuestionTitle({ description: 'question:Will the club win?' })).toBe('Will the club win?');
   });
 });

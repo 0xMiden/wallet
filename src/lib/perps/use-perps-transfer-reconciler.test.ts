@@ -62,14 +62,14 @@ jest.mock('lib/platform/storage-adapter', () => ({
   })
 }));
 
-const readySnapshot = (): BridgeConfigSnapshot => ({
+const readySnapshot = (isTestnet = false): BridgeConfigSnapshot => ({
   status: 'ready',
   network: 'mainnet',
   config: {
     perps: {
       apiUrl: 'https://api.hyperliquid.xyz',
       wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
-      isTestnet: false
+      isTestnet
     }
   } as BridgeConfigSnapshot['config'],
   derived: null,
@@ -135,6 +135,93 @@ describe('usePerpsTransferReconciler', () => {
     expect(r2).toEqual({ checked: 1, updated: 1 });
     expect(rOther).toEqual({ checked: 0, updated: 0 });
     expect(usePerpsStore.getState().hasActiveTransfers).toBe(false);
+  });
+
+  it('reconciles testnet transfers using the Perps configuration', async () => {
+    const accountId = 'acc-testnet';
+    mockDexieRows = [{ id: 'tx-testnet', accountId, status: 'settling', restoredFromBackup: false }];
+    mockReconcilePerpsTransfers.mockResolvedValueOnce({ checked: 1, updated: 0 });
+    const { unmount } = renderHook(() => usePerpsTransferReconciler(true, accountId, readySnapshot(true), false));
+
+    await waitFor(() =>
+      expect(mockReconcilePerpsTransfers).toHaveBeenCalledWith(
+        expect.objectContaining({ accountId, network: 'testnet' })
+      )
+    );
+    unmount();
+  });
+
+  it('skips exposure reads when a cold account has no burners and no config snapshot', async () => {
+    const accountId = 'acc-empty-burners';
+    const fetchClearinghouseState = jest.fn();
+    mockListBurners.mockResolvedValueOnce([]);
+    mockReconcilePerpsTransfers.mockResolvedValueOnce({ checked: 1, updated: 1 });
+
+    await runSharedPerpsTransferReconcile({
+      accountId,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [],
+      infoClient: { fetchClearinghouseState } as unknown as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient
+    });
+
+    expect(mockListBurners).toHaveBeenCalledWith(accountId);
+    expect(usePerpsStore.getState().hydratedAccountPublicKey).toBe(accountId);
+    expect(usePerpsStore.getState().burners).toEqual([]);
+    expect(fetchClearinghouseState).not.toHaveBeenCalled();
+  });
+
+  it('marks settled exposure unhydrated if the signer cannot list burners', async () => {
+    const accountId = 'acc-unavailable-burners';
+    const fetchClearinghouseState = jest.fn();
+    usePerpsStore.getState().setExposureHydrated(true);
+    mockListBurners.mockRejectedValueOnce(new Error('Signer unavailable'));
+    mockReconcilePerpsTransfers.mockResolvedValueOnce({ checked: 1, updated: 1 });
+
+    await runSharedPerpsTransferReconcile({
+      accountId,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [],
+      infoClient: { fetchClearinghouseState } as unknown as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      snapshot: readySnapshot()
+    });
+
+    expect(mockListBurners).toHaveBeenCalledWith(accountId);
+    expect(usePerpsStore.getState().exposureHydrated).toBe(false);
+    expect(fetchClearinghouseState).not.toHaveBeenCalled();
+  });
+
+  it.each(['before', 'during'])('ignores exposure work when the API changes %s signer hydration', async when => {
+    const accountId = `acc-endpoint-${when}`;
+    const fetchClearinghouseState = jest.fn();
+    const nextApiUrl = 'https://other.example.com';
+    if (when === 'before') {
+      usePerpsStore.getState().setHydratedAccountPublicKey(accountId, nextApiUrl);
+    } else {
+      mockListBurners.mockImplementationOnce(async () => {
+        usePerpsStore.getState().setHydratedAccountPublicKey(accountId, nextApiUrl);
+        return [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }];
+      });
+    }
+    mockReconcilePerpsTransfers.mockResolvedValueOnce({ checked: 1, updated: 1 });
+
+    await runSharedPerpsTransferReconcile({
+      accountId,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [],
+      infoClient: { fetchClearinghouseState } as unknown as PerpsInfoClient,
+      exchangeClient: {} as PerpsExchangeClient,
+      snapshot: readySnapshot()
+    });
+
+    expect(mockListBurners).toHaveBeenCalledTimes(when === 'before' ? 0 : 1);
+    expect(usePerpsStore.getState().hydratedApiUrl).toBe(nextApiUrl);
+    expect(usePerpsStore.getState().burners).toEqual([]);
+    expect(fetchClearinghouseState).not.toHaveBeenCalled();
   });
 
   it('polls on mount and 15s interval at root when opted in or active transfers exist, and skips when disabled or idle', async () => {
