@@ -763,4 +763,84 @@ describe('usePredictionsRuntime', () => {
       ingestSpy.mockRestore();
     }
   });
+
+  it('deduplicates unchanged settled holdings across repeated polls with empty fills within one alert session', async () => {
+    jest.useFakeTimers();
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(() => {});
+    mockAccountPublicKey = 'mid1dedupe';
+    const settled101 = {
+      outcomeId: 101,
+      settledPxBySide: ['1', '0'] as [string, string],
+      settleFractionSide0: 1,
+      winningSide: 0 as const
+    };
+    mockFetchSpot.mockResolvedValue({
+      balances: [
+        { coin: 'USDC', token: 0, total: '20', hold: '0' },
+        { coin: '+1010', token: 1010, total: '15', hold: '0' }
+      ]
+    });
+    mockFetchSettledOutcomes.mockResolvedValue({ 101: settled101 });
+    mockFetchUserFillsByTime.mockResolvedValue([]);
+
+    try {
+      const Wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(PageActiveContext.Provider, { value: true }, children);
+      const hook = renderHook(() => usePredictionsRuntime(), { wrapper: Wrapper });
+
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+
+      // Second poll with identical settled holding and empty fills -> skipped
+      await act(async () => {
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(2));
+      expect(ingestSpy).toHaveBeenCalledTimes(1);
+
+      // Third poll with changed holding shares -> ingested
+      mockFetchSpot.mockResolvedValue({
+        balances: [
+          { coin: 'USDC', token: 0, total: '20', hold: '0' },
+          { coin: '+1010', token: 1010, total: '25', hold: '0' }
+        ]
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(2));
+
+      // Fourth poll with unchanged shares AND a new live fill -> still ingested
+      const liveFill = {
+        coin: '#1010',
+        px: '0.7',
+        sz: '5',
+        side: 'B' as const,
+        time: Date.now() + 50_000,
+        hash: '0xfill2',
+        tid: 2,
+        oid: 2,
+        fee: '0.01',
+        feeToken: 'USDC',
+        startPosition: '0',
+        dir: 'Open Long',
+        closedPnl: '0',
+        crossed: true
+      };
+      mockFetchUserFillsByTime.mockResolvedValueOnce([liveFill]);
+      await act(async () => {
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(3));
+      hook.unmount();
+    } finally {
+      ingestSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
 });

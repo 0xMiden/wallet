@@ -30,6 +30,7 @@ interface AlertRuntimeSession {
   alertSinceMs: number;
   inFlightFillBurners: Set<string>;
   sinceByBurner: Map<string, number>;
+  ingestedSettlementSigByBurner: Map<string, string>;
   unregisterReset: () => void;
 }
 
@@ -145,6 +146,7 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
     alertSinceMs: Date.now(),
     inFlightFillBurners: new Set<string>(),
     sinceByBurner: new Map<string, number>(),
+    ingestedSettlementSigByBurner: new Map<string, string>(),
     unregisterReset
   };
   activeAlertSession = session;
@@ -416,11 +418,18 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
               ...usePredictionsStore.getState().settledOutcomes,
               ...result.settledOutcomes
             };
-            const hasSettledHolding = result.snapshot.holdings.some(
-              h => Number(h.shares) > 0 && Boolean(settledOutcomes[h.outcomeId])
-            );
+            const settledHoldingSig = result.snapshot.holdings
+              .filter(h => Number(h.shares) > 0 && Boolean(settledOutcomes[h.outcomeId]))
+              .map(h => {
+                const settled = settledOutcomes[h.outcomeId]!;
+                return `${h.outcomeId}:${h.side}:${h.shares}:${settled.winningSide}:${settled.settleFractionSide0}`;
+              })
+              .sort()
+              .join('|');
             let liveFills: Awaited<ReturnType<typeof venueEntry.client.fetchUserFillsByTime>> = [];
             const addrKey = burner.address.toLowerCase();
+            const hasNewSettlement =
+              settledHoldingSig.length > 0 && session.ingestedSettlementSigByBurner.get(addrKey) !== settledHoldingSig;
             if (!session.inFlightFillBurners.has(addrKey)) {
               session.inFlightFillBurners.add(addrKey);
               const sinceMs = session.sinceByBurner.get(addrKey) ?? session.alertSinceMs;
@@ -458,8 +467,11 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
               activeAlertSession === session &&
               accountPublicKeyRef.current === accountPublicKey &&
               venueEntry.snapshotGen.get(flightKey) === gen &&
-              (liveFills.length > 0 || hasSettledHolding)
+              (liveFills.length > 0 || hasNewSettlement)
             ) {
+              if (settledHoldingSig.length > 0) {
+                session.ingestedSettlementSigByBurner.set(addrKey, settledHoldingSig);
+              }
               rewardsEngine.ingestPredictionsSnapshot({
                 accountId: accountPublicKey,
                 burnerAddress: burner.address,
