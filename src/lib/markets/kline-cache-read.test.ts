@@ -134,6 +134,55 @@ describe('useCachedSpotSparklines', () => {
     expect(mockFetchFromStorage).toHaveBeenCalledTimes(1);
   });
 
+  it('does not arm a quote-clock timeout beyond the browser limit', async () => {
+    jest.useFakeTimers();
+    const schedule = jest.spyOn(globalThis, 'setTimeout');
+    const now = Date.now();
+    const futureTime = now + 30 * 24 * 60 * 60 * 1_000;
+    mockFetchFromStorage.mockResolvedValue({
+      'BTC:1D:binance': {
+        fetchedAt: futureTime,
+        series: { stepMs: 3_600_000, points: [{ time: now - 100, value: 90_000 }] }
+      }
+    });
+    try {
+      const { result } = renderHook(() => useCachedSpotSparklines(['BTC']));
+      await waitFor(() => expect(result.current?.has('BTC')).toBe(false));
+      expect(schedule.mock.calls.some(([, timeout]) => Number(timeout) > 2_147_483_647)).toBe(false);
+    } finally {
+      schedule.mockRestore();
+    }
+  });
+
+  it('compares an equivalent replacement sparkline only once across unchanged renders', async () => {
+    const now = Date.now();
+    const firstSeries = { stepMs: 3_600_000, points: [{ time: now - 1_000, value: 90_000 }] };
+    const oldSnapshot = { 'BTC:1D:binance': { fetchedAt: now - 500, series: firstSeries } };
+    const readValue = jest.fn(() => 90_000);
+    mockFetchFromStorage.mockResolvedValue(oldSnapshot);
+    const { result, rerender } = renderHook(() => useCachedSpotSparklines(['BTC']));
+    await waitFor(() => expect(result.current?.get('BTC')).toBe(firstSeries));
+
+    await act(async () => {
+      await mutate('display_klines_v1', {
+        'BTC:1D:binance': {
+          fetchedAt: now - 500,
+          series: {
+            stepMs: 3_600_000,
+            points: [{ time: now - 1_000, get value() { return readValue(); } }]
+          }
+        },
+        'ETH:1D:binance': { fetchedAt: now - 500, series: firstSeries }
+      }, false);
+    });
+    const initialReads = readValue.mock.calls.length;
+    expect(initialReads).toBeGreaterThan(0);
+    expect(result.current?.get('BTC')).toBe(firstSeries);
+
+    rerender();
+    expect(readValue).toHaveBeenCalledTimes(initialReads);
+  });
+
   it('tracks per-symbol provider switching, mixed providers, pinned misses, and legacy records', async () => {
     const now = Date.now();
     mockFetchFromStorage.mockResolvedValue({
