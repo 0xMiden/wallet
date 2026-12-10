@@ -863,16 +863,19 @@ describe('usePredictionsRuntime', () => {
       await waitFor(() => expect(mockCreateVenueClient).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
       expect(mockDispose).not.toHaveBeenCalled();
+      expect(mockResetWs).not.toHaveBeenCalled();
 
       rerender({ showChild: true });
       await waitFor(() => expect(hydratePrefsSpy).toHaveBeenCalledTimes(1));
       expect(mockCreateVenueClient).toHaveBeenCalledTimes(1);
       expect(mockDispose).not.toHaveBeenCalled();
+      expect(mockResetWs).not.toHaveBeenCalled();
 
       rerender({ showChild: false });
       await Promise.resolve();
       expect(mockCreateVenueClient).toHaveBeenCalledTimes(1);
       expect(mockDispose).not.toHaveBeenCalled();
+      expect(mockResetWs).not.toHaveBeenCalled();
       expect(hydratePrefsSpy).toHaveBeenCalledTimes(1);
 
       unmount();

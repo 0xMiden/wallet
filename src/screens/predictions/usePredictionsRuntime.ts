@@ -45,8 +45,6 @@ interface SharedVenueClientEntry {
   client: PredictionVenueClient;
   activeLeases: Set<symbol>;
   handoffHolders: Set<symbol>;
-  pollerRefCount: number;
-  privatePollerRefCount: number;
   pollerAccountKey: string | null;
   pollerTimer: ReturnType<typeof setInterval> | null;
   pollerCallbacks: Map<symbol, { run: () => void; publicOnly: boolean }>;
@@ -92,8 +90,6 @@ function disposeSharedVenueEntry(entry: SharedVenueClientEntry): void {
     entry.pollerTimer = null;
   }
   entry.pollerCallbacks.clear();
-  entry.pollerRefCount = 0;
-  entry.privatePollerRefCount = 0;
   entry.pollerAccountKey = null;
   entry.marketsFetchInFlight = null;
   entry.marketsLoading = false;
@@ -554,8 +550,6 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
         }),
         activeLeases: new Set<symbol>(),
         handoffHolders: new Set<symbol>(),
-        pollerRefCount: 0,
-        privatePollerRefCount: 0,
         pollerAccountKey: null,
         pollerTimer: null,
         pollerCallbacks: new Map(),
@@ -597,15 +591,19 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
     if (!venueEntry || (!accountPublicKey && !publicOnly) || !pageActive || venueEntry.disposed) return undefined;
     const pollerToken = pollerTokenRef.current;
     const controller = new AbortController();
-    const wasIdle = venueEntry.pollerRefCount === 0;
-    const wasPrivateIdle = !publicOnly && venueEntry.privatePollerRefCount === 0;
+    const wasIdle = venueEntry.pollerCallbacks.size === 0;
+    const wasPrivateIdle =
+      !publicOnly && ![...venueEntry.pollerCallbacks.values()].some(callback => !callback.publicOnly);
     const needsInitialLoad =
       wasIdle ||
       venueEntry.pollerAccountKey !== accountPublicKey ||
       (usePredictionsStore.getState().markets.length === 0 && !venueEntry.marketsFetchInFlight);
-    venueEntry.pollerRefCount += 1;
-    if (!publicOnly) {
-      venueEntry.privatePollerRefCount += 1;
+    if (wasIdle && venueEntry.pollerAccountKey !== null && venueEntry.pollerAccountKey !== accountPublicKey) {
+      try {
+        venueEntry.client.getWsConnection().reset();
+      } catch {
+        // Ignore idle pause reset failure
+      }
     }
     venueEntry.pollerAccountKey = accountPublicKey;
     venueEntry.pollerCallbacks.set(pollerToken, {
@@ -634,22 +632,29 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
     return () => {
       controller.abort();
       venueEntry.pollerCallbacks.delete(pollerToken);
-      venueEntry.pollerRefCount = Math.max(0, venueEntry.pollerRefCount - 1);
-      if (!publicOnly) {
-        venueEntry.privatePollerRefCount = Math.max(0, venueEntry.privatePollerRefCount - 1);
+      if (venueEntry.pollerCallbacks.size > 0) return;
+      if (venueEntry.pollerTimer !== null) {
+        clearInterval(venueEntry.pollerTimer);
+        venueEntry.pollerTimer = null;
       }
-      if (venueEntry.pollerRefCount === 0) {
-        if (venueEntry.pollerTimer !== null) {
-          clearInterval(venueEntry.pollerTimer);
-          venueEntry.pollerTimer = null;
-        }
-        venueEntry.pollerAccountKey = null;
-        if (!venueEntry.disposed) {
+      if (venueEntry.handoffHolders.size > 0 && !venueEntry.disposed) {
+        queueMicrotask(() => {
+          if (venueEntry.disposed || venueEntry.pollerCallbacks.size > 0) return;
+          venueEntry.pollerAccountKey = null;
           try {
             venueEntry.client.getWsConnection().reset();
           } catch {
             // Ignore idle pause reset failure
           }
+        });
+        return;
+      }
+      venueEntry.pollerAccountKey = null;
+      if (!venueEntry.disposed) {
+        try {
+          venueEntry.client.getWsConnection().reset();
+        } catch {
+          // Ignore idle pause reset failure
         }
       }
     };
