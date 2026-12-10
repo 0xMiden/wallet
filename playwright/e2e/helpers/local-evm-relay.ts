@@ -6,6 +6,8 @@ import path from 'node:path';
 import { type Address, type Hex } from 'viem';
 import { privateKeyToAddress } from 'viem/accounts';
 
+import type { CaliburPin } from '../../../src/lib/evm-relay/batch/calibur';
+
 /**
  * A local evm-relay Worker (services/evm-relay) under `wrangler dev`, against a real chain, for the
  * deposit-address E2E suite. No relay is deployed, so the suite starts its own Worker.
@@ -30,13 +32,6 @@ export interface LocalEvmRelayOptions {
   allowedOrigins: string[];
   /** Key of the relayer account. The caller funds it. */
   relayerPrivateKey: Hex;
-}
-
-export interface CaliburPin {
-  address: Address;
-  runtimeHash: Hex;
-  domainName: string;
-  domainVersion: string;
 }
 
 export interface LocalEvmRelay {

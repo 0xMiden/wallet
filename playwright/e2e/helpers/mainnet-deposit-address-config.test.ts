@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { caliburPinOf, readWranglerConfig } from './local-evm-relay';
 import {
   MAINNET_RELAY_CALIBUR,
   overlayMainnetDepositAddressConfig,
@@ -99,6 +100,13 @@ describe('readMainnetRelayGate', () => {
     ]
   ])('refuses %s', (_name, env) => {
     expect(() => readMainnetRelayGate(env)).toThrow();
+  });
+});
+
+describe('MAINNET_RELAY_CALIBUR', () => {
+  it('is the Calibur pin of the committed services/evm-relay/wrangler.jsonc', () => {
+    // The overlay serves this copy to the wallet; a pin change in wrangler.jsonc must fail here, not on a funded leg.
+    expect(MAINNET_RELAY_CALIBUR).toEqual(caliburPinOf(readWranglerConfig()));
   });
 });
 

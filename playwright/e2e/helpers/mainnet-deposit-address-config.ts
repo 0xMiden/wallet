@@ -4,10 +4,12 @@
  * from repository variables, never from a secret. The rules are the rules of `readRelay` and `readDeposit` in
  * `src/lib/remote-config/schema.ts`.
  */
+import type { CaliburPin } from '../../../src/lib/evm-relay/batch/calibur';
+
 export { startMainnetLoopConfigServer } from './mainnet-loop-config';
 
 /** The Calibur pin of `services/evm-relay/wrangler.jsonc`. The same contract and code is on each served chain. */
-export const MAINNET_RELAY_CALIBUR = Object.freeze({
+export const MAINNET_RELAY_CALIBUR: Readonly<CaliburPin> = Object.freeze({
   address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
   runtimeHash: '0x7fa1bd2edb51499cb83a324acd9d0f35b31774cf8894e26fc13ac0474f4f57a4',
   domainName: 'Calibur',

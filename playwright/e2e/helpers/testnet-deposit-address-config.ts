@@ -1,6 +1,7 @@
 import { type Address, decodeEventLog, type Hex } from 'viem';
 
 import { AGGLAYER_BRIDGE_ABI } from '../../../src/lib/agglayer/constant';
+import type { CaliburPin } from '../../../src/lib/evm-relay/batch/calibur';
 import { type BridgeConfig, type DepositModeConfig, parseBridgeConfig } from '../../../src/lib/remote-config/schema';
 
 /**
@@ -30,7 +31,7 @@ export const RELAY_MAX_FEE = Object.freeze({ l1: '1', l2: '0.05' });
 /** The relay values that the running Worker gives. */
 export interface TestnetRelayValues {
   executor: Address;
-  calibur: { address: Address; runtimeHash: `0x${string}`; domainName: string; domainVersion: string };
+  calibur: CaliburPin;
 }
 
 /** What the served document of one test holds. */
