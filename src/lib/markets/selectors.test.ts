@@ -131,13 +131,14 @@ describe('markets selectors', () => {
       predictionsAvailable: false
     });
     expect(spotOnlySearch.counts).toEqual({ all: 1, spot: 1, perps: 0, predictions: 0 });
-    expect(spotOnlySearch.results.every(r => r.kind === 'spot')).toBe(true);
+    expect(spotOnlySearch.results.map(r => r.kind)).toEqual(['spot']);
 
     const related = selectRelatedMarkets(
       { kind: 'spot', id: 'faucet-eth', symbol: 'ETH', priceSymbol: 'ETH' },
       { spot: SPOT, perps: PERPS, predictions: PREDICTIONS, perpsAvailable: true, predictionsAvailable: true }
     );
     expect(related.map(r => r.kind)).toEqual(['perps', 'predictions']);
+    expect(related).toHaveLength(2);
     expect(related[0]).toMatchObject({
       subtitleKind: 'perps',
       maxLeverage: 50,
@@ -147,6 +148,8 @@ describe('markets selectors', () => {
       subtitleKind: 'predictions',
       metricLabel: '62¢'
     });
+    expect(related[0]!.metricLabel).toBe('$3,500.00');
+    expect(related[1]!.metricLabel).toBe('62¢');
 
     const relatedFromPerp = selectRelatedMarkets(
       { kind: 'perps', id: 'ETH', symbol: 'ETH' },
@@ -157,9 +160,29 @@ describe('markets selectors', () => {
       subtitleKind: 'spot-swap',
       metricLabel: '$3,500.00'
     });
+    expect(relatedFromPerp).toHaveLength(2);
+
+    const relatedNoPerps = selectRelatedMarkets(
+      { kind: 'spot', id: 'faucet-eth', symbol: 'ETH', priceSymbol: 'ETH' },
+      { spot: SPOT, perps: PERPS, predictions: PREDICTIONS, perpsAvailable: false, predictionsAvailable: true }
+    );
+    expect(relatedNoPerps.map(r => r.kind)).toEqual(['predictions']);
+    expect(relatedNoPerps).toHaveLength(1);
+
+    const relatedNoPredictions = selectRelatedMarkets(
+      { kind: 'spot', id: 'faucet-eth', symbol: 'ETH', priceSymbol: 'ETH' },
+      { spot: SPOT, perps: PERPS, predictions: PREDICTIONS, perpsAvailable: true, predictionsAvailable: false }
+    );
+    expect(relatedNoPredictions.map(r => r.kind)).toEqual(['perps']);
+    expect(relatedNoPredictions).toHaveLength(1);
 
     const movers = selectPulseMovers(SPOT, PERPS, { perpsAvailable: true, limit: 4 });
     expect(movers.map(m => m.symbol)).toEqual(['MIDEN', 'ETH', 'BTC']);
+    expect(movers).toHaveLength(3);
+
+    const spotOnlyMovers = selectPulseMovers(SPOT, PERPS, { perpsAvailable: false, limit: 4 });
+    expect(spotOnlyMovers.map(m => `${m.kind}:${m.symbol}`)).toEqual(['spot:MIDEN', 'spot:ETH']);
+    expect(spotOnlyMovers).toHaveLength(2);
 
     const tieMovers = selectPulseMovers(
       SPOT,
@@ -173,7 +196,9 @@ describe('markets selectors', () => {
       ],
       { perpsAvailable: true, limit: 4 }
     );
-    expect(tieMovers.filter(m => m.symbol === 'ETH').map(m => m.kind)).toEqual(['spot']);
+    const tiedEthMovers = tieMovers.filter(m => m.symbol === 'ETH');
+    expect(tiedEthMovers.map(m => m.kind)).toEqual(['spot']);
+    expect(tiedEthMovers).toHaveLength(1);
 
     const venueSearchPerps = selectUnifiedSearchResults('perps', {
       spot: SPOT,
@@ -202,6 +227,20 @@ describe('markets selectors', () => {
     });
     expect(starters.map(s => s.kind)).toEqual(['spot', 'spot', 'predictions']);
 
+    const startersNoPredictions = buildStarterWatchlistItems({
+      spot: SPOT,
+      perps: PERPS,
+      predictions: PREDICTIONS,
+      perpsAvailable: true,
+      predictionsAvailable: false
+    });
+    expect(startersNoPredictions.map(s => `${s.kind}:${s.id}`)).toEqual([
+      'spot:faucet-eth',
+      'spot:faucet-miden',
+      'perps:BTC',
+      'perps:ETH'
+    ]);
+
     // Empty yesPx in Predictions is ignored by selectRelatedMarkets rather than formatting as 0c
     const relatedNoZeroPx = selectRelatedMarkets(
       { kind: 'spot', id: 'eth', symbol: 'ETH', priceSymbol: 'ETH' },
@@ -213,7 +252,9 @@ describe('markets selectors', () => {
         predictionsAvailable: true
       }
     );
-    expect(relatedNoZeroPx.find(r => r.kind === 'predictions')?.metricLabel).toBeUndefined();
+    expect(relatedNoZeroPx.map(r => r.kind)).toEqual(['perps', 'predictions']);
+    expect(relatedNoZeroPx).toHaveLength(2);
+    expect(relatedNoZeroPx[1]!.metricLabel).toBeUndefined();
 
     const { entries: pulseEntries, liveSnapshots } = resolveWatchlistEntries({
       items: [
@@ -245,8 +286,39 @@ describe('markets selectors', () => {
       spotTitleMode: 'title'
     });
     expect(pulseEntries.map(e => e.key)).toEqual(['spot:faucet-eth', 'perps:ETH', 'spot:faucet-offline']);
-    expect(pulseEntries[1]?.subtitle).toBe('50x');
-    expect(liveSnapshots['perps:ETH']?.subtitle).toBe('50x Perp');
+    expect(pulseEntries).toHaveLength(3);
+    expect(pulseEntries[1]!.subtitle).toBe('50x');
+    expect(liveSnapshots['perps:ETH']!.subtitle).toBe('50x Perp');
+
+    const { entries: perpsUnavailableEntries, liveSnapshots: perpsUnavailableSnapshots } = resolveWatchlistEntries({
+      items: [
+        { key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 1 },
+        {
+          key: 'perps:ETH',
+          kind: 'perps',
+          id: 'ETH',
+          addedAt: 2,
+          snapshot: {
+            title: 'ETH-PERP',
+            subtitle: '50x Perp',
+            priceText: '$3,500.00'
+          }
+        },
+        { key: 'predictions:77', kind: 'predictions', id: '77', addedAt: 3 }
+      ],
+      spotRows: SPOT,
+      perpsMarkets: PERPS,
+      predictionMarkets: PREDICTIONS,
+      perpsAvailable: false,
+      predictionsAvailable: true,
+      venueLabels: { spot: 'Spot', perps: 'Perp', predictions: 'Predict' },
+      formatPerpTitle: coin => `${coin}-PERP`,
+      formatPerpLeverage: lev => `${lev}x`,
+      spotTitleMode: 'title'
+    });
+    expect(perpsUnavailableEntries.map(e => e.key)).toEqual(['spot:faucet-eth', 'predictions:77']);
+    expect(perpsUnavailableEntries).toHaveLength(2);
+    expect(perpsUnavailableSnapshots['perps:ETH']).toBeUndefined();
 
     const { entries: homeEntries } = resolveWatchlistEntries({
       items: [
@@ -269,7 +341,7 @@ describe('markets selectors', () => {
     });
     expect(homeEntries).toHaveLength(2);
     expect(homeEntries[0]).toMatchObject({ title: 'MIDEN', subtitle: '$125' });
-    expect(homeEntries[1]?.subtitle).toBe('50x Perp');
+    expect(homeEntries[1]!.subtitle).toBe('50x Perp');
 
     const starterWithBadVol = buildStarterWatchlistItems({
       spot: [],
