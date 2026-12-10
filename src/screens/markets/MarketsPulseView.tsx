@@ -92,12 +92,17 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
     [perpsAvailable, perpsMarkets, spotRows]
   );
 
+  const visibleWatchlist = useMemo(
+    () => (showAllWatchlist ? resolvedWatchlist : resolvedWatchlist.slice(0, DEFAULT_WATCHLIST_PREVIEW_COUNT)),
+    [resolvedWatchlist, showAllWatchlist]
+  );
+
   // Deduplicate Top Movers against visible Watchlist rows when enough distinct movers exist
   const movers = useMemo(() => {
-    const watchedKeys = new Set(resolvedWatchlist.map(w => w.key));
+    const watchedKeys = new Set(visibleWatchlist.map(w => w.key));
     const distinct = allMovers.filter(m => !watchedKeys.has(m.key));
     return (distinct.length >= 3 ? distinct : allMovers).slice(0, 6);
-  }, [allMovers, resolvedWatchlist]);
+  }, [allMovers, visibleWatchlist]);
 
   const sparklineSymbols = useMemo(
     () => movers.map(m => m.sparklineSymbol).filter((s): s is string => Boolean(s)),
@@ -125,9 +130,6 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
   );
 
   const outerPadding = isCommand ? 'px-0 pt-0 pb-6' : 'px-4 pt-1 pb-28';
-  const visibleWatchlist = showAllWatchlist
-    ? resolvedWatchlist
-    : resolvedWatchlist.slice(0, DEFAULT_WATCHLIST_PREVIEW_COUNT);
   const canToggleWatchlist = resolvedWatchlist.length > DEFAULT_WATCHLIST_PREVIEW_COUNT;
   const watchlistToggleLabel = showAllWatchlist
     ? t('marketsShowLess')
