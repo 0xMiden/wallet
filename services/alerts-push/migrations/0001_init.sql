@@ -105,6 +105,13 @@ CREATE TABLE cron_locks (
   lease_token  TEXT NOT NULL
 );
 
+CREATE TABLE cron_progress (
+  job_name          TEXT PRIMARY KEY,
+  cursor_profile_id TEXT NOT NULL,
+  cursor_rule_id    TEXT NOT NULL,
+  updated_at        INTEGER NOT NULL
+);
+
 CREATE TABLE batch_assert (
   code TEXT NOT NULL
 );
