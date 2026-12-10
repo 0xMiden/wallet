@@ -4114,6 +4114,42 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       expect(readIds()).toEqual([{ rule_id: rule.id }, { rule_id: predictions.id }]);
     });
 
+    it('accepts the newer Watch snapshot when its rule revision is lower', async () => {
+      const { auth, rule } = await setupRule();
+      const watch = {
+        id: 'watch_snapshot_order',
+        kind: 'perps_margin_health',
+        category: 'perps',
+        network: 'mainnet',
+        status: 'active',
+        params: {
+          burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          cautionDistancePct: 15,
+          urgentDistancePct: 8
+        },
+        clientRevision: 60,
+        armRevision: 20
+      };
+      const sync = (snapshotRevision: number, candidate: typeof watch) =>
+        req('PUT', '/v1/rules/sync', { deviceId, snapshotRevision, rules: [rule, candidate] }, auth.accessToken);
+      const storedWatch = () =>
+        d1.db
+          .prepare('SELECT params_json, arm_rev FROM rules WHERE profile_id = ? AND rule_id = ?')
+          .get(auth.profileId, watch.id);
+
+      expect((await sync(6, watch)).status).toBe(200);
+      expect(storedWatch()).toEqual({ params_json: JSON.stringify(watch.params), arm_rev: 20 });
+
+      const newer = {
+        ...watch,
+        params: { ...watch.params, cautionDistancePct: 10 },
+        clientRevision: 40,
+        armRevision: 10
+      };
+      expect((await sync(7, newer)).status).toBe(200);
+      expect(storedWatch()).toEqual({ params_json: JSON.stringify(newer.params), arm_rev: 10 });
+    });
+
     it('returns the fired arm revision with the inbox event', async () => {
       const { auth } = await setupRule('active', 4, 3);
       const evaluation = await evaluateActiveRules(
