@@ -1,8 +1,9 @@
 import React from 'react';
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { useMarketsCatalog } from 'lib/markets/hooks';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
 import { WalletStatus } from 'lib/shared/types';
@@ -78,6 +79,8 @@ beforeEach(() => {
 });
 
 it('updates the Pulse price after a tick on the active Perps feed', () => {
+  const toggleWatchlist = jest.fn(async () => true);
+  useMarketsWatchlistStore.setState({ toggleWatchlist });
   render(<PulseFromCatalog />);
 
   const mover = screen.getByTestId('pulse-mover-perps:ETH');
@@ -86,6 +89,9 @@ it('updates the Pulse price after a tick on the active Perps feed', () => {
   expect(usePerpsStore.getState().mids.ETH).toBe('110');
   expect(usePerpsStore.getState().markets[0]?.markPx).toBe('100');
   expect(mover).toHaveTextContent('$110.00');
+
+  fireEvent.click(screen.getByTestId('watchlist-star-perps-ETH'));
+  expect(toggleWatchlist).toHaveBeenCalledWith('perps', 'ETH', expect.objectContaining({ priceText: '$100.00' }));
 });
 
 it('uses only mids from the configured Perps API and WebSocket endpoints', () => {

@@ -280,7 +280,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                       ? ` · ${t('marketsMaxLeverageBadge', { leverage: mover.maxLeverage })}`
                       : '';
                     const subtitleText = `${venueLabel}${leverageSuffix}`;
-                    const priceText = formatPriceOrDash(mover.priceUsd);
+                    const priceText = formatPriceOrDash(mover.displayPriceUsd ?? mover.priceUsd);
                     const deltaText = formatSignedDeltaPct(mover.change24hPct, 2);
                     const titleText = mover.kind === 'perps' ? mover.symbol : mover.title;
                     const starLabel =
@@ -288,7 +288,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                     const moverSnapshot: WatchlistSnapshot = {
                       title: starLabel,
                       subtitle: subtitleText,
-                      priceText,
+                      priceText: formatPriceOrDash(mover.priceUsd),
                       changePct: mover.change24hPct
                     };
 
