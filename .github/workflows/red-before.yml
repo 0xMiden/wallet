@@ -1,5 +1,5 @@
 name: Red-before tests
-run-name: Red-before (${{ inputs.expect }}) ${{ inputs.sha }}
+run-name: Red-before (red) fd5ee33c5e2af66ba08881e2ffbaa72f533c1083
 
 # Runs named Jest test files at one exact commit and checks the outcome against
 # what the caller expects. It exists so a regression test pushed in its own
@@ -20,34 +20,8 @@ run-name: Red-before (${{ inputs.expect }}) ${{ inputs.sha }}
 # and a run on a branch can write only that branch's Actions cache.
 
 on:
-  workflow_dispatch:
-    inputs:
-      sha:
-        description: Full 40-character commit SHA, an ancestor of (or equal to) the dispatched branch
-        required: true
-        type: string
-      tests:
-        description: Space-separated test files, relative to the repository root, on one line
-        required: true
-        type: string
-      pattern:
-        description: Optional Jest -t name pattern
-        required: false
-        default: ''
-        type: string
-      failing:
-        description: Optional full names of the tests that must fail, separated by ' | ' (red only)
-        required: false
-        default: ''
-        type: string
-      expect:
-        description: The outcome that counts as a pass
-        required: true
-        default: red
-        type: choice
-        options:
-          - red
-          - green
+  push:
+    branches: [ci/alerts-2592-r3-service-red-20261210]
 
 permissions:
   contents: read
@@ -56,7 +30,7 @@ permissions:
 
 jobs:
   run:
-    name: Red-before (${{ inputs.expect }})
+    name: Red-before (red)
     # Never scheduled on the default branch or a tag: the tested commit's code
     # runs in this job, and only a run on another branch is kept out of the
     # default branch's Actions cache scope. The Validate step repeats the check
@@ -71,11 +45,11 @@ jobs:
       - name: Validate inputs
         id: validate
         env:
-          SHA: ${{ inputs.sha }}
-          TESTS: ${{ inputs.tests }}
-          PATTERN: ${{ inputs.pattern }}
-          FAILING: ${{ inputs.failing }}
-          EXPECT: ${{ inputs.expect }}
+          SHA: fd5ee33c5e2af66ba08881e2ffbaa72f533c1083
+          TESTS: services/alerts-push/test/worker.test.ts src/lib/alerts/api-client.test.ts
+          PATTERN: ''
+          FAILING: 'alerts-push Cloudflare Worker & D1 security/privacy invariants refuses login when the profile upsert returns no row | alerts-push Cloudflare Worker & D1 security/privacy invariants emits one aggregate diagnostic for a scheduled evaluation | alerts-push Cloudflare Worker & D1 security/privacy invariants counts one durable rule failure and still triggers its sibling | alerts-push Cloudflare Worker & D1 security/privacy invariants counts provider rejection and a transport exception as committed triggers | alerts-push Cloudflare Worker & D1 security/privacy invariants honors server quiet hours (normal suppressed, urgent allowed), cron overlap lease, and Kraken Spot fallback | alerts API client & triple-gate zero egress endpoint-scoped sessions logs in separately for a new endpoint and keeps each inbox profile with its endpoint | alerts API client & triple-gate zero egress endpoint-scoped sessions rejects a superseded login and keeps the replacement endpoint session'
+          EXPECT: red
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -93,7 +67,7 @@ jobs:
           # Jest collects these, and under playwright/ only the *.test.ts unit files
           # (jest.config.ts testPathIgnorePatterns).
           for f in "${files[@]}"; do
-            [[ ( "$f" =~ ^(src|test|scripts|packages)/[A-Za-z0-9_./@-]+\.test\.(ts|tsx|js)$ \
+            [[ ( "$f" =~ ^(src|test|scripts|packages|services/alerts-push/test)/[A-Za-z0-9_./@-]+\.test\.(ts|tsx|js)$ \
               || "$f" =~ ^playwright/[A-Za-z0-9_./@-]+\.test\.ts$ ) && "$f" != *..* ]] \
               || { echo "::error::not an allowed test path: $f"; exit 1; }
           done
@@ -105,7 +79,7 @@ jobs:
       - name: Confirm the commit is on the dispatched branch
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.sha }}
+          SHA: fd5ee33c5e2af66ba08881e2ffbaa72f533c1083
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -116,13 +90,13 @@ jobs:
       - name: Check out the tested commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.sha }}
+          ref: fd5ee33c5e2af66ba08881e2ffbaa72f533c1083
           persist-credentials: false
 
       - name: Confirm the checked-out commit
         env:
-          SHA: ${{ inputs.sha }}
-          TESTS: ${{ inputs.tests }}
+          SHA: fd5ee33c5e2af66ba08881e2ffbaa72f533c1083
+          TESTS: services/alerts-push/test/worker.test.ts src/lib/alerts/api-client.test.ts
         run: |
           set -euo pipefail
           head=$(git rev-parse HEAD)
@@ -135,6 +109,38 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+
+      - name: Prove deployment assertions catch one broken check at a time
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          import re
+          import subprocess
+
+          source = Path('services/alerts-push/check-deployment.mjs')
+          tests = 'services/alerts-push/check-deployment.test.mjs'
+          original = source.read_text()
+          cases = [
+            ('${base}/healthz', '${base}/health', 'checkAlertsDeployment validates /healthz ok response', 'ERR_ASSERTION'),
+            ('if (!res.ok)', 'if (false)', 'checkAlertsDeployment rejects a non-OK HTTP response', 'Missing expected rejection'),
+            ('if (!body || body.ok !== true)', 'if (false)', 'checkAlertsDeployment rejects an OK HTTP response without boolean health', 'Missing expected rejection'),
+          ]
+          try:
+            for old, new, expected, assertion in cases:
+              assert original.count(old) == 1
+              source.write_text(original.replace(old, new))
+              result = subprocess.run(['node', '--test', '--test-reporter=tap', tests],
+                                      capture_output=True, text=True)
+              print(result.stdout, result.stderr)
+              assert result.returncode == 1
+              assert re.findall(r'^not ok [0-9]+ - (.+)$', result.stdout, flags=re.MULTILINE) == [expected]
+              assert assertion in result.stdout
+          finally:
+            source.write_text(original)
+          PYTHON
+          git diff --exit-code
+          node --test services/alerts-push/check-deployment.test.mjs
 
       # The linked web-sdk and Guardian PRs of the branch's open pull request, as
       # pr.yml builds them, so a red-before run tests what that PR's CI tests.
@@ -172,8 +178,8 @@ jobs:
 
       - name: Run the selected tests
         env:
-          TESTS: ${{ inputs.tests }}
-          PATTERN: ${{ inputs.pattern }}
+          TESTS: services/alerts-push/test/worker.test.ts src/lib/alerts/api-client.test.ts
+          PATTERN: ''
           # Named files are run on purpose, so the opt-in benchmarks in jest.config.ts run here.
           GUARDIAN_HISTORY_BENCHMARK: '1'
         run: |
@@ -215,10 +221,10 @@ jobs:
 
       - name: Check the outcome
         env:
-          EXPECT: ${{ inputs.expect }}
-          SHA: ${{ inputs.sha }}
-          TESTS: ${{ inputs.tests }}
-          FAILING: ${{ inputs.failing }}
+          EXPECT: red
+          SHA: fd5ee33c5e2af66ba08881e2ffbaa72f533c1083
+          TESTS: services/alerts-push/test/worker.test.ts src/lib/alerts/api-client.test.ts
+          FAILING: 'alerts-push Cloudflare Worker & D1 security/privacy invariants refuses login when the profile upsert returns no row | alerts-push Cloudflare Worker & D1 security/privacy invariants emits one aggregate diagnostic for a scheduled evaluation | alerts-push Cloudflare Worker & D1 security/privacy invariants counts one durable rule failure and still triggers its sibling | alerts-push Cloudflare Worker & D1 security/privacy invariants counts provider rejection and a transport exception as committed triggers | alerts-push Cloudflare Worker & D1 security/privacy invariants honors server quiet hours (normal suppressed, urgent allowed), cron overlap lease, and Kraken Spot fallback | alerts API client & triple-gate zero egress endpoint-scoped sessions logs in separately for a new endpoint and keeps each inbox profile with its endpoint | alerts API client & triple-gate zero egress endpoint-scoped sessions rejects a superseded login and keeps the replacement endpoint session'
         run: |
           set -euo pipefail
           node - <<'EOF'
@@ -274,7 +280,7 @@ jobs:
         if: always() && steps.validate.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: red-before-${{ inputs.sha }}-${{ github.run_attempt }}
+          name: red-before-fd5ee33c5e2af66ba08881e2ffbaa72f533c1083-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/jest.json
             ${{ runner.temp }}/jest.log
