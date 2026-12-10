@@ -15,6 +15,7 @@ import type { GeoLookup } from 'lib/remote-config/geo';
 import { type BridgeConfig } from 'lib/remote-config/schema';
 import { ROUTE_DWELL_MS } from 'lib/telemetry/use-route-dwell';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
+import { resolveSwapQueryPair } from 'lib/markets/swap-query';
 import { CommandDraftProvider, useCommandDrafts } from 'screens/command/command-drafts';
 
 // Import after the mocks are registered.
@@ -444,6 +445,11 @@ jest.mock('lib/store', () => ({
     { getState: () => mockWalletState }
   )
 }));
+
+jest.mock('lib/markets/swap-query', () => {
+  const actual = jest.requireActual<typeof import('lib/markets/swap-query')>('lib/markets/swap-query');
+  return { ...actual, resolveSwapQueryPair: jest.fn(actual.resolveSwapQueryPair) };
+});
 
 jest.mock('lib/woozie', () => ({
   navigate: (...args: unknown[]) => mockNavigate(...args),
@@ -3894,6 +3900,74 @@ it('auto-advances once to ReviewSwap when seeded with an AI autoReview swap draf
   fireEvent.click(screen.getByTestId('rs-back'));
   await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
   expect(screen.getByTestId('sa-offer-amount')).toHaveTextContent('10');
+});
+
+it('cancels pending draft auto-review when a Markets link replaces the pair', () => {
+  mockRealNavigator = true;
+  mockImmediateNavigationView = true;
+  mockSwapQuoteResult = { loading: false, quote: quoteAt('2', 5n, {}, { slippageBps: 50 }) };
+  const scope = { accountId: 'pk-1', network: 'testnet', rpcUrl: 'rpc' };
+  function SeedAndSwap() {
+    const drafts = useCommandDrafts();
+    const [seeded, setSeeded] = React.useState(false);
+    if (seeded) return <SwapFlow />;
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          drafts.writeDraft('swap', {
+            engine: 'swap',
+            payTokenId: 'faucet-A',
+            receiveTokenId: 'faucet-B',
+            payAmount: '10',
+            expirySeconds: '120',
+            slippageBps: 50,
+            autoAccept: true,
+            autoReview: true
+          });
+          setSeeded(true);
+        }}
+      >
+        Seed
+      </button>
+    );
+  }
+  const view = () => (
+    <CommandDraftProvider scope={scope}>
+      <FlowPresentationProvider value="command">
+        <SeedAndSwap />
+      </FlowPresentationProvider>
+    </CommandDraftProvider>
+  );
+
+  jest.useFakeTimers();
+  try {
+    const { rerender } = render(view());
+    fireEvent.click(screen.getByRole('button', { name: 'Seed' }));
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+
+    mockSearch = '?to=faucet-C';
+    mockHistoryPosition = 2;
+    rerender(view());
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+
+    act(() => jest.advanceTimersByTime(1));
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('resolves a later Markets swap link only once', () => {
+  const { rerender } = render(<SwapFlow />);
+  jest.mocked(resolveSwapQueryPair).mockClear();
+
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 2;
+  rerender(<SwapFlow />);
+
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  expect(resolveSwapQueryPair).toHaveBeenCalledTimes(1);
 });
 
 it('ignores saved Command payAmount and autoReview when mounted on /swap?to=<token>', async () => {
