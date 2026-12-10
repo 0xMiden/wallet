@@ -2633,7 +2633,7 @@ describe('markets watchlist store', () => {
         fetchMock.mockRejectedValueOnce(new Error('legacy unavailable during remove'));
         const rem77 = isoStore.getState().removeMany('predictions', ['77']);
         await new Promise(resolve => setTimeout(resolve, 0));
-        emitStorage(f15Scope, preRemoveDisk);
+        emitStorage(f15Scope, { ...preRemoveDisk, items: preRemoveDisk.items.slice(0, 2) });
         releaseF15Put();
         await rem77;
         expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:78', 'spot:PEER_KEEP']);
