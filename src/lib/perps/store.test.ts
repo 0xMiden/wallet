@@ -711,11 +711,13 @@ describe('usePerpsStore', () => {
           status: WalletStatus.Ready,
           currentAccount: { publicKey: 'acct-lock-clean' } as never
         });
-        isolatedStore.getState().applyMarkets([{ coin: 'BTC', markPx: '90000' } as never]);
+        isolatedStore.getState().applyMarkets([{ coin: 'BTC', markPx: '90000' } as never], 'https://perps-a.example');
+        expect(isolatedStore.getState().marketsApiUrl).toBe('https://perps-a.example');
         isolatedStore.getState().acceptTerms('v-prelock');
         expect(isolatedStore.getState().markets).toHaveLength(1);
         isolatedWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
         expect(isolatedStore.getState().markets).toEqual([]);
+        expect(isolatedStore.getState().marketsApiUrl).toBeNull();
         expect(isolatedStore.getState().acceptedTermsVersion).toBeUndefined();
         expect(isolatedStore.getState().prefsHydrated).toBe(false);
 

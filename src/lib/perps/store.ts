@@ -401,7 +401,7 @@ export interface PerpsStoreState {
   hydrateBurners: (burners: PerpsBurnerMetadata[]) => void;
   setActiveBurner: (index: number) => void;
   applyBurnerSnapshot: (snapshot: PerpsBurnerAccountSnapshot) => void;
-  applyMarkets: (markets: PerpsMarket[], apiUrl?: string | null) => void;
+  applyMarkets: (markets: PerpsMarket[], apiUrl: string) => void;
   applyMids: (mids: Record<string, string>) => void;
   applyOrderBook: (book: L2BookSnapshot) => void;
   applyCandles: (key: string, bars: CandleBar[]) => void;
@@ -562,8 +562,8 @@ export const usePerpsStore = create<PerpsStoreState>()(
       });
     },
 
-    applyMarkets(markets, apiUrl = null) {
-      set({ markets, marketsApiUrl: apiUrl ?? null });
+    applyMarkets(markets, apiUrl) {
+      set({ markets, marketsApiUrl: apiUrl });
     },
 
     applyMids(mids) {

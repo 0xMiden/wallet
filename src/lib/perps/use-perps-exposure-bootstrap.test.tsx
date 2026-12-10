@@ -533,8 +533,12 @@ describe('usePerpsExposureBootstrap', () => {
       useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-3' } as never });
       usePerpsStore.getState().setHydratedAccountPublicKey('miden-acc-3', 'https://api.hyperliquid-testnet.xyz');
       usePerpsStore.getState().setExposureHydrated(true);
+      const preferenceReads = mockStorageGet.mock.calls.length;
       renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-3', readySnapshot(true)));
-      await Promise.resolve();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(mockStorageGet).toHaveBeenCalledTimes(preferenceReads);
       expect(mockPerpsListBurners).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
