@@ -185,7 +185,13 @@ export const AlertsSettingsTab: FC = () => {
         platform
       })
     ) {
-      await sharedAlertsApiClient.sendTestPush({ remoteConfig, preferences }).catch(() => undefined);
+      await sharedAlertsApiClient
+        .sendTestPush({
+          remoteConfig,
+          preferences,
+          resolveCurrentPreferences: () => useAlertsStore.getState().preferences
+        })
+        .catch(() => undefined);
     }
 
     setTestFeedback(result.status === 'dispatched' || result.status === 'inbox_only_quiet' ? 'sent' : 'suppressed');

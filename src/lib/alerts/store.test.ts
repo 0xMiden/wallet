@@ -149,6 +149,27 @@ describe('alerts persisted store', () => {
     });
   });
 
+  it('drops queued edits from before an alerts storage reset', async () => {
+    const accountPublicKey = 'pk_reset';
+    const scope = buildAlertScopeKey(accountPublicKey, 'mainnet');
+    await useAlertsStore.getState().hydrate();
+    useAlertsStore.getState().addRule({
+      id: 'pre_reset_rule',
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      accountPublicKey,
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+    });
+
+    const resetMarker = { version: 1, storageEpoch: 'reset', pendingMismatchAccount: null };
+    mockStorage.set(ALERTS_STORE_STORAGE_KEY, resetMarker);
+    await flushAlertsPersistence();
+
+    expect(mockStorage.get(ALERTS_STORE_STORAGE_KEY)).toEqual(resetMarker);
+    expect(useAlertsStore.getState().rulesByScope[scope]).toBeUndefined();
+  });
+
   it('assigns a usable arm to a legacy rule when snoozing it', async () => {
     const accountPublicKey = 'pk_legacy';
     const scope = buildAlertScopeKey(accountPublicKey, 'mainnet');

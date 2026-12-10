@@ -63,11 +63,10 @@ interface BinanceTickerEntry {
   priceChangePercent?: string;
 }
 
-function ingestBinanceSpotPayload(
-  target: Record<string, { price: number; pct24h?: number }>,
-  payload: unknown
-): void {
-  const list = (Array.isArray(payload) ? payload : payload && typeof payload === 'object' ? [payload] : []) as BinanceTickerEntry[];
+function ingestBinanceSpotPayload(target: Record<string, { price: number; pct24h?: number }>, payload: unknown): void {
+  const list = (
+    Array.isArray(payload) ? payload : payload && typeof payload === 'object' ? [payload] : []
+  ) as BinanceTickerEntry[];
   for (const entry of list) {
     const base = String(entry.symbol ?? '').replace(/USDT$/, '');
     const price = Number(entry.lastPrice);
@@ -218,11 +217,7 @@ export interface CronMarketResolution {
   isRuleUnresolved: (rule: RuleRecord) => boolean;
 }
 
-function recordPriorityTask(
-  seen: Map<string, number>,
-  key: string,
-  idx: number
-): boolean {
+function recordPriorityTask(seen: Map<string, number>, key: string, idx: number): boolean {
   if (seen.has(key)) return false;
   seen.set(key, idx);
   return true;
@@ -266,7 +261,9 @@ async function resolveCronMarketDataInternal(
     }
     const net = rule.network === 'testnet' ? 'testnet' : 'mainnet';
     if (rule.kind === 'spot_price_target' || rule.kind === 'spot_pct_move_24h') {
-      const sym = String(p.symbol ?? '').trim().toUpperCase();
+      const sym = String(p.symbol ?? '')
+        .trim()
+        .toUpperCase();
       if (sym) {
         spotSymbols.add(sym);
         recordPriorityTask(seenKeys, 'spot', idx);
@@ -276,7 +273,9 @@ async function resolveCronMarketDataInternal(
         tasks.push({ priority: idx, subPriority: 0, run: () => fetchHyperCoreNet(net) });
       }
     } else if (rule.kind === 'perps_margin_health') {
-      const burner = String(p.burnerAddress ?? '').trim().toLowerCase();
+      const burner = String(p.burnerAddress ?? '')
+        .trim()
+        .toLowerCase();
       if (burner) {
         if (recordPriorityTask(seenKeys, `hc:${net}`, idx)) {
           tasks.push({ priority: idx, subPriority: 0, run: () => fetchHyperCoreNet(net) });
@@ -287,7 +286,9 @@ async function resolveCronMarketDataInternal(
         }
       }
     } else if (rule.kind === 'perps_fill' || rule.kind === 'prediction_fill') {
-      const burner = String(p.burnerAddress ?? '').trim().toLowerCase();
+      const burner = String(p.burnerAddress ?? '')
+        .trim()
+        .toLowerCase();
       if (burner) {
         const key = `${net}:${burner}`;
         if (recordPriorityTask(seenKeys, `fill:${key}`, idx)) {
@@ -383,7 +384,9 @@ async function resolveCronMarketDataInternal(
       );
       if (!res.ok) return;
       const ch = (await res.json()) as {
-        assetPositions?: Array<{ position?: { coin?: string; szi?: string; entryPx?: string; liquidationPx?: string | null } }>;
+        assetPositions?: Array<{
+          position?: { coin?: string; szi?: string; entryPx?: string; liquidationPx?: string | null };
+        }>;
       };
       const list: Array<{ coin: string; distancePct: number }> = [];
       for (const item of ch.assetPositions ?? []) {
@@ -393,7 +396,15 @@ async function resolveCronMarketDataInternal(
         const szi = Number(pos?.szi);
         const liq = Number(pos?.liquidationPx);
         const refPx = out.perpsMidsByNetwork?.[net]?.[upperCoin ?? ''] ?? Number(pos?.entryPx);
-        if (!coin || !Number.isFinite(szi) || szi === 0 || !Number.isFinite(liq) || liq <= 0 || !Number.isFinite(refPx) || refPx <= 0) {
+        if (
+          !coin ||
+          !Number.isFinite(szi) ||
+          szi === 0 ||
+          !Number.isFinite(liq) ||
+          liq <= 0 ||
+          !Number.isFinite(refPx) ||
+          refPx <= 0
+        ) {
           continue;
         }
         const diff = szi > 0 ? refPx - liq : liq - refPx;
@@ -715,20 +726,24 @@ async function resolveCronMarketDataInternal(
     }
     const net = rule.network === 'testnet' ? 'testnet' : 'mainnet';
     if (rule.kind === 'spot_price_target' || rule.kind === 'spot_pct_move_24h') {
-      const sym = String(p.symbol ?? '').trim().toUpperCase();
+      const sym = String(p.symbol ?? '')
+        .trim()
+        .toUpperCase();
       return Boolean(sym && unresolvedSpotSymbols.has(sym));
     }
     if (rule.kind === 'perps_price_target' || rule.kind === 'perps_pct_move_24h') {
       return unresolvedHyperCoreNets.has(net);
     }
     if (rule.kind === 'perps_margin_health') {
-      const burner = String(p.burnerAddress ?? '').trim().toLowerCase();
-      return Boolean(
-        burner && (unresolvedHyperCoreNets.has(net) || unresolvedMarginBurners.has(`${net}:${burner}`))
-      );
+      const burner = String(p.burnerAddress ?? '')
+        .trim()
+        .toLowerCase();
+      return Boolean(burner && (unresolvedHyperCoreNets.has(net) || unresolvedMarginBurners.has(`${net}:${burner}`)));
     }
     if (rule.kind === 'perps_fill' || rule.kind === 'prediction_fill') {
-      const burner = String(p.burnerAddress ?? '').trim().toLowerCase();
+      const burner = String(p.burnerAddress ?? '')
+        .trim()
+        .toLowerCase();
       return Boolean(burner && unresolvedFillBurners.has(`${net}:${burner}`));
     }
     if (rule.kind === 'prediction_odds_target' || rule.kind === 'prediction_settlement') {
@@ -859,8 +874,7 @@ async function deliverPreparedPushes(
   prepared: PreparedDispatchPayload,
   candidate: DispatchEventCandidate,
   nowMs: number,
-  transports?: { apns?: ApnsTransport; fcm?: FcmTransport },
-  verifyLiveDevice = false
+  transports?: { apns?: ApnsTransport; fcm?: FcmTransport }
 ): Promise<number> {
   const { eventId, profileGeneration, safeBanner, safeRoute, devices, envelopesByDevice } = prepared;
   let deliveredDevices = 0;
@@ -869,18 +883,36 @@ async function deliverPreparedPushes(
   const dispatchDevice = async (device: DeviceRecord): Promise<void> => {
     try {
       const envelope = envelopesByDevice[device.device_id];
-      if (!envelope || !device.push_token) return;
+      const pushToken = device.push_token;
+      if (!envelope || !pushToken || (device.platform !== 'ios' && device.platform !== 'android')) return;
       if (isDeviceSuppressedByQuietHours(device.quiet_hours_json, candidate.severity, nowMs)) {
         return;
       }
 
-      if (verifyLiveDevice) {
+      const canSend = async () => {
         const live = await db
-          .prepare('SELECT 1 AS ok FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?')
-          .bind(device.profile_id, device.device_id, profileGeneration)
+          .prepare(
+            `SELECT 1 AS ok FROM devices
+             WHERE profile_id = ? AND device_id = ? AND profile_generation = ?
+               AND platform = ? AND push_token = ? AND privacy_mode = ? AND e2ee_public_key = ?
+               AND quiet_hours_json IS ?
+               AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)`
+          )
+          .bind(
+            device.profile_id,
+            device.device_id,
+            profileGeneration,
+            device.platform,
+            pushToken,
+            device.privacy_mode,
+            device.e2ee_public_key,
+            device.quiet_hours_json,
+            device.profile_id,
+            profileGeneration
+          )
           .first<{ ok: number }>();
-        if (!live?.ok) return;
-      }
+        return live?.ok === 1;
+      };
 
       // Even in 'rich' mode, NEVER include numeric USD amounts, balances, sizes, PnL, or addresses on OS banners.
       const banner =
@@ -899,62 +931,41 @@ async function deliverPreparedPushes(
             )
           : '/alerts';
 
-      if (device.platform === 'ios') {
-        const res = await sendApnsPush(
-          env,
-          {
-            deviceToken: device.push_token,
-            eventId,
-            alertId: eventId,
-            ...(candidate.ruleId ? { ruleId: candidate.ruleId } : {}),
-            kind: candidate.kind,
-            title: banner.title,
-            body: banner.body,
-            severity: candidate.severity,
-            route: wireRoute,
-            primaryRoute: wirePrimaryRoute,
-            category: candidate.category,
-            e2eeEnvelope: envelope
-          },
-          transports?.apns
-        );
-        if (res.delivered) deliveredDevices += 1;
-        if (res.deadToken) {
-          await db
-            .prepare(
-              'UPDATE devices SET push_token = NULL, push_token_hash = NULL, updated_at = ? WHERE profile_id = ? AND device_id = ? AND profile_generation = ?'
+      const message = {
+        eventId,
+        alertId: eventId,
+        ...(candidate.ruleId ? { ruleId: candidate.ruleId } : {}),
+        title: banner.title,
+        body: banner.body,
+        severity: candidate.severity,
+        route: wireRoute,
+        primaryRoute: wirePrimaryRoute,
+        category: candidate.category,
+        e2eeEnvelope: envelope
+      };
+      const res =
+        device.platform === 'ios'
+          ? await sendApnsPush(
+              env,
+              { ...message, deviceToken: pushToken, kind: candidate.kind },
+              transports?.apns,
+              canSend
             )
-            .bind(nowMs, device.profile_id, device.device_id, profileGeneration)
-            .run();
-        }
-      } else if (device.platform === 'android') {
-        const res = await sendFcmPush(
-          env,
-          {
-            fcmToken: device.push_token,
-            eventId,
-            alertId: eventId,
-            ...(candidate.ruleId ? { ruleId: candidate.ruleId } : {}),
-            title: banner.title,
-            body: banner.body,
-            severity: candidate.severity,
-            route: wireRoute,
-            primaryRoute: wirePrimaryRoute,
-            category: candidate.category,
-            channelId: channelFor(candidate.category, candidate.severity),
-            e2eeEnvelope: envelope
-          },
-          transports?.fcm
-        );
-        if (res.delivered) deliveredDevices += 1;
-        if (res.deadToken) {
-          await db
-            .prepare(
-              'UPDATE devices SET push_token = NULL, push_token_hash = NULL, updated_at = ? WHERE profile_id = ? AND device_id = ? AND profile_generation = ?'
-            )
-            .bind(nowMs, device.profile_id, device.device_id, profileGeneration)
-            .run();
-        }
+          : await sendFcmPush(
+              env,
+              { ...message, fcmToken: pushToken, channelId: channelFor(candidate.category, candidate.severity) },
+              transports?.fcm,
+              canSend
+            );
+      if (res.delivered) deliveredDevices += 1;
+      if (res.deadToken) {
+        await db
+          .prepare(
+            `UPDATE devices SET push_token = NULL, push_token_hash = NULL, updated_at = ?
+             WHERE profile_id = ? AND device_id = ? AND profile_generation = ? AND platform = ? AND push_token = ?`
+          )
+          .bind(nowMs, device.profile_id, device.device_id, profileGeneration, device.platform, pushToken)
+          .run();
       }
     } catch {
       // Isolate per-device crypto/transport errors so healthy devices and other rules are unaffected
@@ -986,7 +997,7 @@ export async function dispatchEventToProfileDevices(
     return { eventId: '', deliveredDevices: 0 };
   }
 
-  const deliveredDevices = await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports, false);
+  const deliveredDevices = await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports);
 
   const inboxRes = await buildInboxInsertStatement(
     db,
@@ -1004,7 +1015,13 @@ export async function dispatchEventToProfileDevices(
   return { eventId: prepared.eventId, deliveredDevices };
 }
 
-function evaluateCrossing(direction: string, target: number, current: number, armed: boolean, repeat: boolean): {
+function evaluateCrossing(
+  direction: string,
+  target: number,
+  current: number,
+  armed: boolean,
+  repeat: boolean
+): {
   triggered: boolean;
   nextArmed: boolean;
 } {
@@ -1129,6 +1146,7 @@ export async function evaluateActiveRules(
   const currentRuleSql = `EXISTS (
     SELECT 1 FROM rules WHERE profile_id = ? AND rule_id = ? AND status = 'active'
       AND armed = ? AND params_json = ? AND snoozed_until IS ? AND client_rev IS ? AND client_updated_at IS ?
+      AND last_fired_at IS ?
   )`;
   const currentRuleBindings = (rule: ActiveRuleRow) => [
     rule.profile_id,
@@ -1137,7 +1155,8 @@ export async function evaluateActiveRules(
     rule.params_json,
     rule.snoozed_until,
     rule.client_rev ?? null,
-    rule.client_updated_at ?? null
+    rule.client_updated_at ?? null,
+    rule.last_fired_at ?? null
   ];
 
   const writeGuarded = async (sql: string, binds: unknown[], rule: ActiveRuleRow): Promise<boolean> => {
@@ -1174,7 +1193,15 @@ export async function evaluateActiveRules(
          )`
       )
       .bind(...gBinds, ...currentRuleBindings(rule), ...extraPreGuardBinds);
-    const inboxStmt = buildInboxInsertStatement(db, prepared, candidate, nowMs, guardPredicateSql, gBinds, rule.arm_rev ?? null);
+    const inboxStmt = buildInboxInsertStatement(
+      db,
+      prepared,
+      candidate,
+      nowMs,
+      guardPredicateSql,
+      gBinds,
+      rule.arm_rev ?? null
+    );
     try {
       await db.batch([assertStmt, transitionStmt, inboxStmt]);
     } catch (err) {
@@ -1184,7 +1211,7 @@ export async function evaluateActiveRules(
       }
       throw err;
     }
-    await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports, true);
+    await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports);
     return true;
   };
 
@@ -1225,7 +1252,7 @@ export async function evaluateActiveRules(
     let cursor: { profileId: string; ruleId: string } | null = isManualOverrideRun ? null : await loadCronCursor(db);
     let usedSavedCursor = cursor !== null;
     while (true) {
-      if (leaseToken && Date.now() >= cronSoftDeadlineWallMs) {
+      if (leaseToken && (Date.now() >= cronSoftDeadlineWallMs || (cursor && Date.now() >= cronMarketDeadlineMs))) {
         if (cursor) await saveCronCursor(db, cursor, leaseToken, currentEvalNowMs());
         stoppedEarly = true;
         break;
@@ -1278,7 +1305,8 @@ export async function evaluateActiveRules(
         const unresolved = Boolean(leaseToken && resolution.isRuleUnresolved(rule));
         if (
           leaseToken &&
-          ((ruleIdx > 0 && (unresolved || Date.now() >= cronSoftDeadlineWallMs)) ||
+          (unresolved ||
+            (ruleIdx > 0 && Date.now() >= cronSoftDeadlineWallMs) ||
             !(await hasValidCronLease(db, leaseToken, currentEvalNowMs())))
         ) {
           if (cursor) await saveCronCursor(db, cursor, leaseToken, currentEvalNowMs());
@@ -1289,11 +1317,21 @@ export async function evaluateActiveRules(
         try {
           if (typeof rule.expires_at === 'number' && nowMs >= rule.expires_at) {
             if (rule.kind === 'one_click_settlement') {
-              if (await writeGuarded('DELETE FROM rules WHERE profile_id = ? AND rule_id = ?', [rule.profile_id, rule.rule_id], rule)) {
+              if (
+                await writeGuarded(
+                  'DELETE FROM rules WHERE profile_id = ? AND rule_id = ?',
+                  [rule.profile_id, rule.rule_id],
+                  rule
+                )
+              ) {
                 hardDeleted += 1;
               }
             } else {
-              await writeGuarded("UPDATE rules SET status = 'expired', updated_at = ? WHERE profile_id = ? AND rule_id = ?", [nowMs, rule.profile_id, rule.rule_id], rule);
+              await writeGuarded(
+                "UPDATE rules SET status = 'expired', updated_at = ? WHERE profile_id = ? AND rule_id = ?",
+                [nowMs, rule.profile_id, rule.rule_id],
+                rule
+              );
             }
             continue;
           }
@@ -1329,7 +1367,11 @@ export async function evaluateActiveRules(
                     route,
                     primaryAction: { id: 'review', labelKey: 'alertsActionReview', fallbackLabel: 'Review', route }
                   },
-                  buildRuleTransitionStmt('DELETE FROM rules WHERE profile_id = ? AND rule_id = ?', [rule.profile_id, rule.rule_id], rule)
+                  buildRuleTransitionStmt(
+                    'DELETE FROM rules WHERE profile_id = ? AND rule_id = ?',
+                    [rule.profile_id, rule.rule_id],
+                    rule
+                  )
                 )
               ) {
                 triggered += 1;
@@ -1376,10 +1418,20 @@ export async function evaluateActiveRules(
             if (!quote) continue;
             const target = Number(params.targetPrice);
             const repeat = Boolean(params.repeat);
-            const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, quote.price, rule.armed === 1, repeat);
+            const crossing = evaluateCrossing(
+              String(params.direction ?? 'above'),
+              target,
+              quote.price,
+              rule.armed === 1,
+              repeat
+            );
             if (!crossing.triggered) {
               if (crossing.nextArmed !== (rule.armed === 1)) {
-                await writeGuarded('UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?', [crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id], rule);
+                await writeGuarded(
+                  'UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
+                  [crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id],
+                  rule
+                );
               }
               continue;
             }
@@ -1407,7 +1459,14 @@ export async function evaluateActiveRules(
                 },
                 buildRuleTransitionStmt(
                   'UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
-                  [repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id],
+                  [
+                    repeat ? 'active' : 'triggered',
+                    crossing.nextArmed ? 1 : 0,
+                    nowMs,
+                    nowMs,
+                    rule.profile_id,
+                    rule.rule_id
+                  ],
                   rule
                 )
               )
@@ -1421,7 +1480,8 @@ export async function evaluateActiveRules(
             const sym = String(params.symbol ?? '').toUpperCase();
             const quote = marketData.spotPrices?.[sym];
             if (!quote || quote.pct24h === undefined || insideCooldown) continue;
-            if (!matchesPctThreshold(String(params.direction ?? 'either'), quote.pct24h, Number(params.thresholdPct))) continue;
+            if (!matchesPctThreshold(String(params.direction ?? 'either'), quote.pct24h, Number(params.thresholdPct)))
+              continue;
             const tokenId = typeof params.tokenId === 'string' && params.tokenId ? params.tokenId : sym;
             const route = `/token-detail/${tokenId}?action=trade&alertId=${rule.rule_id}`;
             if (
@@ -1457,18 +1517,27 @@ export async function evaluateActiveRules(
 
           if (rule.kind === 'perps_price_target') {
             const rawCoin = String(params.coin ?? '').trim();
-            const coin =
-              lookupCaseInsensitive(marketData.perpsCanonicalCoinsByNetwork?.[net], rawCoin) ?? rawCoin;
+            const coin = lookupCaseInsensitive(marketData.perpsCanonicalCoinsByNetwork?.[net], rawCoin) ?? rawCoin;
             const mid =
               lookupCaseInsensitive(marketData.perpsMidsByNetwork?.[net], rawCoin) ??
               (net === 'mainnet' ? lookupCaseInsensitive(marketData.perpsMids, rawCoin) : undefined);
             if (mid === undefined) continue;
             const target = Number(params.targetPrice);
             const repeat = Boolean(params.repeat);
-            const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, mid, rule.armed === 1, repeat);
+            const crossing = evaluateCrossing(
+              String(params.direction ?? 'above'),
+              target,
+              mid,
+              rule.armed === 1,
+              repeat
+            );
             if (!crossing.triggered) {
               if (crossing.nextArmed !== (rule.armed === 1)) {
-                await writeGuarded('UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?', [crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id], rule);
+                await writeGuarded(
+                  'UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
+                  [crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id],
+                  rule
+                );
               }
               continue;
             }
@@ -1495,7 +1564,14 @@ export async function evaluateActiveRules(
                 },
                 buildRuleTransitionStmt(
                   'UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
-                  [repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id],
+                  [
+                    repeat ? 'active' : 'triggered',
+                    crossing.nextArmed ? 1 : 0,
+                    nowMs,
+                    nowMs,
+                    rule.profile_id,
+                    rule.rule_id
+                  ],
                   rule
                 )
               )
@@ -1507,13 +1583,13 @@ export async function evaluateActiveRules(
 
           if (rule.kind === 'perps_pct_move_24h') {
             const rawCoin = String(params.coin ?? '').trim();
-            const coin =
-              lookupCaseInsensitive(marketData.perpsCanonicalCoinsByNetwork?.[net], rawCoin) ?? rawCoin;
+            const coin = lookupCaseInsensitive(marketData.perpsCanonicalCoinsByNetwork?.[net], rawCoin) ?? rawCoin;
             const pct24h =
               lookupCaseInsensitive(marketData.perpsPct24hByNetwork?.[net], rawCoin) ??
               (net === 'mainnet' ? lookupCaseInsensitive(marketData.perpsPct24h, rawCoin) : undefined);
             if (pct24h === undefined || insideCooldown) continue;
-            if (!matchesPctThreshold(String(params.direction ?? 'either'), pct24h, Number(params.thresholdPct))) continue;
+            if (!matchesPctThreshold(String(params.direction ?? 'either'), pct24h, Number(params.thresholdPct)))
+              continue;
             const route = `/perps/market/${coin}?action=trade&alertId=${rule.rule_id}`;
             if (
               await commitCronRuleEvent(
@@ -1586,7 +1662,12 @@ export async function evaluateActiveRules(
                     detailedTitle: `${coin} liquidation ${urgent ? 'danger' : 'caution'} (${pos.distancePct.toFixed(1)}% away)`,
                     detailedBody: 'Tap Add Margin to protect your position.',
                     route,
-                    primaryAction: { id: 'add_margin', labelKey: 'alertsActionAddMargin', fallbackLabel: 'Add Margin', route }
+                    primaryAction: {
+                      id: 'add_margin',
+                      labelKey: 'alertsActionAddMargin',
+                      fallbackLabel: 'Add Margin',
+                      route
+                    }
                   },
                   buildDeliveryTransitionStmt(rule, dedupKey, severity, true),
                   "AND NOT EXISTS (SELECT 1 FROM deliveries WHERE delivery_key = ? AND delivered_at > ? AND NOT (severity = 'caution' AND ? = 'urgent'))",
@@ -1608,7 +1689,10 @@ export async function evaluateActiveRules(
             for (const fill of fills) {
               const coin = fill.coin.trim();
               const dedupKey = `${rule.profile_id}:${net}:perps_fill:${fill.tid}`;
-              const prev = await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first();
+              const prev = await db
+                .prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?')
+                .bind(dedupKey)
+                .first();
               if (prev) continue;
               const route = `/perps/market/${coin}`;
               if (
@@ -1653,10 +1737,20 @@ export async function evaluateActiveRules(
                 : rawTarget
               : NaN;
             const repeat = Boolean(params.repeat);
-            const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, sideProb, rule.armed === 1, repeat);
+            const crossing = evaluateCrossing(
+              String(params.direction ?? 'above'),
+              target,
+              sideProb,
+              rule.armed === 1,
+              repeat
+            );
             if (!crossing.triggered) {
               if (crossing.nextArmed !== (rule.armed === 1)) {
-                await writeGuarded('UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?', [crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id], rule);
+                await writeGuarded(
+                  'UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
+                  [crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id],
+                  rule
+                );
               }
               continue;
             }
@@ -1681,7 +1775,14 @@ export async function evaluateActiveRules(
                 },
                 buildRuleTransitionStmt(
                   'UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
-                  [repeat ? 'active' : 'triggered', crossing.nextArmed ? 1 : 0, nowMs, nowMs, rule.profile_id, rule.rule_id],
+                  [
+                    repeat ? 'active' : 'triggered',
+                    crossing.nextArmed ? 1 : 0,
+                    nowMs,
+                    nowMs,
+                    rule.profile_id,
+                    rule.rule_id
+                  ],
                   rule
                 )
               )
@@ -1699,7 +1800,8 @@ export async function evaluateActiveRules(
               [];
             for (const fill of fills) {
               const dedupKey = `${rule.profile_id}:${net}:pred_fill:${fill.tid}`;
-              if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first()) continue;
+              if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first())
+                continue;
               const route = `/predictions/event/${fill.outcomeId}`;
               if (
                 await commitCronRuleEvent(
@@ -1737,7 +1839,8 @@ export async function evaluateActiveRules(
                 [];
               if (!settledOutcomes.includes(outcomeId)) continue;
               const dedupKey = `${rule.profile_id}:${net}:pred_settled:${outcomeId}`;
-              if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first()) continue;
+              if (await db.prepare('SELECT 1 AS ok FROM deliveries WHERE delivery_key = ?').bind(dedupKey).first())
+                continue;
               const route = `/predictions/event/${outcomeId}`;
               if (
                 await commitCronRuleEvent(
@@ -1753,7 +1856,12 @@ export async function evaluateActiveRules(
                     detailedTitle: `Outcome #${outcomeId} settled`,
                     detailedBody: 'Tap to review settlement status.',
                     route,
-                    primaryAction: { id: 'claim', labelKey: 'alertsActionViewMarket', fallbackLabel: 'View Market', route }
+                    primaryAction: {
+                      id: 'claim',
+                      labelKey: 'alertsActionViewMarket',
+                      fallbackLabel: 'View Market',
+                      route
+                    }
                   },
                   buildDeliveryTransitionStmt(rule, dedupKey, 'normal'),
                   'AND NOT EXISTS (SELECT 1 FROM deliveries WHERE delivery_key = ?)',
@@ -1791,15 +1899,21 @@ export async function evaluateActiveRules(
         .bind(nowMs)
         .run();
       await db
-        .prepare('DELETE FROM inbox_events WHERE event_id IN (SELECT event_id FROM inbox_events WHERE expires_at <= ? LIMIT 200)')
+        .prepare(
+          'DELETE FROM inbox_events WHERE event_id IN (SELECT event_id FROM inbox_events WHERE expires_at <= ? LIMIT 200)'
+        )
         .bind(nowMs)
         .run();
       await db
-        .prepare('DELETE FROM deliveries WHERE delivery_key IN (SELECT delivery_key FROM deliveries WHERE expires_at <= ? LIMIT 200)')
+        .prepare(
+          'DELETE FROM deliveries WHERE delivery_key IN (SELECT delivery_key FROM deliveries WHERE expires_at <= ? LIMIT 200)'
+        )
         .bind(nowMs)
         .run();
       await db
-        .prepare('DELETE FROM rate_limits WHERE bucket IN (SELECT bucket FROM rate_limits WHERE reset_at <= ? LIMIT 200)')
+        .prepare(
+          'DELETE FROM rate_limits WHERE bucket IN (SELECT bucket FROM rate_limits WHERE reset_at <= ? LIMIT 200)'
+        )
         .bind(nowMs)
         .run();
     }

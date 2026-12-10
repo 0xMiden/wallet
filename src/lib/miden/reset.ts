@@ -1,3 +1,4 @@
+import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { onBackupStorageCleared } from 'lib/backup/state';
 import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { BREAD_CONNECT_QUEUE_KEY, BREAD_CONNECT_SESSION_KEYS } from 'lib/bread-connect/keys';
@@ -10,7 +11,7 @@ import { ENDPOINT_OVERRIDE_STORAGE_KEY, forgetDeveloperNetworkChoice } from 'lib
 import { primeNativeAssetId, resetNativeAssetCache } from 'lib/miden-chain/native-asset';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
-import { DESKTOP_STORAGE_PREFIX } from 'lib/platform/storage-adapter';
+import { DESKTOP_STORAGE_PREFIX, getStorageProvider } from 'lib/platform/storage-adapter';
 import { PLATFORM_CREDENTIALS_STORAGE_KEY, PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
 import { bridgeConfigDerivedKey } from 'lib/remote-config/derived-snapshot';
 import { BRIDGE_CONFIG_FLOOR_KEY, bridgeConfigCacheKey } from 'lib/remote-config/source';
@@ -54,6 +55,20 @@ const DEVELOPER_RESET_KEPT_KEYS: readonly string[] = PRESERVED_STORAGE_KEYS.filt
   key => key !== ENDPOINT_OVERRIDE_STORAGE_KEY && !BRIDGE_CONFIG_DOCUMENT_KEYS.includes(key)
 );
 
+async function withAlertsResetFence(keep: readonly string[], wipe: (kept: readonly string[]) => Promise<void>) {
+  await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+    if (keep.includes(ALERTS_STORE_STORAGE_KEY)) return wipe(keep);
+    const storageEpoch = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
+      byte.toString(16).padStart(2, '0')
+    ).join('');
+    // An old writer can resume before receiving the wipe notification, even when no alerts were saved before the wipe.
+    await getStorageProvider().set({
+      [ALERTS_STORE_STORAGE_KEY]: { version: 1, storageEpoch, pendingMismatchAccount: null }
+    });
+    await wipe([...keep, ALERTS_STORE_STORAGE_KEY]);
+  });
+}
+
 // Removes every key but the kept ones. A kept key is never deleted and written back, so no
 // failure can lose it, and a failure rejects the reset rather than being swallowed. Badge writers
 // hold this same turn until their seen-key write settles, so the snapshot, the removal of exactly
@@ -64,18 +79,24 @@ async function clearPlatformKeyValueStorage(keep: readonly string[]): Promise<vo
   await inStorageTurn(BADGE_STORAGE_KEY, async () => {
     try {
       if (isExtension()) await preparePlatformCredentialWipeInTurn();
-      if (isMobile()) {
-        const { Preferences } = await import('@capacitor/preferences');
-        const { keys } = await Preferences.keys();
-        for (const key of keys) {
-          if (!keep.includes(key)) await Preferences.remove({ key });
-        }
-      } else if (isDesktop()) {
-        removeLocalStorageExcept(keep);
-      } else if (isExtension()) {
-        const browser = await import('webextension-polyfill');
-        const doomed = Object.keys(await browser.default.storage.local.get(null)).filter(key => !keep.includes(key));
-        if (doomed.length > 0) await browser.default.storage.local.remove(doomed);
+      if (isMobile() || isDesktop() || isExtension()) {
+        await withAlertsResetFence(keep, async kept => {
+          if (isMobile()) {
+            const { Preferences } = await import('@capacitor/preferences');
+            const { keys } = await Preferences.keys();
+            for (const key of keys) {
+              if (!kept.includes(key)) await Preferences.remove({ key });
+            }
+          } else if (isDesktop()) {
+            removeLocalStorageExcept(kept);
+          } else {
+            const browser = await import('webextension-polyfill');
+            const doomed = Object.keys(await browser.default.storage.local.get(null)).filter(
+              key => !kept.includes(key)
+            );
+            if (doomed.length > 0) await browser.default.storage.local.remove(doomed);
+          }
+        });
       }
     } finally {
       // A reader mounted after the wipe would otherwise render the previous wallet's value, and a wipe that
@@ -234,7 +255,11 @@ export async function resetStorageDestructive({
 async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackupCache: boolean): Promise<void> {
   await inStorageTurn(BADGE_STORAGE_KEY, async () => {
     try {
-      removeLocalStorageExcept(PRESERVED_STORAGE_KEYS, preserveDesktopKeys);
+      if (isDesktop() && !preserveDesktopKeys) {
+        await withAlertsResetFence(PRESERVED_STORAGE_KEYS, async kept => removeLocalStorageExcept(kept));
+      } else {
+        removeLocalStorageExcept(PRESERVED_STORAGE_KEYS, preserveDesktopKeys);
+      }
       removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS]);
     } finally {
       if (clearBackupCache) {

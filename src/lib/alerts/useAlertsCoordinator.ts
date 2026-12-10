@@ -60,7 +60,7 @@ import {
   evaluateSpotPriceRule
 } from './engine';
 import { consumePendingAlertDeepLink } from './pending-deep-link';
-import { buildAlertScopeKey, ensureAlertsStorageListener, useAlertsStore } from './store';
+import { buildAlertScopeKey, captureDurableAlertsSnapshot, ensureAlertsStorageListener, useAlertsStore } from './store';
 import type { AlertPreferences, AlertRule } from './types';
 
 const EVM_ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
@@ -239,12 +239,8 @@ function applyRuleEvaluationOutcome(
 ): void {
   const store = useAlertsStore.getState();
   const prevArmed = store.isRuleArmed(rule.id);
-  if (outcome.nextArmed !== prevArmed) {
-    store.setRearmed(rule.id, outcome.nextArmed);
-  }
-
-  const patch: Partial<AlertRule> = {};
-  let dirty = false;
+  const patch: Partial<Pick<AlertRule, 'status' | 'lastTriggeredAt' | 'triggerCount'>> = {};
+  let dirty = outcome.nextArmed !== prevArmed;
 
   if (outcome.nextStatus && outcome.nextStatus !== rule.status) {
     patch.status = outcome.nextStatus;
@@ -257,10 +253,10 @@ function applyRuleEvaluationOutcome(
   }
 
   if (dirty) {
-    store.updateRule(scope, rule.id, { ...patch, updatedAt: nowMs });
+    store.applyRuleOutcome(scope, rule, { ...patch, updatedAt: nowMs }, outcome.nextArmed);
   }
   if (outcome.dispatch) {
-    void dispatchAlertEvent(outcome.dispatch, { nowMs });
+    void dispatchAlertEvent({ ...outcome.dispatch, ruleArmRev: rule.armRevision }, { nowMs });
   }
 }
 
@@ -453,8 +449,6 @@ export function useAlertsCoordinator(): void {
   const spotPricesObservedAtRef = useRef<number>(Date.now());
   const latestPreferencesRef = useRef(preferences);
   latestPreferencesRef.current = preferences;
-  const effectiveSyncRulesRef = useRef(effectiveSyncRules);
-  effectiveSyncRulesRef.current = effectiveSyncRules;
   const isLocked = !ready || walletStatus !== WalletStatus.Ready;
 
   useEffect(() => {
@@ -725,6 +719,7 @@ export function useAlertsCoordinator(): void {
       let optOutCancelled = false;
       let retryTimer: ReturnType<typeof setTimeout> | undefined;
       let retryDelay = 1_000;
+      let removingDeviceId: string | undefined;
       const stillOptedOut = () =>
         !optOutCancelled && !isRemoteAlertsEligible({ ...context, preferences: useAlertsStore.getState().preferences });
       const removeRegistration = () => {
@@ -734,6 +729,7 @@ export function useAlertsCoordinator(): void {
           const { deviceId, pendingUnregisterDeviceId, profileRegistered } = store.remoteSyncState;
           const targetDeviceId = pendingUnregisterDeviceId ?? (profileRegistered ? deviceId : undefined);
           if (!targetDeviceId) return;
+          removingDeviceId = targetDeviceId;
           if (!pendingUnregisterDeviceId) {
             store.setRemoteSyncState({ pendingUnregisterDeviceId: targetDeviceId });
           }
@@ -765,11 +761,25 @@ export function useAlertsCoordinator(): void {
             });
           }
         });
-        remoteLifecycleChainRef.current = optOutTask.catch(() => undefined);
+        remoteLifecycleChainRef.current = optOutTask
+          .catch(() => undefined)
+          .finally(() => {
+            removingDeviceId = undefined;
+          });
       };
+      const unsubscribePendingCleanup = useAlertsStore.subscribe(
+        state => state.remoteSyncState.pendingUnregisterDeviceId,
+        pendingDeviceId => {
+          if (pendingDeviceId && pendingDeviceId !== removingDeviceId) {
+            clearTimeout(retryTimer);
+            removeRegistration();
+          }
+        }
+      );
       removeRegistration();
       return () => {
         optOutCancelled = true;
+        unsubscribePendingCleanup();
         clearTimeout(retryTimer);
       };
     }
@@ -820,11 +830,28 @@ export function useAlertsCoordinator(): void {
           }
           if (cancelled) return;
           if (needsRegister || prevRuleSigRef.current !== rulesSignature) {
-            await sharedAlertsApiClient.syncRules(liveContext, effectiveSyncRulesRef.current);
-            prevRuleSigRef.current = rulesSignature;
+            const durable = await captureDurableAlertsSnapshot();
+            const syncContext = {
+              ...liveContext,
+              preferences: durable.preferences,
+              snapshotRevision: durable.snapshotRevision
+            };
+            if (cancelled || !isRemoteAlertsEligible(syncContext)) return;
+            const predictions = usePredictionsStore.getState();
+            const capturedRules = buildEffectiveSyncRules({
+              allRules: Object.values(durable.rulesByScope).flat().slice(0, MAX_ALERT_RULES_PER_SCOPE),
+              preferences: durable.preferences,
+              accountPublicKey,
+              network,
+              perpsBurners: usePerpsStore.getState().burners,
+              predictionsBurners: predictions.burners,
+              predictionsBurnerSnapshots: predictions.burnerSnapshots
+            });
+            const sync = await sharedAlertsApiClient.syncRules(syncContext, capturedRules);
+            if (!sync?.skipped) prevRuleSigRef.current = stableRulesSignature(capturedRules);
           }
           if (cancelled) return;
-          const inboxRes = await sharedAlertsApiClient.fetchInbox(context);
+          const inboxRes = await sharedAlertsApiClient.fetchInbox(liveContext);
           if (cancelled || inboxRes.items.length === 0) return;
           const deviceId = useAlertsStore.getState().remoteSyncState.deviceId;
           const profileId = inboxRes.profileId ?? sharedAlertsApiClient.getProfileId();
@@ -848,7 +875,7 @@ export function useAlertsCoordinator(): void {
             ackIds.push(rawItem.id);
           }
           if (ackIds.length > 0 && !cancelled) {
-            await sharedAlertsApiClient.ackInbox(context, ackIds);
+            await sharedAlertsApiClient.ackInbox(liveContext, ackIds);
           }
         } catch (err) {
           if (!cancelled) {
