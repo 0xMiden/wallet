@@ -1,3 +1,4 @@
+import Capacitor
 import XCTest
 @testable import App
 
@@ -398,5 +399,87 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertTrue(queryValue.contains("%23v%3D1%26p%3DAQID%2Babc%3D"))
         let components = try XCTUnwrap(URLComponents(string: "https://example.com/?\(abs.dropFirst("sms:&".count))"))
         XCTAssertEqual(components.queryItems?.first(where: { $0.name == "body" })?.value, body)
+    }
+
+    func testMessengerShareDispatchesSampleContentThroughNativeRoutes() throws {
+        let plugin = MessengerShareProbe()
+        let link = "https://example.test/share#preview=one&label=two"
+        let text = "Gift + note"
+        let body = "\(text)\n\(link)"
+
+        try shareWithMessenger(plugin, channel: "imessage", url: link, text: text, opened: true)
+        XCTAssertEqual(plugin.messageBody, body)
+        XCTAssertNil(plugin.openedUrl)
+
+        let schemes: [(String, String, String, [URLQueryItem])] = [
+            ("telegram", "tg", "msg_url", [URLQueryItem(name: "url", value: link), URLQueryItem(name: "text", value: text)]),
+            ("whatsapp", "whatsapp", "send", [URLQueryItem(name: "text", value: body)]),
+        ]
+        for (channel, scheme, host, query) in schemes {
+            try shareWithMessenger(plugin, channel: channel, url: link, text: text, opened: true)
+            let url = try XCTUnwrap(plugin.openedUrl)
+            let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(components.scheme, scheme)
+            XCTAssertEqual(components.host, host)
+            XCTAssertEqual(components.queryItems, query)
+        }
+    }
+
+    func testMessengerShareReportsUnavailableTargetsWithoutLaunching() throws {
+        let plugin = MessengerShareProbe()
+        plugin.canCompose = false
+        plugin.canOpen = false
+
+        for (channel, scheme) in [("imessage", "sms"), ("telegram", "tg"), ("whatsapp", "whatsapp")] {
+            try shareWithMessenger(plugin, channel: channel, url: "https://example.test/share", text: "", opened: false)
+            XCTAssertEqual(plugin.checkedUrl?.scheme, scheme)
+            XCTAssertNil(plugin.openedUrl)
+        }
+    }
+
+    private func shareWithMessenger(
+        _ plugin: MessengerShareProbe, channel: String, url: String, text: String, opened: Bool
+    ) throws {
+        let resolved = expectation(description: "\(channel) share resolves")
+        let call = try XCTUnwrap(CAPPluginCall(
+            callbackId: channel,
+            methodName: "shareToMessenger",
+            options: ["channel": channel, "url": url, "text": text],
+            success: { result, _ in
+                XCTAssertEqual(result?.data?["opened"] as? Bool, opened)
+                resolved.fulfill()
+            },
+            error: { error in
+                XCTFail("Unexpected messenger error: \(String(describing: error?.message))")
+                resolved.fulfill()
+            }
+        ))
+        plugin.shareToMessenger(call)
+        wait(for: [resolved], timeout: 2)
+    }
+}
+
+private final class MessengerShareProbe: MessengerSharePlugin {
+    var canCompose = true
+    var canOpen = true
+    var messageBody: String?
+    var checkedUrl: URL?
+    var openedUrl: URL?
+
+    override func presentMessageComposer(call: CAPPluginCall, body: String) -> Bool {
+        guard canCompose else { return false }
+        messageBody = body
+        call.resolve(["opened": true])
+        return true
+    }
+
+    override func canOpenUrl(_ url: URL) -> Bool {
+        checkedUrl = url
+        return canOpen
+    }
+
+    override func openUrl(_ url: URL, completion: @escaping (Bool) -> Void) {
+        openedUrl = url
+        completion(true)
     }
 }

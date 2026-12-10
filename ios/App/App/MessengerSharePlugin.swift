@@ -64,27 +64,44 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
         return components.url
     }
 
+    @MainActor
     private func openIMessageComposer(call: CAPPluginCall, body: String) {
-        if MFMessageComposeViewController.canSendText(), let presenter = bridge?.viewController {
-            let composer = MFMessageComposeViewController()
-            composer.messageComposeDelegate = self
-            composer.body = body
-            pendingMessageCall = call
-            presenter.present(composer, animated: true)
-            return
+        if !presentMessageComposer(call: call, body: body) {
+            openScheme(call: call, url: Self.buildSmsFallbackUrl(body: body))
         }
-
-        openScheme(call: call, url: Self.buildSmsFallbackUrl(body: body))
     }
 
+    @MainActor
+    func presentMessageComposer(call: CAPPluginCall, body: String) -> Bool {
+        guard MFMessageComposeViewController.canSendText(), let presenter = bridge?.viewController else { return false }
+        let composer = MFMessageComposeViewController()
+        composer.messageComposeDelegate = self
+        composer.body = body
+        pendingMessageCall = call
+        presenter.present(composer, animated: true)
+        return true
+    }
+
+    @MainActor
     private func openScheme(call: CAPPluginCall, url: URL?) {
-        let application = UIApplication.shared
-        guard let url, application.canOpenURL(url) else {
+        guard let url, canOpenUrl(url) else {
             call.resolve(["opened": false])
             return
         }
-        application.open(url, options: [:]) { opened in
+        openUrl(url) { opened in
             call.resolve(["opened": opened])
+        }
+    }
+
+    @MainActor
+    func canOpenUrl(_ url: URL) -> Bool {
+        UIApplication.shared.canOpenURL(url)
+    }
+
+    @MainActor
+    func openUrl(_ url: URL, completion: @escaping (Bool) -> Void) {
+        UIApplication.shared.open(url, options: [:]) { opened in
+            completion(opened)
         }
     }
 
