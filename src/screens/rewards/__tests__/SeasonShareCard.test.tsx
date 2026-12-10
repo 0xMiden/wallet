@@ -155,6 +155,118 @@ describe('SeasonShareDrawer', () => {
     expect(renderedTexts).toContain('••••');
   });
 
+  it('masks populated share exports without exposing wallet, USD, or fee data', async () => {
+    const fillText = jest.fn();
+    const mockCtx = createMockCanvasContext(jest.fn(), fillText);
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx);
+
+    const privateAddress = '0xabcdef0123456789abcdef0123456789abcdef01';
+    const privateUsd = '9876.54';
+    const privateFee = '4321.09';
+    const populatedState = {
+      version: 1,
+      seasonId: 'season-1',
+      totalPoints: 123456,
+      receiptPoints: 123456,
+      questPoints: 0,
+      tierId: 'gold',
+      feeTierId: 'gold',
+      carryoverTierId: null,
+      estimatedFeesSavedUsd: Number(privateFee),
+      highWaterNowMs: Date.UTC(2026, 11, 9, 12, 0, 0),
+      streak: {
+        currentWeeks: 7,
+        longestWeeks: 7,
+        lastActiveWeek: '2026-W50',
+        shieldsHeld: 2,
+        shieldsGrantedTiers: ['bronze', 'silver'],
+        activeDaysThisWeek: ['2026-12-08'],
+        multiplierBps: 11_000,
+        atRisk: false,
+        weekEndsInMs: 2 * 86_400_000
+      },
+      claimedQuestKeys: {},
+      shieldGrantedKeys: {},
+      notifiedKeys: {},
+      seasonEarnPeakUsd: Number(privateUsd),
+      legacyBadgesCredited: [],
+      pendingCount: 0,
+      updatedAt: Date.UTC(2026, 11, 9, 12, 0, 0),
+      accountId: privateAddress
+    } as unknown as RewardsPersistedState;
+    const writeText = jest.fn<Promise<void>, [string]>(async () => {});
+    const previousClipboard = navigator.clipboard;
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    try {
+      const { rerender } = render(
+        <SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden={false} />
+      );
+      act(() => {
+        jest.runAllTimers();
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
+      });
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const visibleSummary = writeText.mock.calls[0]?.[0] ?? '';
+      const visibleCanvasText = fillText.mock.calls.map(([text]) => String(text)).join(' ');
+      expect(visibleSummary).toContain('points=123,456');
+      expect(visibleSummary).toContain('weeks=7');
+      expect(visibleCanvasText).toContain('123,456');
+      expect(visibleCanvasText).toContain('rewardsWeeksShort(count=7)');
+      for (const sensitiveValue of [privateAddress, privateUsd, privateFee]) {
+        expect(visibleSummary).not.toContain(sensitiveValue);
+        expect(visibleCanvasText).not.toContain(sensitiveValue);
+      }
+
+      writeText.mockClear();
+      fillText.mockClear();
+      rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden />);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
+      });
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const maskedSummary = writeText.mock.calls[0]?.[0] ?? '';
+      const maskedCanvasText = fillText.mock.calls.map(([text]) => String(text)).join(' ');
+      expect(maskedSummary).toContain('mask=••••');
+      expect(maskedSummary).not.toContain('123,456');
+      expect(maskedSummary).not.toContain('weeks=7');
+      expect(maskedCanvasText).toContain('••••');
+      expect(maskedCanvasText).not.toContain('123,456');
+      expect(maskedCanvasText).not.toContain('rewardsWeeksShort');
+      for (const sensitiveValue of [privateAddress, privateUsd, privateFee]) {
+        expect(maskedSummary).not.toContain(sensitiveValue);
+        expect(maskedCanvasText).not.toContain(sensitiveValue);
+      }
+
+      fillText.mockClear();
+      const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      const toDataUrlSpy = jest
+        .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+        .mockReturnValue('data:image/png;base64,QUJD');
+      try {
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('rewards-share-download-btn'));
+        });
+      } finally {
+        clickSpy.mockRestore();
+        toDataUrlSpy.mockRestore();
+      }
+      const downloadCanvasText = fillText.mock.calls.map(([text]) => String(text)).join(' ');
+      expect(downloadCanvasText).toContain('••••');
+      expect(downloadCanvasText).not.toContain('123,456');
+      expect(downloadCanvasText).not.toContain('rewardsWeeksShort');
+      for (const sensitiveValue of [privateAddress, privateUsd, privateFee]) {
+        expect(downloadCanvasText).not.toContain(sensitiveValue);
+      }
+    } finally {
+      Object.assign(navigator, { clipboard: previousClipboard });
+    }
+  });
+
   it('copies text summary and downloads PNG on web with graceful error handling', async () => {
     const mockCtx = createMockCanvasContext();
     jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx);

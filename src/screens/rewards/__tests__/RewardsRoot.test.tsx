@@ -793,6 +793,88 @@ describe('RewardsRoot & satellite components', () => {
     expect(screen.getByTestId('rewards-celebration-live').textContent).not.toContain('100');
   });
 
+  it('exports populated Rewards data according to the current privacy setting', async () => {
+    const privateAddress = '0xabcdef0123456789abcdef0123456789abcdef01';
+    const privateUsd = '9876.54';
+    const privateFee = '4321.09';
+    const fillText = jest.fn();
+    const ctx = {
+      createLinearGradient: () => ({ addColorStop: jest.fn() }),
+      fillRect: jest.fn(),
+      save: jest.fn(),
+      restore: jest.fn(),
+      beginPath: jest.fn(),
+      arc: jest.fn(),
+      stroke: jest.fn(),
+      roundRect: jest.fn(),
+      rect: jest.fn(),
+      fill: jest.fn(),
+      measureText: () => ({ width: 80 }),
+      fillText,
+      fillStyle: '',
+      strokeStyle: '',
+      globalAlpha: 1,
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left'
+    } as unknown as CanvasRenderingContext2D;
+    const getContextSpy = jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
+
+    seedStore({
+      state: makeState({
+        totalPoints: 123456,
+        estimatedFeesSavedUsd: Number(privateFee),
+        seasonEarnPeakUsd: Number(privateUsd),
+        accountId: privateAddress
+      } as any)
+    });
+    const writeText = jest.fn<Promise<void>, [string]>(async () => {});
+    const previousClipboard = navigator.clipboard;
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    try {
+      const { rerender } = render(<RewardsRoot />);
+      fireEvent.click(screen.getByTestId('rewards-share-trigger'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
+      });
+
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const visibleSummary = writeText.mock.calls[0]?.[0] ?? '';
+      const visibleCanvasText = fillText.mock.calls.map(([text]) => String(text)).join(' ');
+      expect(visibleSummary).toContain('points=123,456');
+      expect(visibleCanvasText).toContain('123,456');
+      for (const sensitiveValue of [privateAddress, privateUsd, privateFee]) {
+        expect(visibleSummary).not.toContain(sensitiveValue);
+        expect(visibleCanvasText).not.toContain(sensitiveValue);
+      }
+
+      writeText.mockClear();
+      fillText.mockClear();
+      mockPrivacyHidden = true;
+      rerender(<RewardsRoot />);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
+      });
+
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const maskedSummary = writeText.mock.calls[0]?.[0] ?? '';
+      const maskedCanvasText = fillText.mock.calls.map(([text]) => String(text)).join(' ');
+      expect(maskedSummary).toContain('mask=••••');
+      expect(maskedSummary).not.toContain('123,456');
+      expect(maskedCanvasText).toContain('••••');
+      expect(maskedCanvasText).not.toContain('123,456');
+      for (const sensitiveValue of [privateAddress, privateUsd, privateFee]) {
+        expect(maskedSummary).not.toContain(sensitiveValue);
+        expect(maskedCanvasText).not.toContain(sensitiveValue);
+      }
+    } finally {
+      mockPrivacyHidden = false;
+      Object.assign(navigator, { clipboard: previousClipboard });
+      getContextSpy.mockRestore();
+    }
+  });
+
   it('re-masks live announcement and removes visible delta immediately when privacy turns on', async () => {
     mockPrivacyHidden = false;
     seedStore({
