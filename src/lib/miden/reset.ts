@@ -175,6 +175,19 @@ export async function clearStorage(clearDb: boolean = true, keep: readonly strin
 export async function resetStorageDestructive({
   keepEndpointOverride = true
 }: { keepEndpointOverride?: boolean } = {}) {
+  // Best-effort remote alert profile deletion while Vault credentials & local sync metadata still exist.
+  try {
+    const [{ sharedAlertsApiClient }, { getBridgeConfigSnapshot }] = await Promise.all([
+      import('lib/alerts/api-client'),
+      import('lib/remote-config/runtime')
+    ]);
+    await sharedAlertsApiClient
+      .deleteRemoteProfileBestEffort(getBridgeConfigSnapshot(), { timeoutMs: 800 })
+      .catch(() => false);
+  } catch {
+    // Non-fatal: continue local destructive wipe even if remote cleanup fails or is unavailable
+  }
+
   // A reset wallet must not stay on the developer's network choice, so the kept override loses it before anything
   // is wiped: a failure here leaves the wallet as it was, and no later failure can leave the choice behind.
   if (keepEndpointOverride) await forgetDeveloperNetworkChoice();

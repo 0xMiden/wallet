@@ -86,7 +86,7 @@ export const HomeAlertsBell: FC<HomeAlertsBellProps> = ({ variant = 'topbar', cl
           handleOpen();
         }}
         className={classNames(
-          'relative flex size-9 shrink-0 items-center justify-center rounded-full',
+          'relative flex size-11 shrink-0 items-center justify-center rounded-full',
           'bg-pure-white/15 text-card-ink ring-1 ring-inset ring-pure-white/20',
           'transition-colors hover:bg-pure-white/25',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pure-white/60',

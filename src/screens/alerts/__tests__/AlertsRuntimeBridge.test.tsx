@@ -23,9 +23,15 @@ jest.mock('lib/mobile/native-notifications', () => ({
 
 const mockIsDesktop = jest.fn(() => false);
 const mockIsMobile = jest.fn(() => false);
+const mockIsExtension = jest.fn(() => false);
+const mockRegisterExtensionAlertsBridge = jest.fn();
 jest.mock('lib/platform', () => ({
   isDesktop: () => mockIsDesktop(),
-  isMobile: () => mockIsMobile()
+  isMobile: () => mockIsMobile(),
+  isExtension: () => mockIsExtension()
+}));
+jest.mock('lib/extension/alerts-poller', () => ({
+  registerExtensionAlertsBridge: () => mockRegisterExtensionAlertsBridge()
 }));
 
 describe('AlertsRuntimeBridge', () => {
@@ -33,6 +39,7 @@ describe('AlertsRuntimeBridge', () => {
     jest.clearAllMocks();
     mockIsDesktop.mockReturnValue(false);
     mockIsMobile.mockReturnValue(false);
+    mockIsExtension.mockReturnValue(false);
     mockInitDesktop.mockResolvedValue(undefined);
     mockInitNative.mockResolvedValue(undefined);
   });
@@ -60,5 +67,11 @@ describe('AlertsRuntimeBridge', () => {
       expect(mockMarkNavReady).toHaveBeenCalledTimes(1);
       expect(mockInitNative).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('registers extension alerts bridge on browser extensions', () => {
+    mockIsExtension.mockReturnValue(true);
+    render(<AlertsRuntimeBridge />);
+    expect(mockRegisterExtensionAlertsBridge).toHaveBeenCalledTimes(1);
   });
 });

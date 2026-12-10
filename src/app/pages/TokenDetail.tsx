@@ -34,6 +34,7 @@ import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
 import { UnverifiedTokenSheet } from 'components/UnverifiedTokenSheet';
 import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
+import { isSwapEnabled } from 'lib/feature-flags';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { canOverrideMetadata } from 'lib/miden/metadata/overrides';
@@ -61,7 +62,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { useWalletStore } from 'lib/store';
 import { useTokenVerification } from 'lib/token-list/useTokenVerification';
 import { ChartContainer } from 'lib/ui/charts';
-import { goBack, navigate } from 'lib/woozie';
+import { goBack, HistoryAction, navigate } from 'lib/woozie';
 import { formatRulePriceDisplay } from 'screens/alerts/alert-formatting';
 import { AlertBellButton } from 'screens/alerts/AlertBellButton';
 import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
@@ -388,7 +389,11 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
     }
     if (parsed.action === 'trade' && handledDeepLinkRef.current !== rawRoute) {
       handledDeepLinkRef.current = rawRoute;
-      navigate({ pathname: '/swap', search: `?to=${tokenId}` });
+      if (isSwapEnabled()) {
+        navigate({ pathname: '/swap', search: `?to=${tokenId}` });
+      } else {
+        navigate(location.pathname, HistoryAction.Replace);
+      }
     }
   }, [alertScope, location.pathname, location.search, markInboxRead, tokenId]);
 

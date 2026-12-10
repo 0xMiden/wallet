@@ -25,7 +25,7 @@ const SCREENSHOT_DIR = 'test-results/alerts-notifications';
 let fakeAlerts: FakeAlertsPushServer;
 let fakeHl: FakeHyperliquidServer;
 let fakePred: FakePredictionsServer;
-let originalTestnetConfig: Record<string, unknown> & { network: string; version: number } | null = null;
+let originalTestnetConfig: (Record<string, unknown> & { network: string; version: number }) | null = null;
 
 async function snap(page: Page, name: string): Promise<void> {
   mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -163,9 +163,9 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
 
   // 2. Create Perps BTC price alert on mobile sidepanel & verify Recharts ReferenceLine on chart
   const sidepanel = await openExtensionPage(extensionContext, extensionId, '/', 'sidepanel');
-  await expect(
-    sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Perps' })
-  ).toBeVisible({ timeout: 20_000 });
+  await expect(sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Perps' })).toBeVisible({
+    timeout: 20_000
+  });
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/perps/market/BTC`, {
     waitUntil: 'domcontentloaded'
   });
@@ -194,7 +194,9 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   expect(fakeAlerts.getRequests().length).toBe(0);
 
   // 3. Edit the created rule in-place via /alerts?tab=rules and verify zero duplicate creation
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/alerts?tab=rules`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/alerts?tab=rules`, {
+    waitUntil: 'domcontentloaded'
+  });
   await expect(page.getByTestId('alerts-rules-tab')).toBeVisible({ timeout: 15_000 });
   const editButton = page.locator('[data-testid^="alert-rule-edit-"]').first();
   await expect(editButton).toBeVisible({ timeout: 15_000 });
@@ -320,6 +322,179 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   await page.goto(`chrome-extension://${extensionId}/fullpage.html#/`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('command-portfolio-surface')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('home-alerts-bell-unread')).toHaveCount(0);
+
+  // 8. Establish a live Perps BTC position + enable burnerWatchOptIn & noteTagWakeupOptIn -> worker receives watch rules
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/perps`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('perps-onboarding')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('perps-onboarding-consent').click();
+  await page.getByTestId('perps-onboarding-continue').click();
+  const perpsRoot = page.getByTestId('perps-root');
+  await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
+  await expect(perpsRoot).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 15_000 });
+  const burner0Address = (await perpsRoot.getAttribute('data-address'))!;
+
+  const creditRes = await fetch(`${fakeHl.apiUrl}/_control/credit`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ address: burner0Address, amount: '500', target: 'spot' })
+  });
+  expect(creditRes.ok).toBe(true);
+
+  await page.getByTestId('perps-action-withdraw').click();
+  await expect(page.getByTestId('perps-withdraw')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('perps-transfer-spot-to-perp')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('perps-transfer-spot-to-perp').click();
+  await expect(page.getByTestId('perps-transfer-spot-to-perp')).toHaveCount(0, { timeout: 15_000 });
+
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/perps`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('perps-equity-value')).toContainText('$499.00', { timeout: 15_000 });
+  await page.getByTestId('perps-market-row-BTC').click();
+  await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 10_000 });
+  await page.getByTestId('perps-open-long-cta').click();
+  await expect(page.getByTestId('perps-trade')).toBeVisible({ timeout: 10_000 });
+  await page.getByTestId('perps-size-input').fill('0.01');
+  const swipeTrack = page.getByTestId('perps-order-swipe');
+  await expect(swipeTrack).toBeEnabled({ timeout: 10_000 });
+  await swipeTrack.focus();
+  await swipeTrack.press('Enter');
+  await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/perps`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('perps-position-row-BTC')).toBeVisible({ timeout: 15_000 });
+
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/alerts?tab=settings`, {
+    waitUntil: 'domcontentloaded'
+  });
+  await waitForAlertsSyncTick(page);
+  await page.getByTestId('alerts-burner-watch-toggle').click();
+  await expect(page.getByTestId('alerts-burner-watch-toggle')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('alerts-notetag-wakeup-toggle').click();
+  await expect(page.getByTestId('alerts-notetag-wakeup-toggle')).toHaveAttribute('aria-checked', 'true');
+  await expect
+    .poll(
+      async () => {
+        const kinds = (await fakeAlerts.getSyncedRules()).map(r => r.kind);
+        return kinds.includes('perps_margin_health') && kinds.includes('miden_notetag_wakeup');
+      },
+      { timeout: 20_000 }
+    )
+    .toBe(true);
+
+  // Add a routine ETH price alert to prove Quiet Hours suppresses non-urgent push wires while keeping Inbox intact
+  await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/perps/market/ETH`, {
+    waitUntil: 'domcontentloaded'
+  });
+  await sidepanel.reload({ waitUntil: 'domcontentloaded' });
+  await expect(sidepanel.getByTestId('perps-market-alert-bell')).toBeVisible({ timeout: 15_000 });
+  await sidepanel.getByTestId('perps-market-alert-bell').click();
+  await expect(sidepanel.getByTestId('quick-alert-drawer')).toBeVisible({ timeout: 10_000 });
+  await sidepanel.getByTestId('quick-alert-target-input').fill('4000');
+  await sidepanel.getByTestId('quick-alert-save-btn').click();
+  await expect(sidepanel.getByTestId('quick-alert-drawer')).toHaveCount(0);
+  await expect
+    .poll(async () => (await fakeAlerts.getSyncedRules()).filter(r => r.kind === 'perps_price_target').length, {
+      timeout: 20_000
+    })
+    .toBeGreaterThanOrEqual(2);
+
+  // 9. Quiet Hours (00:00 -> 00:00, allowUrgent=true): routine suppressed, urgent Perps liquidation bypasses & auto-opens drawer
+  await page.getByTestId('alerts-quiet-hours-toggle').click();
+  await expect(page.getByTestId('alerts-quiet-hours-toggle')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('alerts-quiet-start-input').fill('00:00');
+  await page.getByTestId('alerts-quiet-end-input').fill('00:00');
+  await expect(page.getByTestId('alerts-quiet-allow-urgent-toggle')).toHaveAttribute('aria-checked', 'true');
+  await snap(page, '08b-settings-quiet-hours.png');
+
+  await page.getByTestId('alerts-send-test-btn').click();
+  await expect(page.getByTestId('alerts-test-feedback-sent')).toBeVisible({ timeout: 10_000 });
+
+  await fakeAlerts.setQuietHoursForAllDevices({
+    enabled: true,
+    startMin: 0,
+    endMin: 0,
+    allowUrgent: true,
+    timezone: 'UTC'
+  });
+  fakeAlerts.clearCapturedPushes();
+
+  const evalRoutine = await fakeAlerts.evaluateNow({
+    perpsMidsByNetwork: { testnet: { ETH: 4200 } }
+  });
+  expect(evalRoutine.triggered).toBe(1);
+  expect(fakeAlerts.getCapturedApns().length).toBe(0);
+  expect(fakeAlerts.getCapturedFcm().length).toBe(0);
+
+  const evalUrgent = await fakeAlerts.evaluateNow(
+    {
+      perpsPositions: { [burner0Address.toLowerCase()]: [{ coin: 'BTC', distancePct: 3.5 }] }
+    },
+    Date.now() + 500
+  );
+  expect(evalUrgent.triggered).toBe(1);
+  const urgentApns = fakeAlerts.getCapturedApns();
+  const urgentFcm = fakeAlerts.getCapturedFcm();
+  expect(urgentApns.length).toBeGreaterThanOrEqual(1);
+  expect(urgentFcm.length).toBeGreaterThanOrEqual(1);
+  for (const wire of [...urgentApns.map(p => p.rawBody), ...urgentFcm.map(p => p.rawBody)]) {
+    for (const secret of [burner0Address, '3.5', '/perps/position/BTC']) {
+      for (const variant of encodingVariantsOf(secret)) {
+        expect(wire).not.toContain(variant);
+      }
+    }
+  }
+
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/alerts?tab=inbox`, {
+    waitUntil: 'domcontentloaded'
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('alerts-inbox-tab')).toContainText('ETH-PERP crossed 4000', { timeout: 20_000 });
+  await expect(page.locator('[data-testid^="alert-inbox-card-"]').first()).toContainText('BTC liquidation danger', {
+    timeout: 20_000
+  });
+  const addMarginCta = page.locator('[data-testid^="alert-inbox-action-"]').first();
+  await expect(addMarginCta).toContainText(/Add Margin/i);
+  await addMarginCta.click();
+  await expect(page).toHaveURL(/\/perps\/position\/BTC/, { timeout: 20_000 });
+  const marginDrawerOrRescue = page
+    .getByTestId('perps-margin-amount-input')
+    .or(page.getByTestId('cross-margin-rescue-drawer'));
+  await expect(marginDrawerOrRescue.first()).toBeVisible({ timeout: 20_000 });
+  await expect.poll(() => page.url(), { timeout: 10_000 }).not.toContain('action=');
+  await snap(page, '09-urgent-liquidation-drawer.png');
+
+  // 10. Locked-wallet deep-link replay: lock wallet, persist pending route, unlock -> lands directly on /perps/position/BTC with drawer auto-open
+  await page.keyboard.press('Escape');
+  await page.evaluate(async () => {
+    const intercom = (globalThis as unknown as { __TEST_INTERCOM__?: { request: (req: unknown) => Promise<unknown> } })
+      .__TEST_INTERCOM__;
+    if (intercom) {
+      await intercom.request({ type: 'LOCK_REQUEST' });
+    }
+    const g = globalThis as unknown as {
+      chrome?: { storage?: { local?: { set: (items: Record<string, unknown>, cb: () => void) => void } } };
+    };
+    await new Promise<void>(resolve => {
+      g.chrome?.storage?.local?.set(
+        {
+          'wallet_alerts_pending_deep_link:v1': {
+            route: '/perps/position/BTC?action=add-margin',
+            createdAt: Date.now()
+          }
+        },
+        () => resolve()
+      );
+    });
+  });
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/`, { waitUntil: 'domcontentloaded' });
+  const unlockInput = page.locator('#unlock-password');
+  await expect(unlockInput).toBeVisible({ timeout: 15_000 });
+  await unlockInput.fill(IMPORTED_WALLET_PASSWORD);
+  await unlockInput.press('Enter');
+
+  await expect(page).toHaveURL(/\/perps\/position\/BTC/, { timeout: 25_000 });
+  await expect(page.getByTestId('perps-position')).toBeVisible({ timeout: 20_000 });
+  await expect(marginDrawerOrRescue.first()).toBeVisible({ timeout: 20_000 });
+  await expect.poll(() => page.url(), { timeout: 10_000 }).not.toContain('action=');
+  await snap(page, '10-locked-unlock-deep-link-replay.png');
 
   await sidepanel.close();
   await page.close();

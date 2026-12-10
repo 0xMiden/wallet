@@ -79,6 +79,26 @@ if (process.env.TARGET_BROWSER === 'safari') {
   });
 }
 
+async function openOrFocusFullPageRoute(route: string): Promise<void> {
+  const normalized = route.startsWith('/') ? route : `/${route}`;
+  const targetUrl = runtime.getURL(`fullpage.html#${normalized}`);
+  const fullpageBase = runtime.getURL('fullpage.html');
+  try {
+    const existingTabs = await tabs.query({ url: `${fullpageBase}*` });
+    const existing = existingTabs.find(tab => typeof tab.id === 'number');
+    if (existing?.id !== undefined) {
+      await tabs.update(existing.id, { url: targetUrl, active: true });
+      if (typeof existing.windowId === 'number') {
+        await browser.windows?.update?.(existing.windowId, { focused: true }).catch(() => {});
+      }
+      return;
+    }
+  } catch {
+    // Fall through to opening a new tab when query/update is unavailable
+  }
+  await tabs.create({ url: targetUrl });
+}
+
 browser.notifications.onClicked.addListener(notificationId => {
   browser.notifications
     .clear(notificationId)
@@ -87,11 +107,7 @@ browser.notifications.onClicked.addListener(notificationId => {
   if (cachedTarget || notificationId.startsWith('miden-alert-')) {
     ensurePlatformUnlockStartup()
       .then(() => resolveExtensionAlertClickRoute(notificationId))
-      .then(route => {
-        tabs
-          .create({ url: runtime.getURL(`fullpage.html#${route}`) })
-          .catch((err: Error) => console.warn('[Background] Could not open the alert tab:', err));
-      })
+      .then(route => openOrFocusFullPageRoute(route))
       .catch(err => console.warn('[Background] Alert click startup error:', err));
     return;
   }
@@ -101,9 +117,9 @@ browser.notifications.onClicked.addListener(notificationId => {
       ? '/perps'
       : ACTIVITY_PENDING_PATH;
   // Deep-link note alerts to Activity pending filter (#467), Perps alerts to /perps, and Predictions alerts to /predictions.
-  tabs
-    .create({ url: runtime.getURL(`fullpage.html#${targetPath}`) })
-    .catch((err: Error) => console.warn('[Background] Could not open the Activity tab:', err));
+  openOrFocusFullPageRoute(targetPath).catch((err: Error) =>
+    console.warn('[Background] Could not open the Activity tab:', err)
+  );
 });
 
 // Guarded for Firefox / Safari MV2 where notifications.onButtonClicked may be undefined.
@@ -112,18 +128,13 @@ browser.notifications.onButtonClicked?.addListener?.((notificationId, buttonInde
     .then(() => handleExtensionNotificationButtonClick(notificationId, buttonIndex))
     .then(route => {
       if (route) {
-        tabs
-          .create({ url: runtime.getURL(`fullpage.html#${route}`) })
-          .catch((err: Error) => console.warn('[Background] Could not open the alert action tab:', err));
+        return openOrFocusFullPageRoute(route);
       }
+      return undefined;
     })
     .catch(err => console.warn('[Background] Alert action startup error:', err));
 });
 
 function openFullPage() {
-  tabs
-    .create({
-      url: runtime.getURL('fullpage.html')
-    })
-    .catch((err: Error) => console.warn('[Background] Could not open the full page:', err));
+  openOrFocusFullPageRoute('/').catch((err: Error) => console.warn('[Background] Could not open the full page:', err));
 }

@@ -23,8 +23,9 @@ const mockBuildDefaultPerpsFundingAdapters = jest.fn();
 const mockEvaluateClearinghouse = jest.fn();
 const mockEvaluateFills = jest.fn();
 const mockMonitorReset = jest.fn();
-let capturedAlertNotify: ((payload: { idOffset: number; title: string; body: string; route: string }) => void) | null =
-  null;
+let capturedAlertNotify:
+  | ((payload: { idOffset: number; kind?: string; title: string; body: string; route: string }) => void)
+  | null = null;
 const mockShowPerpsAlertNotification = jest.fn();
 const mockWsReset = jest.fn();
 const mockBuildPerpsWsManager = jest.fn(() => ({
@@ -107,7 +108,7 @@ jest.mock('lib/perps/funding/reconciler', () => ({
 
 jest.mock('lib/perps/alerts/monitor', () => ({
   buildPerpsAlertMonitor: (deps: {
-    notify: (payload: { idOffset: number; title: string; body: string; route: string }) => void;
+    notify: (payload: { idOffset: number; kind?: string; title: string; body: string; route: string }) => void;
   }) => {
     capturedAlertNotify = deps.notify;
     return {
@@ -239,6 +240,7 @@ describe('usePerpsRuntime', () => {
     expect(capturedAlertNotify).not.toBeNull();
     capturedAlertNotify!({
       idOffset: 101,
+      kind: 'liquidation-caution',
       title: 'Position health warning',
       body: 'Open Miden Wallet to review margin health.',
       route: '/perps'
@@ -999,5 +1001,74 @@ describe('usePerpsRuntime', () => {
       expect(mockPerpsListBurners).toHaveBeenCalledWith('mid1acct');
     });
     unmount();
+  });
+
+  it('coalesces multi-fill perps alerts inside the 4s coalescing window into a single summary notification', async () => {
+    jest.useFakeTimers();
+    try {
+      const { useAlertsStore } = require('lib/alerts/store');
+      const { registerPlatformNotificationSink } = require('lib/alerts/dispatcher');
+      const sink = jest.fn();
+      registerPlatformNotificationSink(sink);
+      useAlertsStore.setState({ hydrated: true });
+
+      const { unmount } = render(
+        React.createElement(
+          PerpsRuntimeProvider,
+          { active: true, skipTransferReconcile: true },
+          React.createElement('div', null)
+        )
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(capturedAlertNotify).not.toBeNull();
+
+      act(() => {
+        (capturedAlertNotify as any)({
+          idOffset: 1,
+          kind: 'fill',
+          title: 'BTC filled',
+          body: 'Bought 0.1 BTC',
+          route: '/perps/market/BTC'
+        });
+        (capturedAlertNotify as any)({
+          idOffset: 2,
+          kind: 'fill',
+          title: 'ETH filled',
+          body: 'Bought 1.0 ETH',
+          route: '/perps/market/ETH'
+        });
+        (capturedAlertNotify as any)({
+          idOffset: 3,
+          kind: 'fill',
+          title: 'SOL filled',
+          body: 'Bought 5.0 SOL',
+          route: '/perps/market/SOL'
+        });
+      });
+
+      // Immediate first emission + delayed batch summary after 4s window (not 3 separate buzzes)
+      await act(async () => {
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      expect(sink).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        jest.advanceTimersByTime(4_100);
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      expect(sink).toHaveBeenCalledTimes(2);
+      expect(sink.mock.calls[1]?.[0]?.body).toBe('Multiple orders filled.');
+      const inboxItems = Object.values(useAlertsStore.getState().inboxByScope).flat() as Array<{
+        detailedBody: string;
+      }>;
+      expect(inboxItems.some(item => item.detailedBody.includes('Bought 1.0 ETH'))).toBe(true);
+
+      registerPlatformNotificationSink(null);
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

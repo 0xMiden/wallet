@@ -1,3 +1,6 @@
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
+
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -9,7 +12,38 @@ import { getIntercom } from 'lib/store';
 import { alertsLoginMessage } from './alert-key';
 import { ALERTS_DEVICE_ID_KEY, REMOTE_SYNCABLE_KINDS } from './constants';
 import { useAlertsStore } from './store';
-import type { AlertInboxItem, AlertPreferences, AlertPrivacyMode, AlertQuietHours, AlertRule } from './types';
+import type {
+  AlertInboxItem,
+  AlertPreferences,
+  AlertPrivacyMode,
+  AlertQuietHours,
+  AlertRule,
+  AlertRuleKind
+} from './types';
+
+const BURNER_WATCH_KINDS = new Set<AlertRuleKind>([
+  'perps_margin_health',
+  'perps_fill',
+  'prediction_fill',
+  'prediction_settlement'
+]);
+
+export function hashPushTokenForState(platform: PerpsPlatform, token: string): string {
+  return bytesToHex(sha256(utf8ToBytes(`${platform}:${token}`))).slice(0, 32);
+}
+
+export function isRuleAllowedByPreferences(
+  rule: Pick<AlertRule, 'kind'>,
+  preferences?: Partial<Pick<AlertPreferences, 'burnerWatchOptIn' | 'noteTagWakeupOptIn'>>
+): boolean {
+  if (BURNER_WATCH_KINDS.has(rule.kind)) {
+    return preferences?.burnerWatchOptIn === true;
+  }
+  if (rule.kind === 'miden_notetag_wakeup') {
+    return preferences?.noteTagWakeupOptIn === true;
+  }
+  return true;
+}
 
 export interface AlertsVaultSigner {
   getPublicKey: () => Promise<string | null>;
@@ -34,7 +68,8 @@ export class AlertsApiError extends Error {
 
 export interface RemoteAlertsEligibilityInput {
   remoteConfig: BridgeConfigSnapshot | null | undefined;
-  preferences: Pick<AlertPreferences, 'enabled' | 'remotePushOptIn'>;
+  preferences: Pick<AlertPreferences, 'enabled' | 'remotePushOptIn'> &
+    Partial<Pick<AlertPreferences, 'burnerWatchOptIn' | 'noteTagWakeupOptIn'>>;
   platform?: PerpsPlatform;
   envOverride?: string;
 }
@@ -519,8 +554,9 @@ export class AlertsApiClient {
     if (!e2eePublicKey) {
       return { registered: false, skipped: 'locked' };
     }
-    const effectiveToken = params.pushToken ?? params.apnsToken ?? params.fcmToken ?? undefined;
+    const effectiveToken = (params.pushToken ?? params.apnsToken ?? params.fcmToken)?.trim() || undefined;
     const quietJson = params.quietHours ? JSON.stringify(params.quietHours) : undefined;
+    const pushTokenHash = effectiveToken ? hashPushTokenForState(platform, effectiveToken) : undefined;
 
     await this.requestAuthed(baseUrl, 'PUT', '/v1/devices', {
       deviceId,
@@ -536,6 +572,7 @@ export class AlertsApiClient {
       profileRegistered: true,
       registeredAccountPublicKey: params.accountPublicKey,
       deviceId,
+      ...(pushTokenHash ? { pushTokenHash } : {}),
       lastSyncedPrivacyMode: params.privacyMode,
       ...(quietJson ? { lastSyncedQuietHoursJson: quietJson } : {}),
       lastSyncAt: this.now(),
@@ -568,7 +605,9 @@ export class AlertsApiClient {
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
     if (!baseUrl) return { synced: 0, skipped: 'no_endpoint' };
 
-    const syncable = rules.filter(rule => syncableKindSet.has(rule.kind)).map(serializeRemoteRule);
+    const syncable = rules
+      .filter(rule => syncableKindSet.has(rule.kind) && isRuleAllowedByPreferences(rule, context.preferences))
+      .map(serializeRemoteRule);
     await this.requestAuthed(baseUrl, 'PUT', '/v1/rules/sync', { rules: syncable });
     useAlertsStore.getState().setRemoteSyncState({
       profileRegistered: true,

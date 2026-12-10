@@ -13,18 +13,20 @@ import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import {
+  clearNoteReceivedNotification,
+  getCachedMobilePushToken,
+  handlePushAlertsActionEvent,
+  initNativeNotifications,
+  markMobileNavigationReady,
+  registerForMobilePushToken,
+  registerIncomingNoteTapHandler,
   requestNotificationPermission,
+  resetMobileNavigationReadyForTests,
+  setupNotificationTapListener,
   showNoteReceivedNotification,
   showPerpsAlertNotification,
   showPredictionsAlertNotification,
-  clearNoteReceivedNotification,
-  setupNotificationTapListener,
-  initNativeNotifications,
-  registerIncomingNoteTapHandler,
-  markMobileNavigationReady,
-  resetMobileNavigationReadyForTests,
-  registerForMobilePushToken,
-  handlePushAlertsActionEvent
+  subscribeMobilePushTokenRefresh
 } from './native-notifications';
 
 const mockPushCheckPermissions = jest.fn(async () => ({ display: 'granted' }));
@@ -736,6 +738,37 @@ describe('native-notifications', () => {
         mockPushAlertsAvailable = false;
         (LocalNotifications.checkPermissions as jest.Mock).mockResolvedValueOnce({ display: 'granted' });
         expect(await requestNotificationPermission()).toBe(true);
+
+        // Covers pushTokenRefresh listener, cache updates, empty token ignore, and subscriber error safety
+        resetMobileNavigationReadyForTests();
+        mockPushAlertsAvailable = true;
+        let tokenRefreshCb: ((ev: any) => void) | null = null;
+        mockPushAddListener.mockImplementation(async (eventName: string, cb: (ev: any) => void) => {
+          if (eventName === 'pushTokenRefresh') {
+            tokenRefreshCb = cb;
+          }
+          return { remove: jest.fn(async () => {}) };
+        });
+        const observedTokens: string[] = [];
+        const unsubGood = subscribeMobilePushTokenRefresh(tok => observedTokens.push(tok));
+        const unsubBad = subscribeMobilePushTokenRefresh(() => {
+          throw new Error('subscriber boom');
+        });
+        await setupNotificationTapListener();
+        expect(tokenRefreshCb).not.toBeNull();
+        tokenRefreshCb!({ token: '   ', platform: 'ios' });
+        expect(getCachedMobilePushToken()).toBeNull();
+        tokenRefreshCb!({ token: 'fcm_live_1', platform: 'android' });
+        expect(getCachedMobilePushToken()).toBe('fcm_live_1');
+        expect(observedTokens).toEqual(['fcm_live_1']);
+
+        mockPushRegisterForPush.mockResolvedValueOnce({ token: 'fcm_live_2', supported: true });
+        await registerForMobilePushToken();
+        expect(getCachedMobilePushToken()).toBe('fcm_live_2');
+        expect(observedTokens).toEqual(['fcm_live_1', 'fcm_live_2']);
+        unsubGood();
+        unsubBad();
+        mockPushAddListener.mockImplementation(async () => ({ remove: jest.fn(async () => {}) }));
       } finally {
         jest.useRealTimers();
       }

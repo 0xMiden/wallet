@@ -109,14 +109,15 @@ export const AlertsRulesTab: FC = () => {
   const handleDeleteRule = (rule: AlertRule) => {
     deleteRule(scope, rule.id);
     if (
-      rule.remoteRuleId &&
       isRemoteAlertsEligible({
         remoteConfig,
         preferences,
         platform: detectPerpsPlatform()
       })
     ) {
-      void sharedAlertsApiClient.deleteRule({ remoteConfig, preferences }, rule.remoteRuleId);
+      void sharedAlertsApiClient
+        .deleteRule({ remoteConfig, preferences }, rule.remoteRuleId ?? rule.id)
+        .catch(() => false);
     }
   };
 
@@ -127,18 +128,19 @@ export const AlertsRulesTab: FC = () => {
       snoozeRule(scope, rule.id);
     }
     if (
-      rule.remoteRuleId &&
       isRemoteAlertsEligible({
         remoteConfig,
         preferences,
         platform: detectPerpsPlatform()
       })
     ) {
-      void sharedAlertsApiClient.snoozeRule(
-        { remoteConfig, preferences },
-        rule.remoteRuleId,
-        currentlySnoozed ? 0 : 24 * 60 * 60 * 1000
-      );
+      void sharedAlertsApiClient
+        .snoozeRule(
+          { remoteConfig, preferences },
+          rule.remoteRuleId ?? rule.id,
+          currentlySnoozed ? 0 : 24 * 60 * 60 * 1000
+        )
+        .catch(() => false);
     }
   };
 

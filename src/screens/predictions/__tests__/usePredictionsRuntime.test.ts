@@ -644,4 +644,67 @@ describe('usePredictionsRuntime', () => {
       jest.useRealTimers();
     }
   });
+
+  it('coalesces multi-fill prediction alerts inside the 4s coalescing window into a single summary notification', async () => {
+    jest.useFakeTimers();
+    const { useAlertsStore } = require('lib/alerts/store');
+    const { registerPlatformNotificationSink } = require('lib/alerts/dispatcher');
+    const sink = jest.fn();
+    registerPlatformNotificationSink(sink);
+    try {
+      useAlertsStore.setState({ hydrated: true });
+      const baseNow = Date.now();
+      mockFetchUserFillsByTime.mockResolvedValueOnce([
+        {
+          tid: 1001,
+          coin: '#1010',
+          px: '0.52',
+          sz: '10',
+          side: 'B',
+          time: baseNow + 100,
+          dir: 'Buy Yes',
+          closedPnl: '0'
+        },
+        {
+          tid: 1002,
+          coin: '#1010',
+          px: '0.54',
+          sz: '15',
+          side: 'B',
+          time: baseNow + 200,
+          dir: 'Buy Yes',
+          closedPnl: '0'
+        },
+        {
+          tid: 1003,
+          coin: '#1010',
+          px: '0.56',
+          sz: '20',
+          side: 'B',
+          time: baseNow + 300,
+          dir: 'Buy Yes',
+          closedPnl: '0'
+        }
+      ]);
+
+      const hook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+
+      // Immediate leading edge fires once; remaining 2 fills batch after the 4s window
+      expect(sink).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        jest.advanceTimersByTime(4_100);
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      expect(sink).toHaveBeenCalledTimes(2);
+      hook.unmount();
+    } finally {
+      registerPlatformNotificationSink(null);
+      jest.useRealTimers();
+    }
+  });
 });

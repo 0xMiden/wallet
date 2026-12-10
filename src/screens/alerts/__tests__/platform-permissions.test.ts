@@ -1,8 +1,8 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-import { isRemoteAlertsEligible } from 'lib/alerts/api-client';
+import { isRemoteAlertsEligible, sharedAlertsApiClient } from 'lib/alerts/api-client';
 import { registerForMobilePushToken, requestNotificationPermission } from 'lib/mobile/native-notifications';
-import { isDesktop, isExtension, isMobile } from 'lib/platform';
+import { isAndroid, isDesktop, isExtension, isIOS, isMobile } from 'lib/platform';
 import {
   getAlertNotificationPermission,
   requestAlertNotificationPermission
@@ -16,7 +16,9 @@ jest.mock('@capacitor/core', () => ({
 jest.mock('lib/platform', () => ({
   isDesktop: jest.fn(() => false),
   isExtension: jest.fn(() => false),
-  isMobile: jest.fn(() => false)
+  isMobile: jest.fn(() => false),
+  isIOS: jest.fn(() => false),
+  isAndroid: jest.fn(() => false)
 }));
 
 const mockDesktopGet = jest.fn();
@@ -32,11 +34,20 @@ jest.mock('lib/mobile/native-notifications', () => ({
 }));
 
 jest.mock('lib/alerts/api-client', () => ({
-  isRemoteAlertsEligible: jest.fn(() => false)
+  isRemoteAlertsEligible: jest.fn(() => false),
+  sharedAlertsApiClient: {
+    registerDevice: jest.fn(async () => ({ registered: true, deviceId: 'dev_mob' }))
+  }
 }));
 
 jest.mock('lib/alerts/store', () => ({
-  useAlertsStore: { getState: () => ({ preferences: { enabled: true, remotePushOptIn: true } }) }
+  useAlertsStore: {
+    getState: () => ({ preferences: { enabled: true, remotePushOptIn: true, privacyMode: 'private' } })
+  }
+}));
+
+jest.mock('lib/store', () => ({
+  useWalletStore: { getState: () => ({ currentAccount: { publicKey: 'pk_mob' } }) }
 }));
 
 describe('platform-permissions', () => {
@@ -48,6 +59,8 @@ describe('platform-permissions', () => {
     (isDesktop as jest.Mock).mockReturnValue(false);
     (isExtension as jest.Mock).mockReturnValue(false);
     (isMobile as jest.Mock).mockReturnValue(false);
+    (isIOS as jest.Mock).mockReturnValue(false);
+    (isAndroid as jest.Mock).mockReturnValue(false);
     (Capacitor.isNativePlatform as jest.Mock).mockReturnValue(false);
     delete (globalThis as { Notification?: unknown }).Notification;
     delete (globalThis as { chrome?: unknown }).chrome;
@@ -94,9 +107,25 @@ describe('platform-permissions', () => {
     (registerPlugin as jest.Mock).mockReturnValue({ checkPermissions });
     (requestNotificationPermission as jest.Mock).mockResolvedValue(true);
     (isRemoteAlertsEligible as jest.Mock).mockReturnValue(true);
-    (registerForMobilePushToken as jest.Mock).mockRejectedValue(new Error('ignore'));
+    (registerForMobilePushToken as jest.Mock).mockRejectedValueOnce(new Error('ignore'));
     expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
     expect(registerForMobilePushToken).toHaveBeenCalledTimes(1);
+
+    (isIOS as jest.Mock).mockReturnValue(true);
+    (registerForMobilePushToken as jest.Mock).mockResolvedValueOnce({ token: 'apns_999', supported: true });
+    expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sharedAlertsApiClient.registerDevice).toHaveBeenCalledWith(
+      expect.objectContaining({ platform: 'ios' }),
+      expect.objectContaining({ pushToken: 'apns_999', accountPublicKey: 'pk_mob' })
+    );
+
+    // Covers empty token early-return branch cleanly
+    (registerForMobilePushToken as jest.Mock).mockResolvedValueOnce({ token: '   ', supported: true });
+    expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
+    await Promise.resolve();
+    await Promise.resolve();
 
     (requestNotificationPermission as jest.Mock).mockResolvedValue(false);
     checkPermissions.mockResolvedValue({ display: 'denied' });

@@ -276,28 +276,30 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
   const handleSnoozeRule = (rule: AlertRule) => {
     snoozeRule(scope, rule.id);
     if (
-      rule.remoteRuleId &&
       isRemoteAlertsEligible({
         remoteConfig,
         preferences,
         platform: detectPerpsPlatform()
       })
     ) {
-      void sharedAlertsApiClient.snoozeRule({ remoteConfig, preferences }, rule.remoteRuleId, 24 * 60 * 60 * 1000);
+      void sharedAlertsApiClient
+        .snoozeRule({ remoteConfig, preferences }, rule.remoteRuleId ?? rule.id, 24 * 60 * 60 * 1000)
+        .catch(() => false);
     }
   };
 
   const handleDeleteRule = (rule: AlertRule) => {
     deleteRule(scope, rule.id);
     if (
-      rule.remoteRuleId &&
       isRemoteAlertsEligible({
         remoteConfig,
         preferences,
         platform: detectPerpsPlatform()
       })
     ) {
-      void sharedAlertsApiClient.deleteRule({ remoteConfig, preferences }, rule.remoteRuleId);
+      void sharedAlertsApiClient
+        .deleteRule({ remoteConfig, preferences }, rule.remoteRuleId ?? rule.id)
+        .catch(() => false);
     }
   };
 

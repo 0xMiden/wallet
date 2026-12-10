@@ -14,7 +14,7 @@ import { classifyPositionHealth, computeDistanceToLiqPct } from 'lib/perps/margi
 import { usePerpsStore } from 'lib/perps/store';
 import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
-import { goBack, navigate } from 'lib/woozie';
+import { goBack, HistoryAction, navigate } from 'lib/woozie';
 import { AlertBellButton } from 'screens/alerts/AlertBellButton';
 import { CrossMarginRescueDrawer } from 'screens/alerts/CrossMarginRescueDrawer';
 import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
@@ -107,6 +107,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         setRescueOpen(true);
       }
     }
+    navigate(location.pathname, HistoryAction.Replace);
   }, [activeBurner, alertScope, location.pathname, location.search, market, markInboxRead, position]);
 
   if (!position || !market || !activeBurner) {

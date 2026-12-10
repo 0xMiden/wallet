@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePageActive } from 'app/layouts/page-active';
 import { dispatchAlertEvent, hasRegisteredPlatformSink, isOsDeliverySuppressed } from 'lib/alerts/dispatcher';
+import { buildFillAlertDispatch, sharedFillCoalescer } from 'lib/alerts/engine';
 import { useAlertsStore } from 'lib/alerts/store';
 import { useAccount } from 'lib/miden/front';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -121,6 +122,7 @@ function disposeAlertSession(): void {
   const session = activeAlertSession;
   if (!session) return;
   activeAlertSession = null;
+  sharedFillCoalescer.clear(`predictions:${session.accountPublicKey || 'anon'}:${getEffectiveNetworkName()}`);
   session.unregisterReset();
   session.monitor.reset();
 }
@@ -134,6 +136,42 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
     notify: payload => {
       const nowMs = Date.now();
       const network = getEffectiveNetworkName();
+      const isSettled = payload.kind === 'settled';
+
+      if (!isSettled) {
+        const coalesceKey = `predictions:${accountPublicKey || 'anon'}:${network}`;
+        sharedFillCoalescer.push(
+          coalesceKey,
+          {
+            coinOrTitle: payload.title,
+            route: payload.route,
+            dedupToken: `${payload.kind}:${payload.idOffset}:${payload.route}`,
+            detailedLine: payload.body
+          },
+          items => {
+            const emitNow = Date.now();
+            const input = buildFillAlertDispatch('predictions', items, { accountPublicKey, network });
+            const latestPrefs = useAlertsStore.getState().preferences;
+            const shouldShowFallback =
+              !hasRegisteredPlatformSink() &&
+              latestPrefs.enabled &&
+              latestPrefs.categories.predictions &&
+              !isOsDeliverySuppressed(latestPrefs, 'normal', false, emitNow);
+            if (shouldShowFallback) {
+              void showPredictionsAlertNotification(
+                payload.idOffset,
+                input.detailedTitle,
+                input.detailedBody,
+                input.route
+              );
+            }
+            void dispatchAlertEvent(input, { nowMs: emitNow });
+          },
+          nowMs
+        );
+        return;
+      }
+
       const { preferences } = useAlertsStore.getState();
       const shouldShowFallback =
         !hasRegisteredPlatformSink() &&
@@ -144,24 +182,21 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
         void showPredictionsAlertNotification(payload.idOffset, payload.title, payload.body, payload.route);
       }
 
-      const isSettled = payload.kind === 'settled';
       const outcomeId = payload.route.startsWith('/predictions/event/')
         ? payload.route.slice('/predictions/event/'.length).split('?')[0]
         : '';
-      const dedupKey =
-        isSettled && outcomeId
-          ? `predictions_settled:${outcomeId}`
-          : `predictions_runtime:${payload.kind}:${payload.route}:${payload.idOffset}`;
-      const entityKey =
-        isSettled && outcomeId
-          ? `predictions:settled:${outcomeId}`
-          : `predictions:${payload.kind}:${payload.idOffset}:${payload.route}`;
+      const dedupKey = outcomeId
+        ? `predictions_settled:${outcomeId}`
+        : `predictions_runtime:${payload.kind}:${payload.route}:${payload.idOffset}`;
+      const entityKey = outcomeId
+        ? `predictions:settled:${outcomeId}`
+        : `predictions:${payload.kind}:${payload.idOffset}:${payload.route}`;
 
       void dispatchAlertEvent(
         {
           entityKey,
           dedupKey,
-          kind: isSettled ? 'prediction_settled' : 'prediction_fill',
+          kind: 'prediction_settled',
           category: 'predictions',
           severity: 'normal',
           accountPublicKey,
@@ -172,9 +207,9 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
           detailedBody: payload.body,
           route: payload.route,
           primaryAction: {
-            id: isSettled ? 'claim' : 'review',
-            labelKey: isSettled ? 'alertsActionViewMarket' : 'alertsActionReview',
-            fallbackLabel: isSettled ? 'View Market' : 'Review',
+            id: 'claim',
+            labelKey: 'alertsActionViewMarket',
+            fallbackLabel: 'View Market',
             route: payload.route
           },
           bypassCooldown: true,

@@ -362,7 +362,7 @@ describe('alerts API client & triple-gate zero egress', () => {
         updatedAt: 2
       }
     ]);
-    expect(syncRes).toEqual({ synced: 2 });
+    expect(syncRes).toEqual({ synced: 1 });
     expect(client.getProfileId()).toBe('p1');
     expect(await client.deleteRule(enabledCtx, 'r1')).toBe(true);
     expect(await client.snoozeRule(enabledCtx, 'r1', 3600_000)).toBe(true);
@@ -370,6 +370,59 @@ describe('alerts API client & triple-gate zero egress', () => {
     expect(await client.ackInbox(enabledCtx, ['ev1'])).toBe(true);
     expect(await client.unregisterDevice(enabledCtx.remoteConfig, d1, 'ios', enabledCtx.envOverride)).toBe(true);
     expect(await client.decryptInboxEnvelope('bad', { profileId: 'p', deviceId: 'd', eventId: 'e' })).toBeNull();
+
+    // Verify burnerWatchOptIn and noteTagWakeupOptIn gate burner/notetag rule kinds in syncRules
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    const gatedRules = [
+      {
+        id: 'r_spot_g',
+        kind: 'spot_price_target' as const,
+        category: 'prices' as const,
+        network: 'testnet',
+        status: 'active' as const,
+        params: { symbol: 'BTC', direction: 'above' as const, targetPrice: '100000' },
+        cooldownSec: 60,
+        triggerCount: 0,
+        createdAt: 1,
+        updatedAt: 2
+      },
+      {
+        id: 'r_burner_g',
+        kind: 'perps_fill' as const,
+        category: 'perps' as const,
+        network: 'testnet',
+        status: 'active' as const,
+        params: { burnerAddress: '0x0000000000000000000000000000000000000001' },
+        cooldownSec: 60,
+        triggerCount: 0,
+        createdAt: 1,
+        updatedAt: 2
+      },
+      {
+        id: 'r_notetag_g',
+        kind: 'miden_notetag_wakeup' as const,
+        category: 'wallet' as const,
+        network: 'testnet',
+        status: 'active' as const,
+        params: { prefix: 42, bitLength: 14 },
+        cooldownSec: 60,
+        triggerCount: 0,
+        createdAt: 1,
+        updatedAt: 2
+      }
+    ];
+    expect(await client.syncRules(enabledCtx, gatedRules)).toEqual({ synced: 1 });
+    expect(
+      await client.syncRules(
+        {
+          ...enabledCtx,
+          preferences: { ...enabledCtx.preferences, burnerWatchOptIn: true, noteTagWakeupOptIn: true }
+        },
+        gatedRules
+      )
+    ).toEqual({ synced: 3 });
 
     // Token expiry triggers refresh on next authed call; also test fetchInbox without since + network failure
     clock += 700_000;

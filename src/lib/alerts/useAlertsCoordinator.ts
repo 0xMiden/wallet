@@ -1,11 +1,20 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { sha256 } from '@noble/hashes/sha2';
+import { utf8ToBytes } from '@noble/hashes/utils';
 
 import { useMidenContext } from 'lib/miden/front';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import {
+  getCachedMobilePushToken,
+  registerForMobilePushToken,
+  subscribeMobilePushTokenRefresh
+} from 'lib/mobile/native-notifications';
 import { buildPerpsInfoClient } from 'lib/perps/info-client';
 import { computeDistanceToLiqPct } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
 import { fetchBurnerAccountSnapshot } from 'lib/perps/use-perps-exposure-bootstrap';
+import { isExtension, isMobile } from 'lib/platform';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { fetchPredictionBurnerAccountSnapshot } from 'lib/predictions/use-predictions-exposure-bootstrap';
@@ -22,8 +31,19 @@ import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
-import { decryptRemoteAlertPayload, isRemoteAlertsEligible, sharedAlertsApiClient } from './api-client';
-import { PERPS_CAUTION_DISTANCE_PCT, PERPS_URGENT_DISTANCE_PCT } from './constants';
+import {
+  decryptRemoteAlertPayload,
+  hashPushTokenForState,
+  isRemoteAlertsEligible,
+  isRuleAllowedByPreferences,
+  sharedAlertsApiClient
+} from './api-client';
+import {
+  ALERT_MIDEN_NOTETAG_MAX_BITS,
+  MAX_ALERT_RULES_PER_SCOPE,
+  PERPS_CAUTION_DISTANCE_PCT,
+  PERPS_URGENT_DISTANCE_PCT
+} from './constants';
 import { tAlert } from './copy';
 import { dispatchAlertEvent, ingestRemoteInboxItem, setAlertsRuntimeContext } from './dispatcher';
 import {
@@ -36,7 +56,133 @@ import {
 } from './engine';
 import { consumePendingAlertDeepLink } from './pending-deep-link';
 import { buildAlertScopeKey, ensureAlertsStorageListener, useAlertsStore } from './store';
-import type { AlertRule } from './types';
+import type { AlertPreferences, AlertRule } from './types';
+
+const EVM_ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
+
+/** Derives a k-anonymous 14-bit Miden NoteTag prefix from an account's public key. */
+export function deriveMidenNoteTagPrefix14(accountPublicKey: string): number {
+  const digest = sha256(utf8ToBytes(accountPublicKey));
+  return ((digest[0]! << 8) | digest[1]!) >>> 2;
+}
+
+function buildEffectiveSyncRules(params: {
+  allRules: AlertRule[];
+  preferences: AlertPreferences;
+  accountPublicKey: string | null;
+  network: string;
+  perpsBurners: Array<{ address: string }>;
+  predictionsBurners: Array<{ address: string }>;
+}): AlertRule[] {
+  const { allRules, preferences, accountPublicKey, network, perpsBurners, predictionsBurners } = params;
+  const out = allRules.filter(rule => isRuleAllowedByPreferences(rule, preferences));
+  const seenKeys = new Set<string>();
+  for (const rule of out) {
+    if ('burnerAddress' in rule.params && typeof rule.params.burnerAddress === 'string') {
+      seenKeys.add(`${rule.kind}:${rule.params.burnerAddress.toLowerCase()}`);
+    } else if (rule.kind === 'miden_notetag_wakeup') {
+      seenKeys.add('miden_notetag_wakeup');
+    }
+  }
+
+  const pushWatchRule = (dedupKey: string, rule: AlertRule) => {
+    if (out.length >= MAX_ALERT_RULES_PER_SCOPE || seenKeys.has(dedupKey)) return;
+    seenKeys.add(dedupKey);
+    out.push(rule);
+  };
+
+  const safeNet = network.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 12) || 'mainnet';
+
+  if (preferences.burnerWatchOptIn) {
+    if (preferences.categories.perps) {
+      for (const burner of perpsBurners.slice(0, MAX_OFF_TAB_BURNERS)) {
+        const addr = burner.address?.trim();
+        if (!addr || !EVM_ADDR_RE.test(addr)) continue;
+        const lower = addr.toLowerCase();
+        pushWatchRule(`perps_margin_health:${lower}`, {
+          id: `watch_pm_${safeNet}_${lower.slice(2)}`,
+          kind: 'perps_margin_health',
+          category: 'perps',
+          network,
+          status: 'active',
+          params: {
+            burnerAddress: addr,
+            cautionDistancePct: PERPS_CAUTION_DISTANCE_PCT,
+            urgentDistancePct: PERPS_URGENT_DISTANCE_PCT
+          },
+          cooldownSec: 60,
+          triggerCount: 0,
+          createdAt: 0,
+          updatedAt: 0
+        });
+        pushWatchRule(`perps_fill:${lower}`, {
+          id: `watch_pf_${safeNet}_${lower.slice(2)}`,
+          kind: 'perps_fill',
+          category: 'perps',
+          network,
+          status: 'active',
+          params: { burnerAddress: addr },
+          cooldownSec: 60,
+          triggerCount: 0,
+          createdAt: 0,
+          updatedAt: 0
+        });
+      }
+    }
+    if (preferences.categories.predictions) {
+      for (const burner of predictionsBurners.slice(0, MAX_OFF_TAB_BURNERS)) {
+        const addr = burner.address?.trim();
+        if (!addr || !EVM_ADDR_RE.test(addr)) continue;
+        const lower = addr.toLowerCase();
+        pushWatchRule(`prediction_fill:${lower}`, {
+          id: `watch_prf_${safeNet}_${lower.slice(2)}`,
+          kind: 'prediction_fill',
+          category: 'predictions',
+          network,
+          status: 'active',
+          params: { venue: 'hyperliquid-hip4', burnerAddress: addr },
+          cooldownSec: 60,
+          triggerCount: 0,
+          createdAt: 0,
+          updatedAt: 0
+        });
+        pushWatchRule(`prediction_settlement:${lower}`, {
+          id: `watch_prs_${safeNet}_${lower.slice(2)}`,
+          kind: 'prediction_settlement',
+          category: 'predictions',
+          network,
+          status: 'active',
+          params: { venue: 'hyperliquid-hip4', burnerAddress: addr },
+          cooldownSec: 60,
+          triggerCount: 0,
+          createdAt: 0,
+          updatedAt: 0
+        });
+      }
+    }
+  }
+
+  if (preferences.noteTagWakeupOptIn && preferences.categories.wallet && accountPublicKey) {
+    pushWatchRule('miden_notetag_wakeup', {
+      id: `watch_nt_${safeNet}`,
+      kind: 'miden_notetag_wakeup',
+      category: 'wallet',
+      network,
+      accountPublicKey,
+      status: 'active',
+      params: {
+        prefix: deriveMidenNoteTagPrefix14(accountPublicKey),
+        bitLength: ALERT_MIDEN_NOTETAG_MAX_BITS
+      },
+      cooldownSec: 60,
+      triggerCount: 0,
+      createdAt: 0,
+      updatedAt: 0
+    });
+  }
+
+  return out;
+}
 
 const OFF_TAB_POLL_INTERVAL_MS = 30_000;
 const REMOTE_INBOX_POLL_INTERVAL_MS = 60_000;
@@ -214,23 +360,41 @@ export function useAlertsCoordinator(): void {
   const perpsLastMidUpdateAt = usePerpsStore(s => s.lastMidUpdateAt);
   const perpsHasExposure = usePerpsStore(s => s.hasAnyExposure);
   const perpsWsStatus = usePerpsStore(s => s.wsStatus);
+  const perpsBurners = usePerpsStore(s => s.burners);
 
   const predictionsMarkets = usePredictionsStore(s => s.markets);
   const predictionsLastMidUpdateAt = usePredictionsStore(s => s.lastMidUpdateAt);
   const predictionsHasExposure = usePredictionsStore(s => s.hasAnyExposure);
   const predictionsWsStatus = usePredictionsStore(s => s.wsStatus);
+  const predictionsBurners = usePredictionsStore(s => s.burners);
 
   const snapshot = useBridgeConfigSnapshot();
   const hydrated = useAlertsStore(s => s.hydrated);
   const preferences = useAlertsStore(s => s.preferences);
   const remoteSyncState = useAlertsStore(s => s.remoteSyncState);
   const rulesByScope = useAlertsStore(s => s.rulesByScope);
+  const [mobilePushToken, setMobilePushToken] = useState<string | null>(() => getCachedMobilePushToken());
 
   const network = getEffectiveNetworkName();
   const scope = useMemo(() => buildAlertScopeKey(accountPublicKey, network), [accountPublicKey, network]);
-  const allRules = useMemo(() => Object.values(rulesByScope).flat().slice(0, 50), [rulesByScope]);
+  const allRules = useMemo(
+    () => Object.values(rulesByScope).flat().slice(0, MAX_ALERT_RULES_PER_SCOPE),
+    [rulesByScope]
+  );
+  const effectiveSyncRules = useMemo(
+    () =>
+      buildEffectiveSyncRules({
+        allRules,
+        preferences,
+        accountPublicKey,
+        network,
+        perpsBurners,
+        predictionsBurners
+      }),
+    [accountPublicKey, allRules, network, perpsBurners, predictionsBurners, preferences]
+  );
   const currentRules = useMemo(() => rulesByScope[scope] ?? [], [rulesByScope, scope]);
-  const rulesSignature = useMemo(() => stableRulesSignature(allRules), [allRules]);
+  const rulesSignature = useMemo(() => stableRulesSignature(effectiveSyncRules), [effectiveSyncRules]);
   const hasActivePerpsRules = useMemo(
     () => currentRules.some(r => r.category === 'perps' && r.status === 'active'),
     [currentRules]
@@ -252,6 +416,12 @@ export function useAlertsCoordinator(): void {
   }, [hydrated]);
 
   useEffect(() => {
+    return subscribeMobilePushTokenRefresh(token => {
+      setMobilePushToken(token);
+    });
+  }, []);
+
+  useEffect(() => {
     setAlertsRuntimeContext({
       accountPublicKey,
       network,
@@ -262,9 +432,19 @@ export function useAlertsCoordinator(): void {
     }
   }, [accountPublicKey, network, isLocked]);
 
-  // Consume any deferred deep-link left across extension window.location.reload() unlocks
+  // Consume any deferred deep-link left across extension cold-start unlocks, skipping pre-reload Extension lock->unlock transitions
+  const wasLockedRef = useRef(isLocked);
   useEffect(() => {
-    if (!hydrated || isLocked) return;
+    if (isLocked) {
+      wasLockedRef.current = true;
+      return;
+    }
+    if (!hydrated) return;
+    if (wasLockedRef.current && isExtension()) {
+      wasLockedRef.current = false;
+      return;
+    }
+    wasLockedRef.current = false;
     void consumePendingAlertDeepLink()
       .then(pending => {
         if (pending && pending.route && pending.route !== '/') {
@@ -503,22 +683,36 @@ export function useAlertsCoordinator(): void {
     const quietJson = JSON.stringify(preferences.quietHours);
     const syncRemote = async () => {
       try {
+        let effectiveToken: string | undefined;
+        if (isMobile()) {
+          const cached = mobilePushToken ?? getCachedMobilePushToken();
+          if (cached) {
+            effectiveToken = cached;
+          } else {
+            const reg = await registerForMobilePushToken().catch(() => null);
+            effectiveToken = reg?.token?.trim() || undefined;
+          }
+          if (cancelled) return;
+        }
+        const tokenHash = effectiveToken ? hashPushTokenForState(platform, effectiveToken) : undefined;
         const needsRegister =
           !remoteSyncState.profileRegistered ||
           remoteSyncState.registeredAccountPublicKey !== accountPublicKey ||
           remoteSyncState.lastSyncedPrivacyMode !== preferences.privacyMode ||
-          remoteSyncState.lastSyncedQuietHoursJson !== quietJson;
+          remoteSyncState.lastSyncedQuietHoursJson !== quietJson ||
+          Boolean(tokenHash && remoteSyncState.pushTokenHash !== tokenHash);
         if (needsRegister) {
           await sharedAlertsApiClient.registerDevice(context, {
             platform,
             privacyMode: preferences.privacyMode,
             quietHours: preferences.quietHours,
-            accountPublicKey
+            accountPublicKey,
+            ...(effectiveToken ? { pushToken: effectiveToken } : {})
           });
         }
         if (cancelled) return;
         if (prevRuleSigRef.current !== rulesSignature) {
-          await sharedAlertsApiClient.syncRules(context, allRules);
+          await sharedAlertsApiClient.syncRules(context, effectiveSyncRules);
           prevRuleSigRef.current = rulesSignature;
         }
         if (cancelled) return;
@@ -574,9 +768,11 @@ export function useAlertsCoordinator(): void {
     remoteSyncState.profileRegistered,
     remoteSyncState.registeredAccountPublicKey,
     remoteSyncState.deviceId,
+    remoteSyncState.pushTokenHash,
     remoteSyncState.lastSyncedPrivacyMode,
     remoteSyncState.lastSyncedQuietHoursJson,
+    mobilePushToken,
     rulesSignature,
-    allRules
+    effectiveSyncRules
   ]);
 }

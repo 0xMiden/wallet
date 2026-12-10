@@ -25,6 +25,7 @@ jest.mock('react-i18next', () => ({
   })
 }));
 jest.mock('lib/woozie', () => ({
+  HistoryAction: { Push: 'push', Replace: 'replace' },
   goBack: jest.fn(),
   navigate: jest.fn(),
   useLocation: () => mockLocation
@@ -264,6 +265,7 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
 
     await waitFor(() => expect(screen.getByRole('heading', { name: /perpsMarginDrawerTitle/ })).toBeInTheDocument());
     expect(useAlertsStore.getState().inboxByScope[scope]?.[0]?.readAt).toBeDefined();
+    expect(navigate).toHaveBeenCalledWith('/perps/position/BTC', 'replace');
   });
 
   it('opens ClosePositionDrawer on ?action=close and EditTpSlDrawer on ?action=tpsl', async () => {

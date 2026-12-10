@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-import { isRemoteAlertsEligible } from 'lib/alerts/api-client';
+import { isRemoteAlertsEligible, sharedAlertsApiClient } from 'lib/alerts/api-client';
 import { useAlertsStore } from 'lib/alerts/store';
 import { getDesktopNotificationPermission, requestDesktopNotificationPermission } from 'lib/desktop/notifications';
 import {
@@ -11,6 +11,7 @@ import {
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { useWalletStore } from 'lib/store';
 
 export type AlertPermissionStatus = 'granted' | 'denied' | 'prompt' | 'unsupported';
 
@@ -94,14 +95,30 @@ export async function requestAlertNotificationPermission(
       const granted = await requestNotificationPermission();
       if (granted) {
         const prefs = useAlertsStore.getState().preferences;
+        const platform = detectPerpsPlatform();
         if (
           isRemoteAlertsEligible({
             remoteConfig,
             preferences: prefs,
-            platform: detectPerpsPlatform()
+            platform
           })
         ) {
-          void registerForMobilePushToken().catch(() => undefined);
+          void registerForMobilePushToken()
+            .then(tokenRes => {
+              const token = tokenRes.token?.trim();
+              if (!token) return undefined;
+              return sharedAlertsApiClient.registerDevice(
+                { remoteConfig, preferences: prefs, platform },
+                {
+                  platform,
+                  pushToken: token,
+                  privacyMode: prefs.privacyMode,
+                  quietHours: prefs.quietHours,
+                  accountPublicKey: useWalletStore.getState().currentAccount?.publicKey ?? undefined
+                }
+              );
+            })
+            .catch(() => undefined);
         }
         return 'granted';
       }

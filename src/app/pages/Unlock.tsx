@@ -381,10 +381,14 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
         setAttempt(1);
 
         // On mobile/desktop, don't reload - the backend state is already updated in-process.
-        // On extension, reload to sync with background worker.
+        // On extension, preserve any pending alert deep-link across reload without letting background observers race-consume it.
+        const postUnlockRoute = await consumeAndBuildPostUnlockRoute();
         if (!isExtension()) {
-          navigate(await consumeAndBuildPostUnlockRoute());
+          navigate(postUnlockRoute);
         } else {
+          if (postUnlockRoute !== '/') {
+            window.location.hash = `#${postUnlockRoute}`;
+          }
           window.location.reload();
         }
       } catch (err) {
@@ -482,6 +486,10 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
       if (mounted.current) {
         retireLockoutRecord();
         setAttempt(1);
+        const postUnlockRoute = await consumeAndBuildPostUnlockRoute();
+        if (isExtension() && postUnlockRoute !== '/') {
+          window.location.hash = `#${postUnlockRoute}`;
+        }
         // Keep the current route, including a confirmation window's request ID.
         window.location.reload();
       }

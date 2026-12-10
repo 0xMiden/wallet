@@ -88,6 +88,26 @@ let mockSnapshot: any = {
   }
 };
 
+let mockIsMobile = false;
+let mockCachedPushToken: string | null = null;
+const mockRegisterMobileToken = jest.fn(async () => ({ token: 'apns_tok_init', supported: true }));
+let pushRefreshSubscriber: ((tok: string) => void) | null = null;
+
+jest.mock('lib/platform', () => ({
+  isMobile: () => mockIsMobile,
+  isDesktop: () => false,
+  isExtension: () => Boolean((globalThis as { __mockCoordIsExtension?: boolean }).__mockCoordIsExtension)
+}));
+jest.mock('lib/mobile/native-notifications', () => ({
+  getCachedMobilePushToken: () => mockCachedPushToken,
+  registerForMobilePushToken: () => mockRegisterMobileToken(),
+  subscribeMobilePushTokenRefresh: (cb: (tok: string) => void) => {
+    pushRefreshSubscriber = cb;
+    return () => {
+      pushRefreshSubscriber = null;
+    };
+  }
+}));
 jest.mock('lib/miden/front', () => ({
   useMidenContext: () => ({ ready: mockReady })
 }));
@@ -156,6 +176,9 @@ describe('useAlertsCoordinator', () => {
     mockPerpsAvailState = 'unavailable';
     mockPredOpen = false;
     mockReady = true;
+    mockIsMobile = false;
+    mockCachedPushToken = null;
+    pushRefreshSubscriber = null;
     localStorage.clear();
     useAlertsStore.getState().reset();
     registerPlatformNotificationSink(null);
@@ -831,6 +854,163 @@ describe('useAlertsCoordinator', () => {
       mockSnapshot = origSnapshot;
       mockPredIncludeDispose = true;
       jest.useRealTimers();
+    }
+  });
+
+  it('uploads & refreshes mobile push tokens and dynamically syncs burner/NoteTag watch rules when opted in', async () => {
+    jest.useFakeTimers();
+    try {
+      mockIsMobile = true;
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'pk_mobile_1', name: 'Mobile' } as any
+      });
+      usePerpsStore.setState({
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111' } as any]
+      });
+      usePredictionsStore.setState({
+        burners: [{ index: 0, address: '0x2222222222222222222222222222222222222222' } as any]
+      });
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({
+        remotePushOptIn: true,
+        burnerWatchOptIn: true,
+        noteTagWakeupOptIn: true
+      });
+      // Pre-seeded user-created burner & NoteTag rules should deduplicate against synthetic watch rules
+      const mobileScope = 'pk_mobile_1:mainnet';
+      useAlertsStore.getState().addRule({
+        kind: 'perps_margin_health',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_mobile_1',
+        params: {
+          burnerAddress: '0x1111111111111111111111111111111111111111',
+          cautionDistancePct: 15,
+          urgentDistancePct: 8
+        }
+      });
+      useAlertsStore.getState().addRule({
+        kind: 'miden_notetag_wakeup',
+        category: 'wallet',
+        network: 'mainnet',
+        accountPublicKey: 'pk_mobile_1',
+        params: { prefix: 7, bitLength: 14 }
+      });
+
+      const { unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+
+      expect(mockRegisterMobileToken).toHaveBeenCalledTimes(1);
+      expect(mockRegisterDevice).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ pushToken: 'apns_tok_init', accountPublicKey: 'pk_mobile_1' })
+      );
+      expect(mockSyncRules).toHaveBeenCalled();
+      const firstSyncedRules = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{ id: string; kind: string }>;
+      const firstSyncedKinds = firstSyncedRules.map(r => r.kind);
+      expect(firstSyncedKinds).toEqual(
+        expect.arrayContaining([
+          'perps_margin_health',
+          'perps_fill',
+          'prediction_fill',
+          'prediction_settlement',
+          'miden_notetag_wakeup'
+        ])
+      );
+      // Verify dedup: still only 1 margin health & 1 notetag wakeup rule
+      expect(firstSyncedRules.filter(r => r.kind === 'perps_margin_health')).toHaveLength(1);
+      expect(firstSyncedRules.filter(r => r.kind === 'miden_notetag_wakeup')).toHaveLength(1);
+      for (const syncedRule of firstSyncedRules) {
+        expect(syncedRule.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      }
+
+      // Clean user-seeded rules & trigger token refresh -> device re-registers and synthetic watch IDs match worker rules
+      mockCachedPushToken = 'apns_tok_rotated';
+      mockSyncRules.mockClear();
+      act(() => {
+        for (const r of useAlertsStore.getState().rulesByScope[mobileScope] ?? []) {
+          useAlertsStore.getState().deleteRule(mobileScope, r.id);
+        }
+        useAlertsStore.getState().setRemoteSyncState({
+          profileRegistered: true,
+          registeredAccountPublicKey: 'pk_mobile_1',
+          deviceId: 'dev_1',
+          pushTokenHash: 'old_hash',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
+        });
+        pushRefreshSubscriber?.('apns_tok_rotated');
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockRegisterDevice).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ pushToken: 'apns_tok_rotated' })
+      );
+      const syntheticWatchRules = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{ id: string; kind: string }>;
+      expect(syntheticWatchRules.some(r => r.id.startsWith('watch_pm_'))).toBe(true);
+      expect(syntheticWatchRules.some(r => r.id.startsWith('watch_nt_'))).toBe(true);
+      for (const syncedRule of syntheticWatchRules) {
+        expect(syncedRule.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      }
+
+      // Toggling burnerWatchOptIn + noteTagWakeupOptIn OFF purges synthetic rules on next sync
+      mockSyncRules.mockClear();
+      act(() => {
+        useAlertsStore.getState().setPreferences({
+          burnerWatchOptIn: false,
+          noteTagWakeupOptIn: false
+        });
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockSyncRules).toHaveBeenCalled();
+      expect(mockSyncRules.mock.calls.at(-1)?.[1]).toEqual([]);
+      unmount();
+    } finally {
+      mockIsMobile = false;
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not steal pending deep-link on Extension lock->unlock transition before Unlock reloads', async () => {
+    (globalThis as { __mockCoordIsExtension?: boolean }).__mockCoordIsExtension = true;
+    try {
+      useWalletStore.setState({
+        status: WalletStatus.Locked,
+        currentAccount: { publicKey: 'pk_ext_lock', name: 'Ext' } as any
+      });
+      useAlertsStore.setState({ hydrated: true });
+      await setPendingAlertDeepLink({ route: '/perps/position/BTC?action=add-margin' });
+
+      const { unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        useWalletStore.setState({ status: WalletStatus.Ready });
+      });
+      await act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+
+      expect(mockNavigate).not.toHaveBeenCalledWith('/perps/position/BTC?action=add-margin');
+      const { peekPendingAlertDeepLink } = require('./pending-deep-link');
+      expect(peekPendingAlertDeepLink()?.route).toBe('/perps/position/BTC?action=add-margin');
+      unmount();
+    } finally {
+      (globalThis as { __mockCoordIsExtension?: boolean }).__mockCoordIsExtension = false;
+      const { clearPendingAlertDeepLink } = require('./pending-deep-link');
+      await clearPendingAlertDeepLink();
     }
   });
 });

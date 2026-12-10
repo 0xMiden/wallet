@@ -60,6 +60,13 @@ const mockBrowserStorageSet = jest.fn();
 jest.mock('webextension-polyfill', () => ({
   __esModule: true,
   default: {
+    runtime: {
+      onMessage: {
+        addListener: jest.fn(),
+        removeListener: jest.fn()
+      },
+      sendMessage: jest.fn()
+    },
     storage: {
       local: {
         get: (...args: unknown[]) => mockBrowserStorageGet(...args),

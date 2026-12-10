@@ -11,6 +11,7 @@ import {
 } from 'react';
 
 import { dispatchAlertEvent, hasRegisteredPlatformSink, isOsDeliverySuppressed } from 'lib/alerts/dispatcher';
+import { buildFillAlertDispatch, sharedFillCoalescer } from 'lib/alerts/engine';
 import { useAlertsStore } from 'lib/alerts/store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { showPerpsAlertNotification } from 'lib/mobile/native-notifications';
@@ -50,6 +51,7 @@ function disposeAlertSession(): void {
   const session = activeAlertSession;
   if (!session) return;
   activeAlertSession = null;
+  sharedFillCoalescer.clear(`perps:${session.accountPublicKey || 'anon'}:${getEffectiveNetworkName()}`);
   session.unregisterReset();
   session.monitor.reset();
 }
@@ -65,41 +67,64 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
       const network = getEffectiveNetworkName();
       const isUrgent = payload.kind === 'liquidation-urgent';
       const isLiquidation = isUrgent || payload.kind === 'liquidation-caution';
+      const coin = payload.route.startsWith('/perps/position/')
+        ? payload.route.slice('/perps/position/'.length).split('?')[0]!.toUpperCase()
+        : '';
+
+      if (!isLiquidation) {
+        const coalesceKey = `perps:${accountPublicKey || 'anon'}:${network}`;
+        sharedFillCoalescer.push(
+          coalesceKey,
+          {
+            coinOrTitle: coin || payload.title,
+            route: payload.route,
+            dedupToken: `${payload.kind}:${payload.idOffset}:${payload.route}`,
+            detailedLine: payload.body
+          },
+          items => {
+            const emitNow = Date.now();
+            const input = buildFillAlertDispatch('perps', items, { accountPublicKey, network });
+            const latestPrefs = useAlertsStore.getState().preferences;
+            const shouldShowFallback =
+              !hasRegisteredPlatformSink() &&
+              latestPrefs.enabled &&
+              latestPrefs.categories.perps &&
+              !isOsDeliverySuppressed(latestPrefs, 'normal', false, emitNow);
+            if (shouldShowFallback) {
+              void showPerpsAlertNotification(payload.idOffset, input.detailedTitle, input.detailedBody, input.route);
+            }
+            void dispatchAlertEvent(input, { nowMs: emitNow });
+          },
+          nowMs
+        );
+        return;
+      }
+
       const { preferences } = useAlertsStore.getState();
       const shouldShowFallback =
         !hasRegisteredPlatformSink() &&
         preferences.enabled &&
         preferences.categories.perps &&
-        !isOsDeliverySuppressed(
-          preferences,
-          isUrgent ? 'urgent' : isLiquidation ? 'caution' : 'normal',
-          isUrgent,
-          nowMs
-        );
+        !isOsDeliverySuppressed(preferences, isUrgent ? 'urgent' : 'caution', isUrgent, nowMs);
       if (shouldShowFallback) {
         void showPerpsAlertNotification(payload.idOffset, payload.title, payload.body, payload.route);
       }
 
-      const coin = payload.route.startsWith('/perps/position/')
-        ? payload.route.slice('/perps/position/'.length).split('?')[0]!.toUpperCase()
-        : '';
-      const actionRoute = isLiquidation ? `${payload.route}?action=add-margin` : payload.route;
-      const dedupKey =
-        isLiquidation && coin
-          ? `perps_margin:${accountPublicKey || 'anon'}:${network}:${coin}`
-          : `perps_runtime:${payload.kind}:${payload.route}:${payload.idOffset}`;
-      const entityKey =
-        isLiquidation && coin
-          ? `perps_margin:${accountPublicKey || 'anon'}:${network}:${coin}`
-          : `perps:${payload.kind}:${payload.idOffset}:${payload.route}`;
+      const actionRoute = `${payload.route}?action=add-margin`;
+      const dedupKey = coin
+        ? `perps_margin:${accountPublicKey || 'anon'}:${network}:${coin}`
+        : `perps_runtime:${payload.kind}:${payload.route}:${payload.idOffset}`;
+      const entityKey = coin
+        ? `perps_margin:${accountPublicKey || 'anon'}:${network}:${coin}`
+        : `perps:${payload.kind}:${payload.idOffset}:${payload.route}`;
 
       void dispatchAlertEvent(
         {
           entityKey,
           dedupKey,
-          kind: isUrgent ? 'liquidation_urgent' : isLiquidation ? 'liquidation_caution' : 'perps_fill',
+          kind: isUrgent ? 'liquidation_urgent' : 'liquidation_caution',
           category: 'perps',
-          severity: isUrgent ? 'urgent' : isLiquidation ? 'caution' : 'normal',
+          severity: isUrgent ? 'urgent' : 'caution',
           accountPublicKey,
           network,
           redactedTitle: payload.title,
@@ -107,19 +132,12 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
           detailedTitle: payload.title,
           detailedBody: payload.body,
           route: actionRoute,
-          primaryAction: isLiquidation
-            ? {
-                id: 'add_margin',
-                labelKey: 'alertsActionAddMargin',
-                fallbackLabel: 'Add Margin',
-                route: actionRoute
-              }
-            : {
-                id: 'review',
-                labelKey: 'alertsActionReview',
-                fallbackLabel: 'Review',
-                route: payload.route
-              },
+          primaryAction: {
+            id: 'add_margin',
+            labelKey: 'alertsActionAddMargin',
+            fallbackLabel: 'Add Margin',
+            route: actionRoute
+          },
           bypassCooldown: true,
           bypassQuietHours: isUrgent,
           isPublicMarketAlert: false

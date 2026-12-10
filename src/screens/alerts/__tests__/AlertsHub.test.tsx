@@ -505,6 +505,25 @@ describe('AlertsHub', () => {
     fireEvent.click(screen.getByTestId(`alert-rule-delete-${rPred.id}`));
     expect(deleteRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2');
 
+    // Rule without remoteRuleId falls back to local rule.id for remote snooze/delete
+    let rLocalId = '';
+    act(() => {
+      const localRule = useAlertsStore.getState().addRule({
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: ACCOUNT_PUBKEY,
+        cooldownSec: 0,
+        params: { symbol: 'ETH', direction: 'below', targetPrice: '1500' }
+      });
+      rLocalId = localRule.id;
+    });
+    fireEvent.click(screen.getByTestId(`alert-rule-snooze-${rLocalId}`));
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId, 24 * 60 * 60 * 1000);
+    deleteRemoteSpy.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.click(screen.getByTestId(`alert-rule-delete-${rLocalId}`));
+    expect(deleteRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId);
+
     // Empty rules state + picker -> deferred drawer open & close
     act(() => {
       useAlertsStore.getState().deleteRule(SCOPE, rPred.id);

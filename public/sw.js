@@ -122,9 +122,24 @@ function sanitizeSwAlertRoute(raw) {
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
   var targetRoute = sanitizeSwAlertRoute(event.notification && event.notification.data && event.notification.data.route);
+  var fullpagePrefix = chrome.runtime.getURL('fullpage.html');
+  var targetUrl = fullpagePrefix + '#' + targetRoute;
   event.waitUntil(
     afterPlatformStartup(function () {
-      return self.clients.openWindow(chrome.runtime.getURL('fullpage.html#' + targetRoute));
+      return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (windowClients) {
+        for (var i = 0; i < windowClients.length; i += 1) {
+          var client = windowClients[i];
+          if (client && typeof client.url === 'string' && client.url.indexOf(fullpagePrefix) === 0) {
+            return Promise.resolve(typeof client.navigate === 'function' ? client.navigate(targetUrl) : client).then(
+              function (navigated) {
+                var focusTarget = navigated || client;
+                return typeof focusTarget.focus === 'function' ? focusTarget.focus() : focusTarget;
+              }
+            );
+          }
+        }
+        return self.clients.openWindow(targetUrl);
+      });
     })
   );
 });
