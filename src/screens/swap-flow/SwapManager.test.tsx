@@ -136,14 +136,21 @@ jest.mock('react-i18next', () => ({
 
 // Most controller tests expose both steps via a lightweight navigator; review Back uses the real stack.
 let mockRealNavigator = false;
+let mockImmediateNavigationView = false;
 jest.mock('components/Navigator', () => {
   const actual = jest.requireActual<typeof import('components/Navigator')>('components/Navigator');
+  const ImmediateNavigationView = ({ renderRoute }: React.ComponentProps<typeof actual.Navigator>) => {
+    const { activeRoute, activeIndex } = actual.useNavigator();
+    return activeRoute ? renderRoute(activeRoute, activeIndex) : null;
+  };
   return {
     useNavigator: () => (mockRealNavigator ? actual.useNavigator() : mockNav),
     NavigatorProvider: (props: React.ComponentProps<typeof actual.NavigatorProvider>) =>
       mockRealNavigator ? <actual.NavigatorProvider {...props} /> : <>{props.children}</>,
     Navigator: (props: React.ComponentProps<typeof actual.Navigator>) =>
-      mockRealNavigator ? (
+      mockImmediateNavigationView ? (
+        <ImmediateNavigationView {...props} />
+      ) : mockRealNavigator ? (
         <actual.Navigator {...props} />
       ) : (
         mockRenderedRoutes.map((route, index) => (
@@ -503,6 +510,7 @@ const quoteAt = (
 beforeEach(() => {
   mockRealSwapRegistry = false;
   mockRealNavigator = false;
+  mockImmediateNavigationView = false;
   mockLastSwapOfferChange = undefined;
   jest.requireActual<typeof import('lib/miden/swap/tokens')>('lib/miden/swap/tokens')._setSwapTokensForTest(undefined);
   jest.clearAllMocks();
@@ -3941,6 +3949,7 @@ it('ignores saved Command payAmount and autoReview when mounted on /swap?to=<tok
 
 it('cancels a queued Swap Review when a Markets link replaces its pair', () => {
   mockRealNavigator = true;
+  mockImmediateNavigationView = true;
   jest.useFakeTimers();
   try {
     const { rerender } = render(<SwapFlow />);
@@ -3956,7 +3965,7 @@ it('cancels a queued Swap Review when a Markets link replaces its pair', () => {
     expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
     expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
 
-    act(() => jest.advanceTimersByTime(0));
+    act(() => jest.advanceTimersByTime(1));
     expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
   } finally {
     jest.useRealTimers();
@@ -3965,6 +3974,7 @@ it('cancels a queued Swap Review when a Markets link replaces its pair', () => {
 
 it('keeps the receive amount blank when a deferred Markets link follows pay entry', async () => {
   mockRealNavigator = true;
+  mockImmediateNavigationView = true;
   mockWalletState.assessSpendingLimit.mockResolvedValue(breachAssessment());
   const { rerender } = render(<SwapFlow />);
 
