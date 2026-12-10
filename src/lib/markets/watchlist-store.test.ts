@@ -506,10 +506,8 @@ describe('markets watchlist store', () => {
         const { useWalletStore: walletStore } = await import('lib/store');
         const { WalletStatus: WS } = await import('lib/shared/types');
         const { rereadStorageCache: rereadCache } = await import('lib/miden/front/storage');
-        const {
-          buildWatchlistStorageKey: buildKey,
-          useMarketsWatchlistStore: store
-        } = await import('./watchlist-store');
+        const { buildWatchlistStorageKey: buildKey, useMarketsWatchlistStore: store } =
+          await import('./watchlist-store');
 
         const scopedKey = buildKey('acct-ext-f34', getEffectiveNetworkName());
         walletStore.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-ext-f34' } as never });
