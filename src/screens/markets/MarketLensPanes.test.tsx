@@ -279,4 +279,82 @@ describe('MarketLensPanes', () => {
     expect(perpsRenders).toBe(1);
     expect(screen.getByTestId('perps-spy')).toHaveTextContent('v1');
   });
+
+  it('defers mounting unvisited panes while searchActive is true and preserves previously visited panes', () => {
+    const pulseRender = jest.fn(() => <div data-testid="pulse-pane">pulse</div>);
+    const perpsRender = jest.fn(() => <div data-testid="perps-pane">perps</div>);
+    const predictionsRender = jest.fn(() => <div data-testid="predictions-pane">predictions</div>);
+
+    const searchFirst = render(
+      <MarketLensPanes
+        panes={[
+          { id: 'pulse', render: pulseRender },
+          { id: 'perps', render: perpsRender }
+        ]}
+        activeLens="perps"
+        searchActive={true}
+      />
+    );
+    expect(perpsRender).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('perps-pane')).not.toBeInTheDocument();
+    searchFirst.unmount();
+
+    const { rerender } = render(
+      <MarketLensPanes
+        panes={[
+          { id: 'pulse', render: pulseRender },
+          { id: 'perps', render: perpsRender },
+          { id: 'predictions', render: predictionsRender }
+        ]}
+        activeLens="pulse"
+        searchActive={false}
+      />
+    );
+    expect(pulseRender).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('pulse-pane')).toBeInTheDocument();
+
+    rerender(
+      <MarketLensPanes
+        panes={[
+          { id: 'pulse', render: pulseRender },
+          { id: 'perps', render: perpsRender },
+          { id: 'predictions', render: predictionsRender }
+        ]}
+        activeLens="perps"
+        searchActive={true}
+      />
+    );
+    expect(perpsRender).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('perps-pane')).not.toBeInTheDocument();
+    expect(screen.getByTestId('pulse-pane')).toBeInTheDocument();
+
+    rerender(
+      <MarketLensPanes
+        panes={[
+          { id: 'pulse', render: pulseRender },
+          { id: 'perps', render: perpsRender },
+          { id: 'predictions', render: predictionsRender }
+        ]}
+        activeLens="predictions"
+        searchActive={true}
+      />
+    );
+    expect(predictionsRender).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('predictions-pane')).not.toBeInTheDocument();
+
+    rerender(
+      <MarketLensPanes
+        panes={[
+          { id: 'pulse', render: pulseRender },
+          { id: 'perps', render: perpsRender },
+          { id: 'predictions', render: predictionsRender }
+        ]}
+        activeLens="predictions"
+        searchActive={false}
+      />
+    );
+    expect(predictionsRender).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('predictions-pane')).toBeInTheDocument();
+    expect(screen.getByTestId('pulse-pane')).toBeInTheDocument();
+  });
 });

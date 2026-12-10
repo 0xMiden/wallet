@@ -543,4 +543,51 @@ describe('MarketsRoot', () => {
     expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets/perps', lens: 'spot' });
     perpsRouteView.unmount();
   });
+
+  it('does not mount unvisited Perps or Predictions panes when clicking filter pills during Search, mounting once Search closes', () => {
+    mockCatalog.perpsAvailable = true;
+    mockCatalog.predictionsAvailable = true;
+
+    const { unmount } = render(
+      <TabActiveContext.Provider value={true}>
+        <MarketsRoot routePath="/markets" />
+      </TabActiveContext.Provider>
+    );
+
+    expect(screen.getByTestId('markets-pulse-view')).toBeInTheDocument();
+    expect(mockPerpsRootMountCount).toBe(0);
+    expect(mockPredictionsRootRenderCount).toBe(0);
+
+    fireEvent.click(screen.getByTestId('markets-search-toggle'));
+    fireEvent.click(screen.getByTestId('markets-lens-predictions'));
+    fireEvent.click(screen.getByTestId('markets-lens-perps'));
+
+    expect(mockPredictionsRootRenderCount).toBe(0);
+    expect(mockPerpsRootMountCount).toBe(0);
+    expect(screen.queryByTestId('mock-predictions-root')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mock-perps-root')).not.toBeInTheDocument();
+    expect(screen.getByTestId('markets-pulse-view')).toBeInTheDocument();
+
+    const seenFrames: Array<{
+      active: boolean;
+      override: ReturnType<typeof useMarketsWatchlistStore.getState>['routeLensOverride'];
+    }> = [];
+    mockOnPerpsRootRender = active => {
+      seenFrames.push({
+        active,
+        override: useMarketsWatchlistStore.getState().routeLensOverride
+      });
+    };
+
+    fireEvent.click(screen.getByTestId('markets-search-toggle'));
+
+    expect(screen.getByTestId('mock-perps-root')).toBeInTheDocument();
+    expect(mockPerpsRootMountCount).toBe(1);
+    expect(mockPerpsRootUnmountCount).toBe(0);
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
+    expect(seenFrames.at(-1)?.active).toBe(true);
+    expect(seenFrames.filter(f => f.active).every(f => f.override?.lens === 'perps')).toBe(true);
+    mockOnPerpsRootRender = null;
+    unmount();
+  });
 });

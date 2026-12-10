@@ -67,7 +67,7 @@ export const MarketLensPanes: FC<{
 }> = ({ panes, activeLens, searchActive, className }) => {
   const parentActive = usePageActive();
   const reduceMotion = useReducedMotion();
-  const visitedRef = useRef(new Set<MarketLensId>([activeLens]));
+  const visitedRef = useRef(new Set<MarketLensId>(searchActive ? [] : [activeLens]));
   const renderedRef = useRef<Partial<Record<MarketLensId, ReactNode>>>({});
   const containerRef = useRef<HTMLDivElement>(null);
   const hasInitializedRef = useRef(false);
@@ -85,12 +85,13 @@ export const MarketLensPanes: FC<{
     }
   }
 
-  visitedRef.current.add(activeLens);
+  if (!searchActive) {
+    visitedRef.current.add(activeLens);
+  }
   for (const pane of panes) {
-    if (pane.id === activeLens || !(pane.id in renderedRef.current)) {
-      if (visitedRef.current.has(pane.id)) {
-        renderedRef.current[pane.id] = pane.render();
-      }
+    const shouldRefreshActive = pane.id === activeLens && !searchActive;
+    if (visitedRef.current.has(pane.id) && (shouldRefreshActive || !(pane.id in renderedRef.current))) {
+      renderedRef.current[pane.id] = pane.render();
     }
   }
 
