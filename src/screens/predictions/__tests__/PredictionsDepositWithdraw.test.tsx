@@ -274,33 +274,29 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       expect(listTransfers).not.toHaveBeenCalled();
       expect(quote).not.toHaveBeenCalled();
     });
+  });
 
-    const missingBurnerTest =
-      flow === 'withdraw'
-        ? 'stays disabled with zero available to withdraw when there is no burner'
-        : 'stays disabled without a burner even with an active account and adapter';
-
-    it(missingBurnerTest, async () => {
-      const listTransfers = jest.fn().mockResolvedValue([]);
-      mockListTransfersImpl = listTransfers;
-      act(() => {
-        usePredictionsStore.setState({ burners: [], burnerSnapshots: {} });
-      });
-
-      render(<Screen />);
-      const amount = screen.getByTestId(`predictions-${flow}-amount`);
-      await act(async () => {
-        fireEvent.change(amount, { target: { value: '20' } });
-      });
-
-      expect(amount).toHaveValue('20');
-      expect(screen.getByTestId(`predictions-${flow}-submit`)).toBeDisabled();
-      expect(listTransfers).toHaveBeenCalled();
-      expect(quote).not.toHaveBeenCalled();
-      if (flow === 'withdraw') {
-        expect(screen.getByText('predictionsInsufficientSpotTitle')).toBeInTheDocument();
-      }
+  it.each([
+    ['deposit with a valid amount', 'deposit', PredictionsDeposit, mockQuoteDeposit, 0],
+    ['withdrawal with zero available funds', 'withdraw', PredictionsWithdraw, mockQuoteWithdraw, 1]
+  ] as const)('keeps %s disabled without a burner', async (_case, flow, Screen, quote, insufficientFundsMessages) => {
+    const listTransfers = jest.fn().mockResolvedValue([]);
+    mockListTransfersImpl = listTransfers;
+    act(() => {
+      usePredictionsStore.setState({ burners: [], burnerSnapshots: {} });
     });
+
+    render(<Screen />);
+    const amount = screen.getByTestId(`predictions-${flow}-amount`);
+    await act(async () => {
+      fireEvent.change(amount, { target: { value: '20' } });
+    });
+
+    expect(amount).toHaveValue('20');
+    expect(screen.getByTestId(`predictions-${flow}-submit`)).toBeDisabled();
+    expect(listTransfers).toHaveBeenCalled();
+    expect(quote).not.toHaveBeenCalled();
+    expect(screen.queryAllByText('predictionsInsufficientSpotTitle')).toHaveLength(insufficientFundsMessages);
   });
 
   it('uses the available CCTP deposit route and fallback burner when the default choices are absent', async () => {
