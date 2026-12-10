@@ -508,11 +508,11 @@ describe('AlertsHub', () => {
 
     snoozeRemoteSpy.mockRejectedValueOnce(new Error('network offline'));
     fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-in-1'));
-    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-1', 24 * 60 * 60 * 1000);
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-1', 24 * 60 * 60 * 1000, expect.any(Number));
     await Promise.resolve();
     snoozeRemoteSpy.mockResolvedValue(true);
     fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-in-local'));
-    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'local-only-id', 24 * 60 * 60 * 1000);
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'local-only-id', 24 * 60 * 60 * 1000, undefined);
 
     // Switch to rules tab
     fireEvent.click(screen.getByText(/alertsTabRules/));
@@ -524,9 +524,9 @@ describe('AlertsHub', () => {
     fireEvent.click(screen.getByTestId(`alert-rule-edit-${rPred.id}`));
     expect(await screen.findByTestId('quick-alert-drawer')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId(`alert-rule-snooze-${rPred.id}`));
-    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2', 24 * 60 * 60 * 1000);
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2', 24 * 60 * 60 * 1000, expect.any(Number));
     fireEvent.click(screen.getByTestId(`alert-rule-snooze-${rPred.id}`)); // unsnooze
-    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2', 0);
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2', 0, expect.any(Number));
     fireEvent.click(screen.getByTestId(`alert-rule-delete-${rPred.id}`));
     expect(deleteRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2');
 
@@ -544,7 +544,7 @@ describe('AlertsHub', () => {
       rLocalId = localRule.id;
     });
     fireEvent.click(screen.getByTestId(`alert-rule-snooze-${rLocalId}`));
-    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId, 24 * 60 * 60 * 1000);
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId, 24 * 60 * 60 * 1000, expect.any(Number));
     // Toggling an active->paused rule does NOT call reactivateRule; toggling triggered->active DOES
     fireEvent.click(screen.getByTestId(`alert-rule-toggle-${rLocalId}`));
     expect(reactivateRemoteSpy).not.toHaveBeenCalled();
@@ -553,7 +553,12 @@ describe('AlertsHub', () => {
     });
     reactivateRemoteSpy.mockRejectedValueOnce(new Error('offline'));
     fireEvent.click(screen.getByTestId(`alert-rule-toggle-${rLocalId}`));
-    expect(reactivateRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId, expect.any(Number));
+    expect(reactivateRemoteSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      rLocalId,
+      expect.any(Number),
+      expect.objectContaining({ clientRevision: expect.any(Number), armRevision: expect.any(Number) })
+    );
     await Promise.resolve();
     expect(useAlertsStore.getState().rulesByScope[SCOPE]?.find(r => r.id === rLocalId)?.status).toBe('active');
     deleteRemoteSpy.mockRejectedValueOnce(new Error('offline'));

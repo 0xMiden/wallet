@@ -282,8 +282,14 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
         platform: detectPerpsPlatform()
       })
     ) {
+      const updatedRule = useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === rule.id);
       void sharedAlertsApiClient
-        .snoozeRule({ remoteConfig, preferences }, rule.remoteRuleId ?? rule.id, 24 * 60 * 60 * 1000)
+        .snoozeRule(
+          { remoteConfig, preferences },
+          rule.remoteRuleId ?? rule.id,
+          24 * 60 * 60 * 1000,
+          updatedRule?.clientRevision
+        )
         .catch(() => false);
     }
   };

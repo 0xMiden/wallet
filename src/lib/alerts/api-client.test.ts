@@ -10,6 +10,7 @@ import { encryptAlertPayloadEnvelope } from './__tests__/e2ee-test-helper';
 import {
   AlertsApiClient,
   AlertsApiError,
+  AlertsVaultSigner,
   createIntercomAlertsVaultSigner,
   decryptRemoteAlertPayload,
   getOrCreateAlertsDeviceId,
@@ -18,7 +19,7 @@ import {
   isValidAlertsServiceUrl,
   resolveAlertsApiUrl
 } from './api-client';
-import { createDefaultAlertPreferences } from './constants';
+import { ALERTS_DEVICE_ID_KEY, createDefaultAlertPreferences } from './constants';
 import {
   alertsE2eePublicKeyFromSecret,
   decryptAlertPayloadEnvelope,
@@ -26,6 +27,7 @@ import {
   generateAlertsE2eeSecretKey
 } from './crypto';
 import { useAlertsStore } from './store';
+import type { AlertRule } from './types';
 
 jest.mock('lib/store', () => ({
   getIntercom: jest.fn()
@@ -658,7 +660,7 @@ describe('alerts API client & triple-gate zero egress', () => {
     await client.syncRules(ctx, [watchRule]);
     const body1 = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
       deviceId?: string;
-      rules: Array<{ id: string; updatedAt: number }>;
+      rules: Array<{ id: string; updatedAt: number; clientRevision: number }>;
     };
     expect(body1.deviceId).toBe('dev_alpha_1111');
     expect(body1.rules[0]!.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
@@ -674,11 +676,31 @@ describe('alerts API client & triple-gate zero egress', () => {
     ]);
     const body2 = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
       deviceId?: string;
-      rules: Array<{ id: string; updatedAt: number; params: { outcomeIds?: number[] } }>;
+      rules: Array<{ id: string; updatedAt: number; clientRevision: number; params: { outcomeIds?: number[] } }>;
     };
     expect(body2.deviceId).toBe('dev_alpha_1111');
     expect(body2.rules[0]!.updatedAt).toBeGreaterThan(body1.rules[0]!.updatedAt);
+    expect(body2.rules[0]!.clientRevision).toBe(body1.rules[0]!.clientRevision + 1);
     expect(body2.rules[0]!.params.outcomeIds).toEqual([101, 205]);
+
+    const restartedClient = new AlertsApiClient({
+      signer,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      nowMs: () => fixedClock - 60_000
+    });
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n_m2' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ accessToken: 'jwt_m2', expiresIn: 600, profileId: 'prof_m' })
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    await restartedClient.syncRules(ctx, [watchRule]);
+    const restartedBody = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as typeof body2;
+    expect(restartedBody.rules[0]!.id).toBe(body2.rules[0]!.id);
+    expect(restartedBody.rules[0]!.updatedAt).toBeLessThan(body2.rules[0]!.updatedAt);
+    expect(restartedBody.rules[0]!.clientRevision).toBe(body2.rules[0]!.clientRevision + 1);
 
     // Second device gets distinct watch rule ID
     mockStorage.set('wallet_alerts_device_id:v1', 'dev_beta_2222');
@@ -998,5 +1020,210 @@ describe('alerts API client & triple-gate zero egress', () => {
     expect(await delInFlight).toBe(true);
     expect(await queuedRegBeforeDisable).toEqual({ registered: false, skipped: 'disabled' });
     expect(calledEndpoints).toEqual(['DELETE /v1/devices/dev_ser_1']);
+  });
+
+  describe('live consent during remote requests', () => {
+    const deviceId = 'dev_consent_1';
+
+    function setup({
+      signer: signerOverrides,
+      response,
+      sleepMs
+    }: {
+      signer?: Partial<AlertsVaultSigner>;
+      response?: (path: string) => number | void;
+      sleepMs?: () => Promise<void>;
+    } = {}) {
+      mockStorage.set(ALERTS_DEVICE_ID_KEY, deviceId);
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true, burnerWatchOptIn: true });
+      const context = {
+        remoteConfig: makeSnapshot(true),
+        preferences: useAlertsStore.getState().preferences,
+        platform: 'ios' as const,
+        envOverride: 'http://127.0.0.1:8788',
+        resolveCurrentPreferences: () => useAlertsStore.getState().preferences
+      };
+      const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        const status = response?.(path) ?? 200;
+        const payload =
+          path === '/v1/auth/nonce'
+            ? { nonce: 'n_consent' }
+            : path === '/v1/auth/login'
+              ? { accessToken: 'jwt_consent', expiresIn: 600, profileId: 'prof_consent' }
+              : {};
+        return { ok: status === 200, status, text: async () => JSON.stringify(payload) };
+      });
+      const client = new AlertsApiClient({
+        signer: {
+          getPublicKey: async () => 'pub_consent',
+          signLogin: async () => 'sig_consent',
+          getE2eePublicKey: async () => 'e2ee_consent',
+          decryptEnvelope: async () => null,
+          ...signerOverrides
+        },
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        sleepMs: sleepMs ?? (async () => {})
+      });
+      return { client, context, fetchMock };
+    }
+
+    it('retains the device ID when compensating deletion after opt-out fails', async () => {
+      const { client, context, fetchMock } = setup({
+        response: path => {
+          if (path === '/v1/devices') useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+          if (path === '/v1/devices/' + deviceId) return 503;
+        }
+      });
+
+      await expect(
+        client.registerDevice(context, { privacyMode: 'private', pushToken: 'a'.repeat(64) })
+      ).resolves.toEqual({
+        registered: false,
+        skipped: 'disabled'
+      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        context.envOverride + '/v1/devices/' + deviceId,
+        expect.objectContaining({ method: 'DELETE' })
+      );
+      expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+        deviceId,
+        pendingUnregisterDeviceId: deviceId
+      });
+    });
+
+    it.each([
+      { boundary: 'device ID lookup', permittedPaths: [] },
+      { boundary: 'E2EE key lookup', permittedPaths: [] },
+      { boundary: 'public key lookup', permittedPaths: [] },
+      { boundary: 'nonce request', permittedPaths: ['/v1/auth/nonce'] },
+      { boundary: 'login signing', permittedPaths: ['/v1/auth/nonce'] },
+      { boundary: 'login request', permittedPaths: ['/v1/auth/nonce', '/v1/auth/login'] }
+    ])('stops outbound requests if remote push is revoked during $boundary', async ({ boundary, permittedPaths }) => {
+      const revoke = jest.fn(() => useAlertsStore.getState().setPreferences({ remotePushOptIn: false }));
+      const readStorage = mockStorage.get.bind(mockStorage);
+      const { client, context, fetchMock } = setup({
+        signer: {
+          getE2eePublicKey: async () => {
+            if (boundary === 'E2EE key lookup') revoke();
+            return 'e2ee_consent';
+          },
+          getPublicKey: async () => {
+            if (boundary === 'public key lookup') revoke();
+            return 'pub_consent';
+          },
+          signLogin: async () => {
+            if (boundary === 'login signing') revoke();
+            return 'sig_consent';
+          }
+        },
+        response: path => {
+          if (
+            (boundary === 'nonce request' && path === '/v1/auth/nonce') ||
+            (boundary === 'login request' && path === '/v1/auth/login')
+          ) {
+            revoke();
+          }
+        }
+      });
+      const storageRead = jest.spyOn(mockStorage, 'get').mockImplementation(key => {
+        if (key === ALERTS_DEVICE_ID_KEY && boundary === 'device ID lookup') revoke();
+        return readStorage(key);
+      });
+
+      try {
+        await client.registerDevice(context, { privacyMode: 'private', pushToken: 'a'.repeat(64) }).catch(() => {});
+        expect(revoke).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(permittedPaths);
+      } finally {
+        storageRead.mockRestore();
+      }
+    });
+
+    it('does not resend a device token if remote push is revoked during retry backoff', async () => {
+      const backoff = jest.fn(async () => {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+      });
+      const { client, context, fetchMock } = setup({
+        response: path => (path === '/v1/devices' ? 503 : 200),
+        sleepMs: backoff
+      });
+
+      await client.registerDevice(context, { privacyMode: 'private', pushToken: 'a'.repeat(64) }).catch(() => {});
+      expect(backoff).toHaveBeenCalled();
+      expect(fetchMock.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/v1/devices')).toHaveLength(1);
+    });
+
+    it('sends current lockscreen privacy and quiet hours if they change during authentication', async () => {
+      const quietHours = { enabled: true, startMin: 1320, endMin: 420, allowUrgent: true, timezone: 'UTC' };
+      const { client, context, fetchMock } = setup({
+        signer: {
+          signLogin: async () => {
+            useAlertsStore.getState().setPreferences({ privacyMode: 'private', quietHours });
+            return 'sig_consent';
+          }
+        }
+      });
+
+      useAlertsStore.getState().setPreferences({ privacyMode: 'rich' });
+      await client.registerDevice(context, { privacyMode: 'rich', quietHours: context.preferences.quietHours });
+
+      const request = fetchMock.mock.calls.find(([url]) => new URL(String(url)).pathname === '/v1/devices');
+      expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({ privacyMode: 'private', quietHours });
+      expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+        lastSyncedPrivacyMode: 'private',
+        lastSyncedQuietHoursJson: JSON.stringify(quietHours)
+      });
+    });
+
+    it.each(['login signing', 'retry backoff'])(
+      'recomputes synced watch rules after opt-out during %s',
+      async boundary => {
+        const disableWatch = () => useAlertsStore.getState().setPreferences({ burnerWatchOptIn: false });
+        let syncRequests = 0;
+        const { client, context, fetchMock } = setup({
+          signer: {
+            signLogin: async () => {
+              if (boundary === 'login signing') disableWatch();
+              return 'sig_consent';
+            }
+          },
+          response: path =>
+            path === '/v1/rules/sync' && ++syncRequests === 1 && boundary === 'retry backoff' ? 503 : 200,
+          sleepMs: async () => disableWatch()
+        });
+        const common = {
+          network: 'mainnet',
+          status: 'active' as const,
+          cooldownSec: 60,
+          triggerCount: 0,
+          createdAt: 1,
+          updatedAt: 1
+        };
+        const rules: AlertRule[] = [
+          {
+            ...common,
+            id: 'watch_pf_consent',
+            kind: 'perps_fill',
+            category: 'perps',
+            params: { burnerAddress: '0x1111111111111111111111111111111111111111' }
+          },
+          {
+            ...common,
+            id: 'price_consent',
+            kind: 'spot_price_target',
+            category: 'prices',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' }
+          }
+        ];
+
+        await client.syncRules(context, rules);
+
+        const requests = fetchMock.mock.calls.filter(([url]) => new URL(String(url)).pathname === '/v1/rules/sync');
+        expect(JSON.parse(String(requests.at(-1)?.[1]?.body)).rules).toEqual([
+          expect.objectContaining({ id: 'price_consent' })
+        ]);
+      }
+    );
   });
 });

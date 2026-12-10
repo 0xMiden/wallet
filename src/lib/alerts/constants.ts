@@ -3,6 +3,7 @@ import type { AlertPreferences, AlertRuleKind } from './types';
 export const ALERTS_STORE_STORAGE_KEY = 'wallet_alerts_state:v1';
 export const ALERTS_PENDING_DEEP_LINK_KEY = 'wallet_alerts_pending_deep_link:v1';
 export const ALERTS_DEVICE_ID_KEY = 'wallet_alerts_device_id:v1';
+export const ALERTS_WATCH_REV_KEY = 'wallet_alerts_watch_revision:v1';
 export const ALERTS_EXTENSION_POLLER_STATE_KEY = 'miden_alerts_poller_state_v1';
 
 export const MAX_ALERT_RULES_PER_SCOPE = 50;
