@@ -1,7 +1,7 @@
 import React from 'react';
 
 import * as Dialog from '@radix-ui/react-dialog';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { useMarketsCatalog, useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
 import { navigate } from 'lib/woozie';
@@ -30,7 +30,7 @@ describe('CommandPalette', () => {
           decimals: 8,
           priceSymbol: 'ETH',
           priceUsd: 3500,
-          change24hPct: 2.5,
+          change24hPct: -2.5,
           balance: 0,
           balanceUsd: 0,
           verified: true,
@@ -87,6 +87,8 @@ describe('CommandPalette', () => {
       </Dialog.Root>
     );
     expect(container.firstChild).toBeNull();
+    expect(useMarketsCatalog).not.toHaveBeenCalled();
+    expect(useEnsurePublicMarketQuotes).not.toHaveBeenCalled();
 
     rerender(
       <Dialog.Root open={true}>
@@ -98,10 +100,16 @@ describe('CommandPalette', () => {
     const input = screen.getByRole('combobox', { name: 'commandSearch' });
     fireEvent.change(input, { target: { value: 'eth' } });
 
-    expect(screen.getByRole('option', { name: /Ethereum/ })).toHaveTextContent('$3,500.00');
-    expect(screen.getByRole('option', { name: /ETH > \$5k/ })).toHaveTextContent('62¢');
+    const spot = screen.getByRole('option', { name: /Ethereum/ });
+    const perp = screen.getByRole('option', { name: /marketsPerpTicker/ });
+    const prediction = screen.getByRole('option', { name: /ETH > \$5k/ });
+    expect(spot).toHaveTextContent('$3,500.00');
+    expect(prediction).toHaveTextContent('62¢');
+    expect(within(spot).getByText('-2.50%')).toHaveClass('text-negative-ink');
+    expect(within(perp).getByText('+2.94%')).toHaveClass('text-positive-ink');
+    expect(within(prediction).getByText('+2.00%')).toHaveClass('text-positive-ink');
 
-    fireEvent.click(screen.getByRole('option', { name: /marketsPerpTicker/ }));
+    fireEvent.click(perp);
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
   });
