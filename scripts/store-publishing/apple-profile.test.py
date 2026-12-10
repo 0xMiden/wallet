@@ -1,8 +1,12 @@
 import datetime as dt
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
+import plistlib
 import tempfile
 import unittest
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location('apple_profile', Path(__file__).with_name('apple-profile.py'))
 PROFILE = importlib.util.module_from_spec(SPEC)
@@ -193,9 +197,122 @@ class ProfileTests(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             PROFILE.validate_extension_bundle_versions(
-                {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '27'},
-                {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '28'}
+                {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '28'},
+                {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '27'}
             )
+
+    def test_verify_ipa_checks_extension_leaf_certificate_and_requires_expected_extension(self):
+        ext_bundle = PROFILE.MESSAGES_EXTENSION_BUNDLE
+        future = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=30)
+        app_profile = {**valid(), 'ExpirationDate': future}
+        ext_profile = {
+            **app_profile,
+            'Name': f'iOS Team Store Provisioning Profile: {ext_bundle}',
+            'Entitlements': {
+                'application-identifier': f'LHU7B7J5WL.{ext_bundle}',
+                'com.apple.developer.team-identifier': 'LHU7B7J5WL',
+                'get-task-allow': False,
+                'com.apple.security.application-groups': ['group.com.miden.bread'],
+            },
+        }
+        app_payload = plistlib.dumps(app_profile)
+        ext_payload = plistlib.dumps(ext_profile)
+        app_signed = {
+            'application-identifier': 'LHU7B7J5WL.com.miden.bread',
+            'com.apple.developer.team-identifier': 'LHU7B7J5WL',
+            'get-task-allow': False,
+            'com.apple.developer.associated-domains': ['applinks:fixture.example'],
+            'keychain-access-groups': ['LHU7B7J5WL.com.miden.bread'],
+            'com.apple.security.application-groups': ['group.com.miden.bread'],
+        }
+        app_expected = {
+            'com.apple.developer.associated-domains': ['applinks:fixture.example'],
+            'keychain-access-groups': ['LHU7B7J5WL.com.miden.bread'],
+            'com.apple.security.application-groups': ['group.com.miden.bread'],
+        }
+        ext_signed = {
+            'application-identifier': f'LHU7B7J5WL.{ext_bundle}',
+            'com.apple.developer.team-identifier': 'LHU7B7J5WL',
+            'get-task-allow': False,
+            'com.apple.security.application-groups': ['group.com.miden.bread'],
+        }
+        ext_expected = {'com.apple.security.application-groups': ['group.com.miden.bread']}
+
+        def run_verify(ext_cert=CERT, include_ext=True, pass_ext_entitlements=True, write_ext_record=True):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                signing_dir = root / 'signing'
+                signing_dir.mkdir()
+                ipa_dir = root / 'ipa'
+                ipa_dir.mkdir()
+                (ipa_dir / 'Bread.ipa').write_bytes(b'ipa')
+                ent_path = root / 'App.entitlements'
+                ent_path.write_bytes(plistlib.dumps(app_expected))
+                ext_ent_path = root / 'Ext.entitlements'
+                ext_ent_path.write_bytes(plistlib.dumps(ext_expected))
+
+                PROFILE.write_private(
+                    signing_dir / 'profile-install.json',
+                    json.dumps({'uuid': app_profile['UUID'], 'sha256': hashlib.sha256(app_payload).hexdigest()}).encode(),
+                )
+                if write_ext_record:
+                    PROFILE.write_private(
+                        signing_dir / 'extension-profile-install.json',
+                        json.dumps({'uuid': ext_profile['UUID'], 'sha256': hashlib.sha256(ext_payload).hexdigest()}).encode(),
+                    )
+
+                def fake_run(cmd, input=None, **_kwargs):
+                    res = mock.Mock()
+                    if cmd[0] == '/usr/bin/ditto':
+                        scratch = Path(cmd[-1])
+                        app_dir = scratch / 'Payload' / 'App.app'
+                        app_dir.mkdir(parents=True)
+                        (app_dir / 'Info.plist').write_bytes(
+                            plistlib.dumps({'CFBundleIdentifier': PROFILE.BUNDLE, 'CFBundleShortVersionString': '1.0', 'CFBundleVersion': '1'})
+                        )
+                        (app_dir / 'embedded.mobileprovision').write_bytes(app_payload)
+                        if include_ext:
+                            ext_dir = app_dir / 'PlugIns' / 'BreadMessagesExtension.appex'
+                            ext_dir.mkdir(parents=True)
+                            (ext_dir / 'Info.plist').write_bytes(
+                                plistlib.dumps({'CFBundleIdentifier': ext_bundle, 'CFBundleShortVersionString': '1.0', 'CFBundleVersion': '1'})
+                            )
+                            (ext_dir / 'embedded.mobileprovision').write_bytes(ext_payload)
+                        return res
+                    if cmd[0] == '/usr/bin/security':
+                        res.stdout = input
+                        return res
+                    if cmd[0] == '/usr/bin/codesign':
+                        if '--verify' in cmd:
+                            return res
+                        target_bundle = Path(cmd[-1])
+                        is_ext = target_bundle.name.endswith('.appex')
+                        extract_arg = next((arg for arg in cmd if arg.startswith('--extract-certificates=')), None)
+                        if extract_arg is not None:
+                            prefix = Path(extract_arg.split('=', 1)[1])
+                            (prefix.parent / (prefix.name + '0')).write_bytes(ext_cert if is_ext else CERT)
+                            return res
+                        if '--entitlements' in cmd:
+                            res.stdout = plistlib.dumps(ext_signed if is_ext else app_signed)
+                            return res
+                    raise AssertionError(f'Unexpected command: {cmd}')
+
+                with mock.patch.object(PROFILE.subprocess, 'run', side_effect=fake_run):
+                    PROFILE.verify_ipa(
+                        ipa_dir,
+                        signing_dir,
+                        ent_path,
+                        IDENTITIES,
+                        extension_entitlements_path=ext_ent_path if pass_ext_entitlements else None,
+                    )
+
+        run_verify(ext_cert=CERT, include_ext=True)
+        with self.assertRaises(ValueError):
+            run_verify(ext_cert=b'wrong-extension-certificate', include_ext=True)
+        with self.assertRaises(ValueError):
+            run_verify(include_ext=False, pass_ext_entitlements=True, write_ext_record=False)
+        with self.assertRaises(ValueError):
+            run_verify(include_ext=False, pass_ext_entitlements=False, write_ext_record=True)
 
 
 if __name__ == '__main__':

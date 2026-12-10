@@ -149,6 +149,13 @@ def validate_extension_bundle_versions(app_info, ext_info):
             raise ValueError(f'Messages extension {key} does not match main app')
 
 
+def extract_leaf_certificate(codesign, bundle_dir, prefix):
+    """Extract and return the leaf signing certificate bytes for an app or extension bundle."""
+    subprocess.run([codesign, '--display', f'--extract-certificates={prefix}', str(bundle_dir)],
+                   capture_output=True, check=True)
+    return (prefix.parent / (prefix.name + '0')).read_bytes()
+
+
 def verify_ipa(ipa_dir, directory, entitlements_path, identities, extension_entitlements_path=None):
     print('Checking exported IPA structure', flush=True)
     packages = list(ipa_dir.glob('*.ipa'))
@@ -167,9 +174,7 @@ def verify_ipa(ipa_dir, directory, entitlements_path, identities, extension_enti
         app_info = plistlib.loads((app / 'Info.plist').read_bytes())
         if app_info.get('CFBundleIdentifier') != BUNDLE:
             raise ValueError('Invalid exported bundle identifier')
-        subprocess.run([codesign, '--display', f'--extract-certificates={root / "cert"}', str(app)],
-                       capture_output=True, check=True)
-        certificate = (root / 'cert0').read_bytes()
+        certificate = extract_leaf_certificate(codesign, app, root / 'cert')
         signed = plistlib.loads(subprocess.run([codesign, '--display', '--entitlements', '-', '--xml', str(app)],
                                               capture_output=True, check=True).stdout)
         print('Checking embedded App Store profile', flush=True)
@@ -203,6 +208,7 @@ def verify_ipa(ipa_dir, directory, entitlements_path, identities, extension_enti
                                                        capture_output=True, check=True).stdout)
             ext_signed = plistlib.loads(subprocess.run([codesign, '--display', '--entitlements', '-', '--xml', str(ext_dir)],
                                                       capture_output=True, check=True).stdout)
+            ext_certificate = extract_leaf_certificate(codesign, ext_dir, root / 'ext_cert')
             ext_record = json.loads(private_bytes(ext_record_path))
             resolved_ext_entitlements = extension_entitlements_path
             if resolved_ext_entitlements is None:
@@ -210,8 +216,10 @@ def verify_ipa(ipa_dir, directory, entitlements_path, identities, extension_enti
                 resolved_ext_entitlements = candidate if candidate.exists() else entitlements_path
             ext_expected = plistlib.loads(resolved_ext_entitlements.read_bytes())
             validate_exported_signing(ext_profile, hashlib.sha256(ext_payload).hexdigest(), ext_record,
-                                      hashlib.sha256(certificate).hexdigest(), identities, ext_signed, ext_expected,
+                                      hashlib.sha256(ext_certificate).hexdigest(), identities, ext_signed, ext_expected,
                                       bundle=MESSAGES_EXTENSION_BUNDLE)
+        elif extension_entitlements_path is not None or ext_record_path.exists():
+            raise ValueError('Expected BreadMessagesExtension.appex in exported IPA')
 
 
 def main():
