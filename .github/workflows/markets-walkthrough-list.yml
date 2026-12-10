@@ -1,0 +1,25 @@
+name: Validate Markets walkthrough registration
+on:
+  push:
+    branches: [ci/bread-markets-mainnet-walkthrough-list-20261211]
+permissions:
+  contents: read
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Verify the named test is registered
+        env:
+          E2E_NETWORK: mainnet
+        run: |
+          set -euo pipefail
+          yarn test:e2e:mainnet:run --workers=1 --list mainnet-markets-walkthrough.spec.ts | tee "$RUNNER_TEMP/markets-walkthrough-list.txt"
+          grep -F 'Total: 1 test in 1 file' "$RUNNER_TEMP/markets-walkthrough-list.txt"
