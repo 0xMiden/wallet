@@ -68,6 +68,11 @@ function makeSnapshot(
 }
 
 describe('usePerpsStore', () => {
+  it('requires the Perps market publisher to supply its API URL', () => {
+    // @ts-expect-error applyMarkets requires the configured API URL.
+    usePerpsStore.getState().applyMarkets([]);
+  });
+
   beforeEach(() => {
     useWalletStore.setState({
       status: WalletStatus.Ready,
@@ -706,11 +711,13 @@ describe('usePerpsStore', () => {
           status: WalletStatus.Ready,
           currentAccount: { publicKey: 'acct-lock-clean' } as never
         });
-        isolatedStore.getState().applyMarkets([{ coin: 'BTC', markPx: '90000' } as never]);
+        isolatedStore.getState().applyMarkets([{ coin: 'BTC', markPx: '90000' } as never], 'https://perps-a.example');
+        expect(isolatedStore.getState().marketsApiUrl).toBe('https://perps-a.example');
         isolatedStore.getState().acceptTerms('v-prelock');
         expect(isolatedStore.getState().markets).toHaveLength(1);
         isolatedWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
         expect(isolatedStore.getState().markets).toEqual([]);
+        expect(isolatedStore.getState().marketsApiUrl).toBeNull();
         expect(isolatedStore.getState().acceptedTermsVersion).toBeUndefined();
         expect(isolatedStore.getState().prefsHydrated).toBe(false);
 
