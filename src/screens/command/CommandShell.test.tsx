@@ -73,6 +73,35 @@ jest.mock('app/templates/history/HistoryItem', () => ({
 jest.mock('app/hooks/useGuardianSignatureSchemeStatus', () => ({
   useGuardianSignatureSchemeStatus: () => ({ status: undefined })
 }));
+let mockPerpsCanOpen: boolean | undefined;
+let mockPredictionsCanOpen: boolean | undefined;
+let mockPaletteBridgeSnapshot: unknown;
+jest.mock('lib/perps/use-perps-availability', () => {
+  const actual = jest.requireActual('lib/perps/use-perps-availability');
+  return {
+    ...actual,
+    usePerpsAvailability: () =>
+      mockPerpsCanOpen === undefined ? actual.usePerpsAvailability() : { canOpenPerps: mockPerpsCanOpen }
+  };
+});
+jest.mock('lib/predictions/use-predictions-availability', () => {
+  const actual = jest.requireActual('lib/predictions/use-predictions-availability');
+  return {
+    ...actual,
+    usePredictionsAvailability: () =>
+      mockPredictionsCanOpen === undefined
+        ? actual.usePredictionsAvailability()
+        : { canOpenPredictions: mockPredictionsCanOpen }
+  };
+});
+jest.mock('lib/remote-config/use-feature-availability', () => {
+  const actual = jest.requireActual('lib/remote-config/use-feature-availability');
+  return {
+    ...actual,
+    useBridgeConfigSnapshot: (opts?: unknown) =>
+      mockPaletteBridgeSnapshot === undefined ? actual.useBridgeConfigSnapshot(opts) : mockPaletteBridgeSnapshot
+  };
+});
 jest.mock('lib/miden/front', () => ({
   ...jest.requireActual('lib/miden/front'),
   useAccount: () => ({ publicKey: 'account-a' })
@@ -804,4 +833,115 @@ it('opens an accessible palette, selects with arrows and Enter, Escape closes an
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(screen.queryByRole('dialog', { name: 'commandSearch' })).not.toBeInTheDocument();
   await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it('tracks palette selection by action ID when Rewards, Perps, or Predictions availability changes live', () => {
+  let perpsOpen = true;
+  let predictionsOpen = true;
+  let rewardsEnabled = true;
+
+  const sync = () => {
+    mockPerpsCanOpen = perpsOpen;
+    mockPredictionsCanOpen = predictionsOpen;
+    mockPaletteBridgeSnapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      config: { rewards: { enabled: rewardsEnabled } }
+    };
+  };
+  sync();
+
+  try {
+    const renderPalette = () => (
+      <CommandShell scope={scope} route={{ kind: 'dashboard' }}>
+        {null}
+      </CommandShell>
+    );
+    const { rerender } = render(renderPalette());
+    fireEvent.click(screen.getByRole('button', { name: 'commandSearch' }));
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+
+    // Select last item ("explore") via ArrowUp, then disable "rewards" ahead of it: "explore" stays selected and Enter activates /browser without throwing.
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(screen.getByRole('option', { name: 'explore' })).toHaveAttribute('aria-selected', 'true');
+    rewardsEnabled = false;
+    sync();
+    rerender(renderPalette());
+    expect(screen.getByRole('option', { name: 'explore' })).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', 'command-palette-explore');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith('/browser');
+
+    // Editing search input resets a cleared selection back to default first-match activation.
+    fireEvent.click(screen.getByRole('button', { name: 'commandSearch' }));
+    const resetInput = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.keyDown(resetInput, { key: 'ArrowDown' });
+    fireEvent.change(resetInput, { target: { value: 'explore' } });
+    fireEvent.keyDown(resetInput, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenLastCalledWith('/browser');
+    jest.mocked(navigate).mockClear();
+
+    // Re-open with all flags enabled; select each dynamic feature and disable it live -> clears selection cleanly and Enter neither throws nor activates another option.
+    for (const [label, disable] of [
+      [
+        'rewardsTitle',
+        () => {
+          rewardsEnabled = false;
+        }
+      ],
+      [
+        'perps',
+        () => {
+          perpsOpen = false;
+        }
+      ],
+      [
+        'commandPredictions',
+        () => {
+          predictionsOpen = false;
+        }
+      ]
+    ] as const) {
+      jest.mocked(navigate).mockClear();
+      perpsOpen = true;
+      predictionsOpen = true;
+      rewardsEnabled = true;
+      sync();
+      rerender(renderPalette());
+      fireEvent.click(screen.getByRole('button', { name: 'commandSearch' }));
+      const paletteInput = screen.getByRole('combobox', { name: 'commandSearch' });
+      const options = screen.getAllByRole('option');
+      const targetIndex = options.findIndex(el => el.textContent === label);
+      expect(targetIndex).toBeGreaterThanOrEqual(0);
+      for (let i = 0; i <= targetIndex; i++) fireEvent.keyDown(paletteInput, { key: 'ArrowDown' });
+      expect(screen.getByRole('option', { name: label })).toHaveAttribute('aria-selected', 'true');
+
+      disable();
+      sync();
+      rerender(renderPalette());
+      expect(screen.queryByRole('option', { name: label })).toBeNull();
+      expect(paletteInput).not.toHaveAttribute('aria-activedescendant');
+      fireEvent.keyDown(paletteInput, { key: 'Enter' });
+      expect(navigate).not.toHaveBeenCalled();
+
+      // Re-enabling after disappearance must not revive stale selection.
+      perpsOpen = true;
+      predictionsOpen = true;
+      rewardsEnabled = true;
+      sync();
+      rerender(renderPalette());
+      expect(screen.getByRole('option', { name: label })).toHaveAttribute('aria-selected', 'false');
+      expect(paletteInput).not.toHaveAttribute('aria-activedescendant');
+      fireEvent.keyDown(paletteInput, { key: 'Enter' });
+      expect(navigate).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+    }
+  } finally {
+    mockPerpsCanOpen = undefined;
+    mockPredictionsCanOpen = undefined;
+    mockPaletteBridgeSnapshot = undefined;
+  }
 });

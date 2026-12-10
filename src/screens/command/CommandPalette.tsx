@@ -30,7 +30,7 @@ export function CommandPalette({
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const rewardsEnabled = selectRewardsConfig(bridgeSnapshot)?.enabled !== false;
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState(-1);
+  const [selection, setSelection] = useState<'none' | 'cleared' | CommandAction | 'rewards' | 'explore'>('none');
   const input = useRef<HTMLInputElement>(null);
   const activeOption = useRef<HTMLButtonElement>(null);
   const availableActions: readonly (readonly [CommandAction | 'rewards' | 'explore', IconName])[] = [
@@ -51,16 +51,23 @@ export function CommandPalette({
     if (labelForAction(action).toLowerCase().includes(q)) return true;
     return action === 'predictions' && t('predictions').toLowerCase().includes(q);
   });
-  const activeId = matches[selected]?.[0];
+  const selectedIndex =
+    selection === 'none' || selection === 'cleared' ? -1 : matches.findIndex(([action]) => action === selection);
+  const activeId = selectedIndex >= 0 ? matches[selectedIndex]?.[0] : undefined;
   useLayoutEffect(() => {
     if (open && activeId !== undefined) activeOption.current?.scrollIntoView?.({ block: 'nearest' });
   }, [open, activeId]);
   useEffect(() => {
     if (!open) {
       setQuery('');
-      setSelected(-1);
+      setSelection('none');
     }
   }, [open]);
+  useEffect(() => {
+    if (selection !== 'none' && selection !== 'cleared' && selectedIndex === -1) {
+      setSelection('cleared');
+    }
+  }, [selection, selectedIndex]);
   const choose = (action: CommandAction | 'rewards' | 'explore') => {
     hapticSelection();
     onOpenChange(false);
@@ -96,20 +103,24 @@ export function CommandPalette({
             value={query}
             onChange={event => {
               setQuery(event.target.value);
-              setSelected(-1);
+              setSelection('none');
             }}
             onKeyDown={event => {
               if (event.key === 'ArrowDown' && matches.length) {
                 event.preventDefault();
-                setSelected((selected + 1) % matches.length);
+                const nextIndex = selectedIndex < 0 ? 0 : (selectedIndex + 1) % matches.length;
+                setSelection(matches[nextIndex]![0]);
               }
               if (event.key === 'ArrowUp' && matches.length) {
                 event.preventDefault();
-                setSelected((selected + matches.length - 1) % matches.length);
+                const nextIndex = selectedIndex <= 0 ? matches.length - 1 : selectedIndex - 1;
+                setSelection(matches[nextIndex]![0]);
               }
               if (event.key === 'Enter' && matches.length) {
                 event.preventDefault();
-                choose(matches[Math.max(0, selected)]![0]);
+                const target =
+                  selectedIndex >= 0 ? matches[selectedIndex] : selection === 'none' ? matches[0] : undefined;
+                if (target) choose(target[0]);
               }
             }}
             placeholder={t('commandSearch')}
@@ -132,9 +143,9 @@ export function CommandPalette({
           {matches.map(([action, icon], index) => (
             <button
               id={`command-palette-${action}`}
-              ref={index === selected ? activeOption : undefined}
+              ref={index === selectedIndex ? activeOption : undefined}
               role="option"
-              aria-selected={index === selected}
+              aria-selected={index === selectedIndex}
               key={action}
               type="button"
               onClick={() => choose(action)}
@@ -142,7 +153,7 @@ export function CommandPalette({
             >
               <span
                 className={`grid size-9 shrink-0 place-items-center rounded-xl border bg-fill text-accent-tint-ink ${
-                  index === selected ? 'border-accent-tint-ink dark:border-hairline' : 'border-hairline'
+                  index === selectedIndex ? 'border-accent-tint-ink dark:border-hairline' : 'border-hairline'
                 }`}
               >
                 <Icon name={icon} size="sm" aria-hidden="true" />
