@@ -796,10 +796,20 @@ describe('storage utilities', () => {
       expect(absent.result.current).toBe(false);
     });
 
-    it('redacts after a failed refresh even when the cache holds a visible balance preference', () => {
-      mockUseRetryableSWR.mockReturnValue({ data: false, error: new Error('read failed'), mutate: jest.fn() });
-      const { result } = renderHook(() => useNonSuspendingStorage('command_hide_balances', false, true));
+    it('redacts after a failed SWR refresh until a direct read confirms the stored preference', async () => {
+      const key = 'privacy-swr-refresh-key';
+      mockUseRetryableSWR.mockImplementation(actualUseRetryableSWR);
+      mockStorage.local.get.mockResolvedValue({ [key]: false });
+      const { result } = renderHook(() => useNonSuspendingStorage(key, false, true));
+      await waitFor(() => expect(result.current).toBe(false));
+
+      mockStorage.local.get.mockRejectedValueOnce(new Error('read failed'));
+      await act(() => mutate(key));
+      expect(mockStorage.local.get).toHaveBeenCalledTimes(2);
       expect(result.current).toBe(true);
+
+      await act(() => preloadStorage([key]));
+      expect(result.current).toBe(false);
     });
 
     it('redacts after a failed direct refresh until a newer read confirms the stored preference', async () => {
