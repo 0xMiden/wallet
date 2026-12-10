@@ -600,7 +600,7 @@ describe('claim-links binary payload codec & URL parser', () => {
     });
 
     const badCrc = withDust.slice();
-    badCrc[badCrc.length - 1] ^= 0xff;
+    badCrc[badCrc.length - 1] = badCrc[badCrc.length - 1]! ^ 0xff;
     expect(() => decodeClaimPayload(badCrc)).toThrow(ClaimPacketPayloadError);
 
     const badVer = withDust.slice();
@@ -628,13 +628,13 @@ describe('claim-links binary payload codec & URL parser', () => {
       keyBytes: KEY
     });
     const badGroupSlot = indivMismatch.slice();
-    badGroupSlot[1] &= ~0b0000_0001; // switch individual -> group with slotIndex=0 ok; set slotCount=2 & slotIndex=1
+    badGroupSlot[1] = badGroupSlot[1]! & ~0b0000_0001; // switch individual -> group with slotIndex=0 ok; set slotCount=2 & slotIndex=1
     badGroupSlot[2] = 2;
     badGroupSlot[3] = 1;
     expect(() => decodeClaimPayload(withCrc(badGroupSlot))).toThrow(ClaimPacketPayloadError);
 
     const badIndivSlots = withDust.slice();
-    badIndivSlots[1] |= 0b0000_0001;
+    badIndivSlots[1] = badIndivSlots[1]! | 0b0000_0001;
     expect(() => decodeClaimPayload(withCrc(badIndivSlots))).toThrow(ClaimPacketPayloadError);
 
     const zeroDust = withDust.slice();
