@@ -87,7 +87,8 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
             return
         }
 
-        let encodedBody = body.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let bodyCharacters = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+"))
+        let encodedBody = body.addingPercentEncoding(withAllowedCharacters: bodyCharacters) ?? ""
         openScheme(
             call: call,
             nativeUrlString: URL(string: "sms:&body=\(encodedBody)"),
