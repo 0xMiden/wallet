@@ -138,6 +138,10 @@ const RETRY_DELAYS_MS = [1000, 2000];
 const DEFAULT_TOKEN_TTL_BUFFER_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
+function normalizeAlertsEndpoint(baseUrl: string): string {
+  return new URL(baseUrl).href.replace(/\/+$/, '');
+}
+
 export function isLoopbackHttpUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw);
@@ -470,7 +474,7 @@ export class AlertsApiClient {
   }
 
   private bindSessionEndpoint(baseUrl: string): string {
-    const endpoint = new URL(baseUrl).href.replace(/\/+$/, '');
+    const endpoint = normalizeAlertsEndpoint(baseUrl);
     if (this.sessionEndpoint !== endpoint) {
       this.clearSession();
       this.sessionEndpoint = endpoint;
@@ -682,21 +686,20 @@ export class AlertsApiClient {
     context: RemoteAlertsEligibilityInput,
     params: RegisterDeviceParams
   ): Promise<{ registered: boolean; deviceId?: string; skipped?: string }> {
-    return this.runSerializedLifecycle(() => this.performRegisterDevice(context, params));
+    const platform = params.platform ?? context.platform ?? detectPerpsPlatform();
+    const result = await this.requestWithConsent({ ...context, platform }, (endpoint, checkSession) =>
+      this.runSerializedLifecycle(() => this.performRegisterDevice(context, params, platform, endpoint, checkSession))
+    );
+    return result ?? { registered: false, skipped: 'disabled' };
   }
 
   private async performRegisterDevice(
     context: RemoteAlertsEligibilityInput,
-    params: RegisterDeviceParams
+    params: RegisterDeviceParams,
+    platform: PerpsPlatform,
+    endpoint: string,
+    checkSession: () => RemoteAlertPreferences
   ): Promise<{ registered: boolean; deviceId?: string; skipped?: string }> {
-    const platform = params.platform ?? context.platform ?? detectPerpsPlatform();
-    const activePrefs = context.resolveCurrentPreferences?.() ?? context.preferences;
-    if (!isRemoteAlertsEligible({ ...context, preferences: activePrefs, platform })) {
-      return { registered: false, skipped: 'disabled' };
-    }
-    const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
-    if (!baseUrl) return { registered: false, skipped: 'no_endpoint' };
-
     const effectiveToken = (params.pushToken ?? params.apnsToken ?? params.fcmToken)?.trim() || undefined;
     const pushTokenHash = effectiveToken ? hashPushTokenForState(platform, effectiveToken) : undefined;
     let attemptedDeviceId: string | undefined;
@@ -704,7 +707,7 @@ export class AlertsApiClient {
     let quietHours = params.quietHours;
 
     try {
-      const { endpoint, checkSession } = this.bindRequestToSession(baseUrl, () => allowedPreferences(context, platform));
+      checkSession();
       const deviceId = await getOrCreateAlertsDeviceId();
       checkSession();
       const e2eePublicKey = await this.signer.getE2eePublicKey();
@@ -813,13 +816,18 @@ export class AlertsApiClient {
   ): Promise<boolean> {
     const baseUrl = resolveAlertsApiUrl(remoteConfig, platform, envOverride);
     if (!baseUrl) return false;
-    const checkRequest = shouldContinue
-      ? () => {
-          if (!shouldContinue()) throw new AlertsRequestCancelled();
-        }
-      : undefined;
-    await this.requestAuthed(
-      baseUrl,
+    const endpoint = normalizeAlertsEndpoint(baseUrl);
+    // A cleanup at a previous endpoint must keep the active session intact.
+    const useSeparateSession = this.sessionEndpoint !== null && this.sessionEndpoint !== endpoint;
+    const epoch = this.sessionEpoch;
+    const cleanupClient = useSeparateSession ? new AlertsApiClient(this.deps) : this;
+    const checkRequest = () => {
+      if ((useSeparateSession && epoch !== this.sessionEpoch) || (shouldContinue && !shouldContinue())) {
+        throw new AlertsRequestCancelled();
+      }
+    };
+    await cleanupClient.requestAuthed(
+      endpoint,
       'DELETE',
       `/v1/devices/${encodeURIComponent(deviceId)}`,
       undefined,
@@ -830,24 +838,21 @@ export class AlertsApiClient {
   }
 
   async syncRules(context: RuleSyncContext, rules: AlertRule[]): Promise<{ synced: number; skipped?: string }> {
-    return this.runSerializedLifecycle(() => this.performSyncRules(context, rules));
+    const result = await this.requestWithConsent(context, (endpoint, checkSession) =>
+      this.runSerializedLifecycle(() => this.performSyncRules(context, rules, endpoint, checkSession))
+    );
+    return result ?? { synced: 0, skipped: 'disabled' };
   }
 
   private async performSyncRules(
     context: RuleSyncContext,
-    rules: AlertRule[]
+    rules: AlertRule[],
+    endpoint: string,
+    checkSession: () => RemoteAlertPreferences
   ): Promise<{ synced: number; skipped?: string }> {
-    const platform = context.platform ?? detectPerpsPlatform();
-    const activePrefs = context.resolveCurrentPreferences?.() ?? context.preferences;
-    if (!isRemoteAlertsEligible({ ...context, preferences: activePrefs, platform })) {
-      return { synced: 0, skipped: 'disabled' };
-    }
-    const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
-    if (!baseUrl) return { synced: 0, skipped: 'no_endpoint' };
-
     const { snapshotRevision, registrationId, incompleteWatchCategories } = context;
-    const checkPreferences = () => {
-      const live = allowedPreferences(context, platform);
+    const checkRequest = () => {
+      const live = checkSession();
       if (snapshotRevision === undefined) return live;
       const { preferences } = context;
       if (
@@ -862,13 +867,13 @@ export class AlertsApiClient {
       return preferences;
     };
     try {
-      const { endpoint, checkSession } = this.bindRequestToSession(baseUrl, checkPreferences);
+      checkRequest();
       const deviceId = await getOrCreateAlertsDeviceId();
-      checkSession();
+      checkRequest();
       const watchRevision =
         snapshotRevision ??
         (rules.some(rule => rule.id.startsWith('watch_')) ? await reserveWatchRevision(deviceId) : undefined);
-      checkSession();
+      checkRequest();
       const syncTimestamp = Math.max(1, this.now(), this.lastRuleSyncAt + 1);
       this.lastRuleSyncAt = syncTimestamp;
       let synced = 0;
@@ -877,7 +882,7 @@ export class AlertsApiClient {
         'PUT',
         '/v1/rules/sync',
         () => {
-          const preferences = checkSession();
+          const preferences = checkRequest();
           const latestRules = scopeWatchRulesForDevice(
             rules.filter(rule => syncableKindSet.has(rule.kind) && isRuleAllowedByPreferences(rule, preferences)),
             deviceId
@@ -894,9 +899,9 @@ export class AlertsApiClient {
           };
         },
         undefined,
-        checkSession
+        checkRequest
       );
-      checkSession();
+      checkRequest();
       if (result?.skipped === 'stale_registration') {
         throw new AlertsApiError(400, 'invalid_device_id', 'Alert registration changed');
       }
