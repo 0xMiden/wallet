@@ -551,7 +551,8 @@ describe('PerpsRoot', () => {
     usePerpsStore.setState({ burners: [], burnerSnapshots: {} });
     render(<PerpsRoot />);
 
-    expect(screen.getByTestId('perps-equity-value')).toHaveTextContent('$0.00');
+    expect(screen.getByTestId('perps-equity-skeleton')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-equity-value')).not.toBeInTheDocument();
     expect(screen.getByText('perpsDefaultAddressName:{"num":1}')).toBeInTheDocument();
     expect(screen.queryByTestId('perps-open-orders-trigger')).not.toBeInTheDocument();
     expect(screen.queryByTestId(/^perps-position-row-/)).not.toBeInTheDocument();

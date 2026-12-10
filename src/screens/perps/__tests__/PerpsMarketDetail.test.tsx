@@ -362,7 +362,7 @@ describe('PerpsMarketDetail', () => {
 
     expect(screen.getByTestId('perps-market-price')).toHaveTextContent('$95,000.00');
     expect(screen.getByText('-2.00%')).toBeInTheDocument();
-    expect(screen.getByText('0.0000%')).toBeInTheDocument();
+    expect(screen.getByText('perpsFundingRate').parentElement).toHaveTextContent(EMPTY_METRIC_DASH);
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('perps-market-pro-toggle'));

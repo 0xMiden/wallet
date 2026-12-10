@@ -335,13 +335,10 @@ describe('PredictionsOrderEntry', () => {
     });
 
     render(<PredictionsOrderEntry outcomeId={101} />);
-    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
-    const submit = screen.getByTestId('predictions-order-submit');
-    await waitFor(() => expect(submit).toBeEnabled());
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
 
     jest.useFakeTimers();
     try {
-      fireEvent.click(submit, { detail: 0 });
       expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
       expect(mockApproveBuilderFee).not.toHaveBeenCalled();
       expect(mockPlaceOrder).not.toHaveBeenCalled();
@@ -353,6 +350,9 @@ describe('PredictionsOrderEntry', () => {
     } finally {
       jest.useRealTimers();
     }
+    fireEvent.change(await screen.findByTestId('predictions-shares-input'), { target: { value: '25' } });
+    const submit = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
     fireEvent.click(submit, { detail: 0 });
     await waitFor(() =>
       expect(mockApproveBuilderFee).toHaveBeenCalledWith(
