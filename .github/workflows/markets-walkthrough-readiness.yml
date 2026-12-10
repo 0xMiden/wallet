@@ -1,0 +1,36 @@
+name: Validate Markets walkthrough readiness
+on:
+  push:
+    branches: [ci/bread-markets-mainnet-walkthrough-readiness-20261211]
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Lint the recording workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/actionlint"
+          cd "$RUNNER_TEMP/actionlint"
+          gh release download v1.7.12 --repo rhysd/actionlint --pattern actionlint_1.7.12_linux_amd64.tar.gz --pattern actionlint_1.7.12_checksums.txt
+          sha256sum --check --ignore-missing actionlint_1.7.12_checksums.txt
+          tar -xzf actionlint_1.7.12_linux_amd64.tar.gz actionlint
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/actionlint/actionlint" -config-file .github/actionlint.yaml \
+            playwright/e2e/tests/mainnet/markets-walkthrough.workflow-sample.yml
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Verify the walkthrough is the only selected test
+        env:
+          E2E_NETWORK: mainnet
+        run: |
+          yarn test:e2e:mainnet:run --workers=1 --list mainnet-markets-walkthrough.spec.ts | tee "$RUNNER_TEMP/markets-walkthrough-list.txt"
+          grep -F 'Total: 1 test in 1 file' "$RUNNER_TEMP/markets-walkthrough-list.txt"
