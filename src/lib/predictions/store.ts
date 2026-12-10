@@ -182,7 +182,6 @@ interface ScopePrefSyncState {
   pendingWrites: number;
   onChangedSeq: number;
   confirmSeq: number;
-  lastOnChangedPrefs: PredictionsPersistedPrefs | null;
   lastConfirmedPrefs: PredictionsPersistedPrefs | null;
   confirmedScalarSeq: Partial<Record<PredictionsScalarPrefKey, number>>;
   confirmedAddressSeq: Record<string, number>;
@@ -206,7 +205,6 @@ function getScopePrefSync(storageKey: string): ScopePrefSyncState {
       pendingWrites: 0,
       onChangedSeq: 0,
       confirmSeq: 0,
-      lastOnChangedPrefs: null,
       lastConfirmedPrefs: null,
       confirmedScalarSeq: {},
       confirmedAddressSeq: {},
@@ -234,7 +232,6 @@ function resetScopeSyncState(sync: ScopePrefSyncState, confirmDefaults: boolean)
   sync.writeEpoch += 1;
   sync.hydrateSeq += 1;
   sync.pendingWrites = 0;
-  sync.lastOnChangedPrefs = null;
   sync.dirtyScalarKeys.clear();
   sync.pendingScalars = {};
   sync.lastMutatedScalarSeq = {};
@@ -327,7 +324,6 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
             const source = isRecord(change.newValue)
               ? normalizePredictionsPrefs(change.newValue)
               : clonePrefs(DEFAULT_PREFS);
-            sync.lastOnChangedPrefs = clonePrefs(source);
             promoteConfirmedPrefs(sync, source, sync.writeEpoch);
             if (isCurrent) {
               activePrefsMutationSeq += 1;
@@ -596,10 +592,27 @@ function mutateAndPersistPrefs(
     }
   }
   const enqueuedEpoch = sync.writeEpoch;
+  const retireCallAndProject = () => {
+    retireMutationEntries(sync, callScalars, callScalarSeq, callAddresses, callAddressSeq, enqueuedEpoch);
+    if (enqueuedEpoch === sync.writeEpoch) {
+      projectScopePrefsIfActive(storageKey, sync, set, get);
+    }
+  };
+  const retireAllAndProject = () => {
+    retireMutationEntries(
+      sync,
+      Array.from(sync.dirtyScalarKeys),
+      { ...sync.lastMutatedScalarSeq },
+      Array.from(sync.dirtyConsentedAddresses),
+      { ...sync.lastMutatedAddressSeq },
+      enqueuedEpoch
+    );
+    projectScopePrefsIfActive(storageKey, sync, set, get);
+  };
   sync.pendingWrites += 1;
-  sync.writeChain = sync.writeChain.then(() =>
-    inStorageTurn(storageKey, async () => {
-      try {
+  const runWriteTurn = async () => {
+    try {
+      await inStorageTurn(storageKey, async () => {
         if (
           enqueuedEpoch !== sync.writeEpoch ||
           (sync.dirtyScalarKeys.size === 0 && sync.dirtyConsentedAddresses.size === 0)
@@ -607,70 +620,54 @@ function mutateAndPersistPrefs(
           return;
         }
         if (!doesPredictionsScopeMatchActiveWallet(storageKey)) {
-          retireMutationEntries(
-            sync,
-            Array.from(sync.dirtyScalarKeys),
-            { ...sync.lastMutatedScalarSeq },
-            Array.from(sync.dirtyConsentedAddresses),
-            { ...sync.lastMutatedAddressSeq },
-            enqueuedEpoch
-          );
-          projectScopePrefsIfActive(storageKey, sync, set, get);
+          retireAllAndProject();
           return;
         }
 
-        const startOnChangedSeq = sync.onChangedSeq;
-        const startConfirmSeq = sync.confirmSeq;
-        let res: Record<string, unknown>;
-        try {
-          res = await getStorageProvider().get([storageKey]);
-        } catch {
-          retireMutationEntries(sync, callScalars, callScalarSeq, callAddresses, callAddressSeq, enqueuedEpoch);
-          if (enqueuedEpoch === sync.writeEpoch) {
-            projectScopePrefsIfActive(storageKey, sync, set, get);
+        let base: PredictionsPersistedPrefs = clonePrefs(DEFAULT_PREFS);
+        let preservedWatchlist: unknown[] | undefined;
+        let baseOnChangedSeq = sync.onChangedSeq;
+        let startConfirmSeq = sync.confirmSeq;
+        let hasFreshDiskRead = false;
+
+        // Re-read inside the storage turn if onChanged arrives mid-get so delayed echoes cannot override newer disk state.
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const readStartOnChangedSeq = sync.onChangedSeq;
+          startConfirmSeq = sync.confirmSeq;
+          const res = await getStorageProvider().get([storageKey]);
+          if (
+            enqueuedEpoch !== sync.writeEpoch ||
+            (sync.dirtyScalarKeys.size === 0 && sync.dirtyConsentedAddresses.size === 0)
+          ) {
+            return;
           }
-          return;
-        }
-        if (
-          enqueuedEpoch !== sync.writeEpoch ||
-          (sync.dirtyScalarKeys.size === 0 && sync.dirtyConsentedAddresses.size === 0)
-        ) {
-          return;
-        }
-        if (!doesPredictionsScopeMatchActiveWallet(storageKey)) {
-          retireMutationEntries(
-            sync,
-            Array.from(sync.dirtyScalarKeys),
-            { ...sync.lastMutatedScalarSeq },
-            Array.from(sync.dirtyConsentedAddresses),
-            { ...sync.lastMutatedAddressSeq },
-            enqueuedEpoch
-          );
-          projectScopePrefsIfActive(storageKey, sync, set, get);
-          return;
-        }
-        let base: PredictionsPersistedPrefs;
-        let baseFromFreshDisk = false;
-        if (sync.onChangedSeq !== startOnChangedSeq && sync.lastOnChangedPrefs) {
-          base = clonePrefs(sync.lastOnChangedPrefs);
-        } else {
-          const raw = res?.[storageKey];
-          base = isRecord(raw) ? normalizePredictionsPrefs(raw) : clonePrefs(DEFAULT_PREFS);
-          baseFromFreshDisk = true;
+          if (!doesPredictionsScopeMatchActiveWallet(storageKey)) {
+            retireAllAndProject();
+            return;
+          }
+          if (sync.onChangedSeq === readStartOnChangedSeq || attempt === 2) {
+            const raw = res?.[storageKey];
+            base = isRecord(raw) ? normalizePredictionsPrefs(raw) : clonePrefs(DEFAULT_PREFS);
+            preservedWatchlist = isRecord(raw) && Array.isArray(raw.watchlist) ? [...raw.watchlist] : undefined;
+            baseOnChangedSeq = readStartOnChangedSeq;
+            hasFreshDiskRead = sync.onChangedSeq === readStartOnChangedSeq;
+            break;
+          }
         }
 
-        if (baseFromFreshDisk) {
+        if (hasFreshDiskRead) {
           promoteConfirmedPrefs(sync, base, enqueuedEpoch, startConfirmSeq);
         }
 
-        const baseOnChangedSeq = sync.onChangedSeq;
         const flushedScalars = Array.from(sync.dirtyScalarKeys);
         const scalarSeqSnapshot = { ...sync.lastMutatedScalarSeq };
         const flushedAddresses = Array.from(sync.dirtyConsentedAddresses);
         const addressSeqSnapshot = { ...sync.lastMutatedAddressSeq };
         const nextPrefs = mergeConfirmedAndPending(base, sync);
+        const storagePayload =
+          preservedWatchlist !== undefined ? { ...nextPrefs, watchlist: preservedWatchlist } : nextPrefs;
 
-        const persisted = await persistPrefs(storageKey, nextPrefs);
+        const persisted = await persistPrefs(storageKey, storagePayload);
         if (enqueuedEpoch !== sync.writeEpoch) return;
 
         if (persisted) {
@@ -695,16 +692,18 @@ function mutateAndPersistPrefs(
           }
           projectScopePrefsIfActive(storageKey, sync, set, get);
         } else {
-          retireMutationEntries(sync, callScalars, callScalarSeq, callAddresses, callAddressSeq, enqueuedEpoch);
-          projectScopePrefsIfActive(storageKey, sync, set, get);
+          retireCallAndProject();
         }
-      } finally {
-        if (enqueuedEpoch === sync.writeEpoch) {
-          sync.pendingWrites = Math.max(0, sync.pendingWrites - 1);
-        }
+      });
+    } catch {
+      retireCallAndProject();
+    } finally {
+      if (enqueuedEpoch === sync.writeEpoch) {
+        sync.pendingWrites = Math.max(0, sync.pendingWrites - 1);
       }
-    })
-  );
+    }
+  };
+  sync.writeChain = sync.writeChain.then(runWriteTurn, runWriteTurn);
 }
 
 export type PredictionsBurnerLoadError = 'no-evm-key' | 'load-failed';
@@ -844,7 +843,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         }
       }
       while (sync.pendingWrites > 0) {
-        await sync.writeChain;
+        await sync.writeChain.catch(() => undefined);
         if (
           activePrefsEpoch !== startEpoch ||
           get().prefsScopeKey !== scopeKey ||
