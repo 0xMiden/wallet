@@ -249,6 +249,7 @@ describe('QuickAlertDrawer', () => {
     const { sharedAlertsApiClient } = require('lib/alerts/api-client');
     const snoozeRemote = jest.spyOn(sharedAlertsApiClient, 'snoozeRule').mockResolvedValue(true);
     const deleteRemote = jest.spyOn(sharedAlertsApiClient, 'deleteRule').mockResolvedValue(true);
+    const reactivateRemote = jest.spyOn(sharedAlertsApiClient, 'reactivateRule').mockResolvedValue(true);
     (getAlertNotificationPermission as jest.Mock).mockResolvedValue('granted');
 
     act(() => {
@@ -262,6 +263,7 @@ describe('QuickAlertDrawer', () => {
         kind: 'perps_pct_move_24h',
         category: 'perps',
         network: 'mainnet',
+        status: 'triggered',
         remoteRuleId: 'remote-pct-1',
         params: { coin: 'SOL', thresholdPct: 12, direction: 'down' }
       });
@@ -277,6 +279,8 @@ describe('QuickAlertDrawer', () => {
     await act(async () => {
       await Promise.resolve();
     });
+    fireEvent.click(screen.getAllByLabelText('alertsToggleRuleAria')[0]!);
+    expect(reactivateRemote).toHaveBeenCalledWith(expect.anything(), 'remote-pct-1');
     fireEvent.click(screen.getAllByText('alertsSnooze24h')[0]!);
     expect(snoozeRemote).toHaveBeenCalled();
     fireEvent.click(screen.getByTestId(`quick-alert-delete-${pctEditRule.id}`));

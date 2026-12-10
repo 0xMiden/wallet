@@ -373,6 +373,9 @@ describe('alerts API client & triple-gate zero egress', () => {
     const inboxAckCall = fetchMock.mock.calls.find(([input]) => String(input).endsWith('/v1/inbox/ack'));
     expect(JSON.parse(String(inboxAckCall?.[1]?.body))).toEqual({ ids: ['ev1'], deviceId: d1 });
     expect(await client.unregisterDevice(enabledCtx.remoteConfig, d1, 'ios', enabledCtx.envOverride)).toBe(true);
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    expect(await client.reactivateRule(enabledCtx, 'r1')).toBe(true);
+    expect(await client.reactivateRule(disabledCtx, 'r1')).toBe(false);
     expect(await client.decryptInboxEnvelope('bad', { profileId: 'p', deviceId: 'd', eventId: 'e' })).toBeNull();
 
     // Verify burnerWatchOptIn and noteTagWakeupOptIn gate burner/notetag rule kinds in syncRules
@@ -548,6 +551,13 @@ describe('alerts API client & triple-gate zero egress', () => {
     expect(await freshClient.syncRules(noPlatformDisabled, [])).toEqual({ synced: 0, skipped: 'disabled' });
     expect(await freshClient.deleteRule(noPlatformDisabled, 'r1')).toBe(false);
     expect(await freshClient.snoozeRule(noPlatformDisabled, 'r1', 100)).toBe(false);
+    expect(await freshClient.reactivateRule(noPlatformDisabled, 'r1')).toBe(false);
+    expect(
+      await freshClient.reactivateRule(
+        { remoteConfig: makeSnapshot(true, ''), preferences: { ...createDefaultAlertPreferences(), remotePushOptIn: true }, envOverride: '' },
+        'r1'
+      )
+    ).toBe(false);
     expect(await freshClient.fetchInbox(noPlatformDisabled)).toEqual({ items: [] });
     expect(await freshClient.ackInbox(noPlatformDisabled, ['x'])).toBe(false);
     expect(await freshClient.sendTestPush(noPlatformDisabled)).toEqual({ sent: false, delivered: 0 });

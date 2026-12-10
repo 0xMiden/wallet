@@ -9,7 +9,7 @@ import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 
 import { decryptAlertPayloadEnvelope, fromBase64Url } from '../../../src/lib/alerts/crypto';
-import { evaluateActiveRules, resolveCronMarketData } from '../src/evaluator';
+import { dispatchEventToProfileDevices, evaluateActiveRules, resolveCronMarketData } from '../src/evaluator';
 import { assertRedactedPushBanner } from '../src/push/redact';
 import { routeRequest } from '../src/router';
 import type { Env } from '../src/types';
@@ -1817,5 +1817,200 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const res2 = await evaluateActiveRules(d1, env, undefined, nowMs + 120_000, transports, krakenPoisonedFetch);
     expect(res2.triggered).toBe(1);
     expect(apnsCalls.some(c => c.body.ruleId === 'r_spot_iso_eth')).toBe(true);
+  });
+
+  it('enforces cross-device rule/burner quotas, generation-guards device delete & dispatch, and reactivates triggered rules', async () => {
+    const id = makeIdentity(104);
+    const auth1 = await loginAs(id);
+    const devA = makeDeviceE2eeKeyPair();
+    const devB = makeDeviceE2eeKeyPair();
+
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_quota_a',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devA.publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      },
+      auth1.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_quota_b',
+        platform: 'android',
+        privacyMode: 'private',
+        e2eePublicKey: devB.publicKeyB64Url,
+        pushToken: VALID_FCM_TOKEN
+      },
+      auth1.accessToken
+    );
+
+    const makeSpotRule = (idx: number) => ({
+      id: `r_q_${idx}`,
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      status: 'active',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: String(90000 + idx) },
+      updatedAt: nowMs
+    });
+    const makeFillRule = (idx: number, burnerHex: string) => ({
+      id: `r_b_${idx}`,
+      kind: 'perps_fill',
+      category: 'perps',
+      network: 'mainnet',
+      status: 'active',
+      params: { burnerAddress: burnerHex },
+      updatedAt: nowMs
+    });
+
+    // Device A syncs 40 rules (including 3 distinct burners)
+    const devARules = [
+      makeFillRule(1, '0x1111111111111111111111111111111111111111'),
+      makeFillRule(2, '0x2222222222222222222222222222222222222222'),
+      makeFillRule(3, '0x3333333333333333333333333333333333333333'),
+      ...Array.from({ length: 37 }, (_, i) => makeSpotRule(i))
+    ];
+    expect((await req('PUT', '/v1/rules/sync', { deviceId: 'dev_quota_a', rules: devARules }, auth1.accessToken)).status).toBe(
+      200
+    );
+
+    // Device B trying 15 rules exceeds 50 across profile -> 400 rule_limit_exceeded
+    const devBTooMany = Array.from({ length: 15 }, (_, i) => makeSpotRule(100 + i));
+    const overRules = await req('PUT', '/v1/rules/sync', { deviceId: 'dev_quota_b', rules: devBTooMany }, auth1.accessToken);
+    expect(overRules.status).toBe(400);
+    expect(overRules.json.error).toBe('rule_limit_exceeded');
+
+    // Device B trying 3 additional distinct burners (3 + 3 = 6 > 5) -> 400 burner_limit_exceeded
+    const overBurners = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_quota_b',
+        rules: [
+          makeFillRule(10, '0x4444444444444444444444444444444444444444'),
+          makeFillRule(11, '0x5555555555555555555555555555555555555555'),
+          makeFillRule(12, '0x6666666666666666666666666666666666666666')
+        ]
+      },
+      auth1.accessToken
+    );
+    expect(overBurners.status).toBe(400);
+    expect(overBurners.json.error).toBe('burner_limit_exceeded');
+
+    // Device B with 10 rules (40 + 10 = 50) & 2 new burners + 1 overlapping (5 total) -> 200 OK
+    const withinQuota = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_quota_b',
+        rules: [
+          makeFillRule(10, '0x1111111111111111111111111111111111111111'),
+          makeFillRule(11, '0x4444444444444444444444444444444444444444'),
+          makeFillRule(12, '0x5555555555555555555555555555555555555555'),
+          ...Array.from({ length: 7 }, (_, i) => makeSpotRule(200 + i))
+        ]
+      },
+      auth1.accessToken
+    );
+    expect(withinQuota.status).toBe(200);
+
+    // One-shot rule trigger -> reactivate via POST /v1/rules/:ruleId/reactivate
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_quota_b',
+        rules: [
+          {
+            id: 'r_oneshot_reactivate',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+            cooldownSec: 60,
+            updatedAt: nowMs + 100
+          }
+        ]
+      },
+      auth1.accessToken
+    );
+    apnsCalls.length = 0;
+    await evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: 95_000 } } }, nowMs + 1000, transports);
+    expect(apnsCalls.some(c => c.body.ruleId === 'r_oneshot_reactivate')).toBe(true);
+    const triggeredRow = d1.db
+      .prepare('SELECT status, armed, last_fired_at FROM rules WHERE profile_id = ? AND rule_id = ?')
+      .get(auth1.profileId, 'r_oneshot_reactivate') as { status: string; armed: number; last_fired_at: number | null };
+    expect(triggeredRow.status).toBe('triggered');
+    expect(triggeredRow.armed).toBe(0);
+
+    // Explicit reactivate endpoint restores status='active', armed=1, last_fired_at=NULL
+    const reactRes = await req('POST', '/v1/rules/r_oneshot_reactivate/reactivate', {}, auth1.accessToken);
+    expect(reactRes.status).toBe(200);
+    const reactRow = d1.db
+      .prepare('SELECT status, armed, last_fired_at FROM rules WHERE profile_id = ? AND rule_id = ?')
+      .get(auth1.profileId, 'r_oneshot_reactivate') as { status: string; armed: number; last_fired_at: number | null };
+    expect(reactRow.status).toBe('active');
+    expect(reactRow.armed).toBe(1);
+    expect(reactRow.last_fired_at).toBeNull();
+
+    // Delete profile + recreate -> stale auth1 DELETE /v1/devices/:devId MUST NOT wipe new generation's rule,
+    // and stale-generation dispatchEventToProfileDevices MUST NOT insert into inbox_events!
+    await req('DELETE', '/v1/profile', undefined, auth1.accessToken);
+    const auth2 = await loginAs(id);
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        rules: [
+          {
+            id: 'r_new_gen_survives',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+            updatedAt: nowMs + 5000
+          }
+        ]
+      },
+      auth2.accessToken
+    );
+    await req('DELETE', '/v1/devices/dev_quota_a', undefined, auth1.accessToken);
+    const survivingNewRule = d1.db
+      .prepare('SELECT rule_id FROM rules WHERE profile_id = ? AND rule_id = ?')
+      .get(auth2.profileId, 'r_new_gen_survives') as { rule_id: string } | undefined;
+    expect(survivingNewRule?.rule_id).toBe('r_new_gen_survives');
+
+    const staleDispatch = await dispatchEventToProfileDevices(
+      d1,
+      env,
+      {
+        profileId: auth2.profileId,
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: 'Bread',
+        redactedBody: 'Alert',
+        detailedTitle: 'Stale',
+        detailedBody: 'Should drop',
+        route: '/alerts'
+      },
+      nowMs + 6000,
+      transports,
+      undefined,
+      1
+    );
+    expect(staleDispatch).toEqual({ eventId: '', deliveredDevices: 0 });
+    const inboxCount = d1.db
+      .prepare('SELECT COUNT(*) AS cnt FROM inbox_events WHERE profile_id = ?')
+      .get(auth2.profileId) as { cnt: number };
+    expect(inboxCount.cnt).toBe(0);
   });
 });

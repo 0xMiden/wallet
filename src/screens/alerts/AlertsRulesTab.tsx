@@ -18,6 +18,7 @@ import { useWalletStore } from 'lib/store';
 import { formatAlertRuleTitle } from './alert-formatting';
 import { AlertAssetPickerDrawer } from './AlertAssetPickerDrawer';
 import { QuickAlertDrawer, type QuickAlertTarget } from './QuickAlertDrawer';
+import { toggleAlertRuleStatus } from './rule-remote-actions';
 import { useVenueVisibility } from './venue-visibility';
 
 function getRuleStatusTone(status: AlertRuleStatus, isSnoozed: boolean): PillTone {
@@ -86,7 +87,6 @@ export const AlertsRulesTab: FC = () => {
   const rulesByScope = useAlertsStore(s => s.rulesByScope);
   const preferences = useAlertsStore(s => s.preferences);
   const setPreferences = useAlertsStore(s => s.setPreferences);
-  const toggleRuleStatus = useAlertsStore(s => s.toggleRuleStatus);
   const snoozeRule = useAlertsStore(s => s.snoozeRule);
   const unsnoozeRule = useAlertsStore(s => s.unsnoozeRule);
   const deleteRule = useAlertsStore(s => s.deleteRule);
@@ -257,7 +257,7 @@ export const AlertsRulesTab: FC = () => {
                   </div>
                   <Toggle
                     checked={rule.status === 'active'}
-                    onCheckedChange={() => toggleRuleStatus(scope, rule.id)}
+                    onCheckedChange={() => toggleAlertRuleStatus(scope, rule, { remoteConfig, preferences })}
                     aria-label={t('alertsToggleRuleAria')}
                     data-testid={`alert-rule-toggle-${rule.id}`}
                   />

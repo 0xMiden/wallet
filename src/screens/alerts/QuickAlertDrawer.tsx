@@ -29,6 +29,7 @@ import {
   getAlertNotificationPermission,
   requestAlertNotificationPermission
 } from './platform-permissions';
+import { toggleAlertRuleStatus } from './rule-remote-actions';
 
 export type QuickAlertTarget =
   | {
@@ -110,7 +111,6 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
   const addRule = useAlertsStore(s => s.addRule);
   const updateRule = useAlertsStore(s => s.updateRule);
   const setRearmed = useAlertsStore(s => s.setRearmed);
-  const toggleRuleStatus = useAlertsStore(s => s.toggleRuleStatus);
   const snoozeRule = useAlertsStore(s => s.snoozeRule);
   const deleteRule = useAlertsStore(s => s.deleteRule);
 
@@ -760,7 +760,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
                           <TextAction onClick={() => handleSnoozeRule(rule)}>{t('alertsSnooze24h')}</TextAction>
                           <Toggle
                             checked={isActive}
-                            onCheckedChange={() => toggleRuleStatus(scope, rule.id)}
+                            onCheckedChange={() => toggleAlertRuleStatus(scope, rule, { remoteConfig, preferences })}
                             aria-label={t('alertsToggleRuleAria')}
                           />
                           <button

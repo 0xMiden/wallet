@@ -515,8 +515,18 @@ export async function dispatchEventToProfileDevices(
   candidate: DispatchEventCandidate,
   nowMs = Date.now(),
   transports?: { apns?: ApnsTransport; fcm?: FcmTransport },
-  targetDeviceId?: string
+  targetDeviceId?: string,
+  expectedGeneration?: number
 ): Promise<{ eventId: string; deliveredDevices: number }> {
+  const profileRow = await db
+    .prepare('SELECT generation FROM profiles WHERE profile_id = ?')
+    .bind(candidate.profileId)
+    .first<{ generation: number }>();
+  if (!profileRow || (expectedGeneration !== undefined && profileRow.generation !== expectedGeneration)) {
+    return { eventId: '', deliveredDevices: 0 };
+  }
+  const profileGeneration = profileRow.generation;
+
   const safeBanner = assertRedactedPushBanner({
     title: candidate.redactedTitle,
     body: candidate.redactedBody
@@ -525,10 +535,13 @@ export async function dispatchEventToProfileDevices(
   const eventId = `evt_${crypto.randomUUID()}`;
   const devicesRes = targetDeviceId
     ? await db
-        .prepare('SELECT * FROM devices WHERE profile_id = ? AND device_id = ?')
-        .bind(candidate.profileId, targetDeviceId)
+        .prepare('SELECT * FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?')
+        .bind(candidate.profileId, targetDeviceId, profileGeneration)
         .all<DeviceRecord>()
-    : await db.prepare('SELECT * FROM devices WHERE profile_id = ?').bind(candidate.profileId).all<DeviceRecord>();
+    : await db
+        .prepare('SELECT * FROM devices WHERE profile_id = ? AND profile_generation = ?')
+        .bind(candidate.profileId, profileGeneration)
+        .all<DeviceRecord>();
   const devices = devicesRes.results ?? [];
 
   const envelopesByDevice: Record<string, string> = {};
@@ -593,8 +606,10 @@ export async function dispatchEventToProfileDevices(
         if (res.delivered) deliveredDevices += 1;
         if (res.deadToken) {
           await db
-            .prepare('UPDATE devices SET push_token = NULL, push_token_hash = NULL, updated_at = ? WHERE profile_id = ? AND device_id = ?')
-            .bind(nowMs, device.profile_id, device.device_id)
+            .prepare(
+              'UPDATE devices SET push_token = NULL, push_token_hash = NULL, updated_at = ? WHERE profile_id = ? AND device_id = ? AND profile_generation = ?'
+            )
+            .bind(nowMs, device.profile_id, device.device_id, profileGeneration)
             .run();
         }
       } else if (device.platform === 'android') {
@@ -619,8 +634,10 @@ export async function dispatchEventToProfileDevices(
         if (res.delivered) deliveredDevices += 1;
         if (res.deadToken) {
           await db
-            .prepare('UPDATE devices SET push_token = NULL, push_token_hash = NULL, updated_at = ? WHERE profile_id = ? AND device_id = ?')
-            .bind(nowMs, device.profile_id, device.device_id)
+            .prepare(
+              'UPDATE devices SET push_token = NULL, push_token_hash = NULL, updated_at = ? WHERE profile_id = ? AND device_id = ? AND profile_generation = ?'
+            )
+            .bind(nowMs, device.profile_id, device.device_id, profileGeneration)
             .run();
         }
       }
@@ -639,7 +656,7 @@ export async function dispatchEventToProfileDevices(
 
   await db
     .prepare(
-      'INSERT INTO inbox_events (event_id, profile_id, rule_id, kind, category, severity, redacted_title, redacted_body, route, e2ee_envelope, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO inbox_events (event_id, profile_id, rule_id, kind, category, severity, redacted_title, redacted_body, route, e2ee_envelope, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
     )
     .bind(
       eventId,
@@ -653,7 +670,9 @@ export async function dispatchEventToProfileDevices(
       safeRoute,
       Object.keys(envelopesByDevice).length > 0 ? JSON.stringify(envelopesByDevice) : null,
       nowMs,
-      nowMs + INBOX_RETENTION_MS
+      nowMs + INBOX_RETENTION_MS,
+      candidate.profileId,
+      profileGeneration
     )
     .run();
 

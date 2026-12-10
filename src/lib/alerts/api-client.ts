@@ -673,6 +673,15 @@ export class AlertsApiClient {
     return true;
   }
 
+  async reactivateRule(context: RemoteAlertsEligibilityInput, ruleId: string): Promise<boolean> {
+    const platform = context.platform ?? detectPerpsPlatform();
+    if (!isRemoteAlertsEligible({ ...context, platform })) return false;
+    const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
+    if (!baseUrl) return false;
+    await this.requestAuthed(baseUrl, 'POST', `/v1/rules/${encodeURIComponent(ruleId)}/reactivate`, {});
+    return true;
+  }
+
   async fetchInbox(
     context: RemoteAlertsEligibilityInput,
     since?: number

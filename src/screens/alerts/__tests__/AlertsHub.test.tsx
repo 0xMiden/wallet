@@ -437,6 +437,7 @@ describe('AlertsHub', () => {
   it('covers Inbox mark-all-read/focus-mute resume/cancel-clear and Rules unsnooze, remote sync, guardrail toggle, and perps/pred edit', async () => {
     const deleteRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'deleteRule').mockResolvedValue(true);
     const snoozeRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'snoozeRule').mockResolvedValue(true);
+    const reactivateRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'reactivateRule').mockResolvedValue(true);
 
     act(() => {
       useAlertsStore.getState().setPreferences({ remotePushOptIn: true, focusMuteUntilMs: Date.now() + 60_000 });
@@ -544,6 +545,17 @@ describe('AlertsHub', () => {
     });
     fireEvent.click(screen.getByTestId(`alert-rule-snooze-${rLocalId}`));
     expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId, 24 * 60 * 60 * 1000);
+    // Toggling an active->paused rule does NOT call reactivateRule; toggling triggered->active DOES
+    fireEvent.click(screen.getByTestId(`alert-rule-toggle-${rLocalId}`));
+    expect(reactivateRemoteSpy).not.toHaveBeenCalled();
+    act(() => {
+      useAlertsStore.getState().updateRule(SCOPE, rLocalId, { status: 'triggered' });
+    });
+    reactivateRemoteSpy.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.click(screen.getByTestId(`alert-rule-toggle-${rLocalId}`));
+    expect(reactivateRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId);
+    await Promise.resolve();
+    expect(useAlertsStore.getState().rulesByScope[SCOPE]?.find(r => r.id === rLocalId)?.status).toBe('active');
     deleteRemoteSpy.mockRejectedValueOnce(new Error('offline'));
     fireEvent.click(screen.getByTestId(`alert-rule-delete-${rLocalId}`));
     expect(deleteRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId);

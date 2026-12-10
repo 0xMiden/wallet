@@ -237,26 +237,20 @@ export async function routeRequest(
 
     if (method === 'DELETE' && path.startsWith('/v1/devices/')) {
       const deviceId = safeDecodeParam(path.slice('/v1/devices/'.length));
-      await env.DB.prepare(
-        'DELETE FROM devices WHERE profile_id = ? AND device_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
-      )
-        .bind(auth.profileId, deviceId, auth.profileId, auth.generation)
-        .run();
-      await env.DB.prepare(
-        'DELETE FROM inbox_event_acks WHERE profile_id = ? AND device_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
-      )
-        .bind(auth.profileId, deviceId, auth.profileId, auth.generation)
-        .run();
-      await env.DB.prepare(
-        'DELETE FROM rules WHERE profile_id = ? AND owner_device_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
-      )
-        .bind(auth.profileId, deviceId, auth.profileId, auth.generation)
-        .run();
-      await env.DB.prepare(
-        'DELETE FROM rules WHERE profile_id = ? AND NOT EXISTS (SELECT 1 FROM devices WHERE profile_id = ?)'
-      )
-        .bind(auth.profileId, auth.profileId)
-        .run();
+      await env.DB.batch([
+        env.DB.prepare(
+          'DELETE FROM devices WHERE profile_id = ? AND device_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+        ).bind(auth.profileId, deviceId, auth.profileId, auth.generation),
+        env.DB.prepare(
+          'DELETE FROM inbox_event_acks WHERE profile_id = ? AND device_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+        ).bind(auth.profileId, deviceId, auth.profileId, auth.generation),
+        env.DB.prepare(
+          'DELETE FROM rules WHERE profile_id = ? AND owner_device_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+        ).bind(auth.profileId, deviceId, auth.profileId, auth.generation),
+        env.DB.prepare(
+          'DELETE FROM rules WHERE profile_id = ? AND NOT EXISTS (SELECT 1 FROM devices WHERE profile_id = ?) AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+        ).bind(auth.profileId, auth.profileId, auth.profileId, auth.generation)
+      ]);
       return reply({ deleted: true });
     }
 
@@ -287,6 +281,30 @@ export async function routeRequest(
         if (burner) uniqueBurners.add(burner);
       }
       if (uniqueBurners.size > MAX_BURNERS_PER_PROFILE) {
+        throw new HttpError(400, 'burner_limit_exceeded', `Max ${MAX_BURNERS_PER_PROFILE} watched burners per profile`);
+      }
+
+      const otherBucketRows = await env.DB.prepare(
+        'SELECT params_json FROM rules WHERE profile_id = ? AND owner_device_id IS NOT ?'
+      )
+        .bind(auth.profileId, deviceId)
+        .all<{ params_json: string }>();
+      const otherRules = otherBucketRows.results ?? [];
+      if (otherRules.length + validated.length > MAX_RULES_PER_PROFILE) {
+        throw new HttpError(400, 'rule_limit_exceeded', `Max ${MAX_RULES_PER_PROFILE} rules allowed per profile`);
+      }
+      const totalBurners = new Set(uniqueBurners);
+      for (const row of otherRules) {
+        try {
+          const parsed = JSON.parse(row.params_json) as { burnerAddress?: unknown };
+          if (typeof parsed.burnerAddress === 'string' && parsed.burnerAddress.trim()) {
+            totalBurners.add(parsed.burnerAddress.trim().toLowerCase());
+          }
+        } catch {
+          // Ignore malformed historical params_json
+        }
+      }
+      if (totalBurners.size > MAX_BURNERS_PER_PROFILE) {
         throw new HttpError(400, 'burner_limit_exceeded', `Max ${MAX_BURNERS_PER_PROFILE} watched burners per profile`);
       }
 
@@ -396,6 +414,16 @@ export async function routeRequest(
       return reply({ ok: true, snoozedUntilMs: snoozedUntil });
     }
 
+    if (method === 'POST' && path.startsWith('/v1/rules/') && path.endsWith('/reactivate')) {
+      const ruleId = safeDecodeParam(path.slice('/v1/rules/'.length, -'/reactivate'.length));
+      await env.DB.prepare(
+        "UPDATE rules SET status = 'active', armed = 1, last_fired_at = NULL, snoozed_until = NULL, updated_at = ? WHERE profile_id = ? AND rule_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)"
+      )
+        .bind(nowMs, auth.profileId, ruleId, auth.profileId, auth.generation)
+        .run();
+      return reply({ ok: true, status: 'active' });
+    }
+
     if (method === 'GET' && path === '/v1/inbox') {
       const sinceRaw = Number(url.searchParams.get('since') ?? '0');
       const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? sinceRaw : 0;
@@ -467,7 +495,8 @@ export async function routeRequest(
         },
         nowMs,
         deps?.transports,
-        targetDeviceId
+        targetDeviceId,
+        auth.generation
       );
       return reply({ sent: true, eventId: out.eventId, delivered: out.deliveredDevices });
     }
