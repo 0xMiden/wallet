@@ -257,6 +257,52 @@ describe('native-notifications', () => {
       );
     });
 
+    it('delivers one note tap after concurrent initialization', async () => {
+      mockPushAlertsAvailable = true;
+      jest.mocked(LocalNotifications.addListener).mockResolvedValue({ remove: jest.fn(async () => {}) });
+      markMobileNavigationReady();
+
+      await Promise.all([initNativeNotifications(), initNativeNotifications()]);
+      await setupNotificationTapListener();
+
+      for (const [, callback] of jest.mocked(LocalNotifications.addListener).mock.calls) {
+        await callback({
+          actionId: 'tap',
+          notification: {
+            id: 1001,
+            title: 'Incoming note',
+            body: '',
+            extra: { type: 'note_received', navigateTo: '/receive' }
+          }
+        });
+      }
+
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenCalledWith('/history?filter=pending&view=list');
+      expect(LocalNotifications.addListener).toHaveBeenCalledTimes(1);
+      expect(mockPushAddListener.mock.calls.map(([event]) => event)).toEqual(['alertAction', 'pushTokenRefresh']);
+      expect(mockPushConsumePendingAction).toHaveBeenCalledTimes(1);
+    });
+
+    it('retries a failed pending-action drain without reattaching listeners', async () => {
+      mockPushAlertsAvailable = true;
+      jest.mocked(LocalNotifications.addListener).mockResolvedValue({ remove: jest.fn(async () => {}) });
+      mockPushConsumePendingAction
+        .mockRejectedValueOnce(new Error('Unable to read pending actions'))
+        .mockResolvedValueOnce({ actions: [{ type: 'navigate', route: '/alerts' }] });
+      markMobileNavigationReady();
+
+      await setupNotificationTapListener();
+      await setupNotificationTapListener();
+      await setupNotificationTapListener();
+
+      expect(mockPushConsumePendingAction).toHaveBeenCalledTimes(2);
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenCalledWith('/alerts');
+      expect(LocalNotifications.addListener).toHaveBeenCalledTimes(1);
+      expect(mockPushAddListener.mock.calls.map(([event]) => event)).toEqual(['alertAction', 'pushTokenRefresh']);
+    });
+
     it('acknowledged received-note tap preserves browsers and route', async () => {
       jest.useFakeTimers();
       let capturedCallback: ((action: any) => Promise<void>) | null = null;
