@@ -10,7 +10,6 @@ final class PushAlertsTokenBridge {
     private let lock = NSLock()
     private var pendingCalls: [(id: UUID, call: CAPPluginCall)] = []
     private var latestToken: String?
-    weak var plugin: PushAlertsPlugin?
 
     func register(_ call: CAPPluginCall, onMain: @escaping () -> Void) {
         let entryId = UUID()
@@ -52,13 +51,12 @@ final class PushAlertsTokenBridge {
         latestToken = token
         let calls = pendingCalls
         pendingCalls.removeAll()
-        let activePlugin = plugin
         lock.unlock()
 
         for entry in calls {
             entry.call.resolve(["token": token, "supported": true])
         }
-        activePlugin?.notifyListeners("pushTokenRefresh", data: ["token": token, "platform": "ios"])
+        PushAlertsPlugin.notifyTokenRefresh(token)
     }
 
     func didFailToRegister(error: Error) {
@@ -97,20 +95,27 @@ final class PushAlertsColdStartDelegate: NSObject, UNUserNotificationCenterDeleg
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if let event = PushAlertsLogic.extractActionPayload(
+        handleAction(
             actionIdentifier: response.actionIdentifier,
             userInfo: response.notification.request.content.userInfo,
             notificationIdentifier: response.notification.request.identifier
-        ) {
-            PushAlertsPendingStore.shared.enqueue(event)
-        }
+        )
         completionHandler()
+    }
+
+    func handleAction(actionIdentifier: String, userInfo: [AnyHashable: Any], notificationIdentifier: String) {
+        if let event = PushAlertsLogic.extractActionPayload(
+            actionIdentifier: actionIdentifier,
+            userInfo: userInfo,
+            notificationIdentifier: notificationIdentifier
+        ) {
+            PushAlertsPlugin.dispatchOrBufferAction(event)
+        }
     }
 }
 
 private final class PushAlertsLocalNotificationProxy: NSObject, NotificationHandlerProtocol {
     weak var upstream: NotificationHandlerProtocol?
-    weak var plugin: PushAlertsPlugin?
 
     func willPresent(notification: UNNotification) -> UNNotificationPresentationOptions {
         let userInfo = notification.request.content.userInfo
@@ -128,7 +133,7 @@ private final class PushAlertsLocalNotificationProxy: NSObject, NotificationHand
                 userInfo: userInfo,
                 notificationIdentifier: response.notification.request.identifier
             ) {
-                plugin?.dispatchOrBufferAction(event)
+                PushAlertsPlugin.dispatchOrBufferAction(event)
             }
             return
         }
@@ -137,8 +142,6 @@ private final class PushAlertsLocalNotificationProxy: NSObject, NotificationHand
 }
 
 private final class PushAlertsRemoteNotificationHandler: NSObject, NotificationHandlerProtocol {
-    weak var plugin: PushAlertsPlugin?
-
     func willPresent(notification: UNNotification) -> UNNotificationPresentationOptions {
         return [.banner, .list, .sound, .badge]
     }
@@ -150,7 +153,7 @@ private final class PushAlertsRemoteNotificationHandler: NSObject, NotificationH
             userInfo: userInfo,
             notificationIdentifier: response.notification.request.identifier
         ) {
-            plugin?.dispatchOrBufferAction(event)
+            PushAlertsPlugin.dispatchOrBufferAction(event)
         }
     }
 }
@@ -169,10 +172,16 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "clearDeliveredAlerts", returnType: CAPPluginReturnPromise)
     ]
 
-    private let listenerLock = NSLock()
+    private static let alertAction = "alertAction"
+    private static let instanceLock = NSLock()
+    private static weak var activeInstance: PushAlertsPlugin?
+
     private var localProxy: PushAlertsLocalNotificationProxy?
     private var remoteHandler: PushAlertsRemoteNotificationHandler?
-    private var hasJsActionListener = false
+
+    private var bridgeExecutor: DispatchQueue? {
+        (bridge as? CapacitorBridge)?.dispatchQueue
+    }
 
     private func ensureLocalProxyInstalled() {
         guard let router = bridge?.notificationRouter else { return }
@@ -181,7 +190,6 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
             self.localProxy = instance
             return instance
         }()
-        proxy.plugin = self
         if let current = router.localNotificationHandler, current !== proxy {
             proxy.upstream = current
         }
@@ -192,7 +200,9 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
 
     override public func load() {
         super.load()
-        PushAlertsTokenBridge.shared.plugin = self
+        Self.instanceLock.lock()
+        Self.activeInstance = self
+        Self.instanceLock.unlock()
 
         let center = UNUserNotificationCenter.current()
         let alertCategories = PushAlertsLogic.makeCategories()
@@ -203,57 +213,79 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         let remote = PushAlertsRemoteNotificationHandler()
-        remote.plugin = self
         self.remoteHandler = remote
         bridge?.notificationRouter.pushNotificationHandler = remote
 
         ensureLocalProxyInstalled()
     }
 
-    func dispatchOrBufferAction(_ event: PushAlertsActionEvent) {
-        listenerLock.lock()
-        let shouldDispatch = hasJsActionListener
-        listenerLock.unlock()
+    static func dispatchOrBufferAction(_ event: PushAlertsActionEvent) {
+        instanceLock.lock()
+        defer { instanceLock.unlock() }
+        guard let plugin = activeInstance, let executor = plugin.bridgeExecutor else {
+            PushAlertsPendingStore.shared.enqueue(event)
+            return
+        }
+        executor.async {
+            plugin.deliverOrBufferAction(event)
+        }
+    }
 
-        if shouldDispatch {
-            notifyListeners("alertAction", data: event.toJSObject(), retainUntilConsumed: true)
-        } else {
+    static func notifyTokenRefresh(_ token: String) {
+        instanceLock.lock()
+        let plugin = activeInstance
+        instanceLock.unlock()
+        guard let plugin, let executor = plugin.bridgeExecutor else { return }
+        executor.async {
+            Self.instanceLock.lock()
+            let isActive = Self.activeInstance === plugin
+            Self.instanceLock.unlock()
+            if isActive {
+                plugin.notifyListeners("pushTokenRefresh", data: ["token": token, "platform": "ios"])
+            }
+        }
+    }
+
+    private func deliverOrBufferAction(_ event: PushAlertsActionEvent) {
+        Self.instanceLock.lock()
+        guard Self.activeInstance === self, bridgeExecutor != nil else {
+            Self.instanceLock.unlock()
+            Self.dispatchOrBufferAction(event)
+            return
+        }
+        let shouldDeliver = hasListeners(Self.alertAction)
+        if !shouldDeliver {
             PushAlertsPendingStore.shared.enqueue(event)
         }
+        Self.instanceLock.unlock()
+        if shouldDeliver {
+            notifyListeners(Self.alertAction, data: event.toJSObject())
+        }
+    }
+
+    private func claimPendingActions() -> [PushAlertsActionEvent] {
+        Self.instanceLock.lock()
+        defer { Self.instanceLock.unlock() }
+        guard Self.activeInstance === self, bridgeExecutor != nil else { return [] }
+        return PushAlertsPendingStore.shared.drainAll()
     }
 
     override public func addListener(_ call: CAPPluginCall) {
         ensureLocalProxyInstalled()
         super.addListener(call)
-        if call.getString("eventName") == "alertAction" {
-            listenerLock.lock()
-            hasJsActionListener = true
-            listenerLock.unlock()
-
-            let pending = PushAlertsPendingStore.shared.drainAll()
-            for item in pending {
-                notifyListeners("alertAction", data: item.toJSObject(), retainUntilConsumed: true)
+        if call.getString("eventName") == Self.alertAction {
+            for item in claimPendingActions() {
+                notifyListeners(Self.alertAction, data: item.toJSObject())
             }
         }
     }
 
-    @objc override public func removeListener(_ call: CAPPluginCall) {
-        super.removeListener(call)
-        if !hasListeners("alertAction") {
-            listenerLock.lock()
-            hasJsActionListener = false
-            listenerLock.unlock()
-        }
-    }
-
     @objc override public func removeAllListeners(_ call: CAPPluginCall?) {
-        listenerLock.lock()
-        hasJsActionListener = false
-        listenerLock.unlock()
         if let call {
             super.removeAllListeners(call)
         } else {
-            DispatchQueue.main.async { [weak self] in
+            // Capacitor's WebView reset invokes this overload outside the plugin executor.
+            bridgeExecutor?.async { [weak self] in
                 self?.eventListeners?.removeAllObjects()
             }
         }
@@ -365,7 +397,7 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc public func consumePendingAction(_ call: CAPPluginCall) {
-        let items = PushAlertsPendingStore.shared.drainAll().map { $0.toJSObject() }
+        let items = claimPendingActions().map { $0.toJSObject() }
         call.resolve(["actions": items])
     }
 
