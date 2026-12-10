@@ -47,8 +47,8 @@ jobs:
         env:
           SHA: ${{ '4d024ad70068c9cde186cc812b272162acf4f16b' }}
           TESTS: ${{ 'src/lib/predictions/store.test.ts' }}
-          PATTERN: ${{ '\(F(9|10|11)\)$' }}
-          FAILING: ${{ 'Predictions Zustand store recovers from rejected inStorageTurn lock acquisition without poisoning writeChain or hydratePrefs (F9) | Predictions Zustand store rereads locked disk on mid-read onChanged to defeat delayed echoes and aborts if key is deleted during reread (F10) | Predictions Zustand store preserves unrecognized legacy watchlist array on disk across preference writes (F11)' }}
+          PATTERN: "${{ '\\(F(9|10|11)\\)$' }}"
+          FAILING: "${{ 'Predictions Zustand store recovers from rejected inStorageTurn lock acquisition without poisoning writeChain or hydratePrefs (F9) | Predictions Zustand store rereads locked disk on mid-read onChanged to defeat delayed echoes and aborts if key is deleted during reread (F10) | Predictions Zustand store preserves unrecognized legacy watchlist array on disk across preference writes (F11)' }}"
           EXPECT: ${{ 'red' }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
@@ -147,7 +147,7 @@ jobs:
       - name: Run the selected tests
         env:
           TESTS: ${{ 'src/lib/predictions/store.test.ts' }}
-          PATTERN: ${{ '\(F(9|10|11)\)$' }}
+          PATTERN: "${{ '\\(F(9|10|11)\\)$' }}"
           # Named files are run on purpose, so the opt-in benchmarks in jest.config.ts run here.
           GUARDIAN_HISTORY_BENCHMARK: '1'
         run: |
@@ -192,7 +192,7 @@ jobs:
           EXPECT: ${{ 'red' }}
           SHA: ${{ '4d024ad70068c9cde186cc812b272162acf4f16b' }}
           TESTS: ${{ 'src/lib/predictions/store.test.ts' }}
-          FAILING: ${{ 'Predictions Zustand store recovers from rejected inStorageTurn lock acquisition without poisoning writeChain or hydratePrefs (F9) | Predictions Zustand store rereads locked disk on mid-read onChanged to defeat delayed echoes and aborts if key is deleted during reread (F10) | Predictions Zustand store preserves unrecognized legacy watchlist array on disk across preference writes (F11)' }}
+          FAILING: "${{ 'Predictions Zustand store recovers from rejected inStorageTurn lock acquisition without poisoning writeChain or hydratePrefs (F9) | Predictions Zustand store rereads locked disk on mid-read onChanged to defeat delayed echoes and aborts if key is deleted during reread (F10) | Predictions Zustand store preserves unrecognized legacy watchlist array on disk across preference writes (F11)' }}"
         run: |
           set -euo pipefail
           node - <<'EOF'
