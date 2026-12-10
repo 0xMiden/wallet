@@ -7,7 +7,7 @@ import type { CandleBar } from 'lib/perps/types';
 import { CandlestickChart } from './CandlestickChart';
 
 const mockSetData = jest.fn();
-const mockCreatePriceLine = jest.fn(() => ({ id: 'line' }));
+const mockCreatePriceLine = jest.fn((options: { title: string }) => ({ id: 'line', title: options.title }));
 const mockRemovePriceLine = jest.fn();
 const mockRemove = jest.fn();
 const mockApplyOptions = jest.fn();
@@ -190,9 +190,17 @@ describe('CandlestickChart', () => {
   });
 
   it('draws dashed alertLines alongside entry/liquidation lines', async () => {
+    const activeLines = () => {
+      const removed = new Set(mockRemovePriceLine.mock.calls.map(([line]) => line));
+      return mockCreatePriceLine.mock.results.map(call => call.value).filter(line => !removed.has(line));
+    };
     const { rerender } = render(
       <CandlestickChart
         candles={SAMPLE_CANDLES}
+        entryPx={95100}
+        liquidationPx={88000}
+        entryLabel="Entry"
+        liquidationLabel="Liq"
         alertLines={[{ id: 'a1', price: 96000, label: 'Alert $96k' }]}
         emptyLabel="No chart data"
         loadingLabel="Loading chart"
@@ -208,15 +216,23 @@ describe('CandlestickChart', () => {
         })
       )
     );
+    expect(activeLines().map(line => line.title)).toEqual(['Entry', 'Liq', 'Alert $96k']);
+    const alertLine = activeLines().find(line => line.title === 'Alert $96k');
+    expect(alertLine).toBeDefined();
 
     rerender(
       <CandlestickChart
         candles={SAMPLE_CANDLES}
+        entryPx={95100}
+        liquidationPx={88000}
+        entryLabel="Entry"
+        liquidationLabel="Liq"
         alertLines={[]}
         emptyLabel="No chart data"
         loadingLabel="Loading chart"
       />
     );
-    await waitFor(() => expect(mockRemovePriceLine).toHaveBeenCalled());
+    await waitFor(() => expect(activeLines().map(line => line.title)).toEqual(['Entry', 'Liq']));
+    expect(mockRemovePriceLine.mock.calls.some(([line]) => line === alertLine)).toBe(true);
   });
 });

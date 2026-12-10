@@ -1,6 +1,7 @@
 import { sharedAlertsApiClient } from 'lib/alerts/api-client';
 import { ALERTS_EXTENSION_POLLER_STATE_KEY, ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import {
@@ -23,6 +24,8 @@ const mockBadgeText = jest.fn();
 const mockBadgeColor = jest.fn();
 const mockNotifCreate = jest.fn((_id: string, _opts: unknown, cb: () => void) => cb());
 const mockNotifClear = jest.fn<Promise<void>, [string]>(async () => {});
+const readStorage = async (keys: string[]) => Object.fromEntries(keys.map(key => [key, mockStorage.get(key)]));
+const mockReadStorage = jest.fn(readStorage);
 const mockWriteStorage = jest.fn(async (items: Record<string, unknown>) => {
   for (const [key, value] of Object.entries(items)) mockStorage.set(key, value);
 });
@@ -44,7 +47,7 @@ jest.mock('webextension-polyfill', () => ({
 
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
-    get: async (keys: string[]) => Object.fromEntries(keys.map(k => [k, mockStorage.get(k)])),
+    get: (keys: string[]) => mockReadStorage(keys),
     set: (items: Record<string, unknown>) => mockWriteStorage(items),
     remove: async (keys: string[]) => {
       for (const k of keys) mockStorage.delete(k);
@@ -164,7 +167,7 @@ describe('extension MV3 alerts poller & notification action router', () => {
 
     try {
       await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 1 });
-      const scope = buildAlertScopeKey('pk_poll_race', 'mainnet');
+      const scope = buildAlertScopeKey('pk_poll_race', getEffectiveNetworkName());
       expect(useAlertsStore.getState().inboxByScope[scope]).toMatchObject([{ id: item.id }]);
       expect(ackSpy).toHaveBeenCalledWith(expect.any(Object), [item.id]);
       expect(mockNotifCreate).not.toHaveBeenCalled();
@@ -194,6 +197,25 @@ describe('extension MV3 alerts poller & notification action router', () => {
       fetchSpy.mockRestore();
       ackSpy.mockRestore();
     }
+  });
+
+  it('keeps an actionable memory target after the platform read and write reject', async () => {
+    const target = {
+      notificationId: 'miden-alert-storage-failure',
+      route: '/markets',
+      alertId: 'memory-alert',
+      network: 'testnet' as const,
+      createdAt: 1
+    };
+    mockReadStorage.mockImplementationOnce(readStorage).mockRejectedValueOnce(new Error('Storage read failed'));
+    mockWriteStorage.mockRejectedValueOnce(new Error('Storage write failed'));
+
+    await saveNotificationTarget(target);
+
+    expect(mockReadStorage).toHaveBeenCalledWith([ALERTS_EXTENSION_POLLER_STATE_KEY]);
+    expect(mockWriteStorage).toHaveBeenCalledWith({ [ALERTS_EXTENSION_POLLER_STATE_KEY]: { targets: [target] } });
+    expect(mockStorage.has(ALERTS_EXTENSION_POLLER_STATE_KEY)).toBe(false);
+    expect(getSyncMemoryNotificationTarget(target.notificationId)).toEqual(target);
   });
 
   it('skips remote fetch when remotePushOptIn is false (zero-egress guarantee)', async () => {
@@ -725,16 +747,12 @@ describe('extension MV3 alerts poller & notification action router', () => {
 
     // Additional poller branches: missing memory target, chrome lastError empty message,
     // missing browser.runtime.getURL / browser.notifications.create, clear() error,
-    // storage get/set errors, and fetchInbox omitting profileId when already hydrated
+    // and fetchInbox omitting profileId when already hydrated
     expect(getSyncMemoryNotificationTarget('nonexistent_mem_id')).toBeNull();
 
     const origGetURL = browserPoly.runtime.getURL;
     const origCreate = browserPoly.notifications.create;
     const origClear = browserPoly.notifications.clear;
-    const { getStorageProvider } = jest.requireMock('lib/platform/storage-adapter');
-    const storageInst = getStorageProvider();
-    const getSpy = jest.spyOn(storageInst, 'get').mockRejectedValueOnce(new Error('get err'));
-    const setSpy = jest.spyOn(storageInst, 'set').mockRejectedValueOnce(new Error('set err'));
 
     browserPoly.runtime.getURL = undefined;
     browserPoly.notifications.create = undefined;
@@ -754,8 +772,6 @@ describe('extension MV3 alerts poller & notification action router', () => {
       network: 'testnet',
       silent: false
     });
-    getSpy.mockRestore();
-    setSpy.mockRestore();
     delete (globalThis as any).chrome;
 
     browserPoly.notifications.clear = jest.fn(async () => {

@@ -60,7 +60,15 @@ describe('Predictions lockscreen-redacted alert monitor', () => {
       ids.push(i);
     }
     localized.evaluateSettlements(bigSettled, ids);
+    const beforeReplay = emitted.length;
+    localized.evaluateSettlements(bigSettled, [505]);
+    expect(emitted).toHaveLength(beforeReplay);
+    localized.evaluateSettlements(bigSettled, [1]);
+    expect(emitted).toHaveLength(beforeReplay + 1);
+    expect(emitted.at(-1)).toMatchObject({ route: '/predictions/event/1' });
+
     defMonitor.evaluateFills([fill]);
-    expect(emitted.some(e => e.title === 'TR_predictionsAlertSettledTitle')).toBe(true);
+    expect(emitted[beforeReplay]!.title).toBe('TR_predictionsAlertSettledTitle');
+    expect(emitted.at(-1)).toMatchObject({ kind: 'fill', route: '/predictions/event/5' });
   });
 });

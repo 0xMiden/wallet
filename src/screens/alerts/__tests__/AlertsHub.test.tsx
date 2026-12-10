@@ -13,6 +13,7 @@ import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 import { WalletType } from 'screens/onboarding/types';
 
+import english from '../../../../public/_locales/en/en.json';
 import { AlertsHub } from '../AlertsHub';
 import { AlertsRulesTab } from '../AlertsRulesTab';
 import { AlertsSettingsSubPage } from '../AlertsSettingsTab';
@@ -395,6 +396,39 @@ describe('AlertsHub', () => {
       kind: 'spot_price_target',
       params: { targetPrice: '125000' }
     });
+  });
+
+  it('describes a local test alert without claiming push is active when push is off', async () => {
+    const relay = jest.spyOn(sharedAlertsApiClient, 'sendTestPush');
+    try {
+      render(<AlertsSettingsSubPage />);
+      fireEvent.click(screen.getByTestId('alerts-send-test-btn'));
+
+      expect(await screen.findByTestId('alerts-test-feedback-sent')).toBeInTheDocument();
+      expect(dispatchAlertEvent).toHaveBeenCalledWith(expect.objectContaining({ detailedBody: 'alertsTestDetailedBody' }));
+      expect(english.alertsTestDetailedBody).not.toMatch(/\bpush\b/i);
+      expect(relay).not.toHaveBeenCalled();
+    } finally {
+      relay.mockRestore();
+    }
+  });
+
+  it.each([
+    { result: { sent: true, delivered: 1 }, status: 'accepted', textKey: 'alertsTestPushAccepted' },
+    { result: { sent: false, delivered: 0 }, status: 'failed', textKey: 'alertsTestPushFailed' }
+  ])('reports $status push relay independently of the local test alert', async ({ result, status, textKey }) => {
+    useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+    const relay = jest.spyOn(sharedAlertsApiClient, 'sendTestPush').mockResolvedValueOnce(result);
+    try {
+      render(<AlertsSettingsSubPage />);
+      fireEvent.click(screen.getByTestId('alerts-send-test-btn'));
+
+      expect(await screen.findByTestId('alerts-test-feedback-sent')).toBeInTheDocument();
+      expect(await screen.findByTestId(`alerts-test-push-${status}`)).toHaveTextContent(textKey);
+      expect(relay).toHaveBeenCalledTimes(1);
+    } finally {
+      relay.mockRestore();
+    }
   });
 
   it('covers denied/prompt OS permissions, remote push opt-in sub-toggles, quiet inputs, category toggles, and suppressed test feedback', async () => {
