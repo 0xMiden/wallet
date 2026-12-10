@@ -174,11 +174,14 @@ describe('PerpsMarketDetail', () => {
     });
   });
 
-  it('keeps a starred market in Watchlist when the live catalog is absent', () => {
+  it.each([
+    { state: 'loaded', markets: [BTC_MARKET] },
+    { state: 'cold', markets: [] }
+  ])('keeps a starred $state market in Watchlist without a live catalog', ({ state, markets }) => {
     const wallet = useWalletStore.getState();
     try {
       useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
-      usePerpsStore.setState({ markets: [BTC_MARKET] });
+      usePerpsStore.setState({ markets });
       useMarketsWatchlistStore.setState({
         items: [],
         recentSearches: [],
@@ -204,6 +207,10 @@ describe('PerpsMarketDetail', () => {
       expect(entries).toEqual([
         expect.objectContaining({ title: 'marketsPerpTicker:{"coin":"BTC"}', route: '/perps/market/BTC' })
       ]);
+      if (state === 'cold') {
+        const snapshot = useMarketsWatchlistStore.getState().items[0]?.snapshot;
+        expect(snapshot).toEqual({ title: 'marketsPerpTicker:{"coin":"BTC"}', subtitle: 'marketsVenuePerp' });
+      }
     } finally {
       useWalletStore.setState({ status: wallet.status, currentAccount: wallet.currentAccount });
     }
