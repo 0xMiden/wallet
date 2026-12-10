@@ -58,7 +58,10 @@ class PushAlertsPlugin : Plugin() {
             synchronized(instanceLock) {
                 val plugin = activeInstance?.get() ?: return
                 plugin.execute {
-                    if (synchronized(instanceLock) { activeInstance?.get() === plugin }) {
+                    val isCurrent = synchronized(instanceLock) {
+                        activeInstance?.get() === plugin && plugin.pendingListenerResets == 0
+                    }
+                    if (isCurrent) {
                         val data = JSObject()
                         data.put("token", token)
                         data.put("platform", "android")
@@ -68,6 +71,8 @@ class PushAlertsPlugin : Plugin() {
             }
         }
     }
+
+    private var pendingListenerResets = 0
 
     override fun load() {
         super.load()
@@ -97,7 +102,7 @@ class PushAlertsPlugin : Plugin() {
                 dispatchOrBufferAction(event, appContext)
                 return
             }
-            if (!hasListeners(ALERT_ACTION)) {
+            if (pendingListenerResets > 0 || !hasListeners(ALERT_ACTION)) {
                 PushAlertsPendingStore.enqueue(event, appContext)
                 return
             }
@@ -106,22 +111,33 @@ class PushAlertsPlugin : Plugin() {
     }
 
     private fun claimPendingActions(): List<PushAlertsActionEvent> = synchronized(instanceLock) {
-        if (activeInstance?.get() === this) PushAlertsPendingStore.drainAll(context) else emptyList()
+        if (activeInstance?.get() === this && pendingListenerResets == 0) {
+            PushAlertsPendingStore.drainAll(context)
+        } else {
+            emptyList()
+        }
     }
 
     @PluginMethod(returnType = PluginMethod.RETURN_NONE)
     override fun addListener(call: PluginCall) {
         super.addListener(call)
         if (call.getString("eventName") == ALERT_ACTION) {
+            val appContext = context.applicationContext
             for (event in claimPendingActions()) {
-                notifyListeners(ALERT_ACTION, event.toJSObject())
+                deliverOrBufferAction(event, appContext)
             }
         }
     }
 
     override fun removeAllListeners() {
-        // Bridge.reset calls the no-argument overload from the WebView thread.
-        execute { super.removeAllListeners() }
+        // Bridge.reset invalidates callbacks before the executor clears its listener collection.
+        synchronized(instanceLock) {
+            pendingListenerResets++
+            execute {
+                super.removeAllListeners()
+                synchronized(instanceLock) { pendingListenerResets-- }
+            }
+        }
     }
 
     private fun permissionStateString(): String {
