@@ -88,6 +88,61 @@ describe('markets watchlist store', () => {
     });
   });
 
+  it('recovers usable entries from older watchlist records with malformed fields', async () => {
+    const network = getEffectiveNetworkName();
+    const accountPublicKey = 'acct-default';
+    const key = buildWatchlistStorageKey(accountPublicKey, network);
+    await getStorageProvider().set({
+      [key]: {
+        version: 1,
+        migratedPredictions: true,
+        items: [
+          null,
+          { kind: 'unknown', id: 'ETH' },
+          { kind: 'perps', id: '  ' },
+          { kind: 'predictions', id: 42 },
+          {
+            kind: 'perps',
+            id: ' ETH ',
+            addedAt: 123,
+            membershipId: 'old-membership',
+            snapshot: { title: ' Ether ', subtitle: 123, priceText: ' $1,200.00 ', changePct: '2' }
+          },
+          { kind: 'perps', id: 'ETH', addedAt: 999 },
+          {
+            kind: 'predictions',
+            id: '42',
+            addedAt: 'invalid',
+            membershipId: 'x'.repeat(65),
+            snapshot: { title: ' ', subtitle: 'No title' }
+          }
+        ],
+        recentSearches: [null, ' ETH ', 'eth', '  ', 'BTC']
+      }
+    });
+
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey, networkScope: network });
+
+    expect(useMarketsWatchlistStore.getState()).toMatchObject({
+      hydrated: true,
+      recentSearches: ['ETH', 'BTC'],
+      items: [
+        {
+          key: 'perps:ETH',
+          kind: 'perps',
+          id: 'ETH',
+          addedAt: 123,
+          membershipId: 'old-membership',
+          snapshot: { title: 'Ether', priceText: '$1,200.00' }
+        },
+        { key: 'predictions:42', kind: 'predictions', id: '42', addedAt: 0 }
+      ]
+    });
+    expect(useMarketsWatchlistStore.getState().items[0]?.snapshot).toEqual({ title: 'Ether', priceText: '$1,200.00' });
+    expect(useMarketsWatchlistStore.getState().items[1]).not.toHaveProperty('snapshot');
+    expect(useMarketsWatchlistStore.getState().items[1]).not.toHaveProperty('membershipId');
+  });
+
   it('idempotently migrates legacy predictions watchlist ids on first hydrate', async () => {
     const defaultNetwork = getEffectiveNetworkName();
     const legacyScopedKey = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-default:${defaultNetwork}`;

@@ -6,6 +6,21 @@ jest.mock('lib/token-list/runtime', () => ({
 }));
 
 describe('resolveSpotTokenMetadata', () => {
+  it('keeps token metadata explicitly unscaled when verified decimals are unusable', () => {
+    const tokenList = {
+      symbols: new Map([['faucet-eth', 'ETH']]),
+      decimals: new Map([['faucet-eth', Number.POSITIVE_INFINITY]])
+    };
+    expect(resolveSpotTokenMetadata('faucet-eth', { tokenList, network: 'mainnet' })).toEqual({
+      symbol: 'ETH',
+      name: 'ETH',
+      decimals: 6,
+      scaleIsUnknown: true
+    });
+    expect(resolveSpotTokenMetadata('', { tokenList, network: 'mainnet' })).toBeUndefined();
+    expect(findMapValueByFaucetId(tokenList.decimals, 'faucet-eth', 'faucet-other')).toBe(Number.POSITIVE_INFINITY);
+  });
+
   it('prefers held balance metadata, then allTokensMetadata, swapTokens, then token-list', () => {
     expect(
       resolveSpotTokenMetadata('faucet-eth', {
