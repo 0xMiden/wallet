@@ -246,8 +246,8 @@ export async function showRewardsAlertNotification(
   title: string,
   body: string,
   route = '/rewards'
-): Promise<void> {
-  if (!isMobile()) return;
+): Promise<boolean> {
+  if (!isMobile()) return false;
   const safeRoute = route.startsWith('/rewards') ? route : '/rewards';
   const clampedOffset = Math.min(999, Math.max(0, Math.trunc(idOffset)));
   const id = REWARDS_NOTIFICATION_ID_BASE + clampedOffset;
@@ -268,8 +268,10 @@ export async function showRewardsAlertNotification(
         }
       ]
     });
+    return true;
   } catch (error) {
     console.error('[NativeNotifications] Error showing Rewards alert:', error);
+    return false;
   }
 }
 

@@ -14,7 +14,7 @@ jest.mock('lib/i18n/core', () => ({
   getMessage: jest.fn((key: string) => key)
 }));
 jest.mock('lib/mobile/native-notifications', () => ({
-  showRewardsAlertNotification: jest.fn(async () => {})
+  showRewardsAlertNotification: jest.fn(async () => true)
 }));
 jest.mock('lib/platform', () => ({
   isExtension: jest.fn(() => false),
@@ -58,7 +58,8 @@ function makeState(overrides: Partial<RewardsPersistedState> = {}): RewardsPersi
 describe('rewards/notifications', () => {
   beforeEach(() => {
     jest.mocked(getMessage).mockImplementation(k => k);
-    jest.mocked(showRewardsAlertNotification).mockClear();
+    jest.mocked(showRewardsAlertNotification).mockReset();
+    jest.mocked(showRewardsAlertNotification).mockResolvedValue(true as any);
     jest.mocked(isMobile).mockReturnValue(true);
     jest.mocked(isExtension).mockReturnValue(false);
   });
@@ -176,5 +177,31 @@ describe('rewards/notifications', () => {
 
     (globalThis as any).chrome = prevChrome;
     delete (globalThis as any).Notification;
+  });
+
+  it('omits candidate keys when mobile scheduling fails and records them on retry success', async () => {
+    const state = makeState();
+    const cands = evaluatePendingRewardsNotifications({
+      state,
+      notifiedKeys: {},
+      prefs: { notificationsEnabled: true },
+      nowMs: SEASON_1_START_MS + 1_000
+    });
+    const first = cands[0]!;
+    jest.mocked(showRewardsAlertNotification).mockResolvedValueOnce(false as any);
+
+    const failedDispatched = await dispatchRewardsNotifications([first], SEASON_1_START_MS + 1_000);
+    expect(failedDispatched).toEqual({});
+
+    const retryCandidates = evaluatePendingRewardsNotifications({
+      state,
+      notifiedKeys: failedDispatched,
+      prefs: { notificationsEnabled: true },
+      nowMs: SEASON_1_START_MS + 2_000
+    });
+    expect(retryCandidates.map(c => c.key)).toContain(first.key);
+
+    const retryDispatched = await dispatchRewardsNotifications([first], SEASON_1_START_MS + 2_000);
+    expect(retryDispatched).toEqual({ [first.key]: SEASON_1_START_MS + 2_000 });
   });
 });

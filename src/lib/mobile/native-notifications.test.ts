@@ -11,6 +11,7 @@ import {
   showNoteReceivedNotification,
   showPerpsAlertNotification,
   showPredictionsAlertNotification,
+  showRewardsAlertNotification,
   clearNoteReceivedNotification,
   setupNotificationTapListener,
   initNativeNotifications,
@@ -485,6 +486,34 @@ describe('native-notifications', () => {
           visibility: 0
         })
       );
+    });
+  });
+
+  describe('showRewardsAlertNotification', () => {
+    it('returns true when scheduling succeeds, clamps id/route, and returns false on rejection or non-mobile', async () => {
+      mockIsMobile.mockReturnValue(false);
+      await expect(showRewardsAlertNotification(0, 'Title', 'Body')).resolves.toBe(false);
+      expect(LocalNotifications.schedule).not.toHaveBeenCalled();
+
+      mockIsMobile.mockReturnValue(true);
+      (LocalNotifications.schedule as jest.Mock).mockResolvedValueOnce(undefined);
+      await expect(showRewardsAlertNotification(4, 'Tier update', 'Progress moved', '/rewards/quests')).resolves.toBe(
+        true
+      );
+      expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
+        notifications: [
+          expect.objectContaining({
+            id: 4005,
+            channelId: 'miden_rewards_alerts',
+            extra: { type: 'rewards_alert', navigateTo: '/rewards/quests' }
+          })
+        ]
+      });
+
+      const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      (LocalNotifications.schedule as jest.Mock).mockRejectedValueOnce(new Error('schedule rejected'));
+      await expect(showRewardsAlertNotification(5, 'Tier update', 'Progress moved', '/other')).resolves.toBe(false);
+      consoleSpy.mockRestore();
     });
   });
 });

@@ -140,8 +140,8 @@ export async function dispatchRewardsNotifications(
     const safeBody = sanitizeRewardsNotificationText(item.body, FALLBACK_COPY[item.kind].body);
 
     if (isMobile()) {
-      await showRewardsAlertNotification(item.idOffset, safeTitle, safeBody, item.route);
-      dispatched[item.key] = nowMs;
+      const delivered = await showRewardsAlertNotification(item.idOffset, safeTitle, safeBody, item.route);
+      if (delivered) dispatched[item.key] = nowMs;
       continue;
     }
 
