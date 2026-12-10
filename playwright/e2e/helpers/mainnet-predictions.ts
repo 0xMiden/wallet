@@ -1,10 +1,4 @@
-import {
-  hlMainnetInfo,
-  type HlClearinghouseState,
-  type HlFill,
-  type HlFrontendOrder,
-  type HlSpotClearinghouseState
-} from './mainnet-perps';
+import { hlMainnetInfo, type HlClearinghouseState, type HlFill, type HlSpotClearinghouseState } from './mainnet-perps';
 
 export const PREDICTIONS_DEPOSIT_USD = 15;
 export const PREDICTIONS_DEPOSIT_BASE_UNITS = 15_000_000n;
@@ -55,8 +49,6 @@ export interface Hip4OutcomeHolding {
 export interface HyperliquidPredictionsBurnerState {
   perp: HlClearinghouseState;
   spot: HlSpotClearinghouseState;
-  role: string;
-  openOrders: HlFrontendOrder[];
   perpWithdrawable: number;
   spotAvailable: number;
   totalCombined: number;
@@ -115,15 +107,13 @@ function parseOutcomeBalance(coin: string): { encoding: number; outcomeId: numbe
   };
 }
 
-/** Read Spot USDC, active HIP-4 outcome holdings, Perp withdrawable, role, and open orders for `address`. */
+/** Read Spot USDC, active HIP-4 outcome holdings, and Perp withdrawable for `address`. */
 export async function readHyperliquidPredictionsBurnerState(
   address: string
 ): Promise<HyperliquidPredictionsBurnerState> {
-  const [perp, spot, role, openOrders] = await Promise.all([
+  const [perp, spot] = await Promise.all([
     hlMainnetInfo<HlClearinghouseState>({ type: 'clearinghouseState', user: address }),
-    hlMainnetInfo<HlSpotClearinghouseState>({ type: 'spotClearinghouseState', user: address }),
-    hlMainnetInfo<{ role: string }>({ type: 'userRole', user: address }),
-    hlMainnetInfo<HlFrontendOrder[]>({ type: 'frontendOpenOrders', user: address })
+    hlMainnetInfo<HlSpotClearinghouseState>({ type: 'spotClearinghouseState', user: address })
   ]);
   const spotUsdc = spot.balances.find(balance => balance.coin.toUpperCase() === 'USDC');
   const perpWithdrawable = Number(perp.withdrawable ?? '0');
@@ -143,8 +133,6 @@ export async function readHyperliquidPredictionsBurnerState(
   return {
     perp,
     spot,
-    role: role.role,
-    openOrders,
     perpWithdrawable,
     spotAvailable,
     totalCombined: perpWithdrawable + spotAvailable,
