@@ -67,6 +67,25 @@ describe('MarketsLensRail', () => {
     expect(onChange).toHaveBeenLastCalledWith('pulse');
   });
 
+  it('keeps one enabled radio in the tab order when the selected lens is unavailable', () => {
+    const options = BASE_OPTIONS.map(option => (option.id === 'spot' ? { ...option, disabled: true } : option));
+    const onChange = jest.fn();
+    const { rerender } = render(
+      <MarketsLensRail options={options} value="spot" onChange={onChange} ariaLabel="Markets views" />
+    );
+
+    expect(screen.getByRole('radio', { name: 'Spot' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Pulse' })).toHaveAttribute('tabindex', '0');
+    expect(screen.getByRole('radio', { name: 'Pulse' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('radio', { name: 'Perps' })).toHaveAttribute('tabindex', '-1');
+
+    rerender(
+      <MarketsLensRail options={options.slice(0, 3)} value="predictions" onChange={onChange} ariaLabel="Markets views" />
+    );
+    expect(screen.getByRole('radio', { name: 'Pulse' })).toHaveAttribute('tabindex', '0');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('renders searchMode count badges and command variant icons without clipping', () => {
     const searchOptions: readonly MarketLensOption[] = [
       { id: 'pulse', label: 'All', badge: 24, icon: IconName.Markets },

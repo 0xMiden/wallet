@@ -103,6 +103,7 @@ function slideFrame(first: DOMRect, last: { x: number; y: number; width: number;
 interface LensButtonProps {
   option: MarketLensOption;
   active: boolean;
+  tabbable: boolean;
   variant: 'compact' | 'command';
   searchMode: boolean;
   onSelect: (id: MarketLensId) => void;
@@ -114,6 +115,7 @@ interface LensButtonProps {
 const LensButton: React.FC<LensButtonProps> = ({
   option,
   active,
+  tabbable,
   variant,
   searchMode,
   onSelect,
@@ -156,7 +158,7 @@ const LensButton: React.FC<LensButtonProps> = ({
       role="radio"
       aria-checked={active}
       aria-label={accessibleLabel}
-      tabIndex={active ? 0 : -1}
+      tabIndex={tabbable ? 0 : -1}
       disabled={option.disabled}
       data-testid={option['data-testid'] ?? `markets-lens-${option.id}`}
       onClick={handleClick}
@@ -394,6 +396,9 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
     onChange(nextOption.id);
   };
 
+  const tabStop =
+    options.find(option => option.id === value && !option.disabled) ?? options.find(option => !option.disabled);
+
   return (
     <div
       data-testid={dataTestId}
@@ -462,6 +467,7 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
               key={option.id}
               option={option}
               active={option.id === value}
+              tabbable={option.id === tabStop?.id}
               variant={variant}
               searchMode={searchMode}
               onSelect={onChange}
