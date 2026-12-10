@@ -113,6 +113,115 @@ describe('markets watchlist store', () => {
     expect(useMarketsWatchlistStore.getState().items).toHaveLength(2);
   });
 
+  it.each([true, false])(
+    'keeps a replacement record unmigrated after a completed migration (wrote=%s)',
+    async wrote => {
+      const networkScope = getEffectiveNetworkName();
+      const accountPublicKey = 'acct-default';
+      const key = buildWatchlistStorageKey(accountPublicKey, networkScope);
+      const legacyKey = `${PREDICTIONS_PREFS_STORAGE_KEY}:${accountPublicKey}:${networkScope}`;
+      if (wrote) await getStorageProvider().set({ [legacyKey]: { watchlist: [81] } });
+      await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey, networkScope });
+      expect(useMarketsWatchlistStore.getState().legacyMigrationPending).toBe(false);
+      expect(useMarketsWatchlistStore.getState().items).toHaveLength(wrote ? 1 : 0);
+
+      await getStorageProvider().set({
+        [legacyKey]: { watchlist: [82, 83] },
+        [key]: {
+          version: 1,
+          migratedPredictions: false,
+          removedLegacyKeys: ['predictions:82'],
+          items: [],
+          recentSearches: []
+        }
+      });
+      await useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'BTC');
+      const stored = await getStorageProvider().get([key]);
+      expect(stored[key]).toMatchObject({ migratedPredictions: false, removedLegacyKeys: ['predictions:82'] });
+    }
+  );
+
+  it('leaves migration pending when a previously persisted watchlist disappears without a notification', async () => {
+    const accountPublicKey = 'acct-default';
+    const networkScope = getEffectiveNetworkName();
+    const key = buildWatchlistStorageKey(accountPublicKey, networkScope);
+    const legacyKey = `${PREDICTIONS_PREFS_STORAGE_KEY}:${accountPublicKey}:${networkScope}`;
+    const provider = getStorageProvider();
+    await provider.set({ [legacyKey]: { watchlist: [81] } });
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey, networkScope });
+    expect((await provider.get([key]))[key]).toMatchObject({ migratedPredictions: true });
+    await provider.remove([key]);
+    await useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'BTC');
+    expect((await provider.get([key]))[key]).toMatchObject({ migratedPredictions: false });
+  });
+
+  it('does not replace a committed watchlist change with a stale listener-retry read', async () => {
+    const networkScope = getEffectiveNetworkName();
+    const accountPublicKey = 'acct-default';
+    const key = buildWatchlistStorageKey(accountPublicKey, networkScope);
+    const empty = { version: 1, migratedPredictions: true, items: [], recentSearches: [] };
+    await getStorageProvider().set({ [key]: empty });
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey, networkScope });
+    useMarketsWatchlistStore.setState({ storageListenerPending: true });
+
+    let releaseRead!: (value: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseRead = resolve;
+        })
+    );
+    const hydration = useMarketsWatchlistStore.getState().hydrate({ accountPublicKey, networkScope });
+    expect(releaseRead).toBeDefined();
+    await getStorageProvider().set({ [key]: { ...empty, migratedPredictions: false } });
+    await expect(useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'BTC')).resolves.toBe(true);
+    expect(useMarketsWatchlistStore.getState().isWatchlisted('perps', 'BTC')).toBe(true);
+    expect(useMarketsWatchlistStore.getState().legacyMigrationPending).toBe(true);
+    releaseRead({ [key]: empty });
+    await hydration;
+    expect(useMarketsWatchlistStore.getState().isWatchlisted('perps', 'BTC')).toBe(true);
+    expect(useMarketsWatchlistStore.getState().legacyMigrationPending).toBe(true);
+  });
+
+  it('keeps a peer replacement snapshot while a refresh waits for watchlist hydration', async () => {
+    const scope = { accountPublicKey: 'acct-default', networkScope: getEffectiveNetworkName() };
+    const key = buildWatchlistStorageKey(scope.accountPublicKey, scope.networkScope);
+    const item = { key: 'perps:BTC', kind: 'perps', id: 'BTC', addedAt: 200 };
+    const initial = {
+      version: 1,
+      migratedPredictions: false,
+      items: [{ ...item, membershipId: 'prior' }],
+      recentSearches: []
+    };
+    const provider = getStorageProvider();
+    await provider.set({ [key]: initial });
+    mockStorageProvider.get
+      .mockResolvedValueOnce({ [key]: initial })
+      .mockRejectedValueOnce(new Error('legacy unavailable'));
+    await useMarketsWatchlistStore.getState().hydrate(scope);
+    expect(useMarketsWatchlistStore.getState().legacyMigrationPending).toBe(true);
+
+    let release!: (data: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          release = resolve;
+        })
+    );
+    const refresh = useMarketsWatchlistStore.getState().updateSnapshots({ 'perps:BTC': { title: 'Old metadata' } });
+    expect(release).toBeDefined();
+    const updated = {
+      ...initial,
+      migratedPredictions: true,
+      items: [{ ...item, membershipId: 'replacement', snapshot: { title: 'Peer metadata' } }]
+    };
+    await provider.set({ [key]: updated });
+    release({ [key]: updated });
+    await refresh;
+    expect(useMarketsWatchlistStore.getState().items[0]?.snapshot?.title).toBe('Peer metadata');
+    expect((await provider.get([key]))[key]).toMatchObject(updated);
+  });
+
   it('caps recent searches cleanly and clears on demand', async () => {
     const store = useMarketsWatchlistStore.getState();
     for (const term of ['btc', 'eth', 'sol', 'miden', 'fed', 'gold', 'ETH']) {
@@ -1341,7 +1450,7 @@ describe('markets watchlist store', () => {
       const ovlReHydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-f74-overlap', networkScope: net });
       releaseTurnLock!();
       await Promise.all([ovlWrite, ovlReHydrate]);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls.map(([key]) => key)).toEqual([ovlScope, ovlScope, ovlLegacy, ovlScope]);
       expect(isoStore.getState().items).toEqual([]);
       expect((disk[ovlScope] as { items: unknown[] }).items).toEqual([]);
 
@@ -2588,35 +2697,21 @@ describe('markets watchlist store', () => {
         await isoStore.getState().toggleWatchlist('perps', 'P14', { title: 'FRESH_P14' });
         expect(isoStore.getState().items.find(i => i.key === 'perps:P14')?.snapshot?.title).toBe('FRESH_P14');
 
-        // Same-key peer replacement (distinct addedAt, no delete event) is immune both optimistically and on flush.
-        disk[f14Scope] = {
-          version: 1,
-          items: [{ key: 'perps:REP', kind: 'perps', id: 'REP', addedAt: 200 }],
-          recentSearches: [],
-          migratedPredictions: true
-        };
-        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f14', networkScope: net });
+        const replacementRow = { key: 'perps:REP', kind: 'perps', id: 'REP', addedAt: 200 };
+        const replacementState = { version: 1, recentSearches: [], migratedPredictions: true };
+        disk[f14Scope] = { ...replacementState, items: [{ ...replacementRow, membershipId: 'previous' }] };
+        emitStorage(f14Scope, disk[f14Scope]);
         const repSnap = isoStore.getState().updateSnapshots({ 'perps:REP': { title: 'STALE_REP' } });
+        expect(isoStore.getState().items[0]?.snapshot?.title).toBe('STALE_REP');
         disk[f14Scope] = {
-          version: 1,
-          items: [
-            {
-              key: 'perps:REP',
-              kind: 'perps',
-              id: 'REP',
-              addedAt: Date.now() + 5_000,
-              snapshot: { title: 'PEER_NEW' }
-            }
-          ],
-          recentSearches: [],
-          migratedPredictions: true
+          ...replacementState,
+          items: [{ ...replacementRow, membershipId: 'replacement', snapshot: { title: 'PEER_NEW' } }]
         };
         await isoStore.getState().addRecentSearch('before-debounce');
-        expect(isoStore.getState().items.find(i => i.key === 'perps:REP')?.snapshot?.title).toBe('PEER_NEW');
+        const optimisticReplacementTitle = isoStore.getState().items[0]?.snapshot?.title;
         await repSnap;
-        expect((disk[f14Scope] as { items: Array<{ snapshot?: { title: string } }> }).items[0]?.snapshot?.title).toBe(
-          'PEER_NEW'
-        );
+        const savedReplacementTitle = (disk[f14Scope] as { items: Array<{ snapshot?: { title: string } }> }).items[0]
+          ?.snapshot?.title;
 
         // F15 + 4p#3 + 4p2#2: removal racing onStorageChanged removes immediately, and unmigrated tombstones persist across reset.
         isoStore.getState().resetPrefs();
@@ -2651,7 +2746,9 @@ describe('markets watchlist store', () => {
         fetchMock.mockRejectedValueOnce(new Error('legacy unavailable during remove'));
         const rem77 = isoStore.getState().removeMany('predictions', ['77']);
         await new Promise(resolve => setTimeout(resolve, 0));
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:78', 'spot:PEER_KEEP']);
         emitStorage(f15Scope, { ...preRemoveDisk, items: preRemoveDisk.items.slice(0, 2) });
+        expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:78']);
         releaseF15Put();
         await rem77;
         expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:78', 'spot:PEER_KEEP']);
@@ -2705,6 +2802,50 @@ describe('markets watchlist store', () => {
         isoStore.getState().resetOnLock();
         await isoStore.getState().hydrate(queuedScope);
         expect(isoStore.getState().items.map(item => item.key)).toEqual(['spot:FIRST', 'predictions:81']);
+
+        isoStore.getState().resetPrefs();
+        const accountPublicKey = 'acct-peer-migration';
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: accountPublicKey } as never });
+        const peerKey = `markets_watchlist_v1:${accountPublicKey}:${net}`;
+        disk[`${PREDICTIONS_PREFS_STORAGE_KEY}:${accountPublicKey}:${net}`] = { watchlist: [82] };
+        putMock.mockRejectedValueOnce(new Error('local migration failed'));
+        await isoStore.getState().hydrate({ accountPublicKey, networkScope: net });
+        expect(isoStore.getState().items.map(item => item.key)).toEqual(['predictions:82']);
+        putMock.mockImplementationOnce(async () => {
+          disk[peerKey] = { version: 1, items: [], recentSearches: [], migratedPredictions: true };
+          throw new Error('local retry failed before the peer migrated and unstarred');
+        });
+        await isoStore.getState().addRecentSearch('after-peer-unstar');
+
+        const peerFailedScope = { accountPublicKey: 'acct-peer-migration-failed-write', networkScope: net };
+        isoStore.getState().resetPrefs();
+        isoWallet.setState({
+          status: WS.Ready,
+          currentAccount: { publicKey: peerFailedScope.accountPublicKey } as never
+        });
+        const peerFailedKey = `markets_watchlist_v1:${peerFailedScope.accountPublicKey}:${net}`;
+        disk[`${PREDICTIONS_PREFS_STORAGE_KEY}:${peerFailedScope.accountPublicKey}:${net}`] = { watchlist: [83] };
+        putMock.mockRejectedValueOnce(new Error('local migration failed'));
+        await isoStore.getState().hydrate(peerFailedScope);
+        expect(isoStore.getState().items.map(item => item.key)).toEqual(['predictions:83']);
+        putMock
+          .mockImplementationOnce(async () => {
+            disk[peerFailedKey] = { version: 1, items: [], recentSearches: [], migratedPredictions: true };
+            throw new Error('local retry failed before peer unstar');
+          })
+          .mockRejectedValueOnce(new Error('search write failed'));
+        await isoStore.getState().addRecentSearch('failed-after-peer-unstar');
+        expect(isoStore.getState()).toMatchObject({ items: [], recentSearches: [], legacyMigrationPending: false });
+
+        expect({
+          optimisticReplacementTitle,
+          savedReplacementTitle,
+          peerUnstarred: disk[peerKey]
+        }).toMatchObject({
+          optimisticReplacementTitle: 'PEER_NEW',
+          savedReplacementTitle: 'PEER_NEW',
+          peerUnstarred: { items: [], recentSearches: ['after-peer-unstar'] }
+        });
       } finally {
         warnSpy.mockRestore();
       }
