@@ -5,6 +5,7 @@ import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { PageActiveContext } from 'app/layouts/page-active';
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
+import type { buildPerpsWsManager } from 'lib/perps/ws-manager';
 import { storageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 
@@ -29,7 +30,8 @@ let capturedAlertNotify: ((payload: { idOffset: number; title: string; body: str
   null;
 const mockShowPerpsAlertNotification = jest.fn();
 const mockWsReset = jest.fn();
-const mockBuildPerpsWsManager = jest.fn(() => ({
+type WsOptions = Parameters<typeof buildPerpsWsManager>[0];
+const mockBuildPerpsWsManager = jest.fn((_options: WsOptions) => ({
   subscribe: () => jest.fn(),
   reset: mockWsReset
 }));
@@ -125,7 +127,7 @@ jest.mock('lib/mobile/native-notifications', () => ({
 }));
 
 jest.mock('lib/perps/ws-manager', () => ({
-  buildPerpsWsManager: () => mockBuildPerpsWsManager()
+  buildPerpsWsManager: (options: WsOptions) => mockBuildPerpsWsManager(options)
 }));
 
 describe('usePerpsRuntime', () => {
@@ -1075,6 +1077,61 @@ describe('usePerpsRuntime', () => {
     });
 
     expect(fetch).toHaveBeenCalledTimes(previousCalls);
+  });
+
+  it('rejects a retained market refresh immediately when storage is cleared', async () => {
+    const { result } = renderHook(() => usePerpsRuntime());
+    await waitFor(() => expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(1));
+    const refresh = result.current.refreshMarkets;
+
+    act(() => {
+      storageCleared();
+      void refresh();
+      expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.each([
+    { mode: 'private', publicOnly: false },
+    { mode: 'public', publicOnly: true }
+  ])('revokes the old $mode WebSocket feed when only its URL changes', ({ publicOnly }) => {
+    const subscribe = jest.fn((_channel?: unknown, _publish?: (payload: unknown) => void) => jest.fn());
+    mockBuildPerpsWsManager.mockImplementationOnce(() => ({ subscribe, reset: mockWsReset }));
+    const originalAvailability = mockAvailabilityValue;
+    const capture = jest.fn();
+    const { rerender } = renderHook(
+      ({ emitOld }: { emitOld: boolean }) => {
+        usePerpsRuntime({ publicOnly });
+        React.useLayoutEffect(() => {
+          if (!emitOld) return;
+          const oldManager = mockBuildPerpsWsManager.mock.calls[0]![0];
+          oldManager.onStatusChange?.('connected');
+          oldManager.onStaleChange?.(true);
+          subscribe.mock.calls[0]?.[1]?.({ mids: { BTC: '123' } });
+          const { wsStatus, feedStale, mids } = usePerpsStore.getState();
+          capture({ wsStatus, feedStale, mids });
+        }, [emitOld]);
+      },
+      { initialProps: { emitOld: false } }
+    );
+
+    const { wsStatus, feedStale, mids } = usePerpsStore.getState();
+    try {
+      mockAvailabilityValue = {
+        ...originalAvailability,
+        snapshot: {
+          ...originalAvailability.snapshot,
+          perps: { ...originalAvailability.snapshot.perps, wsBaseUrl: 'wss://alternate.example/ws' }
+        }
+      };
+      rerender({ emitOld: true });
+      expect(capture).toHaveBeenCalledWith({ wsStatus, feedStale, mids });
+      expect(mockBuildPerpsWsManager).toHaveBeenLastCalledWith(
+        expect.objectContaining({ wsUrl: 'wss://alternate.example/ws' })
+      );
+    } finally {
+      mockAvailabilityValue = originalAvailability;
+    }
   });
 
   it('stops Perps WebSocket, burner polling, and reconcile/fill timers when PageActiveContext turns false', async () => {
