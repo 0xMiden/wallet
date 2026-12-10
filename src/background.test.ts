@@ -33,6 +33,7 @@ const mockRegisterChromeUpdateListener = jest.fn();
 const mockPlatformStartup = jest.fn<Promise<void>, []>(async () => undefined);
 const mockSetupExtensionAlertsPoller = jest.fn<Promise<void>, []>(async () => undefined);
 const mockHandleExtensionAlertsAlarm = jest.fn<Promise<void>, []>(async () => undefined);
+const mockInstallExtensionBackgroundAlertsSigner = jest.fn();
 const mockGetSyncMemoryNotificationTarget = jest.fn<unknown, [string]>(() => null);
 const mockResolveExtensionAlertClickRoute = jest.fn<Promise<string>, [string]>(async () => '/alerts');
 const mockHandleExtensionNotificationButtonClick = jest.fn<Promise<string | null>, [string, number]>(async () => null);
@@ -46,6 +47,7 @@ jest.mock('lib/extension/alerts-poller', () => ({
   EXTENSION_ALERTS_ALARM_NAME: 'miden-alerts-poll',
   setupExtensionAlertsPoller: () => mockSetupExtensionAlertsPoller(),
   handleExtensionAlertsAlarm: () => mockHandleExtensionAlertsAlarm(),
+  installExtensionBackgroundAlertsSigner: () => mockInstallExtensionBackgroundAlertsSigner(),
   getSyncMemoryNotificationTarget: (notificationId: string) => mockGetSyncMemoryNotificationTarget(notificationId),
   resolveExtensionAlertClickRoute: (notificationId: string) => mockResolveExtensionAlertClickRoute(notificationId),
   handleExtensionNotificationButtonClick: (notificationId: string, buttonIndex: number) =>
@@ -155,6 +157,7 @@ const loadBackground = (opts: { target?: string; chrome?: any } = {}): Polyfill 
   mockRegisterChromeUpdateListener.mockClear();
   mockSetupExtensionAlertsPoller.mockClear();
   mockHandleExtensionAlertsAlarm.mockClear();
+  mockInstallExtensionBackgroundAlertsSigner.mockClear();
   mockGetSyncMemoryNotificationTarget.mockReset().mockReturnValue(null);
   mockResolveExtensionAlertClickRoute.mockReset().mockResolvedValue('/alerts');
   mockHandleExtensionNotificationButtonClick.mockReset().mockResolvedValue(null);

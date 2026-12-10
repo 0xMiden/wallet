@@ -10,6 +10,7 @@ import {
   getSyncMemoryNotificationTarget,
   handleExtensionAlertsAlarm,
   handleExtensionNotificationButtonClick,
+  installExtensionBackgroundAlertsSigner,
   resolveExtensionAlertClickRoute,
   setupExtensionAlertsPoller,
   syncExtensionBadgeFromStore
@@ -25,6 +26,7 @@ import { registerChromeUpdateListener } from 'lib/update/chrome';
 // background-entry.ts (the actual SW entry point) before this module loads.
 
 if (process.env.TARGET_BROWSER === 'chrome') registerChromeUpdateListener();
+installExtensionBackgroundAlertsSigner();
 
 // A real browser/profile cold-start (NOT an SW idle-wake) means any transaction
 // an earlier browser session left in `GeneratingTransaction` was orphaned when

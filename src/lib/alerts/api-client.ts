@@ -357,6 +357,13 @@ function mergeAbortSignals(
   };
 }
 
+let configuredSharedSigner: AlertsVaultSigner | null = null;
+
+/** Overrides the vault signer used by `sharedAlertsApiClient` (e.g. direct Actions in MV3 SW). */
+export function setAlertsVaultSigner(signer: AlertsVaultSigner | null): void {
+  configuredSharedSigner = signer;
+}
+
 export class AlertsApiClient {
   private accessToken: string | null = null;
   private tokenExpiresAtMs = 0;
@@ -375,7 +382,7 @@ export class AlertsApiClient {
   ) {}
 
   private get signer(): AlertsVaultSigner {
-    return this.deps.signer ?? createIntercomAlertsVaultSigner();
+    return this.deps.signer ?? configuredSharedSigner ?? createIntercomAlertsVaultSigner();
   }
 
   private get fetchFn(): typeof fetch {

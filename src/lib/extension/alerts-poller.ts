@@ -1,6 +1,12 @@
 import browser from 'webextension-polyfill';
 
-import { decryptRemoteAlertPayload, isRemoteAlertsEligible, sharedAlertsApiClient } from 'lib/alerts/api-client';
+import {
+  decryptRemoteAlertPayload,
+  isRemoteAlertsEligible,
+  setAlertsVaultSigner,
+  sharedAlertsApiClient,
+  type AlertsVaultSigner
+} from 'lib/alerts/api-client';
 import { ALERTS_EXTENSION_POLLER_STATE_KEY, ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
 import {
@@ -252,7 +258,35 @@ export function registerExtensionAlertsBridge(): void {
   });
 }
 
+/** Creates an AlertsVaultSigner backed directly by background Actions (MV3 service-worker realm). */
+export function createBackgroundActionsAlertsVaultSigner(): AlertsVaultSigner {
+  return {
+    async getPublicKey() {
+      const { getAlertsPublicKey } = await import('lib/miden/back/actions');
+      return getAlertsPublicKey();
+    },
+    async signLogin(message: string) {
+      const { signAlertsLogin } = await import('lib/miden/back/actions');
+      return signAlertsLogin(message);
+    },
+    async getE2eePublicKey() {
+      const { getAlertsE2eePublicKey } = await import('lib/miden/back/actions');
+      return getAlertsE2eePublicKey();
+    },
+    async decryptEnvelope(envelopeB64Url, context) {
+      const { decryptAlertEnvelope } = await import('lib/miden/back/actions');
+      return decryptAlertEnvelope(envelopeB64Url, context);
+    }
+  };
+}
+
+/** Installs the direct Actions signer for MV3 service-worker background callers. */
+export function installExtensionBackgroundAlertsSigner(): void {
+  setAlertsVaultSigner(createBackgroundActionsAlertsVaultSigner());
+}
+
 export async function setupExtensionAlertsPoller(): Promise<void> {
+  installExtensionBackgroundAlertsSigner();
   registerExtensionAlertsBridge();
   await syncExtensionBadgeFromStore();
   try {
@@ -347,6 +381,7 @@ export async function handleExtensionNotificationButtonClick(
 }
 
 export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }> {
+  installExtensionBackgroundAlertsSigner();
   registerExtensionAlertsBridge();
   const store = useAlertsStore.getState();
   if (!store.hydrated) {
@@ -399,4 +434,5 @@ export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }>
 export function resetExtensionAlertsForTests(): void {
   memoryTargets.clear();
   bridgeRegistered = false;
+  setAlertsVaultSigner(null);
 }

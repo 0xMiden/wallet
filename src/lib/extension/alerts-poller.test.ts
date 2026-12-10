@@ -4,6 +4,7 @@ import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import {
+  createBackgroundActionsAlertsVaultSigner,
   EXTENSION_ALERTS_ALARM_NAME,
   getSyncMemoryNotificationTarget,
   handleExtensionAlertsAlarm,
@@ -54,14 +55,39 @@ jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: jest.fn()
 }));
 
-const mockDecryptRemote = jest.fn(async () => null as Record<string, unknown> | null);
+const actualApiClient = jest.requireActual('lib/alerts/api-client') as typeof import('lib/alerts/api-client');
+const mockDecryptRemote = jest.fn((...args: unknown[]) =>
+  actualApiClient.decryptRemoteAlertPayload(
+    ...(args as Parameters<typeof actualApiClient.decryptRemoteAlertPayload>)
+  )
+);
 jest.mock('lib/alerts/api-client', () => ({
   ...jest.requireActual('lib/alerts/api-client'),
   decryptRemoteAlertPayload: (...args: unknown[]) => (mockDecryptRemote as (...a: unknown[]) => unknown)(...args)
 }));
 
+const mockGetAlertsPublicKey = jest.fn(async () => null as string | null);
+const mockSignAlertsLogin = jest.fn(async (_msg: string) => null as string | null);
+const mockGetAlertsE2eePublicKey = jest.fn(async () => null as string | null);
+const mockDecryptAlertEnvelope = jest.fn(
+  async (_env: string, _ctx: { profileId: string; deviceId: string; eventId: string }) =>
+    null as Record<string, unknown> | null
+);
+const mockIntercomRequest = jest.fn(async () => {
+  throw new Error('Frontend IntercomClient must not be called from MV3 background poller');
+});
+
+jest.mock('lib/store', () => ({
+  getIntercom: () => ({ request: mockIntercomRequest })
+}));
+
 jest.mock('lib/miden/back/actions', () => ({
-  registerAlertsLockListener: () => () => {}
+  registerAlertsLockListener: () => () => {},
+  getAlertsPublicKey: () => mockGetAlertsPublicKey(),
+  signAlertsLogin: (msg: string) => mockSignAlertsLogin(msg),
+  getAlertsE2eePublicKey: () => mockGetAlertsE2eePublicKey(),
+  decryptAlertEnvelope: (env: string, ctx: { profileId: string; deviceId: string; eventId: string }) =>
+    mockDecryptAlertEnvelope(env, ctx)
 }));
 
 describe('extension MV3 alerts poller & notification action router', () => {
@@ -577,5 +603,86 @@ describe('extension MV3 alerts poller & notification action router', () => {
     });
     await (syncExtensionBadgeFromStore as (accountPublicKey?: string) => Promise<void>)();
     expect(mockBadgeText).toHaveBeenLastCalledWith({ text: '2' });
+  });
+
+  it('authenticates and decrypts E2EE inbox alerts in handleExtensionAlertsAlarm via direct Actions without IntercomClient', async () => {
+    sharedAlertsApiClient.clearSession();
+    useAlertsStore.setState({
+      hydrated: true,
+      preferences: { ...useAlertsStore.getState().preferences, enabled: true, remotePushOptIn: true },
+      remoteSyncState: {
+        profileRegistered: true,
+        deviceId: 'dev_bg_direct_1',
+        registeredAccountPublicKey: 'pk_bg_1'
+      }
+    });
+    mockStorage.set('wallet_alerts_device_id:v1', 'dev_bg_direct_1');
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
+      status: 'ready',
+      network: 'mainnet',
+      lastFetch: null,
+      derived: null,
+      config: {
+        features: { alertsPush: true },
+        alerts: { serviceUrl: 'https://alerts.example', platforms: { extension: true } }
+      }
+    } as any);
+
+    mockGetAlertsPublicKey.mockResolvedValueOnce('02bg_pub_hex');
+    mockSignAlertsLogin.mockResolvedValueOnce('bg_sig_hex');
+    mockGetAlertsE2eePublicKey.mockResolvedValueOnce('bg_e2ee_pub');
+    mockDecryptAlertEnvelope.mockResolvedValueOnce({
+      detailedTitle: 'Decrypted via Actions',
+      detailedBody: 'Direct SW decrypt',
+      route: '/perps/position/ETH?action=add-margin'
+    });
+
+    const origFetch = globalThis.fetch;
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'bg_n1' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ accessToken: 'bg_jwt_1', expiresIn: 3600, profileId: 'prof_bg' })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            profileId: 'prof_bg',
+            items: [
+              {
+                id: 'evt_bg_1',
+                kind: 'perps_margin_health',
+                category: 'perps',
+                severity: 'urgent',
+                redactedTitle: 'Bread Alert',
+                redactedBody: 'Open Bread',
+                e2eeEnvelope: 'env_bg_1'
+              }
+            ]
+          })
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      const result = await handleExtensionAlertsAlarm();
+      expect(result).toEqual({ fetched: 1 });
+      expect(mockIntercomRequest).not.toHaveBeenCalled();
+      expect(mockGetAlertsPublicKey).toHaveBeenCalledTimes(1);
+      expect(mockSignAlertsLogin).toHaveBeenCalledTimes(1);
+      expect(mockDecryptAlertEnvelope).toHaveBeenCalledWith('env_bg_1', {
+        profileId: 'prof_bg',
+        deviceId: 'dev_bg_direct_1',
+        eventId: 'evt_bg_1'
+      });
+      await expect(createBackgroundActionsAlertsVaultSigner().getE2eePublicKey()).resolves.toBe('bg_e2ee_pub');
+    } finally {
+      globalThis.fetch = origFetch;
+      sharedAlertsApiClient.clearSession();
+    }
   });
 });
