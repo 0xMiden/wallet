@@ -105,12 +105,36 @@ describe('extension MV3 alerts poller & notification action router', () => {
     delete (globalThis as any).chrome;
   });
 
-  function enableRemoteInbox() {
+  const remoteInboxResponse = {
+    profileId: 'profile_poll_race',
+    items: [
+      {
+        id: 'evt_poll_race',
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: 'Bread Alert',
+        redactedBody: 'Open Bread'
+      } as const
+    ]
+  };
+
+  function enableRemoteInbox(persisted = false) {
+    const remoteSyncState = {
+      profileRegistered: true,
+      deviceId: 'dev_poll_race',
+      registeredAccountPublicKey: 'pk_poll_race',
+      registrationId: 'reg_poll_race'
+    };
     useAlertsStore.setState(state => ({
       hydrated: true,
       preferences: { ...state.preferences, enabled: true, remotePushOptIn: true },
-      remoteSyncState: { profileRegistered: true, deviceId: 'dev_poll_race', registeredAccountPublicKey: 'pk_poll_race' }
+      remoteSyncState
     }));
+    if (persisted) {
+      const { preferences } = useAlertsStore.getState();
+      mockStorage.set(ALERTS_STORE_STORAGE_KEY, { version: 1, preferences, remoteSyncState });
+    }
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
       status: 'ready',
       network: 'mainnet',
@@ -144,6 +168,94 @@ describe('extension MV3 alerts poller & notification action router', () => {
     expect(EXTENSION_ALERTS_ALARM_NAME).toBe('miden-alerts-poll');
     useAlertsStore.setState({ hydrated: true });
     expect(await handleExtensionAlertsAlarm()).toEqual({ fetched: 0 });
+  });
+
+  it.each([
+    { transition: 'invalidated', registration: { profileRegistered: false, registrationId: undefined } },
+    { transition: 'replaced for the same device', registration: { registrationId: 'reg_replacement' } }
+  ])('discards the inbox response when registration is $transition during fetch', async ({ registration }) => {
+    enableRemoteInbox(true);
+    const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockImplementationOnce(async () => {
+      await Promise.resolve();
+      useAlertsStore.getState().setRemoteSyncState(registration);
+      return remoteInboxResponse;
+    });
+    const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValueOnce(true);
+
+    try {
+      const { fetched } = await handleExtensionAlertsAlarm();
+      const inbox = Object.values(useAlertsStore.getState().inboxByScope).flat();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect({ fetched, inbox, notifications: mockNotifCreate.mock.calls.length, acks: ackSpy.mock.calls.length }).toEqual({
+        fetched: 0,
+        inbox: [],
+        notifications: 0,
+        acks: 0
+      });
+    } finally {
+      ackSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('suppresses Chrome notification creation when consent is revoked during target storage', async () => {
+    enableRemoteInbox(true);
+    const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce(remoteInboxResponse);
+    const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValueOnce(true);
+    const originalWrite = mockWriteStorage.getMockImplementation();
+    let revokedDuringTargetWrite = false;
+    mockWriteStorage.mockImplementation(async items => {
+      if (ALERTS_EXTENSION_POLLER_STATE_KEY in items && !revokedDuringTargetWrite) {
+        await Promise.resolve();
+        revokedDuringTargetWrite = true;
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+      }
+      await originalWrite?.(items);
+    });
+
+    try {
+      await handleExtensionAlertsAlarm();
+      expect(revokedDuringTargetWrite).toBe(true);
+      expect(useAlertsStore.getState().preferences.remotePushOptIn).toBe(false);
+      expect(ackSpy).not.toHaveBeenCalled();
+      expect(mockNotifCreate).not.toHaveBeenCalled();
+    } finally {
+      if (originalWrite) mockWriteStorage.mockImplementation(originalWrite);
+      ackSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('acknowledges a durably stored inbox redelivery without showing the notification again', async () => {
+    enableRemoteInbox(true);
+    const fetchSpy = jest
+      .spyOn(sharedAlertsApiClient, 'fetchInbox')
+      .mockResolvedValueOnce(remoteInboxResponse)
+      .mockResolvedValueOnce(remoteInboxResponse);
+    const ackSpy = jest
+      .spyOn(sharedAlertsApiClient, 'ackInbox')
+      .mockRejectedValueOnce(new Error('Inbox acknowledgement unavailable'))
+      .mockResolvedValueOnce(true);
+
+    try {
+      await handleExtensionAlertsAlarm();
+      const saved = mockStorage.get(ALERTS_STORE_STORAGE_KEY) as {
+        inboxByScope: Record<string, Array<{ id: string }>>;
+      };
+      const ids = remoteInboxResponse.items.map(item => item.id);
+      expect(Object.values(saved.inboxByScope).flat().map(item => item.id)).toEqual(ids);
+      expect(ackSpy).toHaveBeenCalledTimes(1);
+      expect(mockNotifCreate).toHaveBeenCalledTimes(1);
+
+      await handleExtensionAlertsAlarm();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(ackSpy).toHaveBeenCalledTimes(2);
+      expect(ackSpy).toHaveBeenLastCalledWith(expect.anything(), ids);
+      expect(mockNotifCreate).toHaveBeenCalledTimes(1);
+    } finally {
+      ackSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
   });
 
   it('discards a fetched inbox alert when consent is revoked during envelope decryption', async () => {

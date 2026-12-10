@@ -4025,6 +4025,19 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       expect(readRuleIds()).toEqual([{ rule_id: 'r_current' }]);
     });
 
+    it('rejects a missing registration before checking its retained snapshot watermark', async () => {
+      const { auth, rule } = await setupRule();
+      const sync = (snapshotRevision: number) =>
+        req('PUT', '/v1/rules/sync', { deviceId, snapshotRevision, rules: [rule] }, auth.accessToken);
+      expect((await sync(5)).status).toBe(200);
+      expect((await req('DELETE', `/v1/devices/${deviceId}`, undefined, auth.accessToken)).status).toBe(200);
+
+      const expired = await sync(4);
+      expect(expired.status).toBe(400);
+      expect(expired.json).toMatchObject({ error: 'invalid_device_id' });
+      expect(d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ?').all(auth.profileId)).toEqual([]);
+    });
+
     it('keeps watches omitted from a snapshot whose burner membership is still loading', async () => {
       const { auth, rule } = await setupRule();
       const omitted = { ...rule, id: 'r_omitted' };
@@ -4052,6 +4065,53 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       expect(partial.status).toBe(200);
       const rows = d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ? ORDER BY rule_id').all(auth.profileId);
       expect(rows).toEqual([{ rule_id: rule.id }, { rule_id: watch.id }]);
+    });
+
+    it('removes disabled Perps watches while an incomplete Predictions snapshot preserves its watches', async () => {
+      const { auth, rule } = await setupRule();
+      const perps = {
+        id: 'watch_perps_revoked',
+        kind: 'perps_fill',
+        category: 'perps',
+        network: 'mainnet',
+        status: 'active',
+        params: { burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+        clientRevision: 1,
+        armRevision: 20
+      };
+      const predictions = {
+        ...perps,
+        id: 'watch_predictions_incomplete',
+        kind: 'prediction_fill',
+        category: 'predictions',
+        params: { venue: 'hyperliquid-hip4', burnerAddress: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }
+      };
+      const readIds = () =>
+        d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ? ORDER BY rule_id').all(auth.profileId);
+
+      const complete = await req(
+        'PUT',
+        '/v1/rules/sync',
+        { deviceId, snapshotRevision: 2, rules: [rule, perps, predictions] },
+        auth.accessToken
+      );
+      expect(complete.status).toBe(200);
+      expect(readIds()).toEqual([{ rule_id: rule.id }, { rule_id: perps.id }, { rule_id: predictions.id }]);
+
+      const partial = await req(
+        'PUT',
+        '/v1/rules/sync',
+        {
+          deviceId,
+          snapshotRevision: 3,
+          watchSnapshotComplete: false,
+          incompleteWatchCategories: ['predictions'],
+          rules: [rule]
+        },
+        auth.accessToken
+      );
+      expect(partial.status).toBe(200);
+      expect(readIds()).toEqual([{ rule_id: rule.id }, { rule_id: predictions.id }]);
     });
 
     it('returns the fired arm revision with the inbox event', async () => {
