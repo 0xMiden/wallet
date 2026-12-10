@@ -105,4 +105,89 @@ describe('CommandPalette', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
   });
+
+  it('keeps the selected result when a live market moves it down', () => {
+    const onOpenChange = jest.fn();
+    const palette = () => (
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={onOpenChange} container={null} />
+      </Dialog.Root>
+    );
+    const catalog = useMarketsCatalog();
+    jest.mocked(useMarketsCatalog).mockReturnValue({ ...catalog, perpsAvailable: false });
+    const { rerender } = render(palette());
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+    const option = screen.getByRole('option', { name: /Ethereum/ });
+    const scrollIntoView = jest.fn();
+    option.scrollIntoView = scrollIntoView;
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    jest.mocked(useMarketsCatalog).mockReturnValue(catalog);
+    rerender(palette());
+
+    expect(screen.getByRole('option', { name: /marketsPerpTicker/ })).toBeVisible();
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', option.id);
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/token-detail/faucet-eth?from=markets');
+  });
+
+  it('does not navigate when the selected result disappears', () => {
+    const onOpenChange = jest.fn();
+    const palette = () => (
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={onOpenChange} container={null} />
+      </Dialog.Root>
+    );
+    const { rerender } = render(palette());
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('marketsPerpTicker');
+
+    const catalog = useMarketsCatalog();
+    jest.mocked(useMarketsCatalog).mockReturnValue({ ...catalog, perpsAvailable: false });
+    rerender(palette());
+
+    expect(screen.getByRole('option', { name: /Ethereum/ })).toBeVisible();
+    expect(screen.queryByRole('option', { selected: true })).not.toBeInTheDocument();
+    expect(input).not.toHaveAttribute('aria-activedescendant');
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('Enter with no arrow opens the first market hit', () => {
+    const onOpenChange = jest.fn();
+    render(
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={onOpenChange} container={null} />
+      </Dialog.Root>
+    );
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
+  });
+
+  it('ArrowUp with no arrow highlights Ethereum and opens its token', () => {
+    const onOpenChange = jest.fn();
+    render(
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={onOpenChange} container={null} />
+      </Dialog.Root>
+    );
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(screen.getByRole('option', { name: /Ethereum/ })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/token-detail/faucet-eth?from=markets');
+  });
 });
