@@ -54,6 +54,7 @@ import {
   planDepositAddressLegs,
   relayedBatchFacts,
   relayFeeCapMicros,
+  relayFeeCheckApplies,
   relayFeeVerdict,
   type DepositAddressLeg,
   type RelayChains,
@@ -280,7 +281,7 @@ test('bridges one inbound leg of each relay route through the deposit address', 
       // A refused fee leaves the funds at the address with no batch. On Ethereum the job asks for the fee again;
       // elsewhere the screen cannot tell a refused fee from another failure.
       let refused = false;
-      if (shown === 'failed' && left >= typed && state.route === 'agglayer') {
+      if (shown === 'failed' && left >= typed && relayFeeCheckApplies(state.route, relay.mode)) {
         refused = await agglayerFeeCheck(state.chainId).then(
           check => check.verdict !== 'within',
           () => false
@@ -465,11 +466,11 @@ test('bridges one inbound leg of each relay route through the deposit address', 
       skip('the loss allowance left does not cover the worst case of the leg');
       continue;
     }
-    if (leg.route === 'agglayer') {
+    if (relayFeeCheckApplies(leg.route, relay.mode)) {
       try {
         const check = await agglayerFeeCheck(leg.chainId);
         entry.feeCap = check.report;
-        if (relay.mode === 'deduct' && check.verdict !== 'within') {
+        if (check.verdict !== 'within') {
           // Named, not failed: the relay fee of tonight's batch is at or near the limit, so nothing is sent.
           entry.outcome = 'relay-fee-refused';
           record();

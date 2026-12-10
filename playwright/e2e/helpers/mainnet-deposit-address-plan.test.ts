@@ -24,6 +24,7 @@ import {
   planDepositAddressLegs,
   relayedBatchFacts,
   relayFeeCapMicros,
+  relayFeeCheckApplies,
   relayFeeVerdict,
   type RelayLog
 } from './mainnet-deposit-address-plan';
@@ -235,6 +236,14 @@ describe('planDepositAddressLegs', () => {
 });
 
 describe('the relay fee limit', () => {
+  it('is analysed only for an AggLayer leg of a relay that charges a fee', () => {
+    // A sponsor-mode relay answers POST /v1/estimate with 400 fee_not_needed, so asking it would skip the leg.
+    expect(relayFeeCheckApplies('agglayer', 'deduct')).toBe(true);
+    expect(relayFeeCheckApplies('agglayer', 'sponsor')).toBe(false);
+    expect(relayFeeCheckApplies('epoch', 'deduct')).toBe(false);
+    expect(relayFeeCheckApplies('usdcx', 'sponsor')).toBe(false);
+  });
+
   it('takes 0.50 USD on Ethereum and 0.05 USD elsewhere', () => {
     expect(relayFeeCapMicros(1)).toBe(500_000n);
     expect(relayFeeCapMicros(8453)).toBe(50_000n);

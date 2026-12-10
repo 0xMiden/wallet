@@ -281,6 +281,14 @@ export interface RelayFeeAnalysis {
   verdict: RelayFeeVerdict;
 }
 
+/**
+ * Whether the job analyses the relay fee limit of a leg: an AggLayer leg of a relay that charges a fee. A sponsor-mode
+ * relay refuses `POST /v1/estimate` with `fee_not_needed`.
+ */
+export function relayFeeCheckApplies(route: DepositAddressRoute, mode: RelayMode): boolean {
+  return route === 'agglayer' && mode === 'deduct';
+}
+
 /** The verdict on a relay fee in fee-token base units against the chain's limit. */
 export function relayFeeVerdict(args: {
   fee: bigint;
