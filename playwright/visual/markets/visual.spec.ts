@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 
 import { completePerpsOnboarding } from '../../e2e/helpers/perps-onboarding';
+import { completePredictionsOnboarding } from '../../e2e/helpers/predictions-onboarding';
 
 import { collectScreenAudit, installClsObserver, markClsPhase, type ScreenAuditReport } from './a11y-audit';
 
@@ -43,6 +44,37 @@ test('waits for late Perps onboarding on a fresh burner', async ({ page }) => {
   `);
   await completePerpsOnboarding(page);
   await expect(page.getByTestId('perps-action-deposit'), 'late Perps onboarding accepted').toBeEnabled({
+    timeout: 2_000
+  });
+});
+
+test('waits for late Predictions onboarding on a fresh burner', async ({ page }) => {
+  await page.setContent(`
+    <main data-testid="predictions-root" data-address="0x1111111111111111111111111111111111111111">
+      <button data-testid="predictions-deposit-btn">Deposit before snapshot</button>
+    </main>
+    <script>
+      const root = document.querySelector('main');
+      setTimeout(() => {
+        root.dataset.settled = 'true';
+        root.innerHTML = '<button data-testid="predictions-enable-trigger">Enable</button>';
+        root.firstElementChild.onclick = () => {
+          root.innerHTML = '<div data-testid="predictions-onboarding">' +
+            '<button data-testid="predictions-onboarding-consent">Consent</button>' +
+            '<button data-testid="predictions-onboarding-continue" disabled>Continue</button></div>';
+          const consent = root.querySelector('[data-testid="predictions-onboarding-consent"]');
+          const submit = root.querySelector('[data-testid="predictions-onboarding-continue"]');
+          consent.onclick = () => { submit.disabled = false; };
+          submit.onclick = () => {
+            root.innerHTML = '<button data-testid="predictions-deposit-btn">Deposit</button>';
+          };
+        };
+      }, 1_000);
+    </script>
+  `);
+  await completePredictionsOnboarding(page);
+  await expect(page.getByTestId('predictions-root')).toHaveAttribute('data-settled', 'true', { timeout: 2_000 });
+  await expect(page.getByTestId('predictions-deposit-btn'), 'late Predictions onboarding accepted').toBeEnabled({
     timeout: 2_000
   });
 });
