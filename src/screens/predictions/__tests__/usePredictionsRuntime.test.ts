@@ -845,4 +845,41 @@ describe('usePredictionsRuntime', () => {
       jest.useRealTimers();
     }
   });
+
+  it('reuses one shared PredictionVenueClient without WS teardown across parent/child Pulse and Predictions handoffs', async () => {
+    mockDispose = jest.fn();
+    const hydratePrefsSpy = jest.spyOn(usePredictionsStore.getState(), 'hydratePrefs');
+    try {
+      const HandoffHarness = ({ showChild }: { showChild: boolean }) => {
+        const parent = usePredictionsRuntime({ active: !showChild, publicOnly: true, skipAlerts: true });
+        const child = usePredictionsRuntime({ active: showChild });
+        return { parent, child };
+      };
+
+      const { rerender, unmount } = renderHook(({ showChild }) => HandoffHarness({ showChild }), {
+        initialProps: { showChild: false }
+      });
+
+      await waitFor(() => expect(mockCreateVenueClient).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+      expect(mockDispose).not.toHaveBeenCalled();
+
+      rerender({ showChild: true });
+      await waitFor(() => expect(hydratePrefsSpy).toHaveBeenCalledTimes(1));
+      expect(mockCreateVenueClient).toHaveBeenCalledTimes(1);
+      expect(mockDispose).not.toHaveBeenCalled();
+
+      rerender({ showChild: false });
+      await Promise.resolve();
+      expect(mockCreateVenueClient).toHaveBeenCalledTimes(1);
+      expect(mockDispose).not.toHaveBeenCalled();
+      expect(hydratePrefsSpy).toHaveBeenCalledTimes(1);
+
+      unmount();
+      await Promise.resolve();
+      expect(mockDispose).toHaveBeenCalledTimes(1);
+    } finally {
+      hydratePrefsSpy.mockRestore();
+    }
+  });
 });

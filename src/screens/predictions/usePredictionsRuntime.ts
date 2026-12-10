@@ -43,7 +43,8 @@ interface InFlightSnapshotEntry {
 interface SharedVenueClientEntry {
   key: string;
   client: PredictionVenueClient;
-  refCount: number;
+  activeLeases: Set<symbol>;
+  handoffHolders: Set<symbol>;
   pollerRefCount: number;
   privatePollerRefCount: number;
   pollerAccountKey: string | null;
@@ -84,6 +85,8 @@ function disposeVenueClient(client: PredictionVenueClient): void {
 function disposeSharedVenueEntry(entry: SharedVenueClientEntry): void {
   if (entry.disposed) return;
   entry.disposed = true;
+  entry.activeLeases.clear();
+  entry.handoffHolders.clear();
   if (entry.pollerTimer !== null) {
     clearInterval(entry.pollerTimer);
     entry.pollerTimer = null;
@@ -203,8 +206,10 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
   const burnersKey = useMemo(() => burners.map(b => `${b.index}:${b.address.toLowerCase()}`).join(','), [burners]);
 
   const [entryRevision, setEntryRevision] = useState(0);
+  const [committedEntry, setCommittedEntry] = useState<SharedVenueClientEntry | null>(null);
   const [, setMarketsStatusTick] = useState(0);
   const pollerTokenRef = useRef(Symbol('predictions-poller'));
+  const holderToken = pollerTokenRef.current;
   const prevAccountRef = useRef(accountPublicKey);
   const [burnersListedAccount, setBurnersListedAccount] = useState<string | null>(() => accountPublicKey || null);
   const burnersReadyForAccount =
@@ -228,39 +233,29 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
     (Boolean(accountPublicKey) || publicOnly) &&
     (!publicOnly || canOpenPredictions);
   const venueKey = canUseVenue ? `${venueId}|${apiUrl}|${wsUrl}` : null;
-  const venueEntry = useMemo(() => {
+  const liveExistingEntry = useMemo(() => {
     if (!venueKey) return null;
     const existing = sharedVenueClients.get(venueKey);
-    if (existing && !existing.disposed) return existing;
-    const created: SharedVenueClientEntry = {
-      key: venueKey,
-      client: createPredictionVenueClient(venueId, {
-        apiUrl,
-        wsUrl,
-        signer: buildWalletPredictionsSigner(),
-        onWsStatusChange: status => usePredictionsStore.getState().setWsStatus(status),
-        onWsStaleChange: stale => usePredictionsStore.getState().setFeedStale(stale)
-      }),
-      refCount: 0,
-      pollerRefCount: 0,
-      privatePollerRefCount: 0,
-      pollerAccountKey: null,
-      pollerTimer: null,
-      pollerCallbacks: new Map(),
-      marketsLoading: usePredictionsStore.getState().markets.length === 0,
-      marketsError: false,
-      marketsFetchInFlight: null,
-      marketsStatusListeners: new Set(),
-      snapshotInFlight: new Map(),
-      snapshotGen: new Map(),
-      hydratedBurnersAccount: null,
-      hydratedBurnersKey: null,
-      disposed: false
+    if (existing && !existing.disposed) {
+      existing.handoffHolders.add(holderToken);
+      return existing;
+    }
+    return null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- entryRevision forces re-evaluation after resetOnLock
+  }, [entryRevision, holderToken, venueKey]);
+
+  useEffect(() => {
+    return () => {
+      liveExistingEntry?.handoffHolders.delete(holderToken);
     };
-    sharedVenueClients.set(venueKey, created);
-    return created;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- entryRevision forces re-acquisition after disposal/reset
-  }, [apiUrl, entryRevision, venueId, venueKey, wsUrl]);
+  }, [holderToken, liveExistingEntry]);
+
+  const venueEntry =
+    venueKey === null
+      ? null
+      : committedEntry && !committedEntry.disposed && committedEntry.key === venueKey
+        ? committedEntry
+        : liveExistingEntry;
   const venueClient = venueEntry?.client ?? null;
 
   useEffect(() => {
@@ -540,21 +535,62 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
     }
   }, [markets.length, venueEntry]);
 
-  // Ref-counted shared venue client & WS lifecycle across stacked Predictions routes
+  // Commit-phase shared venue client allocation & WS lifecycle with same-commit parent/child handoff retention
   useEffect(() => {
-    if (!venueEntry) return undefined;
-    if (venueEntry.disposed) {
-      setEntryRevision(rev => rev + 1);
+    if (!venueKey) {
+      setCommittedEntry(prev => (prev === null ? prev : null));
       return undefined;
     }
-    venueEntry.refCount += 1;
+    let entry = sharedVenueClients.get(venueKey);
+    if (!entry || entry.disposed) {
+      entry = {
+        key: venueKey,
+        client: createPredictionVenueClient(venueId, {
+          apiUrl,
+          wsUrl,
+          signer: buildWalletPredictionsSigner(),
+          onWsStatusChange: status => usePredictionsStore.getState().setWsStatus(status),
+          onWsStaleChange: stale => usePredictionsStore.getState().setFeedStale(stale)
+        }),
+        activeLeases: new Set<symbol>(),
+        handoffHolders: new Set<symbol>(),
+        pollerRefCount: 0,
+        privatePollerRefCount: 0,
+        pollerAccountKey: null,
+        pollerTimer: null,
+        pollerCallbacks: new Map(),
+        marketsLoading: usePredictionsStore.getState().markets.length === 0,
+        marketsError: false,
+        marketsFetchInFlight: null,
+        marketsStatusListeners: new Set(),
+        snapshotInFlight: new Map(),
+        snapshotGen: new Map(),
+        hydratedBurnersAccount: null,
+        hydratedBurnersKey: null,
+        disposed: false
+      };
+      sharedVenueClients.set(venueKey, entry);
+    }
+    const leasedEntry = entry;
+    leasedEntry.handoffHolders.delete(holderToken);
+    leasedEntry.activeLeases.add(holderToken);
+    setCommittedEntry(prev => (prev === leasedEntry ? prev : leasedEntry));
     return () => {
-      venueEntry.refCount = Math.max(0, venueEntry.refCount - 1);
-      if (venueEntry.refCount === 0) {
-        disposeSharedVenueEntry(venueEntry);
+      leasedEntry.handoffHolders.delete(holderToken);
+      leasedEntry.activeLeases.delete(holderToken);
+      if (leasedEntry.activeLeases.size === 0 && !leasedEntry.disposed) {
+        if (leasedEntry.handoffHolders.size > 0) {
+          queueMicrotask(() => {
+            if (leasedEntry.activeLeases.size === 0 && !leasedEntry.disposed) {
+              disposeSharedVenueEntry(leasedEntry);
+            }
+          });
+        } else {
+          disposeSharedVenueEntry(leasedEntry);
+        }
       }
     };
-  }, [venueEntry]);
+  }, [apiUrl, entryRevision, holderToken, venueId, venueKey, wsUrl]);
 
   // Single initial markets fetch + shared 15s poller while >= 1 active Predictions screen is visible
   useEffect(() => {
