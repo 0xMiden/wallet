@@ -36,7 +36,6 @@ import {
   hashPushTokenForState,
   isRemoteAlertsEligible,
   isRuleAllowedByPreferences,
-  scopeWatchRulesForDevice,
   sharedAlertsApiClient
 } from './api-client';
 import {
@@ -83,7 +82,6 @@ export function buildEffectiveSyncRules(params: {
     number,
     { holdings?: Array<{ outcomeId: number; shares: string; settled?: unknown }> }
   >;
-  deviceId?: string | null;
   watchUpdatedAt?: number;
 }): AlertRule[] {
   const {
@@ -94,7 +92,6 @@ export function buildEffectiveSyncRules(params: {
     perpsBurners,
     predictionsBurners,
     predictionsBurnerSnapshots,
-    deviceId,
     watchUpdatedAt = Math.max(1, Date.now())
   } = params;
   const out = allRules.filter(rule => isRuleAllowedByPreferences(rule, preferences));
@@ -226,7 +223,7 @@ export function buildEffectiveSyncRules(params: {
     });
   }
 
-  return deviceId ? scopeWatchRulesForDevice(out, deviceId) : out;
+  return out;
 }
 
 const OFF_TAB_POLL_INTERVAL_MS = 30_000;
@@ -460,6 +457,7 @@ export function useAlertsCoordinator(): void {
   );
 
   const prevRuleSigRef = useRef<string>('');
+  const remoteLifecycleChainRef = useRef<Promise<void>>(Promise.resolve());
   const spotPricesObservedAtRef = useRef<number>(Date.now());
   const latestPreferencesRef = useRef(preferences);
   latestPreferencesRef.current = preferences;
@@ -732,28 +730,37 @@ export function useAlertsCoordinator(): void {
 
     if (!eligible) {
       prevRuleSigRef.current = '';
-      const currentRemoteState = useAlertsStore.getState().remoteSyncState;
-      if (snapshot.status === 'ready' && currentRemoteState.profileRegistered && currentRemoteState.deviceId) {
-        const deviceId = currentRemoteState.deviceId;
-        void sharedAlertsApiClient
-          .unregisterDevice(snapshot, deviceId, platform)
-          .then(unregistered => {
-            if (!unregistered) return;
-            prevRuleSigRef.current = '';
-            sharedAlertsApiClient.clearSession();
-            useAlertsStore.getState().setRemoteSyncState({
-              profileRegistered: false,
-              deviceId: undefined,
-              pushTokenHash: undefined,
-              lastSyncedPrivacyMode: undefined,
-              lastSyncedQuietHoursJson: undefined
-            });
-          })
-          .catch(() => {});
-      }
-      return;
+      let optOutCancelled = false;
+      const optOutTask = remoteLifecycleChainRef.current.then(async () => {
+        if (optOutCancelled) return;
+        const currentRemoteState = useAlertsStore.getState().remoteSyncState;
+        if (snapshot.status === 'ready' && currentRemoteState.profileRegistered && currentRemoteState.deviceId) {
+          const deviceId = currentRemoteState.deviceId;
+          const unregistered = await sharedAlertsApiClient
+            .unregisterDevice(snapshot, deviceId, platform)
+            .catch(() => false);
+          if (!unregistered) return;
+          prevRuleSigRef.current = '';
+          sharedAlertsApiClient.clearSession();
+          useAlertsStore.getState().setRemoteSyncState({
+            profileRegistered: false,
+            deviceId: undefined,
+            pushTokenHash: undefined,
+            lastSyncedPrivacyMode: undefined,
+            lastSyncedQuietHoursJson: undefined
+          });
+        }
+      });
+      remoteLifecycleChainRef.current = optOutTask.catch(() => undefined);
+      return () => {
+        optOutCancelled = true;
+      };
     }
 
+    const liveContext = {
+      ...context,
+      resolveCurrentPreferences: () => useAlertsStore.getState().preferences
+    };
     let cancelled = false;
     let inFlight = false;
     let lastSyncAttemptAt = 0;
@@ -762,83 +769,82 @@ export function useAlertsCoordinator(): void {
       if (cancelled || inFlight) return;
       inFlight = true;
       lastSyncAttemptAt = Date.now();
-      try {
-        let effectiveToken: string | undefined;
-        if (isMobile()) {
-          const cached = mobilePushToken ?? getCachedMobilePushToken();
-          if (cached) {
-            effectiveToken = cached;
-          } else {
-            const reg = await registerForMobilePushToken().catch(() => null);
-            effectiveToken = reg?.token?.trim() || undefined;
+      const op = remoteLifecycleChainRef.current.then(async () => {
+        if (cancelled) return;
+        try {
+          let effectiveToken: string | undefined;
+          if (isMobile()) {
+            const cached = mobilePushToken ?? getCachedMobilePushToken();
+            if (cached) {
+              effectiveToken = cached;
+            } else {
+              const reg = await registerForMobilePushToken().catch(() => null);
+              effectiveToken = reg?.token?.trim() || undefined;
+            }
+            if (cancelled) return;
+          }
+          const tokenHash = effectiveToken ? hashPushTokenForState(platform, effectiveToken) : undefined;
+          const currentRemote = useAlertsStore.getState().remoteSyncState;
+          const needsRegister =
+            !currentRemote.profileRegistered ||
+            !currentRemote.deviceId ||
+            currentRemote.registeredAccountPublicKey !== accountPublicKey ||
+            currentRemote.lastSyncedPrivacyMode !== currentPreferences.privacyMode ||
+            currentRemote.lastSyncedQuietHoursJson !== quietJson ||
+            Boolean(tokenHash && currentRemote.pushTokenHash !== tokenHash);
+          if (needsRegister) {
+            await sharedAlertsApiClient.registerDevice(liveContext, {
+              platform,
+              privacyMode: currentPreferences.privacyMode,
+              quietHours: currentPreferences.quietHours,
+              accountPublicKey,
+              ...(effectiveToken ? { pushToken: effectiveToken } : {})
+            });
           }
           if (cancelled) return;
-        }
-        const tokenHash = effectiveToken ? hashPushTokenForState(platform, effectiveToken) : undefined;
-        const currentRemote = useAlertsStore.getState().remoteSyncState;
-        const needsRegister =
-          !currentRemote.profileRegistered ||
-          !currentRemote.deviceId ||
-          currentRemote.registeredAccountPublicKey !== accountPublicKey ||
-          currentRemote.lastSyncedPrivacyMode !== currentPreferences.privacyMode ||
-          currentRemote.lastSyncedQuietHoursJson !== quietJson ||
-          Boolean(tokenHash && currentRemote.pushTokenHash !== tokenHash);
-        let activeDeviceId = currentRemote.deviceId;
-        if (needsRegister) {
-          const regRes = await sharedAlertsApiClient.registerDevice(context, {
-            platform,
-            privacyMode: currentPreferences.privacyMode,
-            quietHours: currentPreferences.quietHours,
-            accountPublicKey,
-            ...(effectiveToken ? { pushToken: effectiveToken } : {})
-          });
-          activeDeviceId = regRes.deviceId ?? useAlertsStore.getState().remoteSyncState.deviceId;
-        }
-        if (cancelled) return;
-        if (needsRegister || prevRuleSigRef.current !== rulesSignature) {
-          const currentEffectiveRules = effectiveSyncRulesRef.current;
-          const rulesForSync = activeDeviceId
-            ? scopeWatchRulesForDevice(currentEffectiveRules, activeDeviceId)
-            : currentEffectiveRules;
-          await sharedAlertsApiClient.syncRules(context, rulesForSync);
-          prevRuleSigRef.current = rulesSignature;
-        }
-        if (cancelled) return;
-        const inboxRes = await sharedAlertsApiClient.fetchInbox(context);
-        if (cancelled || inboxRes.items.length === 0) return;
-        const deviceId = useAlertsStore.getState().remoteSyncState.deviceId;
-        const profileId = inboxRes.profileId ?? sharedAlertsApiClient.getProfileId();
-        const ackIds: string[] = [];
-        for (const rawItem of inboxRes.items) {
-          let decrypted: Record<string, unknown> | null = null;
-          if (rawItem.e2eeEnvelope && profileId && deviceId) {
-            decrypted = await decryptRemoteAlertPayload(rawItem.e2eeEnvelope, {
-              profileId,
-              deviceId,
-              eventId: rawItem.id
+          if (needsRegister || prevRuleSigRef.current !== rulesSignature) {
+            await sharedAlertsApiClient.syncRules(liveContext, effectiveSyncRulesRef.current);
+            prevRuleSigRef.current = rulesSignature;
+          }
+          if (cancelled) return;
+          const inboxRes = await sharedAlertsApiClient.fetchInbox(context);
+          if (cancelled || inboxRes.items.length === 0) return;
+          const deviceId = useAlertsStore.getState().remoteSyncState.deviceId;
+          const profileId = inboxRes.profileId ?? sharedAlertsApiClient.getProfileId();
+          const ackIds: string[] = [];
+          for (const rawItem of inboxRes.items) {
+            let decrypted: Record<string, unknown> | null = null;
+            if (rawItem.e2eeEnvelope && profileId && deviceId) {
+              decrypted = await decryptRemoteAlertPayload(rawItem.e2eeEnvelope, {
+                profileId,
+                deviceId,
+                eventId: rawItem.id
+              });
+            }
+            const item = ingestRemoteInboxItem(rawItem, decrypted, { accountPublicKey, network });
+            if (isDesktop()) {
+              await notifyIngestedAlertEvent(item, {
+                bypassQuietHours: true,
+                isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds'
+              });
+            }
+            ackIds.push(rawItem.id);
+          }
+          if (ackIds.length > 0 && !cancelled) {
+            await sharedAlertsApiClient.ackInbox(context, ackIds);
+          }
+        } catch (err) {
+          if (!cancelled) {
+            useAlertsStore.getState().setRemoteSyncState({
+              lastError: err instanceof Error ? err.message : 'sync_failed'
             });
           }
-          const item = ingestRemoteInboxItem(rawItem, decrypted, { accountPublicKey, network });
-          if (isDesktop()) {
-            await notifyIngestedAlertEvent(item, {
-              bypassQuietHours: true,
-              isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds'
-            });
-          }
-          ackIds.push(rawItem.id);
+        } finally {
+          inFlight = false;
         }
-        if (ackIds.length > 0 && !cancelled) {
-          await sharedAlertsApiClient.ackInbox(context, ackIds);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          useAlertsStore.getState().setRemoteSyncState({
-            lastError: err instanceof Error ? err.message : 'sync_failed'
-          });
-        }
-      } finally {
-        inFlight = false;
-      }
+      });
+      remoteLifecycleChainRef.current = op.catch(() => undefined);
+      return op;
     };
 
     const debounceTimer = setTimeout(() => {

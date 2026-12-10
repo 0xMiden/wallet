@@ -40,9 +40,15 @@ jest.mock('lib/alerts/api-client', () => ({
   }
 }));
 
+let mockPrefs: {
+  enabled: boolean;
+  remotePushOptIn: boolean;
+  privacyMode: 'private' | 'rich';
+  quietHours?: { enabled: boolean; startMin: number; endMin: number; allowUrgent: boolean; timezone: string };
+} = { enabled: true, remotePushOptIn: true, privacyMode: 'private' };
 jest.mock('lib/alerts/store', () => ({
   useAlertsStore: {
-    getState: () => ({ preferences: { enabled: true, remotePushOptIn: true, privacyMode: 'private' } })
+    getState: () => ({ preferences: mockPrefs })
   }
 }));
 
@@ -61,6 +67,7 @@ describe('platform-permissions', () => {
     (isMobile as jest.Mock).mockReturnValue(false);
     (isIOS as jest.Mock).mockReturnValue(false);
     (isAndroid as jest.Mock).mockReturnValue(false);
+    mockPrefs = { enabled: true, remotePushOptIn: true, privacyMode: 'private' };
     (Capacitor.isNativePlatform as jest.Mock).mockReturnValue(false);
     delete (globalThis as { Notification?: unknown }).Notification;
     delete (globalThis as { chrome?: unknown }).chrome;
@@ -117,15 +124,69 @@ describe('platform-permissions', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(sharedAlertsApiClient.registerDevice).toHaveBeenCalledWith(
-      expect.objectContaining({ platform: 'ios' }),
+      expect.objectContaining({
+        platform: 'ios',
+        resolveCurrentPreferences: expect.any(Function)
+      }),
       expect.objectContaining({ pushToken: 'apns_999', accountPublicKey: 'pk_mob' })
     );
+    const passedCtx = (sharedAlertsApiClient.registerDevice as jest.Mock).mock.calls.at(-1)?.[0] as {
+      resolveCurrentPreferences?: () => typeof mockPrefs;
+    };
+    mockPrefs = { ...mockPrefs, remotePushOptIn: false };
+    expect(passedCtx.resolveCurrentPreferences?.().remotePushOptIn).toBe(false);
+    mockPrefs = { ...mockPrefs, remotePushOptIn: true };
 
     // Covers empty token early-return branch cleanly
     (registerForMobilePushToken as jest.Mock).mockResolvedValueOnce({ token: '   ', supported: true });
     expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
     await Promise.resolve();
     await Promise.resolve();
+
+    // If user opts out while registerForMobilePushToken() is pending, delayed token resolution must NOT register
+    (sharedAlertsApiClient.registerDevice as jest.Mock).mockClear();
+    let resolveDelayedToken!: (v: { token: string; supported: boolean }) => void;
+    (registerForMobilePushToken as jest.Mock).mockReturnValueOnce(
+      new Promise<{ token: string; supported: boolean }>(resolve => {
+        resolveDelayedToken = resolve;
+      })
+    );
+    expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
+    mockPrefs = { ...mockPrefs, remotePushOptIn: false };
+    (isRemoteAlertsEligible as jest.Mock).mockImplementation(({ preferences }: { preferences?: typeof mockPrefs }) =>
+      Boolean(preferences?.enabled && preferences?.remotePushOptIn)
+    );
+    resolveDelayedToken({ token: 'apns_late', supported: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sharedAlertsApiClient.registerDevice).not.toHaveBeenCalled();
+
+    // If user stays opted in but changes privacyMode/quietHours while token resolves, freshPrefs are sent
+    let resolveUpdatedToken!: (v: { token: string; supported: boolean }) => void;
+    (registerForMobilePushToken as jest.Mock).mockReturnValueOnce(
+      new Promise<{ token: string; supported: boolean }>(resolve => {
+        resolveUpdatedToken = resolve;
+      })
+    );
+    mockPrefs = { enabled: true, remotePushOptIn: true, privacyMode: 'private' };
+    expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
+    mockPrefs = {
+      enabled: true,
+      remotePushOptIn: true,
+      privacyMode: 'rich',
+      quietHours: { enabled: true, startMin: 1320, endMin: 420, allowUrgent: true, timezone: 'UTC' }
+    };
+    resolveUpdatedToken({ token: 'apns_rich', supported: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sharedAlertsApiClient.registerDevice).toHaveBeenCalledWith(
+      expect.objectContaining({ platform: 'ios' }),
+      expect.objectContaining({
+        pushToken: 'apns_rich',
+        privacyMode: 'rich',
+        quietHours: { enabled: true, startMin: 1320, endMin: 420, allowUrgent: true, timezone: 'UTC' }
+      })
+    );
 
     (requestNotificationPermission as jest.Mock).mockResolvedValue(false);
     checkPermissions.mockResolvedValue({ display: 'denied' });

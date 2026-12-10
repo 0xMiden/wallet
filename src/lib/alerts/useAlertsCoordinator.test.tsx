@@ -1537,7 +1537,7 @@ describe('useAlertsCoordinator', () => {
       expect(prs2?.updatedAt).toBeGreaterThan(0);
       expect(prs2?.id).toBe(prs1?.id);
 
-      // Different deviceId yields a distinct watch rule ID (multi-device isolation)
+      // Coordinator delegates device scoping to AlertsApiClient.syncRules (single scoping boundary)
       act(() => {
         useAlertsStore.setState({
           remoteSyncState: {
@@ -1561,10 +1561,22 @@ describe('useAlertsCoordinator', () => {
       const synced3 = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{ id: string; kind: string }>;
       const prs3 = synced3.find(r => r.kind === 'prediction_settlement');
       const nt3 = synced3.find(r => r.kind === 'miden_notetag_wakeup');
-      expect(prs3?.id).not.toBe(prs1?.id);
-      expect(nt3?.id).not.toBe(nt1?.id);
-      expect(prs3?.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
-      expect(nt3?.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      expect(prs3?.id).toBe(prs1?.id);
+      expect(nt3?.id).toBe(nt1?.id);
+      expect(prs3?.id).not.toMatch(/_d[0-9a-f]{10}$/);
+      expect(nt3?.id).not.toMatch(/_d[0-9a-f]{10}$/);
+      const _unusedRejectDeviceId: Parameters<typeof import('./useAlertsCoordinator').buildEffectiveSyncRules>[0] = {
+        allRules: [],
+        preferences: useAlertsStore.getState().preferences,
+        accountPublicKey: null,
+        network: 'mainnet',
+        perpsBurners: [],
+        predictionsBurners: [],
+        predictionsBurnerSnapshots: {},
+        // @ts-expect-error deviceId was removed from buildEffectiveSyncRules (F-09)
+        deviceId: 'dev_multi_one'
+      };
+      void _unusedRejectDeviceId;
       unmount();
     } finally {
       jest.useRealTimers();
@@ -1633,6 +1645,30 @@ describe('useAlertsCoordinator', () => {
       });
       expect(mockRegisterDevice).toHaveBeenCalledTimes(2);
       expect(mockSyncRules).toHaveBeenCalledTimes(2);
+
+      // Even when unregisterDevice returns false (leaving profileRegistered: true, so needsRegister=false on re-opt-in),
+      // opt-out MUST still reset prevRuleSigRef so re-opting in forces syncRules without needing local rule changes
+      mockUnregisterDevice.mockResolvedValueOnce(false);
+      act(() => {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockUnregisterDevice).toHaveBeenCalledTimes(2);
+      expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(true);
+
+      act(() => {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(2);
+      expect(mockSyncRules).toHaveBeenCalledTimes(3);
       unmount();
     } finally {
       jest.useRealTimers();
@@ -1812,6 +1848,155 @@ describe('useAlertsCoordinator', () => {
       const rapidSynced = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{ id: string; reactivatedAt?: number }>;
       expect(rapidSynced.find(r => r.id === rule.id)?.reactivatedAt).toBe(4001);
       secondMount.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('serializes opt-out against in-flight registerDevice and opt-back-in against in-flight unregisterDevice', async () => {
+    jest.useFakeTimers();
+    try {
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'pk_inflight_race', name: 'Race' } as any
+      });
+      useAlertsStore.setState({
+        hydrated: true,
+        remoteSyncState: { profileRegistered: false, lastError: null }
+      });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+
+      let releaseRegister!: () => void;
+      const regDeferred = new Promise<void>(resolve => {
+        releaseRegister = resolve;
+      });
+      let regEnteredResolve!: () => void;
+      const regEntered = new Promise<void>(resolve => {
+        regEnteredResolve = resolve;
+      });
+
+      mockRegisterDevice.mockImplementationOnce(async () => {
+        regEnteredResolve();
+        await regDeferred;
+        const prefs = useAlertsStore.getState().preferences;
+        useAlertsStore.getState().setRemoteSyncState({
+          profileRegistered: true,
+          deviceId: 'dev_race_1',
+          registeredAccountPublicKey: 'pk_inflight_race',
+          lastSyncedPrivacyMode: prefs.privacyMode,
+          lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours)
+        });
+        return { registered: true, deviceId: 'dev_race_1' };
+      });
+
+      const { rerender, unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      await regEntered;
+
+      // Opt out BEFORE registerDevice resolves: unregister must wait cleanly, no late syncRules emitted, final profileRegistered=false
+      act(() => {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+      });
+      rerender(<CoordinatorHarness />);
+      expect(mockUnregisterDevice).not.toHaveBeenCalled();
+
+      await act(async () => {
+        releaseRegister();
+        for (let i = 0; i < 12; i++) await Promise.resolve();
+      });
+      expect(mockSyncRules).not.toHaveBeenCalled();
+      expect(mockUnregisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockUnregisterDevice).toHaveBeenCalledWith(mockSnapshot, 'dev_race_1', 'extension');
+      expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
+
+      // Now seed active registration, start unregisterDevice in-flight, then opt BACK IN before unregister resolves:
+      // opt-back-in must wait for unregister to clear profileRegistered=false, then re-register & sync cleanly
+      act(() => {
+        useAlertsStore.getState().setRemoteSyncState({
+          profileRegistered: true,
+          deviceId: 'dev_race_2',
+          registeredAccountPublicKey: 'pk_inflight_race',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
+        });
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      mockRegisterDevice.mockClear();
+      mockSyncRules.mockClear();
+      mockUnregisterDevice.mockClear();
+
+      let releaseUnreg!: () => void;
+      const unregDeferred = new Promise<void>(resolve => {
+        releaseUnreg = resolve;
+      });
+      let unregEnteredResolve!: () => void;
+      const unregEntered = new Promise<void>(resolve => {
+        unregEnteredResolve = resolve;
+      });
+      mockUnregisterDevice.mockImplementationOnce(async () => {
+        unregEnteredResolve();
+        await unregDeferred;
+        return true;
+      });
+
+      act(() => {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      await unregEntered;
+
+      // Opt back in while DELETE is still in flight
+      mockRegisterDevice.mockImplementationOnce(async () => {
+        const prefs = useAlertsStore.getState().preferences;
+        useAlertsStore.getState().setRemoteSyncState({
+          profileRegistered: true,
+          deviceId: 'dev_race_3',
+          registeredAccountPublicKey: 'pk_inflight_race',
+          lastSyncedPrivacyMode: prefs.privacyMode,
+          lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours)
+        });
+        return { registered: true, deviceId: 'dev_race_3' };
+      });
+      act(() => {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+      });
+      // Must NOT register or sync rules until pending unregister completes
+      expect(mockRegisterDevice).not.toHaveBeenCalled();
+      expect(mockSyncRules).not.toHaveBeenCalled();
+
+      await act(async () => {
+        releaseUnreg();
+        for (let i = 0; i < 16; i++) await Promise.resolve();
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockSyncRules).toHaveBeenCalledTimes(1);
+      const passedRegCtx = mockRegisterDevice.mock.calls.at(-1)?.[0] as {
+        resolveCurrentPreferences?: () => { remotePushOptIn: boolean };
+      };
+      const passedSyncCtx = mockSyncRules.mock.calls.at(-1)?.[0] as {
+        resolveCurrentPreferences?: () => { remotePushOptIn: boolean };
+      };
+      expect(passedRegCtx.resolveCurrentPreferences?.().remotePushOptIn).toBe(true);
+      expect(passedSyncCtx.resolveCurrentPreferences?.().remotePushOptIn).toBe(true);
+      expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(true);
+      expect(useAlertsStore.getState().remoteSyncState.deviceId).toBe('dev_race_3');
+      unmount();
     } finally {
       jest.useRealTimers();
     }

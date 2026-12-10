@@ -72,6 +72,9 @@ export interface RemoteAlertsEligibilityInput {
     Partial<Pick<AlertPreferences, 'burnerWatchOptIn' | 'noteTagWakeupOptIn'>>;
   platform?: PerpsPlatform;
   envOverride?: string;
+  /** Optional live preferences getter re-checked before and after serialized lifecycle requests. */
+  resolveCurrentPreferences?: () => Pick<AlertPreferences, 'enabled' | 'remotePushOptIn'> &
+    Partial<Pick<AlertPreferences, 'burnerWatchOptIn' | 'noteTagWakeupOptIn'>>;
 }
 
 export interface RegisterDeviceParams {
@@ -372,6 +375,13 @@ export class AlertsApiClient {
   private profileId: string | null = null;
   private sessionEpoch = 0;
   private lastRuleSyncAt = 0;
+  private deviceLifecycleChain: Promise<unknown> = Promise.resolve();
+
+  private runSerializedLifecycle<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.deviceLifecycleChain.then(fn, fn);
+    this.deviceLifecycleChain = next.catch(() => undefined);
+    return next;
+  }
 
   constructor(
     private readonly deps: {
@@ -574,8 +584,16 @@ export class AlertsApiClient {
     context: RemoteAlertsEligibilityInput,
     params: RegisterDeviceParams
   ): Promise<{ registered: boolean; deviceId?: string; skipped?: string }> {
+    return this.runSerializedLifecycle(() => this.performRegisterDevice(context, params));
+  }
+
+  private async performRegisterDevice(
+    context: RemoteAlertsEligibilityInput,
+    params: RegisterDeviceParams
+  ): Promise<{ registered: boolean; deviceId?: string; skipped?: string }> {
     const platform = params.platform ?? context.platform ?? detectPerpsPlatform();
-    if (!isRemoteAlertsEligible({ ...context, platform })) {
+    const activePrefs = context.resolveCurrentPreferences?.() ?? context.preferences;
+    if (!isRemoteAlertsEligible({ ...context, preferences: activePrefs, platform })) {
       return { registered: false, skipped: 'disabled' };
     }
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
@@ -600,6 +618,22 @@ export class AlertsApiClient {
       ...(params.quietHours ? { quietHours: params.quietHours } : {})
     });
 
+    if (
+      context.resolveCurrentPreferences &&
+      !isRemoteAlertsEligible({ ...context, preferences: context.resolveCurrentPreferences(), platform })
+    ) {
+      await this.requestAuthed(baseUrl, 'DELETE', `/v1/devices/${encodeURIComponent(deviceId)}`).catch(() => {});
+      this.clearSession();
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: false,
+        deviceId: undefined,
+        pushTokenHash: undefined,
+        lastSyncedPrivacyMode: undefined,
+        lastSyncedQuietHoursJson: undefined
+      });
+      return { registered: false, skipped: 'disabled' };
+    }
+
     useAlertsStore.getState().setRemoteSyncState({
       profileRegistered: true,
       registeredAccountPublicKey: params.accountPublicKey,
@@ -620,6 +654,15 @@ export class AlertsApiClient {
     platform: PerpsPlatform = detectPerpsPlatform(),
     envOverride?: string
   ): Promise<boolean> {
+    return this.runSerializedLifecycle(() => this.performUnregisterDevice(remoteConfig, deviceId, platform, envOverride));
+  }
+
+  private async performUnregisterDevice(
+    remoteConfig: BridgeConfigSnapshot | null | undefined,
+    deviceId: string,
+    platform: PerpsPlatform,
+    envOverride?: string
+  ): Promise<boolean> {
     const baseUrl = resolveAlertsApiUrl(remoteConfig, platform, envOverride);
     if (!baseUrl) return false;
     await this.requestAuthed(baseUrl, 'DELETE', `/v1/devices/${encodeURIComponent(deviceId)}`);
@@ -630,8 +673,16 @@ export class AlertsApiClient {
     context: RemoteAlertsEligibilityInput,
     rules: AlertRule[]
   ): Promise<{ synced: number; skipped?: string }> {
+    return this.runSerializedLifecycle(() => this.performSyncRules(context, rules));
+  }
+
+  private async performSyncRules(
+    context: RemoteAlertsEligibilityInput,
+    rules: AlertRule[]
+  ): Promise<{ synced: number; skipped?: string }> {
     const platform = context.platform ?? detectPerpsPlatform();
-    if (!isRemoteAlertsEligible({ ...context, platform })) {
+    const activePrefs = context.resolveCurrentPreferences?.() ?? context.preferences;
+    if (!isRemoteAlertsEligible({ ...context, preferences: activePrefs, platform })) {
       return { synced: 0, skipped: 'disabled' };
     }
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
@@ -641,7 +692,7 @@ export class AlertsApiClient {
     const syncTimestamp = Math.max(1, this.now(), this.lastRuleSyncAt + 1);
     this.lastRuleSyncAt = syncTimestamp;
     const syncable = scopeWatchRulesForDevice(
-      rules.filter(rule => syncableKindSet.has(rule.kind) && isRuleAllowedByPreferences(rule, context.preferences)),
+      rules.filter(rule => syncableKindSet.has(rule.kind) && isRuleAllowedByPreferences(rule, activePrefs)),
       deviceId
     ).map(rule => serializeRemoteRule(rule, syncTimestamp));
     await this.requestAuthed(baseUrl, 'PUT', '/v1/rules/sync', { deviceId, rules: syncable });

@@ -107,13 +107,22 @@ export async function requestAlertNotificationPermission(
             .then(tokenRes => {
               const token = tokenRes.token?.trim();
               if (!token) return undefined;
+              const freshPrefs = useAlertsStore.getState().preferences;
+              if (!isRemoteAlertsEligible({ remoteConfig, preferences: freshPrefs, platform })) {
+                return undefined;
+              }
               return sharedAlertsApiClient.registerDevice(
-                { remoteConfig, preferences: prefs, platform },
+                {
+                  remoteConfig,
+                  preferences: freshPrefs,
+                  platform,
+                  resolveCurrentPreferences: () => useAlertsStore.getState().preferences
+                },
                 {
                   platform,
                   pushToken: token,
-                  privacyMode: prefs.privacyMode,
-                  quietHours: prefs.quietHours,
+                  privacyMode: freshPrefs.privacyMode,
+                  quietHours: freshPrefs.quietHours,
                   accountPublicKey: useWalletStore.getState().currentAccount?.publicKey ?? undefined
                 }
               );

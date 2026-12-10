@@ -692,14 +692,39 @@ describe('alerts API client & triple-gate zero egress', () => {
     expect(bodyBeta.rules[0]!.id).not.toBe(body1.rules[0]!.id);
     expect(bodyBeta.rules[0]!.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
 
-    // Long (>64 when suffixed) synthetic watch rule IDs compact deterministically to <=64 chars
-    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
-    await client.syncRules(ctx, [{ ...watchRule, id: `watch_prs_mainnet_${'f'.repeat(40)}` }]);
-    const bodyLong = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
+    // Long (>64 when suffixed) synthetic watch rule IDs compact deterministically without prefix/device collisions
+    const longBase = `watch_prs_mainnet_${'f'.repeat(40)}`;
+    const longRuleA = { ...watchRule, id: `${longBase}_tailA` };
+    const longRuleB = { ...watchRule, id: `${longBase}_tailB` };
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    await client.syncRules(ctx, [longRuleA, longRuleB]);
+    const bodyLongBeta = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
       rules: Array<{ id: string }>;
     };
-    expect(bodyLong.rules[0]!.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
-    expect(bodyLong.rules[0]!.id.startsWith('watch_prs_')).toBe(true);
+    const idLongABeta = bodyLongBeta.rules[0]!.id;
+    const idLongBBeta = bodyLongBeta.rules[1]!.id;
+    expect(idLongABeta).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(idLongBBeta).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(idLongABeta.startsWith('watch_prs_')).toBe(true);
+    expect(idLongABeta).not.toBe(longRuleA.id);
+    expect(idLongABeta).not.toBe(idLongBBeta);
+
+    await client.syncRules(ctx, [longRuleA]);
+    const idLongABetaRepeat = (
+      JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as { rules: Array<{ id: string }> }
+    ).rules[0]!.id;
+    expect(idLongABetaRepeat).toBe(idLongABeta);
+
+    mockStorage.set('wallet_alerts_device_id:v1', 'dev_alpha_1111');
+    await client.syncRules(ctx, [longRuleA]);
+    const idLongAAlpha = (
+      JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as { rules: Array<{ id: string }> }
+    ).rules[0]!.id;
+    expect(idLongAAlpha).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(idLongAAlpha).not.toBe(idLongABeta);
   });
 
   it('forwards reactivatedAt in syncRules and reactivateRule requests when present', async () => {
@@ -758,5 +783,220 @@ describe('alerts API client & triple-gate zero egress', () => {
     await client.reactivateRule(ctx, 'r_react_sync', 4243);
     const reactBody = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as { reactivatedAt?: number };
     expect(reactBody).toEqual({ reactivatedAt: 4243 });
+  });
+
+  it('serializes registerDevice/syncRules/unregisterDevice and cleans up if opted out mid-registration', async () => {
+    const priv = new Uint8Array(32).fill(9);
+    const pub = bytesToHex(secp256k1.getPublicKey(priv, true));
+    let releasePut!: () => void;
+    const putInFlightPromise = new Promise<void>(resolve => {
+      releasePut = resolve;
+    });
+    let putStartedResolve!: () => void;
+    const putStarted = new Promise<void>(resolve => {
+      putStartedResolve = resolve;
+    });
+
+    const calledEndpoints: string[] = [];
+    let holdPut2 = false;
+    let releasePut2!: () => void;
+    const put2InFlightPromise = new Promise<void>(resolve => {
+      releasePut2 = resolve;
+    });
+    let put2Started!: () => void;
+    const put2StartedPromise = new Promise<void>(resolve => {
+      put2Started = resolve;
+    });
+
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      calledEndpoints.push(`${method} ${new URL(url).pathname}`);
+      if (url.endsWith('/v1/auth/nonce')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n_ser_1' }) };
+      }
+      if (url.endsWith('/v1/auth/login')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ accessToken: 'jwt_ser_1', expiresIn: 600, profileId: 'prof_ser' })
+        };
+      }
+      if (url.endsWith('/v1/devices') && method === 'PUT') {
+        if (holdPut2) {
+          put2Started();
+          await put2InFlightPromise;
+        } else {
+          putStartedResolve();
+          await putInFlightPromise;
+        }
+        return { ok: true, status: 200, text: async () => '{}' };
+      }
+      return { ok: true, status: 200, text: async () => '{}' };
+    });
+
+    const client = new AlertsApiClient({
+      signer: {
+        getPublicKey: async () => pub,
+        signLogin: async (msg: string) =>
+          bytesToHex(secp256k1.sign(sha256(utf8ToBytes(msg)), priv, { prehash: false }).toCompactRawBytes()),
+        getE2eePublicKey: async () => 'e2ee_pub',
+        decryptEnvelope: async () => null
+      },
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      sleepMs: async () => {},
+      nowMs: () => 7_000_000
+    });
+
+    mockStorage.set('wallet_alerts_device_id:v1', 'dev_ser_1');
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+    const liveCtx = {
+      remoteConfig: makeSnapshot(true),
+      preferences: useAlertsStore.getState().preferences,
+      platform: 'ios' as const,
+      envOverride: 'http://127.0.0.1:8788',
+      resolveCurrentPreferences: () => useAlertsStore.getState().preferences
+    };
+
+    const regPromise = client.registerDevice(liveCtx, {
+      platform: 'ios',
+      privacyMode: 'private',
+      pushToken: 'e'.repeat(64)
+    });
+    await putStarted;
+
+    // While PUT /v1/devices is in flight, syncRules queues behind it AND user opts out
+    const syncQueued = client.syncRules(liveCtx, []);
+    useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+    expect(calledEndpoints).not.toContain('PUT /v1/rules/sync');
+
+    releasePut();
+    const regResult = await regPromise;
+    const syncResult = await syncQueued;
+
+    expect(regResult).toEqual({ registered: false, skipped: 'disabled' });
+    expect(syncResult).toEqual({ synced: 0, skipped: 'disabled' });
+    expect(calledEndpoints).toEqual([
+      'POST /v1/auth/nonce',
+      'POST /v1/auth/login',
+      'PUT /v1/devices',
+      'DELETE /v1/devices/dev_ser_1'
+    ]);
+    expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
+
+    // Concurrent unregisterDevice MUST wait behind an in-flight PUT /v1/devices rather than deleting first
+    calledEndpoints.length = 0;
+    holdPut2 = true;
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+    const reg2Promise = client.registerDevice(liveCtx, {
+      platform: 'ios',
+      privacyMode: 'private',
+      pushToken: 'f'.repeat(64)
+    });
+    await put2StartedPromise;
+    const unregQueued = client.unregisterDevice(liveCtx.remoteConfig, 'dev_ser_1', 'ios', liveCtx.envOverride);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calledEndpoints).not.toContain('DELETE /v1/devices/dev_ser_1');
+    releasePut2();
+    expect(await reg2Promise).toEqual({ registered: true, deviceId: 'dev_ser_1' });
+    expect(await unregQueued).toBe(true);
+    expect(calledEndpoints).toEqual([
+      'POST /v1/auth/nonce',
+      'POST /v1/auth/login',
+      'PUT /v1/devices',
+      'DELETE /v1/devices/dev_ser_1'
+    ]);
+
+    // Queued registerDevice re-checks resolveCurrentPreferences before sending PUT /v1/devices,
+    // and queued syncRules filters burner/notetag rules against live activePrefs
+    calledEndpoints.length = 0;
+    let releasePut3!: () => void;
+    const put3Promise = new Promise<void>(resolve => {
+      releasePut3 = resolve;
+    });
+    let put3Started!: () => void;
+    const put3StartedPromise = new Promise<void>(resolve => {
+      put3Started = resolve;
+    });
+    let syncedPayloadRules: unknown[] = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      calledEndpoints.push(`${method} ${new URL(url).pathname}`);
+      if (url.endsWith('/v1/devices') && method === 'PUT') {
+        put3Started();
+        await put3Promise;
+        return { ok: true, status: 200, text: async () => '{}' };
+      }
+      if (url.endsWith('/v1/rules/sync') && method === 'PUT') {
+        syncedPayloadRules = (JSON.parse(String(init?.body)) as { rules: unknown[] }).rules;
+        return { ok: true, status: 200, text: async () => '{}' };
+      }
+      return { ok: true, status: 200, text: async () => '{}' };
+    });
+
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true, burnerWatchOptIn: true });
+    const reg3Promise = client.registerDevice(liveCtx, {
+      platform: 'ios',
+      privacyMode: 'private',
+      pushToken: '1'.repeat(64)
+    });
+    await put3StartedPromise;
+    const burnerRule = {
+      id: 'watch_pf_live_pref',
+      kind: 'perps_fill' as const,
+      category: 'perps' as const,
+      network: 'mainnet',
+      status: 'active' as const,
+      params: { burnerAddress: '0x1111111111111111111111111111111111111111' },
+      cooldownSec: 60,
+      triggerCount: 0,
+      createdAt: 1,
+      updatedAt: 1
+    };
+    const staleSyncCtx = {
+      ...liveCtx,
+      preferences: { ...liveCtx.preferences, enabled: true, remotePushOptIn: true, burnerWatchOptIn: true }
+    };
+    const syncFilteredQueued = client.syncRules(staleSyncCtx, [burnerRule]);
+    useAlertsStore.getState().setPreferences({ burnerWatchOptIn: false });
+    releasePut3();
+    expect(await reg3Promise).toEqual({ registered: true, deviceId: 'dev_ser_1' });
+    expect(await syncFilteredQueued).toEqual({ synced: 0 });
+    expect(syncedPayloadRules).toEqual([]);
+
+    // Queued registerDevice behind an active DELETE skips PUT /v1/devices when opted out before its turn
+    calledEndpoints.length = 0;
+    let releaseDel!: () => void;
+    const delPromise = new Promise<void>(resolve => {
+      releaseDel = resolve;
+    });
+    let delStarted!: () => void;
+    const delStartedPromise = new Promise<void>(resolve => {
+      delStarted = resolve;
+    });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      calledEndpoints.push(`${method} ${new URL(url).pathname}`);
+      if (method === 'DELETE') {
+        delStarted();
+        await delPromise;
+      }
+      return { ok: true, status: 200, text: async () => '{}' };
+    });
+    const delInFlight = client.unregisterDevice(liveCtx.remoteConfig, 'dev_ser_1', 'ios', liveCtx.envOverride);
+    await delStartedPromise;
+    const queuedRegBeforeDisable = client.registerDevice(staleSyncCtx, {
+      platform: 'ios',
+      privacyMode: 'private',
+      pushToken: '2'.repeat(64)
+    });
+    useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+    releaseDel();
+    expect(await delInFlight).toBe(true);
+    expect(await queuedRegBeforeDisable).toEqual({ registered: false, skipped: 'disabled' });
+    expect(calledEndpoints).toEqual(['DELETE /v1/devices/dev_ser_1']);
   });
 });
