@@ -1114,6 +1114,59 @@ describe('usePerpsStore', () => {
     });
   });
 
+  it('reads the newest durable Perps prefs after acquiring the shared storage turn', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const key = PERPS_PREFS_STORAGE_KEY;
+      let disk = { proMode: false, slippageBps: 100 };
+      const storage = {
+        get: jest.fn(async () => ({ [key]: disk })),
+        set: jest.fn(async (items: Record<string, typeof disk>) => {
+          disk = items[key]!;
+        }),
+        remove: jest.fn(async () => undefined)
+      };
+      let requestTurn!: () => void;
+      const turnRequested = new Promise<void>(resolve => {
+        requestTurn = resolve;
+      });
+      let finishPeerWrite!: () => void;
+      const peerWrite = new Promise<void>(resolve => {
+        finishPeerWrite = resolve;
+      });
+      const request = jest.fn(async (_name: string, work: () => Promise<void>) => {
+        requestTurn();
+        await peerWrite;
+        await work();
+      });
+      const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-perps-peer' } as never });
+        await store.getState().hydratePrefs();
+        expect(store.getState().slippageBps).toBe(100);
+
+        store.getState().setProMode(true);
+        await turnRequested;
+        disk = { ...disk, slippageBps: 175 };
+        finishPeerWrite();
+        await store.getState().hydratePrefs();
+
+        expect(disk).toMatchObject({ proMode: true, slippageBps: 175 });
+      } finally {
+        if (originalLocks) {
+          Object.defineProperty(navigator, 'locks', originalLocks);
+        } else {
+          Reflect.deleteProperty(navigator, 'locks');
+        }
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
   it('restores the confirmed preference when two optimistic edits both fail', async () => {
     await jest.isolateModulesAsync(async () => {
       const key = PERPS_PREFS_STORAGE_KEY;
