@@ -282,7 +282,10 @@ describe('usePerpsRuntime', () => {
 
       const evalCallsBeforeMids = mockEvaluateClearinghouse.mock.calls.length;
       act(() => {
-        usePerpsStore.getState().applyMids({ BTC: '95000' });
+        usePerpsStore.getState().applyMids({ BTC: '95000' }, {
+          apiUrl: mockAvailabilityValue.snapshot.perps.apiUrl,
+          wsUrl: mockAvailabilityValue.snapshot.perps.wsBaseUrl
+        });
       });
       expect(mockEvaluateClearinghouse.mock.calls.length).toBeGreaterThan(evalCallsBeforeMids);
 
@@ -733,7 +736,10 @@ describe('usePerpsRuntime', () => {
         openOrders: [],
         updatedAt: Date.now()
       });
-      usePerpsStore.getState().applyMids({ ETH: '3600' });
+      usePerpsStore.getState().applyMids({ ETH: '3600' }, {
+        apiUrl: mockAvailabilityValue.snapshot.perps.apiUrl,
+        wsUrl: mockAvailabilityValue.snapshot.perps.wsBaseUrl
+      });
       resolveInFlightFills([{ coin: 'BTC', px: '95000', sz: '0.01', side: 'B', time: Date.now(), tid: 77 }]);
       await Promise.resolve();
       await Promise.resolve();

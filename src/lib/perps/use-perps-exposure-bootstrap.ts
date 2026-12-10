@@ -11,7 +11,7 @@ import { useWalletStore } from 'lib/store';
 import { PERPS_DUST_EXPOSURE_USD } from './config';
 import { buildPerpsInfoClient, type PerpsInfoClient } from './info-client';
 import { buildWalletPerpsSigner } from './signing';
-import { getPerpsLockEpoch, usePerpsStore } from './store';
+import { getPerpsExposureResetEpoch, getPerpsLockEpoch, usePerpsStore } from './store';
 import type { PerpsBurnerAccountSnapshot, PerpsUserRole } from './types';
 import { resetUserRoleRateLimiterForTests, tryAcquireUserRoleSlot } from './user-role-rate-limiter';
 
@@ -277,6 +277,7 @@ export function usePerpsExposureBootstrap(
   accountPublicKey: string | undefined,
   snapshot: BridgeConfigSnapshot
 ): void {
+  const exposureResetEpoch = usePerpsStore(getPerpsExposureResetEpoch);
   const perpsConfig = selectPerpsConfig(snapshot);
   const apiUrl = perpsConfig?.apiUrl;
 
@@ -418,5 +419,5 @@ export function usePerpsExposureBootstrap(
         retryTimer = undefined;
       }
     };
-  }, [ready, accountPublicKey, snapshot.status, apiUrl]);
+  }, [ready, accountPublicKey, snapshot.status, apiUrl, exposureResetEpoch]);
 }

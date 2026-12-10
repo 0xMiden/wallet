@@ -21,10 +21,15 @@ export interface PerpsPersistedPrefs {
 }
 
 let perpsLockEpoch = 0;
+let perpsExposureResetEpoch = 0;
 
 /** Returns a monotonic epoch incremented whenever Perps store resets on lock or account switch. */
 export function getPerpsLockEpoch(): number {
   return perpsLockEpoch;
+}
+
+export function getPerpsExposureResetEpoch(): number {
+  return perpsExposureResetEpoch;
 }
 
 const activeWsResetHooks = new Set<() => void>();
@@ -326,6 +331,11 @@ function mutateAndPersistPref(
 
 export type PerpsBurnerLoadError = 'no-evm-key' | 'load-failed';
 
+export interface PerpsMidsSource {
+  readonly apiUrl: string;
+  readonly wsUrl: string;
+}
+
 export interface PerpsStoreState {
   loaded: boolean;
   prefsHydrated: boolean;
@@ -342,6 +352,7 @@ export interface PerpsStoreState {
   markets: PerpsMarket[];
   marketsApiUrl: string | null;
   mids: Record<string, string>;
+  midsSource: PerpsMidsSource | null;
   orderBooks: Record<string, L2BookSnapshot>;
   candles: Record<string, CandleBar[]>;
   proMode: boolean;
@@ -363,7 +374,7 @@ export interface PerpsStoreState {
   setActiveBurner: (index: number) => void;
   applyBurnerSnapshot: (snapshot: PerpsBurnerAccountSnapshot) => void;
   applyMarkets: (markets: PerpsMarket[], apiUrl?: string | null) => void;
-  applyMids: (mids: Record<string, string>) => void;
+  applyMids: (mids: Record<string, string>, source: PerpsMidsSource) => void;
   applyOrderBook: (book: L2BookSnapshot) => void;
   applyCandles: (key: string, bars: CandleBar[]) => void;
   setProMode: (proMode: boolean) => void;
@@ -397,6 +408,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
     markets: [],
     marketsApiUrl: null,
     mids: {},
+    midsSource: null,
     orderBooks: {},
     candles: {},
     proMode: false,
@@ -524,9 +536,13 @@ export const usePerpsStore = create<PerpsStoreState>()(
       set({ markets, marketsApiUrl: apiUrl ?? null });
     },
 
-    applyMids(mids) {
+    applyMids(mids, source) {
       set(state => ({
-        mids: { ...state.mids, ...mids },
+        mids:
+          state.midsSource?.apiUrl === source.apiUrl && state.midsSource?.wsUrl === source.wsUrl
+            ? { ...state.mids, ...mids }
+            : { ...mids },
+        midsSource: source,
         lastMidUpdateAt: Date.now(),
         feedStale: false
       }));
@@ -615,6 +631,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
         markets: [],
         marketsApiUrl: null,
         mids: {},
+        midsSource: null,
         orderBooks: {},
         candles: {},
         wsStatus: 'disconnected',
@@ -647,8 +664,13 @@ if (typeof useWalletStore?.subscribe === 'function') {
   );
 }
 
-onStorageCleared(() => {
+function resetPerpsExposure(): void {
+  perpsExposureResetEpoch += 1;
   usePerpsStore.getState().resetOnLock();
+}
+
+onStorageCleared(() => {
+  resetPerpsExposure();
   usePerpsStore.getState().resetPrefs();
   if (!isPerpsWalletScopeDisallowed()) {
     prefsDiskHydrated = true;
@@ -656,8 +678,6 @@ onStorageCleared(() => {
   }
 });
 if (typeof subscribeEffectiveEndpoints === 'function') {
-  subscribeEffectiveEndpoints(() => {
-    usePerpsStore.getState().resetOnLock();
-  });
+  subscribeEffectiveEndpoints(resetPerpsExposure);
 }
 void ensureExtensionStorageListener();

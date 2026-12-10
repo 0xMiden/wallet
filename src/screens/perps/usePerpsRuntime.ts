@@ -270,6 +270,7 @@ function usePerpsRuntimeInternal({
       setMarketsError(false);
       return undefined;
     }
+    const midsSource = { apiUrl, wsUrl };
     let cancelled = false;
     void refreshMarkets();
 
@@ -287,7 +288,7 @@ function usePerpsRuntimeInternal({
       if (cancelled || !payload || typeof payload !== 'object') return;
       const mids = (payload as { mids?: Record<string, string> }).mids;
       if (mids && typeof mids === 'object') {
-        usePerpsStore.getState().applyMids(mids);
+        usePerpsStore.getState().applyMids(mids, midsSource);
       }
     });
 
@@ -299,7 +300,7 @@ function usePerpsRuntimeInternal({
       unregisterReset();
       ws.reset();
     };
-  }, [accountPublicKey, infoClient, publicOnly, refreshMarkets, wsUrl]);
+  }, [accountPublicKey, apiUrl, infoClient, publicOnly, refreshMarkets, wsUrl]);
 
   // Hydrate snapshots for all listed burners once Vault returns the burner list or a new burner is added.
   useEffect(() => {
