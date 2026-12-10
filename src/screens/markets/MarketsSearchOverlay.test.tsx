@@ -222,6 +222,26 @@ describe('MarketsSearchOverlay', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('keeps Enter available to the input method while composing a query', () => {
+    render(
+      <>
+        <input aria-label="Search markets" data-testid="markets-search-input" />
+        <MarketsSearchOverlay
+          query="btc"
+          activeLens="pulse"
+          results={RESULTS}
+          onPickRecent={jest.fn()}
+          onClearSearch={jest.fn()}
+        />
+      </>
+    );
+    const input = screen.getByRole('textbox', { name: 'Search markets' });
+
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('renders empty-match state with Clear Search and 1-tap Search all venues CTA when scoped', () => {
     const onClearSearch = jest.fn();
     const onShowAllVenues = jest.fn();
