@@ -770,6 +770,52 @@ describe('Predictions Zustand store', () => {
         proMode: true,
         slippageBps: 300
       });
+
+      // 7. Failed hydratePrefs() settles UI prefsHydratedScopeKey without trusting defaults or blocking retries.
+      store.getState().resetOnLock();
+      const retryScope = buildKey('AcctRetry', 'mainnet');
+      const persistedRetryPrefs = {
+        proMode: false,
+        slippageBps: 275,
+        builderFeeConsentedBps: 12,
+        builderFeeConsentedByAddress: { '0xdef': 12 },
+        acceptedTermsVersion: 'v-persist-keep',
+        hasRestoredBurners: true
+      };
+      disk[retryScope] = persistedRetryPrefs;
+      extStorage.local.get.mockRejectedValueOnce(new Error('hydrate read failed'));
+      await store.getState().hydratePrefs({ accountPublicKey: 'AcctRetry', networkScope: 'mainnet' });
+      expect(store.getState().prefsHydratedScopeKey).toBe(retryScope);
+
+      // Single-field mutation while storage still rejects must NOT overwrite disk with defaults.
+      const setCountBeforeRetryFail = extStorage.local.set.mock.calls.length;
+      extStorage.local.get.mockRejectedValueOnce(new Error('mutation read failed'));
+      store.getState().setProMode(true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(extStorage.local.set.mock.calls.length).toBe(setCountBeforeRetryFail);
+      expect(disk[retryScope]).toMatchObject({ acceptedTermsVersion: 'v-persist-keep', hasRestoredBurners: true });
+
+      // Single-field mutation once storage recovers merges disk instead of losing persisted fields, and retry hydratePrefs reloads disk.
+      store.getState().setProMode(true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(disk[retryScope]).toMatchObject({
+        proMode: true,
+        slippageBps: 275,
+        builderFeeConsentedBps: 12,
+        acceptedTermsVersion: 'v-persist-keep',
+        hasRestoredBurners: true
+      });
+
+      store.getState().resetOnLock();
+      extStorage.local.get.mockRejectedValueOnce(new Error('transient hydrate failure'));
+      await store.getState().hydratePrefs({ accountPublicKey: 'AcctRetry', networkScope: 'mainnet' });
+      await store.getState().hydratePrefs({ accountPublicKey: 'AcctRetry', networkScope: 'mainnet' });
+      expect(store.getState()).toMatchObject({
+        proMode: true,
+        slippageBps: 275,
+        acceptedTermsVersion: 'v-persist-keep',
+        hasRestoredBurners: true
+      });
     });
   });
 });

@@ -6,7 +6,8 @@ import {
   inStorageTurn,
   onStorageChanged,
   putToStorage,
-  registerStorageReread
+  registerStorageReread,
+  type StorageChangeSubscription
 } from 'lib/miden/front/storage';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { getEffectiveNetworkName, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
@@ -162,7 +163,7 @@ function resetScopeWatchlistSync(sync: ScopeWatchlistSync): void {
 }
 
 let lastWatchlistScope: { accountPublicKey?: string | null; networkScope?: string | null } | undefined;
-let unsubScopedWatchlistStorage: (() => void) | null = null;
+let unsubScopedWatchlistStorage: StorageChangeSubscription | null = null;
 let subscribedStorageKey: string | null = null;
 let hydrateEpoch = 0;
 let scopeResetEpoch = 0;
@@ -199,18 +200,18 @@ async function rereadWatchlistFromStorage(): Promise<void> {
   await useMarketsWatchlistStore.getState().hydrate(lastWatchlistScope);
 }
 
-function ensureWatchlistStorageListener(storageKey: string): void {
+function ensureWatchlistStorageListener(storageKey: string): Promise<void> | undefined {
   if (typeof registerStorageReread === 'function') {
     registerStorageReread(rereadWatchlistFromStorage);
   }
-  if (subscribedStorageKey === storageKey) return;
+  if (subscribedStorageKey === storageKey) return unsubScopedWatchlistStorage?.attached;
   if (unsubScopedWatchlistStorage) {
     unsubScopedWatchlistStorage();
     unsubScopedWatchlistStorage = null;
   }
   subscribedStorageKey = storageKey;
-  if (storageKey === MARKETS_WATCHLIST_STORAGE_KEY) return;
-  if (typeof onStorageChanged !== 'function') return;
+  if (storageKey === MARKETS_WATCHLIST_STORAGE_KEY) return undefined;
+  if (typeof onStorageChanged !== 'function') return undefined;
   unsubScopedWatchlistStorage = onStorageChanged<unknown>(storageKey, nextValue => {
     if (isWalletScopeDisallowed(getWalletScopeSnapshot())) return;
     if (useMarketsWatchlistStore.getState().storageKey !== storageKey) return;
@@ -245,6 +246,7 @@ function ensureWatchlistStorageListener(storageKey: string): void {
     }
     useMarketsWatchlistStore.setState(patch);
   });
+  return unsubScopedWatchlistStorage?.attached;
 }
 
 async function persistSnapshot(
@@ -271,7 +273,12 @@ async function persistSnapshot(
 
       let diskParsed: PersistedWatchlistData | undefined;
       if (options.readMergeUntouched && (!options.touchItems || !options.touchSearches)) {
-        const diskRaw = await fetchFromStorage<unknown>(storageKey).catch(() => null);
+        let diskRaw: unknown;
+        try {
+          diskRaw = await fetchFromStorage<unknown>(storageKey);
+        } catch {
+          return;
+        }
         if (isStale()) return;
         diskParsed = parsePersistedWatchlist(diskRaw);
       }
@@ -634,12 +641,22 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         get().storageKey !== nextStorageKey ||
         isWalletScopeDisallowed(getWalletScopeSnapshot());
 
-      ensureWatchlistStorageListener(nextStorageKey);
+      const listenerAttached = ensureWatchlistStorageListener(nextStorageKey);
 
       const runPromise = (async () => {
-        const storedRaw = await fetchFromStorage<unknown>(nextStorageKey).catch(() => null);
+        if (listenerAttached) {
+          await listenerAttached;
+          if (isAborted()) return;
+        }
+        let storedRaw: unknown;
+        try {
+          storedRaw = await fetchFromStorage<unknown>(nextStorageKey);
+        } catch {
+          return;
+        }
         if (isAborted()) return;
         const parsed = parsePersistedWatchlist(storedRaw);
+        let legacyReadFailed = false;
         let shouldPersistMigrated = !parsed?.migratedPredictions;
 
         let items = parsed?.items ?? [];
@@ -647,23 +664,28 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
 
         if (!parsed?.migratedPredictions) {
           const predictionsLegacyKey = buildPredictionsPrefsStorageKey(acct, net ?? getEffectiveNetworkName());
-          const legacyRaw = await fetchFromStorage<unknown>(predictionsLegacyKey).catch(() => null);
-          if (isAborted()) return;
-          const migratedIds = new Set<number>(extractLegacyPredictionWatchlist(legacyRaw));
-          if (migratedIds.size > 0) {
-            const existingKeys = new Set(items.map(i => i.key));
-            const now = Date.now();
-            const migrated: WatchlistItem[] = [];
-            for (const outcomeId of migratedIds) {
-              const id = String(outcomeId);
-              const key = makeWatchlistKey('predictions', id);
-              if (!existingKeys.has(key)) {
-                existingKeys.add(key);
-                migrated.push({ key, kind: 'predictions', id, addedAt: now });
+          try {
+            const legacyRaw = await fetchFromStorage<unknown>(predictionsLegacyKey);
+            if (isAborted()) return;
+            const migratedIds = new Set<number>(extractLegacyPredictionWatchlist(legacyRaw));
+            if (migratedIds.size > 0) {
+              const existingKeys = new Set(items.map(i => i.key));
+              const now = Date.now();
+              const migrated: WatchlistItem[] = [];
+              for (const outcomeId of migratedIds) {
+                const id = String(outcomeId);
+                const key = makeWatchlistKey('predictions', id);
+                if (!existingKeys.has(key)) {
+                  existingKeys.add(key);
+                  migrated.push({ key, kind: 'predictions', id, addedAt: now });
+                }
               }
+              items = [...items, ...migrated];
+              shouldPersistMigrated = true;
             }
-            items = [...items, ...migrated];
-            shouldPersistMigrated = true;
+          } catch {
+            legacyReadFailed = true;
+            shouldPersistMigrated = false;
           }
         }
 
@@ -672,7 +694,11 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         const finalRecentSearches = searchMutationSeq !== startSearchSeq ? get().recentSearches : recentSearches;
         set({ items: finalItems, recentSearches: finalRecentSearches, hydrated: true });
 
-        if (shouldPersistMigrated && (finalItems.length > 0 || finalRecentSearches.length > 0 || parsed)) {
+        if (
+          shouldPersistMigrated &&
+          !legacyReadFailed &&
+          (finalItems.length > 0 || finalRecentSearches.length > 0 || parsed)
+        ) {
           await persistSnapshot(nextStorageKey, startEpoch, startWriteEpoch, { migratedPredictions: true }).catch(
             () => undefined
           );

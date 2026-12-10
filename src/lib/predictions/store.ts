@@ -213,6 +213,7 @@ function isPredictionsWalletScopeDisallowed(): boolean {
 
 let activePrefsEpoch = 0;
 let activePrefsMutationSeq = 0;
+let prefsDiskHydratedScopeKey: string | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -337,7 +338,11 @@ function mutateAndPersistPrefs(
     }
     const latestState = get();
     let base: PredictionsPersistedPrefs;
-    if (latestState.prefsScopeKey === storageKey && latestState.prefsHydratedScopeKey === storageKey) {
+    if (
+      latestState.prefsScopeKey === storageKey &&
+      latestState.prefsHydratedScopeKey === storageKey &&
+      prefsDiskHydratedScopeKey === storageKey
+    ) {
       base = extractPrefsFromState(latestState);
     } else {
       const readSeqSnapshot = { ...sync.lastMutatedSeq };
@@ -467,9 +472,10 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       if (isPredictionsWalletScopeDisallowed()) return;
       const scopeKey = buildPredictionsPrefsStorageKey(scope?.accountPublicKey, scope?.networkScope);
       const state = get();
-      if (state.prefsHydratedScopeKey === scopeKey) return;
+      if (state.prefsHydratedScopeKey === scopeKey && prefsDiskHydratedScopeKey === scopeKey) return;
       if (state.prefsScopeKey !== null && state.prefsScopeKey !== scopeKey) {
         activePrefsEpoch += 1;
+        prefsDiskHydratedScopeKey = null;
         set({
           prefsScopeKey: scopeKey,
           prefsHydratedScopeKey: null,
@@ -502,6 +508,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
           return;
         }
         if (sync.onChangedSeq !== startOnChangedSeq) {
+          prefsDiskHydratedScopeKey = scopeKey;
           set({ prefsHydratedScopeKey: scopeKey });
           return;
         }
@@ -515,11 +522,13 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
           if (!hasStoredPrefs && (sync.lastMutatedSeq[key] ?? 0) > 0) continue;
           assignPrefField(patch, normalized, key);
         }
+        prefsDiskHydratedScopeKey = scopeKey;
         set({
           prefsHydratedScopeKey: scopeKey,
           ...patch
         });
       } catch {
+        // Mark UI scope settled without trusting unhydrated defaults on subsequent writes.
         if (
           activePrefsEpoch === startEpoch &&
           get().prefsScopeKey === scopeKey &&
@@ -714,6 +723,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     resetOnLock() {
       activePrefsEpoch += 1;
       activePrefsMutationSeq += 1;
+      prefsDiskHydratedScopeKey = null;
       for (const sync of scopePrefSyncs.values()) {
         sync.writeEpoch += 1;
         sync.onChangedSeq = 0;
@@ -800,6 +810,7 @@ if (isExtension()) {
           sync.dirtyPrefKeys.clear();
           sync.pendingPatch = {};
           sync.lastMutatedSeq = {};
+          prefsDiskHydratedScopeKey = currentKey;
           usePredictionsStore.setState({
             prefsHydratedScopeKey: currentKey,
             ...DEFAULT_PREFS
@@ -813,6 +824,7 @@ if (isExtension()) {
             assignPrefField(patch, source, key);
           }
         }
+        prefsDiskHydratedScopeKey = currentKey;
         usePredictionsStore.setState({
           prefsHydratedScopeKey: currentKey,
           ...patch

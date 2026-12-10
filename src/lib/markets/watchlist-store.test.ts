@@ -518,12 +518,21 @@ describe('markets watchlist store', () => {
           migratedPredictions: true
         };
 
+        const waitForSuspendedGet = async (): Promise<(val: Record<string, unknown>) => void> => {
+          for (let i = 0; i < 10 && releaseGet === null; i += 1) {
+            await new Promise(resolve => setTimeout(resolve, 0));
+          }
+          expect(releaseGet).not.toBeNull();
+          const release = releaseGet!;
+          releaseGet = null;
+          return release;
+        };
+
         // 1. Cross-tab onStorageChanged arriving while hydrate() is suspended must survive hydrate completion.
+        releaseGet = null;
         holdNextGet = true;
         const h1 = store.getState().hydrate({ accountPublicKey: 'acct-ext-f34' });
-        for (let i = 0; i < 6 && extListener === null; i += 1) {
-          await new Promise(resolve => setTimeout(resolve, 0));
-        }
+        const releaseH1 = await waitForSuspendedGet();
         expect(extListener).not.toBeNull();
         extListener!(
           {
@@ -538,7 +547,7 @@ describe('markets watchlist store', () => {
           },
           'local'
         );
-        releaseGet!({ [scopedKey]: disk[scopedKey] });
+        releaseH1({ [scopedKey]: disk[scopedKey] });
         await h1;
         expect(store.getState().items.map(i => i.key)).toEqual(['perps:ETH']);
         expect(store.getState().recentSearches).toEqual(['eth']);
@@ -579,9 +588,10 @@ describe('markets watchlist store', () => {
 
         // 3. rereadStorageCache() during an in-flight hydrate() invalidates stale inFlightHydrate and issues a fresh read.
         store.getState().resetPrefs();
+        releaseGet = null;
         holdNextGet = true;
         const staleHydrate = store.getState().hydrate({ accountPublicKey: 'acct-ext-f34' });
-        await Promise.resolve();
+        const releaseStaleGet = await waitForSuspendedGet();
         const freshDisk = {
           version: 1,
           items: [{ key: 'spot:fresh', kind: 'spot', id: 'fresh', addedAt: 99 }],
@@ -591,7 +601,7 @@ describe('markets watchlist store', () => {
         disk[scopedKey] = freshDisk;
         const rereadPromise = rereadCache();
         expect(rereadPromise).not.toBe(staleHydrate);
-        releaseGet!({ [scopedKey]: { version: 1, items: [], recentSearches: [], migratedPredictions: true } });
+        releaseStaleGet({ [scopedKey]: { version: 1, items: [], recentSearches: [], migratedPredictions: true } });
         await Promise.all([staleHydrate, rereadPromise]);
         expect(store.getState().items.map(i => i.key)).toEqual(['spot:fresh']);
 
@@ -626,18 +636,20 @@ describe('markets watchlist store', () => {
         await Promise.all([tLock1, tLock2]);
         expect(extStorage.local.set.mock.calls.length).toBe(setCountBeforeLock);
 
-        // 5. Same-field overlapping mutations: write #1 settling does not let echo clobber queued write #2.
+        // 5a. Same-field overlapping items writes: awaiting write #1 completion while write #2 stays held still prevents echo clobber.
         walletStore.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-ext-f34' } as never });
         await store.getState().hydrate({ accountPublicKey: 'acct-ext-f34' });
         holdAllSets = true;
         const ov1 = store.getState().toggleWatchlist('perps', 'OV1');
-        await Promise.resolve();
-        const ov2 = store.getState().toggleWatchlist('perps', 'OV2');
         await new Promise(resolve => setTimeout(resolve, 0));
-        // Resolve write #1 while write #2 is still queued; echo of write #1 must be ignored while write #2 is pending.
-        holdAllSets = false;
-        holdSetResolvers.shift()!();
+        const ov2 = store.getState().toggleWatchlist('perps', 'OV2');
         await Promise.resolve();
+        expect(holdSetResolvers).toHaveLength(1);
+        // Settle write #1 to completion (including persistSnapshot finally) while write #2 remains parked at set barrier!
+        holdSetResolvers.shift()!();
+        await ov1;
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(holdSetResolvers).toHaveLength(1);
         extListener!(
           {
             [scopedKey]: {
@@ -652,12 +664,46 @@ describe('markets watchlist store', () => {
           'local'
         );
         expect(store.getState().items.map(i => i.key)).toContain('perps:OV2');
+        holdAllSets = false;
         while (holdSetResolvers.length > 0) {
           holdSetResolvers.shift()!();
           await Promise.resolve();
         }
-        await Promise.all([ov1, ov2]);
+        await ov2;
         expect((disk[scopedKey] as { items: Array<{ key: string }> }).items.map(i => i.key)).toContain('perps:OV2');
+
+        // 5b. Same-field overlapping recentSearches writes: settling write #1 while write #2 stays parked preserves queued search against echo.
+        holdAllSets = true;
+        const sr1 = store.getState().addRecentSearch('search-1');
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const sr2 = store.getState().addRecentSearch('search-2');
+        await Promise.resolve();
+        expect(holdSetResolvers).toHaveLength(1);
+        holdSetResolvers.shift()!();
+        await sr1;
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(holdSetResolvers).toHaveLength(1);
+        extListener!(
+          {
+            [scopedKey]: {
+              newValue: {
+                version: 1,
+                items: (disk[scopedKey] as { items: unknown[] }).items,
+                recentSearches: ['search-1'],
+                migratedPredictions: true
+              }
+            }
+          },
+          'local'
+        );
+        expect(store.getState().recentSearches[0]).toBe('search-2');
+        holdAllSets = false;
+        while (holdSetResolvers.length > 0) {
+          holdSetResolvers.shift()!();
+          await Promise.resolve();
+        }
+        await sr2;
+        expect((disk[scopedKey] as { recentSearches: string[] }).recentSearches[0]).toBe('search-2');
 
         // 6. rereadStorageCache() overlapping a queued/in-flight write clears pending dirty counters cleanly so later cross-tab onChanged updates still apply.
         holdAllSets = true;
@@ -716,9 +762,10 @@ describe('markets watchlist store', () => {
         expect((disk[scopeA] as { recentSearches: string[] }).recentSearches).toEqual([]);
 
         // 7b. A -> B -> A stale read protection + queued counter stays clean when returning to scopeA.
+        releaseGet = null;
         holdNextGet = true;
         const slowHydrateA = store.getState().hydrate({ accountPublicKey: 'acct-ab', networkScope: 'testnet' });
-        await Promise.resolve();
+        const releaseSlowA = await waitForSuspendedGet();
         await store.getState().hydrate({ accountPublicKey: 'acct-ab', networkScope: 'mainnet' });
         // Switch back to scopeA with updated disk V2 while slowHydrateA (V1) hasn't resolved yet.
         disk[scopeA] = {
@@ -729,7 +776,7 @@ describe('markets watchlist store', () => {
         };
         await store.getState().hydrate({ accountPublicKey: 'acct-ab', networkScope: 'testnet' });
         expect(store.getState().items.map(i => i.key)).toEqual(['spot:v2']);
-        releaseGet!({
+        releaseSlowA({
           [scopeA]: {
             version: 1,
             items: [{ key: 'spot:v1', kind: 'spot', id: 'v1', addedAt: 1 }],
@@ -755,13 +802,111 @@ describe('markets watchlist store', () => {
         expect(store.getState().recentSearches).toEqual(['cross-a']);
 
         // 8. Concurrent cross-tab edit on untouched field (recentSearches) in storage survives toggleWatchlist persistSnapshot.
-        (disk[scopeA] as { recentSearches: string[] }).recentSearches = ['other-tab-search'];
+        (disk[scopedKey] as { recentSearches: string[] }).recentSearches = ['other-tab-search'];
         await store.getState().toggleWatchlist('perps', 'SOL');
-        expect((disk[scopeA] as { recentSearches: string[] }).recentSearches).toEqual(['other-tab-search']);
+        expect((disk[scopedKey] as { recentSearches: string[] }).recentSearches).toEqual(['other-tab-search']);
+
+        // 9. Transient storage read failures never mark watchlist hydrated or overwrite untouched/unmigrated data on disk.
+        const failScope = buildKey('acct-read-fail', 'testnet');
+        walletStore.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-read-fail' } as never });
+        disk[failScope] = {
+          version: 1,
+          items: [{ key: 'spot:keep-me', kind: 'spot', id: 'keep-me', addedAt: 5 }],
+          recentSearches: ['keep-search'],
+          migratedPredictions: false
+        };
+        const legacyFailKey = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-read-fail:testnet`;
+        disk[legacyFailKey] = {
+          proMode: false,
+          slippageBps: 100,
+          builderFeeConsentedBps: 0,
+          watchlist: [404]
+        };
+
+        // 9a: Primary hydrate read rejection leaves hydrated=false and aborts subsequent toggleWatchlist if read still rejects.
+        extStorage.local.get.mockRejectedValueOnce(new Error('primary read failed'));
+        await store.getState().hydrate({ accountPublicKey: 'acct-read-fail', networkScope: 'testnet' });
+        expect(store.getState().hydrated).toBe(false);
+        const setCallsBeforeFailMut = extStorage.local.set.mock.calls.length;
+        extStorage.local.get.mockRejectedValueOnce(new Error('mutator read failed'));
+        await store.getState().toggleWatchlist('perps', 'ETH');
+        expect(extStorage.local.set.mock.calls.length).toBe(setCallsBeforeFailMut);
+        expect((disk[failScope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual(['spot:keep-me']);
+
+        // 9b: Primary hydrate succeeds while legacy read rejects -> loads primary items without stamping migratedPredictions=true.
+        extStorage.local.get.mockImplementationOnce((keys: string[]) =>
+          Promise.resolve({ [keys[0]!]: disk[failScope] })
+        );
+        extStorage.local.get.mockRejectedValueOnce(new Error('legacy read failed'));
+        await store.getState().hydrate({ accountPublicKey: 'acct-read-fail', networkScope: 'testnet' });
+        expect(store.getState().hydrated).toBe(true);
+        expect(store.getState().items.map(i => i.key)).toEqual(['spot:keep-me']);
+        expect((disk[failScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(false);
+
+        // Retry hydrate succeeds cleanly once legacy storage recovers.
+        store.getState().resetPrefs();
+        await store.getState().hydrate({ accountPublicKey: 'acct-read-fail', networkScope: 'testnet' });
+        expect(store.getState().items.map(i => i.key)).toEqual(['spot:keep-me', 'predictions:404']);
+        expect((disk[failScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(true);
+
+        // 9c: readMergeUntouched read rejection in persistSnapshot aborts instead of clobbering untouched disk field.
+        const setCallsBeforeMergeFail = extStorage.local.set.mock.calls.length;
+        extStorage.local.get.mockRejectedValueOnce(new Error('merge read failed'));
+        await store.getState().addRecentSearch('abort-merge');
+        expect(extStorage.local.set.mock.calls.length).toBe(setCallsBeforeMergeFail);
+        expect((disk[failScope] as { recentSearches: string[] }).recentSearches).toEqual(['keep-search']);
       });
     } finally {
       (globalThis as Record<string, unknown>).__wlMockExt = false;
       (globalThis as Record<string, unknown>).__wlMockStorage = undefined;
     }
+  });
+
+  it('awaits onStorageChanged attached promise before calling fetchFromStorage in hydrate and aborts on scope change', async () => {
+    let releaseAttached!: () => void;
+    let attachedPromise = new Promise<void>(resolve => {
+      releaseAttached = resolve;
+    });
+    const fetchMock = jest.fn(async () => null);
+    const onChangedMock = jest.fn(() => Object.assign(() => undefined, { attached: attachedPromise }));
+
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/miden/front/storage', () => ({
+        fetchFromStorage: fetchMock,
+        inStorageTurn: async (_key: string, fn: () => Promise<void>) => fn(),
+        onStorageChanged: onChangedMock,
+        putToStorage: jest.fn(async () => undefined),
+        registerStorageReread: jest.fn()
+      }));
+
+      const { useMarketsWatchlistStore: isolatedStore } = await import('./watchlist-store');
+      const hydratePromise = isolatedStore
+        .getState()
+        .hydrate({ accountPublicKey: 'acct-attach', networkScope: 'testnet' });
+      await Promise.resolve();
+      expect(onChangedMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      releaseAttached();
+      await hydratePromise;
+      expect(fetchMock).toHaveBeenNthCalledWith(1, 'markets_watchlist_v1:acct-attach:testnet');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // Resetting scope while awaiting attached aborts before calling fetchFromStorage.
+      attachedPromise = new Promise<void>(resolve => {
+        releaseAttached = resolve;
+      });
+      fetchMock.mockClear();
+      isolatedStore.getState().resetPrefs();
+      const abortedHydrate = isolatedStore
+        .getState()
+        .hydrate({ accountPublicKey: 'acct-attach-abort', networkScope: 'testnet' });
+      await Promise.resolve();
+      expect(fetchMock).not.toHaveBeenCalled();
+      isolatedStore.getState().resetOnLock();
+      releaseAttached();
+      await abortedHydrate;
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 });

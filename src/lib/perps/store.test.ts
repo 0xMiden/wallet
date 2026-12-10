@@ -588,6 +588,71 @@ describe('usePerpsStore', () => {
       isolatedStore.getState().setSlippageBps(222);
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(mockStorage.local.set.mock.calls.length).toBe(setCountBeforeGetErr);
+
+      // 4. Failed hydratePrefs() read settles prefsHydrated for UI without trusting defaults on subsequent mutations or blocking retries.
+      const { useWalletStore: isolatedWalletStore } = await import('lib/store');
+      isolatedWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'acct-perps-disk' } as never
+      });
+      const seededDisk = {
+        proMode: false,
+        slippageBps: 75,
+        builderFeeConsentedBps: 10,
+        acceptedTermsVersion: 'v-keep-me',
+        hasRestoredBurners: true
+      };
+      isolatedStore.getState().resetPrefs();
+      mockStorage.local.get.mockRejectedValueOnce(new Error('initial read failed'));
+      await isolatedStore.getState().hydratePrefs();
+      expect(isolatedStore.getState().prefsHydrated).toBe(true);
+
+      // Subsequent setter while storage still fails aborts instead of clobbering seededDisk.
+      mockStorage.local.get.mockRejectedValueOnce(new Error('follow-up read failed'));
+      const setCountBeforeFollowupFail = mockStorage.local.set.mock.calls.length;
+      isolatedStore.getState().setProMode(true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(mockStorage.local.set.mock.calls.length).toBe(setCountBeforeFollowupFail);
+
+      // Subsequent setter after storage recovers merges seededDisk fields instead of wiping them with defaults.
+      mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
+      isolatedStore.getState().setProMode(true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(mockStorage.local.set.mock.calls.at(-1)?.[0]?.[PERPS_PREFS_STORAGE_KEY]).toMatchObject({
+        proMode: true,
+        slippageBps: 75,
+        builderFeeConsentedBps: 10,
+        acceptedTermsVersion: 'v-keep-me',
+        hasRestoredBurners: true
+      });
+
+      // Retry hydratePrefs() after initial read failure loads stored prefs.
+      isolatedStore.getState().resetPrefs();
+      mockStorage.local.get.mockRejectedValueOnce(new Error('transient read error'));
+      await isolatedStore.getState().hydratePrefs();
+      mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
+      await isolatedStore.getState().hydratePrefs();
+      expect(isolatedStore.getState()).toMatchObject({
+        prefsHydrated: true,
+        acceptedTermsVersion: 'v-keep-me',
+        hasRestoredBurners: true,
+        slippageBps: 75
+      });
+
+      // 5. Disallowed/locked wallet blocks hydratePrefs, mutations, and onChanged listener updates.
+      isolatedStore.getState().resetPrefs();
+      isolatedWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
+      const getCountWhileLocked = mockStorage.local.get.mock.calls.length;
+      const setCountWhileLocked = mockStorage.local.set.mock.calls.length;
+      mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
+      await isolatedStore.getState().hydratePrefs();
+      isolatedStore.getState().setProMode(true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: seededDisk } }, 'local');
+      expect(mockStorage.local.get.mock.calls.length).toBe(getCountWhileLocked);
+      expect(mockStorage.local.set.mock.calls.length).toBe(setCountWhileLocked);
+      expect(isolatedStore.getState().acceptedTermsVersion).toBeUndefined();
+      expect(isolatedStore.getState().prefsHydrated).toBe(false);
     });
   });
 
