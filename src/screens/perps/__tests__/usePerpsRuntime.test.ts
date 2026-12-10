@@ -1044,7 +1044,7 @@ describe('usePerpsRuntime', () => {
     { mode: 'private', publicOnly: false },
     { mode: 'public', publicOnly: true }
   ])('restarts the mounted $mode market feed after storage clears', async ({ publicOnly }) => {
-    const hydratePrefs = jest.spyOn(usePerpsStore.getState(), 'hydratePrefs').mockResolvedValue(undefined);
+    const hydratePrefs = jest.spyOn(usePerpsStore.getState(), 'hydratePrefs').mockResolvedValue(true);
     try {
       renderHook(() => usePerpsRuntime({ publicOnly }));
 
@@ -1667,7 +1667,7 @@ describe('usePerpsRuntime', () => {
   });
 
   it('gates hydratePrefs, setCloseOnly, and publicOnly infoClient/ws on accountPublicKey, pageActive, publicOnly, and canOpenPerps', async () => {
-    const hydrateSpy = jest.spyOn(usePerpsStore.getState(), 'hydratePrefs').mockResolvedValue(undefined);
+    const hydrateSpy = jest.spyOn(usePerpsStore.getState(), 'hydratePrefs').mockResolvedValue(true);
     const setCloseOnlySpy = jest.spyOn(usePerpsStore.getState(), 'setCloseOnly');
     const prevAvailability = mockAvailabilityValue;
     try {
