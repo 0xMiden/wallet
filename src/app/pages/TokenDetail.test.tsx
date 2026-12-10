@@ -620,6 +620,21 @@ describe('TokenDetail', () => {
       expect(within(screen.getByTestId('token-detail-hero')).getByText('12.50')).toBeInTheDocument();
     });
 
+    it('redacts available and pending quantities when balances are hidden', () => {
+      mockHideBalances = true;
+      mockActivityItems = [
+        pendingItem('a', TOKEN_ID, 'pending', '2000000'),
+        pendingItem('c', TOKEN_ID, 'claiming', '250000')
+      ];
+      renderPage();
+
+      const hero = within(screen.getByTestId('token-detail-hero'));
+      expect(hero.queryByText('12.50')).not.toBeInTheDocument();
+      expect(hero.getAllByText('••••••').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('token-detail-pending-claim')).toHaveTextContent('tokenDetailToClaim_••••••');
+      expect(screen.getByTestId('token-detail-pending-claiming')).toHaveTextContent('tokenDetailClaiming_••••••');
+    });
+
     it('draws no pending line when no authoritative claim exists', () => {
       mockActivityItems = [pendingItem('other', 'mtst1other')];
       renderPage();

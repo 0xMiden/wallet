@@ -195,9 +195,20 @@ jest.mock('app/templates/HomePrompts', () => ({
 }));
 
 jest.mock('components/AssetRow', () => ({
-  AssetRow: ({ asset, onClick, sparkline }: { asset: any; onClick: () => void; sparkline?: boolean }) => (
+  AssetRow: ({
+    asset,
+    onClick,
+    sparkline,
+    hideBalances
+  }: {
+    asset: any;
+    onClick: () => void;
+    sparkline?: boolean;
+    hideBalances?: boolean;
+  }) => (
     <button
       data-testid="asset-row"
+      data-hide-balances={String(hideBalances ?? false)}
       data-token={asset.tokenId}
       data-sparkline={sparkline === false ? 'off' : 'on'}
       onClick={onClick}
@@ -1507,6 +1518,37 @@ describe('Explore', () => {
 
       expect(rowsIn('asset-list')).toEqual(['faucet-native', 't-btc', 't-spam']);
       expect(screen.queryByTestId('hidden-assets')).toBeNull();
+    });
+
+    it('masks the Home total and forwards privacy to normal and folded asset rows', async () => {
+      mockStoredHiddenTokens = ['t-spam'];
+      mockPortfolioTotal = new BigNumber(100);
+      mockBalanceChange = { absolute: 5, percentage: 5 };
+      mockTokenPrices = { MIDEN: { price: 1, change24h: 0, percentageChange24h: 0, kind: 'market' } };
+      await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
+      await renderExplore();
+      await openSection();
+      const normalRow = within(screen.getByTestId('asset-list')).getAllByTestId('asset-row')[0]!;
+      const foldedRow = within(screen.getByTestId('hidden-asset-list')).getByTestId('asset-row');
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent('100.00');
+      expect(normalRow).toHaveAttribute('data-hide-balances', 'false');
+      expect(foldedRow).toHaveAttribute('data-hide-balances', 'false');
+
+      try {
+        await act(async () => {
+          await mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false });
+        });
+        expect(screen.getByTestId('balance-amount')).toHaveTextContent('••••••');
+        expect(screen.getByTestId('balance-amount')).not.toHaveTextContent('100.00');
+        expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+        expect(normalRow).toHaveAttribute('data-hide-balances', 'true');
+        expect(foldedRow).toHaveAttribute('data-hide-balances', 'true');
+      } finally {
+        await act(async () => {
+          await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
+        });
+      }
     });
 
     it('applies the Home balance privacy preference to note and faucet prompts', async () => {
