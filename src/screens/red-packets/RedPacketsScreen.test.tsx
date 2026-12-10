@@ -145,6 +145,32 @@ describe('RedPacketsScreen', () => {
     mockSyncClaimPacketStatuses.mockResolvedValue(PACKETS);
   });
 
+  it('retries a failed initial history load and shows the recovered packets', async () => {
+    mockSyncClaimPacketStatuses.mockRejectedValueOnce(new Error('History unavailable'));
+    render(<RedPacketsScreen />);
+
+    expect(await screen.findByTestId('red-packets-error')).toHaveTextContent('History unavailable');
+    const retry = screen.getByRole('button', { name: /^retry\b/i });
+    expect(screen.queryByTestId('red-packets-empty')).not.toBeInTheDocument();
+    fireEvent.click(retry);
+
+    expect(await screen.findByTestId('packet-card-pack-sent-1')).toHaveTextContent('5 USDCx');
+    expect(screen.queryByTestId('red-packets-error')).not.toBeInTheDocument();
+  });
+
+  it('unlocks Reclaim when Sent history is refreshed past the reclaim height', async () => {
+    mockGetClaimPacketSyncHeight.mockResolvedValueOnce(199).mockResolvedValueOnce(250);
+    render(<RedPacketsScreen />);
+
+    expect(await screen.findByTestId('reclaim-locked-pack-sent-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^refresh\b/i }));
+
+    expect(await screen.findByTestId('reclaim-packet-pack-sent-1')).toBeEnabled();
+    expect(screen.queryByTestId('reclaim-locked-pack-sent-1')).not.toBeInTheDocument();
+  });
+
   it('lists sent & received packets, loads Vault secret for Share, and submits permissionless Reclaim', async () => {
     render(<RedPacketsScreen />);
 
