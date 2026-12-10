@@ -89,9 +89,10 @@ export function buildSpotCatalog({
     if (!meta?.symbol) continue;
     const symbol = meta.symbol;
 
+    const hasHeldUnknownScale = Boolean(entry.balanceRow && !hasKnownScale(entry.balanceRow.metadata));
     const listDecimalKnown = typeof listDecimal === 'number' && Number.isFinite(listDecimal);
-    const scaleKnown = hasKnownScale(meta) || listDecimalKnown;
-    const decimals = !hasKnownScale(meta) && listDecimalKnown ? listDecimal : meta.decimals;
+    const scaleKnown = hasHeldUnknownScale ? false : hasKnownScale(meta) || listDecimalKnown;
+    const decimals = !hasHeldUnknownScale && !hasKnownScale(meta) && listDecimalKnown ? listDecimal : meta.decimals;
     const priceSymbol = entry.swapToken?.priceSymbol ?? priceSymbolFor(entry.tokenId, symbol);
     const quote = priceSymbol ? quotedPrice(displayPrices, priceSymbol) : undefined;
     const isBasket = quote?.kind === 'basket';

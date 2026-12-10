@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import i18n from 'i18next';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import type { MarketSearchResult } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { navigate } from 'lib/woozie';
@@ -119,7 +120,7 @@ describe('MarketsSearchOverlay', () => {
   });
 
   it('displays 24h deltas, localized perp ticker, and supports ArrowDown/ArrowUp/Enter keyboard nav', () => {
-    render(
+    const { unmount } = render(
       <MarketsSearchOverlay
         query="btc"
         activeLens="pulse"
@@ -162,6 +163,51 @@ describe('MarketsSearchOverlay', () => {
     fireEvent.keyDown(window, { key: 'Enter' });
     expect(navigate).not.toHaveBeenCalled();
     modalDialog.remove();
+
+    // Non-modal foreground drawer (role="dialog" without aria-modal) also blocks navigation.
+    const drawerDialog = document.createElement('div');
+    drawerDialog.setAttribute('role', 'dialog');
+    document.body.appendChild(drawerDialog);
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(navigate).not.toHaveBeenCalled();
+    drawerDialog.remove();
+    unmount();
+
+    // Ancestor role="dialog" (CommandWorkbench) still allows overlay keyboard navigation.
+    const workbenchWrapper = render(
+      <div role="dialog">
+        <MarketsSearchOverlay
+          query="btc"
+          activeLens="pulse"
+          results={RESULTS}
+          onPickRecent={jest.fn()}
+          onClearSearch={jest.fn()}
+        />
+      </div>
+    );
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    workbenchWrapper.unmount();
+
+    // Inactive tab/page pauses window keydown handler cleanly without navigating or preventing default.
+    jest.clearAllMocks();
+    render(
+      <PageActiveContext.Provider value={false}>
+        <MarketsSearchOverlay
+          query="btc"
+          activeLens="pulse"
+          results={RESULTS}
+          onPickRecent={jest.fn()}
+          onClearSearch={jest.fn()}
+        />
+      </PageActiveContext.Provider>
+    );
+    const arrowDown = new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true });
+    window.dispatchEvent(arrowDown);
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(arrowDown.defaultPrevented).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it('renders empty-match state with Clear Search and 1-tap Search all venues CTA when scoped', () => {

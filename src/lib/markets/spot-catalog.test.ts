@@ -180,5 +180,28 @@ describe('spot catalog', () => {
     expect(ebsk?.isBasket).toBe(true);
     expect(ebsk?.change24hPct).toBeUndefined();
     expect(ebsk?.scaleKnown).toBe(false);
+
+    // Held balance row with scaleIsUnknown=true must NOT adopt listDecimals scaleKnown/decimals without rescaling balance.
+    const unknownHeldWithListDecimals = buildSpotCatalog({
+      balances: [
+        {
+          tokenId: 'faucet-eth',
+          tokenSlug: 'eth',
+          metadata: { symbol: 'ETH', name: 'Ether', decimals: 6, scaleIsUnknown: true },
+          balance: 100,
+          fiatPrice: 3000,
+          change24h: 0
+        }
+      ],
+      swapTokens: [],
+      tokenPrices: {
+        ETH: { price: 3000, change24h: 150, percentageChange24h: 5, kind: 'market', provider: 'binance' }
+      },
+      bridgeConfig: BRIDGE_CONFIG,
+      network: 'mainnet',
+      now: 1_000_000
+    });
+    const unkListed = unknownHeldWithListDecimals.find(r => r.tokenId === 'faucet-eth');
+    expect(unkListed).toMatchObject({ scaleKnown: false, decimals: 6, balanceUsd: null });
   });
 });

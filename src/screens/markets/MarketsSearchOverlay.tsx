@@ -3,6 +3,7 @@ import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, SectionHeader } from 'components/ui';
@@ -14,6 +15,10 @@ import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
 import { WatchlistStarButton } from './WatchlistStarButton';
+
+export function hasForegroundDialog(ownEl: HTMLElement | null): boolean {
+  return Array.from(document.querySelectorAll('[role="dialog"]')).some(dialog => !ownEl || !dialog.contains(ownEl));
+}
 
 export interface MarketsSearchOverlayProps {
   query: string;
@@ -66,6 +71,7 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
 }) => {
   const { t } = useTranslation();
   const isCommand = useFlowPresentation() === 'command';
+  const pageActive = usePageActive();
   const recentSearches = useMarketsWatchlistStore(s => s.recentSearches);
   const addRecentSearch = useMarketsWatchlistStore(s => s.addRecentSearch);
   const clearRecentSearches = useMarketsWatchlistStore(s => s.clearRecentSearches);
@@ -114,9 +120,9 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
   }, [activeLens, query]);
 
   useEffect(() => {
-    if (flatItems.length === 0) return undefined;
+    if (!pageActive || flatItems.length === 0) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (hasForegroundDialog(overlayRef.current)) return;
       const targetNode = e.target as Node | null;
       const targetEl = targetNode instanceof HTMLElement ? targetNode : null;
       const isSearchInput = targetEl?.dataset?.testid === 'markets-search-input';
@@ -142,7 +148,7 @@ export const MarketsSearchOverlay: FC<MarketsSearchOverlayProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [flatItems, openRoute, selectedIndex]);
+  }, [flatItems, openRoute, pageActive, selectedIndex]);
 
   useEffect(() => {
     const active = flatItems[selectedIndex];

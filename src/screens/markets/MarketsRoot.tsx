@@ -3,7 +3,7 @@ import React, { FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, us
 import { useTranslation } from 'react-i18next';
 
 import { IconName } from 'app/icons/v2';
-import { useTabActive } from 'app/layouts/page-active';
+import { usePageActive, useTabActive } from 'app/layouts/page-active';
 import { useFlowPresentation, useCommandWorkbenchHeaderSlots } from 'components/flow/FlowPresentation';
 import {
   HeaderRule,
@@ -25,7 +25,7 @@ import { PredictionsRoot } from 'screens/predictions/PredictionsRoot';
 
 import { type MarketLensPaneDescriptor, MarketLensPanes } from './MarketLensPanes';
 import { MarketsPulseView } from './MarketsPulseView';
-import { MarketsSearchOverlay } from './MarketsSearchOverlay';
+import { hasForegroundDialog, MarketsSearchOverlay } from './MarketsSearchOverlay';
 import { MarketsSpotView } from './MarketsSpotView';
 
 export const MARKETS_TAB_RESET_EVENT = 'markets-tab-reset';
@@ -74,6 +74,8 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
   }, [perpsAvailable, predictionsAvailable]);
 
   const tabActive = useTabActive();
+  const pageActive = usePageActive();
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [localLens, setLocalLens] = useState<MarketLensId>(() => initialLens ?? storedLens);
   const lastInitialLensRef = useRef<MarketLensId | undefined>(undefined);
 
@@ -245,8 +247,9 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
 
   // Desktop keyboard shortcuts: 1-4 switch available lenses, / focuses search, Escape clears search in 2 steps
   useEffect(() => {
-    if (!isCommand) return undefined;
+    if (!isCommand || !tabActive || !pageActive) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (hasForegroundDialog(rootRef.current)) return;
       const target = e.target as HTMLElement | null;
       const inInput =
         target instanceof HTMLInputElement ||
@@ -274,7 +277,17 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [availableIds, handleSearchEscape, isCommand, searchActive, searchQuery, selectLens, updateSearch]);
+  }, [
+    availableIds,
+    handleSearchEscape,
+    isCommand,
+    pageActive,
+    searchActive,
+    searchQuery,
+    selectLens,
+    tabActive,
+    updateSearch
+  ]);
 
   const awaitingPerpsProviderSync =
     Boolean(routePath) &&
@@ -361,7 +374,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
           size="sm"
           className="w-44 lg:w-56"
           value={searchQuery}
-          onChange={v => updateSearch(v ? true : searchOpen, v)}
+          onChange={v => updateSearch(v.trim().length > 0, v)}
           onEscape={handleSearchEscape}
           placeholder={t('marketsSearchPlaceholder')}
           data-testid="markets-search-input"
@@ -374,6 +387,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
 
   return (
     <div
+      ref={rootRef}
       data-testid="markets-root"
       data-markets-hydrated={hydratedFlag}
       data-active-lens={activeLens}

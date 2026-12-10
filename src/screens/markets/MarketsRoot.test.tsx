@@ -590,4 +590,58 @@ describe('MarketsRoot', () => {
     mockOnPerpsRootRender = null;
     unmount();
   });
+
+  it('closes Command search overlay when clearing SearchInput and ignores Command shortcuts when inactive or behind a foreground dialog', () => {
+    mockCatalog.perpsAvailable = true;
+    mockCatalog.predictionsAvailable = true;
+
+    // 1. Clearing SearchInput exits Search without trapping Command users.
+    const { rerender, unmount } = render(
+      <div role="dialog">
+        <TabActiveContext.Provider value={true}>
+          <PageActiveContext.Provider value={true}>
+            <FlowPresentationProvider value="command">
+              <MarketsRoot />
+            </FlowPresentationProvider>
+          </PageActiveContext.Provider>
+        </TabActiveContext.Provider>
+      </div>
+    );
+    const searchInput = screen.getByTestId('markets-search-input') as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: 'btc' } });
+    expect(screen.getByTestId('markets-search-overlay')).toBeInTheDocument();
+    fireEvent.change(searchInput, { target: { value: '' } });
+    expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
+
+    // 2. Ancestor role="dialog" (CommandWorkbench) still lets shortcuts work, while sibling foreground dialog/drawer blocks them.
+    fireEvent.keyDown(window, { key: '2' });
+    expect(useMarketsWatchlistStore.getState().activeLens).toBe('spot');
+
+    const foregroundDrawer = document.createElement('div');
+    foregroundDrawer.setAttribute('role', 'dialog');
+    document.body.appendChild(foregroundDrawer);
+    fireEvent.keyDown(window, { key: '3' });
+    fireEvent.keyDown(window, { key: '/' });
+    expect(useMarketsWatchlistStore.getState().activeLens).toBe('spot');
+    expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
+    foregroundDrawer.remove();
+
+    // 3. Inactive tab/page ignores Command shortcuts.
+    rerender(
+      <div role="dialog">
+        <TabActiveContext.Provider value={false}>
+          <PageActiveContext.Provider value={false}>
+            <FlowPresentationProvider value="command">
+              <MarketsRoot />
+            </FlowPresentationProvider>
+          </PageActiveContext.Provider>
+        </TabActiveContext.Provider>
+      </div>
+    );
+    fireEvent.keyDown(window, { key: '3' });
+    fireEvent.keyDown(window, { key: '/' });
+    expect(useMarketsWatchlistStore.getState().activeLens).toBe('spot');
+    expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
+    unmount();
+  });
 });
