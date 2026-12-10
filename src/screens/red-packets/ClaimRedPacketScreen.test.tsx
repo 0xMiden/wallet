@@ -67,23 +67,26 @@ import {
 
 import { ClaimRedPacketScreen } from './ClaimRedPacketScreen';
 
-const LINK = encodeClaimLinkUrl({
-  mode: 'group',
-  network: 'testnet',
-  slotCount: 3,
-  slotIndex: 0,
-  createdAtBlock: 100,
-  reclaimHeight: 500,
-  senderAccountIdHex: '0x112233445566778899001122334455',
-  faucetIdHex: '0x998877665544332211009988776655',
-  feeDustFaucetIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-  feeDustPerSlot: 200n,
-  amounts: [1_000_000n, 1_000_000n, 1_000_000n],
-  keyBytes: new Uint8Array(16).fill(0xcd),
-  previewSymbol: 'USDCx',
-  previewDecimals: 6,
-  memo: 'Surprise!'
-});
+const claimLink = (createdAtBlock: number) =>
+  encodeClaimLinkUrl({
+    mode: 'group',
+    network: 'testnet',
+    slotCount: 3,
+    slotIndex: 0,
+    createdAtBlock,
+    reclaimHeight: 500,
+    senderAccountIdHex: '0x112233445566778899001122334455',
+    faucetIdHex: '0x998877665544332211009988776655',
+    feeDustFaucetIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    feeDustPerSlot: 200n,
+    amounts: [1_000_000n, 1_000_000n, 1_000_000n],
+    keyBytes: new Uint8Array(16).fill(0xcd),
+    previewSymbol: 'USDCx',
+    previewDecimals: 6,
+    memo: 'Surprise!'
+  });
+
+const LINK = claimLink(100);
 
 describe('ClaimRedPacketScreen', () => {
   beforeEach(() => {
@@ -157,6 +160,33 @@ describe('ClaimRedPacketScreen', () => {
 
     fireEvent.change(input, { target: { value: LINK } });
     expect(screen.getByTestId('claim-network-mismatch')).toHaveTextContent('testnet');
+  });
+
+  it('disables claim and skips availability on the wrong network', () => {
+    mockNetworkId = 'mainnet';
+    acceptClaimLink(LINK);
+    render(<ClaimRedPacketScreen />);
+
+    expect(screen.getByTestId('claim-network-mismatch')).toHaveTextContent('testnet');
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeDisabled();
+    expect(mockInspectAvailability).not.toHaveBeenCalled();
+    expect(mockQueueClaim).not.toHaveBeenCalled();
+  });
+
+  it('clears the prior link status while a new link availability check is pending', async () => {
+    mockInspectAvailability
+      .mockResolvedValueOnce({ state: 'all-claimed', remainingSlots: 0, totalSlots: 3 })
+      .mockImplementationOnce(() => new Promise(() => {}));
+    acceptClaimLink(LINK);
+    render(<ClaimRedPacketScreen />);
+
+    expect(await screen.findByTestId('claim-status-banner')).toHaveTextContent('redPacketsErrorAllClaimed');
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId('claim-link-input'), { target: { value: claimLink(101) } });
+    expect(mockInspectAvailability).toHaveBeenLastCalledWith(expect.objectContaining({ createdAtBlock: 101 }));
+    expect(screen.queryByTestId('claim-status-banner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeEnabled();
   });
 
   it('covers no-preview-meta fallback, single recipient label, empty submit guard, and non-Error rejection', async () => {
