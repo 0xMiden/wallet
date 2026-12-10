@@ -1067,7 +1067,7 @@ describe('usePerpsRuntime', () => {
       expect(mockPerpsListBurners).toHaveBeenCalledTimes(publicOnly ? 0 : 1);
       expect(hydratePrefs).toHaveBeenCalledTimes(publicOnly ? 0 : 1);
       const initialAlertNotify = capturedAlertNotify;
-      expect(initialAlertNotify).toEqual(publicOnly ? null : expect.any(Function));
+      expect(initialAlertNotify === null).toBe(publicOnly);
 
       act(storageCleared);
       expect(mockWsReset).toHaveBeenCalled();
@@ -1076,12 +1076,8 @@ describe('usePerpsRuntime', () => {
       expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(2);
       expect(mockPerpsListBurners).toHaveBeenCalledTimes(publicOnly ? 0 : 2);
       expect(hydratePrefs).toHaveBeenCalledTimes(publicOnly ? 0 : 2);
-      if (publicOnly) {
-        expect(capturedAlertNotify).toBeNull();
-      } else {
-        expect(mockMonitorReset).toHaveBeenCalledTimes(1);
-        expect(capturedAlertNotify).not.toBe(initialAlertNotify);
-      }
+      expect(mockMonitorReset).toHaveBeenCalledTimes(publicOnly ? 0 : 1);
+      expect(capturedAlertNotify !== initialAlertNotify).toBe(!publicOnly);
     } finally {
       hydratePrefs.mockRestore();
     }
