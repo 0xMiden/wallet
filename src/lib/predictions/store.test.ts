@@ -1,5 +1,6 @@
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { WalletStatus } from 'lib/shared/types';
+import { storageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 
 import {
@@ -1054,6 +1055,7 @@ describe('Predictions Zustand store', () => {
       const { usePredictionsStore: isoPred } = await import('./store');
       const { useWalletStore: isoPredWallet } = await import('lib/store');
       const { WalletStatus: PredWalletStatus } = await import('lib/shared/types');
+      const { storageCleared: isoStorageCleared } = await import('lib/storage-cleared');
 
       // Verify Idle+null fails closed before testing Ready+account rejection of unscoped key.
       extStorage.local.get.mockClear();
@@ -1089,9 +1091,16 @@ describe('Predictions Zustand store', () => {
       isoPred.getState().applyMarkets([{ outcomeId: 101 } as never], [], 'https://pred-a.example');
       expect(isoPred.getState().marketsApiUrl).toBe('https://pred-a.example');
       expect(endpointListenerRef.current).not.toBeNull();
+      const resetGenBeforeEndpoint = isoPred.getState().resetGeneration;
       endpointListenerRef.current!();
       expect(isoPred.getState().markets).toEqual([]);
       expect(isoPred.getState().marketsApiUrl).toBeNull();
+      expect(isoPred.getState().resetGeneration).toBe(resetGenBeforeEndpoint + 1);
+
+      isoStorageCleared();
+      expect(isoPred.getState().resetGeneration).toBe(resetGenBeforeEndpoint + 2);
+      storageCleared();
+      expect(usePredictionsStore.getState().resetGeneration).toBeGreaterThan(0);
     });
   });
 

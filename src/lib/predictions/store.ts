@@ -501,6 +501,7 @@ export type PredictionsBurnerLoadError = 'no-evm-key' | 'load-failed';
 export interface PredictionsStoreState {
   loaded: boolean;
   sessionEpoch: number;
+  resetGeneration: number;
   burnerLoadError: PredictionsBurnerLoadError | null;
   exposureHydrated: boolean;
   hydratedAccountPublicKey: string | null;
@@ -563,6 +564,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
   subscribeWithSelector((set, get) => ({
     loaded: false,
     sessionEpoch: 0,
+    resetGeneration: 0,
     burnerLoadError: null,
     exposureHydrated: false,
     hydratedAccountPublicKey: null,
@@ -900,6 +902,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       set(state => ({
         loaded: false,
         sessionEpoch: state.sessionEpoch + 1,
+        resetGeneration: state.resetGeneration + 1,
         burnerLoadError: null,
         exposureHydrated: false,
         hydratedAccountPublicKey: null,

@@ -2,14 +2,18 @@ import { act, renderHook } from '@testing-library/react';
 import type { Address } from 'viem';
 
 import * as Repo from 'lib/miden/repo';
+import { applyEndpointOverride, clearEndpointOverride } from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { resetUserRoleRateLimiterForTests } from 'lib/perps/user-role-rate-limiter';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
-import { usePredictionsStore } from 'lib/predictions/store';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
 import { createPredictionVenueClient } from 'lib/predictions/venues/hyperliquid-hip4/venue-client';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { WalletStatus } from 'lib/shared/types';
+import { storageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 
 import {
@@ -449,5 +453,325 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
 
     unmount();
     expect(dispose).toHaveBeenCalled();
+  });
+
+  it('re-hydrates mounted bootstrap after subscribeEffectiveEndpoints reset and blocks pre-reset work', async () => {
+    const account = 'acc-endpoint-reset';
+    const scopeKey = buildPredictionsPrefsStorageKey(account, 'mainnet');
+    const disk: Record<string, unknown> = {
+      [scopeKey]: {
+        proMode: true,
+        slippageBps: 250,
+        builderFeeConsentedBps: 5,
+        acceptedTermsVersion: '2026-12-01'
+      }
+    };
+    const provider = getStorageProvider();
+    const getSpy = jest.spyOn(provider, 'get').mockImplementation(async keys => {
+      const out: Record<string, unknown> = {};
+      for (const k of Array.isArray(keys) ? keys : [keys]) {
+        if (k in disk) out[k] = disk[k];
+      }
+      return out;
+    });
+    const setSpy = jest.spyOn(provider, 'set').mockImplementation(async items => {
+      Object.assign(disk, items);
+    });
+    const removeSpy = jest.spyOn(provider, 'remove').mockImplementation(async keys => {
+      for (const k of Array.isArray(keys) ? keys : [keys]) {
+        delete disk[k];
+      }
+    });
+
+    let resolveHeldList!: (list: Array<{ index: number; address: Address; alias: string; createdAt: number }>) => void;
+    let holdNextList = false;
+    const predictionsListBurners = jest.fn(async () => {
+      if (holdNextList) {
+        holdNextList = false;
+        return new Promise<Array<{ index: number; address: Address; alias: string; createdAt: number }>>(resolve => {
+          resolveHeldList = resolve;
+        });
+      }
+      return [{ index: 0, address: BURNER.address, alias: 'Predictions 1', createdAt: 1 }];
+    });
+    const dispose = jest.fn();
+    const mockClient = {
+      fetchClearinghouseState: jest.fn(async () => ({
+        marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMaintenanceMarginUsed: '0',
+        withdrawable: '0',
+        assetPositions: [],
+        time: 1
+      })),
+      fetchSpotClearinghouseState: jest.fn(async () => ({
+        balances: [{ coin: 'USDC', token: 0, total: '12', hold: '0' }]
+      })),
+      fetchFrontendOpenOrders: jest.fn(async () => []),
+      fetchUserRole: jest.fn(async () => 'user' as const),
+      fetchSettledOutcomesForHoldings: jest.fn(async () => ({})),
+      fetchMarkets: jest.fn(async () => ({ outcomes: [MARKET_5], groups: [] })),
+      dispose
+    } as unknown as PredictionVenueClient;
+
+    (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
+    (createPredictionVenueClient as jest.Mock).mockReturnValue(mockClient);
+
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: account } as never });
+    const snapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      config: {
+        features: { predictions: true },
+        geo: {},
+        predictions: {
+          venue: 'hyperliquid-hip4',
+          apiUrl: 'https://api.example',
+          wsBaseUrl: 'wss://api.example/ws',
+          isTestnet: false,
+          platforms: { ios: true, android: true, extension: true, desktop: true },
+          maxBuilderFeeBps: 5,
+          minOrderNotionalUsd: 10,
+          termsVersion: '2026-12-01'
+        }
+      },
+      derived: null,
+      lastFetch: null,
+      geo: { state: 'ready', allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true } }
+    } as unknown as BridgeConfigSnapshot;
+
+    try {
+      const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, account, snapshot));
+      await act(async () => {
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      });
+
+      expect(usePredictionsStore.getState().exposureChecking).toBe(false);
+      expect(usePredictionsStore.getState().exposureHydrated).toBe(true);
+      expect(usePredictionsStore.getState().prefsScopeKey).toBe(scopeKey);
+      expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+
+      holdNextList = true;
+      const baseOverride = {
+        rpcUrl: 'https://rpc-override.example',
+        proverUrl: '',
+        noteTransportUrl: '',
+        faucetUrl: '',
+        faucetApiUrl: '',
+        explorerUrl: '',
+        guardianUrl: '',
+        allowNoGuardian: false,
+        networkName: MIDEN_NETWORK_NAME.MAINNET,
+        presetName: 'custom'
+      };
+      await act(async () => {
+        await applyEndpointOverride(baseOverride);
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      });
+
+      expect(usePredictionsStore.getState().prefsScopeKey).toBe(scopeKey);
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('2026-12-01');
+      expect(usePredictionsStore.getState().exposureHydrated).toBe(false);
+      expect(predictionsListBurners).toHaveBeenCalledTimes(2);
+
+      // An overlapping external reset cancels the held list request; stale resolution cannot publish.
+      await act(async () => {
+        await applyEndpointOverride({ ...baseOverride, rpcUrl: 'https://rpc-override-2.example' });
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      });
+      await act(async () => {
+        resolveHeldList([{ index: 9, address: BURNER.address, alias: 'Stale', createdAt: 1 }]);
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      });
+
+      expect(usePredictionsStore.getState().exposureChecking).toBe(false);
+      expect(usePredictionsStore.getState().exposureHydrated).toBe(true);
+      expect(usePredictionsStore.getState().prefsScopeKey).toBe(scopeKey);
+      expect(usePredictionsStore.getState().burners[0]?.alias).toBe('Predictions 1');
+      expect(predictionsListBurners).toHaveBeenCalledTimes(3);
+
+      unmount();
+    } finally {
+      await clearEndpointOverride();
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
+  });
+
+  it('re-hydrates mounted bootstrap to defaults after onStorageCleared notification', async () => {
+    const account = 'acc-storage-clear';
+    const scopeKey = buildPredictionsPrefsStorageKey(account, 'mainnet');
+    const disk: Record<string, unknown> = {
+      [scopeKey]: {
+        proMode: true,
+        acceptedTermsVersion: '2026-12-01'
+      }
+    };
+    const getSpy = jest.spyOn(getStorageProvider(), 'get').mockImplementation(async keys => {
+      const out: Record<string, unknown> = {};
+      for (const k of Array.isArray(keys) ? keys : [keys]) {
+        if (k in disk) out[k] = disk[k];
+      }
+      return out;
+    });
+
+    const predictionsListBurners = jest.fn(async () => [
+      { index: 0, address: BURNER.address, alias: 'Predictions 1', createdAt: 1 }
+    ]);
+    const dispose = jest.fn();
+    const mockClient = {
+      fetchClearinghouseState: jest.fn(async () => ({
+        marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMaintenanceMarginUsed: '0',
+        withdrawable: '0',
+        assetPositions: [],
+        time: 1
+      })),
+      fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [] })),
+      fetchFrontendOpenOrders: jest.fn(async () => []),
+      fetchUserRole: jest.fn(async () => 'missing' as const),
+      fetchSettledOutcomesForHoldings: jest.fn(async () => ({})),
+      fetchMarkets: jest.fn(async () => ({ outcomes: [], groups: [] })),
+      dispose
+    } as unknown as PredictionVenueClient;
+
+    (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
+    (createPredictionVenueClient as jest.Mock).mockReturnValue(mockClient);
+
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: account } as never });
+    const snapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      config: {
+        features: { predictions: true },
+        geo: {},
+        predictions: {
+          venue: 'hyperliquid-hip4',
+          apiUrl: 'https://api.example',
+          wsBaseUrl: 'wss://api.example/ws',
+          isTestnet: false,
+          platforms: { ios: true, android: true, extension: true, desktop: true },
+          maxBuilderFeeBps: 5,
+          minOrderNotionalUsd: 10,
+          termsVersion: '2026-12-01'
+        }
+      },
+      derived: null,
+      lastFetch: null,
+      geo: { state: 'ready', allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true } }
+    } as unknown as BridgeConfigSnapshot;
+
+    try {
+      const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, account, snapshot));
+      await act(async () => {
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      });
+
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('2026-12-01');
+      expect(usePredictionsStore.getState().exposureChecking).toBe(false);
+
+      delete disk[scopeKey];
+      await act(async () => {
+        storageCleared();
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      });
+
+      expect(usePredictionsStore.getState().exposureChecking).toBe(false);
+      expect(usePredictionsStore.getState().prefsScopeKey).toBe(scopeKey);
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
+      expect(usePredictionsStore.getState().hydratedAccountPublicKey).toBe(account);
+      expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+
+      unmount();
+    } finally {
+      getSpy.mockRestore();
+    }
+  });
+
+  it('launches only one storage read and bootstrap attempt after internal scope mismatch reset', async () => {
+    const account = 'acc-internal-reset';
+    const scopeKey = buildPredictionsPrefsStorageKey(account, 'mainnet');
+
+    const predictionsListBurners = jest.fn(async () => [
+      { index: 0, address: BURNER.address, alias: 'Predictions 1', createdAt: 1 }
+    ]);
+    const dispose = jest.fn();
+    const mockClient = {
+      fetchClearinghouseState: jest.fn(async () => ({
+        marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMaintenanceMarginUsed: '0',
+        withdrawable: '0',
+        assetPositions: [],
+        time: 1
+      })),
+      fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [] })),
+      fetchFrontendOpenOrders: jest.fn(async () => []),
+      fetchUserRole: jest.fn(async () => 'missing' as const),
+      fetchSettledOutcomesForHoldings: jest.fn(async () => ({})),
+      fetchMarkets: jest.fn(async () => ({ outcomes: [], groups: [] })),
+      dispose
+    } as unknown as PredictionVenueClient;
+
+    (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
+    (createPredictionVenueClient as jest.Mock).mockReturnValue(mockClient);
+
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: account } as never });
+    usePredictionsStore.getState().setHydratedAccountPublicKey(account, 'https://api-old.example');
+
+    let resolveGet!: (val: Record<string, unknown>) => void;
+    const getSpy = jest.spyOn(getStorageProvider(), 'get').mockImplementation(
+      () =>
+        new Promise<Record<string, unknown>>(resolve => {
+          resolveGet = resolve;
+        })
+    );
+
+    const snapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      config: {
+        features: { predictions: true },
+        geo: {},
+        predictions: {
+          venue: 'hyperliquid-hip4',
+          apiUrl: 'https://api-new.example',
+          wsBaseUrl: 'wss://api-new.example/ws',
+          isTestnet: false,
+          platforms: { ios: true, android: true, extension: true, desktop: true },
+          maxBuilderFeeBps: 5,
+          minOrderNotionalUsd: 10,
+          termsVersion: '2026-12-01'
+        }
+      },
+      derived: null,
+      lastFetch: null,
+      geo: { state: 'ready', allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true } }
+    } as unknown as BridgeConfigSnapshot;
+
+    try {
+      const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, account, snapshot));
+      await act(async () => {
+        for (let i = 0; i < 4; i += 1) await Promise.resolve();
+      });
+
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(predictionsListBurners).toHaveBeenCalledTimes(0);
+
+      await act(async () => {
+        resolveGet({ [scopeKey]: { acceptedTermsVersion: '2026-12-01' } });
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      });
+
+      expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+      expect(usePredictionsStore.getState().hydratedApiUrl).toBe('https://api-new.example');
+      expect(usePredictionsStore.getState().exposureChecking).toBe(false);
+
+      unmount();
+    } finally {
+      getSpy.mockRestore();
+    }
   });
 });

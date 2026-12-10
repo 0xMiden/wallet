@@ -258,6 +258,7 @@ export function usePredictionsExposureBootstrap(
   accountPublicKey: string | undefined,
   snapshot: BridgeConfigSnapshot
 ): void {
+  const resetGeneration = usePredictionsStore(s => s.resetGeneration);
   const cfg = selectPredictionsConfig(snapshot);
   const apiUrl = cfg?.apiUrl;
   const venueId = cfg?.venue ?? 'hyperliquid-hip4';
@@ -287,6 +288,7 @@ export function usePredictionsExposureBootstrap(
         (snapshot.status === 'ready' || Boolean(apiUrl)))
     ) {
       store.resetOnLock();
+      return undefined;
     }
     const currentStore = usePredictionsStore.getState();
     if (
@@ -503,5 +505,5 @@ export function usePredictionsExposureBootstrap(
         retryTimer = undefined;
       }
     };
-  }, [ready, accountPublicKey, snapshot.status, snapshot.network, apiUrl, wsUrl, venueId]);
+  }, [ready, accountPublicKey, snapshot.status, snapshot.network, apiUrl, wsUrl, venueId, resetGeneration]);
 }
