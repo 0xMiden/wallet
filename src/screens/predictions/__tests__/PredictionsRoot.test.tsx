@@ -259,6 +259,26 @@ describe('PredictionsRoot', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
   });
 
+  it('waits for burner discovery before showing the enable banner', () => {
+    act(() => {
+      usePredictionsStore.setState({
+        loaded: false,
+        burners: [],
+        burnerSnapshots: {},
+        acceptedTermsVersion: undefined,
+        prefsHydratedScopeKey: 'mid1acct:testnet'
+      });
+    });
+    const { rerender } = render(<PredictionsRoot />);
+
+    expect(screen.getByTestId('predictions-cash-skeleton')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-enable-banner')).not.toBeInTheDocument();
+
+    act(() => usePredictionsStore.setState({ loaded: true }));
+    rerender(<PredictionsRoot />);
+    expect(screen.getByTestId('predictions-enable-banner')).toBeInTheDocument();
+  });
+
   it('resets filters and sort and scrolls parent overflow container to top on markets-tab-reset across presentations', () => {
     const scrollToSpy = jest.fn();
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });

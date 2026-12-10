@@ -160,6 +160,24 @@ describe('PerpsRoot', () => {
     expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
   });
 
+  it('waits for burner discovery before showing the enable banner', () => {
+    usePerpsStore.setState({
+      loaded: false,
+      prefsHydrated: true,
+      acceptedTermsVersion: undefined,
+      burners: [],
+      burnerSnapshots: {}
+    });
+    const { rerender } = render(<PerpsRoot />);
+
+    expect(screen.getByTestId('perps-root-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-enable-banner')).not.toBeInTheDocument();
+
+    act(() => usePerpsStore.setState({ loaded: true }));
+    rerender(<PerpsRoot />);
+    expect(screen.getByTestId('perps-enable-banner')).toBeInTheDocument();
+  });
+
   it('renders localized unavailability state instead of infinite skeleton or onboarding when burnerLoadError is set', () => {
     usePerpsStore.setState({ loaded: false, acceptedTermsVersion: undefined, burnerLoadError: 'no-evm-key' });
     const { rerender } = render(<PerpsRoot />);

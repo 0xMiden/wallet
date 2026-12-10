@@ -281,6 +281,7 @@ export const PerpsRoot: FC = () => {
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
   const showEnableBanner =
+    loaded &&
     prefsHydrated &&
     needsOnboarding &&
     !hasAnyExposure &&

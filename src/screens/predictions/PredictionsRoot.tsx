@@ -143,7 +143,7 @@ export const PredictionsRoot: FC = () => {
   const termsVersion = predictionsConfig?.termsVersion || 'v1';
   const needsOnboarding = prefsHydrated && !closeOnly && acceptedTermsVersion !== termsVersion;
   const showEnableBanner =
-    prefsHydrated && needsOnboarding && burners.length === 0 && !hasAnyExposure && !hasRestoredBurners;
+    loaded && prefsHydrated && needsOnboarding && burners.length === 0 && !hasAnyExposure && !hasRestoredBurners;
 
   const openGatedRoute = (path: string) => {
     if (needsOnboarding && termsVersion) {
