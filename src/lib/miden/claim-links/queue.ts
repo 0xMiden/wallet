@@ -27,7 +27,6 @@ import {
   checkPacketSlotStatuses,
   type ReconstructedPacketSlot,
   reconstructPacketSlotFromPayload,
-  type SlotStatusCheckResult,
   withClaimRpcClient
 } from './transport';
 import type {
@@ -130,7 +129,7 @@ async function resolvePacketSlotAvailability(
   reconstructedSlots: readonly ReconstructedPacketSlot[],
   createdAtBlock: number,
   existingPack: IClaimPacketRecord | undefined
-): Promise<{ availability: ClaimPacketAvailability; statuses: Map<string, SlotStatusCheckResult> | undefined }> {
+): Promise<{ availability: ClaimPacketAvailability; slotIndices: number[] }> {
   const totalSlots = reconstructedSlots.length;
   const unavailable: ClaimPacketAvailability = { state: 'unavailable', remainingSlots: 0, totalSlots };
   const statuses = await withClaimRpcClient(rpcClient =>
@@ -148,21 +147,28 @@ async function resolvePacketSlotAvailability(
   });
 
   if (statuses === undefined && process.env.MIDEN_USE_MOCK_CLIENT === 'true') {
-    return { availability: { state: 'available', remainingSlots: totalSlots, totalSlots }, statuses };
+    return {
+      availability: { state: 'available', remainingSlots: totalSlots, totalSlots },
+      slotIndices: reconstructedSlots.map(slot => slot.slotIndex)
+    };
   }
   if (!statuses || !reconstructedSlots.every(slot => statuses.has(slot.noteId.toLowerCase()))) {
-    return { availability: unavailable, statuses };
+    return { availability: unavailable, slotIndices: [] };
   }
 
-  const remainingSlots = reconstructedSlots.filter(slot => !statuses.get(slot.noteId.toLowerCase())?.isSpent).length;
-  if (remainingSlots > 0) {
-    return { availability: { state: 'available', remainingSlots, totalSlots }, statuses };
+  const unspent = reconstructedSlots.filter(slot => !statuses.get(slot.noteId.toLowerCase())?.isSpent);
+  const slotIndices = unspent
+    .filter(slot => statuses.get(slot.noteId.toLowerCase())?.isCommitted)
+    .map(slot => slot.slotIndex);
+  if (slotIndices.length > 0) {
+    return { availability: { state: 'available', remainingSlots: slotIndices.length, totalSlots }, slotIndices };
   }
+  if (unspent.length > 0) return { availability: unavailable, slotIndices };
 
   const reclaimed = existingPack?.slots.some(slot => slot.status === 'reclaimed');
   return {
     availability: { state: reclaimed ? 'expired' : 'all-claimed', remainingSlots: 0, totalSlots },
-    statuses
+    slotIndices
   };
 }
 
@@ -348,7 +354,7 @@ export async function queueClaimRedPacketTransaction(params: {
     throw new ClaimPacketAlreadyClaimedError();
   }
 
-  const { availability, statuses } = await resolvePacketSlotAvailability(
+  const { availability, slotIndices } = await resolvePacketSlotAvailability(
     reconstructedSlots,
     params.payload.createdAtBlock,
     existingPack
@@ -363,16 +369,7 @@ export async function queueClaimRedPacketTransaction(params: {
     throw new ClaimPacketStatusUnavailableError();
   }
 
-  const unclaimedIndices =
-    statuses && statuses.size > 0
-      ? reconstructedSlots.filter(s => !statuses.get(s.noteId.toLowerCase())?.isSpent).map(s => s.slotIndex)
-      : reconstructedSlots.map(s => s.slotIndex);
-
-  if (unclaimedIndices.length === 0) {
-    throw new ClaimPacketSpentError();
-  }
-
-  const candidates = selectCandidateSlotOrder(params.payload, unclaimedIndices);
+  const candidates = selectCandidateSlotOrder(params.payload, slotIndices);
   const slotByIndex = new Map(reconstructedSlots.map(s => [s.slotIndex, s]));
   const primarySlot = candidates.map(idx => slotByIndex.get(idx)).find((s): s is ReconstructedPacketSlot => Boolean(s));
   if (!primarySlot) {
