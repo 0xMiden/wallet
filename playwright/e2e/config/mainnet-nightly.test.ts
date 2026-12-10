@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import YAML from 'yaml';
 
 import { getEnvironmentConfig } from './environments';
+import { depositAddressArtifactKind } from '../../../scripts/mainnet-deposit-address-artifacts.mjs';
 
 describe('mainnet environment', () => {
   const previous = process.env.E2E_NETWORK;
@@ -137,6 +138,19 @@ describe('mainnet nightly workflow', () => {
     // The other jobs never run the deposit-address spec.
     expect(jobText('mainnet-nightly')).not.toContain('mainnet-deposit-address-loop.spec.ts');
     expect(jobText('mainnet-agglayer')).not.toContain('mainnet-deposit-address-loop.spec.ts');
+  });
+
+  it('uploads under the checkpoint prefix only records that the checkpoint finder reads', () => {
+    // The finder refuses a run with an unknown `mainnet-deposit-address-` artifact, so any other artifact of the job
+    // (the public summary) must be named outside that prefix, or every later night stops at the find step.
+    const names = [...jobText('mainnet-deposit-address').matchAll(/^ +(?:artifact-)?name: (.+)$/gm)]
+      .map(match => match[1].replaceAll('${{ github.run_id }}', '20'))
+      .filter(name => /^[\w.-]+$/.test(name));
+    expect(names.length).toBeGreaterThanOrEqual(5);
+    const prefixed = names.filter(name => name.startsWith('mainnet-deposit-address-'));
+    expect(prefixed.map(name => [name, depositAddressArtifactKind(name, 20) ?? 'unknown'])).toEqual(
+      prefixed.map(name => [name, name.includes('-final-') ? 'final' : 'funding'])
+    );
   });
 
   it('lets deposit_address_only clear the deposit-address job and no fresh loop of the main job', () => {
