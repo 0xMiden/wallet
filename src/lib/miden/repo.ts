@@ -519,7 +519,7 @@ function defineSchema(target: Dexie): void {
     [Table.PredictionsTransfers]: PREDICTIONS_TRANSFERS_V3_9_STORE
   });
 
-  // v4 - add non-secret claimPackets metadata table (omitted from exports, cleared on import).
+  // v4 - add non-secret claimPackets metadata table (allowlisted on export/import).
   target.version(4).stores({
     [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE
   });
@@ -1161,7 +1161,7 @@ const neutralizeUnfinishedTransaction = <T extends object>(tx: T): T => {
 
 export async function exportDb(): Promise<string> {
   const dump: { [tableName: string]: unknown[] } = {};
-  await db.transaction('r', [transactions, perpsTransfers], async () => {
+  await db.transaction('r', [transactions, perpsTransfers, claimPackets], async () => {
     const rawTransactions = await transactions.toArray();
     // dApp origins stay out because a backup must not record which dApps the user used (#1416).
     const serializableTransactions = rawTransactions.map(
@@ -1186,14 +1186,13 @@ export async function exportDb(): Promise<string> {
     if (rawPerpsTransfers.length > 0) {
       dump[Table.PerpsTransfers] = rawPerpsTransfers.map(row => mapValues(row, toSerializable));
     }
+    const rawClaimPackets = await claimPackets.toArray();
+    if (rawClaimPackets.length > 0) {
+      dump[Table.ClaimPackets] = rawClaimPackets
+        .map(row => sanitizeImportedClaimPacketRecord(row, { normalizePending: false }))
+        .filter((row): row is IClaimPacketRecord => row !== null);
+    }
   });
-  // Read claimPackets outside the smaller initial store list or via db read tx:
-  const rawClaimPackets = await claimPackets.toArray();
-  if (rawClaimPackets.length > 0) {
-    dump[Table.ClaimPackets] = rawClaimPackets
-      .map(row => sanitizeImportedClaimPacketRecord(row, { normalizePending: false }))
-      .filter((row): row is IClaimPacketRecord => row !== null);
-  }
   return JSON.stringify(dump);
 }
 

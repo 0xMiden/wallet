@@ -2797,6 +2797,20 @@ describe('recipient history evidence', () => {
     expect(restored?.memo).toBe('Gift');
     expect(restored?.slots[0]?.status).toBe('unclaimed');
     expect(await packetsTable.get('invalid-row')).toBeUndefined();
+
+    // ClaimPackets must be read inside the same Dexie read transaction as Transactions (atomic snapshot).
+    let inReadTransaction = false;
+    const origToArray = packetsTable.toArray.bind(packetsTable);
+    const toArraySpy = jest.spyOn(packetsTable, 'toArray').mockImplementation(() => {
+      inReadTransaction = Dexie.currentTransaction !== null;
+      return origToArray();
+    });
+    try {
+      await exportDb();
+    } finally {
+      toArraySpy.mockRestore();
+    }
+    expect(inReadTransaction).toBe(true);
     await packetsTable.clear();
   });
 });
