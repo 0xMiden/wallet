@@ -165,6 +165,7 @@ function usePerpsRuntimeInternal({
 
   const runtimeEpochRef = useRef(0);
   const snapshotSeqByBurnerRef = useRef<Map<number, number>>(new Map());
+  const marketsSeqRef = useRef(0);
   useEffect(() => {
     const seqMap = snapshotSeqByBurnerRef.current;
     return () => {
@@ -237,15 +238,21 @@ function usePerpsRuntimeInternal({
 
   const refreshMarkets = useCallback(async () => {
     if (!infoClient || (!accountPublicKey && !publicOnly)) return;
+    const requestEpoch = runtimeEpochRef.current;
     const capturedAccount = accountPublicKey;
+    const nextSeq = ++marketsSeqRef.current;
+    const isStale = () =>
+      runtimeEpochRef.current !== requestEpoch ||
+      marketsSeqRef.current !== nextSeq ||
+      accountPublicKeyRef.current !== capturedAccount;
     setMarketsError(false);
     try {
       const { markets } = await infoClient.fetchMetaAndAssetCtxs();
-      if (capturedAccount && accountPublicKeyRef.current !== capturedAccount) return;
+      if (isStale()) return;
       usePerpsStore.getState().applyMarkets(markets);
       setMarketsError(false);
     } catch {
-      if (capturedAccount && accountPublicKeyRef.current !== capturedAccount) return;
+      if (isStale()) return;
       setMarketsError(usePerpsStore.getState().markets.length === 0);
     }
   }, [accountPublicKey, infoClient, publicOnly]);
@@ -256,21 +263,7 @@ function usePerpsRuntimeInternal({
       return undefined;
     }
     let cancelled = false;
-    setMarketsError(false);
-
-    void infoClient
-      .fetchMetaAndAssetCtxs()
-      .then(({ markets }) => {
-        if (!cancelled) {
-          usePerpsStore.getState().applyMarkets(markets);
-          setMarketsError(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setMarketsError(usePerpsStore.getState().markets.length === 0);
-        }
-      });
+    void refreshMarkets();
 
     const ws = buildPerpsWsManager({
       wsUrl,
@@ -298,7 +291,7 @@ function usePerpsRuntimeInternal({
       unregisterReset();
       ws.reset();
     };
-  }, [accountPublicKey, infoClient, publicOnly, wsUrl]);
+  }, [accountPublicKey, infoClient, publicOnly, refreshMarkets, wsUrl]);
 
   // Hydrate snapshots for all listed burners once Vault returns the burner list or a new burner is added.
   useEffect(() => {

@@ -1260,4 +1260,104 @@ describe('usePerpsRuntime', () => {
     expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('400');
     unmount();
   });
+
+  it('drops stale in-flight refreshMarkets and initial fetchMetaAndAssetCtxs writes across retries, endpoint switch, and publicOnly unmount', async () => {
+    const marketRequests: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+    mockFetchMetaAndAssetCtxs.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          marketRequests.push({ resolve, reject });
+        })
+    );
+    const makeMarket = (coin: string, markPx: string) => ({
+      assetIndex: 0,
+      coin,
+      szDecimals: 4,
+      maxLeverage: 50,
+      onlyIsolated: false,
+      markPx,
+      oraclePx: markPx,
+      midPx: markPx,
+      prevDayPx: markPx,
+      change24hPct: 0,
+      dayNtlVlm: '100',
+      openInterest: '10',
+      fundingRate: '0',
+      nextFundingTime: 0
+    });
+
+    // 1. Overlapping retry wins over older initial failure/success and clears stale marketsError.
+    const { result, rerender, unmount } = renderHook(() => usePerpsRuntime());
+    await waitFor(() => expect(marketRequests.length).toBe(1));
+
+    await act(async () => {
+      void result.current.refreshMarkets();
+    });
+    await waitFor(() => expect(marketRequests.length).toBe(2));
+
+    await act(async () => {
+      marketRequests[1]!.resolve({ markets: [makeMarket('BTC', '99000')] });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().markets[0]?.markPx).toBe('99000');
+    expect(result.current.marketsError).toBe(false);
+
+    await act(async () => {
+      marketRequests[0]!.reject(new Error('stale initial timeout'));
+      await Promise.resolve();
+    });
+    expect(result.current.marketsError).toBe(false);
+    expect(usePerpsStore.getState().markets[0]?.markPx).toBe('99000');
+
+    // 2. Endpoint (infoClient) change invalidates an older in-flight refreshMarkets response.
+    await act(async () => {
+      void result.current.refreshMarkets();
+    });
+    await waitFor(() => expect(marketRequests.length).toBe(3));
+    const prevAvailability = mockAvailabilityValue;
+    try {
+      mockAvailabilityValue = {
+        ...mockAvailabilityValue,
+        snapshot: {
+          ...mockAvailabilityValue.snapshot,
+          perps: {
+            ...mockAvailabilityValue.snapshot.perps,
+            apiUrl: 'https://api.testnet.hyperliquid.example'
+          }
+        }
+      };
+      rerender();
+      await waitFor(() => expect(marketRequests.length).toBe(4));
+
+      await act(async () => {
+        marketRequests[3]!.resolve({ markets: [makeMarket('BTC', '101000')] });
+        await Promise.resolve();
+      });
+      await act(async () => {
+        marketRequests[2]!.resolve({ markets: [makeMarket('BTC', '50000')] });
+        await Promise.resolve();
+      });
+      expect(usePerpsStore.getState().markets[0]?.markPx).toBe('101000');
+    } finally {
+      mockAvailabilityValue = prevAvailability;
+    }
+    unmount();
+
+    // 3. publicOnly unmount with empty accountPublicKey drops stale refreshMarkets writes/errors cleanly.
+    setMockAccountPublicKey(null);
+    usePerpsStore.setState({ markets: [] });
+    const publicHook = renderHook(() => usePerpsRuntime({ publicOnly: true }));
+    await waitFor(() => expect(marketRequests.length).toBe(5));
+    await act(async () => {
+      void publicHook.result.current.refreshMarkets();
+    });
+    await waitFor(() => expect(marketRequests.length).toBe(6));
+    publicHook.unmount();
+
+    await act(async () => {
+      marketRequests[5]!.resolve({ markets: [makeMarket('BTC', '77000')] });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().markets).toEqual([]);
+  });
 });
