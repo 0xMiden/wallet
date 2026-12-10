@@ -776,4 +776,67 @@ describe('claim-links binary payload codec & URL parser', () => {
     badPreviewDec[badPreviewDec.length - 7] = 19;
     expect(() => decodeClaimPayload(withCrc(badPreviewDec))).toThrow(ClaimPacketPayloadError);
   });
+
+  it('produces exact fixed golden URLs shared with Swift RedPacketExtensionTests parity vectors', () => {
+    const groupUrl = encodeClaimLinkUrl({
+      mode: 'group',
+      network: 'testnet',
+      slotCount: 3,
+      slotIndex: 0,
+      createdAtBlock: 100,
+      reclaimHeight: 500,
+      senderAccountIdHex: '0x111111111111111111111111111111',
+      faucetIdHex: '0x222222222222222222222222222222',
+      feeDustFaucetIdHex: '0x333333333333333333333333333333',
+      feeDustPerSlot: 200n,
+      amounts: [1_000_000n, 1_000_000n, 1_000_000n],
+      keyBytes: Uint8Array.from({ length: 16 }, () => 0x44),
+      memo: 'Gift',
+      previewSymbol: 'USDCx',
+      previewDecimals: 6
+    });
+    expect(groupUrl).toBe(
+      'https://bread.miden.xyz/claim#v=1&p=AT4DAAAAAGQAAAH0ERERERERERERERERERERIiIiIiIiIiIiIiIiIiIiMzMzMzMzMzMzMzMzMzMzAAAAAAAAAMgAAAAAAA9CQEREREREREREREREREREREQGBVVTREN4BEdpZnRtvg'
+    );
+    expect(parseClaimLinkUrl(groupUrl)).toMatchObject({
+      mode: 'group',
+      network: 'testnet',
+      slotCount: 3,
+      slotIndex: 0,
+      feeDustPerSlot: 200n,
+      amounts: [1_000_000n, 1_000_000n, 1_000_000n],
+      memo: 'Gift',
+      previewSymbol: 'USDCx',
+      previewDecimals: 6
+    });
+
+    const individualUrl = encodeClaimLinkUrl({
+      mode: 'individual',
+      network: 'mainnet',
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 42,
+      reclaimHeight: 0,
+      senderAccountIdHex: '0x111111111111111111111111111111',
+      faucetIdHex: '0x222222222222222222222222222222',
+      amounts: [777_000_000n],
+      keyBytes: Uint8Array.from({ length: 16 }, (_, i) => i + 1),
+      memo: 'Lucky Gift',
+      previewSymbol: 'MIDEN',
+      previewDecimals: 6
+    });
+    expect(individualUrl).toBe(
+      'https://bread.miden.xyz/claim#v=1&p=AR0BAAAAACoAAAAAERERERERERERERERERERIiIiIiIiIiIiIiIiIiIiAAAAAC5QFEABAgMEBQYHCAkKCwwNDg8QBgVNSURFTgpMdWNreSBHaWZ0Ngo'
+    );
+    expect(parseClaimLinkUrl(individualUrl)).toMatchObject({
+      mode: 'individual',
+      network: 'mainnet',
+      slotCount: 1,
+      slotIndex: 0,
+      amounts: [777_000_000n],
+      memo: 'Lucky Gift',
+      previewSymbol: 'MIDEN',
+      previewDecimals: 6
+    });
+  });
 });
