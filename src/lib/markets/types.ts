@@ -7,6 +7,8 @@ export type MarketLensId = 'pulse' | 'spot' | 'perps' | 'predictions';
 
 export type SpotFilter = 'all' | 'held' | 'gainers' | 'losers' | 'watchlist';
 
+export type PerpsCatalogMarket = PerpsMarket & { liveMidPrice?: string };
+
 export interface WatchlistSnapshot {
   title: string;
   subtitle?: string;
@@ -82,6 +84,7 @@ export interface PulseMoverItem {
   symbol: string;
   title: string;
   priceUsd: number;
+  displayPriceUsd?: number;
   change24hPct: number;
   sparklineSymbol?: string;
   route: string;

@@ -5,6 +5,7 @@ import { mutate, SWRConfig } from 'swr';
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import { putToStorage, rereadStorageCache } from 'lib/miden/front/storage';
+import { PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
@@ -936,6 +937,47 @@ describe('markets privacy & public quote hooks', () => {
     expect(nullPriv.result.current.predictionMarkets).toEqual([]);
     nullPub.unmount();
     nullPriv.unmount();
+  });
+
+  it('only shares current Perps mids from the active API and WebSocket', () => {
+    const { selectPerpsConfig } = jest.requireMock('lib/remote-config/values') as { selectPerpsConfig: jest.Mock };
+    const apiUrl = 'https://perps.example';
+    const wsUrl = 'wss://perps.example/ws';
+    const market = { coin: 'ETH', markPx: '100' } as never;
+    selectPerpsConfig.mockReturnValue({ apiUrl, wsBaseUrl: wsUrl });
+    usePerpsStore.getState().applyMarkets([market], apiUrl);
+    usePerpsStore.setState({ feedStale: false });
+    usePerpsStore.getState().applyMids({ ETH: '110' }, { apiUrl, wsUrl });
+
+    const { result, rerender } = renderHook(() => [
+      useMarketsCatalog().perpsMarkets,
+      usePublicMarketsCatalog().perpsMarkets
+    ]);
+    expect(result.current.map(markets => markets[0]?.liveMidPrice)).toEqual(['110', '110']);
+
+    const nextWsUrl = 'wss://perps.example/next';
+    selectPerpsConfig.mockReturnValue({ apiUrl, wsBaseUrl: nextWsUrl });
+    rerender();
+    expect(result.current).toEqual([[market], [market]]);
+
+    act(() => usePerpsStore.getState().applyMids({ ETH: '115' }, { apiUrl, wsUrl: nextWsUrl }));
+    expect(result.current.map(markets => markets[0]?.liveMidPrice)).toEqual(['115', '115']);
+    expect(result.current.map(markets => markets[0]?.markPx)).toEqual(['100', '100']);
+
+    act(() => usePerpsStore.getState().applyMids({ ETH: '999' }, { apiUrl: 'https://perps-old.example', wsUrl: nextWsUrl }));
+    expect(result.current).toEqual([[market], [market]]);
+
+    selectPerpsConfig.mockReturnValue({ apiUrl });
+    act(() => usePerpsStore.getState().applyMids({ ETH: '120' }, { apiUrl, wsUrl: PERPS_DEFAULT_MAINNET_WS_URL }));
+    expect(result.current.map(markets => markets[0]?.liveMidPrice)).toEqual(['120', '120']);
+
+    for (const invalidMid of ['0', '-12', 'Infinity', 'unavailable']) {
+      act(() => usePerpsStore.getState().applyMids({ ETH: invalidMid }, { apiUrl, wsUrl: PERPS_DEFAULT_MAINNET_WS_URL }));
+      expect(result.current).toEqual([[market], [market]]);
+    }
+    act(() => usePerpsStore.getState().applyMids({ ETH: '120' }, { apiUrl, wsUrl: PERPS_DEFAULT_MAINNET_WS_URL }));
+    act(() => usePerpsStore.setState({ feedStale: true }));
+    expect(result.current).toEqual([[market], [market]]);
   });
 
   it('releases in-flight keys and disposes prediction client after synchronous throws (F16)', async () => {
