@@ -240,6 +240,8 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
   const prefsHydrated = usePerpsStore(state => state.prefsHydrated);
   const burnerLoadError = usePerpsStore(state => state.burnerLoadError);
   const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
+  const hasAnyExposure = usePerpsStore(state => state.hasAnyExposure);
+  const hasRestoredBurners = usePerpsStore(state => state.hasRestoredBurners);
   const burners = usePerpsStore(state => state.burners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
   const burnerSnapshots = usePerpsStore(state => state.burnerSnapshots);
@@ -291,6 +293,14 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
 
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
+  const showEnableBanner =
+    prefsHydrated &&
+    needsOnboarding &&
+    !hasAnyExposure &&
+    !hasRestoredBurners &&
+    burners.length <= 1 &&
+    !snapshot?.activated &&
+    !acceptedTermsVersion;
   const openOrders = snapshot?.openOrders ?? [];
   const positions = useMemo(
     () =>
@@ -428,7 +438,7 @@ export const PerpsRoot: FC<PerpsRootProps> = ({ embedded = false }) => {
               >
                 {burnerLoadError === 'no-evm-key' ? t('perpsUnavailableNoEvmKey') : t('perpsBurnerLoadFailed')}
               </Notice>
-            ) : needsOnboarding ? (
+            ) : showEnableBanner ? (
               <Card
                 surface="fill"
                 data-testid="perps-enable-banner"

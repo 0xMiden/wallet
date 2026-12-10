@@ -3,6 +3,7 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
+import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { beginFlow } from 'lib/telemetry';
 import { navigate } from 'lib/woozie';
 
@@ -175,7 +176,7 @@ describe('PerpsRoot', () => {
   });
 
   it('allows browsing markets with an inline enable banner and opens onboarding drawer when triggered', () => {
-    usePerpsStore.setState({ loaded: true, acceptedTermsVersion: undefined });
+    usePerpsStore.setState({ loaded: true, acceptedTermsVersion: undefined, burners: [], burnerSnapshots: {} });
     render(<PerpsRoot />);
     expect(screen.getByTestId('perps-enable-banner')).toBeInTheDocument();
     expect(screen.getByTestId('perps-market-row-ETH')).toBeInTheDocument();
@@ -223,5 +224,65 @@ describe('PerpsRoot', () => {
     expect(screen.getByTestId('perps-market-search')).toHaveValue('');
     expect(screen.getByTestId('perps-market-row-ETH')).toBeInTheDocument();
     expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+  });
+
+  it('keeps portfolio card, switcher, settings, and Withdraw/History visible when needsOnboarding is true with exposure or prior terms', () => {
+    usePerpsStore.setState({ loaded: true, prefsHydrated: true, acceptedTermsVersion: undefined });
+    render(<PerpsRoot embedded />);
+
+    expect(screen.queryByTestId('perps-enable-banner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('perps-equity-value')).toHaveTextContent('$500.00');
+    expect(screen.getByTestId('perps-burner-switcher-trigger')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-settings-trigger')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-action-withdraw')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-action-history')).toBeInTheDocument();
+
+    // Deposit still routes through onboarding when terms are not yet accepted
+    fireEvent.click(screen.getByTestId('perps-action-deposit'));
+    expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
+  });
+
+  it('keeps portfolio card visible when unactivated single burner has exposure, restored burners, multiple burners, or prior terms', () => {
+    const baseUnactivatedSnapshot: PerpsBurnerAccountSnapshot = {
+      burnerIndex: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      userRole: 'user',
+      activated: false,
+      accountValueUsd: '0.00',
+      withdrawableUsd: '0.00',
+      spotUsdcUsd: '0',
+      clearinghouse: null,
+      openOrders: [],
+      updatedAt: 1
+    };
+
+    const cases: Array<Partial<ReturnType<typeof usePerpsStore.getState>>> = [
+      { hasAnyExposure: true },
+      { hasRestoredBurners: true },
+      {
+        burners: [
+          { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 },
+          { index: 1, address: '0x2222222222222222222222222222222222222222', alias: 'Alt', createdAt: 2 }
+        ]
+      },
+      { acceptedTermsVersion: '2025-01-01' }
+    ];
+
+    for (const override of cases) {
+      usePerpsStore.setState({
+        loaded: true,
+        prefsHydrated: true,
+        acceptedTermsVersion: undefined,
+        hasAnyExposure: false,
+        hasRestoredBurners: false,
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+        burnerSnapshots: { 0: baseUnactivatedSnapshot },
+        ...override
+      });
+      const { unmount } = render(<PerpsRoot embedded />);
+      expect(screen.queryByTestId('perps-enable-banner')).not.toBeInTheDocument();
+      expect(screen.getByTestId('perps-equity-value')).toBeInTheDocument();
+      unmount();
+    }
   });
 });

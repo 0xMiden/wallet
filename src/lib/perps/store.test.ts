@@ -467,4 +467,33 @@ describe('usePerpsStore', () => {
       });
     });
   });
+
+  it('settles prefsHydrated when storage read rejects without clobbering concurrent resetPrefs', async () => {
+    const provider = getStorageProvider();
+    const getSpy = jest.spyOn(provider, 'get');
+    try {
+      usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
+      getSpy.mockRejectedValueOnce(new Error('storage offline'));
+      await usePerpsStore.getState().hydratePrefs();
+      expect(usePerpsStore.getState().prefsHydrated).toBe(true);
+
+      let rejectRead!: (err: Error) => void;
+      usePerpsStore.setState({ prefsHydrated: false });
+      getSpy.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectRead = reject;
+          })
+      );
+      const pending = usePerpsStore.getState().hydratePrefs();
+      await Promise.resolve();
+      usePerpsStore.getState().resetPrefs();
+      expect(usePerpsStore.getState().prefsHydrated).toBe(false);
+      rejectRead(new Error('stale rejection'));
+      await pending;
+      expect(usePerpsStore.getState().prefsHydrated).toBe(false);
+    } finally {
+      getSpy.mockRestore();
+    }
+  });
 });

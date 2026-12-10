@@ -164,7 +164,7 @@ export const PredictionsRoot: FC<PredictionsRootProps> = ({ embedded = false }) 
 
   const prefsHydrated = prefsScopeKey !== null && prefsHydratedScopeKey === prefsScopeKey;
   const termsVersion = predictionsConfig?.termsVersion || 'v1';
-  const needsOnboarding = !closeOnly && acceptedTermsVersion !== termsVersion;
+  const needsOnboarding = prefsHydrated && !closeOnly && acceptedTermsVersion !== termsVersion;
   const showEnableBanner =
     prefsHydrated && needsOnboarding && burners.length === 0 && !hasAnyExposure && !hasRestoredBurners;
 

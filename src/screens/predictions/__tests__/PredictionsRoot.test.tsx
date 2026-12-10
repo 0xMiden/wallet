@@ -240,6 +240,23 @@ describe('PredictionsRoot', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
   });
 
+  it('does not open onboarding prematurely on quick CTA before prefsHydrated settles', () => {
+    act(() => {
+      usePredictionsStore.setState({
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: null,
+        acceptedTermsVersion: undefined
+      });
+    });
+
+    render(<PredictionsRoot />);
+    expect(screen.queryByTestId('predictions-enable-banner')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-quick-yes-101'));
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
+  });
+
   it('resets filters and scrolls to top on markets-tab-reset and renders SubPageLayout in command mode', () => {
     const scrollToSpy = jest.fn();
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });

@@ -387,6 +387,10 @@ export const usePerpsStore = create<PerpsStoreState>()(
         }
       } catch {
         // Keep defaults
+        if (resetEpoch === prefsResetEpoch) {
+          prefsHydrated = true;
+          set({ prefsHydrated: true });
+        }
       }
     },
 
