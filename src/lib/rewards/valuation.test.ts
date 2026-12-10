@@ -3,7 +3,8 @@ import { _resetNormalizedFaucetIdsForTest } from 'lib/miden/swap/tokens';
 import { hasNoUsdMarket } from 'lib/prices/feed';
 import { getPriceMicro } from 'lib/prices/usd';
 
-import { parsePositiveUsd, valueKnownUsd, valueMidenAssetUsd } from './valuation';
+import * as valuationMod from './valuation';
+import { parsePositiveUsd, valueMidenAssetUsd } from './valuation';
 
 const ETH_MAINNET_FAUCET = '0x69f706cd24861e69c5d3b2b25e503d';
 const NATIVE_MAINNET_FAUCET = '0x44444444444444444444444444444444';
@@ -124,10 +125,7 @@ describe('rewards/valuation', () => {
       })
     ).toBe(0);
 
-    expect(valueKnownUsd(5_000_000n, 6, 1.5)).toBe(7.5);
-    expect(valueKnownUsd(0n, 6, 1.5)).toBe(0);
-    expect(valueKnownUsd(10n, 40, 1.5)).toBe(0);
-    expect(valueKnownUsd(10n, 6, -1)).toBe(0);
+    expect(Object.keys(valuationMod).sort()).toEqual(['parsePositiveUsd', 'valueMidenAssetUsd']);
     expect(parsePositiveUsd('12.34')).toBe(12.34);
     expect(parsePositiveUsd(42.5)).toBe(42.5);
     expect(parsePositiveUsd(0)).toBe(0);

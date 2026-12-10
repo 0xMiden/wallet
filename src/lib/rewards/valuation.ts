@@ -99,18 +99,6 @@ export async function valueMidenAssetUsd(input: RewardsValuationInput): Promise<
 }
 
 /**
- * Pure synchronous fail-closed USD helper when the caller already verified price & scale.
- */
-export function valueKnownUsd(amount: bigint, decimals: number, priceUsd: number): number {
-  if (typeof amount !== 'bigint' || amount <= 0n) return 0;
-  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) return 0;
-  if (!Number.isFinite(priceUsd) || priceUsd <= 0) return 0;
-  const priceMicro = BigInt(Math.round(priceUsd * 1_000_000));
-  if (priceMicro <= 0n) return 0;
-  return Number(usdMicroFromAmount(amount, decimals, priceMicro)) / 1_000_000;
-}
-
-/**
  * Safely parses a positive finite USD amount from external quote/fill strings; returns 0 otherwise.
  */
 export function parsePositiveUsd(raw: unknown): number {
