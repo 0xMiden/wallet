@@ -63,6 +63,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [scrollResetCount, setScrollResetCount] = useState(0);
   const searchActive = searchOpen || searchQuery.trim().length > 0;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -162,7 +163,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
     };
   }, [routePath, setRouteLensOverride]);
 
-  // Tab reset listener (re-tapping active Markets BottomNav tab resets search and returns to default lens)
+  // Tab reset listener (re-tapping active Markets BottomNav tab resets search, scroll, and the default lens)
   useEffect(() => {
     const onReset = () => {
       const defaultLens = availableIds.includes('pulse') ? 'pulse' : 'spot';
@@ -171,6 +172,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       setLocalLens(defaultLens);
       setStoredLens(defaultLens);
       publishRouteLens(defaultLens, false);
+      setScrollResetCount(count => count + 1);
     };
     window.addEventListener(MARKETS_TAB_RESET_EVENT, onReset);
     return () => window.removeEventListener(MARKETS_TAB_RESET_EVENT, onReset);
@@ -458,7 +460,12 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
           onShowAllVenues={multiLens ? () => selectLens('pulse') : undefined}
         />
       )}
-      <MarketLensPanes panes={panes} activeLens={activeLens} searchActive={searchActive} />
+      <MarketLensPanes
+        panes={panes}
+        activeLens={activeLens}
+        searchActive={searchActive}
+        scrollResetCount={scrollResetCount}
+      />
     </div>
   );
 };
