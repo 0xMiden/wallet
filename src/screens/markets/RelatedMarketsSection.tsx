@@ -135,7 +135,7 @@ const RelatedMarketsFromSpot: FC<RelatedMarketsSectionProps & { spotRows: SpotMa
   spotRows,
   ...rest
 }) => {
-  const { canOpenPerps } = usePerpsAvailability();
+  const { canOpenPerps } = usePerpsAvailability({ load: false });
   const { canOpenPredictions } = usePredictionsAvailability({ load: false });
   const perpsMarkets = usePerpsStore(s => s.markets);
   const predictionMarkets = usePredictionsStore(s => s.markets);

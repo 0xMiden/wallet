@@ -194,4 +194,10 @@ describe('usePerpsAvailability', () => {
     expect(failedGeoResult.canOpenPerps).toBe(true);
     expect(failedGeoResult.configResolved).toBe(true);
   });
+
+  it('forwards optional snapshot options such as { load: false } to useBridgeConfigSnapshot', () => {
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(mockSnapshot());
+    renderHook(() => usePerpsAvailability({ load: false }));
+    expect(useBridgeConfigSnapshot).toHaveBeenCalledWith({ load: false });
+  });
 });

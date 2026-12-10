@@ -15,6 +15,11 @@ import { usePredictionsStore } from 'lib/predictions/store';
 import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { createPredictionVenueClient } from 'lib/predictions/venues/hyperliquid-hip4/venue-client';
 import { useCachedDisplayQuotes } from 'lib/prices/display-cache';
+import {
+  hasHydratedMarketScopeMismatch,
+  resolvePerpsAvailability,
+  resolvePredictionsAvailability
+} from 'lib/remote-config/availability';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectPerpsConfig, selectPredictionsConfig } from 'lib/remote-config/values';
@@ -81,7 +86,7 @@ export function useEnsurePublicMarketQuotes({
 }): void {
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const walletStatus = useWalletStore(s => s.status);
-  const { canOpenPerps } = usePerpsAvailability();
+  const { canOpenPerps } = usePerpsAvailability({ load: false });
   const { canOpenPredictions } = usePredictionsAvailability({ load: false });
   const hasPerpsMarkets = usePerpsStore(s => s.markets.length > 0);
   const hasPredictionsMarkets = usePredictionsStore(s => s.markets.length > 0);
@@ -98,9 +103,15 @@ export function useEnsurePublicMarketQuotes({
       .fetchMetaAndAssetCtxs()
       .then(({ markets }) => {
         if (useWalletStore.getState().status !== WalletStatus.Ready) return;
-        const currentCfg = selectPerpsConfig(getBridgeConfigSnapshot());
+        const currentSnapshot = getBridgeConfigSnapshot();
+        const perpsState = usePerpsStore.getState();
+        const { canOpenPerps: stillCanOpen } = resolvePerpsAvailability(currentSnapshot, {
+          hasAnyExposure: perpsState.hasAnyExposure,
+          exposureChecking: perpsState.exposureChecking
+        });
+        const currentCfg = selectPerpsConfig(currentSnapshot);
         const currentUrl = currentCfg ? (currentCfg.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL) : '';
-        if (currentUrl === apiUrl && markets.length > 0) {
+        if (stillCanOpen && currentUrl === apiUrl && markets.length > 0) {
           usePerpsStore.getState().applyMarkets(markets);
         }
       })
@@ -132,11 +143,26 @@ export function useEnsurePublicMarketQuotes({
       .fetchMarkets()
       .then(snap => {
         if (useWalletStore.getState().status !== WalletStatus.Ready) return;
-        const currentCfg = selectPredictionsConfig(getBridgeConfigSnapshot());
+        const currentSnapshot = getBridgeConfigSnapshot();
+        const currentCfg = selectPredictionsConfig(currentSnapshot);
+        const predState = usePredictionsStore.getState();
+        const currentAccountPublicKey = useWalletStore.getState().currentAccount?.publicKey ?? null;
+        const { accountMismatch, apiUrlMismatch } = hasHydratedMarketScopeMismatch({
+          currentAccountPublicKey,
+          hydratedAccountPublicKey: predState.hydratedAccountPublicKey,
+          expectedApiUrl: currentCfg?.apiUrl ?? null,
+          hydratedApiUrl: predState.hydratedApiUrl
+        });
+        const { canOpenPredictions: stillCanOpen } = resolvePredictionsAvailability(currentSnapshot, {
+          hasAnyExposure: predState.hasAnyExposure,
+          exposureChecking: predState.exposureChecking,
+          accountMismatch,
+          apiUrlMismatch
+        });
         const currentKey = currentCfg
           ? `${currentCfg.venue ?? 'hyperliquid-hip4'}|${currentCfg.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL}`
           : '';
-        if (currentKey === key && snap.outcomes.length > 0) {
+        if (stillCanOpen && currentKey === key && snap.outcomes.length > 0) {
           usePredictionsStore.getState().applyMarkets(snap.outcomes, snap.groups);
         }
       })
@@ -160,7 +186,7 @@ export function usePublicMarketsCatalog() {
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const network = bridgeConfig.network || getEffectiveNetworkName();
 
-  const { canOpenPerps } = usePerpsAvailability();
+  const { canOpenPerps } = usePerpsAvailability({ load: false });
   const { canOpenPredictions } = usePredictionsAvailability({ load: false });
   const perpsMarkets = usePerpsStore(s => s.markets);
   const predictionMarkets = usePredictionsStore(s => s.markets);
@@ -201,7 +227,7 @@ export function useMarketsCatalog() {
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const network = bridgeConfig.network || getEffectiveNetworkName();
 
-  const { canOpenPerps } = usePerpsAvailability();
+  const { canOpenPerps } = usePerpsAvailability({ load: false });
   const { canOpenPredictions } = usePredictionsAvailability({ load: false });
   const perpsMarkets = usePerpsStore(s => s.markets);
   const predictionMarkets = usePredictionsStore(s => s.markets);

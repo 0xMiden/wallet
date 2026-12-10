@@ -101,6 +101,8 @@ describe('RelatedMarketsSection', () => {
   it('renders localized related markets from spot context, calls public REST quotes, and navigates cross-venue', () => {
     render(<RelatedMarketsSection kind="spot" id="faucet-eth" symbol="ETH" priceSymbol="ETH" spotRows={SPOT_ROWS} />);
 
+    expect(usePerpsAvailability).toHaveBeenCalledWith({ load: false });
+    expect(usePredictionsAvailability).toHaveBeenCalledWith({ load: false });
     expect(useEnsurePublicMarketQuotes).toHaveBeenCalledWith({ needsPerps: true, needsPredictions: true });
     const perpCard = screen.getByTestId('related-market-perps:ETH');
     expect(perpCard).toHaveTextContent('marketsPerpTicker');

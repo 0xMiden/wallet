@@ -18,7 +18,9 @@ import {
   formatPrivateAmount,
   useEnsurePublicMarketQuotes,
   useHideBalances,
-  useMarketsPublicFeeds
+  useMarketsCatalog,
+  useMarketsPublicFeeds,
+  usePublicMarketsCatalog
 } from './hooks';
 
 const memStore = new Map<string, unknown>();
@@ -65,6 +67,24 @@ jest.mock('lib/perps/info-client', () => ({
   }))
 }));
 
+jest.mock('lib/miden/front', () => ({
+  useAccount: () => ({ publicKey: 'acct-hooks-test' }),
+  useAllBalances: () => ({ data: [], isLoading: false }),
+  useAllTokensBaseMetadata: () => ({})
+}));
+
+jest.mock('lib/miden/swap/use-swap-tokens', () => ({
+  useSwapTokens: () => []
+}));
+
+jest.mock('lib/prices/display-cache', () => ({
+  useCachedDisplayQuotes: () => ({})
+}));
+
+jest.mock('./spot-catalog', () => ({
+  buildSpotCatalog: () => []
+}));
+
 jest.mock('lib/perps/use-perps-availability', () => ({
   usePerpsAvailability: jest.fn(() => ({ canOpenPerps: true }))
 }));
@@ -84,13 +104,40 @@ jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
   }))
 }));
 
-const mockBridgeSnapshot = {
+const createDefaultBridgeSnapshot = () => ({
   network: 'testnet' as const,
   status: 'ready' as const,
-  config: null,
+  config: {
+    features: { perps: true, predictions: true },
+    geo: {},
+    perps: {
+      apiUrl: 'https://perps.example',
+      wsBaseUrl: 'wss://perps.example/ws',
+      isTestnet: true,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      maxLeverage: 40,
+      termsVersion: '2026-12-01'
+    },
+    predictions: {
+      venue: 'hyperliquid-hip4',
+      apiUrl: 'https://pred.example',
+      wsBaseUrl: 'wss://pred.example/ws',
+      isTestnet: true,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      termsVersion: '2026-12-01'
+    }
+  },
   derived: null,
-  lastFetch: null
-};
+  lastFetch: null,
+  geo: {
+    state: 'ready' as const,
+    allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true }
+  }
+});
+
+let mockBridgeSnapshot = createDefaultBridgeSnapshot();
 
 jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: jest.fn(() => mockBridgeSnapshot)
@@ -112,10 +159,17 @@ jest.mock('lib/remote-config/values', () => ({
 describe('markets privacy & public quote hooks', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockBridgeSnapshot = createDefaultBridgeSnapshot();
     memStore.clear();
     useWalletStore.setState({ status: WalletStatus.Ready });
-    usePerpsStore.setState({ markets: [] });
-    usePredictionsStore.setState({ markets: [] });
+    usePerpsStore.setState({ markets: [], hasAnyExposure: false, exposureChecking: false });
+    usePredictionsStore.setState({
+      markets: [],
+      hasAnyExposure: false,
+      exposureChecking: false,
+      hydratedAccountPublicKey: null,
+      hydratedApiUrl: null
+    });
     await rereadStorageCache();
   });
 
@@ -463,5 +517,86 @@ describe('markets privacy & public quote hooks', () => {
     await Promise.resolve();
     expect(mockFetchPerpsMarkets).toHaveBeenCalledTimes(2);
     expect(mockFetchPredMarkets).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes { load: false } to usePerpsAvailability across passive market quote & catalog hooks and discards quotes when kill-switched or geo-blocked without exposure', async () => {
+    const { usePerpsAvailability } = jest.requireMock('lib/perps/use-perps-availability') as {
+      usePerpsAvailability: jest.Mock;
+    };
+    const { usePredictionsAvailability } = jest.requireMock('lib/predictions/use-predictions-availability') as {
+      usePredictionsAvailability: jest.Mock;
+    };
+
+    let resolvePerpsKill!: (val: { markets: unknown[] }) => void;
+    let resolvePredKill!: (val: { outcomes: unknown[]; groups: unknown[] }) => void;
+    mockFetchPerpsMarkets.mockImplementationOnce(() => new Promise(res => (resolvePerpsKill = res)));
+    mockFetchPredMarkets.mockImplementationOnce(() => new Promise(res => (resolvePredKill = res)));
+
+    const quoteView = renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true }));
+    expect(usePerpsAvailability).toHaveBeenCalledWith({ load: false });
+    expect(usePredictionsAvailability).toHaveBeenCalledWith({ load: false });
+
+    // Flip remote feature kill-switches off mid-flight while config URLs remain populated and exposure is false.
+    mockBridgeSnapshot.config.features.perps = false;
+    mockBridgeSnapshot.config.features.predictions = false;
+    await act(async () => {
+      resolvePerpsKill({ markets: [{ coin: 'BTC', markPx: '95000' }] });
+      resolvePredKill({ outcomes: [{ outcomeId: 88, title: 'Killed Outcome' }], groups: [] });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().markets).toEqual([]);
+    expect(usePredictionsStore.getState().markets).toEqual([]);
+    quoteView.unmount();
+
+    // Geo-block with zero exposure also discards resolving quotes even when feature flags and URLs stay active.
+    mockBridgeSnapshot = createDefaultBridgeSnapshot();
+    let resolvePerpsGeo!: (val: { markets: unknown[] }) => void;
+    let resolvePredGeo!: (val: { outcomes: unknown[]; groups: unknown[] }) => void;
+    mockFetchPerpsMarkets.mockImplementationOnce(() => new Promise(res => (resolvePerpsGeo = res)));
+    mockFetchPredMarkets.mockImplementationOnce(() => new Promise(res => (resolvePredGeo = res)));
+    const geoView = renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true }));
+
+    mockBridgeSnapshot.geo.allowed.perps = false;
+    mockBridgeSnapshot.geo.allowed.predictions = false;
+    await act(async () => {
+      resolvePerpsGeo({ markets: [{ coin: 'ETH', markPx: '3200' }] });
+      resolvePredGeo({ outcomes: [{ outcomeId: 89, title: 'GeoBlocked Outcome' }], groups: [] });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().markets).toEqual([]);
+    expect(usePredictionsStore.getState().markets).toEqual([]);
+    geoView.unmount();
+
+    // Geo-block WITH existing exposure (Close-Only Safe Mode) still keeps resolving quotes to unwind.
+    usePerpsStore.setState({ markets: [], hasAnyExposure: true });
+    usePredictionsStore.setState({ markets: [], hasAnyExposure: true });
+    let resolvePerpsSafeMode!: (val: { markets: unknown[] }) => void;
+    let resolvePredSafeMode!: (val: { outcomes: unknown[]; groups: unknown[] }) => void;
+    mockFetchPerpsMarkets.mockImplementationOnce(() => new Promise(res => (resolvePerpsSafeMode = res)));
+    mockFetchPredMarkets.mockImplementationOnce(() => new Promise(res => (resolvePredSafeMode = res)));
+    const safeModeView = renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true }));
+    await act(async () => {
+      resolvePerpsSafeMode({ markets: [{ coin: 'ETH', markPx: '3200' }] });
+      resolvePredSafeMode({ outcomes: [{ outcomeId: 90, title: 'Safe Mode Outcome' }], groups: [] });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().markets).toHaveLength(1);
+    expect(usePredictionsStore.getState().markets).toHaveLength(1);
+    safeModeView.unmount();
+
+    // Verify usePublicMarketsCatalog and useMarketsCatalog forward { load: false } as well.
+    usePerpsAvailability.mockClear();
+    usePredictionsAvailability.mockClear();
+    const publicCatalog = renderHook(() => usePublicMarketsCatalog());
+    expect(usePerpsAvailability).toHaveBeenLastCalledWith({ load: false });
+    expect(usePredictionsAvailability).toHaveBeenLastCalledWith({ load: false });
+    publicCatalog.unmount();
+
+    usePerpsAvailability.mockClear();
+    usePredictionsAvailability.mockClear();
+    const fullCatalog = renderHook(() => useMarketsCatalog());
+    expect(usePerpsAvailability).toHaveBeenLastCalledWith({ load: false });
+    expect(usePredictionsAvailability).toHaveBeenLastCalledWith({ load: false });
+    fullCatalog.unmount();
   });
 });

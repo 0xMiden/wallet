@@ -1,10 +1,6 @@
-import {
-  type FeatureAvailability,
-  perpsCloseOnlyAvailability,
-  perpsTradeAvailability
-} from 'lib/remote-config/availability';
+import { type FeatureAvailability, resolvePerpsAvailability } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
-import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { type BridgeConfigSnapshotOptions, useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectPerpsConfig } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
 
@@ -33,8 +29,8 @@ export interface PerpsAvailabilityState {
  * Resolves live Perps trade availability vs Close-Only Safe Mode across the UI,
  * failing closed when remote config or geo status has not resolved yet.
  */
-export function usePerpsAvailability(): PerpsAvailabilityState {
-  const rawSnapshot = useBridgeConfigSnapshot();
+export function usePerpsAvailability(options?: BridgeConfigSnapshotOptions): PerpsAvailabilityState {
+  const rawSnapshot = useBridgeConfigSnapshot(options);
   const snapshot = rawSnapshot && rawSnapshot.status ? rawSnapshot : FALLBACK_SNAPSHOT;
   const hasAnyExposure = usePerpsStore(state => state.hasAnyExposure);
   const exposureChecking = usePerpsStore(state => state.exposureChecking);
@@ -42,13 +38,6 @@ export function usePerpsAvailability(): PerpsAvailabilityState {
   const hydratedApiUrl = usePerpsStore(state => state.hydratedApiUrl);
   const currentAccountPublicKey = useWalletStore(state => state.currentAccount?.publicKey ?? null);
 
-  const tradeAvailability = perpsTradeAvailability(snapshot);
-  const closeOnlyAvailability = perpsCloseOnlyAvailability(snapshot, hasAnyExposure);
-
-  const tradeAvailable = tradeAvailability.state === 'available';
-  const geoPending = tradeAvailability.state === 'unavailable' && tradeAvailability.reason === 'pending';
-  const closeOnly = !tradeAvailable && !geoPending && closeOnlyAvailability.state === 'available';
-  const canOpenPerps = tradeAvailable || closeOnly;
   const perpsConfig = selectPerpsConfig(snapshot);
   const perpsApiUrl = perpsConfig?.apiUrl ?? null;
   const recoveryAvailable = perpsConfig !== null;
@@ -57,18 +46,16 @@ export function usePerpsAvailability(): PerpsAvailabilityState {
     Boolean(hydratedAccountPublicKey) &&
     hydratedAccountPublicKey !== currentAccountPublicKey;
   const apiUrlMismatch = Boolean(perpsApiUrl) && Boolean(hydratedApiUrl) && hydratedApiUrl !== perpsApiUrl;
-  const configResolved =
-    snapshot.status === 'ready' &&
-    (tradeAvailable || (!geoPending && !exposureChecking && !accountMismatch && !apiUrlMismatch));
+  const resolved = resolvePerpsAvailability(snapshot, {
+    hasAnyExposure,
+    exposureChecking,
+    accountMismatch,
+    apiUrlMismatch
+  });
 
   return {
+    ...resolved,
     snapshot,
-    tradeAvailability,
-    closeOnlyAvailability,
-    tradeAvailable,
-    closeOnly,
-    canOpenPerps,
-    recoveryAvailable,
-    configResolved
+    recoveryAvailable
   };
 }
