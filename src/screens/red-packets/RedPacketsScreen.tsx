@@ -45,6 +45,7 @@ export const RedPacketsScreen: FC = () => {
     open: boolean;
     urls: string[];
     packet: IClaimPacketRecord | null;
+    slotAmounts?: readonly bigint[];
   }>({ open: false, urls: [], packet: null });
 
   const refreshPackets = useCallback(async () => {
@@ -96,7 +97,9 @@ export const RedPacketsScreen: FC = () => {
         return;
       }
       const urls = buildShareUrlsForSecretBundle(response.bundle);
-      setShareModal({ open: true, urls, packet });
+      const slotAmounts =
+        response.bundle.mode === 'individual' ? response.bundle.amounts.map(amount => BigInt(amount)) : undefined;
+      setShareModal({ open: true, urls, packet, slotAmounts });
     } catch (error) {
       setErrorState({
         id: 'redPacketsSecretUnavailable',
@@ -306,6 +309,7 @@ export const RedPacketsScreen: FC = () => {
           shareUrls={shareModal.urls}
           mode={shareSheetData.packet.mode}
           amount={shareSheetData.decimals !== undefined ? shareSheetData.amount : undefined}
+          slotAmounts={shareModal.slotAmounts}
           decimals={shareSheetData.decimals}
           symbol={shareSheetData.symbol}
           memo={sanitizeClaimMemo(shareSheetData.packet.memo)}

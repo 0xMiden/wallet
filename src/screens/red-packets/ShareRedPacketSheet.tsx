@@ -25,6 +25,7 @@ export interface ShareRedPacketSheetProps {
   shareUrls: readonly string[];
   mode: ClaimPacketMode;
   amount?: bigint;
+  slotAmounts?: readonly bigint[];
   decimals?: number;
   amountDisplay?: string;
   symbol?: string;
@@ -49,6 +50,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
   shareUrls,
   mode,
   amount,
+  slotAmounts,
   decimals,
   amountDisplay,
   symbol,
@@ -69,11 +71,17 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
 
   const availability = useMemo(() => (open ? detectAvailableShareChannels() : DEFAULT_AVAILABILITY), [open]);
 
-  const activeUrl = useMemo(() => shareUrls[selectedIndex] ?? shareUrls[0] ?? '', [shareUrls, selectedIndex]);
+  const activeIndex = shareUrls[selectedIndex] === undefined ? 0 : selectedIndex;
+  const activeUrl = shareUrls[activeIndex] ?? '';
+  const activeAmount = mode === 'individual' ? slotAmounts?.[activeIndex] : amount;
+  const fallbackAmountDisplay = mode === 'group' ? amountDisplay : undefined;
   const safeMemo = useMemo(() => sanitizeClaimMemo(memo), [memo]);
   const formattedAmountDisplay = useMemo(
-    () => (amount !== undefined && decimals !== undefined ? formatAmountDisplay(amount, { decimals }) : amountDisplay),
-    [amount, decimals, amountDisplay]
+    () =>
+      activeAmount !== undefined && decimals !== undefined
+        ? formatAmountDisplay(activeAmount, { decimals })
+        : fallbackAmountDisplay,
+    [activeAmount, decimals, fallbackAmountDisplay]
   );
 
   const handleShare = async (channel: RedPacketShareChannel) => {
@@ -88,7 +96,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
       const res = await shareRedPacket(channel, {
         url: activeUrl,
         packId,
-        slotIndex: selectedIndex,
+        slotIndex: activeIndex,
         amountDisplay: formattedAmountDisplay,
         symbol,
         memo: safeMemo,
@@ -110,8 +118,8 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
   };
 
   const headline =
-    amount !== undefined && decimals !== undefined ? (
-      <TokenAmount amount={amount} decimals={decimals} symbol={symbol} />
+    activeAmount !== undefined && decimals !== undefined ? (
+      <TokenAmount amount={activeAmount} decimals={decimals} symbol={symbol} />
     ) : formattedAmountDisplay && symbol ? (
       `${formattedAmountDisplay} ${symbol}`
     ) : (
@@ -155,7 +163,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
                     data-testid={`share-slot-${idx}`}
                     onClick={() => setSelectedIndex(idx)}
                     className={`rounded-full px-3 py-1 text-caption font-semibold transition-colors ${
-                      selectedIndex === idx
+                      activeIndex === idx
                         ? 'bg-accent-primary text-pure-white'
                         : 'bg-fill text-ink hover:bg-fill-pressed'
                     }`}
