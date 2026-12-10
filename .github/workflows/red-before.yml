@@ -21,7 +21,7 @@ run-name: Red-before (${{ 'red' }}) ${{ '2aaf819bd59c34a29f35e9e7d2fd294ee5bee1b
 
 on:
   push:
-    branches: [ci/bread-markets-w2-components-search-ime-red-20261210]
+    branches: [ci/bread-markets-w2-components-search-ime-red-20261210-v2]
 
 permissions:
   contents: read
@@ -48,7 +48,7 @@ jobs:
           SHA: ${{ '2aaf819bd59c34a29f35e9e7d2fd294ee5bee1b9' }}
           TESTS: ${{ 'src/components/ui/SearchInput.test.tsx' }}
           PATTERN: "${{ 'leaves Escape to the input method while composing' }}"
-          FAILING: "${{ 'leaves Escape to the input method while composing' }}"
+          FAILING: "SearchInput \u2014 Enter/onSubmit handling leaves Escape to the input method while composing"
           EXPECT: ${{ 'red' }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
@@ -192,7 +192,7 @@ jobs:
           EXPECT: ${{ 'red' }}
           SHA: ${{ '2aaf819bd59c34a29f35e9e7d2fd294ee5bee1b9' }}
           TESTS: ${{ 'src/components/ui/SearchInput.test.tsx' }}
-          FAILING: "${{ 'leaves Escape to the input method while composing' }}"
+          FAILING: "SearchInput \u2014 Enter/onSubmit handling leaves Escape to the input method while composing"
         run: |
           set -euo pipefail
           node - <<'EOF'
