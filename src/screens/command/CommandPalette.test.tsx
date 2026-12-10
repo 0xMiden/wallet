@@ -1,7 +1,7 @@
 import React from 'react';
 
 import * as Dialog from '@radix-ui/react-dialog';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { useMarketsCatalog, useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
 import { navigate } from 'lib/woozie';
@@ -30,7 +30,7 @@ describe('CommandPalette', () => {
           decimals: 8,
           priceSymbol: 'ETH',
           priceUsd: 3500,
-          change24hPct: 2.5,
+          change24hPct: -2.5,
           balance: 0,
           balanceUsd: 0,
           verified: true,
@@ -87,6 +87,8 @@ describe('CommandPalette', () => {
       </Dialog.Root>
     );
     expect(container.firstChild).toBeNull();
+    expect(useMarketsCatalog).not.toHaveBeenCalled();
+    expect(useEnsurePublicMarketQuotes).not.toHaveBeenCalled();
 
     rerender(
       <Dialog.Root open={true}>
@@ -98,11 +100,127 @@ describe('CommandPalette', () => {
     const input = screen.getByRole('combobox', { name: 'commandSearch' });
     fireEvent.change(input, { target: { value: 'eth' } });
 
-    expect(screen.getByRole('option', { name: /Ethereum/ })).toHaveTextContent('$3,500.00');
-    expect(screen.getByRole('option', { name: /ETH > \$5k/ })).toHaveTextContent('62¢');
+    const spot = screen.getByRole('option', { name: /Ethereum/ });
+    const perp = screen.getByRole('option', { name: /marketsPerpTicker/ });
+    const prediction = screen.getByRole('option', { name: /ETH > \$5k/ });
+    expect(spot).toHaveTextContent('$3,500.00');
+    expect(prediction).toHaveTextContent('62¢');
+    expect(within(spot).getByText('-2.50%')).toHaveClass('text-negative-ink');
+    expect(within(perp).getByText('+2.94%')).toHaveClass('text-positive-ink');
+    expect(within(prediction).getByText('+2.00%')).toHaveClass('text-positive-ink');
 
-    fireEvent.click(screen.getByRole('option', { name: /marketsPerpTicker/ }));
+    fireEvent.click(perp);
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
+  });
+
+  it('keeps the selected result when a live market moves it down', () => {
+    const onOpenChange = jest.fn();
+    const palette = () => (
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={onOpenChange} container={null} />
+      </Dialog.Root>
+    );
+    const catalog = useMarketsCatalog();
+    jest.mocked(useMarketsCatalog).mockReturnValue({ ...catalog, perpsAvailable: false });
+    const { rerender } = render(palette());
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+    const option = screen.getByRole('option', { name: /Ethereum/ });
+    const scrollIntoView = jest.fn();
+    option.scrollIntoView = scrollIntoView;
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    jest.mocked(useMarketsCatalog).mockReturnValue(catalog);
+    rerender(palette());
+
+    expect(screen.getByRole('option', { name: /marketsPerpTicker/ })).toBeVisible();
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', option.id);
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/token-detail/faucet-eth?from=markets');
+  });
+
+  it('does not navigate when the selected result disappears', () => {
+    const onOpenChange = jest.fn();
+    const palette = () => (
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={onOpenChange} container={null} />
+      </Dialog.Root>
+    );
+    const { rerender } = render(palette());
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('marketsPerpTicker');
+
+    const catalog = useMarketsCatalog();
+    jest.mocked(useMarketsCatalog).mockReturnValue({ ...catalog, perpsAvailable: false });
+    rerender(palette());
+
+    expect(screen.getByRole('option', { name: /Ethereum/ })).toBeVisible();
+    expect(screen.queryByRole('option', { selected: true })).not.toBeInTheDocument();
+    expect(input).not.toHaveAttribute('aria-activedescendant');
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('Enter with no arrow opens the first market hit', () => {
+    const onOpenChange = jest.fn();
+    render(
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={onOpenChange} container={null} />
+      </Dialog.Root>
+    );
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
+  });
+
+  it('ArrowUp without a selection wraps to the last result', () => {
+    const onOpenChange = jest.fn();
+    render(
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={onOpenChange} container={null} />
+      </Dialog.Root>
+    );
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('ETH > $5k');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/predictions/event/101');
+  });
+
+  it('ArrowUp wraps to the last result after the selected market disappears', () => {
+    const palette = () => (
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={jest.fn()} container={null} />
+      </Dialog.Root>
+    );
+    const { rerender } = render(palette());
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('marketsPerpTicker');
+
+    const catalog = useMarketsCatalog();
+    jest.mocked(useMarketsCatalog).mockReturnValue({ ...catalog, perpsAvailable: false });
+    rerender(palette());
+    expect(input).not.toHaveAttribute('aria-activedescendant');
+
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    const option = screen.getByRole('option', { selected: true });
+    expect(option).toHaveTextContent('ETH > $5k');
+    expect(input).toHaveAttribute('aria-activedescendant', option.id);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/predictions/event/101');
   });
 });
