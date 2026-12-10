@@ -2,7 +2,7 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
+import { useEnsurePublicMarketQuotes, usePublicMarketsCatalog } from 'lib/markets/hooks';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -113,6 +113,21 @@ describe('RelatedMarketsSection', () => {
 
     fireEvent.click(perpCard);
     expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
+  });
+
+  it('uses the current public catalog for the related venue cards on Spot detail', () => {
+    jest.mocked(usePublicMarketsCatalog).mockReturnValue({
+      spotRows: SPOT_ROWS,
+      perpsMarkets: [],
+      predictionMarkets: [],
+      perpsAvailable: true,
+      predictionsAvailable: true
+    });
+
+    render(<RelatedMarketsSection kind="spot" id="faucet-eth" symbol="ETH" priceSymbol="ETH" spotRows={SPOT_ROWS} />);
+
+    expect(screen.queryByTestId('related-market-perps:ETH')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('related-market-predictions:77')).not.toBeInTheDocument();
   });
 
   it('respects geo availability gating and hides restricted venues', () => {
