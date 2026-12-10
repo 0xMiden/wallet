@@ -130,7 +130,10 @@ const PerpsMarketRow = memo<{
   onQuickTrade: (coin: string) => void;
 }>(function PerpsMarketRow({ market, closeOnly, onQuickTrade }) {
   const { t } = useTranslation();
-  const livePrice = perpsMarketLivePrice(market, usePerpsStore(state => state.mids[market.coin]));
+  const livePrice = perpsMarketLivePrice(
+    market,
+    usePerpsStore(state => state.mids[market.coin])
+  );
   const changePct = resolvePerpsChange24hPct(market);
   const changeTone = deltaTextToneClass(changePct);
   const changeText = formatSignedDeltaPct(changePct, 2);
