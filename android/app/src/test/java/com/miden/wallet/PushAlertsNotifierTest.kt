@@ -100,22 +100,39 @@ class PushAlertsNotifierTest {
 
     @Test
     fun `high deterministic notificationIds build distinct PendingIntents without Int overflow`() {
-        val request = PushAlertsDisplayRequest(
-            notificationId = 2_050_000_123,
-            title = "High ID alert",
-            body = "Safe requestCode check",
-            route = "/alerts",
-            primaryRoute = "/perps",
-            primaryLabel = "Open",
-            channelId = "miden_perps_alerts",
-            severity = "normal",
-            alertId = "a_big",
-            ruleId = null,
-            category = "perps"
-        )
-        val notification = PushAlertsNotifier.buildNotification(app, request)
-        assertNotNull(notification.contentIntent)
-        assertEquals(2, notification.actions.size)
+        for (highId in listOf(2_050_000_123, Int.MAX_VALUE)) {
+            val request = PushAlertsDisplayRequest(
+                notificationId = highId,
+                title = "High ID alert",
+                body = "Safe requestCode check",
+                route = "/alerts",
+                primaryRoute = "/perps",
+                primaryLabel = "Open",
+                channelId = "miden_perps_alerts",
+                severity = "normal",
+                alertId = "a_big",
+                ruleId = "r_big",
+                category = "perps"
+            )
+            val notification = PushAlertsNotifier.buildNotification(app, request)
+            assertNotNull(notification.contentIntent)
+            assertEquals(2, notification.actions.size)
+
+            val contentShadow = Shadows.shadowOf(notification.contentIntent)
+            val primaryShadow = Shadows.shadowOf(notification.actions[0].actionIntent)
+            val snoozeShadow = Shadows.shadowOf(notification.actions[1].actionIntent)
+
+            val codes = listOf(contentShadow.requestCode, primaryShadow.requestCode, snoozeShadow.requestCode)
+            assertTrue("expected non-negative request codes, got $codes", codes.all { it >= 0 })
+            assertEquals("expected pairwise distinct request codes, got $codes", 3, codes.toSet().size)
+
+            assertEquals("/alerts", contentShadow.savedIntent.getStringExtra(PushAlertsLogic.EXTRA_ROUTE))
+            assertEquals("a_big", contentShadow.savedIntent.getStringExtra(PushAlertsLogic.EXTRA_ALERT_ID))
+            assertEquals(PushAlertsLogic.ACTION_OPEN_PRIMARY, primaryShadow.savedIntent.action)
+            assertEquals("/perps", primaryShadow.savedIntent.getStringExtra(PushAlertsLogic.EXTRA_ROUTE))
+            assertEquals(PushAlertsLogic.ACTION_SNOOZE_24H, snoozeShadow.savedIntent.action)
+            assertEquals("r_big", snoozeShadow.savedIntent.getStringExtra(PushAlertsLogic.EXTRA_RULE_ID))
+        }
     }
 
     @Test
