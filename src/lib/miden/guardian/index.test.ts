@@ -1544,6 +1544,55 @@ describe('MultisigService', () => {
     });
   });
 
+  describe('createClaimPacketConsumeProposal', () => {
+    it('passes hold-bound assertLive to buildClaimPacketConsumeRequest and aborts on evicted hold', async () => {
+      const createProposal = jest.fn(async () => ({ kind: 'custom', id: SUMMARY_COMMITMENT }));
+      const service = new MultisigService(makeMultisig({ createProposal }) as never, {} as never, 'https://x');
+      const builtBytes = new Uint8Array([5, 6, 7]);
+      const slots = [
+        {
+          packId: 'pack-1',
+          slotIndex: 0,
+          noteId: '0xn0',
+          faucetId: '0xf1',
+          amount: '100',
+          senderAccountId: 'acc-id',
+          serialHex: `0x${'11'.repeat(32)}`,
+          digestHex: `0x${'22'.repeat(32)}`,
+          tag: 1,
+          createdAtBlock: 10,
+          reclaimHeight: 50
+        }
+      ];
+      mockBuildClaimPacketConsumeRequest.mockImplementationOnce(
+        async (_accountId: string, _slots: unknown, _secret: unknown, assertLive?: (step?: string) => void) => {
+          expect(typeof assertLive).toBe('function');
+          assertLive?.('during claim build');
+          return builtBytes;
+        }
+      );
+
+      const onBuilt = jest.fn();
+      const proposal = await service.createClaimPacketConsumeProposal(slots, undefined, onBuilt);
+      expect(onBuilt).toHaveBeenCalledWith(builtBytes);
+      expect(proposal).toEqual({ kind: 'custom', id: SUMMARY_COMMITMENT });
+
+      // When hold is evicted mid-build, assertLive rejects with WasmClientPoisonedError and proposes nothing.
+      mockBuildClaimPacketConsumeRequest.mockImplementationOnce(
+        async (_accountId: string, _slots: unknown, _secret: unknown, assertLive?: (step?: string) => void) => {
+          currentWasmHold = null;
+          assertLive?.('after note lookup');
+          return builtBytes;
+        }
+      );
+      createProposal.mockClear();
+      await expect(service.createClaimPacketConsumeProposal(slots)).rejects.toMatchObject({
+        name: 'WasmClientPoisonedError'
+      });
+      expect(createProposal).not.toHaveBeenCalled();
+    });
+  });
+
   describe('signing helpers', () => {
     it.each([
       { name: 'standalone signing', run: (service: MultisigService) => service.signProposal('p') },

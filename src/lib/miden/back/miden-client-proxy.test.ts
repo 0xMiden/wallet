@@ -1487,7 +1487,7 @@ describe('MidenClientProxy — zero-fill PSWAP cancel request', () => {
     await expect(pending).rejects.toThrow('returned no request bytes');
   });
 
-  it('flag OFF → buildClaimPacketCreateRequest acquires lock when unheld and reuses existing hold', async () => {
+  it('flag OFF builds in inline canonical client and forwards assertLive without inspecting or acquiring lock', async () => {
     const { midenClientProxy } = await loadProxy(false);
     const input = {
       accountId: 'acc',
@@ -1499,37 +1499,25 @@ describe('MidenClientProxy — zero-fill PSWAP cancel request', () => {
       network: 'testnet' as const,
       blocksUntilExpiry: 0
     };
-    const resHeld = await midenClientProxy.buildClaimPacketCreateRequest(input);
-    expect(G.__px.inlineBuildClaimPacketCreateRequest).toHaveBeenCalledWith(input, expect.any(Function));
+    const assertLive = jest.fn();
+
+    // Even when another coroutine holds the inline WASM lock, proxy forwards caller's assertLive directly.
+    G.__px.inlineHold = { foreign: true };
+    const resHeld = await midenClientProxy.buildClaimPacketCreateRequest(input, assertLive);
+    expect(G.__px.inlineBuildClaimPacketCreateRequest).toHaveBeenCalledWith(input, assertLive);
     expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
     expect(resHeld.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
 
     G.__px.inlineHold = null;
-    G.__px.withWasmClientLock.mockImplementationOnce(async (fn: (hold: unknown) => Promise<unknown>) => {
-      const hold = { mock: 'acquired-hold' };
-      G.__px.inlineHold = hold;
-      try {
-        return await fn(hold);
-      } finally {
-        G.__px.inlineHold = null;
-      }
-    });
     const resUnheld = await midenClientProxy.buildClaimPacketCreateRequest(input);
-    expect(G.__px.withWasmClientLock).toHaveBeenCalledWith(expect.any(Function), { label: 'claim-packet-create' });
+    expect(G.__px.inlineBuildClaimPacketCreateRequest).toHaveBeenLastCalledWith(input, undefined);
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
     expect(resUnheld.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
 
-    G.__px.inlineHold = null;
-    G.__px.withWasmClientLock.mockImplementationOnce(async (fn: (hold: unknown) => Promise<unknown>) => {
-      const hold = { mock: 'acquired-consume-hold' };
-      G.__px.inlineHold = hold;
-      try {
-        return await fn(hold);
-      } finally {
-        G.__px.inlineHold = null;
-      }
-    });
-    const consumeBytes = await midenClientProxy.buildClaimPacketConsumeRequest('acc', [], new Uint8Array(32).fill(5));
-    expect(G.__px.withWasmClientLock).toHaveBeenCalledWith(expect.any(Function), { label: 'claim-packet-consume' });
+    const secret = new Uint8Array(32).fill(5);
+    const consumeBytes = await midenClientProxy.buildClaimPacketConsumeRequest('acc', [], secret, assertLive);
+    expect(G.__px.inlineBuildClaimPacketConsumeRequest).toHaveBeenCalledWith('acc', [], secret, assertLive);
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
     expect(consumeBytes).toEqual(new Uint8Array([15, 16, 17]));
   });
 

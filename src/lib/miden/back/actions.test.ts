@@ -3483,4 +3483,46 @@ describe('Red Packets claim-link backend actions', () => {
     await getClaimPacketSyncHeight();
     expect(mockWithWasmClientLock).toHaveBeenCalledTimes(2);
   });
+
+  it('serializes buildClaimPacketCreate behind an active withWasmClientLock holder', async () => {
+    let releaseLock = () => {};
+    let lockHeld = true;
+    const gate = new Promise<void>(resolve => {
+      releaseLock = () => {
+        lockHeld = false;
+        resolve();
+      };
+    });
+    mockWithWasmClientLock.mockImplementationOnce(async (fn: (h: unknown) => Promise<unknown>) => {
+      await gate;
+      return fn(mockHold);
+    });
+    const proxyBuildSpy = jest
+      .spyOn(midenClientProxy, 'buildClaimPacketCreateRequest')
+      .mockImplementationOnce(async () => {
+        expect(lockHeld).toBe(false);
+        return {
+          requestBytes: new Uint8Array([1, 2, 3]),
+          approvedOutputNoteIds: ['0xn0'],
+          packetRecord: { packId: 'p1' } as never,
+          secretBundle: { packId: 'p1' } as never,
+          shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+        };
+      });
+    const pendingCreate = buildClaimPacketCreate({
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 0
+    });
+    await Promise.resolve();
+    expect(proxyBuildSpy).not.toHaveBeenCalled();
+    releaseLock();
+    await pendingCreate;
+    expect(proxyBuildSpy).toHaveBeenCalledTimes(1);
+  });
 });

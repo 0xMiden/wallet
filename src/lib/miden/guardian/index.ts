@@ -1049,7 +1049,9 @@ export class MultisigService {
     const label = isReclaim ? 'Red Packet reclaim proposal' : 'Red Packet consume proposal';
     return await this.withChainSyncedHold(label, async (hold, client) => {
       const requestBytes = await this.proposalStep(isReclaim ? 'reclaim_build' : 'custom_request_build', () =>
-        midenClientProxy.buildClaimPacketConsumeRequest(this.accountId, slots, secretWordBytes32)
+        midenClientProxy.buildClaimPacketConsumeRequest(this.accountId, slots, secretWordBytes32, step =>
+          assertWasmHoldCurrent(hold, `${label}: ${step ?? 'building claim packet request'}`, step)
+        )
       );
       assertWasmHoldCurrent(hold, `${label}: after the claim packet request build`);
       onBuiltInMemory?.(requestBytes);
