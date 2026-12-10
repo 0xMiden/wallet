@@ -319,7 +319,10 @@ function confirmPrefsReadiness(
   state: PredictionsStoreState,
   forceRecovery = false
 ): Partial<PredictionsStoreState> {
-  const recovered = prefsRetryScopeKey === scopeKey || sync.hydrationSuperseded || forceRecovery;
+  const recovered =
+    (prefsRetryScopeKey === scopeKey && state.prefsHydratedScopeKey !== scopeKey) ||
+    sync.hydrationSuperseded ||
+    forceRecovery;
   sync.hydrationSuperseded = false;
   clearPrefsRetry();
   prefsDiskHydratedScopeKey = scopeKey;
@@ -924,6 +927,39 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         get().prefsScopeKey === scopeKey &&
         !isPredictionsWalletScopeDisallowed(expectedAccountPublicKey) &&
         sync.hydrateSeq === myHydrateSeq;
+      const recoveringListener = extension && !sync.lastConfirmedWithListener && state.prefsHydratedScopeKey === scopeKey;
+      const scheduleRetry = (slow = false) => {
+        if (prefsRetryScopeKey !== scopeKey || prefsRetryEpoch !== startEpoch) {
+          clearPrefsRetry();
+          prefsRetryScopeKey = scopeKey;
+          prefsRetryEpoch = startEpoch;
+        }
+        if (slow) prefsRetryCount = MAX_PREFS_RETRIES;
+        if (prefsRetryTimer === undefined) {
+          retryPrefs = () => {
+            if (
+              prefsRetryTimer !== undefined ||
+              activePrefsEpoch !== startEpoch ||
+              get().prefsScopeKey !== scopeKey ||
+              prefsRetryScopeKey !== scopeKey ||
+              prefsRetryEpoch !== startEpoch
+            )
+              return;
+            const delay =
+              prefsRetryCount < MAX_PREFS_RETRIES
+                ? INITIAL_PREFS_RETRY_DELAY_MS * 2 ** prefsRetryCount
+                : SLOW_PREFS_RETRY_DELAY_MS;
+            prefsRetryCount = Math.min(prefsRetryCount + 1, MAX_PREFS_RETRIES);
+            prefsRetryTimer = setTimeout(() => {
+              prefsRetryTimer = undefined;
+              if (activePrefsEpoch === startEpoch && get().prefsScopeKey === scopeKey) {
+                void get().hydratePrefs(scope);
+              }
+            }, delay);
+          };
+          retryPrefs();
+        }
+      };
       try {
         if (changingScope) {
           set({
@@ -976,10 +1012,19 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
             const normalized = isRecord(raw) ? normalizePredictionsPrefs(raw) : clonePrefs(DEFAULT_PREFS);
             promoteConfirmedPrefs(sync, normalized, startWriteEpoch, startConfirmSeq);
           }
+          const prefs = mergeConfirmedAndPending(sync.lastConfirmedPrefs ?? DEFAULT_PREFS, sync);
           set(current => ({
-            ...confirmPrefsReadiness(scopeKey, sync, current),
-            ...mergeConfirmedAndPending(sync.lastConfirmedPrefs ?? DEFAULT_PREFS, sync)
+            ...confirmPrefsReadiness(
+              scopeKey,
+              sync,
+              current,
+              recoveringListener &&
+                (prefs.acceptedTermsVersion !== current.acceptedTermsVersion ||
+                  prefs.hasRestoredBurners !== current.hasRestoredBurners)
+            ),
+            ...prefs
           }));
+          if (extension && !extensionStorageListenerAttached && isCurrent()) scheduleRetry(true);
         } catch {
           if (!isCurrent() || sync.writeEpoch !== startWriteEpoch) return;
           const canUseConfirmedPrefs = !extension || (sync.lastConfirmedWithListener && extensionVaultBinding !== null);
@@ -997,35 +1042,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
               prefsDiskHydratedScopeKey = null;
               set({ prefsHydratedScopeKey: null });
             }
-            if (prefsRetryScopeKey !== scopeKey || prefsRetryEpoch !== startEpoch) {
-              clearPrefsRetry();
-              prefsRetryScopeKey = scopeKey;
-              prefsRetryEpoch = startEpoch;
-            }
-            if (prefsRetryTimer === undefined) {
-              retryPrefs = () => {
-                if (
-                  prefsRetryTimer !== undefined ||
-                  activePrefsEpoch !== startEpoch ||
-                  get().prefsScopeKey !== scopeKey ||
-                  prefsRetryScopeKey !== scopeKey ||
-                  prefsRetryEpoch !== startEpoch
-                )
-                  return;
-                const delay =
-                  prefsRetryCount < MAX_PREFS_RETRIES
-                    ? INITIAL_PREFS_RETRY_DELAY_MS * 2 ** prefsRetryCount
-                    : SLOW_PREFS_RETRY_DELAY_MS;
-                prefsRetryCount = Math.min(prefsRetryCount + 1, MAX_PREFS_RETRIES);
-                prefsRetryTimer = setTimeout(() => {
-                  prefsRetryTimer = undefined;
-                  if (activePrefsEpoch === startEpoch && get().prefsScopeKey === scopeKey) {
-                    void get().hydratePrefs(scope);
-                  }
-                }, delay);
-              };
-              retryPrefs();
-            }
+            scheduleRetry();
           }
         }
       } finally {
