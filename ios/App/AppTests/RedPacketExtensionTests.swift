@@ -1,4 +1,5 @@
 import Capacitor
+import Messages
 import XCTest
 @testable import App
 
@@ -381,6 +382,42 @@ final class RedPacketExtensionTests: XCTestCase {
         }
         XCTAssertEqual(store.listActive(now: 1_050).count, AppGroupRedPacketStore.maxStagedPackets)
         XCTAssertEqual(store.listActive(now: 1_050).first?.id, "cap-24:0")
+    }
+
+    func testSendingAnEarlierDraftOnlyRemovesItsMatchingStagedPacket() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppGroupRedPacketStore(baseDirectory: directory)
+        let firstUrl = try XCTUnwrap(URL(string: "https://example.test/share#packet=first"))
+        let secondUrl = try XCTUnwrap(URL(string: "https://example.test/share#packet=second"))
+        var drafts: [MSMessage] = []
+
+        for (id, url) in [("first", firstUrl), ("second", secondUrl)] {
+            let packet = StagedRedPacket(
+                id: id, packId: id, shareUrl: url.absoluteString, mode: "individual", network: "testnet",
+                slotCount: 1, slotIndex: 0, amountDisplay: nil, symbol: nil, memo: nil, hasFeeDust: false,
+                createdAtEpochSec: 1_000, expiresAtEpochSec: 2_000
+            )
+            try store.stage(packet, now: 1_000)
+            XCTAssertTrue(store.withPacketForInsertion(packet, now: 1_001) { current, complete in
+                guard let link = URL(string: current.shareUrl) else { return XCTFail("Staged link must parse") }
+                drafts.append(RedPacketCardRenderer.makeMessage(url: link, layout: MSMessageTemplateLayout(), summary: id))
+                complete(nil)
+            } didInsert: { insertedId in
+                XCTAssertEqual(insertedId, id)
+            })
+        }
+        XCTAssertEqual(drafts.map(\.url), [firstUrl, secondUrl])
+        XCTAssertNotEqual(drafts.first?.session, drafts.last?.session)
+
+        try store.removeSentPacket(matching: XCTUnwrap(drafts.first?.url), now: 1_100)
+        XCTAssertEqual(store.listActive(now: 1_100).map(\.id), ["second"])
+
+        try store.removeSentPacket(matching: firstUrl, now: 1_100)
+        XCTAssertEqual(store.listActive(now: 1_100).map(\.id), ["second"])
+
+        try store.removeSentPacket(matching: secondUrl, now: 1_100)
+        XCTAssertTrue(store.listActive(now: 1_100).isEmpty)
     }
 
     func testCoreGraphicsRendererProducesValidPngCard() throws {

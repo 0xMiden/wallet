@@ -1,8 +1,18 @@
 import CoreGraphics
 import Foundation
+import Messages
 import UIKit
 
 public enum RedPacketCardRenderer {
+    static func makeMessage(url: URL, layout: MSMessageTemplateLayout, summary: String) -> MSMessage {
+        // A new gift must not update an earlier card in the conversation.
+        let message = MSMessage(session: MSSession())
+        message.url = url
+        message.layout = layout
+        message.summaryText = summary
+        return message
+    }
+
     public static func renderCardImage(
         headline: String,
         slotSummary: String,

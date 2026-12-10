@@ -163,6 +163,10 @@ public final class AppGroupRedPacketStore {
         try removeMatching(now: now) { $0.id == id }
     }
 
+    func removeSentPacket(matching url: URL, now: TimeInterval = Date().timeIntervalSince1970) throws {
+        try removeMatching(now: now) { URL(string: $0.shareUrl) == url }
+    }
+
     public func removeByPackId(_ packId: String, now: TimeInterval = Date().timeIntervalSince1970) throws {
         guard !packId.isEmpty else { return }
         try removeMatching(now: now) { $0.packId == packId }

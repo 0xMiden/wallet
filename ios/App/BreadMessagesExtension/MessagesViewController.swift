@@ -6,7 +6,6 @@ public final class MessagesViewController: MSMessagesAppViewController {
     private let store = AppGroupRedPacketStore()
     private let resourceBundle = Bundle(for: MessagesViewController.self)
     private var stagedPackets: [StagedRedPacket] = []
-    private var pendingSendPacketId: String?
 
     private static let accentCrimson = UIColor { traits in
         traits.userInterfaceStyle == .dark
@@ -88,21 +87,14 @@ public final class MessagesViewController: MSMessagesAppViewController {
 
     public override func didStartSending(_ message: MSMessage, conversation: MSConversation) {
         super.didStartSending(message, conversation: conversation)
-        if let packetId = pendingSendPacketId {
-            pendingSendPacketId = nil
-            do {
-                try store.remove(id: packetId)
-            } catch {
-                NSLog("Failed to remove sent Red Packet from Messages shelf")
-            }
-            stagedPackets = store.listActive()
-            rebuildUI(for: conversation)
+        guard let sentUrl = message.url else { return }
+        do {
+            try store.removeSentPacket(matching: sentUrl)
+        } catch {
+            NSLog("Failed to remove sent Red Packet from Messages shelf")
         }
-    }
-
-    public override func didCancelSending(_ message: MSMessage, conversation: MSConversation) {
-        super.didCancelSending(message, conversation: conversation)
-        pendingSendPacketId = nil
+        stagedPackets = store.listActive()
+        rebuildUI(for: conversation)
     }
 
     private func localized(_ key: String) -> String {
@@ -456,21 +448,20 @@ public final class MessagesViewController: MSMessagesAppViewController {
         let authorized = store.withPacketForInsertion(stagedPacket) { packet, completion in
             guard let shareUrl = URL(string: packet.shareUrl) else { return }
 
-            let session = conversation.selectedMessage?.session ?? MSSession()
-            let message = MSMessage(session: session)
             let layout = MSMessageTemplateLayout()
             layout.image = image
             layout.caption = String(format: localized("red_packets_caption_prefix"), headline)
             layout.subcaption = packet.memo ?? slotsLabel
             layout.trailingCaption = localized("red_packets_trailing_caption")
-            message.layout = layout
-            message.url = shareUrl
-            message.summaryText = String(format: localized("red_packets_summary_prefix"), headline)
+            let message = RedPacketCardRenderer.makeMessage(
+                url: shareUrl,
+                layout: layout,
+                summary: String(format: localized("red_packets_summary_prefix"), headline)
+            )
 
             conversation.insert(message, completionHandler: completion)
-        } didInsert: { [weak self] packetId in
+        } didInsert: { [weak self] _ in
             DispatchQueue.main.async {
-                self?.pendingSendPacketId = packetId
                 self?.requestPresentationStyle(.compact)
             }
         }
