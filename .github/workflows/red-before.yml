@@ -1,5 +1,5 @@
 name: Red-before tests
-run-name: Red-before (${{ 'red' }}) ${{ 'fe122c911608536b4557fd5e403df77135423622' }}
+run-name: Red-before (${{ 'red' }}) ${{ '5db29f7ccf76fe02d53561de81f648c4eccb9a35' }}
 
 # Runs named Jest test files at one exact commit and checks the outcome against
 # what the caller expects. It exists so a regression test pushed in its own
@@ -45,10 +45,10 @@ jobs:
       - name: Validate inputs
         id: validate
         env:
-          SHA: ${{ 'fe122c911608536b4557fd5e403df77135423622' }}
+          SHA: ${{ '5db29f7ccf76fe02d53561de81f648c4eccb9a35' }}
           TESTS: ${{ 'src/app/MobileBackBridge.test.tsx src/app/layouts/TabLayout.test.tsx' }}
           PATTERN: ${{ '' }}
-          FAILING: ${{ 'MobileBackBridge returns to Markets from a cold-opened Markets token detail | TabLayout mobile navbar presentation expands when the tracked scroll region shrinks to fit with horizontal overflow' }}
+          FAILING: ${{ 'MobileBackBridge returns to Markets from a cold-opened Markets token detail|TabLayout mobile navbar presentation expands when the tracked scroll region shrinks to fit with horizontal overflow' }}
           EXPECT: ${{ 'red' }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
@@ -79,7 +79,7 @@ jobs:
       - name: Confirm the commit is on the dispatched branch
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ 'fe122c911608536b4557fd5e403df77135423622' }}
+          SHA: ${{ '5db29f7ccf76fe02d53561de81f648c4eccb9a35' }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -90,12 +90,12 @@ jobs:
       - name: Check out the tested commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ 'fe122c911608536b4557fd5e403df77135423622' }}
+          ref: ${{ '5db29f7ccf76fe02d53561de81f648c4eccb9a35' }}
           persist-credentials: false
 
       - name: Confirm the checked-out commit
         env:
-          SHA: ${{ 'fe122c911608536b4557fd5e403df77135423622' }}
+          SHA: ${{ '5db29f7ccf76fe02d53561de81f648c4eccb9a35' }}
           TESTS: ${{ 'src/app/MobileBackBridge.test.tsx src/app/layouts/TabLayout.test.tsx' }}
         run: |
           set -euo pipefail
@@ -190,9 +190,9 @@ jobs:
       - name: Check the outcome
         env:
           EXPECT: ${{ 'red' }}
-          SHA: ${{ 'fe122c911608536b4557fd5e403df77135423622' }}
+          SHA: ${{ '5db29f7ccf76fe02d53561de81f648c4eccb9a35' }}
           TESTS: ${{ 'src/app/MobileBackBridge.test.tsx src/app/layouts/TabLayout.test.tsx' }}
-          FAILING: ${{ 'MobileBackBridge returns to Markets from a cold-opened Markets token detail | TabLayout mobile navbar presentation expands when the tracked scroll region shrinks to fit with horizontal overflow' }}
+          FAILING: ${{ 'MobileBackBridge returns to Markets from a cold-opened Markets token detail|TabLayout mobile navbar presentation expands when the tracked scroll region shrinks to fit with horizontal overflow' }}
         run: |
           set -euo pipefail
           node - <<'EOF'
@@ -248,7 +248,7 @@ jobs:
         if: always() && steps.validate.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: red-before-${{ 'fe122c911608536b4557fd5e403df77135423622' }}-${{ github.run_attempt }}
+          name: red-before-${{ '5db29f7ccf76fe02d53561de81f648c4eccb9a35' }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/jest.json
             ${{ runner.temp }}/jest.log
