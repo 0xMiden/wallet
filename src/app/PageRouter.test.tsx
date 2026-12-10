@@ -1750,7 +1750,7 @@ describe('app/PageRouter - unified /markets routes', () => {
     expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
   });
 
-  it('activates PerpsRuntimeProvider on /markets when switching to the perps lens and deactivates when leaving perps lens on /markets/perps or /perps', () => {
+  it('updates PerpsRuntimeProvider when the active Markets route lens override changes', () => {
     mockPerpsRuntimeProvider.mockClear();
     const marketsView = renderAt('/markets', ready);
     expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
