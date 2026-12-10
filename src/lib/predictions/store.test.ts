@@ -1,3 +1,5 @@
+import { BADGE_STORAGE_KEY } from 'lib/badges/types';
+import { inStorageTurn } from 'lib/miden/front/storage';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { WalletStatus } from 'lib/shared/types';
 import { storageCleared } from 'lib/storage-cleared';
@@ -2848,12 +2850,74 @@ describe('Predictions Zustand store', () => {
         expect(storageMock.local.set).not.toHaveBeenCalled();
         expect(disk[k]).toBeUndefined();
         expect(isoPred.getState().acceptedTermsVersion).toBeUndefined();
+
+        disk[k] = { acceptedTermsVersion: 'v-remote', slippageBps: 100, watchlist: [40] };
+        extListener!({ [k]: { newValue: disk[k] } }, 'local');
+        queueNextGetCount = 3;
+        isoPred.getState().acceptTerms('v-uncommitted');
+        for (const slippageBps of [200, 300, 400]) {
+          for (let i = 0; i < 12 && queuedGetResolvers.length === 0; i += 1) await Promise.resolve();
+          expect(queuedGetResolvers.length).toBe(1);
+          const previous = disk[k];
+          disk[k] = { acceptedTermsVersion: 'v-remote', slippageBps, watchlist: [slippageBps] };
+          extListener!({ [k]: { newValue: disk[k] } }, 'local');
+          queuedGetResolvers.shift()!({ [k]: previous });
+        }
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(disk[k]).toMatchObject({ acceptedTermsVersion: 'v-remote', slippageBps: 400, watchlist: [400] });
+        expect(storageMock.local.set).not.toHaveBeenCalled();
+        expect(isoPred.getState().acceptedTermsVersion).toBe('v-remote');
       } finally {
         jest.dontMock('lib/platform');
         jest.dontMock('lib/platform/storage-adapter');
         jest.dontMock('webextension-polyfill');
       }
     });
+  });
+
+  it('keeps Predictions preferences cleared when a wallet wipe overlaps an active write', async () => {
+    const provider = getStorageProvider();
+    const scope = { accountPublicKey: 'acct-pred-default', networkScope: 'mainnet' } as const;
+    const key = buildPredictionsPrefsStorageKey(scope.accountPublicKey, scope.networkScope);
+    await provider.set({ [key]: { acceptedTermsVersion: 'v-before-wipe' } });
+    await usePredictionsStore.getState().hydratePrefs(scope);
+    const originalGet = provider.get.bind(provider);
+    let releaseRead!: () => void;
+    let announceWipe!: () => void;
+    const readBarrier = new Promise<void>(resolve => {
+      releaseRead = resolve;
+    });
+    const wipeBarrier = new Promise<void>(resolve => {
+      announceWipe = resolve;
+    });
+    const getSpy = jest.spyOn(provider, 'get').mockImplementationOnce(async keys => {
+      const captured = await originalGet(keys);
+      await readBarrier;
+      return captured;
+    });
+
+    try {
+      usePredictionsStore.getState().setProMode(true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(getSpy).toHaveBeenCalledWith([key]);
+      const wipe = inStorageTurn(BADGE_STORAGE_KEY, async () => {
+        await provider.remove([key]);
+        await wipeBarrier;
+        storageCleared();
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      releaseRead();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      announceWipe();
+      await wipe;
+      expect(await provider.get([key])).not.toHaveProperty(key);
+    } finally {
+      releaseRead();
+      announceWipe();
+      getSpy.mockRestore();
+      await provider.remove([key]);
+    }
   });
 
   it('preserves unrecognized legacy watchlist array on disk across preference writes (F11)', async () => {
