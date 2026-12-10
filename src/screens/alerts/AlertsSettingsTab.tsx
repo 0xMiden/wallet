@@ -97,6 +97,7 @@ export const AlertsSettingsTab: FC = () => {
 
   const [permissionStatus, setPermissionStatus] = useState<AlertPermissionStatus>('prompt');
   const [testFeedback, setTestFeedback] = useState<'none' | 'sent' | 'suppressed'>('none');
+  const [testPushFeedback, setTestPushFeedback] = useState<'accepted' | 'failed' | null>(null);
   const privacyRefs = useRef<Record<AlertPrivacyMode, HTMLButtonElement | null>>({
     private: null,
     rich: null
@@ -157,6 +158,7 @@ export const AlertsSettingsTab: FC = () => {
 
   const handleSendTest = async () => {
     setTestFeedback('none');
+    setTestPushFeedback(null);
     const isRich = preferences.privacyMode === 'rich';
     const firstEnabledCategory = visibleCategories.find(c => preferences.categories[c.id])?.id ?? 'wallet';
 
@@ -178,6 +180,8 @@ export const AlertsSettingsTab: FC = () => {
       isPublicMarketAlert: isRich
     });
 
+    setTestFeedback(result.status === 'dispatched' || result.status === 'inbox_only_quiet' ? 'sent' : 'suppressed');
+
     if (
       isRemoteAlertsEligible({
         remoteConfig,
@@ -185,16 +189,15 @@ export const AlertsSettingsTab: FC = () => {
         platform
       })
     ) {
-      await sharedAlertsApiClient
+      const relay = await sharedAlertsApiClient
         .sendTestPush({
           remoteConfig,
           preferences,
           resolveCurrentPreferences: () => useAlertsStore.getState().preferences
         })
-        .catch(() => undefined);
+        .catch(() => null);
+      setTestPushFeedback(relay?.sent && relay.delivered > 0 ? 'accepted' : 'failed');
     }
-
-    setTestFeedback(result.status === 'dispatched' || result.status === 'inbox_only_quiet' ? 'sent' : 'suppressed');
   };
 
   const permissionTone =
@@ -529,6 +532,16 @@ export const AlertsSettingsTab: FC = () => {
         {testFeedback === 'suppressed' && (
           <Notice tone="caution" role="status" data-testid="alerts-test-feedback-suppressed">
             {t('alertsTestFeedbackSuppressed')}
+          </Notice>
+        )}
+        {testPushFeedback === 'accepted' && (
+          <Notice tone="positive" role="status" data-testid="alerts-test-push-accepted">
+            {t('alertsTestPushAccepted')}
+          </Notice>
+        )}
+        {testPushFeedback === 'failed' && (
+          <Notice tone="caution" role="status" data-testid="alerts-test-push-failed">
+            {t('alertsTestPushFailed')}
           </Notice>
         )}
       </section>
