@@ -45,13 +45,15 @@ const mockStorageProvider = {
 
 jest.mock('lib/platform', () => ({
   ...jest.requireActual('lib/platform'),
-  isExtension: () => false,
-  isDesktop: () => true,
+  isExtension: () => Boolean((globalThis as Record<string, unknown>).__wlMockExt),
+  isDesktop: () => !Boolean((globalThis as Record<string, unknown>).__wlMockExt),
   isMobile: () => false
 }));
 
 jest.mock('lib/platform/storage-adapter', () => ({
-  getStorageProvider: () => mockStorageProvider
+  getStorageProvider: () =>
+    ((globalThis as Record<string, unknown>).__wlMockStorage as typeof mockStorageProvider | undefined) ??
+    mockStorageProvider
 }));
 
 describe('markets watchlist store', () => {
@@ -440,5 +442,195 @@ describe('markets watchlist store', () => {
     expect(mockStorageProvider.get).toHaveBeenCalledTimes(2);
     expect(mockStorageProvider.set).toHaveBeenCalledTimes(1);
     expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['predictions:101']);
+  });
+
+  it('guards extension onStorageChanged echoes, cross-tab hydrate races, lock state, rereadWatchlistFromStorage, and queued writes', async () => {
+    let extListener:
+      | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+      | null = null;
+    const disk: Record<string, unknown> = {};
+    let releaseGet: ((val: Record<string, unknown>) => void) | null = null;
+    let holdNextGet = false;
+    const holdSetResolvers: Array<() => void> = [];
+    let holdAllSets = false;
+
+    const extStorage = {
+      local: {
+        get: jest.fn((keys: string[]) => {
+          if (holdNextGet) {
+            holdNextGet = false;
+            return new Promise<Record<string, unknown>>(resolve => {
+              releaseGet = resolve;
+            });
+          }
+          const out: Record<string, unknown> = {};
+          for (const k of keys) {
+            if (k in disk) out[k] = disk[k];
+          }
+          return Promise.resolve(out);
+        }),
+        set: jest.fn(async (items: Record<string, unknown>) => {
+          if (holdAllSets) {
+            await new Promise<void>(resolve => {
+              holdSetResolvers.push(resolve);
+            });
+          }
+          for (const [k, v] of Object.entries(items)) {
+            disk[k] = v;
+          }
+        }),
+        remove: jest.fn(async () => undefined)
+      },
+      onChanged: {
+        addListener: jest.fn(
+          (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+            extListener = fn;
+          }
+        ),
+        removeListener: jest.fn()
+      }
+    };
+
+    (globalThis as Record<string, unknown>).__wlMockExt = true;
+    (globalThis as Record<string, unknown>).__wlMockStorage = extStorage.local;
+    try {
+      await jest.isolateModulesAsync(async () => {
+        jest.doMock('webextension-polyfill', () => ({
+          __esModule: true,
+          default: {
+            storage: extStorage,
+            runtime: { id: 'ext-watchlist-f34', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+          }
+        }));
+
+        const { useWalletStore: walletStore } = await import('lib/store');
+        const { WalletStatus: WS } = await import('lib/shared/types');
+        const { rereadStorageCache: rereadCache } = await import('lib/miden/front/storage');
+        const {
+          buildWatchlistStorageKey: buildKey,
+          useMarketsWatchlistStore: store
+        } = await import('./watchlist-store');
+
+        const scopedKey = buildKey('acct-ext-f34', getEffectiveNetworkName());
+        walletStore.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-ext-f34' } as never });
+        disk[scopedKey] = {
+          version: 1,
+          items: [{ key: 'spot:miden', kind: 'spot', id: 'miden', addedAt: 1 }],
+          recentSearches: ['old-query'],
+          migratedPredictions: true
+        };
+
+        // 1. Cross-tab onStorageChanged arriving while hydrate() is suspended must survive hydrate completion.
+        holdNextGet = true;
+        const h1 = store.getState().hydrate({ accountPublicKey: 'acct-ext-f34' });
+        for (let i = 0; i < 6 && extListener === null; i += 1) {
+          await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        expect(extListener).not.toBeNull();
+        extListener!(
+          {
+            [scopedKey]: {
+              newValue: {
+                version: 1,
+                items: [{ key: 'perps:ETH', kind: 'perps', id: 'ETH', addedAt: 10 }],
+                recentSearches: ['eth'],
+                migratedPredictions: true
+              }
+            }
+          },
+          'local'
+        );
+        releaseGet!({ [scopedKey]: disk[scopedKey] });
+        await h1;
+        expect(store.getState().items.map(i => i.key)).toEqual(['perps:ETH']);
+        expect(store.getState().recentSearches).toEqual(['eth']);
+
+        // 2. Overlapping mutations + own-write onChanged echo from write #1 must NOT clobber write #2.
+        holdAllSets = true;
+        const p1 = store.getState().toggleWatchlist('perps', 'BTC');
+        await Promise.resolve();
+        const p2 = store.getState().addRecentSearch('btc');
+        await Promise.resolve();
+        // Echo of write #1 (without 'btc' recentSearch) arrives while write #2 is dirty/pending.
+        extListener!(
+          {
+            [scopedKey]: {
+              newValue: {
+                version: 1,
+                items: [
+                  { key: 'perps:BTC', kind: 'perps', id: 'BTC', addedAt: 11 },
+                  { key: 'perps:ETH', kind: 'perps', id: 'ETH', addedAt: 10 }
+                ],
+                recentSearches: ['eth'],
+                migratedPredictions: true
+              }
+            }
+          },
+          'local'
+        );
+        expect(store.getState().items.map(i => i.key)).toEqual(['perps:BTC', 'perps:ETH']);
+        expect(store.getState().recentSearches).toEqual(['btc', 'eth']);
+        holdAllSets = false;
+        while (holdSetResolvers.length > 0) {
+          holdSetResolvers.shift()!();
+          await Promise.resolve();
+        }
+        await Promise.all([p1, p2]);
+        expect(store.getState().recentSearches).toEqual(['btc', 'eth']);
+        expect((disk[scopedKey] as { recentSearches: string[] }).recentSearches).toEqual(['btc', 'eth']);
+
+        // 3. rereadStorageCache() during an in-flight hydrate() invalidates stale inFlightHydrate and issues a fresh read.
+        store.getState().resetPrefs();
+        holdNextGet = true;
+        const staleHydrate = store.getState().hydrate({ accountPublicKey: 'acct-ext-f34' });
+        await Promise.resolve();
+        const freshDisk = {
+          version: 1,
+          items: [{ key: 'spot:fresh', kind: 'spot', id: 'fresh', addedAt: 99 }],
+          recentSearches: ['fresh'],
+          migratedPredictions: true
+        };
+        disk[scopedKey] = freshDisk;
+        const rereadPromise = rereadCache();
+        expect(rereadPromise).not.toBe(staleHydrate);
+        releaseGet!({ [scopedKey]: { version: 1, items: [], recentSearches: [], migratedPredictions: true } });
+        await Promise.all([staleHydrate, rereadPromise]);
+        expect(store.getState().items.map(i => i.key)).toEqual(['spot:fresh']);
+
+        // 4. Locked-wallet onStorageChanged must be ignored, and queued persistSnapshot must abort after resetOnLock().
+        holdAllSets = true;
+        const tLock1 = store.getState().toggleWatchlist('perps', 'DOGE');
+        await Promise.resolve();
+        const tLock2 = store.getState().addRecentSearch('doge');
+        await Promise.resolve();
+        const setCountBeforeLock = extStorage.local.set.mock.calls.length;
+        walletStore.setState({ status: WS.Locked, currentAccount: null });
+        store.getState().resetOnLock();
+        extListener!(
+          {
+            [scopedKey]: {
+              newValue: {
+                version: 1,
+                items: [{ key: 'perps:LEAK', kind: 'perps', id: 'LEAK', addedAt: 1 }],
+                recentSearches: ['leak'],
+                migratedPredictions: true
+              }
+            }
+          },
+          'local'
+        );
+        expect(store.getState().items).toEqual([]);
+        holdAllSets = false;
+        while (holdSetResolvers.length > 0) {
+          holdSetResolvers.shift()!();
+          await Promise.resolve();
+        }
+        await Promise.all([tLock1, tLock2]);
+        expect(extStorage.local.set.mock.calls.length).toBe(setCountBeforeLock);
+      });
+    } finally {
+      (globalThis as Record<string, unknown>).__wlMockExt = false;
+      (globalThis as Record<string, unknown>).__wlMockStorage = undefined;
+    }
   });
 });

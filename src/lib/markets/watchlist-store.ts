@@ -138,12 +138,18 @@ let lastWatchlistScope: { accountPublicKey?: string | null; networkScope?: strin
 let unsubScopedWatchlistStorage: (() => void) | null = null;
 let subscribedStorageKey: string | null = null;
 let hydrateEpoch = 0;
+let writeEpoch = 0;
 let itemsMutationSeq = 0;
 let searchMutationSeq = 0;
+let itemsDirty = false;
+let searchesDirty = false;
 let inFlightHydrate: { storageKey: string; epoch: number; promise: Promise<void> } | null = null;
 
 function resetWatchlistScope(): void {
   hydrateEpoch += 1;
+  writeEpoch += 1;
+  itemsDirty = false;
+  searchesDirty = false;
   inFlightHydrate = null;
   lastWatchlistScope = undefined;
   if (unsubScopedWatchlistStorage) {
@@ -157,6 +163,8 @@ async function rereadWatchlistFromStorage(): Promise<void> {
   if (lastWatchlistScope === undefined || isWalletScopeDisallowed(getWalletScopeSnapshot())) {
     return;
   }
+  hydrateEpoch += 1;
+  inFlightHydrate = null;
   useMarketsWatchlistStore.setState({ hydrated: false });
   await useMarketsWatchlistStore.getState().hydrate(lastWatchlistScope);
 }
@@ -174,23 +182,74 @@ function ensureWatchlistStorageListener(storageKey: string): void {
   if (storageKey === MARKETS_WATCHLIST_STORAGE_KEY) return;
   if (typeof onStorageChanged !== 'function') return;
   unsubScopedWatchlistStorage = onStorageChanged<unknown>(storageKey, nextValue => {
+    if (isWalletScopeDisallowed(getWalletScopeSnapshot())) return;
     if (useMarketsWatchlistStore.getState().storageKey !== storageKey) return;
-    const parsed = parsePersistedWatchlist(nextValue);
-    if (!parsed) {
+    if (nextValue === undefined) {
+      writeEpoch += 1;
+      hydrateEpoch += 1;
+      inFlightHydrate = null;
+      itemsDirty = false;
+      searchesDirty = false;
+      itemsMutationSeq += 1;
+      searchMutationSeq += 1;
       useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
       return;
     }
-    useMarketsWatchlistStore.setState({
-      items: parsed.items,
-      recentSearches: parsed.recentSearches,
-      hydrated: true
-    });
+    const parsed = parsePersistedWatchlist(nextValue);
+    if (!parsed) {
+      if (!itemsDirty && !searchesDirty) {
+        itemsMutationSeq += 1;
+        searchMutationSeq += 1;
+        useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
+      }
+      return;
+    }
+    const patch: Partial<MarketsWatchlistState> = { hydrated: true };
+    if (!itemsDirty) {
+      itemsMutationSeq += 1;
+      patch.items = parsed.items;
+    }
+    if (!searchesDirty) {
+      searchMutationSeq += 1;
+      patch.recentSearches = parsed.recentSearches;
+    }
+    useMarketsWatchlistStore.setState(patch);
   });
 }
 
-async function persistSnapshot(storageKey: string, data: PersistedWatchlistData): Promise<void> {
+async function persistSnapshot(
+  storageKey: string,
+  startHydrateEpoch: number,
+  startWriteEpoch: number,
+  options: { migratedPredictions?: boolean; touchItems?: boolean; touchSearches?: boolean } = {}
+): Promise<void> {
   await inStorageTurn(storageKey, async () => {
-    await putToStorage(storageKey, data);
+    if (
+      hydrateEpoch !== startHydrateEpoch ||
+      writeEpoch !== startWriteEpoch ||
+      useMarketsWatchlistStore.getState().storageKey !== storageKey ||
+      isWalletScopeDisallowed(getWalletScopeSnapshot())
+    ) {
+      return;
+    }
+    const live = useMarketsWatchlistStore.getState();
+    const capturedItemsSeq = itemsMutationSeq;
+    const capturedSearchSeq = searchMutationSeq;
+    try {
+      await putToStorage(
+        storageKey,
+        toPersisted({ items: live.items, recentSearches: live.recentSearches }, options.migratedPredictions ?? true)
+      );
+    } finally {
+      if (writeEpoch === startWriteEpoch && hydrateEpoch === startHydrateEpoch) {
+        if (options.touchItems && itemsMutationSeq === capturedItemsSeq) {
+          itemsDirty = false;
+        }
+        if (options.touchSearches && searchMutationSeq === capturedSearchSeq) {
+          searchesDirty = false;
+        }
+      }
+    }
   });
 }
 
@@ -361,12 +420,14 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
             ...current
           ];
 
+      itemsDirty = true;
       itemsMutationSeq += 1;
+      const startHydrateEpoch = hydrateEpoch;
+      const startWriteEpoch = writeEpoch;
       set({ items: nextItems, hydrated: true });
-      await persistSnapshot(
-        ctx.storageKey,
-        toPersisted({ items: nextItems, recentSearches: get().recentSearches })
-      ).catch(() => undefined);
+      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchItems: true }).catch(
+        () => undefined
+      );
       return !exists;
     },
 
@@ -384,12 +445,14 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       if (dropKeys.size === 0) return;
       const nextItems = get().items.filter(item => !dropKeys.has(item.key));
       if (nextItems.length === get().items.length) return;
+      itemsDirty = true;
       itemsMutationSeq += 1;
+      const startHydrateEpoch = hydrateEpoch;
+      const startWriteEpoch = writeEpoch;
       set({ items: nextItems, hydrated: true });
-      await persistSnapshot(
-        ctx.storageKey,
-        toPersisted({ items: nextItems, recentSearches: get().recentSearches })
-      ).catch(() => undefined);
+      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchItems: true }).catch(
+        () => undefined
+      );
     },
 
     async seedStarterWatchlist(entries) {
@@ -411,12 +474,14 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       }
       if (appended.length === 0) return;
       const nextItems = [...current, ...appended];
+      itemsDirty = true;
       itemsMutationSeq += 1;
+      const startHydrateEpoch = hydrateEpoch;
+      const startWriteEpoch = writeEpoch;
       set({ items: nextItems, hydrated: true });
-      await persistSnapshot(
-        ctx.storageKey,
-        toPersisted({ items: nextItems, recentSearches: get().recentSearches })
-      ).catch(() => undefined);
+      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchItems: true }).catch(
+        () => undefined
+      );
     },
 
     async updateSnapshots(snapshots) {
@@ -445,12 +510,14 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         };
       });
       if (!dirty) return;
+      itemsDirty = true;
       itemsMutationSeq += 1;
+      const startHydrateEpoch = hydrateEpoch;
+      const startWriteEpoch = writeEpoch;
       set({ items: nextItems });
-      await persistSnapshot(
-        ctx.storageKey,
-        toPersisted({ items: nextItems, recentSearches: get().recentSearches })
-      ).catch(() => undefined);
+      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchItems: true }).catch(
+        () => undefined
+      );
     },
 
     async addRecentSearch(query) {
@@ -464,9 +531,12 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         trimmed,
         ...get().recentSearches.filter(q => q.toLowerCase() !== trimmed.toLowerCase())
       ].slice(0, MAX_RECENT_MARKET_SEARCHES);
+      searchesDirty = true;
       searchMutationSeq += 1;
+      const startHydrateEpoch = hydrateEpoch;
+      const startWriteEpoch = writeEpoch;
       set({ recentSearches: nextSearches });
-      await persistSnapshot(ctx.storageKey, toPersisted({ items: get().items, recentSearches: nextSearches })).catch(
+      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchSearches: true }).catch(
         () => undefined
       );
     },
@@ -477,9 +547,12 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       const ctx = syncCtx.status === 'ready' ? syncCtx : await hydrateAndValidateMutationScope(get, syncCtx);
       if (!ctx) return;
       if (get().recentSearches.length === 0) return;
+      searchesDirty = true;
       searchMutationSeq += 1;
+      const startHydrateEpoch = hydrateEpoch;
+      const startWriteEpoch = writeEpoch;
       set({ recentSearches: [] });
-      await persistSnapshot(ctx.storageKey, toPersisted({ items: get().items, recentSearches: [] })).catch(
+      await persistSnapshot(ctx.storageKey, startHydrateEpoch, startWriteEpoch, { touchSearches: true }).catch(
         () => undefined
       );
     },
@@ -510,6 +583,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       }
 
       const startEpoch = hydrateEpoch;
+      const startWriteEpoch = writeEpoch;
       const startItemsSeq = itemsMutationSeq;
       const startSearchSeq = searchMutationSeq;
       const isAborted = () =>
@@ -564,10 +638,9 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         set({ items: finalItems, recentSearches: finalRecentSearches, hydrated: true });
 
         if (shouldPersistMigrated && (finalItems.length > 0 || finalRecentSearches.length > 0 || parsed)) {
-          await persistSnapshot(
-            nextStorageKey,
-            toPersisted({ items: finalItems, recentSearches: finalRecentSearches }, true)
-          ).catch(() => undefined);
+          await persistSnapshot(nextStorageKey, startEpoch, startWriteEpoch, { migratedPredictions: true }).catch(
+            () => undefined
+          );
         }
       })().finally(() => {
         if (inFlightHydrate?.promise === runPromise) {
