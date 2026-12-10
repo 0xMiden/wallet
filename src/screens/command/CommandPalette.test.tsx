@@ -184,7 +184,7 @@ describe('CommandPalette', () => {
     expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
   });
 
-  it('ArrowUp with no arrow highlights Ethereum and opens its token', () => {
+  it('ArrowUp without a selection wraps to the last result', () => {
     const onOpenChange = jest.fn();
     render(
       <Dialog.Root open={true}>
@@ -194,8 +194,33 @@ describe('CommandPalette', () => {
     const input = screen.getByRole('combobox', { name: 'commandSearch' });
     fireEvent.change(input, { target: { value: 'eth' } });
     fireEvent.keyDown(input, { key: 'ArrowUp' });
-    expect(screen.getByRole('option', { name: /Ethereum/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('ETH > $5k');
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(navigate).toHaveBeenCalledWith('/token-detail/faucet-eth?from=markets');
+    expect(navigate).toHaveBeenCalledWith('/predictions/event/101');
+  });
+
+  it('ArrowUp wraps to the last result after the selected market disappears', () => {
+    const palette = () => (
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={jest.fn()} container={null} />
+      </Dialog.Root>
+    );
+    const { rerender } = render(palette());
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('marketsPerpTicker');
+
+    const catalog = useMarketsCatalog();
+    jest.mocked(useMarketsCatalog).mockReturnValue({ ...catalog, perpsAvailable: false });
+    rerender(palette());
+    expect(input).not.toHaveAttribute('aria-activedescendant');
+
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    const option = screen.getByRole('option', { selected: true });
+    expect(option).toHaveTextContent('ETH > $5k');
+    expect(input).toHaveAttribute('aria-activedescendant', option.id);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/predictions/event/101');
   });
 });
