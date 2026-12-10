@@ -25,7 +25,10 @@ describe('PredictionsOnboarding', () => {
   beforeEach(async () => {
     const scope = { accountPublicKey: 'mid1acct', networkScope: 'testnet' };
     const scopeKey = buildPredictionsPrefsStorageKey(scope.accountPublicKey, scope.networkScope);
-    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: scope.accountPublicKey } as never });
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: scope.accountPublicKey } as never
+    });
     await getStorageProvider().set({
       [scopeKey]: {},
       [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'fixture-vault-binding'
