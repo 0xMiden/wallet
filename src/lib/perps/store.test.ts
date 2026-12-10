@@ -421,16 +421,26 @@ describe('usePerpsStore', () => {
     let listener:
       | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
       | null = null;
+    const storedPrefs: Record<string, unknown> = {};
     const mockStorage = {
       local: {
-        get: jest.fn(async (_keys?: string[]) => ({}) as Record<string, unknown>),
-        set: jest.fn(async (_items: Record<string, unknown>) => {}),
+        get: jest.fn(async () => storedPrefs),
+        set: jest.fn(async (items: Record<string, unknown>) => {
+          Object.assign(storedPrefs, items);
+        }),
         remove: jest.fn(async () => {})
       },
       onChanged: {
         addListener: jest.fn(
           (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
-            listener = fn;
+            listener = (changes, areaName) => {
+              if (areaName === 'local' && PERPS_PREFS_STORAGE_KEY in changes) {
+                const newValue = changes[PERPS_PREFS_STORAGE_KEY]?.newValue;
+                if (newValue === undefined) delete storedPrefs[PERPS_PREFS_STORAGE_KEY];
+                else storedPrefs[PERPS_PREFS_STORAGE_KEY] = newValue;
+              }
+              fn(changes, areaName);
+            };
           }
         ),
         removeListener: jest.fn()
@@ -1025,6 +1035,7 @@ describe('usePerpsStore', () => {
       jest.doMock('webextension-polyfill', () => ({
         __esModule: true,
         default: {
+          runtime: { onMessage: { addListener: jest.fn() } },
           storage: {
             onChanged: {
               addListener: (listener: PreferenceListener) => {
@@ -1129,6 +1140,58 @@ describe('usePerpsStore', () => {
         await new Promise(resolve => setTimeout(resolve, 0));
 
         expect(store.getState().slippageBps).toBe(300);
+      } finally {
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
+  it('restores a successful older write when the newer preference write fails', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const key = PERPS_PREFS_STORAGE_KEY;
+      let disk = { proMode: false, slippageBps: 100 };
+      let releaseWrite!: () => void;
+      let signalWriteStarted!: () => void;
+      const writeStarted = new Promise<void>(resolve => {
+        signalWriteStarted = resolve;
+      });
+      const storage = {
+        get: jest.fn(async () => ({ [key]: disk })),
+        set: jest
+          .fn(async (_items: Record<string, typeof disk>): Promise<void> => {
+            throw new Error('storage temporarily unavailable');
+          })
+          .mockImplementationOnce(
+            items =>
+              new Promise<void>(resolve => {
+                releaseWrite = () => {
+                  disk = items[key]!;
+                  resolve();
+                };
+                signalWriteStarted();
+              })
+          ),
+        remove: jest.fn(async () => undefined)
+      };
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-perps-confirmed' } as never });
+        await store.getState().hydratePrefs();
+
+        store.getState().setSlippageBps(150);
+        await writeStarted;
+        store.getState().setSlippageBps(425);
+        expect(store.getState().slippageBps).toBe(425);
+        storage.get.mockRejectedValue(new Error('storage temporarily unavailable'));
+
+        releaseWrite();
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(disk.slippageBps).toBe(150);
+        expect(store.getState().slippageBps).toBe(150);
       } finally {
         jest.dontMock('lib/platform/storage-adapter');
       }
