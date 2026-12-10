@@ -1,10 +1,13 @@
-import React, { FC } from 'react';
+import React, { FC, useEffect } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import type { MarketKind, WatchlistSnapshot } from 'lib/markets/types';
-import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { WatchlistStarIcon } from 'screens/predictions/WatchlistStarIcon';
 
@@ -35,9 +38,23 @@ export const WatchlistStarButton: FC<WatchlistStarButtonProps> = ({
 }) => {
   const { t } = useTranslation();
   const groupIds = ids && ids.length > 0 ? ids : [id];
+  const walletStatus = useWalletStore(s => s.status);
+  const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
+  const hydrated = useMarketsWatchlistStore(s => s.hydrated);
+  const storageKey = useMarketsWatchlistStore(s => s.storageKey);
+  const hydrate = useMarketsWatchlistStore(s => s.hydrate);
   const starred = useMarketsWatchlistStore(s => groupIds.some(entry => s.isWatchlisted(kind, entry)));
   const toggleWatchlist = useMarketsWatchlistStore(s => s.toggleWatchlist);
   const removeMany = useMarketsWatchlistStore(s => s.removeMany);
+
+  useEffect(() => {
+    if (walletStatus !== WalletStatus.Ready || !accountPublicKey) return;
+    const networkScope = getEffectiveNetworkName();
+    const expectedKey = buildWatchlistStorageKey(accountPublicKey, networkScope);
+    if (!hydrated || storageKey !== expectedKey) {
+      void hydrate({ accountPublicKey, networkScope });
+    }
+  }, [accountPublicKey, hydrate, hydrated, storageKey, walletStatus]);
 
   const ariaLabel = starred ? t('marketsUnwatchAria', { name: label }) : t('marketsWatchAria', { name: label });
 

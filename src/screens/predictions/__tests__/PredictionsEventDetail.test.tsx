@@ -140,7 +140,6 @@ describe('PredictionsEventDetail', () => {
         questionGroups: [],
         orderBooks: {},
         candles: {},
-        watchlist: [],
         burnerSnapshots: {}
       });
       useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });

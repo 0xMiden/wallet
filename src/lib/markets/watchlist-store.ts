@@ -10,10 +10,7 @@ import {
 } from 'lib/miden/front/storage';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
-import { isExtension } from 'lib/platform';
-import { getStorageProvider } from 'lib/platform/storage-adapter';
-import { PREDICTIONS_PREFS_STORAGE_KEY } from 'lib/predictions/config';
-import { buildPredictionsPrefsStorageKey, type PredictionsPersistedPrefs } from 'lib/predictions/store';
+import { buildPredictionsPrefsStorageKey } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
 import { onStorageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
@@ -29,11 +26,6 @@ export function buildWatchlistStorageKey(accountPublicKey?: string | null, netwo
   if (!acct) return MARKETS_WATCHLIST_STORAGE_KEY;
   const net = networkScope?.trim().toLowerCase() || 'default';
   return `${MARKETS_WATCHLIST_STORAGE_KEY}:${acct}:${net}`;
-}
-
-function buildLegacyWatchlistStorageKey(accountPublicKey?: string | null): string | null {
-  const acct = accountPublicKey?.trim().toLowerCase();
-  return acct ? `${MARKETS_WATCHLIST_STORAGE_KEY}:${acct}` : null;
 }
 
 export interface PersistedWatchlistData {
@@ -117,10 +109,8 @@ function parsePersistedWatchlist(raw: unknown): PersistedWatchlistData | undefin
 }
 
 function extractLegacyPredictionWatchlist(raw: unknown): number[] {
-  if (!isRecord(raw) || !Array.isArray((raw as Partial<PredictionsPersistedPrefs>).watchlist)) return [];
-  return (raw as Partial<PredictionsPersistedPrefs>).watchlist!.filter(
-    (id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0
-  );
+  if (!isRecord(raw) || !Array.isArray(raw.watchlist)) return [];
+  return raw.watchlist.filter((id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0);
 }
 
 export interface MarketsWatchlistState {
@@ -209,6 +199,110 @@ function toPersisted(
   };
 }
 
+interface WatchlistScope {
+  accountPublicKey?: string | null;
+  networkScope?: string | null;
+}
+
+interface WalletScopeSnapshot {
+  hasWalletStore: boolean;
+  status?: WalletStatus;
+  accountPublicKey: string | null;
+}
+
+function getWalletScopeSnapshot(): WalletScopeSnapshot {
+  if (typeof useWalletStore?.getState !== 'function') {
+    return { hasWalletStore: false, accountPublicKey: null };
+  }
+  const state = useWalletStore.getState();
+  return {
+    hasWalletStore: true,
+    status: state.status,
+    accountPublicKey: state.currentAccount?.publicKey ?? null
+  };
+}
+
+type SyncMutationResolution =
+  | { status: 'rejected' }
+  | { status: 'ready'; storageKey: string }
+  | {
+      status: 'needs_hydrate';
+      storageKey: string;
+      scope: WatchlistScope;
+      startEpoch: number;
+      expectedAccountKey: string | null;
+      wasWalletReady: boolean;
+    };
+
+function resolveWatchlistStorageKey(scope?: WatchlistScope): string {
+  const acct = scope?.accountPublicKey;
+  const net = scope?.networkScope ?? (acct ? getEffectiveNetworkName() : undefined);
+  return buildWatchlistStorageKey(acct, net);
+}
+
+function resolveMutationScopeSync(get: () => MarketsWatchlistState): SyncMutationResolution {
+  const wallet = getWalletScopeSnapshot();
+  if (wallet.hasWalletStore) {
+    if (wallet.status === WalletStatus.Locked) return { status: 'rejected' };
+    if (wallet.status === WalletStatus.Ready && !wallet.accountPublicKey) return { status: 'rejected' };
+    if (wallet.accountPublicKey && wallet.status !== WalletStatus.Ready) return { status: 'rejected' };
+  }
+
+  let targetScope = lastWatchlistScope;
+  const isWalletReady =
+    wallet.hasWalletStore && wallet.status === WalletStatus.Ready && Boolean(wallet.accountPublicKey);
+  if (isWalletReady && wallet.accountPublicKey) {
+    const sameAccount =
+      lastWatchlistScope?.accountPublicKey?.trim().toLowerCase() === wallet.accountPublicKey.trim().toLowerCase();
+    targetScope = {
+      accountPublicKey: wallet.accountPublicKey,
+      networkScope:
+        sameAccount && lastWatchlistScope?.networkScope ? lastWatchlistScope.networkScope : getEffectiveNetworkName()
+    };
+  }
+
+  const expectedStorageKey = targetScope ? resolveWatchlistStorageKey(targetScope) : get().storageKey;
+
+  if (isWalletReady && expectedStorageKey === MARKETS_WATCHLIST_STORAGE_KEY) {
+    return { status: 'rejected' };
+  }
+
+  if (targetScope && (!get().hydrated || get().storageKey !== expectedStorageKey)) {
+    return {
+      status: 'needs_hydrate',
+      storageKey: expectedStorageKey,
+      scope: targetScope,
+      startEpoch: hydrateEpoch,
+      expectedAccountKey: wallet.accountPublicKey,
+      wasWalletReady: isWalletReady
+    };
+  }
+
+  return { status: 'ready', storageKey: expectedStorageKey };
+}
+
+async function hydrateAndValidateMutationScope(
+  get: () => MarketsWatchlistState,
+  pending: Extract<SyncMutationResolution, { status: 'needs_hydrate' }>
+): Promise<{ storageKey: string } | null> {
+  await get().hydrate(pending.scope);
+  if (hydrateEpoch !== pending.startEpoch || get().storageKey !== pending.storageKey || !get().hydrated) {
+    return null;
+  }
+  const postWallet = getWalletScopeSnapshot();
+  if (postWallet.hasWalletStore) {
+    if (postWallet.status === WalletStatus.Locked) return null;
+    if (postWallet.accountPublicKey && postWallet.status !== WalletStatus.Ready) return null;
+    if (pending.wasWalletReady) {
+      if (postWallet.status !== WalletStatus.Ready || !postWallet.accountPublicKey) return null;
+      if (postWallet.accountPublicKey.trim().toLowerCase() !== pending.expectedAccountKey?.trim().toLowerCase()) {
+        return null;
+      }
+    }
+  }
+  return { storageKey: pending.storageKey };
+}
+
 export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
   subscribeWithSelector((set, get) => ({
     hydrated: false,
@@ -227,9 +321,10 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
     },
 
     async toggleWatchlist(kind, id, snapshot) {
-      if (!get().hydrated && lastWatchlistScope) {
-        await get().hydrate(lastWatchlistScope);
-      }
+      const syncCtx = resolveMutationScopeSync(get);
+      if (syncCtx.status === 'rejected') return false;
+      const ctx = syncCtx.status === 'ready' ? syncCtx : await hydrateAndValidateMutationScope(get, syncCtx);
+      if (!ctx) return false;
       const normalizedId = normalizeWatchlistId(kind, id);
       if (!normalizedId) return false;
       const sanitizedSnapshot = sanitizeWatchlistSnapshot(snapshot);
@@ -252,16 +347,17 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       itemsMutationSeq += 1;
       set({ items: nextItems, hydrated: true });
       await persistSnapshot(
-        get().storageKey,
+        ctx.storageKey,
         toPersisted({ items: nextItems, recentSearches: get().recentSearches })
       ).catch(() => undefined);
       return !exists;
     },
 
     async removeMany(kind, ids) {
-      if (!get().hydrated && lastWatchlistScope) {
-        await get().hydrate(lastWatchlistScope);
-      }
+      const syncCtx = resolveMutationScopeSync(get);
+      if (syncCtx.status === 'rejected') return;
+      const ctx = syncCtx.status === 'ready' ? syncCtx : await hydrateAndValidateMutationScope(get, syncCtx);
+      if (!ctx) return;
       const dropKeys = new Set(
         ids
           .map(id => normalizeWatchlistId(kind, id))
@@ -274,15 +370,16 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       itemsMutationSeq += 1;
       set({ items: nextItems, hydrated: true });
       await persistSnapshot(
-        get().storageKey,
+        ctx.storageKey,
         toPersisted({ items: nextItems, recentSearches: get().recentSearches })
       ).catch(() => undefined);
     },
 
     async seedStarterWatchlist(entries) {
-      if (!get().hydrated && lastWatchlistScope) {
-        await get().hydrate(lastWatchlistScope);
-      }
+      const syncCtx = resolveMutationScopeSync(get);
+      if (syncCtx.status === 'rejected') return;
+      const ctx = syncCtx.status === 'ready' ? syncCtx : await hydrateAndValidateMutationScope(get, syncCtx);
+      if (!ctx) return;
       const current = get().items;
       const seen = new Set(current.map(item => item.key));
       const appended: WatchlistItem[] = [];
@@ -300,15 +397,16 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       itemsMutationSeq += 1;
       set({ items: nextItems, hydrated: true });
       await persistSnapshot(
-        get().storageKey,
+        ctx.storageKey,
         toPersisted({ items: nextItems, recentSearches: get().recentSearches })
       ).catch(() => undefined);
     },
 
     async updateSnapshots(snapshots) {
-      if (!get().hydrated && lastWatchlistScope) {
-        await get().hydrate(lastWatchlistScope);
-      }
+      const syncCtx = resolveMutationScopeSync(get);
+      if (syncCtx.status === 'rejected') return;
+      const ctx = syncCtx.status === 'ready' ? syncCtx : await hydrateAndValidateMutationScope(get, syncCtx);
+      if (!ctx) return;
       let dirty = false;
       const nextItems = get().items.map(item => {
         const sanitized = sanitizeWatchlistSnapshot(snapshots[item.key]);
@@ -333,15 +431,16 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       itemsMutationSeq += 1;
       set({ items: nextItems });
       await persistSnapshot(
-        get().storageKey,
+        ctx.storageKey,
         toPersisted({ items: nextItems, recentSearches: get().recentSearches })
       ).catch(() => undefined);
     },
 
     async addRecentSearch(query) {
-      if (!get().hydrated && lastWatchlistScope) {
-        await get().hydrate(lastWatchlistScope);
-      }
+      const syncCtx = resolveMutationScopeSync(get);
+      if (syncCtx.status === 'rejected') return;
+      const ctx = syncCtx.status === 'ready' ? syncCtx : await hydrateAndValidateMutationScope(get, syncCtx);
+      if (!ctx) return;
       const trimmed = query.trim();
       if (!trimmed) return;
       const nextSearches = [
@@ -350,19 +449,20 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       ].slice(0, MAX_RECENT_MARKET_SEARCHES);
       searchMutationSeq += 1;
       set({ recentSearches: nextSearches });
-      await persistSnapshot(get().storageKey, toPersisted({ items: get().items, recentSearches: nextSearches })).catch(
+      await persistSnapshot(ctx.storageKey, toPersisted({ items: get().items, recentSearches: nextSearches })).catch(
         () => undefined
       );
     },
 
     async clearRecentSearches() {
-      if (!get().hydrated && lastWatchlistScope) {
-        await get().hydrate(lastWatchlistScope);
-      }
+      const syncCtx = resolveMutationScopeSync(get);
+      if (syncCtx.status === 'rejected') return;
+      const ctx = syncCtx.status === 'ready' ? syncCtx : await hydrateAndValidateMutationScope(get, syncCtx);
+      if (!ctx) return;
       if (get().recentSearches.length === 0) return;
       searchMutationSeq += 1;
       set({ recentSearches: [] });
-      await persistSnapshot(get().storageKey, toPersisted({ items: get().items, recentSearches: [] })).catch(
+      await persistSnapshot(ctx.storageKey, toPersisted({ items: get().items, recentSearches: [] })).catch(
         () => undefined
       );
     },
@@ -371,10 +471,13 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       if (scope !== undefined) {
         lastWatchlistScope = scope;
       }
-      const acct = scope?.accountPublicKey ?? lastWatchlistScope?.accountPublicKey;
-      const net =
-        scope?.networkScope ?? lastWatchlistScope?.networkScope ?? (acct ? getEffectiveNetworkName() : undefined);
-      const nextStorageKey = buildWatchlistStorageKey(acct, net);
+      const effectiveScope: WatchlistScope = {
+        accountPublicKey: scope?.accountPublicKey ?? lastWatchlistScope?.accountPublicKey,
+        networkScope: scope?.networkScope ?? lastWatchlistScope?.networkScope
+      };
+      const acct = effectiveScope.accountPublicKey;
+      const net = effectiveScope.networkScope ?? (acct ? getEffectiveNetworkName() : undefined);
+      const nextStorageKey = resolveWatchlistStorageKey(effectiveScope);
       if (get().hydrated && get().storageKey === nextStorageKey) return;
       const startEpoch = hydrateEpoch;
       const startItemsSeq = itemsMutationSeq;
@@ -390,48 +493,16 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       ensureWatchlistStorageListener(nextStorageKey);
 
       const storedRaw = await fetchFromStorage<unknown>(nextStorageKey).catch(() => null);
-      let parsed = parsePersistedWatchlist(storedRaw);
+      const parsed = parsePersistedWatchlist(storedRaw);
       let shouldPersistMigrated = !parsed?.migratedPredictions;
-
-      let migratedLegacyWatchlist = false;
-      if (!parsed && nextStorageKey !== MARKETS_WATCHLIST_STORAGE_KEY) {
-        const legacyAcctKey = buildLegacyWatchlistStorageKey(acct);
-        if (legacyAcctKey) {
-          const legacyAcctRaw = await fetchFromStorage<unknown>(legacyAcctKey).catch(() => null);
-          const legacyAcctParsed = parsePersistedWatchlist(legacyAcctRaw);
-          if (legacyAcctParsed) {
-            parsed = legacyAcctParsed;
-            shouldPersistMigrated = true;
-          }
-        }
-        if (!parsed) {
-          const legacyRaw = await fetchFromStorage<unknown>(MARKETS_WATCHLIST_STORAGE_KEY).catch(() => null);
-          const legacyParsed = parsePersistedWatchlist(legacyRaw);
-          if (legacyParsed) {
-            parsed = legacyParsed;
-            shouldPersistMigrated = true;
-            migratedLegacyWatchlist = true;
-          }
-        }
-      }
 
       let items = parsed?.items ?? [];
       const recentSearches = parsed?.recentSearches ?? [];
 
       if (!parsed?.migratedPredictions) {
-        const legacyKeys = new Set<string>([PREDICTIONS_PREFS_STORAGE_KEY]);
-        if (acct) {
-          legacyKeys.add(buildPredictionsPrefsStorageKey(acct, net ?? getEffectiveNetworkName()));
-        }
-        const legacyReads = await Promise.all(
-          Array.from(legacyKeys, key => fetchFromStorage<unknown>(key).catch(() => null))
-        );
-        const migratedIds = new Set<number>();
-        for (const entry of legacyReads) {
-          for (const outcomeId of extractLegacyPredictionWatchlist(entry)) {
-            migratedIds.add(outcomeId);
-          }
-        }
+        const predictionsLegacyKey = buildPredictionsPrefsStorageKey(acct, net ?? getEffectiveNetworkName());
+        const legacyRaw = await fetchFromStorage<unknown>(predictionsLegacyKey).catch(() => null);
+        const migratedIds = new Set<number>(extractLegacyPredictionWatchlist(legacyRaw));
         if (migratedIds.size > 0) {
           const existingKeys = new Set(items.map(i => i.key));
           const now = Date.now();
@@ -459,11 +530,6 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
           nextStorageKey,
           toPersisted({ items: finalItems, recentSearches: finalRecentSearches }, true)
         ).catch(() => undefined);
-      }
-      if (migratedLegacyWatchlist) {
-        await getStorageProvider()
-          .remove([MARKETS_WATCHLIST_STORAGE_KEY])
-          .catch(() => undefined);
       }
     },
 
@@ -511,21 +577,5 @@ if (typeof useWalletStore?.subscribe === 'function') {
 if (typeof onStorageCleared === 'function') {
   onStorageCleared(() => {
     useMarketsWatchlistStore.getState().resetPrefs();
-  });
-}
-
-if (isExtension() && typeof onStorageChanged === 'function') {
-  onStorageChanged<unknown>(MARKETS_WATCHLIST_STORAGE_KEY, nextValue => {
-    if (useMarketsWatchlistStore.getState().storageKey !== MARKETS_WATCHLIST_STORAGE_KEY) return;
-    const parsed = parsePersistedWatchlist(nextValue);
-    if (!parsed) {
-      useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
-      return;
-    }
-    useMarketsWatchlistStore.setState({
-      items: parsed.items,
-      recentSearches: parsed.recentSearches,
-      hydrated: true
-    });
   });
 }

@@ -12,7 +12,7 @@ describe('Predictions Zustand store', () => {
     usePredictionsStore.getState().resetOnLock();
   });
 
-  it('tracks non-zero share exposure, watchlist toggle, prefs, and invokes WS reset hooks on lock', () => {
+  it('tracks non-zero share exposure, prefs, and invokes WS reset hooks on lock', () => {
     const wsResetSpy = jest.fn();
     const unsub = registerPredictionsWsResetHook(wsResetSpy);
 
@@ -57,11 +57,6 @@ describe('Predictions Zustand store', () => {
     });
 
     expect(usePredictionsStore.getState().hasAnyExposure).toBe(true);
-
-    usePredictionsStore.getState().toggleWatchlist(5);
-    expect(usePredictionsStore.getState().watchlist).toEqual([5]);
-    usePredictionsStore.getState().toggleWatchlist(5);
-    expect(usePredictionsStore.getState().watchlist).toEqual([]);
 
     usePredictionsStore.getState().resetOnLock();
     expect(wsResetSpy).toHaveBeenCalledTimes(1);
@@ -230,7 +225,6 @@ describe('Predictions Zustand store', () => {
 
     await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctA', networkScope: 'testnet' });
     usePredictionsStore.getState().acceptTerms('v1');
-    usePredictionsStore.getState().toggleWatchlist(5);
     usePredictionsStore.getState().setProMode(true);
     usePredictionsStore.getState().setSlippageBps(200);
     usePredictionsStore.getState().setBuilderFeeConsent(10, '0x1111111111111111111111111111111111111111');
@@ -240,17 +234,14 @@ describe('Predictions Zustand store', () => {
     // Switching to Account B resets Account A prefs in memory
     await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctB', networkScope: 'testnet' });
     expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
-    expect(usePredictionsStore.getState().watchlist).toEqual([]);
     expect(usePredictionsStore.getState().proMode).toBe(false);
 
     // Switching back to Account A restores saved Account A prefs
     await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctA', networkScope: 'testnet' });
     expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('v1');
-    expect(usePredictionsStore.getState().watchlist).toEqual([5]);
 
     usePredictionsStore.getState().resetOnLock();
     expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
-    expect(usePredictionsStore.getState().watchlist).toEqual([]);
   });
 
   it('re-marks applyBurnerSnapshot holdings against already-loaded markets/settledOutcomes and bumps sessionEpoch', () => {
@@ -443,8 +434,7 @@ describe('Predictions Zustand store', () => {
               builderFeeConsentedBps: 5,
               builderFeeConsentedByAddress: { '0xabc': 5, bad: 'nope' },
               acceptedTermsVersion: 'v2',
-              hasRestoredBurners: true,
-              watchlist: [7, -1, 1.5]
+              hasRestoredBurners: true
             }
           }
         },
@@ -456,15 +446,13 @@ describe('Predictions Zustand store', () => {
         slippageBps: 150,
         builderFeeConsentedByAddress: { '0xabc': 5 },
         acceptedTermsVersion: 'v2',
-        hasRestoredBurners: true,
-        watchlist: [7]
+        hasRestoredBurners: true
       });
       listener!({ [k]: { newValue: undefined } }, 'local');
       expect(isolated.getState()).toMatchObject({
         prefsHydratedScopeKey: k,
         proMode: false,
-        acceptedTermsVersion: undefined,
-        watchlist: []
+        acceptedTermsVersion: undefined
       });
     });
   });

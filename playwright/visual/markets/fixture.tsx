@@ -79,7 +79,6 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
       '101:0:1h': buildCandlesForMid(0.64),
       '103:0:1h': buildCandlesForMid(0.46)
     },
-    watchlist: [101],
     hasActiveTransfers: false,
     hasAnyExposure: !onboarding && !predictionsLoading,
     hasRestoredBurners: false,

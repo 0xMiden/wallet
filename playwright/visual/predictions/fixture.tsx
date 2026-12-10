@@ -40,7 +40,6 @@ export function seedPredictionsFixtureStore(mode: VisualFixtureMode = getVisualF
       '101:0:1h': buildCandlesForMid(0.64),
       '103:0:1h': buildCandlesForMid(0.46)
     },
-    watchlist: [101],
     hasActiveTransfers: false,
     hasAnyExposure: isExposed,
     totalExposureUsd: isExposed ? 132 : 0,

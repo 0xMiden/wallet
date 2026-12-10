@@ -212,7 +212,6 @@ describe('PredictionsRoot', () => {
         markets: SAMPLE_MARKETS,
         questionGroups: [],
         settledOutcomes: {},
-        watchlist: [],
         acceptedTermsVersion: undefined,
         prefsScopeKey: 'mid1acct:testnet',
         prefsHydratedScopeKey: 'mid1acct:testnet',
@@ -362,8 +361,7 @@ describe('PredictionsRoot', () => {
             settled: false
           }
         ],
-        markets: groupedOutcomes,
-        watchlist: [201, 202]
+        markets: groupedOutcomes
       });
       useMarketsWatchlistStore.setState({
         items: [

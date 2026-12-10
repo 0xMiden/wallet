@@ -29,7 +29,6 @@ export interface PredictionsPersistedPrefs {
   builderFeeConsentedByAddress?: Record<string, number>;
   acceptedTermsVersion?: string;
   hasRestoredBurners?: boolean;
-  watchlist?: number[];
 }
 
 const activeWsResetHooks = new Set<() => void>();
@@ -161,8 +160,7 @@ const DEFAULT_PREFS: PredictionsPersistedPrefs = {
   builderFeeConsentedBps: 0,
   builderFeeConsentedByAddress: {},
   acceptedTermsVersion: undefined,
-  hasRestoredBurners: false,
-  watchlist: []
+  hasRestoredBurners: false
 };
 
 let activePrefsEpoch = 0;
@@ -196,10 +194,7 @@ function normalizePredictionsPrefs(raw: Record<string, unknown>): PredictionsPer
         : 0,
     builderFeeConsentedByAddress: normalizeConsentedByAddress(raw.builderFeeConsentedByAddress),
     acceptedTermsVersion: typeof raw.acceptedTermsVersion === 'string' ? raw.acceptedTermsVersion : undefined,
-    hasRestoredBurners: typeof raw.hasRestoredBurners === 'boolean' ? raw.hasRestoredBurners : false,
-    watchlist: Array.isArray(raw.watchlist)
-      ? raw.watchlist.filter((id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id >= 0)
-      : []
+    hasRestoredBurners: typeof raw.hasRestoredBurners === 'boolean' ? raw.hasRestoredBurners : false
   };
 }
 
@@ -220,8 +215,7 @@ function persistCurrentPrefs(state: PredictionsStoreState): void {
     builderFeeConsentedBps: state.builderFeeConsentedBps,
     builderFeeConsentedByAddress: state.builderFeeConsentedByAddress,
     acceptedTermsVersion: state.acceptedTermsVersion,
-    hasRestoredBurners: state.hasRestoredBurners,
-    watchlist: state.watchlist
+    hasRestoredBurners: state.hasRestoredBurners
   });
 }
 
@@ -247,7 +241,6 @@ export interface PredictionsStoreState {
   settledOutcomes: Record<number, PredictionSettledOutcome>;
   orderBooks: Record<number, PredictionMergedOrderBook>;
   candles: Record<string, CandleBar[]>;
-  watchlist: number[];
   proMode: boolean;
   slippageBps: number;
   builderFeeConsentedBps: number;
@@ -270,7 +263,6 @@ export interface PredictionsStoreState {
   applySettledOutcomes: (settled: Record<number, PredictionSettledOutcome>) => void;
   applyOrderBook: (book: PredictionMergedOrderBook) => void;
   applyCandles: (key: string, bars: CandleBar[]) => void;
-  toggleWatchlist: (outcomeId: number) => void;
   setProMode: (proMode: boolean) => void;
   setSlippageBps: (slippageBps: number) => void;
   setBuilderFeeConsent: (bps: number, burnerAddress?: string) => void;
@@ -306,7 +298,6 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     settledOutcomes: {},
     orderBooks: {},
     candles: {},
-    watchlist: [],
     proMode: false,
     slippageBps: PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
     builderFeeConsentedBps: 0,
@@ -484,15 +475,6 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       }));
     },
 
-    toggleWatchlist(outcomeId) {
-      set(state => {
-        const exists = state.watchlist.includes(outcomeId);
-        const watchlist = exists ? state.watchlist.filter(id => id !== outcomeId) : [...state.watchlist, outcomeId];
-        return { watchlist };
-      });
-      persistCurrentPrefs(get());
-    },
-
     setProMode(proMode) {
       set({ proMode });
       persistCurrentPrefs(get());
@@ -577,7 +559,6 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         settledOutcomes: {},
         orderBooks: {},
         candles: {},
-        watchlist: [],
         proMode: false,
         slippageBps: PREDICTIONS_SLIPPAGE_DEFAULT_BPS,
         builderFeeConsentedBps: 0,
