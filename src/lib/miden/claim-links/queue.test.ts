@@ -37,10 +37,10 @@ jest.mock('lib/store', () => ({
     request: mockIntercomRequest
   }),
   useWalletStore: {
-    getState: () => ({
+    getState: jest.fn(() => ({
       status: jest.requireActual<typeof import('lib/shared/types')>('lib/shared/types').WalletStatus.Ready,
       signTransaction: jest.fn()
-    })
+    }))
   }
 }));
 
@@ -554,5 +554,50 @@ describe('claim-links queue orchestration', () => {
         currentBlockHeight: 60
       })
     ).rejects.toThrow(ClaimPacketSpentError);
+
+    // Non-mock MIDEN_USE_MOCK_CLIENT=true path + feeDust metadata in claim + off-extension catch
+    const prevMockClient = process.env.MIDEN_USE_MOCK_CLIENT;
+    process.env.MIDEN_USE_MOCK_CLIENT = 'true';
+    try {
+      const dustClaim = await queueClaimRedPacketTransaction({
+        accountId: '0xclaimer-dust',
+        payload: {
+          version: 1,
+          mode: 'group',
+          network: 'testnet',
+          equalSplit: true,
+          slotCount: 1,
+          slotIndex: 0,
+          createdAtBlock: 10,
+          reclaimHeight: 50,
+          senderAccountIdHex: SENDER,
+          faucetIdHex: FAUCET,
+          feeDustFaucetIdHex: '0x8888',
+          feeDustPerSlot: 250n,
+          amounts: [100n],
+          keyBytes: new Uint8Array(16).fill(4)
+        }
+      });
+      expect(dustClaim.packId).toBeTruthy();
+
+      const { useWalletStore } = jest.requireMock('lib/store') as { useWalletStore: { getState: jest.Mock } };
+      useWalletStore.getState.mockImplementationOnce(() => {
+        throw new Error('store unavailable');
+      });
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      await queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet: {
+          ...dustPacket,
+          reclaimHeight: 50,
+          slots: [{ ...dustPacket.slots[0]!, status: 'unclaimed' }]
+        },
+        currentBlockHeight: 60
+      });
+      expect(warnSpy).toHaveBeenCalled();
+      warnSpy.mockRestore();
+    } finally {
+      process.env.MIDEN_USE_MOCK_CLIENT = prevMockClient;
+    }
   });
 });

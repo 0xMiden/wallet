@@ -10,13 +10,15 @@ let mockBalances: Array<{
   tokenId: string;
   tokenSlug: string;
   balance: number;
-  metadata: { symbol: string; decimals: number; name: string };
+  balanceBaseUnits?: string;
+  metadata?: { symbol: string; decimals: number; name: string };
   fiatPrice: number;
   change24h: number;
 }> = [];
+let mockNetworkId = 'testnet';
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: '0x112233445566778899001122334455' }),
-  useNetwork: () => ({ id: 'testnet', name: 'Testnet' }),
+  useNetwork: () => ({ id: mockNetworkId, name: mockNetworkId }),
   useAllTokensBaseMetadata: () => ({
     '0xusdcx': { symbol: 'USDCx', decimals: 6, name: 'USDCx' },
     '0xmiden': { symbol: 'MIDEN', decimals: 6, name: 'Miden' }
@@ -88,6 +90,7 @@ describe('CreateRedPacketScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockNativeFeeFaucetId = '0xmiden';
+    mockNetworkId = 'testnet';
     mockBalances = [
       {
         tokenId: '0xusdcx',
@@ -244,5 +247,41 @@ describe('CreateRedPacketScreen', () => {
     fireEvent.click(submits[1]!);
     expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsInsufficientBalanceError');
     expect(mockQueueCreate).not.toHaveBeenCalled();
+
+    // balanceBaseUnits path + missing nativeToken / custom network fallback + NaN balance fallback
+    mockNetworkId = 'custom';
+    mockBalances = [
+      {
+        tokenId: '0xusdcx',
+        tokenSlug: 'USDCx',
+        balance: 50,
+        balanceBaseUnits: '50000000',
+        metadata: { symbol: 'USDCx', decimals: 6, name: 'USDCx' },
+        fiatPrice: 1,
+        change24h: 0
+      }
+    ];
+    const baseUnitsView = render(<CreateRedPacketScreen />);
+    const baseInputs = screen.getAllByTestId('red-packet-amount-input');
+    const baseSubmits = screen.getAllByTestId('create-red-packet-submit');
+    fireEvent.change(baseInputs[2]!, { target: { value: '1' } });
+    fireEvent.click(baseSubmits[2]!);
+    expect(mockQueueCreate).toHaveBeenCalledWith(expect.objectContaining({ network: 'testnet' }));
+    baseUnitsView.unmount();
+
+    mockBalances = [
+      {
+        tokenId: '0xnan',
+        tokenSlug: 'NAN',
+        balance: Number.NaN,
+        metadata: undefined as unknown as { symbol: string; decimals: number; name: string },
+        fiatPrice: 0,
+        change24h: 0
+      }
+    ];
+    render(<CreateRedPacketScreen />);
+    fireEvent.change(screen.getAllByTestId('red-packet-amount-input').at(-1)!, { target: { value: '1' } });
+    fireEvent.click(screen.getAllByTestId('create-red-packet-submit').at(-1)!);
+    expect(mockQueueCreate).toHaveBeenCalled();
   });
 });

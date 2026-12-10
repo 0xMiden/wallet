@@ -132,7 +132,7 @@ export const ClaimRedPacketScreen: FC = () => {
               <span className="inline-flex items-center rounded-full border border-amber-200/45 bg-amber-300/20 px-2.5 py-0.5 text-caption-heading font-semibold uppercase tracking-wide text-amber-100">
                 {t('redPacketsSealedBadge')}
               </span>
-              <span className="rounded-full bg-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
+              <span className="rounded-full bg-pure-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
                 {parsedPayload.network}
               </span>
             </div>

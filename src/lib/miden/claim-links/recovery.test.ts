@@ -338,5 +338,46 @@ describe('claim-links recovery reconciliation', () => {
     // Calling again skips already-present packIds
     await restoreClaimPacketsFromHistoryTransactions();
     expect(await Repo.claimPackets.count()).toBe(1);
+
+    // Minimal send tx without optional meta/memo/completedAt/feeDustAmount/status defaults safely
+    await Repo.claimPackets.clear();
+    await Repo.transactions.clear();
+    await Repo.transactions.add({
+      id: 'tx-restore-minimal',
+      accountId: '0xfallback-sender',
+      type: 'send',
+      displayIcon: 'SEND',
+      initiatedAt: 700,
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        claimPacket: {
+          packId: 'pack-restored-min',
+          mode: 'individual',
+          faucetId: '0xfaucet',
+          totalAmount: '100',
+          slotCount: 1,
+          reclaimHeight: 0
+        },
+        claimPacketReclaimSlots: [
+          {
+            index: 0,
+            noteId: '0xmin',
+            nullifier: '0xminu',
+            serialHex: '0x1',
+            digestHex: '0x2',
+            tag: 1,
+            amount: '100'
+          } as unknown as NonNullable<import('./types').IClaimPacketRecord['slots']>[number]
+        ]
+      }
+    });
+    await restoreClaimPacketsFromHistoryTransactions();
+    const restoredMin = await Repo.claimPackets.get('pack-restored-min');
+    expect(restoredMin?.network).toBe('testnet');
+    expect(restoredMin?.senderAccountId).toBe('0xfallback-sender');
+    expect(restoredMin?.createdAtBlock).toBe(0);
+    expect(restoredMin?.updatedAt).toBe(700);
+    expect(restoredMin?.memo).toBeUndefined();
+    expect(restoredMin?.slots[0]?.status).toBe('unclaimed');
   });
 });

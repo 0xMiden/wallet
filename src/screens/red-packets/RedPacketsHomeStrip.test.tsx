@@ -63,11 +63,24 @@ describe('RedPacketsHomeStrip', () => {
     expect(navigate).toHaveBeenCalledWith('/red-packets');
   });
 
-  it('survives claimPackets read failures and cancellation gracefully', () => {
+  it('survives claimPackets read failures and cancellation gracefully', async () => {
     const spy = jest.spyOn(Repo.claimPackets, 'toArray').mockRejectedValueOnce(new Error('closed'));
     const { unmount } = render(<RedPacketsHomeStrip />);
     expect(screen.queryByTestId('red-packets-active-badge')).not.toBeInTheDocument();
     unmount();
     spy.mockRestore();
+
+    let resolveLate!: (rows: never[]) => void;
+    const lateSpy = jest.spyOn(Repo.claimPackets, 'toArray').mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveLate = resolve as (rows: never[]) => void;
+        })
+    );
+    const lateView = render(<RedPacketsHomeStrip />);
+    lateView.unmount();
+    resolveLate([]);
+    await Promise.resolve();
+    lateSpy.mockRestore();
   });
 });
