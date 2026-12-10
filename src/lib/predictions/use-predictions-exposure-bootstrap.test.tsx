@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Address } from 'viem';
+import browser from 'webextension-polyfill';
 
 import * as Repo from 'lib/miden/repo';
 import { applyEndpointOverride, clearEndpointOverride } from 'lib/miden-chain/effective-endpoints';
@@ -36,6 +37,12 @@ jest.mock('lib/predictions/signing', () => ({
 jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
   createPredictionVenueClient: jest.fn()
 }));
+
+jest.mock('webextension-polyfill', () => {
+  const mock = jest.requireActual('../../../__mocks__/webextension-polyfill').default;
+  const storage = { ...mock.storage, onChanged: { addListener: jest.fn() } };
+  return { ...mock, __esModule: true, default: { ...mock, storage }, storage };
+});
 
 jest.mock('lib/miden/repo', () => {
   const rows: Array<Record<string, unknown>> = [];
@@ -608,9 +615,14 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     }
   });
 
-  it.each(['extension', 'desktop', 'bound extension'])(
-    '%s recovers mounted exposure after two preference read failures',
-    async runtime => {
+  it.each([
+    ['extension', 'timer'],
+    ['desktop', 'timer'],
+    ['bound extension', 'timer'],
+    ['bound extension', 'notification'],
+    ['bound extension', 'locked write']
+  ])('%s recovers mounted exposure through a %s after a preference read failure',
+    async (runtime, recovery) => {
       const mode = jest.spyOn(platform, 'isExtension').mockReturnValue(runtime !== 'desktop');
       const account = 'acc-storage-clear';
       const scopeKey = buildPredictionsPrefsStorageKey(account, 'mainnet');
@@ -691,9 +703,10 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
           getSpy.mockClear();
         }
         const beforeRecovery = usePredictionsStore.getState().prefsRecoveryGeneration;
-        getSpy
-          .mockRejectedValueOnce(new Error('temporary wallet preference read failure'))
-          .mockRejectedValueOnce(new Error('temporary wallet preference retry failure'));
+        getSpy.mockRejectedValueOnce(new Error('temporary wallet preference read failure'));
+        if (recovery === 'timer') {
+          getSpy.mockRejectedValueOnce(new Error('temporary wallet preference retry failure'));
+        }
         const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, account, snapshot));
         await act(async () => {
           for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -702,6 +715,13 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
         expect(getSpy).toHaveBeenCalledTimes(1);
         expect(predictionsListBurners).not.toHaveBeenCalled();
         const prematureReady = usePredictionsStore.getState().prefsHydratedScopeKey;
+        if (recovery === 'notification') {
+          getSpy.mockRejectedValue(new Error('preference reads still unavailable'));
+          const [notify] = jest.mocked(browser.storage.onChanged.addListener).mock.calls.at(-1)!;
+          act(() => notify({ [scopeKey]: { newValue: disk[scopeKey] } }, 'local'));
+        } else if (recovery === 'locked write') {
+          act(() => usePredictionsStore.getState().setProMode(false));
+        }
         await waitFor(() => expect(usePredictionsStore.getState().hasAnyExposure).toBe(true), { timeout: 2_500 });
         expect(prematureReady).toBeNull();
         expect(usePredictionsStore.getState().prefsRecoveryGeneration).toBe(beforeRecovery + 1);
@@ -709,6 +729,9 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
         expect(usePredictionsStore.getState().burnerSnapshots[0]?.perpWithdrawableUsd).toBe('12');
         expect(usePredictionsStore.getState().exposureChecking).toBe(false);
 
+        if (recovery === 'notification') {
+          getSpy.mockResolvedValue({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
+        }
         delete disk[scopeKey];
         await act(async () => {
           storageCleared();
