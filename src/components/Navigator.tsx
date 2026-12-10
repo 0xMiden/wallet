@@ -17,7 +17,7 @@ export type Route = {
 
 type NavigatorContextType = {
   navigate: (route: Route) => void;
-  navigateTo: (routeName: Route['name'], canCommit?: () => boolean) => void;
+  navigateTo: (routeName: Route['name']) => void;
   goBack: () => void;
   routes: Route[];
   cardStack: Route[];
