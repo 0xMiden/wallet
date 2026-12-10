@@ -495,7 +495,6 @@ function ensureWatchlistStorageListener(storageKey: string): Promise<boolean | v
     }
     sync.baseItems = parsed.items;
     sync.baseRecentSearches = parsed.recentSearches;
-    prunePendingSnapshotPatches(sync, parsed.items);
     const projected = projectScopeWatchlist(sync);
     patch.items = projected.items;
     patch.recentSearches = projected.recentSearches;
@@ -618,20 +617,13 @@ async function commitScopeWrite(
         }
       }
 
-      const activeRemovalKeys = new Set<string>(nextTombstones);
-      for (const pendingOp of sync.pendingOps) {
-        if (pendingOp.kind === 'removeItems') {
-          for (const key of pendingOp.keys) activeRemovalKeys.add(key);
-        }
-      }
-
       if (resolvedMigrated) {
         const candidates =
           request.kind === 'migrate'
             ? mergeMissingItems(sync.pendingMigrationCandidates, request.migrationItems)
             : sync.pendingMigrationCandidates;
         if (candidates.length > 0) {
-          nextItems = mergeMissingItems(nextItems, candidates, activeRemovalKeys);
+          nextItems = mergeMissingItems(nextItems, candidates, nextTombstones);
         }
       }
 
@@ -961,7 +953,6 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
               ...(sanitizedSnapshot ? { snapshot: sanitizedSnapshot } : {})
             }
           };
-      if (operation.kind === 'addItem') getScopeWatchlistSync(ctx.storageKey).pendingSnapshotPatches.delete(targetKey);
       await applyWatchlistFieldWrite(ctx.storageKey, 'items', operation, set);
       return get().items.some(item => item.key === targetKey);
     },
@@ -998,11 +989,6 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         seedItems.push({ key, kind: entry.kind, id: normalizedId, addedAt: now });
       }
       if (seedItems.length === 0) return;
-      const sync = getScopeWatchlistSync(ctx.storageKey);
-      const existingKeys = new Set(get().items.map(item => item.key));
-      for (const entry of seedItems) {
-        if (!existingKeys.has(entry.key)) sync.pendingSnapshotPatches.delete(entry.key);
-      }
       await applyWatchlistFieldWrite(ctx.storageKey, 'items', { kind: 'seedItems', items: seedItems }, set);
     },
 
