@@ -885,7 +885,12 @@ export const getStorageProvider = () => ({
 export const fetchFromStorage = async <T,>(key: string): Promise<T | null> =>
   (memStorage.get(key) as T | undefined) ?? null;
 export const preloadStorage = async (keys: string[]): Promise<void> => {
-  await Promise.all(keys.map(key => mutate(key, memStorage.get(key) ?? null, { revalidate: false })));
+  await Promise.all(
+    keys.map(async key => {
+      const value = await fetchFromStorage(key);
+      await mutate(key, value, { revalidate: false });
+    })
+  );
 };
 export const putToStorage = async <T,>(key: string, value: T): Promise<void> => {
   memStorage.set(key, value);
