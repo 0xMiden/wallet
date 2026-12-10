@@ -1109,9 +1109,19 @@ describe('history sync', () => {
     });
 
     const projected = projectTransaction(validRow);
+    expect(projected?.x).toBeUndefined();
     const reparsed = parseHistoryRow(JSON.parse(JSON.stringify(projected)));
     expect(reparsed).toBeTruthy();
     const restored = restoreTransaction(reparsed!);
+    expect(restored.extraInputs?.claimPacket).toEqual({
+      packId: 'pack-b-1',
+      mode: 'group',
+      faucetId: '0xfaucet',
+      totalAmount: '500',
+      slotCount: 1,
+      reclaimHeight: 300,
+      memo: 'Hi'
+    });
     expect(restored.extraInputs?.claimPacketReclaimMeta).toEqual(validRow.extraInputs?.claimPacketReclaimMeta);
     expect(restored.extraInputs?.claimPacketReclaimSlots).toEqual([
       {
@@ -1125,11 +1135,6 @@ describe('history sync', () => {
         feeDustAmount: '100'
       }
     ]);
-
-    // Also verify `x` fallback path without `r` (pre-receipt/in-flight sync)
-    const restoredViaX = restoreTransaction({ ...JSON.parse(JSON.stringify(reparsed!)), r: undefined });
-    expect(restoredViaX.extraInputs?.claimPacketReclaimMeta).toEqual(validRow.extraInputs?.claimPacketReclaimMeta);
-    expect(restoredViaX.extraInputs?.claimPacketReclaimSlots).toHaveLength(1);
 
     const badRow = row('rp-backup-bad', {
       type: 'send',

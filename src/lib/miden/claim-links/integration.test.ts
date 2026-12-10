@@ -129,16 +129,20 @@ describe('claim-links Wave 1 system integration seams', () => {
     };
 
     const projected = projectTransaction(tx);
-    expect(JSON.stringify(projected?.x).length).toBeLessThan(160);
+    expect(projected?.x).toBeUndefined();
     const restored = restoreTransaction(projected!);
-    expect((restored.extraInputs as { claimPacket?: { packId: string } })?.claimPacket?.packId).toBe(
-      '0123456789abcdef0123456789abcdef'
-    );
+    expect(
+      (restored.extraInputs as { claimPacket?: { packId: string; totalAmount?: string } })?.claimPacket
+    ).toMatchObject({
+      packId: '0123456789abcdef0123456789abcdef',
+      totalAmount: '1000'
+    });
 
     const receipt = readReceiptExtra('send', tx.extraInputs);
     expect(receipt?.claimPacket).toMatchObject({
       packId: '0123456789abcdef0123456789abcdef',
-      slotCount: 5
+      slotCount: 5,
+      totalAmount: '1000'
     });
   });
 
