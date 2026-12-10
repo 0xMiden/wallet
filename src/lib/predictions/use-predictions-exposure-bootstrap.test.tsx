@@ -729,7 +729,9 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       }
       if (recovery === 'timer') {
         getSpy.mockRejectedValueOnce(new Error('temporary wallet preference retry failure'));
-      } else if (recovery === 'exhausted retries') {
+      }
+      const readPreferences = getSpy.getMockImplementation()!;
+      if (recovery === 'exhausted retries') {
         jest.useFakeTimers();
         getSpy.mockRejectedValue(new Error('preference storage is still unavailable'));
       }
@@ -783,6 +785,11 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       expect(usePredictionsStore.getState().exposureChecking).toBe(exhausted);
       expect(predictionsListBurners).toHaveBeenCalledTimes(exhausted ? 0 : 1);
       if (exhausted) {
+        getSpy.mockImplementation(readPreferences);
+        await act(async () => jest.advanceTimersByTimeAsync(60_000));
+        expect(usePredictionsStore.getState().hasAnyExposure).toBe(true);
+        expect(usePredictionsStore.getState().exposureChecking).toBe(false);
+        expect(predictionsListBurners).toHaveBeenCalledTimes(1);
         unmount();
         return;
       }
