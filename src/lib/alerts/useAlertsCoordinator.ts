@@ -908,7 +908,7 @@ export function useAlertsCoordinator(): void {
               prevRuleSigRef.current = stableRulesSignature(capturedRules, incompleteWatchCategories);
             }
           }
-          if (!allowsInbox()) return;
+          if (isExtension() || !allowsInbox()) return;
           const registration = useAlertsStore.getState().remoteSyncState;
           const stillFetchingForRegistration = () => {
             const current = useAlertsStore.getState().remoteSyncState;

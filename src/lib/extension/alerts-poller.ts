@@ -406,7 +406,15 @@ export async function handleExtensionNotificationButtonClick(
   return safeRoute;
 }
 
-export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }> {
+let activeInboxPoll: Promise<{ fetched: number }> | null = null;
+
+export function handleExtensionAlertsAlarm(): Promise<{ fetched: number }> {
+  return (activeInboxPoll ??= pollExtensionAlertsInbox().finally(() => {
+    activeInboxPoll = null;
+  }));
+}
+
+async function pollExtensionAlertsInbox(): Promise<{ fetched: number }> {
   installExtensionBackgroundAlertsSigner();
   registerExtensionAlertsBridge();
   ensureAlertsStorageListener();
