@@ -95,10 +95,10 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const clearCommandDraft = commandDrafts?.clearDraft;
   const [savedDraft] = useState(() => (command ? commandDrafts?.readDraft('swap') : undefined));
   const savedSwap = savedDraft?.engine === 'swap' ? savedDraft : undefined;
-  const autoReviewPending = useRef(Boolean(savedSwap?.autoReview));
   const { navigateTo, goBack, cardStack } = useNavigator();
   const { pathname, search, historyPosition } = useLocation();
   const initialQueryPair = useMemo(() => resolveSwapQueryPair(search, getSwapTokens()), [search]);
+  const autoReviewPending = useRef(!initialQueryPair && Boolean(savedSwap?.autoReview));
   const lastQueryKeyRef = useRef<string | null>(search ? `${historyPosition}:${search}` : null);
   const { publicKey } = useAccount();
   const activeAccount = useRef(publicKey);
@@ -116,20 +116,8 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const [requestToken, setRequestToken] = useState<SwapToken>(
     () => initialQueryPair?.request ?? getSwapTokenByFaucetId(savedSwap?.receiveTokenId) ?? defaultPair.request
   );
-  const [offerAmount, setOfferAmount] = useState(savedSwap?.payAmount ?? '');
+  const [offerAmount, setOfferAmount] = useState(() => (initialQueryPair ? '' : (savedSwap?.payAmount ?? '')));
   const [requestAmount, setRequestAmount] = useState('');
-  useEffect(() => {
-    if (!pathname.startsWith('/swap')) return;
-    const key = `${historyPosition}:${search}`;
-    if (lastQueryKeyRef.current === key) return;
-    lastQueryKeyRef.current = key;
-    const pair = resolveSwapQueryPair(search, getSwapTokens());
-    if (!pair) return;
-    setOfferToken(pair.offer);
-    setRequestToken(pair.request);
-    setOfferAmount('');
-    setRequestAmount('');
-  }, [historyPosition, pathname, search]);
 
   const prices = useWalletStore(state => state.tokenPrices);
   const offerUsdQuote = tokenQuote(prices, offerToken.faucetId, offerToken.symbol);
@@ -153,6 +141,25 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   } | null>(null);
   const [spendingLimitChallenge, setSpendingLimitChallenge] =
     useState<Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'>>();
+
+  useEffect(() => {
+    if (!pathname.startsWith('/swap') || submitting || spendingLimitChallenge !== undefined) return;
+    const key = `${historyPosition}:${search}`;
+    if (lastQueryKeyRef.current === key) return;
+    lastQueryKeyRef.current = key;
+    const pair = resolveSwapQueryPair(search, getSwapTokens());
+    if (!pair) return;
+    autoReviewPending.current = false;
+    setOfferToken(pair.offer);
+    setRequestToken(pair.request);
+    setOfferAmount('');
+    setRequestAmount('');
+    setRequestEdited(false);
+    setSubmitWarning(null);
+    if (cardStack.length > 1) {
+      goBack();
+    }
+  }, [cardStack.length, goBack, historyPosition, pathname, search, spendingLimitChallenge, submitting]);
   const submissionPhase = useRef<'idle' | 'checking' | 'challenge' | 'executing'>('idle');
   const releaseSubmission = useCallback(() => {
     submissionPhase.current = 'idle';

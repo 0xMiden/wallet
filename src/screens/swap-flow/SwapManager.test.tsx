@@ -31,6 +31,8 @@ const mockTokenC = { symbol: 'CCC', faucetId: 'faucet-C', decimals: 8 };
 // Mutable module-level state driven per test (all `mock`-prefixed for hoisting).
 let mockRenderedRoutes: Array<{ name: string }>;
 let mockPathname = '/swap';
+let mockSearch = '';
+let mockHistoryPosition = 1;
 let mockNav: { navigateTo: jest.Mock; goBack: jest.Mock; cardStack: Array<{ name: string }> };
 let mockBackHandler: (() => boolean) | null;
 let mockWalletState: {
@@ -435,7 +437,7 @@ jest.mock('lib/woozie', () => ({
   navigate: (...args: unknown[]) => mockNavigate(...args),
   // The swap flow only reports while its route is showing, because the home
   // carousel keeps this screen mounted the whole time the wallet is open.
-  useLocation: () => ({ pathname: mockPathname }),
+  useLocation: () => ({ pathname: mockPathname, search: mockSearch, historyPosition: mockHistoryPosition }),
   HistoryAction: { Push: 'push', Replace: 'replace' }
 }));
 
@@ -507,6 +509,8 @@ beforeEach(() => {
   mockNativeFaucetId = 'MIDEN-ID';
   mockRenderedRoutes = [{ name: 'SwapAmounts' }, { name: 'ReviewSwap' }];
   mockPathname = '/swap';
+  mockSearch = '';
+  mockHistoryPosition = 1;
   swapFlowHandles.length = 0;
   mockBeginFlow.mockClear();
   mockNav = { navigateTo: jest.fn(), goBack: jest.fn(), cardStack: [{ name: 'SwapAmounts' }] };
@@ -3877,4 +3881,92 @@ it('auto-advances once to ReviewSwap when seeded with an AI autoReview swap draf
   fireEvent.click(screen.getByTestId('rs-back'));
   await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
   expect(screen.getByTestId('sa-offer-amount')).toHaveTextContent('10');
+});
+
+it('ignores saved Command payAmount and autoReview when mounted on /swap?to=<token>', async () => {
+  mockRealNavigator = true;
+  mockSearch = '?to=faucet-C';
+  mockSwapQuoteResult = { loading: false, quote: quoteAt('2', 5n, {}, { slippageBps: 50 }) };
+  const scope = { accountId: 'pk-1', network: 'testnet', rpcUrl: 'rpc' };
+
+  function SeededQuerySwap() {
+    const drafts = useCommandDrafts();
+    const [seeded, setSeeded] = React.useState(false);
+    if (!seeded) {
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            drafts.writeDraft('swap', {
+              engine: 'swap',
+              payTokenId: 'faucet-A',
+              receiveTokenId: 'faucet-B',
+              payAmount: '10',
+              expirySeconds: '120',
+              slippageBps: 50,
+              autoAccept: true,
+              autoReview: true
+            });
+            setSeeded(true);
+          }}
+        >
+          Seed
+        </button>
+      );
+    }
+    return <SwapFlow />;
+  }
+
+  render(
+    <CommandDraftProvider scope={scope}>
+      <FlowPresentationProvider value="command">
+        <SeededQuerySwap />
+      </FlowPresentationProvider>
+    </CommandDraftProvider>
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Seed' }));
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  });
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
+  expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+});
+
+it('pops ReviewSwap and resets requestEdited and submitWarning when /swap?to=<token> arrives while mounted', async () => {
+  mockRealNavigator = true;
+  const usdQuote = { price: 1, change24h: 0, percentageChange24h: 0, observedAt: Date.now(), kind: 'market' as const };
+  mockQuotesBySymbol = { AAA: usdQuote, BBB: usdQuote, CCC: usdQuote };
+  mockInitiateSwap.mockRejectedValueOnce(new Error('old error'));
+
+  const view = (searchKey: string) => (
+    <FlowPresentationProvider value="command">
+      <SwapFlow key={searchKey} />
+    </FlowPresentationProvider>
+  );
+  const { rerender } = render(view('stable'));
+
+  fireEvent.change(screen.getByTestId('sa-request-input'), { target: { value: '10' } });
+  fireEvent.click(screen.getByTestId('sa-confirm'));
+  await screen.findByTestId('rs-back');
+  expect(screen.getByTestId('rs-request-edited')).toHaveTextContent('true');
+
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('rs-submit'));
+  });
+  expect(screen.getByTestId('rs-submit-error')).not.toBeEmptyDOMElement();
+
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 2;
+  rerender(view('stable'));
+
+  await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+
+  fireEvent.change(screen.getByTestId('sa-offer-input'), { target: { value: '10' } });
+  fireEvent.click(screen.getByTestId('sa-confirm'));
+  await screen.findByTestId('rs-back');
+  expect(screen.getByTestId('rs-request-edited')).toHaveTextContent('false');
+  expect(screen.getByTestId('rs-submit-error')).toBeEmptyDOMElement();
 });
