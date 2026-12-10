@@ -6,10 +6,32 @@ import {
   formatPerpsNightlySummary,
   parsePerpsDepositQuote,
   parsePerpsWithdrawEstimatedArrival,
-  PERPS_MIN_RETURN_FLOOR_BASE_UNITS
+  PERPS_MIN_RETURN_FLOOR_BASE_UNITS,
+  readHyperliquidBurnerState
 } from './mainnet-perps';
 
 describe('mainnet perps E2E helpers', () => {
+  it('reads funds and active positions without calling rate-limited unused endpoints', async () => {
+    const fetchInfo = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const { type } = JSON.parse(String(init?.body));
+      if (type === 'clearinghouseState') {
+        return Response.json({ withdrawable: '2', assetPositions: [{ position: { szi: '1' } }] });
+      }
+      if (type === 'spotClearinghouseState') {
+        return Response.json({ balances: [{ coin: 'USDC', total: '4', hold: '1' }] });
+      }
+      return new Response(null, { status: 429 });
+    });
+    try {
+      const state = await readHyperliquidBurnerState('0x' + '1'.repeat(40));
+      expect(state).toMatchObject({ spotAvailable: 3, withdrawable: 2 });
+      expect(state.activePositions).toHaveLength(1);
+      expect(fetchInfo).toHaveBeenCalledTimes(2);
+    } finally {
+      fetchInfo.mockRestore();
+    }
+  });
+
   it('parses deposit quote fee and estimated trading margin across minus formats', () => {
     expect(parsePerpsDepositQuote('Bridge fee -$0.33 Estimated trading margin $6.67')).toEqual({
       feeUsd: 0.33,
