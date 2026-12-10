@@ -1,0 +1,35 @@
+name: Markets scoped static checks
+on:
+  push:
+    branches: [ci/bread-markets-prediction-static-v2-20261210]
+permissions:
+  contents: read
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 7ba474da17b5ca4f869a825ac9007b95876862f2
+          persist-credentials: false
+      - name: Confirm candidate source
+        run: test "$(git rev-parse HEAD)" = 7ba474da17b5ca4f869a825ac9007b95876862f2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Format scoped Markets changes
+        run: |
+          yarn prettier --write src/lib/predictions/store.ts src/lib/predictions/store.test.ts src/lib/predictions/use-predictions-exposure-bootstrap.ts src/lib/predictions/use-predictions-exposure-bootstrap.test.tsx src/lib/predictions/use-predictions-availability.ts src/lib/predictions/use-predictions-availability.test.tsx
+          git diff -- src/lib/predictions/store.ts src/lib/predictions/store.test.ts src/lib/predictions/use-predictions-exposure-bootstrap.ts src/lib/predictions/use-predictions-exposure-bootstrap.test.tsx src/lib/predictions/use-predictions-availability.ts src/lib/predictions/use-predictions-availability.test.tsx > "$RUNNER_TEMP/format.patch"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: markets-format
+          path: ${{ runner.temp }}/format.patch
+      - name: Lint changed Markets files
+        run: yarn eslint src/lib/predictions/store.ts src/lib/predictions/store.test.ts src/lib/predictions/use-predictions-exposure-bootstrap.ts src/lib/predictions/use-predictions-exposure-bootstrap.test.tsx src/lib/predictions/use-predictions-availability.ts src/lib/predictions/use-predictions-availability.test.tsx
+      - name: TypeScript
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: yarn tsc --noEmit
