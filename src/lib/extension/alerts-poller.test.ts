@@ -1,5 +1,5 @@
 import { sharedAlertsApiClient } from 'lib/alerts/api-client';
-import { ALERTS_EXTENSION_POLLER_STATE_KEY } from 'lib/alerts/constants';
+import { ALERTS_EXTENSION_POLLER_STATE_KEY, ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
@@ -23,6 +23,9 @@ const mockBadgeText = jest.fn();
 const mockBadgeColor = jest.fn();
 const mockNotifCreate = jest.fn((_id: string, _opts: unknown, cb: () => void) => cb());
 const mockNotifClear = jest.fn<Promise<void>, [string]>(async () => {});
+const mockWriteStorage = jest.fn(async (items: Record<string, unknown>) => {
+  for (const [key, value] of Object.entries(items)) mockStorage.set(key, value);
+});
 
 jest.mock('webextension-polyfill', () => ({
   __esModule: true,
@@ -42,9 +45,7 @@ jest.mock('webextension-polyfill', () => ({
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
     get: async (keys: string[]) => Object.fromEntries(keys.map(k => [k, mockStorage.get(k)])),
-    set: async (items: Record<string, unknown>) => {
-      for (const [k, v] of Object.entries(items)) mockStorage.set(k, v);
-    },
+    set: (items: Record<string, unknown>) => mockWriteStorage(items),
     remove: async (keys: string[]) => {
       for (const k of keys) mockStorage.delete(k);
     }
@@ -104,6 +105,31 @@ describe('extension MV3 alerts poller & notification action router', () => {
     delete (globalThis as any).chrome;
   });
 
+  function enableRemoteInbox() {
+    useAlertsStore.setState(state => ({
+      hydrated: true,
+      preferences: { ...state.preferences, enabled: true, remotePushOptIn: true },
+      remoteSyncState: { profileRegistered: true, deviceId: 'dev_poll_race', registeredAccountPublicKey: 'pk_poll_race' }
+    }));
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
+      status: 'ready',
+      network: 'mainnet',
+      lastFetch: null,
+      derived: null,
+      config: {
+        network: 'mainnet',
+        version: 1,
+        'bridge-providers': { epoch: {}, agglayer: {}, usdcx: {} },
+        supportedEvmChains: {},
+        features: { earn: false, nearIntents: false, alertsPush: true },
+        alerts: {
+          serviceUrl: 'https://alerts.example',
+          platforms: { ios: false, android: false, extension: true, desktop: false }
+        }
+      }
+    });
+  }
+
   it('skips remote fetch when remotePushOptIn is false (zero-egress guarantee)', async () => {
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
       status: 'ready',
@@ -118,6 +144,88 @@ describe('extension MV3 alerts poller & notification action router', () => {
     expect(EXTENSION_ALERTS_ALARM_NAME).toBe('miden-alerts-poll');
     useAlertsStore.setState({ hydrated: true });
     expect(await handleExtensionAlertsAlarm()).toEqual({ fetched: 0 });
+  });
+
+  it('discards a fetched inbox alert when consent is revoked during envelope decryption', async () => {
+    enableRemoteInbox();
+    const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce({
+      profileId: 'profile_poll_race',
+      items: [
+        {
+          id: 'evt_opt_out_race',
+          kind: 'price_target',
+          category: 'prices',
+          severity: 'normal',
+          redactedTitle: 'Bread Alert',
+          redactedBody: 'Open Bread',
+          e2eeEnvelope: 'encrypted_opt_out_alert'
+        }
+      ]
+    });
+    const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValueOnce(true);
+    mockDecryptRemote.mockImplementationOnce(async () => {
+      await Promise.resolve();
+      useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+      return { detailedTitle: 'Decrypted alert', detailedBody: 'Price crossed target', route: '/alerts' };
+    });
+
+    try {
+      const result = await handleExtensionAlertsAlarm();
+      const alerts = useAlertsStore.getState();
+      expect(mockDecryptRemote).toHaveBeenCalledWith('encrypted_opt_out_alert', {
+        eventId: 'evt_opt_out_race',
+        profileId: 'profile_poll_race',
+        deviceId: 'dev_poll_race'
+      });
+      expect(alerts.preferences.remotePushOptIn).toBe(false);
+      expect({
+        fetched: result.fetched,
+        inboxIds: Object.values(alerts.inboxByScope)
+          .flat()
+          .map(item => item.id),
+        notifications: mockNotifCreate.mock.calls.length,
+        acknowledgements: ackSpy.mock.calls.length
+      }).toEqual({ fetched: 0, inboxIds: [], notifications: 0, acknowledgements: 0 });
+    } finally {
+      ackSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('leaves an inbox event unacknowledged when its durable storage write fails', async () => {
+    enableRemoteInbox();
+    const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce({
+      profileId: 'profile_poll_race',
+      items: [
+        {
+          id: 'evt_unpersisted_alert',
+          kind: 'price_target',
+          category: 'prices',
+          severity: 'normal',
+          redactedTitle: 'Bread Alert',
+          redactedBody: 'Open Bread'
+        }
+      ]
+    });
+    const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValueOnce(true);
+    const originalWrite = mockWriteStorage.getMockImplementation();
+    mockWriteStorage.mockImplementation(async items => {
+      if (ALERTS_STORE_STORAGE_KEY in items) throw new Error('Inbox storage unavailable');
+      await originalWrite?.(items);
+    });
+
+    try {
+      await handleExtensionAlertsAlarm();
+      expect(mockWriteStorage).toHaveBeenCalledWith(
+        expect.objectContaining({ [ALERTS_STORE_STORAGE_KEY]: expect.anything() })
+      );
+      expect(mockStorage.has(ALERTS_STORE_STORAGE_KEY)).toBe(false);
+      expect(ackSpy).not.toHaveBeenCalled();
+    } finally {
+      if (originalWrite) mockWriteStorage.mockImplementation(originalWrite);
+      ackSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
   });
 
   it('creates Chrome rich notifications with Primary + Snooze 24h buttons, sets badge, and resolves click/snooze', async () => {

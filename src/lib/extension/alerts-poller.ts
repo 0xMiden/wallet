@@ -19,7 +19,9 @@ import {
 import { setPendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import {
   buildAlertScopeKey,
+  ensureAlertsStorageListener,
   flushAlertsPersistence,
+  persistAlertsInboxForAcknowledgement,
   selectUnreadAlertCount,
   selectUrgentUnreadCount,
   useAlertsStore
@@ -38,6 +40,7 @@ export interface StoredNotificationTarget {
   route: string;
   primaryActionRoute?: string;
   ruleId?: string;
+  ruleArmRev?: number;
   alertId?: string;
   accountPublicKey?: string;
   network: string;
@@ -203,6 +206,7 @@ export async function showExtensionRichAlertNotification(payload: PlatformNotifi
     route: sanitizeAlertRoute(payload.route),
     ...(payload.primaryAction?.route ? { primaryActionRoute: sanitizeAlertRoute(payload.primaryAction.route) } : {}),
     ...(payload.ruleId ? { ruleId: payload.ruleId } : {}),
+    ...(payload.ruleArmRev === undefined ? {} : { ruleArmRev: payload.ruleArmRev }),
     alertId: payload.alertId,
     accountPublicKey: payload.accountPublicKey,
     network: payload.network,
@@ -351,11 +355,16 @@ export async function handleExtensionNotificationButtonClick(
   const scope = buildAlertScopeKey(target.accountPublicKey, target.network);
 
   if (buttonIndex === 1) {
-    const matchedRuleId =
-      target.ruleId ?? useAlertsStore.getState().inboxByScope[scope]?.find(item => item.id === target.alertId)?.ruleId;
-    if (matchedRuleId) {
-      useAlertsStore.getState().snoozeRule(scope, matchedRuleId, ALERT_DEFAULT_SNOOZE_MS);
-    }
+    const item = useAlertsStore.getState().inboxByScope[scope]?.find(entry => entry.id === target.alertId);
+    useAlertsStore.getState().snoozeInboxRule(
+      scope,
+      {
+        ruleId: item?.ruleId ?? target.ruleId,
+        ruleArmRev: item?.ruleArmRev ?? target.ruleArmRev,
+        createdAt: item?.createdAt ?? target.createdAt
+      },
+      ALERT_DEFAULT_SNOOZE_MS
+    );
     if (target.alertId) {
       useAlertsStore.getState().markInboxRead(scope, target.alertId);
     }
@@ -383,6 +392,7 @@ export async function handleExtensionNotificationButtonClick(
 export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }> {
   installExtensionBackgroundAlertsSigner();
   registerExtensionAlertsBridge();
+  ensureAlertsStorageListener();
   const store = useAlertsStore.getState();
   if (!store.hydrated) {
     await store.hydrate();
@@ -390,7 +400,12 @@ export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }>
   const latestStore = useAlertsStore.getState();
   const snapshot = getBridgeConfigSnapshot();
   const platform = detectPerpsPlatform();
-  const context = { remoteConfig: snapshot, preferences: latestStore.preferences, platform };
+  const context = {
+    remoteConfig: snapshot,
+    preferences: latestStore.preferences,
+    platform,
+    resolveCurrentPreferences: () => useAlertsStore.getState().preferences
+  };
   if (!isRemoteAlertsEligible(context)) {
     return { fetched: 0 };
   }
@@ -398,8 +413,21 @@ export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }>
   try {
     const network = getEffectiveNetworkName();
     const accountPublicKey = latestStore.remoteSyncState.registeredAccountPublicKey;
+    const allowsInbox = () => {
+      const current = useAlertsStore.getState();
+      return (
+        current.remoteSyncState.registeredAccountPublicKey === accountPublicKey &&
+        current.remoteSyncState.deviceId === latestStore.remoteSyncState.deviceId &&
+        getEffectiveNetworkName() === network &&
+        isRemoteAlertsEligible({
+          ...context,
+          remoteConfig: getBridgeConfigSnapshot(),
+          preferences: current.preferences
+        })
+      );
+    };
     const res = await sharedAlertsApiClient.fetchInbox(context);
-    if (res.items.length === 0) return { fetched: 0 };
+    if (!allowsInbox() || res.items.length === 0) return { fetched: 0 };
     const deviceId = latestStore.remoteSyncState.deviceId;
     const profileId = res.profileId ?? sharedAlertsApiClient.getProfileId();
     const ackIds: string[] = [];
@@ -413,6 +441,7 @@ export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }>
           eventId: rawItem.id
         });
       }
+      if (!allowsInbox()) return { fetched: 0 };
       const item = ingestRemoteInboxItem(rawItem, decrypted, { accountPublicKey, network });
       await notifyIngestedAlertEvent(item, {
         bypassQuietHours: true,
@@ -421,9 +450,14 @@ export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }>
       ackIds.push(rawItem.id);
     }
 
-    if (ackIds.length > 0) {
-      await flushAlertsPersistence();
-      await sharedAlertsApiClient.ackInbox(context, ackIds);
+    if (ackIds.length > 0 && allowsInbox()) {
+      const persistedIds = await persistAlertsInboxForAcknowledgement(
+        buildAlertScopeKey(accountPublicKey, network),
+        ackIds
+      );
+      if (persistedIds.length && allowsInbox()) {
+        await sharedAlertsApiClient.ackInbox(context, persistedIds);
+      }
     }
     return { fetched: ackIds.length };
   } catch {

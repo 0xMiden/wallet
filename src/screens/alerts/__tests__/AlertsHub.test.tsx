@@ -519,6 +519,7 @@ describe('AlertsHub', () => {
         notificationId: 9,
         dedupKey: 'k9',
         ruleId: 'rem-1',
+        ruleArmRev: r1.armRevision,
         kind: 'pct_move',
         category: 'perps',
         severity: 'normal',
@@ -568,13 +569,21 @@ describe('AlertsHub', () => {
       expect.anything(),
       'rem-1',
       24 * 60 * 60 * 1000,
+      undefined,
       expect.any(Number),
-      undefined
+      expect.any(Number)
     );
     await Promise.resolve();
     snoozeRemoteSpy.mockResolvedValue(true);
     fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-in-local'));
-    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'local-only-id', 24 * 60 * 60 * 1000, undefined, 7);
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      'local-only-id',
+      24 * 60 * 60 * 1000,
+      undefined,
+      7,
+      undefined
+    );
 
     // Switch to rules tab
     fireEvent.click(screen.getByText(/alertsTabRules/));
@@ -590,7 +599,7 @@ describe('AlertsHub', () => {
     fireEvent.click(screen.getByTestId(`alert-rule-snooze-${rPred.id}`)); // unsnooze
     expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2', 0, expect.any(Number));
     fireEvent.click(screen.getByTestId(`alert-rule-delete-${rPred.id}`));
-    expect(deleteRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2');
+    expect(deleteRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-2', expect.any(Number));
 
     // Rule without remoteRuleId falls back to local rule.id for remote snooze/delete
     let rLocalId = '';
@@ -619,13 +628,14 @@ describe('AlertsHub', () => {
       expect.anything(),
       rLocalId,
       expect.any(Number),
-      expect.objectContaining({ clientRevision: expect.any(Number), armRevision: expect.any(Number) })
+      expect.objectContaining({ clientRevision: expect.any(Number), armRevision: expect.any(Number) }),
+      expect.any(Number)
     );
     await Promise.resolve();
     expect(useAlertsStore.getState().rulesByScope[SCOPE]?.find(r => r.id === rLocalId)?.status).toBe('active');
     deleteRemoteSpy.mockRejectedValueOnce(new Error('offline'));
     fireEvent.click(screen.getByTestId(`alert-rule-delete-${rLocalId}`));
-    expect(deleteRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId);
+    expect(deleteRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId, expect.any(Number));
 
     // Empty rules state + picker -> deferred drawer open & close
     act(() => {

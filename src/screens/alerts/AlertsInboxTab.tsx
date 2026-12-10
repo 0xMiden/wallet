@@ -5,8 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { IconName } from 'app/icons/v2';
 import { AlertSheet, Button, ButtonVariant, EmptyState, Notice, Pill, TextAction } from 'components/ui';
 import { isRemoteAlertsEligible, sharedAlertsApiClient } from 'lib/alerts/api-client';
-import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
-import type { AlertCategory } from 'lib/alerts/types';
+import { ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
+import { buildAlertScopeKey, findInboxSnoozeRule, useAlertsStore } from 'lib/alerts/store';
+import type { AlertCategory, AlertInboxItem } from 'lib/alerts/types';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
@@ -43,7 +44,6 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
   const markInboxRead = useAlertsStore(s => s.markInboxRead);
   const markAllInboxRead = useAlertsStore(s => s.markAllInboxRead);
   const clearInbox = useAlertsStore(s => s.clearInbox);
-  const snoozeRule = useAlertsStore(s => s.snoozeRule);
   const setFocusMute = useAlertsStore(s => s.setFocusMute);
 
   const items = useMemo(() => inboxByScope[scope] ?? [], [inboxByScope, scope]);
@@ -56,28 +56,49 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
 
   const isFocusMuted = typeof preferences.focusMuteUntilMs === 'number' && preferences.focusMuteUntilMs > Date.now();
 
-  const handleSnoozeRule = (ruleId: string, ruleArmRev?: number) => {
-    const localRule = useAlertsStore
-      .getState()
-      .rulesByScope[scope]?.find(item => item.id === ruleId || item.remoteRuleId === ruleId);
-    if (localRule) snoozeRule(scope, localRule.id);
+  const handleSnoozeRule = async (item: AlertInboxItem) => {
+    if (!item.ruleId) return;
+    const store = useAlertsStore.getState();
+    const matchedRule = store.rulesByScope[scope]?.find(
+      rule => rule.id === item.ruleId || rule.remoteRuleId === item.ruleId
+    );
+    const currentRule = findInboxSnoozeRule(scope, item);
+    if (matchedRule && !currentRule) return;
+
+    const context = {
+      remoteConfig,
+      preferences: store.preferences,
+      platform: detectPerpsPlatform(),
+      resolveCurrentPreferences: () => useAlertsStore.getState().preferences
+    };
+    if (!isRemoteAlertsEligible(context)) {
+      if (currentRule) store.snoozeInboxRule(scope, item);
+      return;
+    }
+
+    const applied = await sharedAlertsApiClient
+      .snoozeRule(
+        context,
+        currentRule?.remoteRuleId ?? item.ruleId,
+        ALERT_DEFAULT_SNOOZE_MS,
+        undefined,
+        item.ruleArmRev ?? currentRule?.armRevision,
+        currentRule?.clientRevision
+      )
+      .catch(() => false);
+    const latestRule = findInboxSnoozeRule(scope, item);
+    const currentScope = buildAlertScopeKey(
+      useWalletStore.getState().currentAccount?.publicKey,
+      getEffectiveNetworkName()
+    );
     if (
-      isRemoteAlertsEligible({
-        remoteConfig,
-        preferences,
-        platform: detectPerpsPlatform()
-      })
+      applied &&
+      currentRule &&
+      latestRule?.id === currentRule.id &&
+      latestRule.clientRevision === currentRule.clientRevision &&
+      currentScope === scope
     ) {
-      const rule = useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === localRule?.id);
-      void sharedAlertsApiClient
-        .snoozeRule(
-          { remoteConfig, preferences },
-          rule?.remoteRuleId ?? ruleId,
-          24 * 60 * 60 * 1000,
-          rule?.clientRevision,
-          rule ? undefined : ruleArmRev
-        )
-        .catch(() => false);
+      store.snoozeInboxRule(scope, item, ALERT_DEFAULT_SNOOZE_MS, { remoteApplied: true });
     }
   };
 
@@ -179,7 +200,7 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
               key={item.id}
               item={item}
               onMarkRead={id => markInboxRead(scope, id)}
-              onSnoozeRule={handleSnoozeRule}
+              onSnoozeRule={() => void handleSnoozeRule(item)}
             />
           ))}
         </div>

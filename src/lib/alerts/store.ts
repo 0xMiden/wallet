@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
+import { inStorageTurn } from 'lib/miden/front/storage';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { onStorageCleared } from 'lib/storage-cleared';
 
@@ -35,6 +36,7 @@ export interface AlertsRemoteSyncState {
   profileRegistered: boolean;
   registeredAccountPublicKey?: string;
   deviceId?: string;
+  registrationId?: string | null;
   pendingUnregisterDeviceId?: string;
   pushTokenHash?: string;
   lastSyncedPrivacyMode?: AlertPrivacyMode;
@@ -47,6 +49,8 @@ interface PersistedAlertsPayload {
   version: 1;
   writerId?: string;
   writeSeq?: number;
+  storageEpoch?: string;
+  snapshotRevision?: number;
   ruleSequence: number;
   preferences: AlertPreferences;
   rulesByScope: Record<string, AlertRule[]>;
@@ -57,6 +61,19 @@ interface PersistedAlertsPayload {
   pendingMismatchAccount?: string | null;
   remoteSyncState: AlertsRemoteSyncState;
 }
+
+type AlertsData = Omit<
+  PersistedAlertsPayload,
+  'version' | 'writerId' | 'writeSeq' | 'storageEpoch' | 'snapshotRevision'
+> & {
+  pendingMismatchAccount: string | null;
+};
+type AlertsMutation = (state: AlertsData) => Partial<AlertsData> | undefined;
+type ObservedRule = Pick<AlertRule, 'id' | 'clientRevision' | 'armRevision' | 'status'>;
+type InboxSnoozeEvent = Pick<AlertInboxItem, 'ruleId' | 'ruleArmRev' | 'createdAt'>;
+type RuleOutcomePatch = Partial<
+  Pick<AlertRule, 'status' | 'triggerCount' | 'lastTriggeredAt' | 'lastEvaluatedAt' | 'lastObservedPrice' | 'updatedAt'>
+>;
 
 export interface AddAlertRuleInput<K extends AlertRuleKind = AlertRuleKind> {
   id?: string;
@@ -94,10 +111,17 @@ export interface AlertsStoreState {
   addRule: <K extends AlertRuleKind>(input: AddAlertRuleInput<K>, now?: number) => AlertRule;
   upsertRule: (rule: AlertRule) => AlertRule;
   updateRule: (scope: string, ruleId: string, patch: Partial<AlertRule>) => void;
+  applyRuleOutcome: (scope: string, observedRule: ObservedRule, patch: RuleOutcomePatch, armed?: boolean) => void;
   toggleRuleStatus: (scope: string, ruleId: string, now?: number) => void;
   unsnoozeRule: (scope: string, ruleId: string, now?: number) => void;
-  deleteRule: (scope: string, ruleId: string) => void;
+  deleteRule: (scope: string, ruleId: string) => number | undefined;
   snoozeRule: (scope: string, ruleId: string, durationMs?: number, now?: number) => void;
+  snoozeInboxRule: (
+    scope: string,
+    event: InboxSnoozeEvent,
+    durationMs?: number,
+    options?: { remoteApplied?: boolean }
+  ) => void;
   recordInboxItem: (scope: string, item: AlertInboxItem) => void;
   markInboxRead: (scope: string, itemId: string, readAt?: number) => void;
   markAllInboxRead: (scope: string, readAt?: number) => void;
@@ -154,7 +178,7 @@ function defaultRemoteSyncState(): AlertsRemoteSyncState {
   };
 }
 
-function createInitialData(): Omit<PersistedAlertsPayload, 'version'> {
+function createInitialData(): AlertsData {
   return {
     ruleSequence: 0,
     preferences: createDefaultAlertPreferences(),
@@ -163,6 +187,7 @@ function createInitialData(): Omit<PersistedAlertsPayload, 'version'> {
     dedupLedger: {},
     rearmState: {},
     dismissedMismatchScopes: {},
+    pendingMismatchAccount: null,
     remoteSyncState: defaultRemoteSyncState()
   };
 }
@@ -256,51 +281,135 @@ function sanitizeInboxItem(raw: unknown): AlertInboxItem | null {
   };
 }
 
-function snapshotForPersist(state: AlertsStoreState): PersistedAlertsPayload {
+function snapshotForPersist(state: AlertsData, snapshotRevision: number): PersistedAlertsPayload {
   return {
+    ...state,
     version: 1,
     writerId: alertsStorageWriterId,
     writeSeq: ++alertsStorageWriteSeq,
-    ruleSequence: state.ruleSequence,
-    preferences: state.preferences,
-    rulesByScope: state.rulesByScope,
-    inboxByScope: state.inboxByScope,
-    dedupLedger: state.dedupLedger,
-    rearmState: state.rearmState,
-    dismissedMismatchScopes: state.dismissedMismatchScopes,
-    pendingMismatchAccount: state.pendingMismatchAccount,
-    remoteSyncState: state.remoteSyncState
+    storageEpoch,
+    snapshotRevision
   };
 }
 
+const pendingMutations: AlertsMutation[] = [];
 let persistQueued = false;
 let lifecycleEpoch = 0;
+let storageEpoch: string | undefined;
 
-function persistSoon(readState: () => AlertsStoreState): void {
-  const epochAtSchedule = lifecycleEpoch;
+function rebaseMutations(data: AlertsData, mutations: readonly AlertsMutation[]): AlertsData {
+  return mutations.reduce((state, mutation) => {
+    const patch = mutation(state);
+    return patch ? { ...state, ...patch } : state;
+  }, data);
+}
+
+function mutateAlerts(mutation: AlertsMutation): void {
+  const patch = mutation(useAlertsStore.getState());
+  if (!patch) return;
+  pendingMutations.push(mutation);
+  useAlertsStore.setState(patch);
   if (persistQueued) return;
+  const epochAtSchedule = lifecycleEpoch;
   persistQueued = true;
   void Promise.resolve().then(() => {
+    if (epochAtSchedule !== lifecycleEpoch) return;
     persistQueued = false;
-    if (epochAtSchedule !== lifecycleEpoch) {
-      // hydrate() or reset() intervened before the queued write ran
-      return;
-    }
-    const payload = snapshotForPersist(readState());
-    void getStorageProvider()
-      .set({ [ALERTS_STORE_STORAGE_KEY]: payload })
-      .catch(() => {});
+    void flushAlertsPersistence();
   });
 }
 
-export function flushAlertsPersistence(): Promise<void> {
-  persistQueued = false;
-  return getStorageProvider()
-    .set({ [ALERTS_STORE_STORAGE_KEY]: snapshotForPersist(useAlertsStore.getState()) })
-    .catch(() => {});
+function storedMetadata(raw: unknown): Partial<PersistedAlertsPayload> {
+  return raw && typeof raw === 'object' ? (raw as Partial<PersistedAlertsPayload>) : {};
 }
 
-function normalizePersistedPayload(raw: unknown): ReturnType<typeof createInitialData> {
+function readStorageEpoch(raw: unknown): string | undefined {
+  const epoch = storedMetadata(raw).storageEpoch;
+  return typeof epoch === 'string' ? epoch : undefined;
+}
+
+function clearPendingMutations(): void {
+  lifecycleEpoch += 1;
+  pendingMutations.length = 0;
+  persistQueued = false;
+}
+
+function normalizeCurrentEpoch(raw: unknown): AlertsData {
+  const data = normalizePersistedPayload(raw);
+  if (!Object.prototype.hasOwnProperty.call(storedMetadata(raw), 'pendingMismatchAccount')) {
+    data.pendingMismatchAccount = useAlertsStore.getState().pendingMismatchAccount;
+  }
+  return data;
+}
+
+function adoptStoredAlerts(raw: unknown): void {
+  const epoch = readStorageEpoch(raw);
+  const reset = epoch !== storageEpoch;
+  if (reset) clearPendingMutations();
+  storageEpoch = epoch;
+
+  const data = reset ? normalizePersistedPayload(raw) : normalizeCurrentEpoch(raw);
+  useAlertsStore.setState({ ...rebaseMutations(data, pendingMutations), hydrated: true });
+}
+
+type DurableAlertsSnapshot = Pick<AlertsStoreState, 'rulesByScope' | 'preferences'> & { snapshotRevision: number };
+
+async function writeAlertsSnapshot(reserveRevision: boolean): Promise<DurableAlertsSnapshot | undefined> {
+  const started = lifecycleEpoch;
+  return inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+    if (started !== lifecycleEpoch || (!reserveRevision && pendingMutations.length === 0)) return;
+    const storage = getStorageProvider();
+    const raw = (await storage.get([ALERTS_STORE_STORAGE_KEY]))?.[ALERTS_STORE_STORAGE_KEY];
+    if (started !== lifecycleEpoch) return;
+    if (readStorageEpoch(raw) !== storageEpoch) {
+      adoptStoredAlerts(raw);
+      return;
+    }
+
+    const completed = pendingMutations.length;
+    const data = rebaseMutations(normalizeCurrentEpoch(raw), pendingMutations);
+    const previous = storedMetadata(raw).snapshotRevision;
+    const snapshotRevision = Math.max(
+      typeof previous === 'number' && Number.isSafeInteger(previous) ? previous + 1 : 1,
+      data.ruleSequence
+    );
+    if (!Number.isSafeInteger(snapshotRevision)) throw new Error('Alert snapshot revision exhausted');
+    await storage.set({ [ALERTS_STORE_STORAGE_KEY]: snapshotForPersist(data, snapshotRevision) });
+    if (started !== lifecycleEpoch) return;
+
+    pendingMutations.splice(0, completed);
+    if (completed > 0) useAlertsStore.setState(rebaseMutations(data, pendingMutations));
+    return { rulesByScope: data.rulesByScope, preferences: data.preferences, snapshotRevision };
+  });
+}
+
+export async function flushAlertsPersistence(): Promise<void> {
+  await writeAlertsSnapshot(false).catch(() => {});
+}
+
+export async function persistAlertsInboxForAcknowledgement(scope: string, ids: string[]): Promise<string[]> {
+  const started = lifecycleEpoch;
+  try {
+    await writeAlertsSnapshot(false);
+    return await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+      const raw = (await getStorageProvider().get([ALERTS_STORE_STORAGE_KEY]))?.[ALERTS_STORE_STORAGE_KEY];
+      if (started !== lifecycleEpoch || readStorageEpoch(raw) !== storageEpoch) return [];
+      const items = normalizePersistedPayload(raw).inboxByScope[scope] ?? [];
+      const persistedIds = new Set(items.map(item => item.id));
+      return ids.filter(id => persistedIds.has(id));
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function captureDurableAlertsSnapshot(): Promise<DurableAlertsSnapshot> {
+  const snapshot = await writeAlertsSnapshot(true);
+  if (!snapshot) throw new Error('Alert storage was reset while capturing a snapshot');
+  return snapshot;
+}
+
+function normalizePersistedPayload(raw: unknown): AlertsData {
   const defaults = createInitialData();
   if (!raw || typeof raw !== 'object') return defaults;
   const data = raw as Partial<PersistedAlertsPayload>;
@@ -310,7 +419,17 @@ function normalizePersistedPayload(raw: unknown): ReturnType<typeof createInitia
     for (const [scope, list] of Object.entries(data.rulesByScope)) {
       if (Array.isArray(list)) {
         rulesByScope[scope] = pruneRulesList(
-          list.filter((r): r is AlertRule => Boolean(r && typeof r === 'object' && r.id))
+          list
+            .filter((r): r is AlertRule => Boolean(r && typeof r === 'object' && r.id))
+            .map(rule => {
+              const revision = rule.clientRevision;
+              return rule.armRevision === undefined &&
+                typeof revision === 'number' &&
+                Number.isSafeInteger(revision) &&
+                revision > 0
+                ? { ...rule, armRevision: revision }
+                : rule;
+            })
         );
       }
     }
@@ -354,6 +473,9 @@ function normalizePersistedPayload(raw: unknown): ReturnType<typeof createInitia
             ? { registeredAccountPublicKey: data.remoteSyncState.registeredAccountPublicKey }
             : {}),
           ...(typeof data.remoteSyncState.deviceId === 'string' ? { deviceId: data.remoteSyncState.deviceId } : {}),
+          ...(typeof data.remoteSyncState.registrationId === 'string' || data.remoteSyncState.registrationId === null
+            ? { registrationId: data.remoteSyncState.registrationId }
+            : {}),
           ...(typeof data.remoteSyncState.pendingUnregisterDeviceId === 'string'
             ? { pendingUnregisterDeviceId: data.remoteSyncState.pendingUnregisterDeviceId }
             : {}),
@@ -402,60 +524,57 @@ function normalizePersistedPayload(raw: unknown): ReturnType<typeof createInitia
   };
 }
 
+function matchesObservedRule(rule: AlertRule, observed: ObservedRule): boolean {
+  return (
+    rule.id === observed.id &&
+    rule.clientRevision === observed.clientRevision &&
+    rule.armRevision === observed.armRevision &&
+    rule.status === observed.status
+  );
+}
+
+function matchInboxSnoozeRule(state: AlertsData, scope: string, event: InboxSnoozeEvent): AlertRule | undefined {
+  if (!event.ruleId) return;
+  const rule = state.rulesByScope[scope]?.find(item => item.id === event.ruleId || item.remoteRuleId === event.ruleId);
+  if (!rule || rule.status === 'paused') return;
+  if (event.ruleArmRev !== undefined) return rule.armRevision === event.ruleArmRev ? rule : undefined;
+  return event.createdAt >= Math.max(rule.editedAt ?? rule.createdAt, rule.reactivatedAt ?? 0) ? rule : undefined;
+}
+
+export function findInboxSnoozeRule(scope: string, event: InboxSnoozeEvent): AlertRule | undefined {
+  return matchInboxSnoozeRule(useAlertsStore.getState(), scope, event);
+}
+
+function replaceScopedRules(state: AlertsData, scope: string, rules: AlertRule[]) {
+  const nextRules = pruneRulesList(rules);
+  const kept = new Set(nextRules.map(rule => rule.id));
+  const rearmState = { ...state.rearmState };
+  for (const rule of state.rulesByScope[scope] ?? []) {
+    if (!kept.has(rule.id)) delete rearmState[rule.id];
+  }
+  return { rulesByScope: { ...state.rulesByScope, [scope]: nextRules }, rearmState };
+}
+
 export const useAlertsStore = create<AlertsStoreState>()(
   subscribeWithSelector((set, get) => ({
     hydrated: false,
     ...createInitialData(),
-    pendingMismatchAccount: null,
 
     async hydrate() {
-      const epochAtStart = ++lifecycleEpoch;
-      persistQueued = false;
+      ensureAlertsStorageListener();
+      const started = lifecycleEpoch;
       try {
-        const stored = await getStorageProvider().get([ALERTS_STORE_STORAGE_KEY]);
-        if (epochAtStart !== lifecycleEpoch) return;
-        const rawStored = stored?.[ALERTS_STORE_STORAGE_KEY];
-        const normalized = normalizePersistedPayload(rawStored);
-        const hasExplicitPendingMismatch = Boolean(
-          rawStored &&
-          typeof rawStored === 'object' &&
-          Object.prototype.hasOwnProperty.call(rawStored, 'pendingMismatchAccount')
-        );
-        let retainedNewerRule = false;
-        set(state => {
-          for (const [scope, storedRules] of Object.entries(normalized.rulesByScope)) {
-            const localRules = new Map(state.rulesByScope[scope]?.map(rule => [rule.id, rule]));
-            normalized.rulesByScope[scope] = storedRules.map(rule => {
-              const local = localRules.get(rule.id);
-              if (local && (local.clientRevision ?? 0) > (rule.clientRevision ?? 0)) {
-                retainedNewerRule = true;
-                const localArmed = state.rearmState[rule.id];
-                if (localArmed === undefined) delete normalized.rearmState[rule.id];
-                else normalized.rearmState[rule.id] = localArmed;
-                return local;
-              }
-              return rule;
-            });
-          }
-          return {
-            ...normalized,
-            ruleSequence: Math.max(state.ruleSequence, normalized.ruleSequence),
-            pendingMismatchAccount: hasExplicitPendingMismatch
-              ? normalized.pendingMismatchAccount
-              : state.pendingMismatchAccount,
-            hydrated: true
-          };
+        await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+          const stored = await getStorageProvider().get([ALERTS_STORE_STORAGE_KEY]);
+          if (started === lifecycleEpoch) adoptStoredAlerts(stored?.[ALERTS_STORE_STORAGE_KEY]);
         });
-        if (retainedNewerRule) persistSoon(get);
       } catch {
-        if (epochAtStart === lifecycleEpoch) {
-          set({ hydrated: true });
-        }
+        if (started === lifecycleEpoch) set({ hydrated: true });
       }
     },
 
     setPreferences(patch) {
-      set(state => {
+      mutateAlerts(state => {
         const nextPrefs = normalizePreferences({
           ...state.preferences,
           ...patch,
@@ -470,17 +589,15 @@ export const useAlertsStore = create<AlertsStoreState>()(
         });
         return { preferences: nextPrefs };
       });
-      persistSoon(get);
     },
 
     setFocusMute(durationMs, now = Date.now()) {
-      set(state => ({
+      mutateAlerts(state => ({
         preferences: {
           ...state.preferences,
           focusMuteUntilMs: durationMs === null ? null : now + Math.max(0, durationMs)
         }
       }));
-      persistSoon(get);
     },
 
     addRule(input, now = Date.now()) {
@@ -504,6 +621,7 @@ export const useAlertsStore = create<AlertsStoreState>()(
 
     upsertRule(rule) {
       const scope = buildAlertScopeKey(rule.accountPublicKey, rule.network);
+      const replacing = get().rulesByScope[scope]?.some(item => item.id === rule.id);
       const ruleSequence = nextRuleRevision(get().ruleSequence);
       const revisedRule = {
         ...rule,
@@ -511,54 +629,71 @@ export const useAlertsStore = create<AlertsStoreState>()(
         armRevision: ruleSequence,
         editedAt: rule.updatedAt
       };
-      set(state => {
+      mutateAlerts(state => {
         const existing = state.rulesByScope[scope] ?? [];
-        const filtered = existing.filter(item => item.id !== rule.id);
-        const nextRules = pruneRulesList([revisedRule, ...filtered]);
-        const nextRearm = { ...state.rearmState };
-        if (nextRearm[rule.id] === undefined) {
-          nextRearm[rule.id] = rule.status === 'active';
-        }
+        const current = existing.find(item => item.id === rule.id);
+        if ((!current && replacing) || (current?.clientRevision ?? 0) >= ruleSequence) return;
+        const next = replaceScopedRules(state, scope, [revisedRule, ...existing.filter(item => item.id !== rule.id)]);
+        if (next.rulesByScope[scope]?.some(item => item.id === rule.id))
+          next.rearmState[rule.id] = rule.status === 'active';
         return {
-          ruleSequence,
-          rulesByScope: { ...state.rulesByScope, [scope]: nextRules },
-          rearmState: nextRearm
+          ...next,
+          ruleSequence: Math.max(state.ruleSequence, ruleSequence)
         };
       });
-      persistSoon(get);
       return revisedRule;
     },
 
     updateRule(scope, ruleId, patch) {
-      set(state => {
+      const observed = get().rulesByScope[scope]?.find(rule => rule.id === ruleId);
+      if (!observed) return;
+      const updatedAt = patch.updatedAt ?? Date.now();
+      const newArm = patch.params !== undefined || (patch.status === 'active' && observed.status !== 'active');
+      const edited =
+        newArm ||
+        (patch.status !== undefined && patch.status !== observed.status) ||
+        ('snoozedUntilMs' in patch && patch.snoozedUntilMs !== observed.snoozedUntilMs) ||
+        ('expiresAt' in patch && patch.expiresAt !== observed.expiresAt) ||
+        (patch.cooldownSec !== undefined && patch.cooldownSec !== observed.cooldownSec);
+      const revision = edited ? nextRuleRevision(get().ruleSequence) : undefined;
+
+      mutateAlerts(state => {
         const existing = state.rulesByScope[scope];
-        if (!existing) return state;
-        let ruleSequence = state.ruleSequence;
-        const nextRules = existing.map(rule => {
-          if (rule.id !== ruleId) return rule;
-          const updatedAt = patch.updatedAt ?? Date.now();
-          const newArm = patch.params !== undefined || (patch.status === 'active' && rule.status !== 'active');
-          const edited =
-            newArm ||
-            (patch.status !== undefined && patch.status !== rule.status) ||
-            ('snoozedUntilMs' in patch && patch.snoozedUntilMs !== rule.snoozedUntilMs) ||
-            ('expiresAt' in patch && patch.expiresAt !== rule.expiresAt) ||
-            (patch.cooldownSec !== undefined && patch.cooldownSec !== rule.cooldownSec);
-          if (edited) ruleSequence = nextRuleRevision(ruleSequence);
-          return {
-            ...rule,
-            ...patch,
-            ...(edited ? { clientRevision: ruleSequence, editedAt: updatedAt } : {}),
-            ...(newArm ? { armRevision: ruleSequence } : {}),
-            updatedAt
-          } as AlertRule;
-        });
+        const current = existing?.find(rule => rule.id === ruleId);
+        if (!existing || !current) return;
+        if (
+          revision === undefined ? !matchesObservedRule(current, observed) : (current.clientRevision ?? 0) >= revision
+        )
+          return;
+        const updated = {
+          ...current,
+          ...patch,
+          ...(revision === undefined ? {} : { clientRevision: revision, editedAt: updatedAt }),
+          ...(revision !== undefined && (newArm || current.armRevision === undefined) ? { armRevision: revision } : {}),
+          updatedAt
+        } as AlertRule;
+        const next = replaceScopedRules(
+          state,
+          scope,
+          existing.map(rule => (rule.id === ruleId ? updated : rule))
+        );
+        if (newArm) next.rearmState[ruleId] = updated.status === 'active';
+        return { ...next, ruleSequence: Math.max(state.ruleSequence, revision ?? 0) };
+      });
+    },
+
+    applyRuleOutcome(scope, observed, patch, armed) {
+      mutateAlerts(state => {
+        const existing = state.rulesByScope[scope];
+        if (!existing?.some(rule => matchesObservedRule(rule, observed))) return;
         return {
-          ruleSequence,
-          rulesByScope: { ...state.rulesByScope, [scope]: pruneRulesList(nextRules) }
+          rulesByScope: {
+            ...state.rulesByScope,
+            [scope]: existing.map(rule => (rule.id === observed.id ? { ...rule, ...patch } : rule))
+          },
+          ...(armed === undefined ? {} : { rearmState: { ...state.rearmState, [observed.id]: armed } })
         };
       });
-      persistSoon(get);
     },
 
     toggleRuleStatus(scope, ruleId, now = Date.now()) {
@@ -575,9 +710,6 @@ export const useAlertsStore = create<AlertsStoreState>()(
         ...(reactivatedAt !== undefined ? { reactivatedAt } : {}),
         updatedAt: now
       });
-      if (nextStatus === 'active') {
-        get().setRearmed(ruleId, true);
-      }
     },
 
     unsnoozeRule(scope, ruleId, now = Date.now()) {
@@ -587,17 +719,22 @@ export const useAlertsStore = create<AlertsStoreState>()(
     },
 
     deleteRule(scope, ruleId) {
-      set(state => {
+      if (!get().rulesByScope[scope]?.some(rule => rule.id === ruleId)) return;
+      const revision = nextRuleRevision(get().ruleSequence);
+      mutateAlerts(state => {
         const existing = state.rulesByScope[scope];
-        if (!existing) return state;
-        const nextRules = existing.filter(rule => rule.id !== ruleId);
-        const { [ruleId]: _removed, ...restRearm } = state.rearmState;
+        const current = existing?.find(rule => rule.id === ruleId);
+        if (!existing || !current || (current.clientRevision ?? 0) >= revision) return;
         return {
-          rulesByScope: { ...state.rulesByScope, [scope]: nextRules },
-          rearmState: restRearm
+          ...replaceScopedRules(
+            state,
+            scope,
+            existing.filter(rule => rule.id !== ruleId)
+          ),
+          ruleSequence: Math.max(state.ruleSequence, revision)
         };
       });
-      persistSoon(get);
+      return revision;
     },
 
     snoozeRule(scope, ruleId, durationMs = ALERT_DEFAULT_SNOOZE_MS, now = Date.now()) {
@@ -607,26 +744,55 @@ export const useAlertsStore = create<AlertsStoreState>()(
       });
     },
 
+    snoozeInboxRule(scope, event, durationMs = ALERT_DEFAULT_SNOOZE_MS, { remoteApplied = false } = {}) {
+      const observed = findInboxSnoozeRule(scope, event);
+      if (!observed) return;
+      const now = Date.now();
+      const snoozedUntilMs = now + Math.max(0, durationMs);
+      const revision = remoteApplied ? undefined : nextRuleRevision(get().ruleSequence);
+      mutateAlerts(state => {
+        const rules = state.rulesByScope[scope];
+        const current = matchInboxSnoozeRule(state, scope, event);
+        if (!rules || !current || !matchesObservedRule(current, observed)) return;
+        const patch = {
+          snoozedUntilMs,
+          updatedAt: now,
+          ...(revision === undefined
+            ? {}
+            : { clientRevision: revision, editedAt: now, armRevision: current.armRevision ?? revision })
+        };
+        return {
+          ...replaceScopedRules(
+            state,
+            scope,
+            rules.map(rule => (rule.id === current.id ? { ...rule, ...patch } : rule))
+          ),
+          ruleSequence: Math.max(state.ruleSequence, revision ?? 0)
+        };
+      });
+    },
+
     recordInboxItem(scope, item) {
       const clean = sanitizeInboxItem(item);
       if (!clean) return;
-      set(state => {
+      mutateAlerts(state => {
         const existing = state.inboxByScope[scope] ?? [];
+        const readAt = existing.find(candidate => candidate.id === clean.id)?.readAt ?? clean.readAt;
         const deduped = existing.filter(candidate => candidate.id !== clean.id);
-        const nextList = [clean, ...deduped]
+        const nextItem = readAt === undefined ? clean : { ...clean, readAt };
+        const nextList = [nextItem, ...deduped]
           .sort((a, b) => b.createdAt - a.createdAt)
           .slice(0, MAX_INBOX_EVENTS_PER_SCOPE);
         return {
           inboxByScope: { ...state.inboxByScope, [scope]: nextList }
         };
       });
-      persistSoon(get);
     },
 
     markInboxRead(scope, itemId, readAt = Date.now()) {
-      set(state => {
+      mutateAlerts(state => {
         const existing = state.inboxByScope[scope];
-        if (!existing) return state;
+        if (!existing) return;
         let changed = false;
         const nextList = existing.map(item => {
           if (item.id === itemId && !item.readAt) {
@@ -635,42 +801,44 @@ export const useAlertsStore = create<AlertsStoreState>()(
           }
           return item;
         });
-        if (!changed) return state;
+        if (!changed) return;
         return {
           inboxByScope: { ...state.inboxByScope, [scope]: nextList }
         };
       });
-      persistSoon(get);
     },
 
     markAllInboxRead(scope, readAt = Date.now()) {
-      set(state => {
+      const visibleIds = new Set(get().inboxByScope[scope]?.map(item => item.id));
+      if (visibleIds.size === 0) return;
+      mutateAlerts(state => {
         const existing = state.inboxByScope[scope];
-        if (!existing) return state;
+        if (!existing) return;
         let changed = false;
         const nextList = existing.map(item => {
-          if (!item.readAt) {
+          if (visibleIds.has(item.id) && !item.readAt) {
             changed = true;
             return { ...item, readAt };
           }
           return item;
         });
-        if (!changed) return state;
+        if (!changed) return;
         return {
           inboxByScope: { ...state.inboxByScope, [scope]: nextList }
         };
       });
-      persistSoon(get);
     },
 
     clearInbox(scope) {
-      set(state => {
-        if (!(scope in state.inboxByScope)) return state;
-        return {
-          inboxByScope: { ...state.inboxByScope, [scope]: [] }
-        };
+      const visibleIds = new Set(get().inboxByScope[scope]?.map(item => item.id));
+      if (visibleIds.size === 0) return;
+      mutateAlerts(state => {
+        const existing = state.inboxByScope[scope];
+        if (!existing) return;
+        const nextList = existing.filter(item => !visibleIds.has(item.id));
+        if (nextList.length === existing.length) return;
+        return { inboxByScope: { ...state.inboxByScope, [scope]: nextList } };
       });
-      persistSoon(get);
     },
 
     shouldDispatchAndRecord(dedupKey, severity, cooldownMs, bypassCooldown, now = Date.now()) {
@@ -684,23 +852,27 @@ export const useAlertsStore = create<AlertsStoreState>()(
         return { allowed: false, escalated: false };
       }
 
-      const pruned = pruneDedupLedger(
-        {
-          ...state.dedupLedger,
-          [dedupKey]: { timestamp: now, severity }
-        },
-        now
-      );
-      set({ dedupLedger: pruned });
-      persistSoon(get);
+      mutateAlerts(data => {
+        if ((data.dedupLedger[dedupKey]?.timestamp ?? 0) > now) return;
+        return {
+          dedupLedger: pruneDedupLedger({ ...data.dedupLedger, [dedupKey]: { timestamp: now, severity } }, now)
+        };
+      });
       return { allowed: true, escalated };
     },
 
     setRearmed(ruleId, armed) {
-      set(state => ({
-        rearmState: { ...state.rearmState, [ruleId]: armed }
-      }));
-      persistSoon(get);
+      const observed = Object.values(get().rulesByScope)
+        .flat()
+        .find(rule => rule.id === ruleId);
+      if (!observed) return;
+      mutateAlerts(state => {
+        const current = Object.values(state.rulesByScope)
+          .flat()
+          .find(rule => rule.id === ruleId);
+        if (!current || !matchesObservedRule(current, observed) || state.rearmState[ruleId] === armed) return;
+        return { rearmState: { ...state.rearmState, [ruleId]: armed } };
+      });
     },
 
     isRuleArmed(ruleId) {
@@ -709,29 +881,26 @@ export const useAlertsStore = create<AlertsStoreState>()(
     },
 
     dismissMismatchBanner(scope) {
-      set(state => ({
+      mutateAlerts(state => ({
         dismissedMismatchScopes: { ...state.dismissedMismatchScopes, [scope]: true },
         pendingMismatchAccount: null
       }));
-      persistSoon(get);
     },
 
     setPendingMismatchAccount(pendingMismatchAccount) {
-      set({ pendingMismatchAccount });
-      persistSoon(get);
+      mutateAlerts(() => ({ pendingMismatchAccount }));
     },
 
     setRemoteSyncState(patch) {
-      set(state => ({
+      mutateAlerts(state => ({
         remoteSyncState: { ...state.remoteSyncState, ...patch }
       }));
-      persistSoon(get);
     },
 
     reset() {
-      persistQueued = false;
-      lifecycleEpoch += 1;
-      set({ hydrated: true, pendingMismatchAccount: null, ...createInitialData() });
+      clearPendingMutations();
+      storageEpoch = undefined;
+      set({ hydrated: true, ...createInitialData() });
     }
   }))
 );
@@ -788,4 +957,7 @@ export function ensureAlertsStorageListener(): void {
   }
 }
 
-onStorageCleared(() => useAlertsStore.getState().reset());
+onStorageCleared(() => {
+  useAlertsStore.getState().reset();
+  void useAlertsStore.getState().hydrate();
+});
