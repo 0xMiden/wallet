@@ -46,6 +46,7 @@ import {
 import {
   agglayerEstimateBody,
   depositAddressMoneyProblems,
+  legSampleIdentities,
   nativeFeeCapAnalysis,
   parseRelayAccountAuthorization,
   parseRelayChains,
@@ -111,8 +112,6 @@ const RUN_ID = process.env.GITHUB_RUN_ID ?? '0';
 const PRICE_IDS = { USDC: 'usd-coin', ETH: 'ethereum' };
 /** The Miden symbol of each route's arrival. */
 const MIDEN_SYMBOL = { usdcx: 'USDCx', epoch: 'USDCx', agglayer: 'ETH' };
-/** Arc's native coin is its USDC: its ERC-20 balance already counts the gas. */
-const ARC_CHAIN_ID = 5042;
 /** The outcomes that fail the night. A refused relay fee is its own outcome and does not. */
 const FAILURES = new Set(['wallet-failure', 'relay-reverted', 'arrival-unobserved', 'funding transfer still pending']);
 
@@ -524,12 +523,13 @@ test('bridges one inbound leg of each relay route through the deposit address', 
 
     // The portfolio before the leg: the key's token and gas on the chain, and the account's holding on Miden.
     const native = leg.token.address === zeroAddress;
-    await addSample(`evm:${leg.chainId}:${leg.token.address}`, priceOf(leg.token.symbol), async () => ({
+    const [tokenSample, gasSample] = legSampleIdentities(leg);
+    await addSample(tokenSample, priceOf(leg.token.symbol), async () => ({
       baseUnits: await readTokenBalance(access, leg.token.address, funder),
       decimals: leg.token.decimals
     }));
-    if (!native && leg.chainId !== ARC_CHAIN_ID) {
-      await addSample(`evm:${leg.chainId}:native`, prices.ETH, async () => ({
+    if (gasSample !== undefined) {
+      await addSample(gasSample, prices.ETH, async () => ({
         baseUnits: await readTokenBalance(access, zeroAddress, funder),
         decimals: 18
       }));

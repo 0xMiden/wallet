@@ -16,6 +16,7 @@ import {
 import {
   agglayerEstimateBody,
   depositAddressMoneyProblems,
+  legSampleIdentities,
   nativeFeeCapAnalysis,
   parseRelayAccountAuthorization,
   parseRelayChains,
@@ -477,5 +478,21 @@ describe('pollRelayedArrivals', () => {
     expect(result.get('failed')).toEqual({ status: 'failed', error: 'the claim was refused' });
     expect(result.get('other')).toEqual({ status: 'arrived' });
     expect(reads.failed).toBe(1);
+  });
+});
+
+describe('legSampleIdentities', () => {
+  it('samples the native coin of a chain under one identity, as the token of a leg or as its gas', () => {
+    const usdcOnEthereum = { chainId: 1, token: { address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' } };
+    const ethOnEthereum = { chainId: 1, token: { address: zeroAddress } };
+    expect(legSampleIdentities(usdcOnEthereum)).toEqual([
+      'evm:1:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+      'evm:1:native'
+    ]);
+    expect(legSampleIdentities(ethOnEthereum)).toEqual(['evm:1:native']);
+  });
+
+  it('takes no gas sample on Arc, whose native coin is its USDC', () => {
+    expect(legSampleIdentities({ chainId: 5042, token: { address: ARC_USDC } })).toEqual([`evm:5042:${ARC_USDC}`]);
   });
 });

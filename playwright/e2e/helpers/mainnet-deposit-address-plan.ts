@@ -372,6 +372,23 @@ function transferOut(log: RelayLog, token: string, from: string): { to: string; 
   }
 }
 
+/** Arc's native coin is its USDC: its ERC-20 balance already counts the gas. */
+const ARC_CHAIN_ID = 5042;
+
+/**
+ * The identities of the portfolio samples of a leg: the token of the leg, then the gas of a token leg. The native
+ * coin of a chain has one identity in both places, so the legs of a chain share one sample of its balance.
+ */
+export function legSampleIdentities(leg: {
+  chainId: number;
+  token: { address: string };
+}): [token: string] | [token: string, gas: string] {
+  const native = `evm:${leg.chainId}:native`;
+  if (leg.token.address === zeroAddress) return [native];
+  const token = `evm:${leg.chainId}:${leg.token.address}`;
+  return leg.chainId === ARC_CHAIN_ID ? [token] : [token, native];
+}
+
 /**
  * The money facts of a mined relay transaction: `input` is its calldata (Calibur `execute` on the relay address),
  * `logs` its receipt logs. The fee is the last call when that call is a fee of the deposit token to
