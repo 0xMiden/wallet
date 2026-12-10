@@ -148,6 +148,32 @@ describe('RelatedMarketsSection', () => {
     expect(useEnsurePublicMarketQuotes).toHaveBeenCalledWith({ needsPerps: false, needsPredictions: false });
   });
 
+  it('refreshes a Spot detail from its verified catalog identity when explicit rows stay stale', () => {
+    const explicitRows = [{ ...SPOT_ROWS[0]!, verified: false }];
+    const catalog = {
+      spotRows: explicitRows,
+      perpsMarkets: usePerpsStore.getState().markets,
+      predictionMarkets: usePredictionsStore.getState().markets,
+      perpsAvailable: true,
+      predictionsAvailable: true
+    };
+    jest.mocked(usePublicMarketsCatalog).mockReturnValue(catalog);
+    const view = () => (
+      <RelatedMarketsSection kind="spot" id="faucet-eth" symbol="ETH" spotRows={explicitRows} />
+    );
+    const { rerender } = render(view());
+
+    expect(screen.queryByTestId('related-markets-section')).not.toBeInTheDocument();
+    expect(useEnsurePublicMarketQuotes).toHaveBeenLastCalledWith({ needsPerps: false, needsPredictions: false });
+
+    jest.mocked(usePublicMarketsCatalog).mockReturnValue({ ...catalog, spotRows: SPOT_ROWS });
+    rerender(view());
+
+    expect(screen.getByTestId('related-market-perps:ETH')).toBeInTheDocument();
+    expect(screen.getByTestId('related-market-predictions:77')).toBeInTheDocument();
+    expect(useEnsurePublicMarketQuotes).toHaveBeenLastCalledWith({ needsPerps: true, needsPredictions: true });
+  });
+
   it('respects geo availability gating and hides restricted venues', () => {
     jest.mocked(usePublicMarketsCatalog).mockReturnValue({
       spotRows: SPOT_ROWS,
