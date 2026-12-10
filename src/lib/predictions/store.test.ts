@@ -68,6 +68,33 @@ describe('Predictions Zustand store', () => {
     }
   });
 
+  it('keeps newer same-burner consent from a reentrant setter subscriber', async () => {
+    const provider = getStorageProvider();
+    const read = jest.spyOn(provider, 'get').mockResolvedValue({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
+    const write = jest.spyOn(provider, 'set').mockResolvedValue(undefined);
+    const scope = { accountPublicKey: 'acct-pred-default', networkScope: 'mainnet' };
+    const key = buildPredictionsPrefsStorageKey(scope.accountPublicKey, scope.networkScope);
+    const address = '0xaaa';
+    await usePredictionsStore.getState().hydratePrefs(scope);
+    const unsubscribe = usePredictionsStore.subscribe(state => {
+      if (state.builderFeeConsentedByAddress[address] !== 5) return;
+      unsubscribe();
+      state.setBuilderFeeConsent(10, address);
+    });
+    try {
+      usePredictionsStore.getState().setBuilderFeeConsent(5, address);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(write).toHaveBeenLastCalledWith({
+        [key]: expect.objectContaining({ builderFeeConsentedByAddress: { [address]: 10 } })
+      });
+      expect(usePredictionsStore.getState().builderFeeConsentedByAddress[address]).toBe(10);
+    } finally {
+      unsubscribe();
+      write.mockRestore();
+      read.mockRestore();
+    }
+  });
+
   it('rejects an extension preference write during a wipe before any deletion notification', async () => {
     await jest.isolateModulesAsync(async () => {
       const disk: Record<string, unknown> = { [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' };
