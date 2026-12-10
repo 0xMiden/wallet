@@ -1167,6 +1167,7 @@
   "bridgeSpeedSlow": "Slow",
   "swapOrderCreated": "Swap Order Created!",
   "swapReviewHeadline": "Swap $offer$ for about $request$",
+  "swapReviewHeadlinePrivate": "Swap Privately $offer$ for about $request$",
   "swipeToSwap": "Swipe to swap",
   "swapOrderCreatedHeadline": "Swap order created",
   "swapForAbout": "for about $amount$",

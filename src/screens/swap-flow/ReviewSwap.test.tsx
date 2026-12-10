@@ -746,6 +746,14 @@ describe('private swap orders', () => {
     expect(screen.getByTestId('swap-order-type-tag')).toHaveTextContent('public');
   });
 
+  it('says the swap is private in the headline only for a private order', async () => {
+    const { unmount } = await renderWithPrivateOrders();
+    expect(screen.getByText('swapReviewHeadlinePrivate_1.5 IMIDEN_3 IETH')).toBeInTheDocument();
+    unmount();
+    await renderWithPrivateOrders({ orderType: 'public' });
+    expect(screen.getByText('swapReviewHeadline_1.5 IMIDEN_3 IETH')).toBeInTheDocument();
+  });
+
   it('enables the CTA once the solver says it takes orders', async () => {
     await renderWithPrivateOrders();
     expect(mockFetchOrdersOpen).toHaveBeenCalledTimes(1);

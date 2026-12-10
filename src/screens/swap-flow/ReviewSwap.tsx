@@ -316,7 +316,10 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
         </span>
       </div>
       <h2 className="mt-3.5 text-title-tab text-ink [overflow-wrap:anywhere]">
-        {t('swapReviewHeadline', { offer: `${payShown} ${offerLabel}`, request: `${receiveShown} ${requestLabel}` })}
+        {t(privateOrdersEnabled && orderType === 'private' ? 'swapReviewHeadlinePrivate' : 'swapReviewHeadline', {
+          offer: `${payShown} ${offerLabel}`,
+          request: `${receiveShown} ${requestLabel}`
+        })}
         <SwapTokenInfoButton faucetId={offerToken.faucetId} label={offerLabel} />
         <SwapTokenInfoButton faucetId={requestToken.faucetId} label={requestLabel} />
       </h2>
