@@ -826,12 +826,13 @@ function buildInboxInsertStatement(
   candidate: DispatchEventCandidate,
   nowMs: number,
   guardSql: string,
-  guardBinds: unknown[]
+  guardBinds: unknown[],
+  armRevision: number | null = null
 ): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO inbox_events (event_id, profile_id, rule_id, kind, category, severity, redacted_title, redacted_body, route, e2ee_envelope, created_at, expires_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      `INSERT INTO inbox_events (event_id, profile_id, rule_id, kind, category, severity, redacted_title, redacted_body, route, e2ee_envelope, created_at, expires_at, rule_arm_rev)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
        WHERE ${guardSql}`
     )
     .bind(
@@ -847,6 +848,7 @@ function buildInboxInsertStatement(
       Object.keys(prepared.envelopesByDevice).length > 0 ? JSON.stringify(prepared.envelopesByDevice) : null,
       nowMs,
       nowMs + INBOX_RETENTION_MS,
+      armRevision,
       ...guardBinds
     );
 }
@@ -1124,11 +1126,24 @@ export async function evaluateActiveRules(
     leaseToken
       ? [rule.profile_id, rule.profile_generation, leaseToken, currentEvalNowMs()]
       : [rule.profile_id, rule.profile_generation];
+  const currentRuleSql = `EXISTS (
+    SELECT 1 FROM rules WHERE profile_id = ? AND rule_id = ? AND status = 'active'
+      AND armed = ? AND params_json = ? AND snoozed_until IS ? AND client_rev IS ? AND client_updated_at IS ?
+  )`;
+  const currentRuleBindings = (rule: ActiveRuleRow) => [
+    rule.profile_id,
+    rule.rule_id,
+    rule.armed,
+    rule.params_json,
+    rule.snoozed_until,
+    rule.client_rev ?? null,
+    rule.client_updated_at ?? null
+  ];
 
   const writeGuarded = async (sql: string, binds: unknown[], rule: ActiveRuleRow): Promise<boolean> => {
     const res = await db
-      .prepare(`${sql} AND ${guardPredicateSql}`)
-      .bind(...binds, ...guardBindings(rule))
+      .prepare(`${sql} AND ${guardPredicateSql} AND ${currentRuleSql}`)
+      .bind(...binds, ...guardBindings(rule), ...currentRuleBindings(rule))
       .run();
     return (res.meta?.changes ?? 0) > 0;
   };
@@ -1154,15 +1169,12 @@ export async function evaluateActiveRules(
          SELECT 'cron_commit_guard_failed'
          WHERE NOT (
            ${guardPredicateSql}
-           AND EXISTS (
-             SELECT 1 FROM rules
-             WHERE profile_id = ? AND rule_id = ? AND status = 'active' AND armed = ? AND params_json = ?
-           )
+           AND ${currentRuleSql}
            ${extraPreGuardSql}
          )`
       )
-      .bind(...gBinds, rule.profile_id, rule.rule_id, rule.armed, rule.params_json, ...extraPreGuardBinds);
-    const inboxStmt = buildInboxInsertStatement(db, prepared, candidate, nowMs, guardPredicateSql, gBinds);
+      .bind(...gBinds, ...currentRuleBindings(rule), ...extraPreGuardBinds);
+    const inboxStmt = buildInboxInsertStatement(db, prepared, candidate, nowMs, guardPredicateSql, gBinds, rule.arm_rev ?? null);
     try {
       await db.batch([assertStmt, transitionStmt, inboxStmt]);
     } catch (err) {

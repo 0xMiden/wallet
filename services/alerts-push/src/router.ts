@@ -11,6 +11,7 @@ import {
   MAX_BURNERS_PER_PROFILE,
   MAX_DEVICES_PER_PROFILE,
   MAX_RULES_PER_PROFILE,
+  parseRuleRevision,
   validateDevicePayload,
   validateRuleInput
 } from './validation';
@@ -278,6 +279,8 @@ export async function routeRequest(
       const idPlaceholders = incomingIds.map(() => '?').join(', ');
       const profileGuardSql = 'EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)';
       const deviceGuardSql = 'EXISTS (SELECT 1 FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?)';
+      const sameRuleSql = 'rules.params_json = excluded.params_json AND rules.kind = excluded.kind AND rules.network = excluded.network';
+      const armChangedSql = '(excluded.arm_rev IS NOT NULL AND excluded.arm_rev IS NOT rules.arm_rev)';
       const statements: D1PreparedStatement[] = [];
 
       if (deviceId) {
@@ -331,8 +334,8 @@ export async function routeRequest(
         const nextParamsJson = JSON.stringify(r.params);
         statements.push(
           env.DB.prepare(
-            `INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
+            `INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at, client_updated_at, client_rev, arm_rev)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?
              WHERE ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}
              ON CONFLICT(profile_id, rule_id) DO UPDATE SET
                kind = excluded.kind,
@@ -340,27 +343,35 @@ export async function routeRequest(
                category = excluded.category,
                owner_device_id = excluded.owner_device_id,
                status = CASE
-                 WHEN rules.status = 'triggered' AND rules.params_json = excluded.params_json AND rules.kind = excluded.kind AND rules.network = excluded.network THEN rules.status
-                 WHEN rules.snoozed_until > ? AND rules.params_json = excluded.params_json AND rules.kind = excluded.kind AND rules.network = excluded.network THEN rules.status
+                 WHEN excluded.status <> 'active' OR ${armChangedSql} THEN excluded.status
+                 WHEN rules.status = 'triggered' AND ${sameRuleSql} THEN rules.status
+                 WHEN excluded.client_rev IS NULL AND rules.snoozed_until > ? AND ${sameRuleSql} THEN rules.status
                  ELSE excluded.status
                END,
                params_json = excluded.params_json,
                cooldown_sec = excluded.cooldown_sec,
                expires_at = excluded.expires_at,
                snoozed_until = CASE
-                 WHEN rules.snoozed_until > ? AND rules.params_json = excluded.params_json AND rules.kind = excluded.kind AND rules.network = excluded.network THEN rules.snoozed_until
+                 WHEN ${armChangedSql} OR NOT (${sameRuleSql}) THEN NULL
+                 WHEN excluded.client_rev IS NULL AND rules.snoozed_until > ? AND ${sameRuleSql} THEN rules.snoozed_until
                  ELSE excluded.snoozed_until
                END,
                armed = CASE
-                 WHEN rules.params_json != excluded.params_json OR rules.kind != excluded.kind OR rules.network != excluded.network THEN 1
+                 WHEN ${armChangedSql} OR NOT (${sameRuleSql}) THEN 1
                  ELSE rules.armed
                END,
                last_fired_at = CASE
-                 WHEN rules.params_json != excluded.params_json OR rules.kind != excluded.kind OR rules.network != excluded.network THEN NULL
+                 WHEN ${armChangedSql} OR NOT (${sameRuleSql}) THEN NULL
                  ELSE rules.last_fired_at
                END,
-               updated_at = excluded.updated_at
-             WHERE rules.owner_device_id IS excluded.owner_device_id AND excluded.updated_at > rules.updated_at`
+               updated_at = excluded.updated_at,
+               client_updated_at = excluded.client_updated_at,
+               client_rev = excluded.client_rev,
+               arm_rev = COALESCE(excluded.arm_rev, rules.arm_rev)
+             WHERE rules.owner_device_id IS excluded.owner_device_id AND (
+               (excluded.client_rev IS NOT NULL AND (rules.client_rev IS NULL OR excluded.client_rev > rules.client_rev))
+               OR (rules.client_rev IS NULL AND excluded.client_rev IS NULL AND excluded.client_updated_at > COALESCE(rules.client_updated_at, rules.updated_at))
+             )`
           ).bind(
             auth.profileId,
             r.id,
@@ -374,7 +385,10 @@ export async function routeRequest(
             r.expiresAt ?? null,
             r.snoozedUntilMs ?? null,
             nowMs,
+            nowMs,
             r.updatedAt,
+            r.clientRevision ?? null,
+            r.armRevision ?? null,
             auth.profileId,
             auth.generation,
             ...(deviceId ? [auth.profileId, deviceId, auth.generation] : []),
@@ -382,7 +396,7 @@ export async function routeRequest(
             nowMs
           )
         );
-        if (r.status === 'active' && typeof r.reactivatedAt === 'number') {
+        if (r.clientRevision === undefined && r.status === 'active' && typeof r.reactivatedAt === 'number') {
           statements.push(
             env.DB.prepare(
               `UPDATE rules
@@ -395,6 +409,7 @@ export async function routeRequest(
                WHERE profile_id = ?
                  AND rule_id = ?
                  AND owner_device_id IS ?
+                 AND client_rev IS NULL
                  AND ? > COALESCE(reactivated_at, 0)
                  AND ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}`
             ).bind(
@@ -481,23 +496,29 @@ export async function routeRequest(
 
     if (method === 'POST' && path.startsWith('/v1/rules/') && path.endsWith('/snooze')) {
       const ruleId = safeDecodeParam(path.slice('/v1/rules/'.length, -'/snooze'.length));
-      const body = (await readJsonBody(req)) as { durationMs?: unknown };
+      const body = (await readJsonBody(req)) as { durationMs?: unknown; clientRevision?: unknown };
+      const clientRevision = parseRuleRevision(body?.clientRevision);
       const requestedDuration =
         typeof body?.durationMs === 'number' && Number.isFinite(body.durationMs) ? body.durationMs : null;
       const durationMs =
         requestedDuration === null ? 24 * 60 * 60 * 1000 : Math.max(0, Math.min(7 * 86_400_000, requestedDuration));
       const snoozedUntil = durationMs === 0 ? null : nowMs + Math.max(60_000, durationMs);
       await env.DB.prepare(
-        'UPDATE rules SET snoozed_until = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+        `UPDATE rules SET snoozed_until = ?, updated_at = ?, client_rev = COALESCE(?, client_rev)
+         WHERE profile_id = ? AND rule_id = ?
+           AND (client_rev IS NULL OR ? > client_rev)
+           AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)`
       )
-        .bind(snoozedUntil, nowMs, auth.profileId, ruleId, auth.profileId, auth.generation)
+        .bind(snoozedUntil, nowMs, clientRevision, auth.profileId, ruleId, clientRevision, auth.profileId, auth.generation)
         .run();
       return reply({ ok: true, snoozedUntilMs: snoozedUntil });
     }
 
     if (method === 'POST' && path.startsWith('/v1/rules/') && path.endsWith('/reactivate')) {
       const ruleId = safeDecodeParam(path.slice('/v1/rules/'.length, -'/reactivate'.length));
-      const body = (await readJsonBody(req)) as { reactivatedAt?: unknown };
+      const body = (await readJsonBody(req)) as { reactivatedAt?: unknown; clientRevision?: unknown; armRevision?: unknown };
+      const clientRevision = parseRuleRevision(body?.clientRevision);
+      const armRevision = parseRuleRevision(body?.armRevision);
       const clientReactivatedAt =
         typeof body?.reactivatedAt === 'number' && Number.isFinite(body.reactivatedAt) && body.reactivatedAt > 0
           ? body.reactivatedAt
@@ -508,19 +529,25 @@ export async function routeRequest(
              armed = 1,
              last_fired_at = NULL,
              snoozed_until = NULL,
-             reactivated_at = MAX(COALESCE(reactivated_at, 0), ?),
-             updated_at = MAX(updated_at, ?)
+             reactivated_at = COALESCE(MAX(COALESCE(reactivated_at, 0), ?), reactivated_at),
+             updated_at = ?,
+             client_rev = COALESCE(?, client_rev),
+             arm_rev = COALESCE(?, arm_rev)
          WHERE profile_id = ?
            AND rule_id = ?
-           ${clientReactivatedAt !== null ? 'AND ? > COALESCE(reactivated_at, 0)' : ''}
+           AND (client_rev IS NULL OR ? > client_rev)
+           ${clientRevision === null && clientReactivatedAt !== null ? 'AND ? > COALESCE(reactivated_at, 0)' : ''}
            AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)`
       )
         .bind(
-          clientReactivatedAt ?? nowMs,
+          clientReactivatedAt,
           nowMs,
+          clientRevision,
+          armRevision,
           auth.profileId,
           ruleId,
-          ...(clientReactivatedAt !== null ? [clientReactivatedAt] : []),
+          clientRevision,
+          ...(clientRevision === null && clientReactivatedAt !== null ? [clientReactivatedAt] : []),
           auth.profileId,
           auth.generation
         )
@@ -548,6 +575,7 @@ export async function routeRequest(
           return {
             id: row.event_id,
             ...(row.rule_id ? { ruleId: row.rule_id } : {}),
+            ...(typeof row.rule_arm_rev === 'number' ? { ruleArmRev: row.rule_arm_rev } : {}),
             kind: row.kind,
             category: row.category,
             severity: row.severity,

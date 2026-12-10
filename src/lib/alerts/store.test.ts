@@ -41,6 +41,35 @@ describe('alerts persisted store', () => {
     });
   });
 
+  it('advances rule and arm revisions across restart and clock rollback', async () => {
+    const scope = buildAlertScopeKey('pk_revision', 'mainnet');
+    const added = useAlertsStore.getState().addRule(
+      {
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_revision',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+      },
+      20_000
+    );
+    useAlertsStore.getState().toggleRuleStatus(scope, added.id, 21_000);
+    const paused = useAlertsStore.getState().rulesByScope[scope]![0]!;
+    expect(paused.clientRevision).toBeGreaterThan(added.clientRevision!);
+    expect(paused.armRevision).toBe(added.armRevision);
+
+    await flushAlertsPersistence();
+    useAlertsStore.getState().reset();
+    await useAlertsStore.getState().hydrate();
+    useAlertsStore.getState().toggleRuleStatus(scope, added.id, 10_000);
+
+    const rearmed = useAlertsStore.getState().rulesByScope[scope]![0]!;
+    expect(rearmed.status).toBe('active');
+    expect(rearmed.clientRevision).toBeGreaterThan(paused.clientRevision!);
+    expect(rearmed.armRevision).toBe(rearmed.clientRevision);
+    expect(rearmed.editedAt).toBe(10_000);
+  });
+
   it('isolates rules and inbox items per (account, network) scope and enforces 50-rule / 100-inbox caps', async () => {
     const scopeA = buildAlertScopeKey('pk_a', 'testnet');
     const scopeB = buildAlertScopeKey('pk_b', 'testnet');

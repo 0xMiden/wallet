@@ -352,6 +352,7 @@ export async function handleAlertNotificationTap(params: {
 export interface RawRemoteInboxEvent {
   id: string;
   ruleId?: string;
+  ruleArmRev?: number;
   kind: AlertInboxItem['kind'];
   category: AlertInboxItem['category'];
   severity: AlertInboxItem['severity'];
@@ -388,6 +389,7 @@ export function ingestRemoteInboxItem(
     notificationId: deterministicNotificationId(`remote:${raw.id}`),
     dedupKey: `remote:${raw.id}`,
     ...(raw.ruleId ? { ruleId: raw.ruleId } : {}),
+    ...(typeof raw.ruleArmRev === 'number' ? { ruleArmRev: raw.ruleArmRev } : {}),
     kind: raw.kind,
     category: raw.category,
     severity: raw.severity,
@@ -438,11 +440,11 @@ function reconcileRemoteOneShotFire(scope: string, item: AlertInboxItem): void {
   if (!matchedRule || matchedRule.status !== 'active' || !isOneShotThresholdRule(matchedRule)) {
     return;
   }
-  if (typeof matchedRule.reactivatedAt === 'number' && item.createdAt <= matchedRule.reactivatedAt) {
-    return;
-  }
-  if (typeof matchedRule.lastTriggeredAt === 'number' && item.createdAt <= matchedRule.lastTriggeredAt) {
-    return;
+  if (item.ruleArmRev !== undefined && matchedRule.armRevision !== undefined) {
+    if (item.ruleArmRev !== matchedRule.armRevision) return;
+  } else {
+    if (typeof matchedRule.reactivatedAt === 'number' && item.createdAt <= matchedRule.reactivatedAt) return;
+    if (typeof matchedRule.lastTriggeredAt === 'number' && item.createdAt <= matchedRule.lastTriggeredAt) return;
   }
   store.updateRule(scope, matchedRule.id, {
     status: 'triggered',
