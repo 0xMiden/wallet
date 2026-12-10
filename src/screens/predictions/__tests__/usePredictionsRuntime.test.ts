@@ -634,12 +634,16 @@ describe('usePredictionsRuntime', () => {
 
       // Switching activeBurnerIndex when burnerSnapshots[1] is cleared triggers active-burner snapshot hydration
       mockFetchCh.mockClear();
+      mockReconcilePendingOrders.mockClear();
       act(() => {
         const prev0 = usePredictionsStore.getState().burnerSnapshots[0];
         usePredictionsStore.setState({ burnerSnapshots: prev0 ? { 0: prev0 } : {} });
         usePredictionsStore.getState().setActiveBurner(1);
       });
       await waitFor(() => expect(mockFetchCh).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(mockReconcilePendingOrders).toHaveBeenCalledWith('0x3333333333333333333333333333333333333333')
+      );
       hook.unmount();
     } finally {
       jest.useRealTimers();

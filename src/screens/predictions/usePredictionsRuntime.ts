@@ -406,9 +406,7 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
             return;
           }
 
-          if (!publicOnly) {
-            void venueEntry.client.reconcilePendingOrders?.(burner.address).catch(() => undefined);
-          }
+          void venueEntry.client.reconcilePendingOrders?.(burner.address).catch(() => undefined);
 
           if (result.snapshot && result.snapshot !== prevSnapshot) {
             latestStore.applyBurnerSnapshot(result.snapshot);
