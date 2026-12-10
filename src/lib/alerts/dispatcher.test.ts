@@ -477,4 +477,48 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     expect(secondSpot.status).toBe('triggered');
     expect(secondSpot.triggerCount).toBe(2);
   });
+
+  it.each([
+    { eventRevision: 1, createdAt: 30_000, expectedStatus: 'active', expectedCount: 0, armed: true },
+    { eventRevision: 2, createdAt: 10_000, expectedStatus: 'triggered', expectedCount: 1, armed: false }
+  ])(
+    'reconciles remote one-shot fires by arm revision $eventRevision across clock skew',
+    ({ eventRevision, createdAt, expectedStatus, expectedCount, armed }) => {
+      const accountPublicKey = 'pk_revision';
+      const network = 'mainnet';
+      const scope = buildAlertScopeKey(accountPublicKey, network);
+      const rule = useAlertsStore.getState().addRule(
+        {
+          kind: 'spot_price_target',
+          category: 'prices',
+          network,
+          accountPublicKey,
+          params: { symbol: 'BTC', direction: 'above', targetPrice: '110000' }
+        },
+        20_000
+      );
+      const revisedRule = { ...rule, armRevision: 2, reactivatedAt: 20_000 };
+      useAlertsStore.setState({ rulesByScope: { [scope]: [revisedRule] } });
+
+      const event = {
+        id: 'evt_arm_revision',
+        ruleId: rule.id,
+        ruleArmRev: eventRevision,
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: 'Alert',
+        redactedBody: 'Triggered',
+        createdAt
+      } as const;
+      const item = ingestRemoteInboxItem(event, null, { accountPublicKey, network });
+
+      expect(useAlertsStore.getState().rulesByScope[scope]![0]).toMatchObject({
+        status: expectedStatus,
+        triggerCount: expectedCount
+      });
+      expect(useAlertsStore.getState().isRuleArmed(rule.id)).toBe(armed);
+      expect(item).toMatchObject({ ruleArmRev: eventRevision });
+    }
+  );
 });

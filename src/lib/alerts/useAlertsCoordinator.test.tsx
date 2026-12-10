@@ -263,6 +263,37 @@ describe('useAlertsCoordinator', () => {
     evaluateActivePredictionMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
   });
 
+  it('retries the pending device deletion after restoring an opted-out wallet', async () => {
+    jest.useFakeTimers();
+    const deviceId = 'dev_consent_1';
+    const restoredState = {
+      ...useAlertsStore.getState().remoteSyncState,
+      profileRegistered: false,
+      deviceId,
+      pendingUnregisterDeviceId: deviceId
+    };
+    useAlertsStore.setState({ hydrated: true, remoteSyncState: restoredState });
+    mockUnregisterDevice.mockRejectedValueOnce(new Error('temporarily unavailable'));
+    const { unmount } = render(<CoordinatorHarness />);
+
+    try {
+      await act(async () => {});
+      expect(mockUnregisterDevice).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().remoteSyncState).toMatchObject({ pendingUnregisterDeviceId: deviceId });
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(60_000);
+      });
+      expect(mockUnregisterDevice.mock.calls.map(([, target]) => target)).toEqual([deviceId, deviceId]);
+      expect(useAlertsStore.getState().remoteSyncState).not.toMatchObject({ pendingUnregisterDeviceId: deviceId });
+      expect(mockRegisterDevice).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      mockUnregisterDevice.mockReset().mockResolvedValue(true);
+      jest.useRealTimers();
+    }
+  });
+
   it('evaluates spot pct, perps, and prediction market rules directly and consumes pending deep links', async () => {
     const sink = jest.fn();
     registerPlatformNotificationSink(sink);
@@ -1909,7 +1940,13 @@ describe('useAlertsCoordinator', () => {
       });
       expect(mockSyncRules).not.toHaveBeenCalled();
       expect(mockUnregisterDevice).toHaveBeenCalledTimes(1);
-      expect(mockUnregisterDevice).toHaveBeenCalledWith(mockSnapshot, 'dev_race_1', 'extension');
+      expect(mockUnregisterDevice).toHaveBeenCalledWith(
+        mockSnapshot,
+        'dev_race_1',
+        'extension',
+        undefined,
+        expect.any(Function)
+      );
       expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
 
       // Now seed active registration, start unregisterDevice in-flight, then opt BACK IN before unregister resolves:
@@ -2027,9 +2064,7 @@ describe('useAlertsCoordinator', () => {
           spotUsdcUsd: '0',
           openOrders: [],
           clearinghouse: {
-            assetPositions: [
-              { position: { coin: 'KPEPE', szi: '100', entryPx: '0.02', liquidationPx: '0.0095' } }
-            ]
+            assetPositions: [{ position: { coin: 'KPEPE', szi: '100', entryPx: '0.02', liquidationPx: '0.0095' } }]
           }
         }
       });
@@ -2041,9 +2076,9 @@ describe('useAlertsCoordinator', () => {
       });
 
       const inbox = useAlertsStore.getState().inboxByScope['pk_kpepe_poll:mainnet'] ?? [];
-      expect(inbox.some(item => item.kind === 'liquidation_urgent' && item.route.includes('/perps/position/KPEPE'))).toBe(
-        true
-      );
+      expect(
+        inbox.some(item => item.kind === 'liquidation_urgent' && item.route.includes('/perps/position/KPEPE'))
+      ).toBe(true);
       unmount();
 
       // evaluateActivePerpsMarketRules prioritizes canonical market.coin exact/upper mids over lowercase rule alias

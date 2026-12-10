@@ -376,7 +376,9 @@ function stableRulesSignature(rules: AlertRule[]): string {
       cooldownSec: r.cooldownSec,
       expiresAt: r.expiresAt ?? null,
       snoozedUntilMs: r.snoozedUntilMs ?? null,
-      reactivatedAt: r.reactivatedAt ?? null
+      reactivatedAt: r.reactivatedAt ?? null,
+      clientRevision: r.clientRevision ?? null,
+      armRevision: r.armRevision ?? null
     }))
   );
 }
@@ -721,29 +723,54 @@ export function useAlertsCoordinator(): void {
     if (!eligible) {
       prevRuleSigRef.current = '';
       let optOutCancelled = false;
-      const optOutTask = remoteLifecycleChainRef.current.then(async () => {
-        if (optOutCancelled) return;
-        const currentRemoteState = useAlertsStore.getState().remoteSyncState;
-        if (snapshot.status === 'ready' && currentRemoteState.profileRegistered && currentRemoteState.deviceId) {
-          const deviceId = currentRemoteState.deviceId;
+      let retryTimer: ReturnType<typeof setTimeout> | undefined;
+      let retryDelay = 1_000;
+      const stillOptedOut = () =>
+        !optOutCancelled && !isRemoteAlertsEligible({ ...context, preferences: useAlertsStore.getState().preferences });
+      const removeRegistration = () => {
+        const optOutTask = remoteLifecycleChainRef.current.then(async () => {
+          if (!stillOptedOut() || snapshot.status !== 'ready') return;
+          const store = useAlertsStore.getState();
+          const { deviceId, pendingUnregisterDeviceId, profileRegistered } = store.remoteSyncState;
+          const targetDeviceId = pendingUnregisterDeviceId ?? (profileRegistered ? deviceId : undefined);
+          if (!targetDeviceId) return;
+          if (!pendingUnregisterDeviceId) {
+            store.setRemoteSyncState({ pendingUnregisterDeviceId: targetDeviceId });
+          }
+
           const unregistered = await sharedAlertsApiClient
-            .unregisterDevice(snapshot, deviceId, platform)
+            .unregisterDevice(snapshot, targetDeviceId, platform, undefined, stillOptedOut)
             .catch(() => false);
-          if (!unregistered) return;
-          prevRuleSigRef.current = '';
-          sharedAlertsApiClient.clearSession();
-          useAlertsStore.getState().setRemoteSyncState({
-            profileRegistered: false,
-            deviceId: undefined,
-            pushTokenHash: undefined,
-            lastSyncedPrivacyMode: undefined,
-            lastSyncedQuietHoursJson: undefined
-          });
-        }
-      });
-      remoteLifecycleChainRef.current = optOutTask.catch(() => undefined);
+          if (!unregistered) {
+            if (stillOptedOut()) {
+              retryTimer = setTimeout(removeRegistration, retryDelay);
+              retryDelay = Math.min(retryDelay * 2, 60_000);
+            }
+            return;
+          }
+
+          const latest = useAlertsStore.getState().remoteSyncState;
+          if (latest.pendingUnregisterDeviceId === targetDeviceId) {
+            store.setRemoteSyncState({ pendingUnregisterDeviceId: undefined });
+          }
+          if (latest.deviceId === targetDeviceId) {
+            prevRuleSigRef.current = '';
+            sharedAlertsApiClient.clearSession();
+            store.setRemoteSyncState({
+              profileRegistered: false,
+              deviceId: undefined,
+              pushTokenHash: undefined,
+              lastSyncedPrivacyMode: undefined,
+              lastSyncedQuietHoursJson: undefined
+            });
+          }
+        });
+        remoteLifecycleChainRef.current = optOutTask.catch(() => undefined);
+      };
+      removeRegistration();
       return () => {
         optOutCancelled = true;
+        clearTimeout(retryTimer);
       };
     }
 

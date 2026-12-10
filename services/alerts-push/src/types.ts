@@ -79,6 +79,9 @@ export interface RuleRecord {
   armed: number;
   last_fired_at: number | null;
   reactivated_at: number | null;
+  client_rev?: number | null;
+  arm_rev?: number | null;
+  client_updated_at?: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -87,6 +90,7 @@ export interface InboxEventRecord {
   event_id: string;
   profile_id: string;
   rule_id: string | null;
+  rule_arm_rev?: number | null;
   kind: string;
   category: string;
   severity: AlertSeverity;
@@ -109,5 +113,7 @@ export interface ValidatedRuleInput {
   expiresAt?: number;
   snoozedUntilMs?: number;
   reactivatedAt?: number;
+  clientRevision?: number;
+  armRevision?: number;
   updatedAt: number;
 }

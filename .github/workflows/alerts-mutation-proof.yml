@@ -11,14 +11,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - scope: cron
-            sha: 1c39859b0b61cb1023210be31b4985d01aa87c77
-            sources: services/alerts-push/src/evaluator.ts
+          - scope: worker-revisions
+            sha: 31869d656a78a0125212ad51c5bdbbad88ce8aed
+            sources: services/alerts-push/src/evaluator.ts services/alerts-push/src/router.ts services/alerts-push/src/validation.ts services/alerts-push/test/fake-d1.ts
             tests: services/alerts-push/test/worker.test.ts
-          - scope: consent
-            sha: 68d91051ce3622d268f35dd33b259492c1e529df
-            sources: src/lib/alerts/api-client.ts src/lib/alerts/store.ts src/lib/alerts/useAlertsCoordinator.ts
-            tests: src/lib/alerts/api-client.test.ts src/lib/alerts/store.test.ts src/lib/alerts/useAlertsCoordinator.test.tsx src/screens/alerts/__tests__/platform-permissions.test.ts
+          - scope: client-revisions
+            sha: 31869d656a78a0125212ad51c5bdbbad88ce8aed
+            sources: src/lib/alerts/api-client.ts src/lib/alerts/store.ts src/lib/alerts/dispatcher.ts src/lib/alerts/useAlertsCoordinator.ts src/screens/alerts/AlertsInboxTab.tsx src/screens/alerts/AlertsRulesTab.tsx src/screens/alerts/QuickAlertDrawer.tsx src/screens/alerts/rule-remote-actions.ts
+            tests: src/lib/alerts/api-client.test.ts src/lib/alerts/store.test.ts src/lib/alerts/dispatcher.test.ts src/lib/alerts/useAlertsCoordinator.test.tsx src/screens/alerts/__tests__/AlertsHub.test.tsx src/screens/alerts/__tests__/QuickAlertDrawer.test.tsx
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -49,7 +49,7 @@ jobs:
           curl --fail --silent --show-error --location -o "$proof_dir/mutate.sh" https://raw.githubusercontent.com/WiktorStarczewski/review-council/08c5012f9e8677fcddcfb49576816d792fceb328/plugins/review-council/scripts/rev-mutate.sh
           test "$(git hash-object "$proof_dir/mutate.sh")" = 59da0a5ae60eedb8d19f279c332b53df06d47314
           command="./node_modules/.bin/jest --ci --maxWorkers=2 --runTestsByPath $TESTS"
-          if [ "$SCOPE" = cron ]; then
+          if [ "$SCOPE" = worker-revisions ]; then
             command="./node_modules/.bin/tsc --noEmit -p services/alerts-push/tsconfig.json && ./node_modules/.bin/jest --ci --maxWorkers=2 --runTestsByPath $TESTS"
           fi
           bash "$proof_dir/mutate.sh" "$proof_dir" "$command" | tee "$RUNNER_TEMP/mutation.log"

@@ -3393,6 +3393,91 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(row.last_fired_at).toBeNull();
   });
 
+  describe('C-11: versioned alert rule mutations', () => {
+    const deviceId = 'dev_c11_target';
+    const ruleId = 'r_c11_target';
+    const rulePath = `/v1/rules/${ruleId}`;
+
+    async function setupRule(status = 'active', clientRevision = 1, armRevision = 1) {
+      const auth = await loginAs(makeIdentity(120));
+      const device = await req(
+        'PUT',
+        '/v1/devices',
+        { deviceId, platform: 'ios', privacyMode: 'private', e2eePublicKey: makeDeviceE2eeKeyPair().publicKeyB64Url },
+        auth.accessToken
+      );
+      expect(device.status).toBe(200);
+      const rule = {
+        id: ruleId,
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        status,
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+        updatedAt: nowMs - 1000,
+        clientRevision,
+        armRevision
+      };
+      const sendRule = (next: typeof rule) =>
+        req('PUT', '/v1/rules/sync', { deviceId, rules: [next] }, auth.accessToken);
+      expect((await sendRule(rule)).status).toBe(200);
+      const storedRule = () =>
+        d1.db
+          .prepare('SELECT status, snoozed_until FROM rules WHERE profile_id = ? AND rule_id = ?')
+          .get(auth.profileId, ruleId);
+      expect(storedRule()).toMatchObject({ status, snoozed_until: null });
+      return { auth, rule, sendRule, storedRule };
+    }
+
+    it('honors a newer explicit pause while the rule is snoozed despite client clock skew', async () => {
+      const { auth, rule, sendRule, storedRule } = await setupRule();
+      const snooze = await req(
+        'POST',
+        `${rulePath}/snooze`,
+        { durationMs: 60_000, clientRevision: 2 },
+        auth.accessToken
+      );
+      expect(snooze.status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'active', snoozed_until: nowMs + 60_000 });
+
+      const pause = await sendRule({ ...rule, status: 'paused', updatedAt: nowMs - 500, clientRevision: 3 });
+      expect(pause.status).toBe(200);
+      expect(storedRule()).toMatchObject({ status: 'paused' });
+      const afterSnooze = await evaluateActiveRules(
+        d1,
+        env,
+        { spotPrices: { BTC: { price: 110_000 } } },
+        nowMs + 61_000,
+        transports
+      );
+      expect(afterSnooze.triggered).toBe(0);
+    });
+
+    it.each([
+      { action: 'reactivate', body: { reactivatedAt: 20_000, armRevision: 2 } },
+      { action: 'snooze', body: { durationMs: 60_000 } }
+    ])('ignores delayed $action after a newer rule revision has paused the rule', async ({ action, body }) => {
+      const { auth, storedRule } = await setupRule('paused', 3, 2);
+      await req('POST', `${rulePath}/${action}`, { ...body, clientRevision: 2 }, auth.accessToken);
+      expect(storedRule()).toMatchObject({ status: 'paused', snoozed_until: null });
+    });
+
+    it('returns the fired arm revision with the inbox event', async () => {
+      const { auth } = await setupRule('active', 4, 3);
+      const evaluation = await evaluateActiveRules(
+        d1,
+        env,
+        { spotPrices: { BTC: { price: 110_000 } } },
+        nowMs + 1000,
+        transports
+      );
+      expect(evaluation.triggered).toBe(1);
+      const inbox = await req('GET', `/v1/inbox?deviceId=${deviceId}`, undefined, auth.accessToken);
+      expect(inbox.status).toBe(200);
+      expect(inbox.json.items).toEqual([expect.objectContaining({ ruleId, ruleArmRev: 3 })]);
+    });
+  });
+
   it('C-08: isolates perps_margin_health delivery keys by network and matches Kraken USD pairs strictly', async () => {
     const id = makeIdentity(120);
     const auth = await loginAs(id);

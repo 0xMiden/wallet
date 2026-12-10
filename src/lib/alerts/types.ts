@@ -143,6 +143,9 @@ export interface AlertRuleBase<K extends AlertRuleKind = AlertRuleKind> {
   lastEvaluatedAt?: number;
   lastObservedPrice?: number;
   reactivatedAt?: number;
+  clientRevision?: number;
+  armRevision?: number;
+  editedAt?: number;
   triggerCount: number;
   createdAt: number;
   updatedAt: number;
@@ -164,6 +167,7 @@ export interface AlertInboxItem {
   notificationId: number;
   dedupKey: string;
   ruleId?: string;
+  ruleArmRev?: number;
   kind: AlertInboxKind;
   category: AlertCategory;
   severity: AlertSeverity;
