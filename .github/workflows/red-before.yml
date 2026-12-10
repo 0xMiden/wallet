@@ -1,5 +1,5 @@
 name: Red-before tests
-run-name: Red-before (${{ 'red' }}) ${{ '70a4f464ed9252013df44121b8e8e6a6b45dde38' }}
+run-name: Red-before (${{ 'red' }}) ${{ 'f5bb208e603cfa9c17942a000291375c132b6591' }}
 
 # Runs named Jest test files at one exact commit and checks the outcome against
 # what the caller expects. It exists so a regression test pushed in its own
@@ -45,7 +45,7 @@ jobs:
       - name: Validate inputs
         id: validate
         env:
-          SHA: ${{ '70a4f464ed9252013df44121b8e8e6a6b45dde38' }}
+          SHA: ${{ 'f5bb208e603cfa9c17942a000291375c132b6591' }}
           TESTS: ${{ 'src/app/pages/Explore.test.tsx src/app/pages/TokenDetail.test.tsx src/app/pages/TokenDetailPosition.test.tsx' }}
           PATTERN: ${{ '' }}
           FAILING: ${{ 'Explore hidden assets applies the Home balance privacy preference to note and faucet prompts' }}
@@ -79,7 +79,7 @@ jobs:
       - name: Confirm the commit is on the dispatched branch
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ '70a4f464ed9252013df44121b8e8e6a6b45dde38' }}
+          SHA: ${{ 'f5bb208e603cfa9c17942a000291375c132b6591' }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -90,12 +90,12 @@ jobs:
       - name: Check out the tested commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ '70a4f464ed9252013df44121b8e8e6a6b45dde38' }}
+          ref: ${{ 'f5bb208e603cfa9c17942a000291375c132b6591' }}
           persist-credentials: false
 
       - name: Confirm the checked-out commit
         env:
-          SHA: ${{ '70a4f464ed9252013df44121b8e8e6a6b45dde38' }}
+          SHA: ${{ 'f5bb208e603cfa9c17942a000291375c132b6591' }}
           TESTS: ${{ 'src/app/pages/Explore.test.tsx src/app/pages/TokenDetail.test.tsx src/app/pages/TokenDetailPosition.test.tsx' }}
         run: |
           set -euo pipefail
@@ -190,7 +190,7 @@ jobs:
       - name: Check the outcome
         env:
           EXPECT: ${{ 'red' }}
-          SHA: ${{ '70a4f464ed9252013df44121b8e8e6a6b45dde38' }}
+          SHA: ${{ 'f5bb208e603cfa9c17942a000291375c132b6591' }}
           TESTS: ${{ 'src/app/pages/Explore.test.tsx src/app/pages/TokenDetail.test.tsx src/app/pages/TokenDetailPosition.test.tsx' }}
           FAILING: ${{ 'Explore hidden assets applies the Home balance privacy preference to note and faucet prompts' }}
         run: |
@@ -248,7 +248,7 @@ jobs:
         if: always() && steps.validate.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: red-before-${{ '70a4f464ed9252013df44121b8e8e6a6b45dde38' }}-${{ github.run_attempt }}
+          name: red-before-${{ 'f5bb208e603cfa9c17942a000291375c132b6591' }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/jest.json
             ${{ runner.temp }}/jest.log
