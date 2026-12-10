@@ -113,6 +113,23 @@ describe('markets selectors', () => {
     expect(formatPerpsFundingRate('0')).toEqual({ label: '0.0000%/1h', tone: 'neutral' });
   });
 
+  it('offers only verified Spot destinations when related ticker keywords overlap', () => {
+    const trusted = SPOT[0]!;
+    const unverified = { ...trusted, tokenId: 'unverified-eth', canonicalTokenId: 'unverified-eth', verified: false };
+    expect(
+      selectRelatedMarkets(
+        { kind: 'perps', id: 'ETH' },
+        {
+          spot: [unverified, trusted],
+          perps: PERPS,
+          predictions: PREDICTIONS,
+          perpsAvailable: true,
+          predictionsAvailable: false
+        }
+      ).map(item => item.id)
+    ).toEqual([trusted.tokenId]);
+  });
+
   it('filters geo-restricted venues out of search, movers, related links, and starter watchlists', () => {
     const searchAll = selectUnifiedSearchResults('eth', {
       spot: SPOT,
