@@ -28,7 +28,6 @@ import {
 } from 'app/layouts/page-active';
 import { announceFooterMounted } from 'app/pages/Browser/peek-footer';
 import { BottomNav, BottomNavItem, SegmentedActionBar } from 'components/ui';
-import { HeaderRule } from 'components/ui/HeaderRule';
 import { usePreset } from 'lib/animation';
 import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
 import { isSwapEnabled } from 'lib/feature-flags';
@@ -401,7 +400,6 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
         data-home-actions="true"
       >
         <SegmentedActionBar items={actionItems} activeId={activeAction} onChange={handleActionChange} />
-        <HeaderRule className="mx-4" />
       </div>
       <div className="flex-1 min-h-0 flex flex-col">
         <HomePanes />

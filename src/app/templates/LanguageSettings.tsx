@@ -148,7 +148,7 @@ const LanguageSettings: FC = () => {
                   // Explicit stack without system-ui: on iOS WKWebView, system-ui/-apple-system
                   // swallow per-glyph fallback so CJK names (日本語, 한국어, 中文) render as
                   // missing-glyph boxes; falling straight to sans-serif renders them.
-                  <span lang={bcp47} style={{ fontFamily: "'Nunito', sans-serif" }}>
+                  <span lang={bcp47} style={{ fontFamily: "'Allo', 'Nunito', sans-serif" }}>
                     {label}
                   </span>
                 }

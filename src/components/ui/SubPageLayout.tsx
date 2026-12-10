@@ -182,6 +182,8 @@ export interface SubPageSectionProps {
    * off for a section whose content carries its own surface — that label stays the 13px one.
    */
   icon?: React.ReactNode;
+  /** Colours of the glyph's circle (`SectionHeader`'s `iconClassName`). */
+  iconClassName?: string;
   /** A `muted` paragraph under the label, above the section's content (`text-body`). */
   description?: React.ReactNode;
   /** `muted` secondary copy under the content, such as what a toggle above it does (`text-body-sm`). */
@@ -205,6 +207,7 @@ export const SubPageSection: React.FC<SubPageSectionProps> = ({
   titleAs,
   titleSize,
   icon,
+  iconClassName,
   description,
   footnote,
   children,
@@ -217,7 +220,13 @@ export const SubPageSection: React.FC<SubPageSectionProps> = ({
   return (
     <section data-testid={dataTestId} className={cn('flex flex-col', className)}>
       {title && (
-        <SectionHeader as={titleAs} size={icon ? 'lg' : titleSize} icon={icon} className={inset}>
+        <SectionHeader
+          as={titleAs}
+          size={icon ? 'lg' : titleSize}
+          icon={icon}
+          iconClassName={iconClassName}
+          className={inset}
+        >
           {title}
         </SectionHeader>
       )}

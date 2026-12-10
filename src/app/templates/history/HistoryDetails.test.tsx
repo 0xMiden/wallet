@@ -721,38 +721,38 @@ describe('HistoryDetails', () => {
     {
       label: 'consume (plain receive)',
       type: 'consume',
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'secondary', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'secondary', to: 'none' }
     },
     {
       label: 'consume (epoch)',
       type: 'consume',
       bridgeInProvider: 'epoch',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'consume (agglayer)',
       type: 'consume',
       bridgeInProvider: 'agglayer',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'consume (usdcx)',
       type: 'consume',
       bridgeInProvider: 'usdcx',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'consume (near-intents with 1Click)',
       type: 'consume',
       bridgeInProvider: 'near-intents',
       hasOneClick: true,
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'none' }
     },
     {
       label: 'consume (near-intents without 1Click)',
       type: 'consume',
       bridgeInProvider: 'near-intents',
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'execute',
@@ -800,38 +800,38 @@ describe('HistoryDetails', () => {
     {
       label: 'bridged-receive (legacy undefined provider)',
       type: 'bridged-receive',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (epoch)',
       type: 'bridged-receive',
       bridgeInProvider: 'epoch',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (agglayer)',
       type: 'bridged-receive',
       bridgeInProvider: 'agglayer',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (usdcx)',
       type: 'bridged-receive',
       bridgeInProvider: 'usdcx',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (near-intents with 1Click)',
       type: 'bridged-receive',
       bridgeInProvider: 'near-intents',
       hasOneClick: true,
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (near-intents without 1Click)',
       type: 'bridged-receive',
       bridgeInProvider: 'near-intents',
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'earn-deposit',
@@ -2899,7 +2899,8 @@ describe('HistoryDetails', () => {
         'data-address',
         'acct-B'
       );
-      expect(rowByLabel('to')!.querySelector('[data-testid="address-chip"]')).toHaveAttribute('data-address', 'acct-A');
+      // A receive lands in the open account, so it shows no To row.
+      expect(rowByLabel('to')).toBeUndefined();
 
       // No external tx id row.
       expect(rowByLabel('txIdLabel')).toBeUndefined();
@@ -5375,7 +5376,7 @@ describe('HistoryDetails', () => {
       // From = the EVM source address (Sepolia link), to = our Miden account.
       const fromRow = rowByLabel('from');
       expect(fromRow?.textContent).toContain('0xffffffffffffffffffffffffffffffffffffffff');
-      expect(rowByLabel('to')?.textContent).toContain('you (Mine)');
+      expect(rowByLabel('to')).toBeUndefined();
 
       // Inbound bridge details card: Fast route, EVM tx hash, note still pending.
       expect(screen.getByText('fastRouteLabel')).toBeInTheDocument();
@@ -5637,7 +5638,7 @@ describe('HistoryDetails', () => {
         'href',
         'https://sepolia.etherscan.io/address/0xold-owner'
       );
-      expect(rowByLabel('to')?.textContent).toBe('you (Mine)');
+      expect(rowByLabel('to')).toBeUndefined();
       expect(rowByLabel('route')?.textContent).toBe('fastRouteLabel');
       expect(screen.getByText('0xold-evm-hash').closest('a')).toHaveAttribute(
         'href',

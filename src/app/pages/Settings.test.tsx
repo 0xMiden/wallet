@@ -559,15 +559,22 @@ describe('Settings page - root menu (non-guardian)', () => {
     screen.getAllByTestId(/^row-/).forEach(r => expect(r).toHaveAttribute('data-chevron', 'true'));
   });
 
-  it('shows each group header with its coloured glyph in a 32px circle', () => {
+  it('shows each group header with its white glyph on a tinted 32px circle', () => {
     render(<Settings tabSlug={null} />);
 
-    ['preferences', 'security', 'developer', 'about'].forEach(key => {
+    const tints: Record<string, string> = {
+      preferences: 'bg-tx-sent',
+      security: 'bg-tx-received',
+      developer: 'bg-tx-earn',
+      about: 'bg-tx-swap'
+    };
+    Object.entries(tints).forEach(([key, tint]) => {
       const heading = screen.getByRole('heading', { level: 2, name: key });
       // The icon circle is `heading`'s sibling, both under the icon+label wrapper.
       const glyphCircle = heading.previousElementSibling;
       expect(glyphCircle).toHaveAttribute('aria-hidden', 'true');
-      expect(glyphCircle).toHaveClass('h-8', 'w-8', 'rounded-full', 'bg-fill');
+      expect(glyphCircle).toHaveClass('h-8', 'w-8', 'rounded-full', tint);
+      expect(glyphCircle).not.toHaveClass('bg-fill');
       expect(glyphCircle?.querySelector('svg')).toBeInTheDocument();
     });
   });

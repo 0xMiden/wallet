@@ -20,6 +20,8 @@ import type { ActivityView } from 'lib/settings/constants';
 import { beginFlow, FlowHandle } from 'lib/telemetry';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
 
+import { SHOW_VIEW_SWITCHER } from './activity-view-switcher';
+
 type AllHistoryProps = {
   programId?: string | null;
 };
@@ -140,7 +142,8 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   const savedView = useActivityView();
   // A link's request shows the List for that visit without changing the saved view. Switching to the
   // Activity tab from another tab goes to `/history`, which asks for nothing.
-  const view: ActivityView = listAsked ? 'list' : savedView;
+  // While the view switcher is hidden, the feed is the only view: a saved Groups view would have no way out.
+  const view: ActivityView = !SHOW_VIEW_SWITCHER || listAsked ? 'list' : savedView;
   // The filter on screen: the one the location names, read directly so a link's first frame already
   // shows it (the effect above lands a render later); the kept choice otherwise.
   const shownFilter = linkedFilter ?? filter;
@@ -179,14 +182,16 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
               active={searchOpen}
               onClick={toggleSearch}
             />
-            <TabHeaderAction
-              ref={menuAnchorRef}
-              label={t('activityViewOptions')}
-              icon={IconName.List}
-              active={menuOpen}
-              onClick={() => setMenuOpen(open => !open)}
-              data-testid="activity-view-button"
-            />
+            {SHOW_VIEW_SWITCHER && (
+              <TabHeaderAction
+                ref={menuAnchorRef}
+                label={t('activityViewOptions')}
+                icon={IconName.List}
+                active={menuOpen}
+                onClick={() => setMenuOpen(open => !open)}
+                data-testid="activity-view-button"
+              />
+            )}
           </>
         }
         // The filter row belongs to the feed. The Groups view rolls the history up by counterparty,

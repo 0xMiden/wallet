@@ -329,7 +329,7 @@ describe('Unlock — extension password form', () => {
     const { container } = await renderUnlock();
 
     expect(screen.getByTestId('unlock-password')).toBeInTheDocument();
-    expect(screen.getByText('enterYourPassword')).toBeInTheDocument();
+    expect(screen.getByText('unlockWelcomeBack')).toBeInTheDocument();
     // Hardware unlock helpers must never be touched in the extension path.
     expect(mockBioHasKey).not.toHaveBeenCalled();
     expect(mockDesktopHasKey).not.toHaveBeenCalled();
@@ -729,12 +729,11 @@ describe('Unlock — extension password form', () => {
     const input = container.querySelector('#unlock-password') as HTMLInputElement;
     expect(input.getAttribute('type')).toBe('password');
 
-    const eyeButton = screen.getByTestId('input-icon').querySelector('button') as HTMLButtonElement;
-    fireEvent.click(eyeButton);
+    fireEvent.click(screen.getByRole('button', { name: 'showPassword' }));
     expect((container.querySelector('#unlock-password') as HTMLInputElement).getAttribute('type')).toBe('text');
     expect(screen.getByTestId('icon')).toHaveAttribute('data-name', 'EyeOff');
 
-    fireEvent.click(eyeButton);
+    fireEvent.click(screen.getByRole('button', { name: 'hidePassword' }));
     expect((container.querySelector('#unlock-password') as HTMLInputElement).getAttribute('type')).toBe('password');
     expect(screen.getByTestId('icon')).toHaveAttribute('data-name', 'Eye');
   });

@@ -47,6 +47,11 @@ export interface PromptCardProps {
   icon?: IconName;
   /** The icon on a solid accent bubble in white, for a card that carries a brand mark. */
   solidIcon?: boolean;
+  /**
+   * `outline` (default), or `chunky`: the card stands on a solid edge and sinks onto it when pressed,
+   * like Home's Deposit and Withdraw keys above the Arcade card.
+   */
+  surface?: 'outline' | 'chunky';
   hero?: PromptCardHero;
   /**
    * The card action. Keyboard focus stays in the card when this swaps in a hero only
@@ -201,6 +206,7 @@ export const PromptCard: FC<PromptCardProps> = ({
   bodyValue,
   icon,
   solidIcon = false,
+  surface = 'outline',
   variant = 'default',
   hero,
   onClick,
@@ -317,7 +323,7 @@ export const PromptCard: FC<PromptCardProps> = ({
   return (
     // `outline`, like Activity's rows: a single actionable card that has to separate itself where it
     // sits on the page, not a grey block on the home page.
-    <Card asChild surface="outline" padding="none" className={look.card}>
+    <Card asChild surface={surface} padding="none" className={look.card}>
       <div
         ref={containerRef}
         data-testid={testId}

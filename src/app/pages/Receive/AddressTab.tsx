@@ -87,7 +87,7 @@ interface ReceiveActionTileProps {
   'data-testid'?: string;
 }
 
-/** One of the Receive actions: an outlined tile, the glyph in the Receive tint centred over the label and its caption. */
+/** One of the Receive actions: a chunky tile on its edge, the glyph in the Receive tint centred over the label and its caption. */
 const ReceiveActionTile: React.FC<ReceiveActionTileProps> = ({
   buttonRef,
   icon,
@@ -102,7 +102,7 @@ const ReceiveActionTile: React.FC<ReceiveActionTileProps> = ({
   return (
     <Card
       asChild
-      surface="outline"
+      surface="chunky"
       pressable
       className="flex min-w-0 flex-1 flex-col items-center gap-2.5 text-center disabled:cursor-default disabled:opacity-50"
     >
@@ -390,7 +390,7 @@ export const AddressTab: React.FC<AddressTabProps> = ({
         </div>
 
         <div className="mt-2 flex shrink-0 flex-col gap-2">
-          <div className="flex gap-2.5" data-testid="receive-actions">
+          <div className="flex gap-3 pb-1.5" data-testid="receive-actions">
             <ReceiveActionTile
               icon={IconName.Share}
               title={t('share')}

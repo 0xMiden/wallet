@@ -106,7 +106,7 @@ const GeneralSettings: FC = () => {
 
   return (
     <SubPageLayout data-testid="general-settings">
-      <SubPageSection title={t('preferences')} icon={<GroupPreferencesIcon />}>
+      <SubPageSection title={t('preferences')} icon={<GroupPreferencesIcon />} iconClassName="bg-tx-sent">
         <ListGroup surface="plain">
           <ListRow
             title={t('theme')}

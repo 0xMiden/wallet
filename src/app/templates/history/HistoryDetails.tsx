@@ -332,7 +332,8 @@ const receiveSectionPolicy = (entry: IHistoryEntry): HistoryDetailsSectionPolicy
     inboundBridge: isInboundBridge,
     oneClick: hasOneClick,
     from: isInboundBridge || isNearIntents ? 'none' : 'secondary',
-    to: 'account'
+    // A receive always lands in the account the details are open on, so a To row only repeats it.
+    to: 'none'
   };
 };
 

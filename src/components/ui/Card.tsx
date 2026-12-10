@@ -23,7 +23,13 @@ const cardVariants = cva('rounded-2xl text-left', {
     surface: {
       fill: 'bg-fill',
       // On `page` with a hairline edge: Activity's rows and pending transfers.
-      outline: outlineSurfaceClassName
+      outline: outlineSurfaceClassName,
+      // On `page`, standing on a solid edge that it sinks onto when pressed: Home's Deposit and Withdraw.
+      chunky: [
+        'bg-page shadow-chunky transition-[translate,box-shadow,background-color] duration-150 ease-hover',
+        'active:translate-y-1 active:shadow-chunky-pressed',
+        'disabled:active:translate-y-0 disabled:active:shadow-chunky'
+      ]
     },
     padding: {
       none: '',
@@ -122,7 +128,10 @@ export interface CardButtonProps extends Omit<
   React.ButtonHTMLAttributes<HTMLButtonElement>,
   FramerConflictingHandlers
 > {
-  /** `fill` (default), or `outline`: a hairline edge on `page` (Earn's position cards and vault rows). */
+  /**
+   * `fill` (default), `outline`: a hairline edge on `page` (Earn's position cards and vault rows), or
+   * `chunky`: a key that stands on a solid edge and sinks onto it when pressed (Home's Deposit and Withdraw).
+   */
   surface?: CardSurface;
   padding?: CardPadding;
   /** Layout only (margins, width, flex). */

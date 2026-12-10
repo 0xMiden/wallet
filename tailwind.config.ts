@@ -261,6 +261,11 @@ export default {
         // state; theme-aware through the CSS vars.
         raised: 'var(--ds-shadow-raised)',
         'raised-pressed': 'var(--ds-shadow-raised-pressed)',
+        // A chunky key that stands on a solid edge and sinks onto it when pressed.
+        chunky: 'var(--ds-shadow-chunky)',
+        'chunky-pressed': 'var(--ds-shadow-chunky-pressed)',
+        'chunky-accent': 'var(--ds-shadow-chunky-accent)',
+        'chunky-accent-pressed': 'var(--ds-shadow-chunky-accent-pressed)',
         outline: isDevnet ? '0 0 0 3px rgba(114, 134, 160, 0.5)' : '0 0 0 3px rgba(231, 117, 55, 0.5)'
       },
       // Custom border radius

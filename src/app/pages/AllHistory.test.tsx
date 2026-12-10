@@ -9,6 +9,9 @@ import { navigate } from 'lib/woozie';
 
 import AllHistory from './AllHistory';
 
+// The switcher is hidden in the app for now; these tests keep its behaviour covered for when it returns.
+jest.mock('./activity-view-switcher', () => ({ SHOW_VIEW_SWITCHER: true }));
+
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));

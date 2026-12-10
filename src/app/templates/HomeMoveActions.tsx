@@ -14,7 +14,7 @@ interface MoveTileProps {
   icon: IconName;
   title: string;
   hint: string;
-  /** The tint behind the glyph and the glyph's ink: Receive's green for money in, Send's blue for money out. */
+  /** The circle's solid colour and the white glyph on it: Receive's green for money in, Send's blue for money out. */
   tone: string;
   onClick: () => void;
   disabled?: boolean;
@@ -23,7 +23,7 @@ interface MoveTileProps {
 
 const MoveTile: React.FC<MoveTileProps> = ({ icon, title, hint, tone, onClick, disabled, ...rest }) => (
   <CardButton
-    surface="outline"
+    surface="chunky"
     padding="row"
     onClick={onClick}
     disabled={disabled}
@@ -54,13 +54,13 @@ export const HomeMoveActions: React.FC = () => {
   const bridgeInOnNetwork = isBridgeInOfferedOnNetwork(hasDocument, bridgeIn);
 
   return (
-    <div className="flex gap-2" data-testid="home-move-actions">
+    <div className="flex gap-3 pb-1.5" data-testid="home-move-actions">
       {bridgeInOnNetwork && (
         <MoveTile
           icon={IconName.BridgeIn}
           title={t('homeDeposit')}
           hint={t('homeDepositHint')}
-          tone="bg-accent-receive-tint text-accent-receive"
+          tone="bg-tx-received text-pure-white"
           onClick={() => navigate('/bridge/deposit')}
           disabled={isFeatureBlocked(bridgeIn)}
           data-testid="home-deposit"
@@ -70,7 +70,7 @@ export const HomeMoveActions: React.FC = () => {
         icon={IconName.BridgeOut}
         title={t('withdraw')}
         hint={t('homeWithdrawHint')}
-        tone="bg-accent-send-tint text-accent-send"
+        tone="bg-tx-sent text-pure-white"
         onClick={() => navigate('/send')}
         data-testid="home-withdraw"
       />

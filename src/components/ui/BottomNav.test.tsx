@@ -577,27 +577,25 @@ describe('BottomNav — four destinations', () => {
     expect(buttons.filter(b => b.hasAttribute('aria-current'))).toEqual([getTab('Settings')]);
   });
 
-  it('fades mobile labels without changing the buttons or the active highlight', () => {
+  it('draws no labels in any presentation and keeps the buttons and the active highlight', () => {
     const onChange = jest.fn();
     const { container, rerender } = render(
       <BottomNav items={fourItems} activeId="activity" onChange={onChange} presentation="expanded" />
     );
     const activity = getTab('Activity');
     const highlight = bubbleOf(container);
-    expect(screen.getByText('Activity')).not.toHaveClass('opacity-0');
+    expect(screen.queryByText('Activity')).toBeNull();
     const nav = screen.getByRole('navigation');
     const opaqueFallback = ['contrast-more:bg-app-bg', '[@media(prefers-reduced-transparency:reduce)]:bg-app-bg'];
     expect(nav).toHaveClass('p-1', ...opaqueFallback);
     expect(nav).not.toHaveClass('p-0.5');
     expect(nav).not.toHaveClass('mt-1');
-    expect(iconOf(activity)).toHaveClass('-translate-y-1.5');
 
     rerender(<BottomNav items={fourItems} activeId="activity" onChange={onChange} presentation="condensed" />);
 
     expect(nav).toHaveClass('p-0.5', 'mt-1', ...opaqueFallback);
     for (const className of ['p-1', 'mb-1', 'my-1']) expect(nav).not.toHaveClass(className);
-    expect(iconOf(activity)).not.toHaveClass('-translate-y-1.5');
-    expect(screen.getByText('Activity')).toHaveClass('opacity-0');
+    expect(screen.queryByText('Activity')).toBeNull();
     expect(getTab('Activity')).toBe(activity);
     expect(activity).toHaveClass('h-12', 'w-16');
     expect(activity).toHaveAttribute('aria-current', 'page');
@@ -611,7 +609,6 @@ describe('BottomNav — four destinations', () => {
       expect(nav).not.toHaveClass(className);
     }
     expect(iconOf(getTab('Activity'))).not.toHaveClass('-translate-y-1.5');
-    expect(iconOf(getTab('Activity'))).not.toHaveClass('motion-safe:transition-transform');
     expect(screen.queryByText('Activity')).toBeNull();
   });
 });

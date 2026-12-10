@@ -163,8 +163,10 @@ type Tab = {
 
 type TabGroup = {
   titleI18nKey: string;
-  /** The group's coloured 16px glyph, shown in a `SectionHeader`'s 32px circle. */
+  /** The group's white 16px glyph, shown on its tinted 32px circle in a `SectionHeader`. */
   Icon: ImportedSVGComponent;
+  /** The circle's solid tint: the Activity icon family's colour for a white glyph. */
+  iconTint: string;
   tabs: Tab[];
 };
 
@@ -172,6 +174,7 @@ const TAB_GROUPS: TabGroup[] = [
   {
     titleI18nKey: 'preferences',
     Icon: GroupPreferencesIcon,
+    iconTint: 'bg-tx-sent',
     tabs: [
       {
         slug: 'general-settings',
@@ -203,6 +206,7 @@ const TAB_GROUPS: TabGroup[] = [
   {
     titleI18nKey: 'security',
     Icon: GroupSecurityIcon,
+    iconTint: 'bg-tx-received',
     tabs: [
       {
         // One section for the phrase, like Keys: the reveal and the removal are
@@ -278,6 +282,7 @@ const TAB_GROUPS: TabGroup[] = [
   {
     titleI18nKey: 'developer',
     Icon: GroupDeveloperIcon,
+    iconTint: 'bg-tx-earn',
     tabs: [
       {
         slug: 'advanced-settings',
@@ -298,6 +303,7 @@ const TAB_GROUPS: TabGroup[] = [
   {
     titleI18nKey: 'about',
     Icon: GroupAboutIcon,
+    iconTint: 'bg-tx-swap',
     tabs: [
       {
         slug: PRIVACY_POLICY_URL,
@@ -612,7 +618,7 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
           {/* h2: the only heading above these is the page title the header
                     renders as h1. `lg` + the group's own coloured glyph: these are
                     page-level section titles, not the plain 13px list-group label. */}
-          <SectionHeader size="lg" icon={<group.Icon />} className="px-0">
+          <SectionHeader size="lg" icon={<group.Icon />} iconClassName={group.iconTint} className="px-0">
             {t(group.titleI18nKey)}
           </SectionHeader>
           <ListGroup surface="plain">{group.tabs.map(renderRow)}</ListGroup>

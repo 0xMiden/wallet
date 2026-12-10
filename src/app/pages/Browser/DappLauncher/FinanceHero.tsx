@@ -153,7 +153,7 @@ export const FinanceHero: FC<FinanceHeroProps> = ({ items }) => {
       {/* Both lines are sized from the hero's own width (the wallet pane), so they keep their proportion
           to the page on any phone and stop growing where the pane stops, on desktop and the full-page
           extension; a string's own line break is kept. A longer translation wraps instead of overflowing. */}
-      <h2 className="mt-3 px-4 text-hero-name text-[length:calc(6.75cqw-0.5px)] leading-[1.2] tracking-[-1px] whitespace-pre-line text-ink">
+      <h2 className="mt-3 px-4 text-hero-name text-[length:calc(7.4cqw-0.5px)] leading-[1.2] tracking-[-1px] whitespace-pre-line text-ink">
         {t('exploreFinanceHeroTitle')}
       </h2>
       <p className="mt-1 px-4 text-body-sm text-[length:calc(4.26cqw-1.6px)] leading-[1.35] font-extrabold text-muted">
