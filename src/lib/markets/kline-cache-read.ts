@@ -13,6 +13,7 @@ import { isRecord } from 'lib/update/guards';
 const STORAGE_KEY = 'display_klines_v1';
 const MAX_POINTS = 1_000;
 const EMPTY_SPARKLINES_MAP = new Map<string, KlineSeries>();
+const validatedSeries = new WeakMap<object, KlineSeries | null>();
 
 function mapsEqualByReference(a: Map<string, KlineSeries>, b: Map<string, KlineSeries>): boolean {
   if (a === b) return true;
@@ -24,7 +25,6 @@ function mapsEqualByReference(a: Map<string, KlineSeries>, b: Map<string, KlineS
 }
 
 interface SavedSeries {
-  requestedAt: number;
   fetchedAt: number;
   series: KlineSeries;
 }
@@ -56,16 +56,36 @@ function validSeries(value: unknown): value is KlineSeries {
   });
 }
 
-function parseSavedSeries(record: unknown, now: number): SavedSeries | undefined {
-  if (!isRecord(record) || !finiteNumber(record.fetchedAt) || record.fetchedAt > now) return undefined;
-  const requestedAt = record.requestedAt ?? record.fetchedAt;
-  if (!finiteNumber(requestedAt) || requestedAt > record.fetchedAt) return undefined;
-  const rawSeries = record.series;
-  if (!validSeries(rawSeries)) return undefined;
-  const firstFuture = rawSeries.points.findIndex(point => point.time > now);
+function parseSavedSeries(
+  record: unknown,
+  now: number,
+  trackDeadline: (time: number) => void
+): SavedSeries | undefined {
+  if (!isRecord(record) || !finiteNumber(record.fetchedAt)) return undefined;
+  const fetchedAt = record.fetchedAt;
+  const expiresAt = fetchedAt + DISPLAY_QUOTE_MAX_AGE_MS + 1;
+  if (expiresAt <= now) return undefined;
+  const requestedAt = record.requestedAt ?? fetchedAt;
+  if (!finiteNumber(requestedAt) || requestedAt > fetchedAt) return undefined;
+  if (fetchedAt > now) {
+    trackDeadline(fetchedAt);
+    return undefined;
+  }
+
+  let series = validatedSeries.get(record);
+  if (series === undefined) {
+    const rawSeries = record.series;
+    series = validSeries(rawSeries) ? rawSeries : null;
+    validatedSeries.set(record, series);
+  }
+  if (!series) return undefined;
+  if (series.points.at(-1)!.time <= now) return { fetchedAt, series };
+
+  const firstFuture = series.points.findIndex(point => point.time > now);
+  const futureAt = series.points[firstFuture]!.time;
+  if (futureAt < expiresAt) trackDeadline(futureAt);
   if (firstFuture === 0) return undefined;
-  const series = firstFuture < 0 ? rawSeries : { ...rawSeries, points: rawSeries.points.slice(0, firstFuture) };
-  return { requestedAt, fetchedAt: record.fetchedAt, series };
+  return { fetchedAt, series: { ...series, points: series.points.slice(0, firstFuture) } };
 }
 
 function cacheKey(symbol: string, provider: PriceProvider | undefined): string {
@@ -75,13 +95,14 @@ function cacheKey(symbol: string, provider: PriceProvider | undefined): string {
 function selectSavedSeries(
   stored: Record<string, unknown>,
   { symbol, provider }: RequestedSymbol,
-  now: number
+  now: number,
+  trackDeadline: (time: number) => void
 ): SavedSeries | undefined {
-  if (provider) return parseSavedSeries(stored[cacheKey(symbol, provider)], now);
+  if (provider) return parseSavedSeries(stored[cacheKey(symbol, provider)], now, trackDeadline);
 
-  let newest = parseSavedSeries(stored[cacheKey(symbol, undefined)], now);
+  let newest = parseSavedSeries(stored[cacheKey(symbol, undefined)], now, trackDeadline);
   for (const candidateProvider of PRICE_PROVIDERS) {
-    const candidate = parseSavedSeries(stored[cacheKey(symbol, candidateProvider)], now);
+    const candidate = parseSavedSeries(stored[cacheKey(symbol, candidateProvider)], now, trackDeadline);
     if (candidate && (!newest || candidate.fetchedAt > newest.fetchedAt)) newest = candidate;
   }
   return newest;
@@ -117,19 +138,20 @@ export function useCachedSpotSparklines(
 
   const now = Date.now();
   const visible = new Map<string, KlineSeries>();
-  let nextExpiry = Infinity;
+  let nextDeadline = Infinity;
+  const trackDeadline = (time: number) => {
+    nextDeadline = Math.min(nextDeadline, time);
+  };
   if (isRecord(data)) {
     for (const request of requestedBySymbol.values()) {
-      const record = selectSavedSeries(data, request, now);
+      const record = selectSavedSeries(data, request, now, trackDeadline);
       if (!record) continue;
-      const expiresAt = record.fetchedAt + DISPLAY_QUOTE_MAX_AGE_MS + 1;
-      if (expiresAt <= now) continue;
-      nextExpiry = Math.min(nextExpiry, expiresAt);
+      trackDeadline(record.fetchedAt + DISPLAY_QUOTE_MAX_AGE_MS + 1);
       const previous = prevMapRef.current?.get(request.symbol);
       visible.set(request.symbol, previous && isEqual(previous, record.series) ? previous : record.series);
     }
   }
-  useQuoteClock(Number.isFinite(nextExpiry) ? nextExpiry : undefined);
+  useQuoteClock(Number.isFinite(nextDeadline) ? nextDeadline : undefined);
   if (requestedBySymbol.size === 0) {
     prevMapRef.current = undefined;
     return undefined;
