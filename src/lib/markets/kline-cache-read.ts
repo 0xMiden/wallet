@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+
 import { fetchFromStorage } from 'lib/miden/front/storage';
 import type { KlineSeries, TokenPrices } from 'lib/prices/binance';
 import { DISPLAY_QUOTE_MAX_AGE_MS } from 'lib/prices/display-feed';
@@ -8,6 +10,16 @@ import { isRecord } from 'lib/update/guards';
 
 const STORAGE_KEY = 'display_klines_v1';
 const MAX_POINTS = 1_000;
+const EMPTY_SPARKLINES_MAP = new Map<string, KlineSeries>();
+
+function mapsEqualByReference(a: Map<string, KlineSeries>, b: Map<string, KlineSeries>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [key, series] of a) {
+    if (b.get(key) !== series) return false;
+  }
+  return true;
+}
 
 interface SavedSeries {
   requestedAt: number;
@@ -93,6 +105,7 @@ export function useCachedSpotSparklines(
   symbols: readonly string[],
   quotes?: TokenPrices
 ): Map<string, KlineSeries> | undefined {
+  const prevMapRef = useRef<Map<string, KlineSeries> | undefined>(undefined);
   const requestedBySymbol = new Map<string, RequestedSymbol>();
   for (const symbol of symbols) {
     if (!/^[A-Z0-9]{1,30}$/.test(symbol) || requestedBySymbol.has(symbol)) continue;
@@ -123,7 +136,19 @@ export function useCachedSpotSparklines(
     visible.set(symbol, record.series);
   }
   useQuoteClock(Number.isFinite(nextExpiry) ? nextExpiry : undefined);
-  if (requested.length === 0) return undefined;
-  if (data === undefined) return error ? new Map() : undefined;
-  return visible;
+  if (requested.length === 0) {
+    prevMapRef.current = undefined;
+    return undefined;
+  }
+  if (data === undefined) {
+    const fallback = error ? EMPTY_SPARKLINES_MAP : undefined;
+    prevMapRef.current = fallback;
+    return fallback;
+  }
+  const next = visible.size === 0 ? EMPTY_SPARKLINES_MAP : visible;
+  if (prevMapRef.current && mapsEqualByReference(prevMapRef.current, next)) {
+    return prevMapRef.current;
+  }
+  prevMapRef.current = next;
+  return next;
 }

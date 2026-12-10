@@ -66,6 +66,7 @@ describe('useCachedSpotSparklines', () => {
     });
 
     await waitFor(() => expect(result.current?.size).toBe(2));
+    const initialMap = result.current;
     expect(result.current?.get('BTC')?.points[0]?.value).toBe(90_000);
     expect(result.current?.get('ETH')?.points[0]?.value).toBe(3_000);
     expect(fetchFromStorage).toHaveBeenCalledTimes(1);
@@ -75,6 +76,7 @@ describe('useCachedSpotSparklines', () => {
     await act(async () => {
       await Promise.resolve();
     });
+    expect(result.current).toBe(initialMap);
     expect(result.current?.size).toBe(2);
     expect(fetchFromStorage).toHaveBeenCalledTimes(1);
     expect(fetchSourcedKlineSeries).not.toHaveBeenCalled();
@@ -242,9 +244,22 @@ describe('useCachedSpotSparklines', () => {
     expect(emptyHook.result.current).toBeUndefined();
     expect(fetchFromStorage).not.toHaveBeenCalled();
 
+    jest.mocked(fetchFromStorage).mockResolvedValueOnce({});
+    const missingHook = renderHook(({ syms }: { syms: string[] }) => useCachedSpotSparklines(syms), {
+      initialProps: { syms: ['ETH'] },
+      wrapper: makeWrapper()
+    });
+    await waitFor(() => expect(missingHook.result.current).toEqual(new Map()));
+    const firstMissingMap = missingHook.result.current;
+    missingHook.rerender({ syms: ['ETH'] });
+    expect(missingHook.result.current).toBe(firstMissingMap);
+
     jest.mocked(fetchFromStorage).mockRejectedValueOnce(new Error('storage offline'));
     const errHook = renderHook(() => useCachedSpotSparklines(['ETH']), { wrapper: makeWrapper() });
     await waitFor(() => expect(errHook.result.current).toEqual(new Map()));
+    const firstErrMap = errHook.result.current;
+    errHook.rerender();
+    expect(errHook.result.current).toBe(firstErrMap);
     expect(fetchSourcedKlineSeries).not.toHaveBeenCalled();
   });
 });
