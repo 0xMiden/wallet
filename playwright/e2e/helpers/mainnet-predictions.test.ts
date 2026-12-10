@@ -7,10 +7,31 @@ import {
   parsePredictionsDepositQuote,
   parsePredictionsWithdrawEstimatedReceived,
   PREDICTIONS_MIN_RETURN_FLOOR_BASE_UNITS,
+  readHyperliquidPredictionsBurnerState,
   selectLiquidHip4Outcome
 } from './mainnet-predictions';
 
 describe('mainnet predictions E2E helpers', () => {
+  it('reads withdrawable funds without calling rate-limited unused endpoints', async () => {
+    const fetchInfo = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const { type } = JSON.parse(String(init?.body));
+      if (type === 'clearinghouseState') return Response.json({ withdrawable: '0' });
+      if (type === 'spotClearinghouseState') {
+        return Response.json({ balances: [{ coin: 'USDC', total: '14.67', hold: '0' }] });
+      }
+      return new Response(null, { status: 429 });
+    });
+    try {
+      await expect(readHyperliquidPredictionsBurnerState('0x' + '1'.repeat(40))).resolves.toMatchObject({
+        spotAvailable: 14.67,
+        activeHoldings: []
+      });
+      expect(fetchInfo).toHaveBeenCalledTimes(2);
+    } finally {
+      fetchInfo.mockRestore();
+    }
+  });
+
   it('parses deposit quote fee, optional activation fee, and Spot USDC credit across minus formats', () => {
     expect(parsePredictionsDepositQuote('Estimated fee -$0.33 Spot USDC credit $14.67')).toEqual({
       feeUsd: 0.33,
