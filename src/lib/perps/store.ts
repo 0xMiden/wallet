@@ -257,8 +257,8 @@ function mutateAndPersistPref(
         }
       }
 
-      const ok = await persistPrefs(nextPrefs);
-      if (ok && enqueuedEpoch === prefsResetEpoch) {
+      await persistPrefs(nextPrefs);
+      if (enqueuedEpoch === prefsResetEpoch) {
         for (const flushedKey of flushedKeys) {
           if (lastMutatedSeq[flushedKey] === seqSnapshot[flushedKey]) {
             dirtyPrefKeys.delete(flushedKey);

@@ -176,6 +176,7 @@ const DEFAULT_PREFS: PredictionsPersistedPrefs = {
 
 interface ScopePrefSyncState {
   writeEpoch: number;
+  onChangedSeq: number;
   lastMutatedSeq: Partial<Record<PredictionsPrefKey, number>>;
   dirtyPrefKeys: Set<PredictionsPrefKey>;
   pendingPatch: Partial<PredictionsPersistedPrefs>;
@@ -189,6 +190,7 @@ function getScopePrefSync(storageKey: string): ScopePrefSyncState {
   if (!sync) {
     sync = {
       writeEpoch: 0,
+      onChangedSeq: 0,
       lastMutatedSeq: {},
       dirtyPrefKeys: new Set<PredictionsPrefKey>(),
       pendingPatch: {},
@@ -197,6 +199,16 @@ function getScopePrefSync(storageKey: string): ScopePrefSyncState {
     scopePrefSyncs.set(storageKey, sync);
   }
   return sync;
+}
+
+function isPredictionsWalletScopeDisallowed(): boolean {
+  if (typeof useWalletStore?.getState !== 'function') return false;
+  const wallet = useWalletStore.getState();
+  const acct = wallet.currentAccount?.publicKey ?? null;
+  if (wallet.status === WalletStatus.Locked) return true;
+  if (wallet.status === WalletStatus.Ready && !acct) return true;
+  if (acct && wallet.status !== WalletStatus.Ready) return true;
+  return false;
 }
 
 let activePrefsEpoch = 0;
@@ -290,10 +302,12 @@ function mutateAndPersistPrefs(
   get: () => PredictionsStoreState,
   patch: Partial<PredictionsStoreState> | ((state: PredictionsStoreState) => Partial<PredictionsStoreState>)
 ): void {
+  if (isPredictionsWalletScopeDisallowed()) return;
   set(patch);
   activePrefsMutationSeq += 1;
   const state = get();
-  const storageKey = state.prefsScopeKey ?? PREDICTIONS_PREFS_STORAGE_KEY;
+  const storageKey = state.prefsScopeKey;
+  if (!storageKey || storageKey === PREDICTIONS_PREFS_STORAGE_KEY) return;
   const sync = getScopePrefSync(storageKey);
   const callSnapshot = extractPrefsFromState(state);
   for (const key of keys) {
@@ -303,14 +317,30 @@ function mutateAndPersistPrefs(
   }
   const enqueuedEpoch = sync.writeEpoch;
   sync.writeChain = sync.writeChain.then(async () => {
-    if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0) return;
+    if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0 || isPredictionsWalletScopeDisallowed()) {
+      return;
+    }
+    const latestState = get();
+    let base: PredictionsPersistedPrefs;
+    if (latestState.prefsScopeKey === storageKey && latestState.prefsHydratedScopeKey === storageKey) {
+      base = extractPrefsFromState(latestState);
+    } else {
+      try {
+        const res = await getStorageProvider().get([storageKey]);
+        if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0 || isPredictionsWalletScopeDisallowed()) {
+          return;
+        }
+        const raw = res?.[storageKey];
+        base = isRecord(raw) ? normalizePredictionsPrefs(raw) : { ...DEFAULT_PREFS };
+      } catch {
+        if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0 || isPredictionsWalletScopeDisallowed()) {
+          return;
+        }
+        base = { ...DEFAULT_PREFS };
+      }
+    }
     const seqSnapshot = { ...sync.lastMutatedSeq };
     const flushedKeys = Array.from(sync.dirtyPrefKeys);
-    const latestState = get();
-    const base: PredictionsPersistedPrefs =
-      latestState.prefsScopeKey === storageKey && latestState.prefsHydratedScopeKey === storageKey
-        ? extractPrefsFromState(latestState)
-        : callSnapshot;
     const nextPrefs: PredictionsPersistedPrefs = { ...base };
     const patchSource: PredictionsPersistedPrefs = { ...DEFAULT_PREFS, ...sync.pendingPatch };
     for (const dirtyKey of flushedKeys) {
@@ -318,8 +348,8 @@ function mutateAndPersistPrefs(
         assignPrefField(nextPrefs, patchSource, dirtyKey);
       }
     }
-    const ok = await persistPrefs(storageKey, nextPrefs);
-    if (ok && enqueuedEpoch === sync.writeEpoch) {
+    await persistPrefs(storageKey, nextPrefs);
+    if (enqueuedEpoch === sync.writeEpoch) {
       for (const flushedKey of flushedKeys) {
         if (sync.lastMutatedSeq[flushedKey] === seqSnapshot[flushedKey]) {
           sync.dirtyPrefKeys.delete(flushedKey);
@@ -422,11 +452,11 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     exposureChecking: true,
 
     async hydratePrefs(scope) {
+      if (isPredictionsWalletScopeDisallowed()) return;
       const scopeKey = buildPredictionsPrefsStorageKey(scope?.accountPublicKey, scope?.networkScope);
       const state = get();
       if (state.prefsHydratedScopeKey === scopeKey) return;
       const startEpoch = activePrefsEpoch;
-      const startMutationSeq = activePrefsMutationSeq;
       if (state.prefsScopeKey !== null && state.prefsScopeKey !== scopeKey) {
         set({
           prefsScopeKey: scopeKey,
@@ -439,29 +469,37 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       const sync = getScopePrefSync(scopeKey);
       if (sync.dirtyPrefKeys.size > 0) {
         await sync.writeChain;
-        if (activePrefsEpoch !== startEpoch || get().prefsScopeKey !== scopeKey) return;
+        if (activePrefsEpoch !== startEpoch || get().prefsScopeKey !== scopeKey || isPredictionsWalletScopeDisallowed()) {
+          return;
+        }
       }
+      const startOnChangedSeq = sync.onChangedSeq;
+      const keySeqSnapshot = { ...sync.lastMutatedSeq };
       try {
         const res = await getStorageProvider().get([scopeKey]);
-        if (activePrefsEpoch !== startEpoch || get().prefsScopeKey !== scopeKey) return;
-        if (activePrefsMutationSeq !== startMutationSeq) {
+        if (activePrefsEpoch !== startEpoch || get().prefsScopeKey !== scopeKey || isPredictionsWalletScopeDisallowed()) {
+          return;
+        }
+        if (sync.onChangedSeq !== startOnChangedSeq) {
           set({ prefsHydratedScopeKey: scopeKey });
           return;
         }
         const raw = res?.[scopeKey];
-        if (!isRecord(raw)) {
-          set({
-            prefsHydratedScopeKey: scopeKey,
-            ...DEFAULT_PREFS
-          });
-          return;
+        const hasStoredPrefs = isRecord(raw);
+        const normalized = hasStoredPrefs ? normalizePredictionsPrefs(raw) : { ...DEFAULT_PREFS };
+        const patch: Partial<PredictionsPersistedPrefs> = {};
+        for (const key of PREF_KEYS) {
+          if (sync.dirtyPrefKeys.has(key)) continue;
+          if ((sync.lastMutatedSeq[key] ?? 0) !== (keySeqSnapshot[key] ?? 0)) continue;
+          if (!hasStoredPrefs && (sync.lastMutatedSeq[key] ?? 0) > 0) continue;
+          assignPrefField(patch, normalized, key);
         }
         set({
           prefsHydratedScopeKey: scopeKey,
-          ...normalizePredictionsPrefs(raw)
+          ...patch
         });
       } catch {
-        if (activePrefsEpoch === startEpoch && get().prefsScopeKey === scopeKey) {
+        if (activePrefsEpoch === startEpoch && get().prefsScopeKey === scopeKey && !isPredictionsWalletScopeDisallowed()) {
           set({ prefsHydratedScopeKey: scopeKey });
         }
       }
@@ -653,6 +691,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       activePrefsMutationSeq += 1;
       for (const sync of scopePrefSyncs.values()) {
         sync.writeEpoch += 1;
+        sync.onChangedSeq = 0;
         sync.dirtyPrefKeys.clear();
         sync.pendingPatch = {};
         sync.lastMutatedSeq = {};
@@ -724,13 +763,25 @@ if (isExtension()) {
   void import('webextension-polyfill')
     .then(({ default: browser }) => {
       browser.storage.onChanged.addListener((changes, areaName) => {
-        if (areaName !== 'local') return;
+        if (areaName !== 'local' || isPredictionsWalletScopeDisallowed()) return;
         const currentKey = usePredictionsStore.getState().prefsScopeKey;
         if (!currentKey || !(currentKey in changes)) return;
         activePrefsMutationSeq += 1;
         const sync = getScopePrefSync(currentKey);
-        const nextRaw = changes[currentKey]?.newValue;
-        const source = isRecord(nextRaw) ? normalizePredictionsPrefs(nextRaw) : { ...DEFAULT_PREFS };
+        sync.onChangedSeq += 1;
+        const change = changes[currentKey];
+        if (change?.newValue === undefined) {
+          sync.writeEpoch += 1;
+          sync.dirtyPrefKeys.clear();
+          sync.pendingPatch = {};
+          sync.lastMutatedSeq = {};
+          usePredictionsStore.setState({
+            prefsHydratedScopeKey: currentKey,
+            ...DEFAULT_PREFS
+          });
+          return;
+        }
+        const source = isRecord(change.newValue) ? normalizePredictionsPrefs(change.newValue) : { ...DEFAULT_PREFS };
         const patch: Partial<PredictionsPersistedPrefs> = {};
         for (const key of PREF_KEYS) {
           if (!sync.dirtyPrefKeys.has(key)) {

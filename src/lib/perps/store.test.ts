@@ -465,6 +465,13 @@ describe('usePerpsStore', () => {
         acceptedTermsVersion: undefined,
         hasRestoredBurners: false
       });
+
+      // Transient write failure does not permanently block subsequent onChanged updates.
+      mockStorage.local.set.mockRejectedValueOnce(new Error('quota transient'));
+      isolatedStore.getState().setSlippageBps(321);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: { slippageBps: 175 } } }, 'local');
+      expect(isolatedStore.getState().slippageBps).toBe(175);
     });
   });
 

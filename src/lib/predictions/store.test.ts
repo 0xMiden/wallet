@@ -586,4 +586,151 @@ describe('Predictions Zustand store', () => {
       });
     });
   });
+
+  it('preserves untouched persisted prefs on pre-hydration/concurrent writes, cancels queued writes on onChanged deletion, and recovers from failed writes', async () => {
+    let listener:
+      | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+      | null = null;
+    const disk: Record<string, Record<string, unknown>> = {};
+    let releaseHydrateGet: ((val: Record<string, unknown>) => void) | null = null;
+    let blockNextGet = false;
+    let failNextSet = false;
+    let releaseQueuedSet: (() => void) | null = null;
+    let holdNextSet = false;
+
+    const extStorage = {
+      local: {
+        get: jest.fn((keys: string[]) => {
+          if (blockNextGet) {
+            blockNextGet = false;
+            return new Promise<Record<string, unknown>>(resolve => {
+              releaseHydrateGet = resolve;
+            });
+          }
+          const out: Record<string, unknown> = {};
+          for (const key of keys) {
+            if (key in disk) out[key] = disk[key];
+          }
+          return Promise.resolve(out);
+        }),
+        set: jest.fn(async (items: Record<string, Record<string, unknown>>) => {
+          if (holdNextSet) {
+            holdNextSet = false;
+            await new Promise<void>(resolve => {
+              releaseQueuedSet = resolve;
+            });
+          }
+          if (failNextSet) {
+            failNextSet = false;
+            throw new Error('transient storage write failure');
+          }
+          for (const [k, v] of Object.entries(items)) {
+            disk[k] = v;
+          }
+        }),
+        remove: jest.fn(async () => undefined)
+      },
+      onChanged: {
+        addListener: jest.fn(
+          (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+            listener = fn;
+          }
+        ),
+        removeListener: jest.fn()
+      }
+    };
+
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => extStorage.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: extStorage,
+          runtime: { id: 'ext-pred-f33', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      const { usePredictionsStore: store, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+      const k = buildKey('AcctParity', 'mainnet');
+      disk[k] = {
+        proMode: false,
+        slippageBps: 250,
+        builderFeeConsentedBps: 7,
+        builderFeeConsentedByAddress: { '0xabc': 7 },
+        acceptedTermsVersion: 'v-disk',
+        hasRestoredBurners: true
+      };
+
+      // 1. Pre-hydration mutation while hydratePrefs get() is suspended preserves all non-dirty persisted fields in both memory and disk.
+      blockNextGet = true;
+      const hydratePending = store.getState().hydratePrefs({ accountPublicKey: 'AcctParity', networkScope: 'mainnet' });
+      await Promise.resolve();
+      store.getState().setProMode(true);
+      await Promise.resolve();
+      releaseHydrateGet!(disk[k] ? { [k]: disk[k] } : {});
+      await hydratePending;
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(store.getState()).toMatchObject({
+        prefsHydratedScopeKey: k,
+        proMode: true,
+        slippageBps: 250,
+        builderFeeConsentedBps: 7,
+        builderFeeConsentedByAddress: { '0xabc': 7 },
+        acceptedTermsVersion: 'v-disk',
+        hasRestoredBurners: true
+      });
+      expect(disk[k]).toMatchObject({
+        proMode: true,
+        slippageBps: 250,
+        builderFeeConsentedBps: 7,
+        builderFeeConsentedByAddress: { '0xabc': 7 },
+        acceptedTermsVersion: 'v-disk',
+        hasRestoredBurners: true
+      });
+
+      // 2. Mutating with no hydrated scope must never persist to unscoped storage key.
+      store.getState().resetOnLock();
+      const setCountBeforeUnscoped = extStorage.local.set.mock.calls.length;
+      store.getState().setProMode(true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(extStorage.local.set.mock.calls.length).toBe(setCountBeforeUnscoped);
+
+      // Re-hydrate for scope deletion & failure tests.
+      await store.getState().hydratePrefs({ accountPublicKey: 'AcctParity', networkScope: 'mainnet' });
+      expect(listener).not.toBeNull();
+
+      // 3. Failed storage write must not leave dirty keys permanently blocking onChanged updates.
+      failNextSet = true;
+      store.getState().setSlippageBps(333);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      listener!({ [k]: { newValue: { ...disk[k], slippageBps: 444 } } }, 'local');
+      expect(store.getState().slippageBps).toBe(444);
+
+      // 4. External key deletion (newValue === undefined) bumps writeEpoch/clears dirty keys and cancels queued pre-wipe writes.
+      holdNextSet = true;
+      store.getState().setSlippageBps(555);
+      await Promise.resolve();
+      const setCountBeforeQueue = extStorage.local.set.mock.calls.length;
+      store.getState().acceptTerms('v-should-cancel-1');
+      store.getState().setProMode(false);
+      await Promise.resolve();
+      listener!({ [k]: { newValue: undefined } }, 'local');
+      expect(store.getState().acceptedTermsVersion).toBeUndefined();
+      expect(store.getState().proMode).toBe(false);
+      releaseQueuedSet!();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      delete disk[k];
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(extStorage.local.set.mock.calls.length).toBe(setCountBeforeQueue);
+      expect(disk[k]).toBeUndefined();
+      expect(store.getState().acceptedTermsVersion).toBeUndefined();
+    });
+  });
 });
