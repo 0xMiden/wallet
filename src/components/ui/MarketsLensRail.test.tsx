@@ -195,6 +195,17 @@ describe('MarketsLensRail', () => {
     }
   });
 
+  it.each([
+    ['pulse', 'text-ink'],
+    ['spot', 'text-accent-tint-ink'],
+    ['perps', 'text-accent-perps-ink'],
+    ['predictions', 'text-accent-predictions-ink']
+  ] as const)('uses the configured active ink for %s', (value, ink) => {
+    render(<MarketsLensRail options={BASE_OPTIONS} value={value} onChange={jest.fn()} ariaLabel="Markets views" />);
+
+    expect(screen.getByTestId(`markets-lens-${value}`)).toHaveClass(ink);
+  });
+
   it('activates only the matching persistent venue sheen', () => {
     render(<MarketsLensRail options={BASE_OPTIONS} value="perps" onChange={jest.fn()} ariaLabel="Markets views" />);
 
