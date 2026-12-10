@@ -735,6 +735,40 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(testPush.json).toEqual({ sent: true, eventId: expect.any(String), delivered: 1 });
   });
 
+  it('keeps test push inbox copy neutral when no provider accepts the alert', async () => {
+    const auth = await loginAs(makeIdentity(79));
+    const dev = makeDeviceE2eeKeyPair();
+    const deviceId = 'test_push_desktop';
+    const registration = await req(
+      'PUT',
+      '/v1/devices',
+      { deviceId, platform: 'desktop', privacyMode: 'private', e2eePublicKey: dev.publicKeyB64Url },
+      auth.accessToken
+    );
+    expect(registration.status).toBe(200);
+
+    const push = await req('POST', '/v1/profile/test-push', { deviceId }, auth.accessToken);
+    expect(push.status).toBe(200);
+    expect(push.json).toEqual({ sent: true, eventId: expect.any(String), delivered: 0 });
+    const inbox = await req('GET', '/v1/inbox?deviceId=' + deviceId, undefined, auth.accessToken);
+    expect(inbox.status).toBe(200);
+    expect(inbox.json.items).toHaveLength(1);
+    const [item] = inbox.json.items;
+    expect(item).toMatchObject({
+      id: push.json.eventId,
+      kind: 'test_push',
+      redactedTitle: 'Bread',
+      redactedBody: 'Open Bread to view your test alert.'
+    });
+    expect(
+      decryptAlertPayloadEnvelope(item.e2eeEnvelope, dev.privateKeyBytes, {
+        profileId: auth.profileId,
+        deviceId,
+        eventId: item.id
+      })
+    ).toMatchObject({ title: 'Test alert', body: 'This is a test alert.' });
+  });
+
   it('honors server quiet hours (normal suppressed, urgent allowed), cron overlap lease, and Kraken Spot fallback', async () => {
     const id = makeIdentity(77);
     const auth = await loginAs(id);
