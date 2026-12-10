@@ -244,7 +244,9 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   }, [action, marketBestRef, orderType, parsedLimitPx, slippageBps]);
 
   const ceilingBuilderFeeBps =
-    action === 'sell' || closeOnly ? 0 : Math.max(0, predictionsConfig?.maxBuilderFeeBps ?? 0);
+    action === 'sell' || closeOnly || !predictionsConfig?.builderAddress
+      ? 0
+      : Math.max(0, predictionsConfig?.maxBuilderFeeBps ?? 0);
   const feeSummary = useMemo(
     () =>
       computeEffectiveBuilderFee('predictions', feeTierId, ceilingBuilderFeeBps, {

@@ -150,9 +150,27 @@ describe('rewards/RewardsEngineManager', () => {
     configCbs.forEach(cb => cb());
     expect(rewardsEngine.refresh).toHaveBeenCalled();
 
-    // 60s poll interval triggers forceSecondaryPoll: true
+    // 60s poll interval triggers forceSecondaryPoll: true only while tab is visible
     jest.advanceTimersByTime(60_000);
     expect(rewardsEngine.refresh).toHaveBeenCalledWith({ forceSecondaryPoll: true });
+
+    const origVis = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    try {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      jest.mocked(rewardsEngine.refresh).mockClear();
+      jest.advanceTimersByTime(60_000);
+      expect(rewardsEngine.refresh).not.toHaveBeenCalled();
+
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(rewardsEngine.refresh).not.toHaveBeenCalled();
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(rewardsEngine.refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      if (origVis) Object.defineProperty(document, 'visibilityState', origVis);
+      else delete (document as any).visibilityState;
+    }
 
     unmount();
     warnSpy.mockRestore();

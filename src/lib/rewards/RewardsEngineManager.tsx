@@ -93,12 +93,22 @@ export function RewardsEngineManager(): null {
     });
 
     const pollInterval = setInterval(() => {
-      void rewardsEngine.refresh({ forceSecondaryPoll: true });
+      if (document.visibilityState === 'visible') {
+        void rewardsEngine.refresh({ forceSecondaryPoll: true });
+      }
     }, 60_000);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void rewardsEngine.refresh();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       cancelled = true;
       clearInterval(pollInterval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       unsubConfig();
       unsubClear();
       txSub.unsubscribe();

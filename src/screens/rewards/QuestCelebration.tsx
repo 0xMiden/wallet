@@ -154,71 +154,94 @@ export const QuestCelebrationPortal: React.FC<QuestCelebrationPortalProps> = ({ 
             data-tier-up={burst.upgradedTier ? 'true' : 'false'}
           >
             <div className="fixed left-0 top-0" style={{ transform: `translate3d(${cx}px, ${cy}px, 0)` }}>
-              <span
-                className="rewards-burst-ring fixed left-0 top-0 size-8 rounded-full border-2"
-                style={{ '--rdelay': '0ms' } as React.CSSProperties}
+              <motion.span
+                initial={{ opacity: 0.72, scale: 0.35, x: '-50%', y: '-50%' }}
+                animate={{ opacity: 0, scale: 2.4, x: '-50%', y: '-50%' }}
+                transition={{ duration: durations.extraSlow, ease: easings.easeOutCubic }}
+                className="fixed left-0 top-0 size-8 rounded-full border-2 border-positive-ink/70"
               />
               {burst.upgradedTier && (
-                <span
-                  className="rewards-burst-ring fixed left-0 top-0 size-10 rounded-full border-2"
-                  style={{ '--rdelay': '95ms' } as React.CSSProperties}
+                <motion.span
+                  initial={{ opacity: 0.72, scale: 0.35, x: '-50%', y: '-50%' }}
+                  animate={{ opacity: 0, scale: 2.4, x: '-50%', y: '-50%' }}
+                  transition={{ duration: durations.extraSlow, ease: easings.easeOutCubic, delay: 0.095 }}
+                  className="fixed left-0 top-0 size-10 rounded-full border-2 border-positive-ink/70"
                 />
               )}
               {particles.map((p, idx) => {
                 const dx = Math.round(p.dx * horizontalSpread);
                 const dy = p.dy;
-                const vars = {
-                  '--rx': `${dx}px`,
-                  '--ry': `${dy}px`,
-                  '--rrot': `${p.rot}deg`,
-                  '--rdelay': `${p.delayMs}ms`,
-                  '--rdur': `${p.durMs}ms`,
-                  marginLeft: `${-p.size / 2}px`,
-                  marginTop: `${-p.size / 2}px`
-                } as React.CSSProperties;
                 const colorClass = particleColorClass(p.colorSlot, burst.tierId, p.kind);
+                const motionProps = {
+                  initial: { opacity: 0, x: 0, y: 0, rotate: 0, scale: 0.35 },
+                  animate: {
+                    opacity: [0, 1, 1, 0],
+                    x: [0, dx * 0.42, dx],
+                    y: [0, dy * 0.42, dy],
+                    rotate: [0, p.rot * 0.4, p.rot],
+                    scale: [0.35, 1.08, 0.2]
+                  },
+                  transition: {
+                    duration: p.durMs / 1000,
+                    times: [0, 0.2, 0.7, 1],
+                    ease: easings.easeOutCubic,
+                    delay: p.delayMs / 1000
+                  }
+                };
 
                 if (p.kind === 'star') {
                   return (
-                    <svg
+                    <motion.svg
                       key={idx}
                       viewBox="0 0 12 12"
                       width={p.size}
                       height={p.size}
                       fill="currentColor"
-                      className={cn('rewards-burst-particle fixed left-0 top-0', colorClass)}
-                      style={vars}
+                      className={cn('fixed left-0 top-0', colorClass)}
+                      style={{ marginLeft: -p.size / 2, marginTop: -p.size / 2 }}
+                      {...motionProps}
                     >
                       <path d="M6 0L7.55 4.45L12 6L7.55 7.55L6 12L4.45 7.55L0 6L4.45 4.45Z" />
-                    </svg>
+                    </motion.svg>
                   );
                 }
 
                 return (
-                  <span
+                  <motion.span
                     key={idx}
-                    className={cn(
-                      'rewards-burst-particle fixed left-0 top-0',
-                      p.kind === 'gem' ? 'rounded-sm' : 'rounded-full',
-                      colorClass
-                    )}
+                    className={cn('fixed left-0 top-0', p.kind === 'gem' ? 'rounded-sm' : 'rounded-full', colorClass)}
                     style={{
-                      ...vars,
+                      marginLeft: -p.size / 2,
+                      marginTop: -p.size / 2,
                       width: `${p.size}px`,
                       height: `${p.kind === 'gem' ? Math.max(4, Math.round(p.size * 0.65)) : p.size}px`
                     }}
+                    {...motionProps}
                   />
                 );
               })}
             </div>
 
             <div className="fixed left-0 top-0" style={{ transform: `translate3d(${floatX}px, ${floatY}px, 0)` }}>
-              <span
-                className="rewards-float-pts inline-flex items-center whitespace-nowrap rounded-full border border-positive-ink/25 bg-positive-tint px-2.5 py-0.5 text-badge font-extrabold tabular-nums text-positive-tint-ink shadow-raised"
+              <motion.span
+                initial={{ opacity: 0, x: '-50%', y: 6, scale: 0.82 }}
+                animate={{
+                  opacity: [0, 1, 1, 0],
+                  x: '-50%',
+                  y: [6, -14, -32, -46],
+                  scale: [0.82, 1.04, 1, 0.96]
+                }}
+                transition={{
+                  duration: durations.shimmer,
+                  times: [0, 0.18, 0.72, 1],
+                  ease: easings.easeOutCubic,
+                  delay: durations.stagger
+                }}
+                className="inline-flex items-center whitespace-nowrap rounded-full border border-positive-ink/25 bg-positive-tint px-2.5 py-0.5 text-badge font-extrabold tabular-nums text-positive-tint-ink shadow-raised"
                 data-testid={`rewards-float-pts-${burst.questId}`}
               >
                 {floatLabel}
-              </span>
+              </motion.span>
             </div>
           </div>
         );
@@ -237,16 +260,23 @@ export const QuestCardSheen: React.FC<QuestCardSheenProps> = ({ active, tierAcce
   const reduceMotion = useReducedMotion();
   if (!active || reduceMotion) return null;
 
+  const accent = tierAccentVar ?? 'var(--ds-positive-ink)';
   return (
     <span
       aria-hidden="true"
       data-celebrating="true"
-      className={cn(
-        'rewards-card-sheen pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]',
-        tierAccentVar && 'rewards-card-sheen-tier'
-      )}
-      style={tierAccentVar ? ({ '--rewards-sheen-accent': tierAccentVar } as React.CSSProperties) : undefined}
-    />
+      className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
+    >
+      <motion.span
+        initial={{ x: '-130%', skewX: -18 }}
+        animate={{ x: '230%', skewX: -18 }}
+        transition={{ duration: durations.extraSlow, ease: easings.easeOutCubic, delay: durations.stagger }}
+        className="absolute -inset-x-[20%] -inset-y-[10%]"
+        style={{
+          background: `linear-gradient(115deg, transparent 24%, color-mix(in srgb, ${accent} 22%, transparent) 46%, color-mix(in srgb, var(--ds-page) 32%, transparent) 54%, transparent 76%)`
+        }}
+      />
+    </span>
   );
 };
 

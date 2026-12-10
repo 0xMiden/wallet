@@ -4,6 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { fireEvent, act, render, screen, within } from '@testing-library/react';
 
 import type { AccountScope } from 'lib/miden-chain/account-scope';
+import { useRewardsStore } from 'lib/rewards/store';
 import { WalletStatus, type WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
@@ -71,6 +72,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useWalletStore.setState({ currentAccount: null, networks: [], selectedNetworkId: null });
+  useRewardsStore.getState().resetMemory();
 });
 
 it('names the current wallet account and effective network in the pinned header without exposing addresses or endpoints', () => {
@@ -162,4 +164,41 @@ it('renders the top-right Activity button with unread badge and navigates to /hi
 
   fireEvent.click(btn);
   expect(navigate).toHaveBeenCalledWith('/history');
+});
+
+it('gates command-rewards-pill on Mainnet + rewards store hydration without flashing Starter early', () => {
+  effectiveNetwork = 'mainnet';
+  effectiveRpc = 'https://rpc.mainnet.miden.io';
+  const mainnetScope: AccountScope = {
+    accountId: personal.publicKey,
+    network: 'mainnet',
+    rpcUrl: 'https://rpc.mainnet.miden.io'
+  };
+  useWalletStore.setState({
+    status: WalletStatus.Ready,
+    currentAccount: personal,
+    networks: [{ id: 'mainnet', name: 'Mainnet', rpcBaseURL: 'https://rpc.mainnet.miden.io', autoSync: true }],
+    selectedNetworkId: 'mainnet'
+  });
+  useRewardsStore.setState({ isHydrated: false, state: null, quests: [] });
+
+  render(
+    <Dialog.Root>
+      <CommandHeader scope={mainnetScope} />
+    </Dialog.Root>
+  );
+
+  expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+
+  act(() => {
+    useRewardsStore.setState({
+      isHydrated: true,
+      state: { tierId: 'silver', totalPoints: 2500 } as any,
+      quests: []
+    });
+  });
+
+  const pill = screen.getByTestId('command-rewards-pill');
+  expect(pill).toBeInTheDocument();
+  expect(pill).toHaveTextContent('rewardsTitleSilver');
 });

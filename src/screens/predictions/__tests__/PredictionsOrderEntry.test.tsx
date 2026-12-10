@@ -463,6 +463,15 @@ describe('PredictionsOrderEntry', () => {
       expect(screen.queryByTestId('predictions-fee-tier-pill')).not.toBeInTheDocument();
       vZero.unmount();
 
+      // 1b. maxBuilderFeeBps > 0 WITHOUT builderAddress hides fee pill & omits builder
+      mockRuntime = {
+        ...mockRuntime,
+        predictionsConfig: { ...BASE_RUNTIME_CONFIG, maxBuilderFeeBps: 5, builderAddress: undefined }
+      };
+      const vNoAddr = render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.queryByTestId('predictions-fee-tier-pill')).not.toBeInTheDocument();
+      vNoAddr.unmount();
+
       // 2. maxBuilderFeeBps = 10 + Gold (-60%) -> approves ceiling 10 bps, submits effective 4 bps, shows pill
       mockRuntime = { ...mockRuntime, predictionsConfig: { ...BASE_RUNTIME_CONFIG, maxBuilderFeeBps: 10 } };
       act(() => {

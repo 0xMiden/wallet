@@ -50,10 +50,15 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
     typeof hasCustomEndpointOverride === 'function' && typeof getActiveOverride === 'function'
       ? hasCustomEndpointOverride(getActiveOverride())
       : false;
-  const showRewardsPill =
-    identityCurrent && scope.network === MIDEN_NETWORK_NAME.MAINNET && !hasOverride && rewardsConfig?.enabled !== false;
+  const rewardsHydrated = useRewardsStore(state => state.isHydrated);
   const rewardsState = useRewardsStore(state => state.state);
   const rewardsQuests = useRewardsStore(state => state.quests);
+  const showRewardsPill =
+    rewardsHydrated &&
+    identityCurrent &&
+    scope.network === MIDEN_NETWORK_NAME.MAINNET &&
+    !hasOverride &&
+    rewardsConfig?.enabled !== false;
   const rewardsPoints = rewardsState?.totalPoints ?? 0;
   const rewardsTierId = rewardsState?.tierId ?? tierForPoints(rewardsPoints).id;
   const rewardsTierStyle = TIER_VISUAL_STYLES[rewardsTierId];
