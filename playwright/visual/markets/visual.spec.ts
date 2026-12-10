@@ -10,13 +10,32 @@ import { collectScreenAudit, installClsObserver, markClsPhase, type ScreenAuditR
 const OUTPUT_DIR = 'test-results/markets-visual';
 
 async function snap(page: Page, filename: string): Promise<void> {
-  mkdirSync(OUTPUT_DIR, { recursive: true });
   await page.evaluate(
     () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
   );
   const outPath = join(OUTPUT_DIR, filename);
-  const buffer = await page.screenshot({ path: outPath, animations: 'disabled', caret: 'hide' });
+  const buffer = await page.screenshot({ animations: 'disabled', caret: 'hide' });
   await sharp(buffer).resize(1800, 1800, { fit: 'inside', withoutEnlargement: true }).toFile(outPath);
+}
+
+function writeAudit(reports: ScreenAuditReport[]): void {
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+  const summary = {
+    totalScreens: reports.length,
+    maxHorizontalOverflowPx: Math.max(...reports.map(r => r.horizontalOverflowPx)),
+    totalTouchTargetViolations: reports.reduce((s, r) => s + r.touchTargetViolations.length, 0),
+    totalButtonTruncationViolations: reports.reduce((s, r) => s + r.buttonTruncationViolations.length, 0),
+    totalContrastFailures: reports.reduce((s, r) => s + r.compositedContrastFailures.length, 0),
+    totalCardShadowViolations: reports.reduce((s, r) => s + r.cardShadowViolations, 0),
+    totalTabularNumsMissing: reports.reduce((s, r) => s + r.tabularNumsMissingCount, 0),
+    totalUntranslatedKeys: reports.reduce((s, r) => s + r.untranslatedKeyViolations.length, 0),
+    minAboveFoldActionable: Math.min(...reports.map(r => r.aboveFoldActionableCount)),
+    maxInitialCls: Math.max(...reports.map(r => r.initialCls)),
+    maxInteractionCls: Math.max(...reports.map(r => r.interactionCls)),
+    maxShiftPxAcrossLenses: Math.max(0, ...reports.map(r => r.lensRailAudit.maxShiftPxAcrossLenses ?? 0))
+  };
+
+  writeFileSync(join(OUTPUT_DIR, 'audit.json'), JSON.stringify({ summary, reports }, null, 2));
 }
 
 test('waits for late Perps onboarding on a fresh burner', async ({ page }) => {
@@ -149,6 +168,8 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
       report.lensRailAudit.maxShiftPxAcrossLenses = meta.maxShiftPxAcrossLenses;
     }
     reports.push(report);
+    writeAudit(reports);
+    await snap(page, filename);
 
     expect(report.horizontalOverflowPx, `${filename} horizontal overflow`).toBeLessThanOrEqual(1);
     expect(report.touchTargetViolations, `${filename} touch target violations`).toEqual([]);
@@ -157,7 +178,6 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     expect(report.untranslatedKeyViolations, `${filename} untranslated keys`).toEqual([]);
     expect(report.cardShadowViolations, `${filename} flat card shadows`).toBe(0);
 
-    await snap(page, filename);
     return report;
   };
 
@@ -571,22 +591,4 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     maxRailOverflowPx: 300
   });
   expect(i18nReport.lensRailAudit.railScrollOverflowPx, 'i18n-expanded radiogroup overflow').toBeGreaterThanOrEqual(4);
-
-  mkdirSync(OUTPUT_DIR, { recursive: true });
-  const summary = {
-    totalScreens: reports.length,
-    maxHorizontalOverflowPx: Math.max(...reports.map(r => r.horizontalOverflowPx)),
-    totalTouchTargetViolations: reports.reduce((s, r) => s + r.touchTargetViolations.length, 0),
-    totalButtonTruncationViolations: reports.reduce((s, r) => s + r.buttonTruncationViolations.length, 0),
-    totalContrastFailures: reports.reduce((s, r) => s + r.compositedContrastFailures.length, 0),
-    totalCardShadowViolations: reports.reduce((s, r) => s + r.cardShadowViolations, 0),
-    totalTabularNumsMissing: reports.reduce((s, r) => s + r.tabularNumsMissingCount, 0),
-    totalUntranslatedKeys: reports.reduce((s, r) => s + r.untranslatedKeyViolations.length, 0),
-    minAboveFoldActionable: Math.min(...reports.map(r => r.aboveFoldActionableCount)),
-    maxInitialCls: Math.max(...reports.map(r => r.initialCls)),
-    maxInteractionCls: Math.max(...reports.map(r => r.interactionCls)),
-    maxShiftPxAcrossLenses: Math.max(0, ...reports.map(r => r.lensRailAudit.maxShiftPxAcrossLenses ?? 0))
-  };
-
-  writeFileSync(join(OUTPUT_DIR, 'audit.json'), JSON.stringify({ summary, reports }, null, 2));
 });
