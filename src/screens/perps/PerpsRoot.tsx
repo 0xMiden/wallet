@@ -265,7 +265,7 @@ export const PerpsRoot: FC = () => {
       setFilter('all');
       setSortColumn('default');
       const scrollContainer =
-        (scrollRef.current?.closest('.overflow-y-auto') as HTMLElement | null) ?? scrollRef.current;
+        scrollRef.current;
       scrollContainer?.scrollTo?.({ top: 0, behavior: 'smooth' });
     };
     window.addEventListener('markets-tab-reset', onReset);

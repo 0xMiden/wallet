@@ -251,7 +251,6 @@ function usePerpsRuntimeInternal({
     const nextSeq = ++marketsSeqRef.current;
     const isStale = () =>
       runtimeEpochRef.current !== requestEpoch ||
-      marketsSeqRef.current !== nextSeq ||
       accountPublicKeyRef.current !== capturedAccount;
     setMarketsError(false);
     try {

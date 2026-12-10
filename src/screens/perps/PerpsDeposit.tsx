@@ -142,7 +142,7 @@ export const PerpsDeposit: FC = () => {
     return (
       <SubPageLayout data-testid="perps-deposit" title={t('perpsDepositTitle')} onBack={handleBack}>
         {!prefsHydrated ? (
-          <Skeleton className="h-32 w-full rounded-2xl" />
+          <div />
         ) : (
           <PerpsOnboarding termsVersion={requiredTerms} maxLeverage={perpsConfig?.maxLeverage ?? 40} />
         )}
