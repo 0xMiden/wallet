@@ -78,6 +78,7 @@ export interface RuleRecord {
   snoozed_until: number | null;
   armed: number;
   last_fired_at: number | null;
+  reactivated_at: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -107,5 +108,6 @@ export interface ValidatedRuleInput {
   cooldownSec: number;
   expiresAt?: number;
   snoozedUntilMs?: number;
+  reactivatedAt?: number;
   updatedAt: number;
 }

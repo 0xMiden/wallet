@@ -484,9 +484,14 @@ export const useAlertsStore = create<AlertsStoreState>()(
       const existing = get().rulesByScope[scope]?.find(rule => rule.id === ruleId);
       if (!existing) return;
       const nextStatus: AlertRuleStatus = existing.status === 'active' ? 'paused' : 'active';
+      const reactivatedAt =
+        nextStatus === 'active'
+          ? Math.max(1, now, typeof existing.reactivatedAt === 'number' ? existing.reactivatedAt + 1 : 0)
+          : existing.reactivatedAt;
       get().updateRule(scope, ruleId, {
         status: nextStatus,
         snoozedUntilMs: nextStatus === 'active' ? undefined : existing.snoozedUntilMs,
+        ...(reactivatedAt !== undefined ? { reactivatedAt } : {}),
         updatedAt: now
       });
       if (nextStatus === 'active') {

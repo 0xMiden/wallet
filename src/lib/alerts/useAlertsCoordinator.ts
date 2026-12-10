@@ -388,7 +388,8 @@ function stableRulesSignature(rules: AlertRule[]): string {
       params: r.params,
       cooldownSec: r.cooldownSec,
       expiresAt: r.expiresAt ?? null,
-      snoozedUntilMs: r.snoozedUntilMs ?? null
+      snoozedUntilMs: r.snoozedUntilMs ?? null,
+      reactivatedAt: r.reactivatedAt ?? null
     }))
   );
 }

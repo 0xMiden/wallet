@@ -302,6 +302,7 @@ function serializeRemoteRule(rule: AlertRule, syncTimestamp: number): Record<str
     cooldownSec: rule.cooldownSec,
     ...(typeof rule.expiresAt === 'number' ? { expiresAt: rule.expiresAt } : {}),
     ...(typeof rule.snoozedUntilMs === 'number' ? { snoozedUntilMs: rule.snoozedUntilMs } : {}),
+    ...(typeof rule.reactivatedAt === 'number' ? { reactivatedAt: rule.reactivatedAt } : {}),
     updatedAt
   };
 }
@@ -673,12 +674,17 @@ export class AlertsApiClient {
     return true;
   }
 
-  async reactivateRule(context: RemoteAlertsEligibilityInput, ruleId: string): Promise<boolean> {
+  async reactivateRule(context: RemoteAlertsEligibilityInput, ruleId: string, reactivatedAt?: number): Promise<boolean> {
     const platform = context.platform ?? detectPerpsPlatform();
     if (!isRemoteAlertsEligible({ ...context, platform })) return false;
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
     if (!baseUrl) return false;
-    await this.requestAuthed(baseUrl, 'POST', `/v1/rules/${encodeURIComponent(ruleId)}/reactivate`, {});
+    await this.requestAuthed(
+      baseUrl,
+      'POST',
+      `/v1/rules/${encodeURIComponent(ruleId)}/reactivate`,
+      typeof reactivatedAt === 'number' && Number.isFinite(reactivatedAt) && reactivatedAt > 0 ? { reactivatedAt } : {}
+    );
     return true;
   }
 

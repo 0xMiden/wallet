@@ -553,7 +553,7 @@ describe('AlertsHub', () => {
     });
     reactivateRemoteSpy.mockRejectedValueOnce(new Error('offline'));
     fireEvent.click(screen.getByTestId(`alert-rule-toggle-${rLocalId}`));
-    expect(reactivateRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId);
+    expect(reactivateRemoteSpy).toHaveBeenCalledWith(expect.anything(), rLocalId, expect.any(Number));
     await Promise.resolve();
     expect(useAlertsStore.getState().rulesByScope[SCOPE]?.find(r => r.id === rLocalId)?.status).toBe('active');
     deleteRemoteSpy.mockRejectedValueOnce(new Error('offline'));

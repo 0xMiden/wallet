@@ -701,4 +701,62 @@ describe('alerts API client & triple-gate zero egress', () => {
     expect(bodyLong.rules[0]!.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
     expect(bodyLong.rules[0]!.id.startsWith('watch_prs_')).toBe(true);
   });
+
+  it('forwards reactivatedAt in syncRules and reactivateRule requests when present', async () => {
+    const priv = new Uint8Array(32).fill(8);
+    const pub = bytesToHex(secp256k1.getPublicKey(priv, true));
+    const fetchMock = jest.fn();
+    const client = new AlertsApiClient({
+      signer: {
+        getPublicKey: async () => pub,
+        signLogin: async (msg: string) =>
+          bytesToHex(secp256k1.sign(sha256(utf8ToBytes(msg)), priv, { prehash: false }).toCompactRawBytes()),
+        getE2eePublicKey: async () => 'e2ee_pub',
+        decryptEnvelope: async () => null
+      },
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      sleepMs: async () => {},
+      nowMs: () => 6_000_000
+    });
+    const ctx = {
+      remoteConfig: makeSnapshot(true),
+      preferences: { ...createDefaultAlertPreferences(), remotePushOptIn: true },
+      platform: 'ios' as const,
+      envOverride: 'http://127.0.0.1:8788'
+    };
+
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n_r1' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ accessToken: 'jwt_r1', expiresIn: 600, profileId: 'prof_r' })
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+
+    await client.syncRules(ctx, [
+      {
+        id: 'r_react_sync',
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        status: 'active',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+        cooldownSec: 60,
+        reactivatedAt: 4242,
+        triggerCount: 1,
+        createdAt: 100,
+        updatedAt: 4242
+      }
+    ]);
+    const syncBody = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
+      rules: Array<{ id: string; reactivatedAt?: number }>;
+    };
+    expect(syncBody.rules[0]!.reactivatedAt).toBe(4242);
+
+    await client.reactivateRule(ctx, 'r_react_sync', 4243);
+    const reactBody = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as { reactivatedAt?: number };
+    expect(reactBody).toEqual({ reactivatedAt: 4243 });
+  });
 });

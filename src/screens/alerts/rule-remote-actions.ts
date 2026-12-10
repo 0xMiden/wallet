@@ -15,6 +15,7 @@ export function toggleAlertRuleStatus(
 ): void {
   const wasTriggered = rule.status === 'triggered';
   useAlertsStore.getState().toggleRuleStatus(scope, rule.id);
+  const updatedRule = useAlertsStore.getState().rulesByScope[scope]?.find(r => r.id === rule.id);
   if (
     wasTriggered &&
     isRemoteAlertsEligible({
@@ -23,6 +24,8 @@ export function toggleAlertRuleStatus(
       platform: detectPerpsPlatform()
     })
   ) {
-    void sharedAlertsApiClient.reactivateRule(remoteContext, rule.remoteRuleId ?? rule.id).catch(() => false);
+    void sharedAlertsApiClient
+      .reactivateRule(remoteContext, rule.remoteRuleId ?? rule.id, updatedRule?.reactivatedAt)
+      .catch(() => false);
   }
 }

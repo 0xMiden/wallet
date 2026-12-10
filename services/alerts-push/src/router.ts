@@ -382,6 +382,34 @@ export async function routeRequest(
             nowMs
           )
         );
+        if (r.status === 'active' && typeof r.reactivatedAt === 'number') {
+          statements.push(
+            env.DB.prepare(
+              `UPDATE rules
+               SET status = 'active',
+                   armed = 1,
+                   last_fired_at = NULL,
+                   snoozed_until = NULL,
+                   reactivated_at = ?,
+                   updated_at = MAX(updated_at, ?)
+               WHERE profile_id = ?
+                 AND rule_id = ?
+                 AND owner_device_id IS ?
+                 AND ? > COALESCE(reactivated_at, 0)
+                 AND ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}`
+            ).bind(
+              r.reactivatedAt,
+              r.updatedAt,
+              auth.profileId,
+              r.id,
+              deviceId,
+              r.reactivatedAt,
+              auth.profileId,
+              auth.generation,
+              ...(deviceId ? [auth.profileId, deviceId, auth.generation] : [])
+            )
+          );
+        }
       }
 
       statements.push(
@@ -469,10 +497,33 @@ export async function routeRequest(
 
     if (method === 'POST' && path.startsWith('/v1/rules/') && path.endsWith('/reactivate')) {
       const ruleId = safeDecodeParam(path.slice('/v1/rules/'.length, -'/reactivate'.length));
+      const body = (await readJsonBody(req)) as { reactivatedAt?: unknown };
+      const clientReactivatedAt =
+        typeof body?.reactivatedAt === 'number' && Number.isFinite(body.reactivatedAt) && body.reactivatedAt > 0
+          ? body.reactivatedAt
+          : null;
       await env.DB.prepare(
-        "UPDATE rules SET status = 'active', armed = 1, last_fired_at = NULL, snoozed_until = NULL, updated_at = ? WHERE profile_id = ? AND rule_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)"
+        `UPDATE rules
+         SET status = 'active',
+             armed = 1,
+             last_fired_at = NULL,
+             snoozed_until = NULL,
+             reactivated_at = MAX(COALESCE(reactivated_at, 0), ?),
+             updated_at = MAX(updated_at, ?)
+         WHERE profile_id = ?
+           AND rule_id = ?
+           ${clientReactivatedAt !== null ? 'AND ? > COALESCE(reactivated_at, 0)' : ''}
+           AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)`
       )
-        .bind(nowMs, auth.profileId, ruleId, auth.profileId, auth.generation)
+        .bind(
+          clientReactivatedAt ?? nowMs,
+          nowMs,
+          auth.profileId,
+          ruleId,
+          ...(clientReactivatedAt !== null ? [clientReactivatedAt] : []),
+          auth.profileId,
+          auth.generation
+        )
         .run();
       return reply({ ok: true, status: 'active' });
     }

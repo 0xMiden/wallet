@@ -401,6 +401,9 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
     ...(typeof obj.snoozedUntilMs === 'number' && Number.isFinite(obj.snoozedUntilMs)
       ? { snoozedUntilMs: obj.snoozedUntilMs }
       : {}),
+    ...(typeof obj.reactivatedAt === 'number' && Number.isFinite(obj.reactivatedAt) && obj.reactivatedAt > 0
+      ? { reactivatedAt: obj.reactivatedAt }
+      : {}),
     updatedAt
   };
 }

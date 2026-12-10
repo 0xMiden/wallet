@@ -12,7 +12,7 @@ import { decryptAlertPayloadEnvelope, fromBase64Url } from '../../../src/lib/ale
 import { dispatchEventToProfileDevices, evaluateActiveRules, resolveCronMarketData } from '../src/evaluator';
 import { assertRedactedPushBanner } from '../src/push/redact';
 import { routeRequest } from '../src/router';
-import type { Env } from '../src/types';
+import type { Env, RuleRecord } from '../src/types';
 import { sanitizeServerRoute } from '../src/validation';
 import { SqliteD1Database } from './fake-d1';
 
@@ -3184,5 +3184,184 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     } finally {
       softSpy.mockRestore();
     }
+  });
+
+  it('converges offline one-shot reactivation across PUT /v1/rules/sync with clock skew and rejects stale reactivation replays', async () => {
+    const id = makeIdentity(118);
+    const auth = await loginAs(id);
+    const devA = makeDeviceE2eeKeyPair();
+    const devB = makeDeviceE2eeKeyPair();
+    const clientBase = 10_000;
+    const serverFireMs = 5_000_000;
+
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_c03_a',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devA.publicKeyB64Url,
+        pushToken: 'c'.repeat(64)
+      },
+      auth.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_c03_b',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devB.publicKeyB64Url,
+        pushToken: 'd'.repeat(64)
+      },
+      auth.accessToken
+    );
+
+    const rulePayload = {
+      id: 'r_c03_one',
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      status: 'active',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+      cooldownSec: 60,
+      updatedAt: clientBase
+    };
+    const initSync = await req('PUT', '/v1/rules/sync', { deviceId: 'dev_c03_a', rules: [rulePayload] }, auth.accessToken);
+    expect(initSync.status).toBe(200);
+
+    // 1. Worker fires one-shot rule with worker clock far ahead of client clock
+    apnsCalls.length = 0;
+    await evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: 110_000 } } }, serverFireMs, transports);
+    expect(apnsCalls.some(c => c.body.ruleId === 'r_c03_one')).toBe(true);
+    let row = d1.db
+      .prepare(
+        'SELECT status, armed, last_fired_at, snoozed_until, reactivated_at, updated_at, owner_device_id FROM rules WHERE profile_id = ? AND rule_id = ?'
+      )
+      .get(auth.profileId, 'r_c03_one') as Pick<
+      RuleRecord,
+      'status' | 'armed' | 'last_fired_at' | 'snoozed_until' | 'reactivated_at' | 'updated_at' | 'owner_device_id'
+    >;
+    expect(row.status).toBe('triggered');
+    expect(row.armed).toBe(0);
+    expect(row.last_fired_at).toBe(serverFireMs);
+
+    // 2. Routine sync without reactivatedAt keeps rule triggered & disarmed even when updatedAt exceeds serverFireMs
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_c03_a',
+        rules: [{ ...rulePayload, updatedAt: serverFireMs + 100 }]
+      },
+      auth.accessToken
+    );
+    row = d1.db
+      .prepare(
+        'SELECT status, armed, last_fired_at, snoozed_until, reactivated_at, updated_at, owner_device_id FROM rules WHERE profile_id = ? AND rule_id = ?'
+      )
+      .get(auth.profileId, 'r_c03_one') as typeof row;
+    expect(row.status).toBe('triggered');
+    expect(row.armed).toBe(0);
+
+    // 3. Offline POST /reactivate failure -> subsequent PUT /v1/rules/sync carrying reactivatedAt converges even when updatedAt < serverFireMs
+    const clientReactivatedAt = clientBase + 500;
+    const convergeSync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_c03_a',
+        rules: [
+          {
+            ...rulePayload,
+            status: 'active',
+            updatedAt: clientReactivatedAt,
+            reactivatedAt: clientReactivatedAt
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    expect(convergeSync.status).toBe(200);
+    row = d1.db
+      .prepare(
+        'SELECT status, armed, last_fired_at, snoozed_until, reactivated_at, updated_at, owner_device_id FROM rules WHERE profile_id = ? AND rule_id = ?'
+      )
+      .get(auth.profileId, 'r_c03_one') as typeof row;
+    expect(row.status).toBe('active');
+    expect(row.armed).toBe(1);
+    expect(row.last_fired_at).toBeNull();
+    expect(row.snoozed_until).toBeNull();
+    expect(row.reactivated_at).toBe(clientReactivatedAt);
+    expect(row.updated_at).toBeGreaterThanOrEqual(serverFireMs);
+
+    // 4. Second fire re-triggers the rule; replaying the SAME reactivatedAt via sync or POST /reactivate stays triggered
+    apnsCalls.length = 0;
+    await evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: 112_000 } } }, serverFireMs + 500_000, transports);
+    expect(apnsCalls.some(c => c.body.ruleId === 'r_c03_one')).toBe(true);
+
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_c03_a',
+        rules: [
+          {
+            ...rulePayload,
+            status: 'active',
+            updatedAt: serverFireMs + 600_000,
+            reactivatedAt: clientReactivatedAt
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    await req('POST', '/v1/rules/r_c03_one/reactivate', { reactivatedAt: clientReactivatedAt }, auth.accessToken);
+    row = d1.db
+      .prepare('SELECT status, armed, last_fired_at, updated_at, owner_device_id FROM rules WHERE profile_id = ? AND rule_id = ?')
+      .get(auth.profileId, 'r_c03_one') as typeof row;
+    expect(row.status).toBe('triggered');
+    expect(row.armed).toBe(0);
+
+    // 5. Different device cannot reactivate dev_c03_a's owned rule
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_c03_b',
+        rules: [
+          {
+            ...rulePayload,
+            status: 'active',
+            updatedAt: serverFireMs + 900_000,
+            reactivatedAt: clientReactivatedAt + 10_000
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    row = d1.db
+      .prepare('SELECT status, armed, last_fired_at, updated_at, owner_device_id FROM rules WHERE profile_id = ? AND rule_id = ?')
+      .get(auth.profileId, 'r_c03_one') as typeof row;
+    expect(row.status).toBe('triggered');
+    expect(row.armed).toBe(0);
+    expect(row.owner_device_id).toBe('dev_c03_a');
+
+    // 6. Newer client reactivatedAt via POST /v1/rules/:id/reactivate re-arms cleanly
+    const freshReact = await req(
+      'POST',
+      '/v1/rules/r_c03_one/reactivate',
+      { reactivatedAt: clientReactivatedAt + 1 },
+      auth.accessToken
+    );
+    expect(freshReact.status).toBe(200);
+    row = d1.db
+      .prepare('SELECT status, armed, last_fired_at, updated_at, owner_device_id FROM rules WHERE profile_id = ? AND rule_id = ?')
+      .get(auth.profileId, 'r_c03_one') as typeof row;
+    expect(row.status).toBe('active');
+    expect(row.armed).toBe(1);
+    expect(row.last_fired_at).toBeNull();
   });
 });

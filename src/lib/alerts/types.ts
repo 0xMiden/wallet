@@ -142,6 +142,7 @@ export interface AlertRuleBase<K extends AlertRuleKind = AlertRuleKind> {
   lastTriggeredAt?: number;
   lastEvaluatedAt?: number;
   lastObservedPrice?: number;
+  reactivatedAt?: number;
   triggerCount: number;
   createdAt: number;
   updatedAt: number;

@@ -49,6 +49,7 @@ CREATE TABLE rules (
   snoozed_until   INTEGER,
   armed           INTEGER NOT NULL DEFAULT 1,
   last_fired_at   INTEGER,
+  reactivated_at  INTEGER,
   created_at      INTEGER NOT NULL,
   updated_at      INTEGER NOT NULL,
   PRIMARY KEY (profile_id, rule_id)

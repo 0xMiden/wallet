@@ -1715,4 +1715,105 @@ describe('useAlertsCoordinator', () => {
       jest.useRealTimers();
     }
   });
+
+  it('reconciles worker one-shot fires on inbox poll and re-syncs durable reactivatedAt across remounts', async () => {
+    jest.useFakeTimers();
+    try {
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'pk_react_coord', name: 'ReactCoord' } as any
+      });
+      useAlertsStore.setState({
+        hydrated: true,
+        remoteSyncState: {
+          profileRegistered: true,
+          deviceId: 'dev_react_coord',
+          registeredAccountPublicKey: 'pk_react_coord',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours),
+          lastError: null
+        }
+      });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+      const rule = useAlertsStore.getState().addRule(
+        {
+          kind: 'spot_price_target',
+          category: 'prices',
+          network: 'mainnet',
+          accountPublicKey: 'pk_react_coord',
+          params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+        },
+        1000
+      );
+
+      mockFetchInbox.mockResolvedValueOnce({
+        profileId: 'prof_react',
+        items: [
+          {
+            id: 'ev_coord_oneshot_1',
+            ruleId: rule.id,
+            kind: 'price_target',
+            category: 'prices',
+            severity: 'normal',
+            redactedTitle: 'Bread Alert',
+            redactedBody: 'Triggered',
+            createdAt: 2000
+          }
+        ]
+      });
+
+      const firstMount = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+
+      const scope = `pk_react_coord:mainnet`;
+      expect(useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === rule.id)!.status).toBe('triggered');
+
+      // Reactivate offline (syncRules fails), unmount, then remount once back online -> syncRules converges with reactivatedAt
+      mockSyncRules.mockRejectedValueOnce(new Error('offline'));
+      act(() => {
+        useAlertsStore.getState().toggleRuleStatus(scope, rule.id, 3000);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      firstMount.unmount();
+
+      mockFetchInbox.mockResolvedValue({ profileId: 'prof_react', items: [] });
+      const secondMount = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+
+      const syncedRules = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{
+        id: string;
+        status: string;
+        reactivatedAt?: number;
+      }>;
+      const syncedTarget = syncedRules.find(r => r.id === rule.id);
+      expect(syncedTarget?.status).toBe('active');
+      expect(syncedTarget?.reactivatedAt).toBe(3000);
+
+      // Without unmounting: rapid active -> paused -> active inside one debounce triggers syncRules strictly from reactivatedAt change
+      mockSyncRules.mockClear();
+      act(() => {
+        useAlertsStore.getState().toggleRuleStatus(scope, rule.id, 4000);
+        useAlertsStore.getState().toggleRuleStatus(scope, rule.id, 4001);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockSyncRules).toHaveBeenCalled();
+      const rapidSynced = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{ id: string; reactivatedAt?: number }>;
+      expect(rapidSynced.find(r => r.id === rule.id)?.reactivatedAt).toBe(4001);
+      secondMount.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

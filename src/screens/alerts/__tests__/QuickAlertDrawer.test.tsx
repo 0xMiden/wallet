@@ -280,7 +280,7 @@ describe('QuickAlertDrawer', () => {
       await Promise.resolve();
     });
     fireEvent.click(screen.getAllByLabelText('alertsToggleRuleAria')[0]!);
-    expect(reactivateRemote).toHaveBeenCalledWith(expect.anything(), 'remote-pct-1');
+    expect(reactivateRemote).toHaveBeenCalledWith(expect.anything(), 'remote-pct-1', expect.any(Number));
     fireEvent.click(screen.getAllByText('alertsSnooze24h')[0]!);
     expect(snoozeRemote).toHaveBeenCalled();
     fireEvent.click(screen.getByTestId(`quick-alert-delete-${pctEditRule.id}`));

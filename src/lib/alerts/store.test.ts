@@ -320,6 +320,44 @@ describe('alerts persisted store', () => {
     expect(useAlertsStore.getState().hydrated).toBe(true);
     expect(origProvider).toBeDefined();
   });
+
+  it('persists strictly monotonic reactivatedAt on active transitions and preserves it across hydrate', async () => {
+    const scope = buildAlertScopeKey('pk_react_store', 'mainnet');
+    const rule = useAlertsStore.getState().addRule(
+      {
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_react_store',
+        status: 'triggered',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+      },
+      1000
+    );
+
+    useAlertsStore.getState().toggleRuleStatus(scope, rule.id, 2000);
+    const reactivated = useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === rule.id)!;
+    expect(reactivated.status).toBe('active');
+    expect(reactivated.reactivatedAt).toBe(2000);
+
+    // Pausing preserves prior reactivatedAt without bumping it
+    useAlertsStore.getState().toggleRuleStatus(scope, rule.id, 2000);
+    const paused = useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === rule.id)!;
+    expect(paused.status).toBe('paused');
+    expect(paused.reactivatedAt).toBe(2000);
+
+    // Same-millisecond re-activation advances reactivatedAt monotonically
+    useAlertsStore.getState().toggleRuleStatus(scope, rule.id, 2000);
+    const reactivatedAgain = useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === rule.id)!;
+    expect(reactivatedAgain.status).toBe('active');
+    expect(reactivatedAgain.reactivatedAt).toBe(2001);
+
+    await flushAlertsPersistence();
+    useAlertsStore.getState().reset();
+    await useAlertsStore.getState().hydrate();
+    const rehydrated = useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === rule.id)!;
+    expect(rehydrated.reactivatedAt).toBe(2001);
+  });
 });
 
 function storeNoOps(scope: string, inboxId: string) {

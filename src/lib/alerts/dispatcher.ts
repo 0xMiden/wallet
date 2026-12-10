@@ -10,6 +10,7 @@ import type {
   AlertInboxItem,
   AlertPreferences,
   AlertPrimaryAction,
+  AlertRule,
   AlertSeverity
 } from './types';
 
@@ -409,7 +410,45 @@ export function ingestRemoteInboxItem(
     ...(typeof raw.readAt === 'number' ? { readAt: raw.readAt } : {})
   };
 
+  reconcileRemoteOneShotFire(scope, item);
   useAlertsStore.getState().recordInboxItem(scope, item);
   syncUnreadBadge(scope);
   return item;
+}
+
+function isOneShotThresholdRule(rule: AlertRule): boolean {
+  if (
+    rule.kind !== 'spot_price_target' &&
+    rule.kind !== 'perps_price_target' &&
+    rule.kind !== 'prediction_odds_target'
+  ) {
+    return false;
+  }
+  return !Boolean(rule.params.repeat);
+}
+
+function reconcileRemoteOneShotFire(scope: string, item: AlertInboxItem): void {
+  if (!item.ruleId) return;
+  const store = useAlertsStore.getState();
+  const alreadyIngested = (store.inboxByScope[scope] ?? []).some(existing => existing.id === item.id);
+  if (alreadyIngested) return;
+  const matchedRule = (store.rulesByScope[scope] ?? []).find(
+    rule => rule.id === item.ruleId || rule.remoteRuleId === item.ruleId
+  );
+  if (!matchedRule || matchedRule.status !== 'active' || !isOneShotThresholdRule(matchedRule)) {
+    return;
+  }
+  if (typeof matchedRule.reactivatedAt === 'number' && item.createdAt <= matchedRule.reactivatedAt) {
+    return;
+  }
+  if (typeof matchedRule.lastTriggeredAt === 'number' && item.createdAt <= matchedRule.lastTriggeredAt) {
+    return;
+  }
+  store.updateRule(scope, matchedRule.id, {
+    status: 'triggered',
+    lastTriggeredAt: item.createdAt,
+    triggerCount: matchedRule.triggerCount + 1,
+    updatedAt: Math.max(matchedRule.updatedAt, item.createdAt)
+  });
+  store.setRearmed(matchedRule.id, false);
 }

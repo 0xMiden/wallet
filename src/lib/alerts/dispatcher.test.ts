@@ -325,4 +325,156 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     expect(undefIngested.detailedTitle).toBe('Bread Alert');
     expect(undefIngested.detailedBody).toBe('New alert available.');
   });
+
+  it('reconciles worker-only one-shot fires onto local active rules idempotently and ignores stale fires older than local reactivation', () => {
+    const scope = buildAlertScopeKey('pk_reconcile', 'mainnet');
+    const store = useAlertsStore.getState();
+
+    const spotRule = store.addRule(
+      {
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_reconcile',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+      },
+      1000
+    );
+    const repeatPerps = store.addRule(
+      {
+        kind: 'perps_price_target',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_reconcile',
+        params: { coin: 'ETH', direction: 'above', targetPrice: '4000', repeat: true }
+      },
+      1000
+    );
+    const oddsRule = store.addRule(
+      {
+        kind: 'prediction_odds_target',
+        category: 'predictions',
+        network: 'mainnet',
+        accountPublicKey: 'pk_reconcile',
+        remoteRuleId: 'remote_odds_1',
+        params: {
+          venue: 'hyperliquid-hip4',
+          outcomeId: 77,
+          side: 0,
+          direction: 'above',
+          targetProbability: '70'
+        }
+      },
+      1000
+    );
+
+    ingestRemoteInboxItem(
+      {
+        id: 'ev_one_1',
+        ruleId: spotRule.id,
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: 'Alert',
+        redactedBody: 'Triggered',
+        createdAt: 2000
+      },
+      null,
+      { accountPublicKey: 'pk_reconcile', network: 'mainnet' }
+    );
+
+    const updatedSpot = useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === spotRule.id)!;
+    expect(updatedSpot.status).toBe('triggered');
+    expect(updatedSpot.triggerCount).toBe(1);
+    expect(updatedSpot.lastTriggeredAt).toBe(2000);
+    expect(useAlertsStore.getState().isRuleArmed(spotRule.id)).toBe(false);
+
+    // Repeating rule stays active on remote fire
+    ingestRemoteInboxItem(
+      {
+        id: 'ev_repeat_1',
+        ruleId: repeatPerps.id,
+        kind: 'price_target',
+        category: 'perps',
+        severity: 'normal',
+        redactedTitle: 'Alert',
+        redactedBody: 'Triggered',
+        createdAt: 2100
+      },
+      null,
+      { accountPublicKey: 'pk_reconcile', network: 'mainnet' }
+    );
+    expect(useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === repeatPerps.id)!.status).toBe('active');
+
+    // Matches via remoteRuleId as well as local id
+    ingestRemoteInboxItem(
+      {
+        id: 'ev_odds_1',
+        ruleId: 'remote_odds_1',
+        kind: 'prediction_odds',
+        category: 'predictions',
+        severity: 'normal',
+        redactedTitle: 'Alert',
+        redactedBody: 'Triggered',
+        createdAt: 2200
+      },
+      null,
+      { accountPublicKey: 'pk_reconcile', network: 'mainnet' }
+    );
+    expect(useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === oddsRule.id)!.status).toBe('triggered');
+
+    // User reactivates locally at t=2500 -> re-polling same event id or ingesting stale fire <= reactivatedAt stays active
+    useAlertsStore.getState().toggleRuleStatus(scope, spotRule.id, 2500);
+    ingestRemoteInboxItem(
+      {
+        id: 'ev_one_1',
+        ruleId: spotRule.id,
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: 'Alert',
+        redactedBody: 'Triggered',
+        createdAt: 2000
+      },
+      null,
+      { accountPublicKey: 'pk_reconcile', network: 'mainnet' }
+    );
+    expect(useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === spotRule.id)!.status).toBe('active');
+
+    useAlertsStore.getState().clearInbox(scope);
+    ingestRemoteInboxItem(
+      {
+        id: 'ev_one_stale',
+        ruleId: spotRule.id,
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: 'Alert',
+        redactedBody: 'Triggered',
+        createdAt: 2400
+      },
+      null,
+      { accountPublicKey: 'pk_reconcile', network: 'mainnet' }
+    );
+    expect(useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === spotRule.id)!.status).toBe('active');
+
+    // Newer genuine remote fire after reactivation transitions to triggered again
+    ingestRemoteInboxItem(
+      {
+        id: 'ev_one_2',
+        ruleId: spotRule.id,
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: 'Alert',
+        redactedBody: 'Triggered',
+        createdAt: 3000
+      },
+      null,
+      { accountPublicKey: 'pk_reconcile', network: 'mainnet' }
+    );
+    const secondSpot = useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === spotRule.id)!;
+    expect(secondSpot.status).toBe('triggered');
+    expect(secondSpot.triggerCount).toBe(2);
+  });
 });
