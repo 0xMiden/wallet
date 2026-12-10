@@ -2,6 +2,7 @@ import React from 'react';
 
 import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import { CommandFlowBackProvider, FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
@@ -4052,6 +4053,41 @@ it('cancels a queued Swap Review when a Markets link replaces its pair', () => {
     act(() => jest.advanceTimersByTime(1));
     expect(screen.getByTestId('rs-back')).toBeInTheDocument();
     expect(screen.getByTestId('rs-request-token')).toHaveTextContent('CCC');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('drops a queued Review after leaving retained Swap and accepts a fresh review on return', () => {
+  mockRealNavigator = true;
+  mockImmediateNavigationView = true;
+  quoteFollowsOffer();
+  const flow = (active: boolean) => (
+    <PageActiveContext.Provider value={active}>
+      <SwapFlow />
+    </PageActiveContext.Provider>
+  );
+  jest.useFakeTimers();
+  try {
+    const { rerender } = render(flow(true));
+    setOffer('10');
+    expect(screen.getByTestId('sa-can-proceed')).toHaveTextContent('true');
+    fireEvent.click(screen.getByTestId('sa-confirm'));
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+
+    mockPathname = '/earn';
+    mockHistoryPosition = 2;
+    rerender(flow(false));
+    mockPathname = '/swap';
+    mockHistoryPosition = 1;
+    rerender(flow(true));
+    act(() => jest.advanceTimersByTime(1));
+
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sa-offer-amount')).toHaveTextContent('10');
+    fireEvent.click(screen.getByTestId('sa-confirm'));
+    act(() => jest.advanceTimersByTime(1));
+    expect(screen.getByTestId('rs-back')).toBeInTheDocument();
   } finally {
     jest.useRealTimers();
   }
