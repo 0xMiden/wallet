@@ -121,7 +121,10 @@ jest.mock('lib/miden/repo', () => ({
         modify: jest.fn(async (fn: (tx: any) => void | boolean) => {
           mockBeforeTransactionModify();
           const tx = txStore.find(t => t.id === arg.id);
-          return tx && fn(tx) !== false ? 1 : 0;
+          if (!tx) return 0;
+          fn(tx);
+          // Dexie returns the key count even if the modifier skips a row.
+          return 1;
         })
       };
     })
@@ -2046,9 +2049,11 @@ describe('a throw after the leaf resolved', () => {
   });
 
   it.each([
-    ['retries', false],
-    ['stops on a rejected write', true]
-  ] as const)('group Red Packet claim %s when selecting a fallback slot', async (_label, rejectWrite) => {
+    ['retries', 'valid'],
+    ['stops on a rejected write', 'write-error'],
+    ['stops on a superseded attempt', 'superseded']
+  ] as const)('group Red Packet claim %s when selecting a fallback slot', async (_label, writeOutcome) => {
+    const rejectWrite = writeOutcome !== 'valid';
     const id = 'tx-red-packet-collision-retry';
     const slot0Link = {
       packId: 'pack-col',
@@ -2112,9 +2117,14 @@ describe('a throw after the leaf resolved', () => {
       async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) => {
         if (secretBytes) seenSecrets.push(Uint8Array.from(secretBytes));
         if (seenSecrets.length === 1) {
-          if (rejectWrite) {
+          if (writeOutcome === 'write-error') {
             mockBeforeTransactionModify.mockImplementationOnce(() => {
               throw new Error('Fallback slot fixture write failed');
+            });
+          } else if (writeOutcome === 'superseded') {
+            mockBeforeTransactionModify.mockImplementationOnce(() => {
+              const rowIndex = txStore.findIndex(row => row.id === id);
+              txStore[rowIndex] = { ...txStore[rowIndex], attemptId: 'replacement-attempt' };
             });
           }
           throw new Error('input note already spent');

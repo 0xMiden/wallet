@@ -289,12 +289,16 @@ export const syncClaimPacketSlotRecords = async (params: {
   claimPacketSlots: readonly IConsumeClaimPacketLink[];
   targetStatus: 'pending' | 'claimed' | 'reclaimed';
   recordedTxId: string;
+  strict?: boolean;
 }): Promise<void> => {
-  const { localTxId, claimPacketSlots, targetStatus, recordedTxId } = params;
+  const { localTxId, claimPacketSlots, targetStatus, recordedTxId, strict } = params;
   if (claimPacketSlots.length === 0) return;
-  try {
+  const syncSlots = async () => {
     const firstSlot = claimPacketSlots[0]!;
     const packet = await Repo.claimPackets.get(firstSlot.packId);
+    if (strict && !packet?.slots.some(slot => slot.status === 'pending' && slot.txId === localTxId)) {
+      throw new Error('The pending Red Packet claim changed before selecting a fallback');
+    }
     if (!packet) return;
 
     const now = Date.now();
@@ -314,9 +318,20 @@ export const syncClaimPacketSlotRecords = async (params: {
         )
     );
     const presentNoteIds = new Set(retained.map(s => s.noteId.toLowerCase()));
+    if (strict && !isClaimRole && !presentNoteIds.has(firstSlot.noteId.toLowerCase())) {
+      throw new Error('The fallback Red Packet slot is missing');
+    }
     const updatedSlots = retained.map(slot => {
       const matched = byNoteId.get(slot.noteId.toLowerCase());
       if (!matched) return slot;
+      if (
+        strict &&
+        (slot.status === 'claimed' ||
+          slot.status === 'reclaimed' ||
+          (slot.status === 'pending' && slot.txId !== localTxId))
+      ) {
+        throw new Error('The fallback Red Packet slot already has a claim');
+      }
       return {
         ...slot,
         ...(matched.nullifierHex && !slot.nullifier ? { nullifier: matched.nullifierHex } : {}),
@@ -359,7 +374,11 @@ export const syncClaimPacketSlotRecords = async (params: {
         : {}),
       slots: updatedSlots
     });
-  } catch {
+  };
+  try {
+    await Repo.db.transaction('rw', Repo.claimPackets, syncSlots);
+  } catch (error) {
+    if (strict) throw error;
     // Non-fatal UI sync update
   }
 };

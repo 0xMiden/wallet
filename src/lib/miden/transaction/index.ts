@@ -2083,35 +2083,46 @@ const runWithClaimPacketSlotRetry = async <T>(
         const nextCandidate = popNextEphemeralClaimCandidate(transaction.id);
         if (nextCandidate) {
           nextCandidate.secretWordBytes32.fill(0);
-          currentSlots = [nextCandidate.link];
-          const consumeTx = transaction as ConsumeTransaction;
-          consumeTx.extraInputs = {
-            ...consumeTx.extraInputs,
-            claimPacketClaim: nextCandidate.link
-          };
-          consumeTx.noteId = nextCandidate.link.noteId;
-          consumeTx.noteIds = [nextCandidate.link.noteId];
-          consumeTx.amount = BigInt(nextCandidate.link.amount);
-          await Repo.transactions
-            .where({ id: transaction.id })
-            .modify(t => {
-              t.extraInputs = {
-                ...t.extraInputs,
-                claimPacketClaim: nextCandidate.link
-              };
-              if ('noteId' in t) {
-                (t as ConsumeTransaction).noteId = nextCandidate.link.noteId;
-                (t as ConsumeTransaction).noteIds = [nextCandidate.link.noteId];
-              }
-              t.amount = BigInt(nextCandidate.link.amount);
-            })
-            .catch(() => {});
-          await syncClaimPacketSlotRecords({
-            localTxId: transaction.id,
-            claimPacketSlots: currentSlots,
-            targetStatus: 'pending',
-            recordedTxId: transaction.id
-          });
+          const { link } = nextCandidate;
+          try {
+            const amount = BigInt(link.amount);
+            await Repo.db.transaction('rw', [Repo.transactions, Repo.claimPackets], async () => {
+              let applied = false;
+              const modified = await Repo.transactions.where({ id: transaction.id }).modify(row => {
+                if (
+                  row.type !== 'consume' ||
+                  row.status !== ITransactionStatus.GeneratingTransaction ||
+                  transaction.attemptId === undefined ||
+                  row.attemptId !== transaction.attemptId ||
+                  row.extraInputs?.claimPacketClaim?.noteId !== attemptSlots[0]?.noteId
+                ) {
+                  return false;
+                }
+                row.extraInputs = { ...row.extraInputs, claimPacketClaim: link };
+                row.noteId = link.noteId;
+                row.noteIds = [link.noteId];
+                row.amount = amount;
+                applied = true;
+                return undefined;
+              });
+              if (!applied || modified !== 1) throw err;
+              await syncClaimPacketSlotRecords({
+                localTxId: transaction.id,
+                claimPacketSlots: [link],
+                targetStatus: 'pending',
+                recordedTxId: transaction.id,
+                strict: true
+              });
+            });
+            currentSlots = [link];
+            transaction.extraInputs = { ...transaction.extraInputs, claimPacketClaim: link };
+            transaction.noteId = link.noteId;
+            transaction.noteIds = [link.noteId];
+            transaction.amount = amount;
+          } catch {
+            deleteEphemeralClaimSecret(transaction.id);
+            throw err;
+          }
           continue;
         }
       }
