@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
@@ -197,6 +197,19 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const [submitting, setSubmitting] = useState(false);
   const [partialSubmitted, setPartialSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const accountPublicKeyRef = useRef(accountPublicKey);
+  accountPublicKeyRef.current = accountPublicKey;
+  const activeBurnerAddressRef = useRef(activeBurner?.address);
+  activeBurnerAddressRef.current = activeBurner?.address;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setPartialSubmitted(false);
@@ -393,7 +406,17 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   };
 
   const handleSubmit = async () => {
-    if (!canSubmit || !market || !exchangeClient || !activeBurner || !accountPublicKey) return;
+    if (!canSubmit || !market || !exchangeClient || !activeBurner || !accountPublicKey || submittingRef.current) {
+      return;
+    }
+    submittingRef.current = true;
+    const capturedAccountKey = accountPublicKey;
+    const capturedBurnerAddress = activeBurner.address;
+    const isStillCurrent = () =>
+      mountedRef.current &&
+      accountPublicKeyRef.current === capturedAccountKey &&
+      activeBurnerAddressRef.current === capturedBurnerAddress;
+
     setSubmitting(true);
     setSubmitError(null);
     const startedAt = performance.now();
@@ -402,6 +425,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
     try {
       await exchangeClient.ensureAgentApproved(accountPublicKey, activeBurner.index);
+      if (!isStillCurrent()) return;
       const matchesExistingLeverage =
         positionLeverage !== undefined && positionLeverage.type === marginMode && positionLeverage.value === leverage;
       if (!reduceOnly && !matchesExistingLeverage) {
@@ -413,6 +437,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           marginMode === 'cross',
           leverage
         );
+        if (!isStillCurrent()) return;
       }
 
       const quantizedSize = quantizePerpsSize(sizeStr, szDecimals);
@@ -493,6 +518,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           perpsConfig.builderAddress as Address,
           ceilingBuilderFeeBps
         );
+        if (!isStillCurrent()) return;
         setBuilderFeeConsent(ceilingBuilderFeeBps, activeBurner.address);
       }
 
@@ -522,6 +548,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           errorKind: classifyError(res.partialErrors[0]?.error),
           durationMs: Math.round(performance.now() - startedAt)
         });
+        if (!isStillCurrent()) return;
         setPartialSubmitted(true);
         setSubmitError(t('perpsOrderSubmitFailed'));
         await refreshSnapshot(activeBurner.index);
@@ -533,8 +560,9 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         result: 'completed',
         durationMs: Math.round(performance.now() - startedAt)
       });
+      if (!isStillCurrent()) return;
       await refreshSnapshot(activeBurner.index);
-      goBack();
+      if (isStillCurrent()) goBack();
     } catch (error) {
       reportOperation({
         operation: 'perps_order',
@@ -542,9 +570,14 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         errorKind: classifyError(error),
         durationMs: Math.round(performance.now() - startedAt)
       });
-      setSubmitError(t('perpsOrderSubmitFailed'));
+      if (isStillCurrent()) {
+        setSubmitError(t('perpsOrderSubmitFailed'));
+      }
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 

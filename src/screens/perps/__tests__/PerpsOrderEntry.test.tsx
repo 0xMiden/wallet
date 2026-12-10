@@ -6,6 +6,7 @@ import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
 import { useRewardsStore } from 'lib/rewards/store';
 import { reportOperation } from 'lib/telemetry/report-operation';
+import { goBack } from 'lib/woozie';
 
 import { PerpsOrderEntry } from '../PerpsOrderEntry';
 
@@ -913,6 +914,231 @@ describe('PerpsOrderEntry', () => {
       mockRuntime.perpsConfig = prevPerpsConfig;
       mockRuntime.snapshot = prevSnapshot;
       useRewardsStore.getState().resetMemory();
+    }
+  });
+
+  it('aborts stale Perps consent, placement, refresh, navigation, and errors across unmount, account switch, and burner switch during approveBuilderFee', async () => {
+    const prevPerpsConfig = mockRuntime.perpsConfig;
+    const prevAccount = mockRuntime.accountPublicKey;
+    mockRuntime.perpsConfig = {
+      ...prevPerpsConfig,
+      maxBuilderFeeBps: 5,
+      builderAddress: '0x2222222222222222222222222222222222222222'
+    };
+
+    try {
+      // 1. Unmount while approveBuilderFee is pending blocks consent write, placeOrder, refresh, goBack, and stale error updates
+      let resolveApproveUnmount!: () => void;
+      mockApproveBuilderFee.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveApproveUnmount = resolve;
+          })
+      );
+      act(() => {
+        usePerpsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      });
+      const vUnmount = render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+      vUnmount.unmount();
+
+      await act(async () => {
+        resolveApproveUnmount();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(usePerpsStore.getState().builderFeeConsentedByAddress).toEqual({});
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+      expect(goBack).not.toHaveBeenCalled();
+
+      // 2. Switching accountPublicKey while approveBuilderFee rejects/resolves stops stale continuation and error state updates
+      jest.clearAllMocks();
+      let resolveApproveAccount!: () => void;
+      mockApproveBuilderFee.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveApproveAccount = resolve;
+          })
+      );
+      act(() => {
+        usePerpsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      });
+      const vAccount = render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+
+      mockRuntime.accountPublicKey = 'mid1other';
+      vAccount.rerender(<PerpsOrderEntry coin="BTC" />);
+      await act(async () => {
+        resolveApproveAccount();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(usePerpsStore.getState().builderFeeConsentedByAddress).toEqual({});
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      expect(goBack).not.toHaveBeenCalled();
+      vAccount.unmount();
+
+      // 3. Switching active burner while approveBuilderFee is pending blocks consent write and placeOrder on stale burner
+      jest.clearAllMocks();
+      mockRuntime.accountPublicKey = prevAccount;
+      let resolveApproveBurner!: () => void;
+      mockApproveBuilderFee.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveApproveBurner = resolve;
+          })
+      );
+      act(() => {
+        usePerpsStore.setState(prev => ({
+          ...prev,
+          burners: [
+            { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 },
+            { index: 1, address: '0x3333333333333333333333333333333333333333', alias: 'Alt', createdAt: 2 }
+          ],
+          activeBurnerIndex: 0,
+          burnerSnapshots: {
+            ...prev.burnerSnapshots,
+            1: {
+              ...prev.burnerSnapshots[0]!,
+              burnerIndex: 1,
+              address: '0x3333333333333333333333333333333333333333'
+            }
+          },
+          builderFeeConsentedBps: 0,
+          builderFeeConsentedByAddress: {}
+        }));
+      });
+      const vBurner = render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+
+      act(() => {
+        usePerpsStore.setState({ activeBurnerIndex: 1 });
+      });
+      await act(async () => {
+        resolveApproveBurner();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(usePerpsStore.getState().builderFeeConsentedByAddress).toEqual({});
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      expect(goBack).not.toHaveBeenCalled();
+      vBurner.unmount();
+
+      // 4. Rejecting approveBuilderFee after account change must not render stale submit error on new account
+      jest.clearAllMocks();
+      let rejectApprove!: (err: Error) => void;
+      mockApproveBuilderFee.mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectApprove = reject;
+          })
+      );
+      act(() => {
+        usePerpsStore.setState({
+          burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+          activeBurnerIndex: 0,
+          builderFeeConsentedBps: 0,
+          builderFeeConsentedByAddress: {}
+        });
+      });
+      const vErr = render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+      mockRuntime.accountPublicKey = 'mid1other';
+      vErr.rerender(<PerpsOrderEntry coin="BTC" />);
+      await act(async () => {
+        rejectApprove(new Error('network blip'));
+        await Promise.resolve();
+      });
+      expect(screen.queryByText('perpsOrderSubmitFailed')).toBeNull();
+      vErr.unmount();
+
+      // 5. Unmount/account-switch during ensureAgentApproved, updateLeverage, placeOrder, partialErrors, and refreshSnapshot stops continuation
+      jest.clearAllMocks();
+      let resolveAgent!: (val: string) => void;
+      mockEnsureAgentApproved.mockImplementationOnce(() => new Promise(r => (resolveAgent = r)));
+      const vAgent = render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      await waitFor(() => expect(mockEnsureAgentApproved).toHaveBeenCalledTimes(1));
+      vAgent.unmount();
+      await act(async () => {
+        resolveAgent('0xagent');
+        await Promise.resolve();
+      });
+      expect(mockUpdateLeverage).not.toHaveBeenCalled();
+
+      jest.clearAllMocks();
+      let resolveLev!: (val: object) => void;
+      mockUpdateLeverage.mockImplementationOnce(() => new Promise(r => (resolveLev = r)));
+      const vLev = render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      await waitFor(() => expect(mockUpdateLeverage).toHaveBeenCalledTimes(1));
+      vLev.unmount();
+      await act(async () => {
+        resolveLev({});
+        await Promise.resolve();
+      });
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+      jest.clearAllMocks();
+      act(() => {
+        usePerpsStore.setState({ builderFeeConsentedBps: 5, builderFeeConsentedByAddress: {} });
+      });
+      let resolvePartial!: (res: any) => void;
+      mockPlaceOrder.mockImplementationOnce(() => new Promise(r => (resolvePartial = r)));
+      const vPartial = render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+      vPartial.unmount();
+      await act(async () => {
+        resolvePartial({ ok: false, partialErrors: [{ error: 'partial' }] });
+        await Promise.resolve();
+      });
+      expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+
+      jest.clearAllMocks();
+      let resolvePlaceOk!: (res: any) => void;
+      mockPlaceOrder.mockImplementationOnce(() => new Promise(r => (resolvePlaceOk = r)));
+      const vPlaceOk = render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+      vPlaceOk.unmount();
+      await act(async () => {
+        resolvePlaceOk({ ok: true, statuses: [{ filled: { totalSz: '0.01', avgPx: '100000', oid: 88 } }] });
+        await Promise.resolve();
+      });
+      expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+
+      jest.clearAllMocks();
+      let resolveRefresh!: () => void;
+      mockRefreshSnapshot.mockImplementationOnce(() => new Promise<void>(r => (resolveRefresh = r)));
+      const vRef = render(<PerpsOrderEntry coin="BTC" />);
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledTimes(1));
+      vRef.unmount();
+      await act(async () => {
+        resolveRefresh();
+        await Promise.resolve();
+      });
+      expect(goBack).not.toHaveBeenCalled();
+    } finally {
+      mockRuntime.perpsConfig = prevPerpsConfig;
+      mockRuntime.accountPublicKey = prevAccount;
     }
   });
 });
