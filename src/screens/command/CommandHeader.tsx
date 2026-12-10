@@ -19,6 +19,7 @@ import {
   hasCustomEndpointOverride
 } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
+import { subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectRewardsConfig } from 'lib/remote-config/values';
 import { useRewardsStore } from 'lib/rewards/store';

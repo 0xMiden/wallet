@@ -44,6 +44,16 @@ jest.mock('lib/miden/front/storage', () => ({
   usePassiveStorage: (_key: string, defaultValue: string) => [defaultValue, jest.fn()]
 }));
 let mockRewardsEnabled = true;
+jest.mock('lib/remote-config/runtime', () => ({
+  subscribeBridgeConfig: (listener: () => void) => {
+    const set = mockBridgeConfigListeners;
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+    };
+  }
+}));
+const mockBridgeConfigListeners = new Set<() => void>();
 jest.mock('lib/remote-config/use-feature-availability', () => ({
   useBridgeConfigSnapshot: () => ({
     status: 'ready',
@@ -65,6 +75,7 @@ beforeEach(() => {
   effectiveRpc = 'https://test.rpc.private';
   mockCustomEndpointOverride = false;
   mockRewardsEnabled = true;
+  mockBridgeConfigListeners.clear();
   useWalletStore.setState({
     status: WalletStatus.Ready,
     currentAccount: personal,
