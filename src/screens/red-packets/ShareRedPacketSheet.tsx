@@ -36,8 +36,7 @@ const DEFAULT_AVAILABILITY: RedPacketShareAvailability = {
   signal: true,
   system: false,
   copy: true,
-  qr: true,
-  installedApps: {}
+  qr: true
 };
 
 export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
@@ -53,7 +52,6 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
 }) => {
   const { t } = useTranslation();
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [availability, setAvailability] = useState<RedPacketShareAvailability>(DEFAULT_AVAILABILITY);
   const [showQr, setShowQr] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [sharingChannel, setSharingChannel] = useState<RedPacketShareChannel | null>(null);
@@ -64,18 +62,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
     setFeedback(null);
   }, [open, shareUrls]);
 
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    detectAvailableShareChannels()
-      .then(result => {
-        if (!cancelled) setAvailability(result);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [open]);
+  const availability = useMemo(() => (open ? detectAvailableShareChannels() : DEFAULT_AVAILABILITY), [open]);
 
   const activeUrl = useMemo(() => shareUrls[selectedIndex] ?? shareUrls[0] ?? '', [shareUrls, selectedIndex]);
   const safeMemo = useMemo(() => formatSanitizedMemo(memo), [memo]);

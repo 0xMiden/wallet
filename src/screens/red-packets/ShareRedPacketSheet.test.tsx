@@ -37,15 +37,14 @@ import { ShareRedPacketSheet } from './ShareRedPacketSheet';
 describe('ShareRedPacketSheet', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockDetectAvailable.mockResolvedValue({
+    mockDetectAvailable.mockReturnValue({
       imessage: true,
       telegram: true,
       whatsapp: true,
       signal: true,
       system: true,
       copy: true,
-      qr: true,
-      installedApps: { imessage: true, telegram: true }
+      qr: true
     });
     mockShareRedPacket.mockResolvedValue({ shared: true, method: 'copy' });
   });
@@ -104,15 +103,14 @@ describe('ShareRedPacketSheet', () => {
     await waitFor(() => expect(screen.getByTestId('share-feedback')).toHaveTextContent('redPacketsShareFailed'));
   });
 
-  it('covers group fallback headline, empty shareUrls disable, open=false, and detect rejection', async () => {
-    mockDetectAvailable.mockRejectedValueOnce(new Error('detect fail'));
+  it('covers group fallback headline, empty shareUrls disable, and open=false', () => {
     const { rerender } = render(
       <ShareRedPacketSheet open={false} onOpenChange={jest.fn()} shareUrls={[]} mode="group" />
     );
     expect(mockDetectAvailable).not.toHaveBeenCalled();
 
     rerender(<ShareRedPacketSheet open onOpenChange={jest.fn()} shareUrls={[]} mode="group" />);
-    await waitFor(() => expect(mockDetectAvailable).toHaveBeenCalledTimes(1));
+    expect(mockDetectAvailable).toHaveBeenCalledTimes(1);
     expect(screen.getByText('redPacketsSealedGiftFallback:{}')).toBeInTheDocument();
     expect(screen.getByTestId('share-channel-copy')).toBeDisabled();
   });

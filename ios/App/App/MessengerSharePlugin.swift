@@ -8,26 +8,20 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
     public let identifier = "MessengerSharePlugin"
     public let jsName = "MessengerShare"
     public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "detectInstalledApps", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareToMessenger", returnType: CAPPluginReturnPromise),
     ]
 
     private var pendingMessageCall: CAPPluginCall?
 
-    @objc func detectInstalledApps(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
-            let application = UIApplication.shared
-            let canOpen = { (scheme: String) -> Bool in
-                guard let url = URL(string: scheme) else { return false }
-                return application.canOpenURL(url)
-            }
-            call.resolve([
-                "imessage": MFMessageComposeViewController.canSendText() || canOpen("sms:"),
-                "telegram": canOpen("tg://msg?text=hi"),
-                "whatsapp": canOpen("whatsapp://send?text=hi"),
-                "signal": true,
-            ])
+    static let smsBodyAllowedCharacters = CharacterSet.urlQueryAllowed.subtracting(
+        CharacterSet(charactersIn: "&=+#")
+    )
+
+    static func buildSmsFallbackUrl(body: String) -> URL? {
+        guard let encodedBody = body.addingPercentEncoding(withAllowedCharacters: smsBodyAllowedCharacters) else {
+            return nil
         }
+        return URL(string: "sms:&body=\(encodedBody)")
     }
 
     @objc func shareToMessenger(_ call: CAPPluginCall) {
@@ -63,8 +57,6 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
                     nativeUrlString: self.encodedUrl("whatsapp://send", queryItems: [URLQueryItem(name: "text", value: body)]),
                     fallbackUrlString: self.encodedUrl("https://wa.me/", queryItems: [URLQueryItem(name: "text", value: body)])
                 )
-            case "signal":
-                self.openSystemShareSheet(call: call, body: body, urlString: urlString)
             default:
                 call.reject("Unsupported messenger channel: \(channel)")
             }
@@ -87,38 +79,11 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
             return
         }
 
-        let encodedBody = body.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         openScheme(
             call: call,
-            nativeUrlString: URL(string: "sms:&body=\(encodedBody)"),
+            nativeUrlString: Self.buildSmsFallbackUrl(body: body),
             fallbackUrlString: nil
         )
-    }
-
-    private func openSystemShareSheet(call: CAPPluginCall, body: String, urlString: String) {
-        guard let presenter = bridge?.viewController else {
-            call.resolve(["opened": false])
-            return
-        }
-        var items: [Any] = [body]
-        if let url = URL(string: urlString) {
-            items = [body, url]
-        }
-        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = presenter.view
-            popover.sourceRect = CGRect(
-                x: presenter.view.bounds.midX,
-                y: presenter.view.bounds.midY,
-                width: 1,
-                height: 1
-            )
-            popover.permittedArrowDirections = []
-        }
-        sheet.completionWithItemsHandler = { _, completed, _, _ in
-            call.resolve(["opened": completed])
-        }
-        presenter.present(sheet, animated: true)
     }
 
     private func openScheme(call: CAPPluginCall, nativeUrlString: URL?, fallbackUrlString: URL?) {

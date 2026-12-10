@@ -198,4 +198,18 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertGreaterThan(png.count, 1_000)
         XCTAssertEqual(image.scale, 3.0)
     }
+
+    func testSmsFallbackUrlPercentEncodesClaimFragmentAndDelimiters() throws {
+        let body = "Bread Red Packet: 3 USDCx\nhttps://bread.miden.xyz/claim#v=1&p=AQID+abc="
+        let smsUrl = try XCTUnwrap(MessengerSharePlugin.buildSmsFallbackUrl(body: body))
+        let abs = smsUrl.absoluteString
+        XCTAssertTrue(abs.hasPrefix("sms:&body="))
+        let queryValue = String(abs.dropFirst("sms:&body=".count))
+        XCTAssertFalse(queryValue.contains("&"))
+        XCTAssertFalse(queryValue.contains("#"))
+        XCTAssertFalse(queryValue.contains("+"))
+        XCTAssertTrue(queryValue.contains("%23v%3D1%26p%3DAQID%2Babc%3D"))
+        let components = try XCTUnwrap(URLComponents(string: "https://example.com/?\(abs.dropFirst("sms:&".count))"))
+        XCTAssertEqual(components.queryItems?.first(where: { $0.name == "body" })?.value, body)
+    }
 }

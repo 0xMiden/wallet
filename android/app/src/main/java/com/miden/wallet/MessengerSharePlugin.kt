@@ -13,18 +13,6 @@ import com.getcapacitor.annotation.CapacitorPlugin
 @CapacitorPlugin(name = "MessengerShare")
 class MessengerSharePlugin : Plugin() {
     @PluginMethod
-    fun detectInstalledApps(call: PluginCall) {
-        val pm = context.packageManager
-        val result = JSObject()
-        result.put("imessage", false)
-        for (channel in MessengerShareLogic.supportedChannels()) {
-            val pkg = MessengerShareLogic.targetPackage(channel)
-            result.put(channel, pkg != null && isPackageInstalled(pm, pkg))
-        }
-        call.resolve(result)
-    }
-
-    @PluginMethod
     fun shareToMessenger(call: PluginCall) {
         val channel = call.getString("channel")
         val url = call.getString("url")

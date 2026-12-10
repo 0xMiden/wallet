@@ -1,5 +1,4 @@
 /* eslint-disable import/first */
-const mockDetectInstalledApps = jest.fn();
 const mockShareToMessenger = jest.fn();
 const mockStagePacket = jest.fn();
 const mockClearStagedPackets = jest.fn();
@@ -22,7 +21,6 @@ jest.mock('@capacitor/core', () => ({
           unstagePacket: (...args: unknown[]) => mockUnstagePacket(...args)
         }
       : {
-          detectInstalledApps: (...args: unknown[]) => mockDetectInstalledApps(...args),
           shareToMessenger: (...args: unknown[]) => mockShareToMessenger(...args)
         }
   )
@@ -88,7 +86,6 @@ describe('claim-links Level-1 messenger share engine', () => {
     mockIsIOS.mockReturnValue(false);
     mockIsExtension.mockReturnValue(false);
     mockIsDesktop.mockReturnValue(false);
-    mockDetectInstalledApps.mockReset().mockResolvedValue({ telegram: true, whatsapp: true, signal: true });
     mockShareToMessenger.mockReset().mockResolvedValue({ opened: true });
     mockStagePacket.mockReset().mockResolvedValue({ staged: true, id: 'pack:0' });
     mockClearStagedPackets.mockReset().mockResolvedValue({ cleared: true });
@@ -128,29 +125,28 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(waUrl.startsWith('https://wa.me/?text=')).toBe(true);
   });
 
-  it('detects channels appropriately across desktop, iOS, and Android', async () => {
-    const desktop = await detectAvailableShareChannels();
+  it('detects channels synchronously across desktop, iOS, and Android', () => {
+    const desktop = detectAvailableShareChannels();
+    expect(desktop instanceof Promise).toBe(false);
     expect(desktop.imessage).toBe(false);
     expect(desktop.telegram).toBe(true);
     expect(desktop.whatsapp).toBe(true);
     expect(desktop.copy).toBe(true);
     expect(desktop.qr).toBe(true);
+    expect('installedApps' in desktop).toBe(false);
 
     mockIsMobile.mockReturnValue(true);
     mockIsIOS.mockReturnValue(true);
-    mockDetectInstalledApps.mockResolvedValue({ imessage: true, telegram: true, whatsapp: false, signal: false });
-    const ios = await detectAvailableShareChannels();
+    const ios = detectAvailableShareChannels();
     expect(ios.imessage).toBe(true);
     expect(ios.signal).toBe(true);
     expect(ios.system).toBe(true);
 
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockIsIOS.mockReturnValue(false);
-    mockDetectInstalledApps.mockRejectedValue(new Error('plugin missing'));
-    const androidErr = await detectAvailableShareChannels();
-    expect(androidErr.imessage).toBe(false);
-    expect(androidErr.telegram).toBe(true);
-    warn.mockRestore();
+    const android = detectAvailableShareChannels();
+    expect(android.imessage).toBe(false);
+    expect(android.telegram).toBe(true);
+    expect(android.system).toBe(true);
   });
 
   it('shares via native plugin on mobile, web links on desktop, and redacts secrets on errors', async () => {
@@ -169,15 +165,19 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(await shareRedPacket('whatsapp', { url: LINK })).toEqual({ shared: true, method: 'whatsapp' });
     expect(openSpy).toHaveBeenCalledTimes(2);
 
-    // Signal falls back cleanly on web to navigator.share -> clipboard
+    // Signal falls back cleanly on web to navigator.share -> clipboard on unsupported error, but stops on cancel
     const navShare = jest.fn(async () => undefined);
     Object.defineProperty(navigator, 'share', { configurable: true, value: navShare });
     expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: true, method: 'system-fallback' });
 
-    navShare.mockRejectedValue(new Error('cancelled'));
+    navShare.mockRejectedValueOnce(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: false, method: 'signal' });
+    expect(mockClipboardWrite).not.toHaveBeenCalled();
+
+    navShare.mockRejectedValue(new Error('share not supported'));
     expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
 
-    // Native iOS iMessage + native Share.share + error redaction
+    // Native iOS iMessage, iOS Signal -> Share.share (without MessengerShare), and error redaction
     mockIsMobile.mockReturnValue(true);
     mockIsIOS.mockReturnValue(true);
     expect(
@@ -190,10 +190,36 @@ describe('claim-links Level-1 messenger share engine', () => {
         mode: 'group'
       })
     ).toEqual({ shared: true, method: 'imessage' });
-    expect(mockShareToMessenger).toHaveBeenCalledWith(
-      expect.objectContaining({ channel: 'imessage', url: LINK, slotCount: 3, mode: 'group' })
-    );
+    expect(mockShareToMessenger).toHaveBeenCalledWith({
+      channel: 'imessage',
+      url: LINK,
+      text: expect.any(String)
+    });
 
+    mockShareToMessenger.mockClear();
+    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: true, method: 'signal' });
+    expect(mockShareToMessenger).not.toHaveBeenCalled();
+    expect(mockSharePlugin).toHaveBeenCalledTimes(1);
+
+    // Cancelling native Share.share stops without calling navigator.share or copying the claim link
+    navShare.mockClear();
+    const writeTextSpy = jest.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: writeTextSpy } });
+    mockSharePlugin.mockRejectedValueOnce(new Error('Share canceled'));
+    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: false, method: 'signal' });
+    expect(navShare).not.toHaveBeenCalled();
+    expect(writeTextSpy).not.toHaveBeenCalled();
+
+    // Android Signal uses native MessengerShare plugin
+    mockIsIOS.mockReturnValue(false);
+    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: true, method: 'signal' });
+    expect(mockShareToMessenger).toHaveBeenCalledWith({
+      channel: 'signal',
+      url: LINK,
+      text: expect.any(String)
+    });
+
+    mockIsIOS.mockReturnValue(true);
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockShareToMessenger.mockRejectedValue(new Error(`failed for ${LINK}`));
     await shareRedPacket('telegram', { url: LINK });
@@ -201,6 +227,9 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(warnSpy.mock.calls[0]?.[1]).not.toContain('p=');
 
     expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'system' });
+    mockSharePlugin.mockRejectedValueOnce(new Error('Share canceled'));
+    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: false, method: 'system' });
+    expect(writeTextSpy).not.toHaveBeenCalled();
     mockSharePlugin.mockRejectedValue(new Error(`share fail ${LINK}`));
     await shareRedPacket('system', { url: LINK });
     warnSpy.mockRestore();
@@ -277,20 +306,13 @@ describe('claim-links Level-1 messenger share engine', () => {
     openSpy.mockRestore();
   });
 
-  it('covers message fallbacks, clipboard errors, missing window.open, and undefined installedApps', async () => {
+  it('covers message fallbacks, clipboard errors, and missing window.open', async () => {
     expect(buildRedPacketShareMessage({ url: LINK })).toContain('USDCx');
     expect(buildRedPacketShareMessage({ url: 'not-a-claim-url' })).toContain('Sent you a Bread Red Packet');
     expect(buildRedPacketShareMessage({ url: 'https://example.com', amountDisplay: '5' })).toContain('5');
 
     mockIsMobile.mockReturnValue(true);
     mockIsIOS.mockReturnValue(false);
-    mockDetectInstalledApps.mockResolvedValueOnce(undefined);
-    const undefApps = await detectAvailableShareChannels();
-    expect(undefApps.installedApps).toEqual({});
-
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    mockDetectInstalledApps.mockRejectedValueOnce('string err');
-    await detectAvailableShareChannels();
 
     // Clipboard failures on both Capacitor Clipboard and navigator.clipboard
     mockClipboardWrite.mockRejectedValueOnce(new Error(`cap fail ${LINK}`));
@@ -317,7 +339,5 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(await shareRedPacket('telegram', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
     expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
     window.open = origOpen;
-
-    warn.mockRestore();
   });
 });

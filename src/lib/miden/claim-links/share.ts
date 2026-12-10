@@ -12,25 +12,11 @@ export type RedPacketShareChannel = 'imessage' | 'telegram' | 'whatsapp' | 'sign
 
 export type NativeMessengerChannel = 'imessage' | 'telegram' | 'whatsapp' | 'signal';
 
-export interface InstalledMessengerApps {
-  imessage?: boolean;
-  telegram?: boolean;
-  whatsapp?: boolean;
-  signal?: boolean;
-}
-
 export interface MessengerSharePlugin {
-  detectInstalledApps(): Promise<InstalledMessengerApps>;
   shareToMessenger(options: {
     channel: NativeMessengerChannel;
     url: string;
     text: string;
-    title?: string;
-    amountDisplay?: string;
-    symbol?: string;
-    memo?: string;
-    slotCount?: number;
-    mode?: ClaimPacketMode;
   }): Promise<{ opened: boolean }>;
 }
 
@@ -111,7 +97,6 @@ export interface RedPacketShareAvailability {
   system: boolean;
   copy: boolean;
   qr: boolean;
-  installedApps: InstalledMessengerApps;
 }
 
 function resolveAmountHeadline(input: Pick<RedPacketSharePayload, 'url' | 'amountDisplay' | 'symbol'>): {
@@ -148,19 +133,9 @@ export function buildMessengerWebShareUrl(
 }
 
 /** Resolves available Level-1 sharing channels for the current platform. */
-export async function detectAvailableShareChannels(): Promise<RedPacketShareAvailability> {
+export function detectAvailableShareChannels(): RedPacketShareAvailability {
   const mobile = isMobile();
   const ios = isIOS();
-  let installedApps: InstalledMessengerApps = {};
-
-  if (mobile) {
-    try {
-      installedApps = (await MessengerShare.detectInstalledApps()) ?? {};
-    } catch (error) {
-      console.warn('[claim-links] detectInstalledApps failed:', error instanceof Error ? error.message : String(error));
-    }
-  }
-
   const canNavigatorShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   return {
@@ -170,9 +145,57 @@ export async function detectAvailableShareChannels(): Promise<RedPacketShareAvai
     signal: true,
     system: mobile || canNavigatorShare,
     copy: true,
-    qr: true,
-    installedApps
+    qr: true
   };
+}
+
+function isShareCancellation(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { name?: unknown; code?: unknown; message?: unknown };
+  if (err.name === 'AbortError' || err.code === 'ERR_CANCELED') return true;
+  if (typeof err.message === 'string') {
+    return /\b(?:share\s+)?cancel(?:l)?ed\b|\babort(?:ed)?\b/i.test(err.message);
+  }
+  return false;
+}
+
+async function tryNativeShareSheet(
+  title: string,
+  text: string,
+  url: string
+): Promise<'shared' | 'cancelled' | 'unavailable'> {
+  if (!isMobile()) return 'unavailable';
+  try {
+    await Share.share({
+      title,
+      text,
+      url,
+      dialogTitle: title
+    });
+    return 'shared';
+  } catch (error) {
+    if (isShareCancellation(error)) return 'cancelled';
+    console.warn('[claim-links] native Share.share failed:', redactClaimUrl(String(error)));
+    return 'unavailable';
+  }
+}
+
+async function tryNavigatorShare(
+  title: string,
+  text: string,
+  url: string
+): Promise<'shared' | 'cancelled' | 'unavailable'> {
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+    return 'unavailable';
+  }
+  try {
+    await navigator.share({ title, text, url });
+    return 'shared';
+  } catch (error) {
+    if (isShareCancellation(error)) return 'cancelled';
+    console.warn('[claim-links] navigator.share failed:', redactClaimUrl(String(error)));
+    return 'unavailable';
+  }
 }
 
 async function copyText(value: string): Promise<boolean> {
@@ -256,18 +279,12 @@ export async function shareRedPacket(
     if (channel === 'imessage') {
       await stagePacketForIMessage(payload);
     }
-    if (isMobile()) {
+    if (isMobile() && !(channel === 'signal' && checkIsIOS())) {
       try {
         const res = await MessengerShare.shareToMessenger({
           channel,
           url: payload.url,
-          text: memoCaption,
-          title: caption,
-          amountDisplay,
-          symbol,
-          memo: safeMemo,
-          slotCount: payload.slotCount,
-          mode: payload.mode
+          text: memoCaption
         });
         if (res.opened) {
           return { shared: true, method: channel };
@@ -283,42 +300,27 @@ export async function shareRedPacket(
       }
     }
 
-    // Signal / iOS web fallback: prefer system share or copy so user still completes share seamlessly.
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({ title: caption, text: fullMessage, url: payload.url });
-        return { shared: true, method: 'system-fallback' };
-      } catch {
-        // User cancelled or share failed; fall through to clipboard copy.
-      }
+    if (channel === 'signal') {
+      const nativeStatus = await tryNativeShareSheet(caption, memoCaption, payload.url);
+      if (nativeStatus === 'shared') return { shared: true, method: 'signal' };
+      if (nativeStatus === 'cancelled') return { shared: false, method: 'signal' };
     }
+
+    const navStatus = await tryNavigatorShare(caption, fullMessage, payload.url);
+    if (navStatus === 'shared') return { shared: true, method: 'system-fallback' };
+    if (navStatus === 'cancelled') return { shared: false, method: channel };
 
     const copied = await copyText(fullMessage);
     return { shared: copied, method: 'copy-fallback' };
   }
 
-  if (isMobile()) {
-    try {
-      await Share.share({
-        title: caption,
-        text: memoCaption,
-        url: payload.url,
-        dialogTitle: caption
-      });
-      return { shared: true, method: 'system' };
-    } catch (error) {
-      console.warn('[claim-links] native Share.share failed:', redactClaimUrl(String(error)));
-    }
-  }
+  const nativeStatus = await tryNativeShareSheet(caption, memoCaption, payload.url);
+  if (nativeStatus === 'shared') return { shared: true, method: 'system' };
+  if (nativeStatus === 'cancelled') return { shared: false, method: 'system' };
 
-  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-    try {
-      await navigator.share({ title: caption, text: fullMessage, url: payload.url });
-      return { shared: true, method: 'system' };
-    } catch (error) {
-      console.warn('[claim-links] navigator.share failed:', redactClaimUrl(String(error)));
-    }
-  }
+  const navStatus = await tryNavigatorShare(caption, fullMessage, payload.url);
+  if (navStatus === 'shared') return { shared: true, method: 'system' };
+  if (navStatus === 'cancelled') return { shared: false, method: 'system' };
 
   const copied = await copyText(payload.url);
   return { shared: copied, method: 'copy-fallback' };

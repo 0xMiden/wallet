@@ -103,19 +103,18 @@ class RedPacketShareAndClaimTest {
         assertTrue("Expected memo in sealed banner, got: $bannerText", bannerText.contains("Android Bread Link"))
         assertFalse("Discord must never appear", bannerText.lowercase().contains("discord"))
 
-        // 2. Verify real MessengerShare Capacitor plugin bridge (Telegram/WhatsApp/Signal present, Discord excluded)
+        // 2. Verify real MessengerShare Capacitor plugin bridge (unsupported Discord stays closed)
         evaluateJavaScript(
             launched,
             """
             window.__redPacketBridgeCheck = null;
             (async () => {
-              const detected = await window.Capacitor.nativePromise('MessengerShare', 'detectInstalledApps', {});
               const discordRes = await window.Capacitor.nativePromise('MessengerShare', 'shareToMessenger', {
                 channel: 'discord',
                 url: ${JSONObject.quote(claimUri.toString())},
                 text: 'Bread Link'
               });
-              window.__redPacketBridgeCheck = { detected, discordRes };
+              window.__redPacketBridgeCheck = { discordRes };
             })();
             true;
             """.trimIndent()
@@ -124,13 +123,10 @@ class RedPacketShareAndClaimTest {
             it != "null" && it != "\"null\""
         }
         val bridgeJson = JSONObject(JSONArray("[$bridgeRaw]").getString(0))
-        val detected = bridgeJson.getJSONObject("detected")
-        assertTrue(detected.has("telegram"))
-        assertTrue(detected.has("whatsapp"))
-        assertTrue(detected.has("signal"))
-        assertFalse(detected.optBoolean("imessage", true))
-        assertFalse(detected.has("discord"))
         assertFalse(bridgeJson.getJSONObject("discordRes").getBoolean("opened"))
+        assertTrue(MessengerShareLogic.supportedChannels().containsAll(listOf("telegram", "whatsapp", "signal")))
+        assertFalse(MessengerShareLogic.supportedChannels().contains("imessage"))
+        assertFalse(MessengerShareLogic.supportedChannels().contains("discord"))
 
         // 3. Verify Telegram & WhatsApp web fallback URL builders and nil return for unsupported Discord
         val tgUrl = MessengerShareLogic.buildWebFallbackUrl("telegram", "https://bread.miden.xyz/claim#v=1&p=AQID", "Gift")
