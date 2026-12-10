@@ -1327,4 +1327,39 @@ describe('rewards/engine', () => {
     flakyEngine.stop();
     claimEngine.stop();
   });
+
+  it('hydrates fresh empty mainnet wallets in memory without writing empty storage or receipt rows', async () => {
+    const putStorage = jest.fn(async () => {});
+    const replaceSeasonReceipts = jest.fn(async () => {});
+    const emptyEngine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 10_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc-fresh'],
+      getAccountMetas: () => [{ publicKey: 'acc-fresh', evmAddress: '0xevm1' }],
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchBurnerFills: async () => [],
+      canVerifyWasm: () => true,
+      verifyChainTxCommitted: async () => true,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async () => null,
+      putStorage,
+      inTurn: async (_k, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts,
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+
+    await emptyEngine.refresh();
+    expect(useRewardsStore.getState().isHydrated).toBe(true);
+    expect(useRewardsStore.getState().state?.totalPoints).toBe(0);
+    expect(putStorage).not.toHaveBeenCalled();
+    expect(replaceSeasonReceipts).not.toHaveBeenCalled();
+    emptyEngine.stop();
+  });
 });

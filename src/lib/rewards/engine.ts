@@ -824,8 +824,22 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         finalState = { ...finalState, claimedQuestKeys: mergedClaims };
       }
 
-      await deps.replaceSeasonReceipts(computed.seasonId, computed.receipts);
-      await deps.putStorage(REWARDS_STATE_STORAGE_KEY, finalState);
+      if (computed.receipts.length > 0 || persistedReceipts.length > 0) {
+        await deps.replaceSeasonReceipts(computed.seasonId, computed.receipts);
+      }
+      const hasPersistableState =
+        prevState !== null ||
+        [
+          computed.receipts.length,
+          finalState.totalPoints,
+          finalState.pendingCount,
+          finalState.legacyBadgesCredited.length,
+          Object.keys(finalState.claimedQuestKeys).length,
+          Object.keys(finalState.notifiedKeys).length
+        ].some(n => n > 0);
+      if (hasPersistableState) {
+        await deps.putStorage(REWARDS_STATE_STORAGE_KEY, finalState);
+      }
       if (updatedArchives.length !== archives.length) {
         await deps.putStorage(REWARDS_ARCHIVES_STORAGE_KEY, updatedArchives);
       }

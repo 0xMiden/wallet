@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
-import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { isStored } from 'lib/miden/back/safe-storage';
 import {
   fetchFromStorage,
@@ -232,9 +231,12 @@ export const useRewardsStore = create<RewardsStoreState>()(
       const merged = sanitizeRewardsPrefs({ ...get().prefs, ...patch });
       set({ prefs: merged });
       try {
-        await inStorageTurn(BADGE_STORAGE_KEY, async () => {
+        await inStorageTurn(REWARDS_PREFS_STORAGE_KEY, async () => {
           if (!(await isStored('vault_check'))) return;
-          await putToStorage(REWARDS_PREFS_STORAGE_KEY, merged);
+          const storedRaw = await fetchFromStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => null);
+          const next = sanitizeRewardsPrefs({ ...sanitizeRewardsPrefs(storedRaw), ...patch });
+          await putToStorage(REWARDS_PREFS_STORAGE_KEY, next);
+          set({ prefs: next });
         });
       } catch (err) {
         set({ lastError: err instanceof Error ? err.message : String(err) });

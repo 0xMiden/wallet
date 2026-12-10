@@ -467,6 +467,16 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   await notifToggle.click();
   const expectedChecked = beforeChecked ? 'false' : 'true';
   await expect(notifToggle).toHaveAttribute('aria-checked', expectedChecked);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const res = await chrome.storage.local.get('rewards_prefs:v1');
+          return (res['rewards_prefs:v1'] as { notificationsEnabled?: boolean } | undefined)?.notificationsEnabled;
+        }),
+      { timeout: 10_000 }
+    )
+    .toBe(expectedChecked === 'true');
   await page.keyboard.press('Escape');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('rewards-rules-trigger')).toBeVisible({ timeout: 20_000 });
