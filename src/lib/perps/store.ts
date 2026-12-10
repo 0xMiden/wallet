@@ -390,7 +390,7 @@ export interface PerpsStoreState {
   closeOnly: boolean;
   exposureChecking: boolean;
 
-  hydratePrefs: () => Promise<void>;
+  hydratePrefs: () => Promise<boolean>;
   resetPrefs: () => void;
   setHydratedAccountPublicKey: (publicKey: string | null, apiUrl?: string | null) => void;
   setExposureHydrated: (hydrated: boolean) => void;
@@ -446,23 +446,23 @@ export const usePerpsStore = create<PerpsStoreState>()(
     exposureChecking: true,
 
     async hydratePrefs() {
-      if (isPerpsWalletScopeDisallowed()) return;
+      if (isPerpsWalletScopeDisallowed()) return false;
       const resetEpoch = prefsResetEpoch;
       const attachPromise = ensureExtensionStorageListener();
       if (attachPromise) {
         await attachPromise;
-        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return false;
       }
       while (pendingPrefsWrites > 0) {
         await prefsWriteChain;
-        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return false;
       }
       const seqSnapshot = { ...lastMutatedSeq };
 
       const startOnChangedSeq = prefsOnChangedSeq;
       try {
         const res = await getStorageProvider().get([PERPS_PREFS_STORAGE_KEY]);
-        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return false;
         if (prefsOnChangedSeq !== startOnChangedSeq) {
           prefsDiskHydrated = true;
           set({ prefsHydrated: true });
@@ -482,13 +482,15 @@ export const usePerpsStore = create<PerpsStoreState>()(
         }
         while (pendingPrefsWrites > 0) {
           await prefsWriteChain;
-          if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+          if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return false;
         }
+        return true;
       } catch {
         // Settle UI readiness without trusting unhydrated defaults on subsequent writes.
         if (resetEpoch === prefsResetEpoch && !isPerpsWalletScopeDisallowed()) {
           set({ prefsHydrated: true });
         }
+        return false;
       }
     },
 
