@@ -5,10 +5,25 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { PageActiveContext, TabActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { initMobileBackHandler } from 'lib/mobile/back-handler';
+import { isMobile } from 'lib/platform';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
 import { MarketsRoot } from './MarketsRoot';
+
+const mockRegisterAppListener = jest.fn();
+jest.mock('@capacitor/app', () => ({
+  App: {
+    addListener: (...args: unknown[]) => mockRegisterAppListener(...args),
+    minimizeApp: jest.fn()
+  }
+}));
+
+jest.mock('lib/platform', () => {
+  const actual = jest.requireActual('lib/platform');
+  return { ...actual, isMobile: jest.fn(actual.isMobile) };
+});
 
 class StubDOMMatrixReadOnly {
   a = 1;
@@ -120,6 +135,29 @@ jest.mock('screens/predictions/PredictionsRoot', () => ({
 }));
 
 describe('MarketsRoot', () => {
+  it('closes active Markets search before mobile Back can leave the page', async () => {
+    let pressBack: (() => void) | undefined;
+    mockRegisterAppListener.mockImplementation((event: string, callback: () => void) => {
+      if (event === 'backButton') pressBack = callback;
+      return Promise.resolve({ remove: jest.fn() });
+    });
+    jest.mocked(isMobile).mockReturnValue(true);
+    try {
+      await initMobileBackHandler();
+      expect(pressBack).toBeDefined();
+
+      render(<MarketsRoot routePath="/markets" />);
+      fireEvent.click(screen.getByTestId('markets-search-toggle'));
+      expect(screen.getByTestId('markets-root')).toHaveAttribute('data-markets-search-active', 'true');
+      act(() => pressBack?.());
+
+      expect(screen.getByTestId('markets-root')).not.toHaveAttribute('data-markets-search-active');
+      expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
+    } finally {
+      jest.mocked(isMobile).mockImplementation(jest.requireActual('lib/platform').isMobile);
+    }
+  });
+
   const prevDOMMatrix = (globalThis as Record<string, unknown>).DOMMatrixReadOnly;
 
   beforeAll(() => {
