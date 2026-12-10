@@ -22,7 +22,9 @@ import {
 } from '@miden-sdk/miden-sdk/lazy';
 
 import { accountRefToSdk, resolveHeldFungibleAsset, walletAccountIdToSdk } from 'lib/miden/sdk/helpers';
+import { rethrowTrapOrKill } from 'lib/miden/sdk/sdk-error-code';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
+import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { readWithOwnRpcClient } from 'lib/usdcx/rpc-client';
 
 import { deriveSlotMaterial, normalizeAccountHex15 } from './crypto';
@@ -316,25 +318,29 @@ export async function importReconstructedPacketNote(params: {
   const { client, reconstructed, createdAtBlock, rpcClient } = params;
   await ensureSdkWasmReady();
 
+  let inclusionProof: NonNullable<Awaited<ReturnType<RpcClient['getNotesById']>>[number]>['inclusionProof'];
   if (rpcClient) {
     try {
-      const fetchedList = await rpcClient.getNotesById([NoteId.fromHex(reconstructed.noteId)]);
-      const fetched = fetchedList[0];
-      if (fetched?.inclusionProof) {
-        const authenticated = InputNote.authenticated(reconstructed.note, fetched.inclusionProof);
-        await client.notes.import(NoteFile.fromInputNote(authenticated));
-        return true;
-      }
-    } catch {
+      const fetchedList = await withRpcTimeout(
+        () => rpcClient.getNotesById([NoteId.fromHex(reconstructed.noteId)]),
+        'importReconstructedPacketNote.getNotesById',
+        { retries: 0 }
+      );
+      inclusionProof = fetchedList[0]?.inclusionProof;
+    } catch (err) {
+      rethrowTrapOrKill(err);
       // Fall back to expected note hint below.
     }
   }
 
-  const expected = NoteFile.fromExpectedNote(
-    new NoteDetails(reconstructed.note.assets(), reconstructed.note.recipient()),
-    new NoteTag(reconstructed.tag),
-    Math.max(0, createdAtBlock - 1)
-  );
-  await client.notes.import(expected);
+  // Keep reconstructed.note unconsumed until one NoteFile is constructed so client.notes.import runs once.
+  const noteFile = inclusionProof
+    ? NoteFile.fromInputNote(InputNote.authenticated(reconstructed.note, inclusionProof))
+    : NoteFile.fromExpectedNote(
+        new NoteDetails(reconstructed.note.assets(), reconstructed.note.recipient()),
+        new NoteTag(reconstructed.tag),
+        Math.max(0, createdAtBlock - 1)
+      );
+  await client.notes.import(noteFile);
   return true;
 }

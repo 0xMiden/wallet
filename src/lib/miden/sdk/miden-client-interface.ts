@@ -2411,7 +2411,11 @@ export class MidenClientInterface {
         assertLive
       });
     } finally {
-      (rpcClient as { free?: () => void } | undefined)?.free?.();
+      try {
+        (rpcClient as { free?: () => void } | undefined)?.free?.();
+      } catch {
+        // Never let teardown mask an active WASM trap or pipeline failure.
+      }
     }
   }
 

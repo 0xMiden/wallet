@@ -6350,6 +6350,32 @@ describe('MidenClientInterface', () => {
         )
       ).rejects.toThrow(WebAssembly.RuntimeError);
       expect(freeRpc).toHaveBeenCalledTimes(2);
+
+      freeRpc.mockImplementationOnce(() => {
+        throw new Error('rpc free trap');
+      });
+      await expect(
+        trapClient.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow(WebAssembly.RuntimeError);
+      expect(freeRpc).toHaveBeenCalledTimes(3);
     });
   });
 });

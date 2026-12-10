@@ -1,5 +1,7 @@
 import { MidenClient, RpcClient, Word } from '@miden-sdk/miden-sdk/lazy';
 
+import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+
 import { deriveSlotMaterial, limbsToBytes32 } from './crypto';
 import { ClaimPacketPayloadError } from './errors';
 import {
@@ -9,7 +11,7 @@ import {
   selectCandidateSlotOrder,
   toClaimPacketBackupHeader
 } from './lifecycle';
-import { parseClaimLinkUrl } from './payload';
+import { encodeClaimLinkUrl, parseClaimLinkUrl } from './payload';
 import * as transportModule from './transport';
 import { checkPacketSlotStatuses, importReconstructedPacketNote } from './transport';
 
@@ -754,5 +756,100 @@ describe('claim-links lifecycle & transport', () => {
       if (origMockEnv === undefined) delete process.env.MIDEN_USE_MOCK_CLIENT;
       else process.env.MIDEN_USE_MOCK_CLIENT = origMockEnv;
     }
+  });
+
+  it('keeps importReconstructedPacketNote trap-safe, uses retries: 0 RPC lookup, and never double-imports', async () => {
+    const payload = parseClaimLinkUrl(
+      encodeClaimLinkUrl({
+        mode: 'group',
+        network: 'testnet',
+        createdAtBlock: 10,
+        reclaimHeight: 50,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        slotCount: 1,
+        slotIndex: 0,
+        equalSplit: true,
+        amounts: [100n],
+        keyBytes: new Uint8Array(16).fill(7)
+      })
+    )!;
+    const { reconstructPacketSlotFromPayload } = await import('./transport');
+    const makeRec = async () => reconstructPacketSlotFromPayload(payload, 0);
+
+    // 1. WebAssembly.RuntimeError from rpcClient.getNotesById propagates immediately without fallback
+    const trapNote = await makeRec();
+    const assetsSpy1 = jest.spyOn(trapNote.note, 'assets');
+    const importSpy1 = jest.fn(async () => undefined);
+    const rpcTrap = {
+      getNotesById: jest.fn(async () => {
+        throw new WebAssembly.RuntimeError('unreachable');
+      })
+    } as unknown as RpcClient;
+    await expect(
+      importReconstructedPacketNote({
+        client: { notes: { import: importSpy1 } } as unknown as MidenClient,
+        reconstructed: trapNote,
+        createdAtBlock: 10,
+        rpcClient: rpcTrap
+      })
+    ).rejects.toThrow(WebAssembly.RuntimeError);
+    expect(importSpy1).not.toHaveBeenCalled();
+    expect(assetsSpy1).not.toHaveBeenCalled();
+
+    // 2. WasmClientPoisonedError from rpcClient.getNotesById propagates immediately without fallback
+    const killNote = await makeRec();
+    const importSpy2 = jest.fn(async () => undefined);
+    const rpcKill = {
+      getNotesById: jest.fn(async () => {
+        throw new WasmClientPoisonedError('poisoned');
+      })
+    } as unknown as RpcClient;
+    await expect(
+      importReconstructedPacketNote({
+        client: { notes: { import: importSpy2 } } as unknown as MidenClient,
+        reconstructed: killNote,
+        createdAtBlock: 10,
+        rpcClient: rpcKill
+      })
+    ).rejects.toThrow(WasmClientPoisonedError);
+    expect(importSpy2).not.toHaveBeenCalled();
+
+    // 3. Ordinary RPC error calls getNotesById once (retries: 0) and falls back cleanly once
+    const rpcErrNote = await makeRec();
+    const importSpy3 = jest.fn(async () => undefined);
+    const getNotesByIdErr = jest.fn(async () => {
+      throw new Error('transient rpc failure');
+    });
+    await expect(
+      importReconstructedPacketNote({
+        client: { notes: { import: importSpy3 } } as unknown as MidenClient,
+        reconstructed: rpcErrNote,
+        createdAtBlock: 10,
+        rpcClient: { getNotesById: getNotesByIdErr } as unknown as RpcClient
+      })
+    ).resolves.toBe(true);
+    expect(getNotesByIdErr).toHaveBeenCalledTimes(1);
+    expect(importSpy3).toHaveBeenCalledTimes(1);
+
+    // 4. Failure inside client.notes.import after inclusionProof propagates directly without calling import twice
+    const postAuthNote = await makeRec();
+    const assetsSpy4 = jest.spyOn(postAuthNote.note, 'assets');
+    const importFail = jest.fn(async () => {
+      throw new Error('import failed after InputNote.authenticated moved note');
+    });
+    const rpcWithProof = {
+      getNotesById: jest.fn(async () => [{ inclusionProof: { proof: true } }])
+    } as unknown as RpcClient;
+    await expect(
+      importReconstructedPacketNote({
+        client: { notes: { import: importFail } } as unknown as MidenClient,
+        reconstructed: postAuthNote,
+        createdAtBlock: 10,
+        rpcClient: rpcWithProof
+      })
+    ).rejects.toThrow('import failed after InputNote.authenticated moved note');
+    expect(importFail).toHaveBeenCalledTimes(1);
+    expect(assetsSpy4).not.toHaveBeenCalled();
   });
 });
