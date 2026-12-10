@@ -1,8 +1,14 @@
 import datetime as dt
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
+import plistlib
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location('apple_profile', Path(__file__).with_name('apple-profile.py'))
 PROFILE = importlib.util.module_from_spec(SPEC)
@@ -196,6 +202,117 @@ class ProfileTests(unittest.TestCase):
                 {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '27'},
                 {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '28'}
             )
+
+
+class IpaTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.entitlements = self.root / 'App.entitlements'
+        self.extension_entitlements = self.root / 'Extension.entitlements'
+        (self.root / 'fixture.ipa').touch()
+        plist = {
+            'com.apple.developer.associated-domains': ['applinks:fixture.example'],
+            'keychain-access-groups': [PROFILE.TEAM + '.' + PROFILE.BUNDLE],
+        }
+        self.entitlements.write_bytes(plistlib.dumps(plist))
+
+    def verify_export(self, *, requires_extension, includes_extension, extension_signer=CERT):
+        app_name = PROFILE.BUNDLE
+        extension_name = PROFILE.MESSAGES_EXTENSION_BUNDLE
+        identities = {hashlib.sha256(CERT).hexdigest()}
+        if requires_extension:
+            self.extension_entitlements.write_bytes(plistlib.dumps({
+                'com.apple.security.application-groups': ['group.fixture.example'],
+            }))
+
+        now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+        profiles = {}
+        entitlements = {}
+
+        def extract_bundle(path, bundle, label):
+            path.mkdir(parents=True)
+            (path / 'Info.plist').write_bytes(plistlib.dumps({
+                'CFBundleIdentifier': bundle,
+                'CFBundleShortVersionString': '1.0.0',
+                'CFBundleVersion': '1',
+            }))
+            payload = label.encode()
+            (path / 'embedded.mobileprovision').write_bytes(payload)
+            profile = {
+                **valid(),
+                'Name': f'iOS Team Store Provisioning Profile: {bundle}',
+                'CreationDate': now - dt.timedelta(days=1),
+                'ExpirationDate': now + dt.timedelta(days=1),
+            }
+            profile['Entitlements']['application-identifier'] = f'{PROFILE.TEAM}.{bundle}'
+            profiles[payload] = profile
+            source_entitlements = self.entitlements if bundle == app_name else self.extension_entitlements
+            entitlements[path.name] = {**profile['Entitlements'], **plistlib.loads(source_entitlements.read_bytes())}
+            PROFILE.write_private(self.root / label, json.dumps({
+                'uuid': profile['UUID'],
+                'sha256': hashlib.sha256(payload).hexdigest(),
+            }).encode())
+
+        def run(command, *, input=None, **_options):
+            if command[0] == '/usr/bin/ditto':
+                app = Path(command[-1]) / 'Payload' / 'Fixture.app'
+                extract_bundle(app, app_name, 'profile-install.json')
+                if includes_extension:
+                    extract_bundle(app / 'PlugIns' / 'BreadMessagesExtension.appex', extension_name,
+                                   'extension-profile-install.json')
+            elif command[:3] == ['/usr/bin/security', 'cms', '-D']:
+                return subprocess.CompletedProcess(command, 0, stdout=plistlib.dumps(profiles[input]))
+            elif command[0] == '/usr/bin/codesign' and command[1] == '--display':
+                bundle = Path(command[-1]).name
+                if command[2].startswith('--extract-certificates='):
+                    prefix = command[2].split('=', 1)[1]
+                    Path(prefix + '0').write_bytes(extension_signer if bundle.endswith('.appex') else CERT)
+                elif command[2:] == ['--entitlements', '-', '--xml', command[-1]]:
+                    return subprocess.CompletedProcess(command, 0, stdout=plistlib.dumps(entitlements[bundle]))
+                else:
+                    self.fail('Unexpected code signing display command')
+            elif command[:4] != ['/usr/bin/codesign', '--verify', '--deep', '--strict']:
+                self.fail('Unexpected IPA verification command')
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(PROFILE.subprocess, 'run', side_effect=run):
+            PROFILE.verify_ipa(self.root, self.root, self.entitlements, identities, self.extension_entitlements)
+
+    def test_export_requires_the_messages_extension_from_source(self):
+        with self.assertRaisesRegex(ValueError, 'Expected an exported messages extension'):
+            self.verify_export(requires_extension=True, includes_extension=False)
+
+    def test_legacy_export_without_the_messages_extension_passes(self):
+        self.verify_export(requires_extension=False, includes_extension=False)
+
+    def test_export_rejects_an_extension_with_the_wrong_signing_certificate(self):
+        with self.assertRaisesRegex(ValueError, 'verified App Store profile and distribution identity'):
+            self.verify_export(requires_extension=True, includes_extension=True,
+                               extension_signer=b'unrelated-certificate-fixture')
+
+    def test_export_accepts_an_extension_with_the_expected_signing_certificate(self):
+        self.verify_export(requires_extension=True, includes_extension=True)
+
+    def test_install_requires_the_extension_profile_before_touching_signing_state(self):
+        self.extension_entitlements.touch()
+        argv = ['apple-profile.py', 'install', '--directory', str(self.root),
+                '--profiles-directory', str(self.root / 'profiles'),
+                '--extension-entitlements', str(self.extension_entitlements)]
+        decoded = valid()
+        for key in ('CreationDate', 'ExpirationDate'):
+            decoded[key] = decoded[key].replace(tzinfo=None)
+        with (patch.object(sys, 'argv', argv),
+              patch.object(PROFILE, 'private_bytes', return_value=b'mock-input'),
+              patch.object(PROFILE, 'distribution_identities', return_value=IDENTITIES),
+              patch.object(PROFILE, 'install_profile') as install,
+              patch.object(PROFILE.subprocess, 'run',
+                           return_value=subprocess.CompletedProcess([], 0, stdout=plistlib.dumps(decoded))) as run):
+            with self.assertRaisesRegex(ValueError, 'Required messages extension provisioning profile is missing'):
+                PROFILE.main()
+        run.assert_not_called()
+        install.assert_not_called()
 
 
 if __name__ == '__main__':
