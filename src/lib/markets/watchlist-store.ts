@@ -34,6 +34,7 @@ export interface PersistedWatchlistData {
   items: WatchlistItem[];
   recentSearches: string[];
   migratedPredictions?: boolean;
+  removedLegacyKeys?: string[];
 }
 
 export function normalizeWatchlistId(kind: MarketKind, id: string): string {
@@ -101,11 +102,23 @@ function parsePersistedWatchlist(raw: unknown): PersistedWatchlistData | undefin
       if (recentSearches.length >= MAX_RECENT_MARKET_SEARCHES) break;
     }
   }
+  const removedLegacyKeys: string[] = [];
+  const seenRemoved = new Set<string>();
+  if (raw.migratedPredictions !== true && Array.isArray(raw.removedLegacyKeys)) {
+    for (const entry of raw.removedLegacyKeys) {
+      if (typeof entry !== 'string') continue;
+      const trimmed = entry.trim();
+      if (!trimmed || seenRemoved.has(trimmed)) continue;
+      seenRemoved.add(trimmed);
+      removedLegacyKeys.push(trimmed);
+    }
+  }
   return {
     version: 1,
     items,
     recentSearches,
-    migratedPredictions: raw.migratedPredictions === true
+    migratedPredictions: raw.migratedPredictions === true,
+    ...(removedLegacyKeys.length > 0 ? { removedLegacyKeys } : {})
   };
 }
 
@@ -141,7 +154,7 @@ const SNAPSHOT_PERSIST_DEBOUNCE_MS = 150;
 
 interface PendingSnapshotPatch {
   snapshot: WatchlistSnapshot;
-  prevSnapshot?: WatchlistSnapshot;
+  itemAddedAt: number;
   seq: number;
 }
 
@@ -175,7 +188,6 @@ interface ScopeWatchlistSync {
   baseRecentSearches: string[];
   pendingOps: WatchlistOperation[];
   pendingMigrationCandidates: WatchlistItem[];
-  baseNeedsPersist: boolean;
 }
 
 const scopeWatchlistSyncs = new Map<string, ScopeWatchlistSync>();
@@ -200,8 +212,7 @@ function getScopeWatchlistSync(storageKey: string): ScopeWatchlistSync {
       baseItems: [],
       baseRecentSearches: [],
       pendingOps: [],
-      pendingMigrationCandidates: [],
-      baseNeedsPersist: false
+      pendingMigrationCandidates: []
     };
     scopeWatchlistSyncs.set(storageKey, sync);
   }
@@ -224,11 +235,37 @@ function applyPendingSnapshotsToItems(sync: ScopeWatchlistSync, items: readonly 
   let changed = false;
   const next = items.map(item => {
     const pending = sync.pendingSnapshotPatches.get(item.key);
-    if (!pending || snapshotsEqual(item.snapshot, pending.snapshot)) return item;
+    if (!pending || pending.itemAddedAt !== item.addedAt || snapshotsEqual(item.snapshot, pending.snapshot)) {
+      return item;
+    }
     changed = true;
     return { ...item, snapshot: pending.snapshot };
   });
   return changed ? next : [...items];
+}
+
+function collectPendingAddKeys(ops: readonly WatchlistOperation[]): Set<string> {
+  const keys = new Set<string>();
+  for (const operation of ops) {
+    if (operation.kind === 'addItem') {
+      keys.add(operation.item.key);
+    } else if (operation.kind === 'seedItems') {
+      for (const item of operation.items) keys.add(item.key);
+    }
+  }
+  return keys;
+}
+
+function prunePendingSnapshotPatches(sync: ScopeWatchlistSync, items: readonly WatchlistItem[]): void {
+  if (sync.pendingSnapshotPatches.size === 0) return;
+  const pendingAddKeys = collectPendingAddKeys(sync.pendingOps);
+  const itemsByKey = new Map(items.map(item => [item.key, item]));
+  for (const [key, pending] of sync.pendingSnapshotPatches) {
+    if (pendingAddKeys.has(key)) continue;
+    if (itemsByKey.get(key)?.addedAt !== pending.itemAddedAt) {
+      sync.pendingSnapshotPatches.delete(key);
+    }
+  }
 }
 
 function clearPendingSnapshotPersist(sync: ScopeWatchlistSync): void {
@@ -260,7 +297,6 @@ function resetScopeWatchlistSync(sync: ScopeWatchlistSync): void {
   sync.baseRecentSearches = [];
   sync.pendingOps = [];
   sync.pendingMigrationCandidates = [];
-  sync.baseNeedsPersist = false;
 }
 
 function confirmScopeMigration(sync: ScopeWatchlistSync): void {
@@ -437,7 +473,7 @@ function ensureWatchlistStorageListener(storageKey: string): Promise<boolean | v
       unconfirmScopeMigration(sync, true);
       sync.baseItems = [];
       sync.baseRecentSearches = [];
-      sync.baseNeedsPersist = true;
+      prunePendingSnapshotPatches(sync, []);
       const projected = projectScopeWatchlist(sync);
       useMarketsWatchlistStore.setState({ ...projected, hydrated: true, legacyMigrationPending: true });
       return;
@@ -453,11 +489,14 @@ function ensureWatchlistStorageListener(storageKey: string): Promise<boolean | v
       patch.legacyMigrationPending = false;
     } else {
       unconfirmScopeMigration(sync, true);
+      if (parsed.removedLegacyKeys) {
+        for (const key of parsed.removedLegacyKeys) sync.tombstoneKeys.add(key);
+      }
       patch.legacyMigrationPending = true;
     }
     sync.baseItems = parsed.items;
     sync.baseRecentSearches = parsed.recentSearches;
-    sync.baseNeedsPersist = true;
+    prunePendingSnapshotPatches(sync, parsed.items);
     const projected = projectScopeWatchlist(sync);
     patch.items = projected.items;
     patch.recentSearches = projected.recentSearches;
@@ -529,7 +568,6 @@ async function commitScopeWrite(
       if (isStale()) return;
       if (request.kind === 'migrate' && sync.migrationRevertSeq !== startMigrationRevertSeq) return;
 
-      const onChangedAtRead = sync.onChangedSeq;
       let raw: unknown;
       try {
         raw = await fetchFromStorage<unknown>(storageKey);
@@ -542,31 +580,21 @@ async function commitScopeWrite(
       if (request.kind === 'migrate' && sync.migrationRevertSeq !== startMigrationRevertSeq) return;
 
       const parsed = parsePersistedWatchlist(raw);
-      const canUseDiskValues = sync.onChangedSeq === onChangedAtRead && !sync.baseNeedsPersist;
-
-      if (
-        request.kind === 'migrate' &&
-        ((canUseDiskValues && parsed?.migratedPredictions === true) || sync.migratedPredictionsConfirmed)
-      ) {
+      if (request.kind === 'migrate' && parsed?.migratedPredictions === true) {
         confirmScopeMigration(sync);
-        if (canUseDiskValues && parsed) {
-          sync.baseItems = parsed.items;
-          sync.baseRecentSearches = parsed.recentSearches;
-          sync.baseNeedsPersist = false;
-        }
+        sync.baseItems = parsed.items;
+        sync.baseRecentSearches = parsed.recentSearches;
         persisted = true;
         return;
       }
 
-      let nextItems = canUseDiskValues ? (parsed?.items ?? []) : [...sync.baseItems];
-      let nextSearches = canUseDiskValues ? (parsed?.recentSearches ?? []) : [...sync.baseRecentSearches];
+      let nextItems = parsed?.items ?? [];
+      let nextSearches = parsed?.recentSearches ?? [];
       const diskIsAbsent = raw === null || raw === undefined;
 
       let resolvedMigrated: boolean;
       if (request.kind === 'migrate') {
         resolvedMigrated = true;
-      } else if (!canUseDiskValues) {
-        resolvedMigrated = sync.migratedPredictionsConfirmed;
       } else if (parsed !== undefined) {
         resolvedMigrated =
           parsed.migratedPredictions === true ||
@@ -579,14 +607,23 @@ async function commitScopeWrite(
         resolvedMigrated = false;
       }
 
-      const activeRemovalKeys = new Set<string>(sync.tombstoneKeys);
+      const nextTombstones = new Set<string>(parsed?.removedLegacyKeys ?? []);
+      for (const key of sync.tombstoneKeys) nextTombstones.add(key);
+      if (request.kind === 'op') {
+        if (request.operation.kind === 'removeItems') {
+          for (const key of request.operation.keys) nextTombstones.add(key);
+        } else if (request.operation.kind === 'addItem') {
+          nextTombstones.delete(request.operation.item.key);
+        } else if (request.operation.kind === 'seedItems') {
+          for (const item of request.operation.items) nextTombstones.delete(item.key);
+        }
+      }
+
+      const activeRemovalKeys = new Set<string>(nextTombstones);
       for (const pendingOp of sync.pendingOps) {
         if (pendingOp.kind === 'removeItems') {
           for (const key of pendingOp.keys) activeRemovalKeys.add(key);
         }
-      }
-      if (request.kind === 'op' && request.operation.kind === 'removeItems') {
-        for (const key of request.operation.keys) activeRemovalKeys.add(key);
       }
 
       if (resolvedMigrated) {
@@ -609,17 +646,23 @@ async function commitScopeWrite(
       } else if (request.kind === 'snapshots') {
         nextItems = nextItems.map(item => {
           const pending = sync.pendingSnapshotPatches.get(item.key);
-          if (!pending) return item;
+          if (!pending || pending.itemAddedAt !== item.addedAt) return item;
           flushedSnapVersions.set(item.key, pending.seq);
           return snapshotsEqual(item.snapshot, pending.snapshot) ? item : { ...item, snapshot: pending.snapshot };
         });
       }
 
+      const nextRemovedKeys = resolvedMigrated ? [] : [...nextTombstones].sort();
+      const diskRemovedKeys = parsed?.removedLegacyKeys ? [...parsed.removedLegacyKeys].sort() : [];
+      const removedParity =
+        diskRemovedKeys.length === nextRemovedKeys.length &&
+        diskRemovedKeys.every((key, idx) => key === nextRemovedKeys[idx]);
+
       const skipPut = Boolean(
         request.kind === 'snapshots' &&
-        canUseDiskValues &&
         parsed &&
         parsed.migratedPredictions === resolvedMigrated &&
+        removedParity &&
         parsed.recentSearches.length === nextSearches.length &&
         parsed.recentSearches.every((search, idx) => search === nextSearches[idx]) &&
         parsed.items.length === nextItems.length &&
@@ -634,11 +677,12 @@ async function commitScopeWrite(
       );
 
       const onChangedBeforePut = sync.onChangedSeq;
+      const migrationRevertSeqBeforePut = sync.migrationRevertSeq;
       if (!skipPut) {
         try {
           await putToStorage(
             storageKey,
-            toPersisted({ items: nextItems, recentSearches: nextSearches }, resolvedMigrated)
+            toPersisted({ items: nextItems, recentSearches: nextSearches }, resolvedMigrated, nextRemovedKeys)
           );
         } catch (error) {
           if (!isStale()) {
@@ -651,41 +695,47 @@ async function commitScopeWrite(
 
       persisted = true;
       if (request.kind === 'snapshots') {
-        const persistedSnapByKey = new Map(
-          nextItems.flatMap(item => (item.snapshot ? ([[item.key, item.snapshot]] as const) : []))
-        );
-        for (const [key, flushedSeq] of flushedSnapVersions.entries()) {
+        const pendingAddKeys = collectPendingAddKeys(sync.pendingOps);
+        for (const [key, version] of request.snapshotVersions) {
           const currentPending = sync.pendingSnapshotPatches.get(key);
           if (!currentPending) continue;
-          if (currentPending.seq === flushedSeq) {
+          if (currentPending.seq === version && (flushedSnapVersions.has(key) || !pendingAddKeys.has(key))) {
             sync.pendingSnapshotPatches.delete(key);
-          } else {
-            const flushedSnap = persistedSnapByKey.get(key);
-            if (flushedSnap) currentPending.prevSnapshot = flushedSnap;
           }
         }
+        prunePendingSnapshotPatches(sync, nextItems);
       }
 
-      if (sync.onChangedSeq !== onChangedBeforePut) {
-        return;
+      const migrationRevertedDuringPut = sync.migrationRevertSeq !== migrationRevertSeqBeforePut;
+      if (
+        request.kind === 'op' &&
+        request.operation.kind === 'removeItems' &&
+        sync.onChangedSeq !== onChangedBeforePut
+      ) {
+        const removedKeys = new Set(request.operation.keys);
+        sync.baseItems = sync.baseItems.filter(item => !removedKeys.has(item.key));
+      } else {
+        sync.baseItems = nextItems;
+        sync.baseRecentSearches = nextSearches;
       }
-
-      const migrationRevertedMidWrite = sync.migrationRevertSeq !== startMigrationRevertSeq;
-      sync.baseItems = nextItems;
-      sync.baseRecentSearches = nextSearches;
-      sync.baseNeedsPersist = false;
-      if (!migrationRevertedMidWrite) {
+      if (!migrationRevertedDuringPut) {
         sync.migratedPredictionsConfirmed = resolvedMigrated;
         sync.legacyMigrationPending = !resolvedMigrated;
         if (resolvedMigrated) {
           sync.pendingMigrationCandidates = [];
           sync.tombstoneKeys.clear();
-        } else if (request.kind === 'op' && request.operation.kind === 'removeItems') {
-          for (const key of request.operation.keys) sync.tombstoneKeys.add(key);
+        } else {
+          sync.tombstoneKeys = new Set(nextTombstones);
         }
+      } else if (!resolvedMigrated || (request.kind === 'op' && request.operation.kind === 'removeItems')) {
+        sync.tombstoneKeys = new Set(nextTombstones);
       }
       if (request.kind === 'op' && request.operation.kind === 'removeItems') {
-        for (const key of request.operation.keys) sync.pendingSnapshotPatches.delete(key);
+        const laterOps = sync.pendingOps.slice(sync.pendingOps.indexOf(request.operation) + 1);
+        const laterAddKeys = collectPendingAddKeys(laterOps);
+        for (const key of request.operation.keys) {
+          if (!laterAddKeys.has(key)) sync.pendingSnapshotPatches.delete(key);
+        }
       }
     });
   } finally {
@@ -735,13 +785,16 @@ async function applyWatchlistFieldWrite(
 
 function toPersisted(
   state: Pick<MarketsWatchlistState, 'items' | 'recentSearches'>,
-  migratedPredictions = true
+  migratedPredictions = true,
+  removedLegacyKeys?: readonly string[]
 ): PersistedWatchlistData {
+  const persistedRemoved = !migratedPredictions ? [...new Set(removedLegacyKeys ?? [])].sort() : [];
   return {
     version: 1,
     items: state.items,
     recentSearches: state.recentSearches,
-    migratedPredictions
+    migratedPredictions,
+    ...(persistedRemoved.length > 0 ? { removedLegacyKeys: persistedRemoved } : {})
   };
 }
 
@@ -918,6 +971,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
               ...(sanitizedSnapshot ? { snapshot: sanitizedSnapshot } : {})
             }
           };
+      if (operation.kind === 'addItem') getScopeWatchlistSync(ctx.storageKey).pendingSnapshotPatches.delete(targetKey);
       await applyWatchlistFieldWrite(ctx.storageKey, 'items', operation, set);
       return get().items.some(item => item.key === targetKey);
     },
@@ -954,6 +1008,11 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         seedItems.push({ key, kind: entry.kind, id: normalizedId, addedAt: now });
       }
       if (seedItems.length === 0) return;
+      const sync = getScopeWatchlistSync(ctx.storageKey);
+      const existingKeys = new Set(get().items.map(item => item.key));
+      for (const entry of seedItems) {
+        if (!existingKeys.has(entry.key)) sync.pendingSnapshotPatches.delete(entry.key);
+      }
       await applyWatchlistFieldWrite(ctx.storageKey, 'items', { kind: 'seedItems', items: seedItems }, set);
     },
 
@@ -964,7 +1023,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       if (!ctx) return;
       const sync = getScopeWatchlistSync(ctx.storageKey);
       let dirty = false;
-      const updatedEntries: Array<{ key: string; snapshot: WatchlistSnapshot; prevSnapshot?: WatchlistSnapshot }> = [];
+      const updatedEntries: Array<{ key: string; snapshot: WatchlistSnapshot; itemAddedAt: number }> = [];
       const nextItems = get().items.map(item => {
         const sanitized = sanitizeWatchlistSnapshot(snapshots[item.key]);
         if (!sanitized) return item;
@@ -972,7 +1031,11 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
           return item;
         }
         dirty = true;
-        updatedEntries.push({ key: item.key, snapshot: sanitized, prevSnapshot: item.snapshot });
+        updatedEntries.push({
+          key: item.key,
+          snapshot: sanitized,
+          itemAddedAt: item.addedAt
+        });
         return {
           ...item,
           snapshot: sanitized
@@ -981,10 +1044,9 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
       if (!dirty) return;
       snapshotPatchSeq += 1;
       for (const entry of updatedEntries) {
-        const existing = sync.pendingSnapshotPatches.get(entry.key);
         sync.pendingSnapshotPatches.set(entry.key, {
           snapshot: entry.snapshot,
-          prevSnapshot: existing ? existing.prevSnapshot : entry.prevSnapshot,
+          itemAddedAt: entry.itemAddedAt,
           seq: snapshotPatchSeq
         });
       }
@@ -1111,58 +1173,101 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
           await targetSync.writeChain;
         }
         if (isAborted()) return;
-        const startOnChangedSeq = targetSync.onChangedSeq;
+        let startOnChangedSeq = targetSync.onChangedSeq;
         const startMigrationRevertSeq = targetSync.migrationRevertSeq;
-        let storedRaw: unknown;
-        try {
-          storedRaw = await fetchFromStorage<unknown>(nextStorageKey);
-        } catch (error) {
-          if (isAborted()) return;
-          if (!targetSync.migratedPredictionsConfirmed) targetSync.legacyReadCompleted = false;
-          console.warn('Failed to read markets watchlist during hydrate', error);
-          return;
-        }
-        if (isAborted()) return;
+        const readPrimaryRaw = async (locked: boolean): Promise<{ ok: boolean; raw: unknown }> => {
+          try {
+            const raw = locked
+              ? await inStorageTurn(nextStorageKey, () => fetchFromStorage<unknown>(nextStorageKey))
+              : await fetchFromStorage<unknown>(nextStorageKey);
+            return { ok: true, raw };
+          } catch (error) {
+            if (isAborted()) return { ok: false, raw: undefined };
+            if (!targetSync.migratedPredictionsConfirmed) targetSync.legacyReadCompleted = false;
+            console.warn('Failed to read markets watchlist during hydrate', error);
+            return { ok: false, raw: undefined };
+          }
+        };
+        const initialPrimary = await readPrimaryRaw(false);
+        if (!initialPrimary.ok || isAborted()) return;
+        let storedRaw = initialPrimary.raw;
         if (targetSync.migrationRevertSeq !== startMigrationRevertSeq) {
           unconfirmScopeMigration(targetSync, false);
           set({ hydrated: true, legacyMigrationPending: true });
           return;
         }
-        const primaryCanUseDisk = targetSync.onChangedSeq === startOnChangedSeq;
-        if (!primaryCanUseDisk && targetSync.migratedPredictionsConfirmed) {
-          set({ hydrated: true, legacyMigrationPending: false });
-          return;
+        if (targetSync.onChangedSeq !== startOnChangedSeq) {
+          startOnChangedSeq = targetSync.onChangedSeq;
+          const lockedPrimary = await readPrimaryRaw(true);
+          if (!lockedPrimary.ok || isAborted()) return;
+          storedRaw = lockedPrimary.raw;
+          if (targetSync.migrationRevertSeq !== startMigrationRevertSeq) {
+            unconfirmScopeMigration(targetSync, false);
+            set({ hydrated: true, legacyMigrationPending: true });
+            return;
+          }
         }
-        const parsed = parsePersistedWatchlist(storedRaw);
+        let parsed = parsePersistedWatchlist(storedRaw);
+        if (parsed?.removedLegacyKeys) {
+          for (const key of parsed.removedLegacyKeys) targetSync.tombstoneKeys.add(key);
+        }
         let legacyReadFailed = false;
         let shouldPersistMigrated = !parsed?.migratedPredictions;
 
-        const items = parsed?.items ?? [];
-        const recentSearches = parsed?.recentSearches ?? [];
-        const migratedItems: WatchlistItem[] = [];
+        let items = parsed?.items ?? [];
+        let recentSearches = parsed?.recentSearches ?? [];
+        let migratedItems: WatchlistItem[] = [];
 
-        if (parsed?.migratedPredictions === true || targetSync.migratedPredictionsConfirmed) {
+        if (parsed?.migratedPredictions === true) {
           confirmScopeMigration(targetSync);
-          if (parsed?.migratedPredictions !== true) {
-            // Another tab confirmed migration via onStorageChanged while primary read was in flight.
-            set({ hydrated: true, legacyMigrationPending: false });
-            return;
-          }
         } else {
           const predictionsLegacyKey = buildPredictionsPrefsStorageKey(acct, net ?? getEffectiveNetworkName());
+          let legacyRaw: unknown;
           try {
-            const legacyRaw = await fetchFromStorage<unknown>(predictionsLegacyKey);
+            legacyRaw = await fetchFromStorage<unknown>(predictionsLegacyKey);
+          } catch (error) {
             if (isAborted()) return;
+            targetSync.legacyReadCompleted = false;
+            console.warn('Failed to read legacy prediction watchlist during hydrate', error);
             if (targetSync.migrationRevertSeq !== startMigrationRevertSeq) {
               unconfirmScopeMigration(targetSync, false);
               set({ hydrated: true, legacyMigrationPending: true });
               return;
             }
-            if (targetSync.migratedPredictionsConfirmed) {
-              set({ hydrated: true, legacyMigrationPending: false });
+            legacyReadFailed = true;
+            shouldPersistMigrated = false;
+          }
+          if (isAborted()) return;
+          if (targetSync.migrationRevertSeq !== startMigrationRevertSeq) {
+            unconfirmScopeMigration(targetSync, false);
+            set({ hydrated: true, legacyMigrationPending: true });
+            return;
+          }
+          if (targetSync.onChangedSeq !== startOnChangedSeq) {
+            startOnChangedSeq = targetSync.onChangedSeq;
+            const refreshedPrimary = await readPrimaryRaw(true);
+            if (!refreshedPrimary.ok || isAborted()) return;
+            if (targetSync.migrationRevertSeq !== startMigrationRevertSeq) {
+              unconfirmScopeMigration(targetSync, false);
+              set({ hydrated: true, legacyMigrationPending: true });
               return;
             }
+            storedRaw = refreshedPrimary.raw;
+            parsed = parsePersistedWatchlist(storedRaw);
+            if (parsed?.removedLegacyKeys) {
+              for (const key of parsed.removedLegacyKeys) targetSync.tombstoneKeys.add(key);
+            }
+            items = parsed?.items ?? [];
+            recentSearches = parsed?.recentSearches ?? [];
+            if (parsed?.migratedPredictions === true) {
+              confirmScopeMigration(targetSync);
+              legacyReadFailed = false;
+              shouldPersistMigrated = false;
+            }
+          }
+          if (!legacyReadFailed && parsed?.migratedPredictions !== true) {
             targetSync.legacyReadCompleted = true;
+            shouldPersistMigrated = true;
             const migratedIds = new Set<number>(extractLegacyPredictionWatchlist(legacyRaw));
             if (migratedIds.size > 0) {
               const existingKeys = new Set(items.map(i => i.key));
@@ -1175,35 +1280,19 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
                   migratedItems.push({ key, kind: 'predictions' as const, id, addedAt: now });
                 }
               }
-              shouldPersistMigrated = true;
             }
-          } catch (error) {
-            if (isAborted()) return;
-            targetSync.legacyReadCompleted = false;
-            console.warn('Failed to read legacy prediction watchlist during hydrate', error);
-            if (targetSync.migrationRevertSeq !== startMigrationRevertSeq) {
-              unconfirmScopeMigration(targetSync, false);
-              set({ hydrated: true, legacyMigrationPending: true });
-              return;
-            }
-            if (targetSync.migratedPredictionsConfirmed) {
-              set({ hydrated: true, legacyMigrationPending: false });
-              return;
-            }
-            legacyReadFailed = true;
-            shouldPersistMigrated = false;
           }
         }
 
         if (isAborted()) return;
-        const alreadyConfirmed = parsed?.migratedPredictions === true || targetSync.migratedPredictionsConfirmed;
-        if (targetSync.onChangedSeq === startOnChangedSeq) {
-          targetSync.baseItems = items;
-          targetSync.baseRecentSearches = recentSearches;
-          targetSync.baseNeedsPersist = false;
-        }
+        const alreadyConfirmed = parsed?.migratedPredictions === true;
+        targetSync.baseItems = items;
+        targetSync.baseRecentSearches = recentSearches;
         targetSync.pendingMigrationCandidates = alreadyConfirmed ? [] : migratedItems;
 
+        if (!alreadyConfirmed) {
+          targetSync.migratedPredictionsConfirmed = false;
+        }
         const projectedBeforeFlag = projectScopeWatchlist(targetSync);
         const willPersistMigration =
           !alreadyConfirmed &&
