@@ -401,42 +401,46 @@ export async function queueClaimRedPacketTransaction(params: {
     status: 'pending',
     txId
   };
-  const nextRecord: IClaimPacketRecord = existingPack
-    ? {
-        ...existingPack,
-        updatedAt: now,
-        ...(!existingPack.displaySymbol && resolvedDisplaySymbol ? { displaySymbol: resolvedDisplaySymbol } : {}),
-        ...(existingPack.displayDecimals === undefined && resolvedDisplayDecimals !== undefined
-          ? { displayDecimals: resolvedDisplayDecimals }
-          : {}),
-        claimedSlotIndex: primarySlot.slotIndex,
-        slots: existingPack.slots.some(s => s.index === primarySlot.slotIndex)
-          ? existingPack.slots.map(s => (s.index === primarySlot.slotIndex ? { ...s, ...claimedSlotRecord } : s))
-          : [...existingPack.slots, claimedSlotRecord]
-      }
-    : {
-        packId,
-        role: 'claimed',
-        mode: params.payload.mode,
-        network: params.payload.network,
-        senderAccountId: params.payload.senderAccountIdHex,
-        faucetId: params.payload.faucetIdHex,
-        totalAmount: primarySlot.amount.toString(),
-        ...(params.payload.feeDustFaucetIdHex && primarySlot.feeDustAmount !== undefined
-          ? { feeDustFaucetId: params.payload.feeDustFaucetIdHex, feeDustPerSlot: primarySlot.feeDustAmount.toString() }
-          : {}),
-        slotCount: params.payload.slotCount,
-        createdAtBlock: params.payload.createdAtBlock,
-        reclaimHeight: params.payload.reclaimHeight,
-        createdAt: now,
-        updatedAt: now,
-        ...(params.payload.memo ? { memo: params.payload.memo } : {}),
-        ...(resolvedDisplaySymbol ? { displaySymbol: resolvedDisplaySymbol } : {}),
-        ...(resolvedDisplayDecimals !== undefined ? { displayDecimals: resolvedDisplayDecimals } : {}),
-        txId,
-        claimedSlotIndex: primarySlot.slotIndex,
-        slots: [claimedSlotRecord]
-      };
+  const packetWithClaim = (existingPack: IClaimPacketRecord | undefined): IClaimPacketRecord =>
+    existingPack
+      ? {
+          ...existingPack,
+          updatedAt: now,
+          ...(!existingPack.displaySymbol && resolvedDisplaySymbol ? { displaySymbol: resolvedDisplaySymbol } : {}),
+          ...(existingPack.displayDecimals === undefined && resolvedDisplayDecimals !== undefined
+            ? { displayDecimals: resolvedDisplayDecimals }
+            : {}),
+          claimedSlotIndex: primarySlot.slotIndex,
+          slots: existingPack.slots.some(s => s.index === primarySlot.slotIndex)
+            ? existingPack.slots.map(s => (s.index === primarySlot.slotIndex ? { ...s, ...claimedSlotRecord } : s))
+            : [...existingPack.slots, claimedSlotRecord]
+        }
+      : {
+          packId,
+          role: 'claimed',
+          mode: params.payload.mode,
+          network: params.payload.network,
+          senderAccountId: params.payload.senderAccountIdHex,
+          faucetId: params.payload.faucetIdHex,
+          totalAmount: primarySlot.amount.toString(),
+          ...(params.payload.feeDustFaucetIdHex && primarySlot.feeDustAmount !== undefined
+            ? {
+                feeDustFaucetId: params.payload.feeDustFaucetIdHex,
+                feeDustPerSlot: primarySlot.feeDustAmount.toString()
+              }
+            : {}),
+          slotCount: params.payload.slotCount,
+          createdAtBlock: params.payload.createdAtBlock,
+          reclaimHeight: params.payload.reclaimHeight,
+          createdAt: now,
+          updatedAt: now,
+          ...(params.payload.memo ? { memo: params.payload.memo } : {}),
+          ...(resolvedDisplaySymbol ? { displaySymbol: resolvedDisplaySymbol } : {}),
+          ...(resolvedDisplayDecimals !== undefined ? { displayDecimals: resolvedDisplayDecimals } : {}),
+          txId,
+          claimedSlotIndex: primarySlot.slotIndex,
+          slots: [claimedSlotRecord]
+        };
 
   await getIntercom().request({
     type: WalletMessageType.StageEphemeralClaimSecretRequest,
@@ -447,7 +451,9 @@ export async function queueClaimRedPacketTransaction(params: {
 
   try {
     await Repo.db.transaction('rw', [Repo.claimPackets, Repo.transactions], async () => {
-      await Repo.claimPackets.put(nextRecord);
+      const currentPack = await Repo.claimPackets.get(packId);
+      if (await hasActiveOrCompletedLocalClaim(currentPack)) throw new ClaimPacketAlreadyClaimedError();
+      await Repo.claimPackets.put(packetWithClaim(currentPack));
       await Repo.transactions.add(tx);
     });
   } catch (error) {
