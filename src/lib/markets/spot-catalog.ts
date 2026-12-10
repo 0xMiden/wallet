@@ -1,3 +1,4 @@
+import { isSwapEnabled } from 'lib/feature-flags';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
@@ -111,7 +112,7 @@ export function buildSpotCatalog({
         : balance === 0
           ? 0
           : null;
-    const swappable = entry.swapToken !== undefined || getSwapPartners(entry.tokenId).length > 0;
+    const swappable = isSwapEnabled() && getSwapPartners(entry.tokenId).length > 0;
     const verified =
       canonicalVerified.size > 0
         ? canonicalVerified.has(canonicalTokenId) || Boolean(entry.swapToken)

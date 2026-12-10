@@ -1,3 +1,4 @@
+import { isSwapEnabled } from 'lib/feature-flags';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import { buildSpotCatalog, filterSpotCatalog } from './spot-catalog';
@@ -31,6 +32,7 @@ jest.mock('lib/token-list/runtime', () => ({
       ])
   )
 }));
+jest.mock('lib/feature-flags', () => ({ isSwapEnabled: jest.fn(() => true) }));
 
 const BRIDGE_CONFIG: BridgeConfigSnapshot = {
   network: 'mainnet',
@@ -41,6 +43,28 @@ const BRIDGE_CONFIG: BridgeConfigSnapshot = {
 };
 
 describe('spot catalog', () => {
+  beforeEach(() => {
+    jest.mocked(isSwapEnabled).mockReturnValue(true);
+  });
+
+  it('only marks tokens swappable when Swap is enabled and the token has partners', () => {
+    const build = (swapEnabled: boolean) => {
+      jest.mocked(isSwapEnabled).mockReturnValue(swapEnabled);
+      return buildSpotCatalog({
+        swapTokens: [
+          { symbol: 'ETH', faucetId: 'faucet-eth', decimals: 8 },
+          { symbol: 'UNPAIRED', faucetId: 'faucet-unpaired', decimals: 8 }
+        ],
+        tokenPrices: {},
+        bridgeConfig: BRIDGE_CONFIG,
+        network: 'mainnet'
+      });
+    };
+
+    expect(build(true).find(row => row.symbol === 'UNPAIRED')?.swappable).toBe(false);
+    expect(build(false).find(row => row.symbol === 'ETH')?.swappable).toBe(false);
+  });
+
   it('merges balances, swap pairs, verified tokens, and display quotes sorted held-first', () => {
     const rows = buildSpotCatalog({
       balances: [
