@@ -95,6 +95,32 @@ describe('Predictions Zustand store', () => {
     }
   });
 
+  it('abandons an outer hydration after a synchronous reset reopens the same scope', async () => {
+    const scope = { accountPublicKey: 'acct-pred-default', networkScope: 'mainnet' };
+    const key = buildPredictionsPrefsStorageKey(scope.accountPublicKey, scope.networkScope);
+    const read = jest.spyOn(getStorageProvider(), 'get').mockResolvedValue({
+      [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a',
+      [key]: { acceptedTermsVersion: 'v-current' }
+    });
+    let reopened: Promise<void> | undefined;
+    const unsubscribe = usePredictionsStore.subscribe(state => {
+      if (state.prefsScopeKey !== key) return;
+      unsubscribe();
+      state.resetOnLock();
+      reopened = state.hydratePrefs(scope);
+    });
+    try {
+      await usePredictionsStore.getState().hydratePrefs(scope);
+      expect(reopened).toBeDefined();
+      await reopened;
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('v-current');
+    } finally {
+      unsubscribe();
+      read.mockRestore();
+    }
+  });
+
   it('rejects an extension preference write during a wipe before any deletion notification', async () => {
     await jest.isolateModulesAsync(async () => {
       const disk: Record<string, unknown> = { [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' };
@@ -2966,6 +2992,35 @@ describe('Predictions Zustand store', () => {
         expect(storageMock.local.set).not.toHaveBeenCalled();
         expect(disk[k]).toBeUndefined();
         expect(isoPred.getState().acceptedTermsVersion).toBeUndefined();
+
+        const otherScope = { accountPublicKey: 'acct-f10-echo', networkScope: 'testnet' };
+        const otherKey = buildKey(otherScope.accountPublicKey, otherScope.networkScope);
+        disk[otherKey] = { acceptedTermsVersion: 'v-b-before-notification' };
+        await isoPred.getState().hydratePrefs(otherScope);
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f10-echo', networkScope: 'mainnet' });
+        let switched: Promise<void> | undefined;
+        const unsubscribe = isoPred.subscribe(state => {
+          if (state.acceptedTermsVersion === 'v-a-switch') {
+            switched = state.hydratePrefs(otherScope);
+          }
+        });
+        queueNextGetCount = 1;
+        try {
+          extListener!({
+            [k]: { newValue: { acceptedTermsVersion: 'v-a-switch' } },
+            [otherKey]: { newValue: { acceptedTermsVersion: 'v-b-after-notification' } }
+          }, 'local');
+          expect(switched).toBeDefined();
+          expect(queuedGetResolvers.length).toBe(1);
+          queuedGetResolvers.shift()!({ [otherKey]: disk[otherKey] });
+          await switched;
+          expect(isoPred.getState()).toMatchObject({
+            prefsHydratedScopeKey: otherKey,
+            acceptedTermsVersion: 'v-b-after-notification'
+          });
+        } finally {
+          unsubscribe();
+        }
 
         isoPred.getState().resetOnLock();
         const confirmedPrefs = { acceptedTermsVersion: 'v-confirmed-before-hydration', slippageBps: 555 };
