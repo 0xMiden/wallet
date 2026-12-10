@@ -101,7 +101,6 @@ button:disabled,
 
 [data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='bottom'][data-slot='drawer-content'][data-state='closed'] {
   animation-name: miden-sheet-close;
-  animation-timing-function: linear;
 }
 
 /* vaul animates the sheet and its backdrop three ways, and reduced motion has
@@ -983,8 +982,9 @@ body[data-home-band]::before {
     --ds-chunky-gloss: radial-gradient(140% 120% at 0% 0%, rgba(120, 90, 60, 0) 40%, rgba(120, 90, 60, 0.08) 100%);
     /* The brand CTA as a chunky key: an orange ring, a darker orange edge it stands on and a warm drop.
      * The accent is the same in both themes, so dark mode keeps these. */
-    --ds-shadow-chunky-accent: 0 0 0 1.5px #d0662d, 0 5px 0 1.5px #b85a26, 0 9px 14px 1.5px rgba(184, 90, 38, 0.25);
-    --ds-shadow-chunky-accent-pressed: 0 0 0 1.5px #d0662d, 0 1px 0 1.5px #b85a26, 0 3px 6px rgba(184, 90, 38, 0.2);
+    --ds-title-ink: #5c5c5c;
+    --ds-shadow-chunky-accent: 0 0 0 1.5px #d0662d, 0 2px 0 1.5px #b85a26, 0 8px 14px 1.5px rgba(184, 90, 38, 0.25);
+    --ds-shadow-chunky-accent-pressed: 0 0 0 1.5px #d0662d, 0 0 0 1.5px #b85a26, 0 3px 6px rgba(184, 90, 38, 0.2);
     /* Status badge tones, drawn from the activity icon family (sage #99ac94 for received): opaque
      * fills and their own inks, so a badge holds 4.5:1 on `page` and on `fill` alike. The inks
      * also color signed amounts. `--ds-*-ink` stay as they are for errors and destructive text. */
@@ -1002,6 +1002,7 @@ body[data-home-band]::before {
   }
 
   .dark {
+    --ds-title-ink: #ffffff;
     --chart-1: oklch(0.488 0.243 264.376);
     --chart-2: oklch(0.696 0.17 162.48);
     --chart-3: oklch(0.769 0.188 70.08);

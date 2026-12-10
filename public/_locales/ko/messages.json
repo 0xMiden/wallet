@@ -3461,6 +3461,18 @@
     "message": "비밀번호를 입력하세요",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "다시 오신 것을 환영합니다!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "비밀번호 표시",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "비밀번호 숨기기",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "비밀번호가 잘못되었습니다. 다시 입력해 주세요.",
     "englishSource": "Incorrect password. Try again."

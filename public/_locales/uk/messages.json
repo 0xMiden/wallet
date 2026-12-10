@@ -3461,6 +3461,18 @@
     "message": "Введіть свій пароль",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "З поверненням!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "Показати пароль",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "Сховати пароль",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "Неправильний пароль. Спробуйте ще раз.",
     "englishSource": "Incorrect password. Try again."

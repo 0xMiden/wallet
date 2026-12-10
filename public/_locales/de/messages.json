@@ -3462,6 +3462,18 @@
     "message": "Geben Sie Ihr Passwort ein",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "Willkommen zurück!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "Passwort anzeigen",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "Passwort verbergen",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "Falsches Passwort. Bitte versuchen Sie es erneut.",
     "englishSource": "Incorrect password. Try again."

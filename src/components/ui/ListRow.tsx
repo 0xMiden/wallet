@@ -183,8 +183,16 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
   const tone = accent ? ACCENT_CLASSES[accent] : null;
   const classes = cn(
     rowVariants({ leading, variant, size: subtitle || variant === 'choice' ? 'default' : 'compact', interactive }),
-    // Choices keep neutral rules; flow color belongs to their selection and keyboard focus.
-    variant === 'choice' ? [checked && (tone?.tint ?? 'bg-fill-pressed'), CHOICE_FOCUS[accent ?? 'brand']] : tone?.rule,
+    // Choices keep neutral rules; flow color belongs to their selection and keyboard focus. The
+    // selection (and a press) is a rounded 16px tile, so the rules that would touch it, its own and
+    // the next row's, step aside rather than cut into its corners.
+    variant === 'choice'
+      ? [
+          'rounded-2xl',
+          checked && [tone?.tint ?? 'bg-fill-pressed', 'before:hidden [&+*]:before:hidden'],
+          CHOICE_FOCUS[accent ?? 'brand']
+        ]
+      : tone?.rule,
     className
   );
 

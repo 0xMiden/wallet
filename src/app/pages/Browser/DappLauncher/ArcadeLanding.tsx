@@ -46,7 +46,7 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
         {item.icon && (
           <span
             aria-hidden
-            className="absolute -inset-1/3 bg-cover bg-center opacity-85 blur-2xl saturate-150"
+            className="absolute -inset-1/3 bg-cover bg-center opacity-85 [filter:blur(40px)_saturate(1.5)]"
             style={{ backgroundImage: `url(${JSON.stringify(item.icon)})` }}
           />
         )}
@@ -62,7 +62,7 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
             <AppIcon url={item.url} name={item.name} size="hero" surface="fill" />
           )}
         </span>
-        <span className="absolute inset-x-0 bottom-0 flex items-center gap-3 bg-black/45 px-3.5 py-3 text-left backdrop-blur-xl">
+        <span className="absolute inset-x-0 bottom-0 flex items-center gap-3 bg-pure-black/45 px-3.5 py-3 text-left [backdrop-filter:blur(24px)] [-webkit-backdrop-filter:blur(24px)]">
           <AppIcon url={item.url} name={item.name} icon={item.icon} surface="fill" />
           <span className="min-w-0">
             <span className="block truncate text-row-title font-extrabold text-pure-white">{item.name}</span>

@@ -29,25 +29,24 @@ const stops = (easing: string): number[] => {
 };
 
 describe('sheet motion', () => {
-  it('emits both curves as compositor-runnable linear() easings', () => {
-    for (const curve of [sheetMotion.open, sheetMotion.close]) {
-      expect(curve.easing).toMatch(/^linear\(/);
-      expect(stops(curve.easing).every(Number.isFinite)).toBe(true);
-      // Starts at the sheet's offscreen position and lands exactly on rest.
-      expect(stops(curve.easing)[0]).toBeCloseTo(0, 4);
-      expect(stops(curve.easing).at(-1)).toBe(1);
-    }
+  it('emits the open as a compositor-runnable linear() easing', () => {
+    const curve = sheetMotion.open;
+    expect(curve.easing).toMatch(/^linear\(/);
+    expect(stops(curve.easing).every(Number.isFinite)).toBe(true);
+    // Starts at the sheet's offscreen position and lands exactly on rest.
+    expect(stops(curve.easing)[0]).toBeCloseTo(0, 4);
+    expect(stops(curve.easing).at(-1)).toBe(1);
   });
 
-  it('opens with the tab bar’s single overshoot', () => {
-    // Past 1 is past the resting edge: the same bounce the nav highlight has.
+  it('opens without passing its resting edge', () => {
+    // Past 1 would be past the resting edge: the sheet decelerates into place instead of bouncing.
     const peak = Math.max(...stops(sheetMotion.open.easing));
-    expect(peak).toBeGreaterThan(1);
-    expect(peak).toBeLessThan(1.15);
+    expect(peak).toBeLessThanOrEqual(1);
   });
 
-  it('closes with no perceptible overshoot, so dismissing does not wobble', () => {
-    expect(Math.max(...stops(sheetMotion.close.easing))).toBeLessThan(1.01);
+  it('closes on an ease-out tween: it leaves at speed and eases off, never gathering speed', () => {
+    // A spring from rest accelerates on the way out; an exit starts fast instead.
+    expect(sheetMotion.close.easing).toBe('cubic-bezier(0.25, 0.46, 0.45, 0.94)');
   });
 
   it('settles quickly enough to read as snappy, and closes faster than it opens', () => {
@@ -112,15 +111,14 @@ const stopCount = (css: string, name: string): number =>
   (new RegExp(`@keyframes ${name}\\s*\\{([\\s\\S]*?)\\n\\}`).exec(css)?.[1] ?? '').match(/%\s*\{/g)?.length ?? 0;
 
 describe('sheet keyframes', () => {
-  it('opens from offscreen to rest with the spring overshoot between', () => {
+  it('opens from offscreen to rest without passing the resting edge', () => {
     const open = keyframeStops(sheetKeyframesCss(), 'miden-sheet-open');
     expect(open).toHaveLength(stopCount(sheetKeyframesCss(), 'miden-sheet-open'));
     expect(open.every(stop => stop.property === 'transform')).toBe(true);
     expect(open[0]).toEqual({ offset: 0, property: 'transform', factor: 1 });
     expect(open.at(-1)).toEqual({ offset: 100, property: 'transform', factor: 0 });
-    // A negative factor is past the resting edge: the same bounce the nav highlight has.
-    expect(Math.min(...open.map(stop => stop.factor))).toBeLessThan(0);
-    expect(Math.min(...open.map(stop => stop.factor))).toBeGreaterThan(-0.15);
+    // A negative factor would be past the resting edge; the open spring never gets there.
+    expect(Math.min(...open.map(stop => stop.factor))).toBeGreaterThanOrEqual(0);
     expect(open.map(stop => stop.offset)).toEqual([...open.map(stop => stop.offset)].sort((a, b) => a - b));
   });
 
@@ -128,25 +126,18 @@ describe('sheet keyframes', () => {
   // `transform: translate3d(0, Ypx, 0)`. The close animates the individual `translate`, which
   // composes with that inline transform instead of replacing it.
   it('closes on translate, from 0 to fully offscreen, leaving the inline transform alone', () => {
-    const close = keyframeStops(sheetKeyframesCss(), 'miden-sheet-close');
-    expect(close.length).toBeGreaterThan(1);
-    expect(close).toHaveLength(stopCount(sheetKeyframesCss(), 'miden-sheet-close'));
-    expect(close.every(stop => stop.property === 'translate')).toBe(true);
-    expect(close[0]).toEqual({ offset: 0, property: 'translate', factor: 0 });
-    expect(close.at(-1)).toEqual({ offset: 100, property: 'translate', factor: 1 });
-    expect(close.map(stop => stop.offset)).toEqual([...close.map(stop => stop.offset)].sort((a, b) => a - b));
+    const block = /@keyframes miden-sheet-close\s*\{([\s\S]*?)\n\}/.exec(sheetKeyframesCss())?.[1] ?? '';
+    // Two stops; the sheet's own ease-out timing function runs between them.
+    expect(block.match(/%\s*\{/g)).toHaveLength(2);
+    expect(block).toContain('0% { translate: 0 0; }');
+    expect(block).toContain('100% { translate: 0 var(--initial-transform, 100%); }');
+    expect(block).not.toContain('transform:');
   });
 
   it('starts a dragged close where the finger left the sheet', () => {
-    const close = keyframeStops(sheetKeyframesCss(), 'miden-sheet-close');
-    const sheetHeight = 420;
-    const dragY = 137;
-    // The used position is the inline transform's Y plus the animated translate's Y.
-    const position = (factor: number) => dragY + factor * sheetHeight;
-    expect(position(close[0]!.factor)).toBe(dragY);
-    // Every later stop moves on from there, never back above the drag position.
-    expect(close.every(stop => position(stop.factor) >= dragY)).toBe(true);
-    expect(position(close.at(-1)!.factor)).toBe(dragY + sheetHeight);
+    // The used position is the inline drag transform's Y plus the animated translate's Y, and the
+    // translate starts at 0, so a dragged sheet leaves from where the finger let go.
+    expect(sheetKeyframesCss()).toContain('0% { translate: 0 0; }');
   });
 
   it('is sampled densely enough to read as the spring, not a few straight segments', () => {
@@ -179,13 +170,17 @@ describe('main.css sheet rules', () => {
   const ruleFor = (state: string): string =>
     new RegExp(`\\[data-slot='drawer-content'\\]\\[data-state='${state}'\\]\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
 
-  it.each([
-    ['open', 'miden-sheet-open'],
-    ['closed', 'miden-sheet-close']
-  ])('points a bottom sheet at the %s keyframes with linear timing', (state, name) => {
-    const rule = ruleFor(state);
-    expect(rule).toMatch(new RegExp(`animation-name:\\s*${name};`));
+  it('points a bottom sheet at the open keyframes with linear timing between the sampled stops', () => {
+    const rule = ruleFor('open');
+    expect(rule).toMatch(/animation-name:\s*miden-sheet-open;/);
     expect(rule).toMatch(/animation-timing-function:\s*linear;/);
+  });
+
+  it('points a closing sheet at the close keyframes, leaving its ease-out timing in place', () => {
+    const rule = ruleFor('closed');
+    expect(rule).toMatch(/animation-name:\s*miden-sheet-close;/);
+    // The closed-state rule above sets `--sheet-close-easing`; a `linear` here would flatten it.
+    expect(rule).not.toMatch(/animation-timing-function/);
   });
 
   it('outranks vaul’s own four-attribute bottom rule, which is injected after this stylesheet', () => {

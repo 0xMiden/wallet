@@ -3461,6 +3461,18 @@
     "message": "Şifrenizi girin",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "Tekrar hoş geldiniz!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "Şifreyi göster",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "Şifreyi gizle",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "Şifre yanlış. Lütfen tekrar deneyin.",
     "englishSource": "Incorrect password. Try again."

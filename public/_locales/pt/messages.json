@@ -3461,6 +3461,18 @@
     "message": "Digite sua senha",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "Bem-vindo de volta!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "Mostrar senha",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "Ocultar senha",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "Senha incorreta. Tente novamente.",
     "englishSource": "Incorrect password. Try again."

@@ -3461,6 +3461,18 @@
     "message": "請輸入您的密碼",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "歡迎回來！",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "顯示密碼",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "隱藏密碼",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "密碼錯誤。請重新嘗試。",
     "englishSource": "Incorrect password. Try again."

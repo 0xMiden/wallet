@@ -3461,6 +3461,18 @@
     "message": "パスワードを入力してください",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "おかえりなさい！",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "パスワードを表示",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "パスワードを非表示",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "パスワードが間違っています。もう一度お試しください。",
     "englishSource": "Incorrect password. Try again."

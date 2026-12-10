@@ -20,8 +20,8 @@
  *   overshoot (~7%), settled within ~340ms even across three tabs
  * - `tabIconPop`: the newly active tab icon rising to its pop scale, quickly
  *   and without overshoot, before `tabSwitch` brings it back to rest
- * - `sheetOpen` / `sheetClose`: a vaul bottom sheet (`lib/animation/sheet.ts`);
- *   `tabSwitch` and `tabIconPop` at 1.25 times their duration
+ * - `sheetOpen`: a vaul bottom sheet rising into place (`lib/animation/sheet.ts`), critically
+ *   damped so it never passes its resting edge
  * - `morphExpand` / `morphCollapse` / `morphRelease`: the native dApp morph
  *   (`lib/animation/morph.ts`), run by the plugin with the same physics
  */
@@ -35,11 +35,10 @@ const tabSwitch: Transition = { type: 'spring', stiffness: 680, damping: 30, mas
 // Damping ratio ≈ 0.87: reaches the pop scale in about a tenth of a second
 // with no visible overshoot past it.
 const tabIconPop: Transition = { type: 'spring', stiffness: 900, damping: 40, mass: 0.6 };
-// The two tab-bar springs at 1.25 times their duration, for a bottom sheet: the travel of a sheet
-// is longer than the travel of a tab highlight, and the tab timing was too fast for it. The damping
-// ratios are the same (stiffness / 1.25², damping / 1.25), so the shape of each curve is the same.
-const sheetOpen: Transition = { type: 'spring', stiffness: 435, damping: 24, mass: 0.8 };
-const sheetClose: Transition = { type: 'spring', stiffness: 576, damping: 32, mass: 0.6 };
+// A bottom sheet rises and settles without passing its resting edge: damping ratio ≈ 1.0 at a
+// natural frequency of ≈ 19 rad/s, so it decelerates into place like an iOS sheet. The earlier
+// tab-highlight shape (ratio 0.64) overshot a 420px sheet by about 30px and read as a hard pop.
+const sheetOpen: Transition = { type: 'spring', stiffness: 289, damping: 30.4, mass: 0.8 };
 
 function responseSpring(response: number, dampingRatio: number): Transition {
   return {
@@ -66,7 +65,6 @@ export const springs = {
   tabSwitch,
   tabIconPop,
   sheetOpen,
-  sheetClose,
   morphExpand,
   morphCollapse,
   morphRelease

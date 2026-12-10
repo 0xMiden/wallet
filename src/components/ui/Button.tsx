@@ -155,7 +155,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
         variant === ButtonVariant.Primary && ACCENT_CLASSES[accent].cta,
         variant === ButtonVariant.Launcher && 'max-w-none',
         chunky &&
-          'shadow-chunky-accent transition-[translate,box-shadow] duration-150 ease-hover enabled:active:translate-y-1 enabled:active:shadow-chunky-accent-pressed',
+          'shadow-chunky-accent transition-[translate,box-shadow] duration-150 ease-hover enabled:active:translate-y-0.5 enabled:active:shadow-chunky-accent-pressed disabled:shadow-none',
         isLoading && 'pointer-events-none',
         className
       )}
