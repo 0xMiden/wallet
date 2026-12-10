@@ -144,7 +144,7 @@ describe('mainnet nightly workflow', () => {
     // The finder refuses a run with an unknown `mainnet-deposit-address-` artifact, so any other artifact of the job
     // (the public summary) must be named outside that prefix, or every later night stops at the find step.
     const names = [...jobText('mainnet-deposit-address').matchAll(/^ +(?:artifact-)?name: (.+)$/gm)]
-      .map(match => match[1].replaceAll('${{ github.run_id }}', '20'))
+      .map(match => (match[1] ?? '').replaceAll('${{ github.run_id }}', '20'))
       .filter(name => /^[\w.-]+$/.test(name));
     expect(names.length).toBeGreaterThanOrEqual(5);
     const prefixed = names.filter(name => name.startsWith('mainnet-deposit-address-'));
