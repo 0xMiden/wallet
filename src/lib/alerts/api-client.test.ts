@@ -1125,17 +1125,7 @@ describe('alerts API client & triple-gate zero egress', () => {
     });
 
     const oldContext = () => context(endpointA);
-    it.each([
-      ['inbox', (client: AlertsApiClient) => client.fetchInbox(oldContext())],
-      ['inbox acknowledgement', (client: AlertsApiClient) => client.ackInbox(oldContext(), ['event-a'])],
-      ['test push', (client: AlertsApiClient) => client.sendTestPush(oldContext())],
-      [
-        'device registration',
-        (client: AlertsApiClient) => client.registerDevice(oldContext(), { privacyMode: 'private' })
-      ],
-      ['rule sync', (client: AlertsApiClient) => client.syncRules(oldContext(), [])]
-    ] as const)('cancels a stale %s after its device ID lookup', async (_action, startOperation) => {
-      const { client, inboxRequests, logins } = setup();
+    function holdDeviceIdLookup() {
       let markDeviceLookupStarted!: () => void;
       const deviceLookupStarted = new Promise<void>(resolve => {
         markDeviceLookupStarted = resolve;
@@ -1148,6 +1138,25 @@ describe('alerts API client & triple-gate zero egress', () => {
         markDeviceLookupStarted();
         return deviceLookupGate;
       };
+      return { deviceLookupStarted, releaseDeviceLookup };
+    }
+
+    const lifecycleOperations = [
+      [
+        'device registration',
+        (client: AlertsApiClient) => client.registerDevice(oldContext(), { privacyMode: 'private' })
+      ],
+      ['rule sync', (client: AlertsApiClient) => client.syncRules(oldContext(), [])]
+    ] as const;
+
+    it.each([
+      ['inbox', (client: AlertsApiClient) => client.fetchInbox(oldContext())],
+      ['inbox acknowledgement', (client: AlertsApiClient) => client.ackInbox(oldContext(), ['event-a'])],
+      ['test push', (client: AlertsApiClient) => client.sendTestPush(oldContext())],
+      ...lifecycleOperations
+    ] as const)('cancels a stale %s after its device ID lookup', async (_action, startOperation) => {
+      const { client, inboxRequests, logins } = setup();
+      const { deviceLookupStarted, releaseDeviceLookup } = holdDeviceIdLookup();
       try {
         const staleRequest = startOperation(client);
         await deviceLookupStarted;
@@ -1161,6 +1170,42 @@ describe('alerts API client & triple-gate zero egress', () => {
         releaseDeviceLookup();
         mockBeforeDeviceIdRead = undefined;
       }
+    });
+
+    it.each(lifecycleOperations)(
+      'cancels stale queued %s before authentication',
+      async (_action, startOperation) => {
+        const { client, inboxRequests, logins } = setup();
+        const { deviceLookupStarted, releaseDeviceLookup } = holdDeviceIdLookup();
+        try {
+          const blocker = client.registerDevice(oldContext(), { privacyMode: 'private' });
+          await deviceLookupStarted;
+          const queuedRequest = startOperation(client);
+          await expect(client.ensureAuthenticated(endpointB)).resolves.toBe('token-b');
+          releaseDeviceLookup();
+          await Promise.all([blocker, queuedRequest]);
+
+          expect(logins).toEqual([endpointB]);
+          expect(inboxRequests).toEqual([]);
+        } finally {
+          releaseDeviceLookup();
+          mockBeforeDeviceIdRead = undefined;
+        }
+      }
+    );
+
+    it('unregisters at the stored endpoint without replacing the active session', async () => {
+      const { client, inboxRequests, logins } = setup();
+      await expect(client.ensureAuthenticated(endpointB)).resolves.toBe('token-b');
+      await expect(client.unregisterDevice(oldContext().remoteConfig, 'device-a', 'ios', '')).resolves.toBe(true);
+      const inbox = await client.fetchInbox(context(endpointB));
+
+      expect(inboxRequests).toEqual([
+        { endpoint: endpointA, authorization: 'Bearer token-a' },
+        { endpoint: endpointB, authorization: 'Bearer token-b' }
+      ]);
+      expect(logins).toEqual([endpointB, endpointA]);
+      expect(inbox.profileId).toBe('p-b');
     });
   });
 
