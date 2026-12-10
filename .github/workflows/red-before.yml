@@ -1,5 +1,5 @@
 name: Red-before tests
-run-name: Red-before (${{ inputs.expect }}) ${{ inputs.sha }}
+run-name: Red-before (${{ 'green' }}) ${{ '2251b8a0c11baa8e83df9b481e61ec102852e9b0' }}
 
 # Runs named Jest test files at one exact commit and checks the outcome against
 # what the caller expects. It exists so a regression test pushed in its own
@@ -20,34 +20,8 @@ run-name: Red-before (${{ inputs.expect }}) ${{ inputs.sha }}
 # and a run on a branch can write only that branch's Actions cache.
 
 on:
-  workflow_dispatch:
-    inputs:
-      sha:
-        description: Full 40-character commit SHA, an ancestor of (or equal to) the dispatched branch
-        required: true
-        type: string
-      tests:
-        description: Space-separated test files, relative to the repository root, on one line
-        required: true
-        type: string
-      pattern:
-        description: Optional Jest -t name pattern
-        required: false
-        default: ''
-        type: string
-      failing:
-        description: Optional full names of the tests that must fail, separated by ' | ' (red only)
-        required: false
-        default: ''
-        type: string
-      expect:
-        description: The outcome that counts as a pass
-        required: true
-        default: red
-        type: choice
-        options:
-          - red
-          - green
+  push:
+    branches: [ci/bread-markets-w3-markets-i18n-20261211]
 
 permissions:
   contents: read
@@ -56,7 +30,7 @@ permissions:
 
 jobs:
   run:
-    name: Red-before (${{ inputs.expect }})
+    name: Red-before (${{ 'green' }})
     # Never scheduled on the default branch or a tag: the tested commit's code
     # runs in this job, and only a run on another branch is kept out of the
     # default branch's Actions cache scope. The Validate step repeats the check
@@ -71,11 +45,11 @@ jobs:
       - name: Validate inputs
         id: validate
         env:
-          SHA: ${{ inputs.sha }}
-          TESTS: ${{ inputs.tests }}
-          PATTERN: ${{ inputs.pattern }}
-          FAILING: ${{ inputs.failing }}
-          EXPECT: ${{ inputs.expect }}
+          SHA: ${{ '2251b8a0c11baa8e83df9b481e61ec102852e9b0' }}
+          TESTS: ${{ 'src/screens/markets/MarketsSearchOverlay.test.tsx src/screens/markets/MarketsRoot.test.tsx src/screens/markets/MarketLensPanes.test.tsx src/screens/markets/MarketsSpotView.test.tsx src/screens/markets/MarketsPulseView.test.tsx src/screens/markets/MarketsPulseLivePrice.test.tsx src/screens/markets/HomeWatchlistStrip.test.tsx src/screens/markets/RelatedMarketsSection.test.tsx' }}
+          PATTERN: ""
+          FAILING: ""
+          EXPECT: ${{ 'green' }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -105,7 +79,7 @@ jobs:
       - name: Confirm the commit is on the dispatched branch
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.sha }}
+          SHA: ${{ '2251b8a0c11baa8e83df9b481e61ec102852e9b0' }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -116,13 +90,13 @@ jobs:
       - name: Check out the tested commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ '2251b8a0c11baa8e83df9b481e61ec102852e9b0' }}
           persist-credentials: false
 
       - name: Confirm the checked-out commit
         env:
-          SHA: ${{ inputs.sha }}
-          TESTS: ${{ inputs.tests }}
+          SHA: ${{ '2251b8a0c11baa8e83df9b481e61ec102852e9b0' }}
+          TESTS: ${{ 'src/screens/markets/MarketsSearchOverlay.test.tsx src/screens/markets/MarketsRoot.test.tsx src/screens/markets/MarketLensPanes.test.tsx src/screens/markets/MarketsSpotView.test.tsx src/screens/markets/MarketsPulseView.test.tsx src/screens/markets/MarketsPulseLivePrice.test.tsx src/screens/markets/HomeWatchlistStrip.test.tsx src/screens/markets/RelatedMarketsSection.test.tsx' }}
         run: |
           set -euo pipefail
           head=$(git rev-parse HEAD)
@@ -170,10 +144,12 @@ jobs:
             echo "@miden-sdk/miden-sdk $(version @miden-sdk/miden-sdk), @openzeppelin/guardian-client $(version @openzeppelin/guardian-client)"
           } | tee "$RUNNER_TEMP/dependency-context.txt" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Check existing i18n rules
+        run: yarn lint:i18n
       - name: Run the selected tests
         env:
-          TESTS: ${{ inputs.tests }}
-          PATTERN: ${{ inputs.pattern }}
+          TESTS: ${{ 'src/screens/markets/MarketsSearchOverlay.test.tsx src/screens/markets/MarketsRoot.test.tsx src/screens/markets/MarketLensPanes.test.tsx src/screens/markets/MarketsSpotView.test.tsx src/screens/markets/MarketsPulseView.test.tsx src/screens/markets/MarketsPulseLivePrice.test.tsx src/screens/markets/HomeWatchlistStrip.test.tsx src/screens/markets/RelatedMarketsSection.test.tsx' }}
+          PATTERN: ""
           # Named files are run on purpose, so the opt-in benchmarks in jest.config.ts run here.
           GUARDIAN_HISTORY_BENCHMARK: '1'
         run: |
@@ -215,10 +191,10 @@ jobs:
 
       - name: Check the outcome
         env:
-          EXPECT: ${{ inputs.expect }}
-          SHA: ${{ inputs.sha }}
-          TESTS: ${{ inputs.tests }}
-          FAILING: ${{ inputs.failing }}
+          EXPECT: ${{ 'green' }}
+          SHA: ${{ '2251b8a0c11baa8e83df9b481e61ec102852e9b0' }}
+          TESTS: ${{ 'src/screens/markets/MarketsSearchOverlay.test.tsx src/screens/markets/MarketsRoot.test.tsx src/screens/markets/MarketLensPanes.test.tsx src/screens/markets/MarketsSpotView.test.tsx src/screens/markets/MarketsPulseView.test.tsx src/screens/markets/MarketsPulseLivePrice.test.tsx src/screens/markets/HomeWatchlistStrip.test.tsx src/screens/markets/RelatedMarketsSection.test.tsx' }}
+          FAILING: ""
         run: |
           set -euo pipefail
           node - <<'EOF'
@@ -274,7 +250,7 @@ jobs:
         if: always() && steps.validate.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: red-before-${{ inputs.sha }}-${{ github.run_attempt }}
+          name: red-before-${{ '2251b8a0c11baa8e83df9b481e61ec102852e9b0' }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/jest.json
             ${{ runner.temp }}/jest.log
