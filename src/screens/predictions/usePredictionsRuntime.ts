@@ -326,8 +326,8 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
         const cleanupWaiter = () => {
           signal?.removeEventListener('abort', onAbort);
           if (entry.waiters.delete(waiter) && entry.waiters.size === 0) {
-            entry.controller.abort();
             if (venueEntry.snapshotInFlight.get(flightKey) === entry) {
+              entry.controller.abort();
               venueEntry.snapshotInFlight.delete(flightKey);
             }
           }
@@ -401,9 +401,11 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
 
           void venueEntry.client.reconcilePendingOrders?.(burner.address).catch(() => undefined);
 
+          if (sharedController.signal.aborted) return;
           if (result.snapshot && result.snapshot !== prevSnapshot) {
             latestStore.applyBurnerSnapshot(result.snapshot);
           }
+          if (sharedController.signal.aborted) return;
           if (Object.keys(result.settledOutcomes).length > 0) {
             latestStore.applySettledOutcomes(result.settledOutcomes);
           }

@@ -70,6 +70,8 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const locale = i18n.resolvedLanguage ?? 'en';
   const handleBack = useBackWithFallback(`/predictions/event/${outcomeId}`);
   const pageActive = usePageActive();
+  const pageActiveRef = useRef(pageActive);
+  pageActiveRef.current = pageActive;
   const {
     closeOnly,
     snapshot: configSnapshot,
@@ -129,13 +131,40 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const mountedRef = useRef(true);
   const accountPublicKeyRef = useRef(accountPublicKey);
   accountPublicKeyRef.current = accountPublicKey;
+  const submissionTokenRef = useRef(0);
+  const lockTokenRef = useRef(0);
+  const submissionAbortRef = useRef<AbortController | null>(null);
+  const orderInFlightRef = useRef<{
+    token: number;
+    accountPublicKey: string;
+    burnerAddress: string;
+  } | null>(null);
+  const releaseLockRef = useRef<(token: number) => void>(() => {});
+  releaseLockRef.current = (token: number) => {
+    if (token === 0 || lockTokenRef.current !== token) return;
+    lockTokenRef.current = 0;
+    submittingRef.current = false;
+    if (mountedRef.current) setSubmitting(false);
+  };
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      submissionAbortRef.current?.abort();
+      if (!orderInFlightRef.current) {
+        releaseLockRef.current(lockTokenRef.current);
+      }
     };
   }, []);
+
+  useEffect(() => {
+    if (pageActive) return;
+    submissionAbortRef.current?.abort();
+    if (!orderInFlightRef.current) {
+      releaseLockRef.current(lockTokenRef.current);
+    }
+  }, [pageActive]);
 
   const outcome = useMemo(() => markets.find(m => m.outcomeId === outcomeId), [markets, outcomeId]);
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
@@ -331,16 +360,34 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   };
 
   const handleSubmit = async () => {
+    if (!pageActiveRef.current) return;
+    const inFlightOrder = orderInFlightRef.current;
+    if (
+      inFlightOrder &&
+      inFlightOrder.accountPublicKey === accountPublicKey &&
+      inFlightOrder.burnerAddress === activeBurner?.address
+    ) {
+      return;
+    }
     if (needsOnboarding && termsVersion) {
       setOnboardingOpen(true);
       return;
     }
     if (!canSubmit || !venueClient || !activeBurner || !outcome || !accountPublicKey || submittingRef.current) return;
 
+    const token = ++submissionTokenRef.current;
+    submissionAbortRef.current?.abort();
+    const controller = new AbortController();
+    submissionAbortRef.current = controller;
+    const signal = controller.signal;
+    lockTokenRef.current = token;
     const capturedAccountKey = accountPublicKey;
     const capturedBurnerAddress = activeBurner.address;
-    const isStillCurrent = () =>
+    const isSubmissionCurrent = () =>
       mountedRef.current &&
+      pageActiveRef.current &&
+      !signal.aborted &&
+      lockTokenRef.current === token &&
       accountPublicKeyRef.current === capturedAccountKey &&
       activeBurnerAddressRef.current === capturedBurnerAddress;
     submittingRef.current = true;
@@ -376,40 +423,49 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
           approvalConfig.address,
           approvalConfig.feeBps
         );
-        if (!isStillCurrent()) return;
+        if (!isSubmissionCurrent()) return;
         setBuilderFeeConsent(approvalConfig.feeBps, activeBurner.address);
       }
 
-      const tif: PredictionOrderTif = orderType === 'market' ? 'Ioc' : 'Gtc';
-      await venueClient.placeOrder({
+      if (!isSubmissionCurrent()) return;
+      orderInFlightRef.current = {
+        token,
         accountPublicKey: capturedAccountKey,
-        burnerIndex: activeBurner.index,
-        burnerAddress: activeBurner.address,
-        outcomeId: outcome.outcomeId,
-        side,
-        isBuy: action === 'buy',
-        price: orderLimitCapPx,
-        shares: String(sharesInt),
-        tif,
-        closeOnly,
-        builder: orderBuilder
-      });
-      if (!isStillCurrent()) return;
+        burnerAddress: capturedBurnerAddress
+      };
+      const tif: PredictionOrderTif = orderType === 'market' ? 'Ioc' : 'Gtc';
+      try {
+        await venueClient.placeOrder({
+          accountPublicKey: capturedAccountKey,
+          burnerIndex: activeBurner.index,
+          burnerAddress: activeBurner.address,
+          outcomeId: outcome.outcomeId,
+          side,
+          isBuy: action === 'buy',
+          price: orderLimitCapPx,
+          shares: String(sharesInt),
+          tif,
+          closeOnly,
+          builder: orderBuilder
+        });
+      } finally {
+        if (orderInFlightRef.current?.token === token) {
+          orderInFlightRef.current = null;
+        }
+      }
+      if (!isSubmissionCurrent()) return;
 
-      await refreshSnapshot(activeBurner.index, undefined, { force: true }).catch(() => undefined);
-      if (!isStillCurrent()) return;
+      await refreshSnapshot(activeBurner.index, signal, { force: true }).catch(() => undefined);
+      if (!isSubmissionCurrent()) return;
       navigate('/predictions');
     } catch (err) {
-      if (isStillCurrent()) {
+      if (isSubmissionCurrent()) {
         const classified = classifyPredictionsError(err);
         setErrorId(classified.userErrorId);
         setErrorMsg(t(classified.userErrorId));
       }
     } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) {
-        setSubmitting(false);
-      }
+      releaseLockRef.current(token);
     }
   };
 

@@ -1000,4 +1000,42 @@ describe('usePerpsRuntime', () => {
     });
     unmount();
   });
+
+  it('does not apply an aborted snapshot after the page returns and a newer refresh publishes', async () => {
+    const { result } = renderHook(() => usePerpsRuntime());
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+    });
+
+    const releases: Array<(value: unknown) => void> = [];
+    mockFetchClearinghouseState.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          releases.push(resolve);
+        })
+    );
+    const clearinghouse = (accountValue: string) => ({
+      marginSummary: { accountValue, totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: accountValue,
+      assetPositions: []
+    });
+
+    const oldSignal = new AbortController();
+    const oldRefresh = result.current.refreshSnapshot(0, oldSignal.signal);
+    await waitFor(() => expect(releases).toHaveLength(1));
+    oldSignal.abort();
+
+    const newerRefresh = result.current.refreshSnapshot(0);
+    await waitFor(() => expect(releases).toHaveLength(2));
+
+    releases[1]!({ ...clearinghouse('111') });
+    await newerRefresh;
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('111');
+
+    releases[0]!({ ...clearinghouse('999') });
+    await oldRefresh;
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('111');
+  });
 });

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
   Button,
@@ -203,13 +204,43 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   accountPublicKeyRef.current = accountPublicKey;
   const activeBurnerAddressRef = useRef(activeBurner?.address);
   activeBurnerAddressRef.current = activeBurner?.address;
+  const pageActive = usePageActive();
+  const pageActiveRef = useRef(pageActive);
+  pageActiveRef.current = pageActive;
+  const submissionTokenRef = useRef(0);
+  const lockTokenRef = useRef(0);
+  const submissionAbortRef = useRef<AbortController | null>(null);
+  const orderInFlightRef = useRef<{
+    token: number;
+    accountPublicKey: string;
+    burnerAddress: string;
+  } | null>(null);
+  const releaseLockRef = useRef<(token: number) => void>(() => {});
+  releaseLockRef.current = (token: number) => {
+    if (token === 0 || lockTokenRef.current !== token) return;
+    lockTokenRef.current = 0;
+    submittingRef.current = false;
+    if (mountedRef.current) setSubmitting(false);
+  };
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      submissionAbortRef.current?.abort();
+      if (!orderInFlightRef.current) {
+        releaseLockRef.current(lockTokenRef.current);
+      }
     };
   }, []);
+
+  useEffect(() => {
+    if (pageActive) return;
+    submissionAbortRef.current?.abort();
+    if (!orderInFlightRef.current) {
+      releaseLockRef.current(lockTokenRef.current);
+    }
+  }, [pageActive]);
 
   useEffect(() => {
     setPartialSubmitted(false);
@@ -406,14 +437,32 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   };
 
   const handleSubmit = async () => {
+    if (!pageActiveRef.current) return;
+    const inFlightOrder = orderInFlightRef.current;
+    if (
+      inFlightOrder &&
+      inFlightOrder.accountPublicKey === accountPublicKey &&
+      inFlightOrder.burnerAddress === activeBurner?.address
+    ) {
+      return;
+    }
     if (!canSubmit || !market || !exchangeClient || !activeBurner || !accountPublicKey || submittingRef.current) {
       return;
     }
+    const token = ++submissionTokenRef.current;
+    submissionAbortRef.current?.abort();
+    const controller = new AbortController();
+    submissionAbortRef.current = controller;
+    const signal = controller.signal;
+    lockTokenRef.current = token;
     submittingRef.current = true;
     const capturedAccountKey = accountPublicKey;
     const capturedBurnerAddress = activeBurner.address;
-    const isStillCurrent = () =>
+    const isSubmissionCurrent = () =>
       mountedRef.current &&
+      pageActiveRef.current &&
+      !signal.aborted &&
+      lockTokenRef.current === token &&
       accountPublicKeyRef.current === capturedAccountKey &&
       activeBurnerAddressRef.current === capturedBurnerAddress;
 
@@ -422,10 +471,11 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     const startedAt = performance.now();
     const isBuy = side === 'long';
     const szDecimals = market.szDecimals;
+    let placed = false;
 
     try {
       await exchangeClient.ensureAgentApproved(accountPublicKey, activeBurner.index);
-      if (!isStillCurrent()) return;
+      if (!isSubmissionCurrent()) return;
       const matchesExistingLeverage =
         positionLeverage !== undefined && positionLeverage.type === marginMode && positionLeverage.value === leverage;
       if (!reduceOnly && !matchesExistingLeverage) {
@@ -437,7 +487,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           marginMode === 'cross',
           leverage
         );
-        if (!isStillCurrent()) return;
+        if (!isSubmissionCurrent()) return;
       }
 
       const quantizedSize = quantizePerpsSize(sizeStr, szDecimals);
@@ -518,7 +568,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           perpsConfig.builderAddress as Address,
           ceilingBuilderFeeBps
         );
-        if (!isStillCurrent()) return;
+        if (!isSubmissionCurrent()) return;
         setBuilderFeeConsent(ceilingBuilderFeeBps, activeBurner.address);
       }
 
@@ -532,14 +582,28 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           ? { address: perpsConfig.builderAddress as Address, feeBps: feeSummary.effectiveFeeBps }
           : null;
 
-      const res = await exchangeClient.placeOrder({
-        accountPublicKey,
-        burnerIndex: activeBurner.index,
-        burnerAddress: activeBurner.address,
-        orders,
-        grouping,
-        builder
-      });
+      if (!isSubmissionCurrent()) return;
+      placed = true;
+      orderInFlightRef.current = {
+        token,
+        accountPublicKey: capturedAccountKey,
+        burnerAddress: capturedBurnerAddress
+      };
+      let res;
+      try {
+        res = await exchangeClient.placeOrder({
+          accountPublicKey,
+          burnerIndex: activeBurner.index,
+          burnerAddress: activeBurner.address,
+          orders,
+          grouping,
+          builder
+        });
+      } finally {
+        if (orderInFlightRef.current?.token === token) {
+          orderInFlightRef.current = null;
+        }
+      }
 
       if (res?.partialErrors?.length) {
         reportOperation({
@@ -548,10 +612,10 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           errorKind: classifyError(res.partialErrors[0]?.error),
           durationMs: Math.round(performance.now() - startedAt)
         });
-        if (!isStillCurrent()) return;
+        if (!isSubmissionCurrent()) return;
         setPartialSubmitted(true);
         setSubmitError(t('perpsOrderSubmitFailed'));
-        await refreshSnapshot(activeBurner.index);
+        await refreshSnapshot(activeBurner.index, signal);
         return;
       }
 
@@ -560,24 +624,23 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         result: 'completed',
         durationMs: Math.round(performance.now() - startedAt)
       });
-      if (!isStillCurrent()) return;
-      await refreshSnapshot(activeBurner.index);
-      if (isStillCurrent()) goBack();
+      if (!isSubmissionCurrent()) return;
+      await refreshSnapshot(activeBurner.index, signal);
+      if (isSubmissionCurrent()) goBack();
     } catch (error) {
-      reportOperation({
-        operation: 'perps_order',
-        result: 'errored',
-        errorKind: classifyError(error),
-        durationMs: Math.round(performance.now() - startedAt)
-      });
-      if (isStillCurrent()) {
+      if (placed || isSubmissionCurrent()) {
+        reportOperation({
+          operation: 'perps_order',
+          result: 'errored',
+          errorKind: classifyError(error),
+          durationMs: Math.round(performance.now() - startedAt)
+        });
+      }
+      if (isSubmissionCurrent()) {
         setSubmitError(t('perpsOrderSubmitFailed'));
       }
     } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) {
-        setSubmitting(false);
-      }
+      releaseLockRef.current(token);
     }
   };
 

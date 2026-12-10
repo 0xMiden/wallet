@@ -758,4 +758,177 @@ describe('PredictionsOrderEntry', () => {
       useRewardsStore.getState().resetMemory();
     }
   });
+
+  const renderPredictionsPage = (active: boolean) => (
+    <PageActiveContext.Provider value={active}>
+      <PredictionsOrderEntry outcomeId={101} />
+    </PageActiveContext.Provider>
+  );
+
+  const armPredictionShares = async () => {
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    await waitFor(() => expect(screen.getByTestId('predictions-order-submit')).toBeEnabled());
+  };
+
+  it('dispatches no approval or order when the page is already inactive', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    render(renderPredictionsPage(false));
+    await armPredictionShares();
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('passes the submission signal to the forced post-order refresh', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    await armPredictionShares();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0, expect.any(AbortSignal), { force: true }));
+    expect(mockRefreshSnapshot.mock.calls.at(-1)?.[1].aborted).toBe(false);
+    expect(navigate).toHaveBeenCalledWith('/predictions');
+  });
+
+  it('stops consent, placement, refresh, navigation, and errors when approval is invalidated by page inactivity', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    act(() => {
+      usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+    });
+    let resolveApprove!: () => void;
+    mockApproveBuilderFee.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveApprove = resolve;
+        })
+    );
+    const { rerender } = render(renderPredictionsPage(true));
+    await armPredictionShares();
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+    rerender(renderPredictionsPage(false));
+    rerender(renderPredictionsPage(true));
+    await act(async () => {
+      resolveApprove();
+      await Promise.resolve();
+    });
+    expect(usePredictionsStore.getState().builderFeeConsentedByAddress).toEqual({});
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.queryByText('predictionsOrderSubmitFailed')).not.toBeInTheDocument();
+  });
+
+  it('keeps the next pre-placeOrder submission locked when an older approval settles', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    act(() => {
+      usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+    });
+    let resolveFirst!: () => void;
+    let resolveSecond!: () => void;
+    mockApproveBuilderFee
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveSecond = resolve;
+          })
+      );
+    const { rerender } = render(renderPredictionsPage(true));
+    await armPredictionShares();
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+
+    rerender(renderPredictionsPage(false));
+    rerender(renderPredictionsPage(true));
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      resolveFirst();
+      await Promise.resolve();
+    });
+    expect(usePredictionsStore.getState().builderFeeConsentedByAddress).toEqual({});
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.queryByText('predictionsOrderSubmitFailed')).not.toBeInTheDocument();
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    expect(mockApproveBuilderFee).toHaveBeenCalledTimes(2);
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveSecond();
+    });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+  });
+
+  it('holds a dispatched order across deactivation and lets the next owner submit after the venue responds', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    let resolvePlace!: (value: { status: string }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePlace = resolve;
+        })
+    );
+    const { rerender } = render(renderPredictionsPage(true));
+    await armPredictionShares();
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+
+    rerender(renderPredictionsPage(false));
+    rerender(renderPredictionsPage(true));
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+
+    await act(async () => {
+      resolvePlace({ status: 'ok' });
+      await Promise.resolve();
+    });
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.queryByText('predictionsOrderSubmitFailed')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+
+    let resolveNext!: (value: { status: string }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveNext = resolve;
+        })
+    );
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(2);
+    expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveNext({ status: 'ok' });
+    });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0, expect.any(AbortSignal), { force: true }));
+    expect(navigate).toHaveBeenCalledWith('/predictions');
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+  });
 });

@@ -548,6 +548,23 @@ describe('usePredictionsRuntime', () => {
     });
     expect(usePredictionsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('88');
 
+    let resolveSharedSpot!: (value: unknown) => void;
+    mockFetchSpot.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveSharedSpot = resolve;
+        })
+    );
+    const leader = new AbortController();
+    const leadingRefresh = switchHook.result.current.refreshSnapshot(0, leader.signal);
+    const followingRefresh = switchHook.result.current.refreshSnapshot(0);
+    leader.abort();
+    await act(async () => {
+      resolveSharedSpot({ balances: [{ coin: 'USDC', total: '77', hold: '0' }] });
+      await Promise.all([leadingRefresh, followingRefresh]);
+    });
+    expect(usePredictionsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('77');
+
     await act(async () => {
       resolveChA?.({
         marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
@@ -852,5 +869,78 @@ describe('usePredictionsRuntime', () => {
       ingestSpy.mockRestore();
       jest.useRealTimers();
     }
+  });
+
+  it('drops an aborted forced snapshot when a newer refresh is active and does not abort that refresh', async () => {
+    const { result } = renderHook(() => usePredictionsRuntime());
+    await waitFor(() => expect(usePredictionsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('20'));
+
+    const releases: Array<(value: unknown) => void> = [];
+    const fetchSignals: AbortSignal[] = [];
+    mockFetchCh.mockImplementation((_address: string, signal?: AbortSignal) => {
+      if (signal) fetchSignals.push(signal);
+      return new Promise(resolve => {
+        releases.push(resolve);
+      });
+    });
+    let spotCall = 0;
+    mockFetchSpot.mockImplementation(() => {
+      const total = spotCall === 0 ? '41' : '77';
+      spotCall += 1;
+      return Promise.resolve({
+        balances: [
+          { coin: 'USDC', total, hold: '0' },
+          { coin: '+1010', total: '5', hold: '0' }
+        ]
+      });
+    });
+    let settledCall = 0;
+    mockFetchSettledOutcomes.mockImplementation(() => {
+      const call = settledCall;
+      settledCall += 1;
+      if (call === 0) {
+        return Promise.resolve({
+          101: {
+            outcomeId: 101,
+            settledPxBySide: ['1', '0'],
+            settleFractionSide0: 1,
+            winningSide: 0
+          }
+        });
+      }
+      return Promise.resolve({});
+    });
+
+    const clearinghouse = (withdrawable: string) => ({
+      marginSummary: { accountValue: withdrawable, totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      withdrawable,
+      assetPositions: []
+    });
+
+    const oldSignal = new AbortController();
+    const oldRefresh = result.current.refreshSnapshot(0, oldSignal.signal, { force: true });
+    await waitFor(() => expect(releases).toHaveLength(1));
+    oldSignal.abort();
+
+    const newerSignal = new AbortController();
+    const newerRefresh = result.current.refreshSnapshot(0, newerSignal.signal, { force: true });
+    await waitFor(() => expect(releases).toHaveLength(2));
+    const newerFetchSignal = fetchSignals[1];
+    expect(newerFetchSignal?.aborted).toBe(false);
+
+    await act(async () => {
+      releases[0]?.(clearinghouse('41'));
+      await oldRefresh;
+    });
+    expect(usePredictionsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).not.toBe('41');
+    expect(usePredictionsStore.getState().settledOutcomes[101]).toBeUndefined();
+    expect(newerFetchSignal?.aborted).toBe(false);
+
+    await act(async () => {
+      releases[1]?.(clearinghouse('77'));
+      await newerRefresh;
+    });
+    expect(usePredictionsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('77');
+    expect(newerFetchSignal?.aborted).toBe(false);
   });
 });

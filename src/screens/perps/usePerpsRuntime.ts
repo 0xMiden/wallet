@@ -88,7 +88,7 @@ export interface PerpsRuntimeState {
   accountPublicKey: string;
   infoClient: PerpsInfoClient | null;
   exchangeClient: PerpsExchangeClient | null;
-  refreshSnapshot: (burnerIndex?: number) => Promise<void>;
+  refreshSnapshot: (burnerIndex?: number, signal?: AbortSignal) => Promise<void>;
 }
 
 export interface UsePerpsRuntimeOptions {
@@ -152,8 +152,8 @@ function usePerpsRuntimeInternal({
   }, [closeOnly]);
 
   const refreshSnapshot = useCallback(
-    async (burnerIndex?: number) => {
-      if (!infoClient || !accountPublicKey) return;
+    async (burnerIndex?: number, signal?: AbortSignal) => {
+      if (!infoClient || !accountPublicKey || signal?.aborted) return;
       const store = usePerpsStore.getState();
       const targetIndex = burnerIndex ?? store.activeBurnerIndex;
       const burner = store.burners.find(b => b.index === targetIndex);
@@ -163,6 +163,7 @@ function usePerpsRuntimeInternal({
       const prevSnapshot =
         existingSnap && existingSnap.address.toLowerCase() === burner.address.toLowerCase() ? existingSnap : undefined;
       const result = await fetchBurnerAccountSnapshot(infoClient, burner, prevSnapshot);
+      if (signal?.aborted) return;
 
       const latestStore = usePerpsStore.getState();
       const latestBurner = latestStore.burners.find(b => b.index === targetIndex);

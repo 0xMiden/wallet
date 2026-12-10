@@ -417,7 +417,7 @@ describe('PerpsOrderEntry', () => {
     });
 
     await waitFor(() => {
-      expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+      expect(mockRefreshSnapshot).toHaveBeenCalledWith(0, expect.any(AbortSignal));
       expect(screen.getByRole('alert')).toHaveTextContent('perpsOrderSubmitFailed');
     });
     expect(goBack).not.toHaveBeenCalled();
@@ -1172,5 +1172,254 @@ describe('PerpsOrderEntry', () => {
       mockRuntime.perpsConfig = prevPerpsConfig;
       mockRuntime.accountPublicKey = prevAccount;
     }
+  });
+
+  const renderPerpsPage = (active: boolean) => (
+    <PageActiveContext.Provider value={active}>
+      <PerpsOrderEntry coin="BTC" />
+    </PageActiveContext.Provider>
+  );
+
+  const armPerpsSize = () => {
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+  };
+
+  it('dispatches no approval, leverage, or order when the page is already inactive', () => {
+    render(renderPerpsPage(false));
+    armPerpsSize();
+    fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    expect(mockEnsureAgentApproved).not.toHaveBeenCalled();
+    expect(mockUpdateLeverage).not.toHaveBeenCalled();
+    expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(reportOperation).not.toHaveBeenCalled();
+  });
+
+  it('stops leverage, consent, placement, navigation, and errors when the page goes inactive before placeOrder', async () => {
+    const prevPerpsConfig = mockRuntime.perpsConfig;
+    mockRuntime.perpsConfig = {
+      ...prevPerpsConfig,
+      maxBuilderFeeBps: 5,
+      builderAddress: '0x2222222222222222222222222222222222222222'
+    };
+    try {
+      let resolveLeverage!: (value: object) => void;
+      mockUpdateLeverage.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveLeverage = resolve;
+          })
+      );
+      const leverageView = render(renderPerpsPage(true));
+      armPerpsSize();
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      await waitFor(() => expect(mockUpdateLeverage).toHaveBeenCalledTimes(1));
+      leverageView.rerender(renderPerpsPage(false));
+      leverageView.rerender(renderPerpsPage(true));
+      await act(async () => {
+        resolveLeverage({});
+        await Promise.resolve();
+      });
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+      expect(goBack).not.toHaveBeenCalled();
+      expect(screen.queryByText('perpsOrderSubmitFailed')).not.toBeInTheDocument();
+      expect(reportOperation).not.toHaveBeenCalledWith(expect.objectContaining({ result: 'completed' }));
+      leverageView.unmount();
+
+      jest.clearAllMocks();
+      act(() => {
+        usePerpsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      });
+      let resolveApprove!: () => void;
+      mockApproveBuilderFee.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveApprove = resolve;
+          })
+      );
+      const approveView = render(renderPerpsPage(true));
+      armPerpsSize();
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+      approveView.rerender(renderPerpsPage(false));
+      approveView.rerender(renderPerpsPage(true));
+      await act(async () => {
+        resolveApprove();
+        await Promise.resolve();
+      });
+      expect(usePerpsStore.getState().builderFeeConsentedByAddress).toEqual({});
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+      expect(goBack).not.toHaveBeenCalled();
+      expect(screen.queryByText('perpsOrderSubmitFailed')).not.toBeInTheDocument();
+      expect(reportOperation).not.toHaveBeenCalledWith(expect.objectContaining({ result: 'completed' }));
+      approveView.unmount();
+    } finally {
+      mockRuntime.perpsConfig = prevPerpsConfig;
+    }
+  });
+
+  it('passes the submission signal to the partial-error refresh and the successful-order refresh', async () => {
+    const successView = render(<PerpsOrderEntry coin="BTC" />);
+    armPerpsSize();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0, expect.any(AbortSignal)));
+    expect(mockRefreshSnapshot.mock.calls.at(-1)?.[1].aborted).toBe(false);
+    successView.unmount();
+
+    mockPlaceOrder.mockResolvedValueOnce({ ok: false, partialErrors: [{ error: 'partial' }] });
+    mockRefreshSnapshot.mockClear();
+    const partialView = render(<PerpsOrderEntry coin="BTC" />);
+    armPerpsSize();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0, expect.any(AbortSignal)));
+    expect(mockRefreshSnapshot.mock.calls.at(-1)?.[1].aborted).toBe(false);
+    partialView.unmount();
+  });
+
+  it('keeps the next pre-placeOrder submission locked when an older one settles', async () => {
+    let resolveFirst!: (agent: string) => void;
+    let resolveSecond!: (agent: string) => void;
+    mockEnsureAgentApproved
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>(resolve => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>(resolve => {
+            resolveSecond = resolve;
+          })
+      );
+    const { rerender } = render(renderPerpsPage(true));
+    armPerpsSize();
+    fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    await waitFor(() => expect(mockEnsureAgentApproved).toHaveBeenCalledTimes(1));
+
+    rerender(renderPerpsPage(false));
+    rerender(renderPerpsPage(true));
+    fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    await waitFor(() => expect(mockEnsureAgentApproved).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      resolveFirst('0xagent');
+      await Promise.resolve();
+    });
+    expect(mockUpdateLeverage).not.toHaveBeenCalled();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(goBack).not.toHaveBeenCalled();
+    expect(screen.queryByText('perpsOrderSubmitFailed')).not.toBeInTheDocument();
+    expect(reportOperation).not.toHaveBeenCalled();
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    expect(mockEnsureAgentApproved).toHaveBeenCalledTimes(2);
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveSecond('0xagent');
+    });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+  });
+
+  it('holds the dispatched order across deactivation and lets the next owner submit after the venue responds', async () => {
+    let resolvePlace!: (value: { ok: boolean; statuses: Array<Record<string, unknown>> }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePlace = resolve;
+        })
+    );
+    const { rerender } = render(renderPerpsPage(true));
+    armPerpsSize();
+    fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+    const leverageCalls = mockUpdateLeverage.mock.calls.length;
+
+    rerender(renderPerpsPage(false));
+    rerender(renderPerpsPage(true));
+    fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+    expect(mockUpdateLeverage).toHaveBeenCalledTimes(leverageCalls);
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+
+    await act(async () => {
+      resolvePlace({ ok: true, statuses: [{ filled: { totalSz: '0.01', avgPx: '100000', oid: 91 } }] });
+      await Promise.resolve();
+    });
+    expect(reportOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'perps_order', result: 'completed' })
+    );
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+    expect(mockUpdateLeverage).toHaveBeenCalledTimes(leverageCalls);
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(goBack).not.toHaveBeenCalled();
+    expect(screen.queryByText('perpsOrderSubmitFailed')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+
+    let resolveNext!: (value: { ok: boolean; statuses: Array<Record<string, unknown>> }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveNext = resolve;
+        })
+    );
+    fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveNext({ ok: true, statuses: [{ filled: { totalSz: '0.01', avgPx: '100000', oid: 92 } }] });
+    });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0, expect.any(AbortSignal)));
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+  });
+
+  it('records a venue partial error after deactivation without publishing, navigating, or showing an error', async () => {
+    let resolvePartial!: (value: { ok: boolean; partialErrors: Array<{ error: string }> }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePartial = resolve;
+        })
+    );
+    const { rerender } = render(renderPerpsPage(true));
+    armPerpsSize();
+    fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+    rerender(renderPerpsPage(false));
+    rerender(renderPerpsPage(true));
+    fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolvePartial({ ok: false, partialErrors: [{ error: 'partial' }] });
+      await Promise.resolve();
+    });
+    expect(reportOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'perps_order', result: 'errored' })
+    );
+    expect(reportOperation).not.toHaveBeenCalledWith(expect.objectContaining({ result: 'completed' }));
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(goBack).not.toHaveBeenCalled();
+    expect(screen.queryByText('perpsOrderSubmitFailed')).not.toBeInTheDocument();
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
   });
 });
