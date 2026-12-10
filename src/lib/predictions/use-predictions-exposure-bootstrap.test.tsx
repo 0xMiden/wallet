@@ -115,7 +115,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('2026-12-01');
       expect(attach).toHaveBeenCalledTimes(1);
 
-      await getStorageProvider().remove([key]);
+      await getStorageProvider().set({ [key]: {} });
       await act(async () => jest.advanceTimersByTimeAsync(45_000));
       expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
       expect(attach).toHaveBeenCalledTimes(2);
