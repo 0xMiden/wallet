@@ -433,6 +433,7 @@ describe('MarketsRoot', () => {
     expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'pulse' });
 
     renderOverrides.length = 0;
+    mockOnPerpsRootRender = undefined;
     fireEvent.click(screen.getByTestId('markets-search-toggle'));
     expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
     expect(renderOverrides).not.toHaveLength(0);
