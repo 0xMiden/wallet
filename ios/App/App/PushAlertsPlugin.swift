@@ -176,6 +176,7 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
     private static let instanceLock = NSLock()
     private static weak var activeInstance: PushAlertsPlugin?
 
+    private var pendingListenerResets = 0
     private var localProxy: PushAlertsLocalNotificationProxy?
     private var remoteHandler: PushAlertsRemoteNotificationHandler?
 
@@ -238,7 +239,7 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let plugin, let executor = plugin.bridgeExecutor else { return }
         executor.async {
             Self.instanceLock.lock()
-            let isActive = Self.activeInstance === plugin
+            let isActive = Self.activeInstance === plugin && plugin.pendingListenerResets == 0
             Self.instanceLock.unlock()
             if isActive {
                 plugin.notifyListeners("pushTokenRefresh", data: ["token": token, "platform": "ios"])
@@ -253,7 +254,7 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
             Self.dispatchOrBufferAction(event)
             return
         }
-        let shouldDeliver = hasListeners(Self.alertAction)
+        let shouldDeliver = pendingListenerResets == 0 && hasListeners(Self.alertAction)
         if !shouldDeliver {
             PushAlertsPendingStore.shared.enqueue(event)
         }
@@ -266,7 +267,7 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
     private func claimPendingActions() -> [PushAlertsActionEvent] {
         Self.instanceLock.lock()
         defer { Self.instanceLock.unlock() }
-        guard Self.activeInstance === self, bridgeExecutor != nil else { return [] }
+        guard Self.activeInstance === self, pendingListenerResets == 0, bridgeExecutor != nil else { return [] }
         return PushAlertsPendingStore.shared.drainAll()
     }
 
@@ -275,7 +276,7 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
         super.addListener(call)
         if call.getString("eventName") == Self.alertAction {
             for item in claimPendingActions() {
-                notifyListeners(Self.alertAction, data: item.toJSObject())
+                deliverOrBufferAction(item)
             }
         }
     }
@@ -284,10 +285,18 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
         if let call {
             super.removeAllListeners(call)
         } else {
-            // Capacitor's WebView reset invokes this overload outside the plugin executor.
-            bridgeExecutor?.async { [weak self] in
-                self?.eventListeners?.removeAllObjects()
+            guard let bridgeExecutor else { return }
+            // Capacitor invalidates callbacks before the executor clears its listener collection.
+            Self.instanceLock.lock()
+            pendingListenerResets += 1
+            bridgeExecutor.async { [weak self] in
+                guard let self else { return }
+                self.eventListeners?.removeAllObjects()
+                Self.instanceLock.lock()
+                self.pendingListenerResets -= 1
+                Self.instanceLock.unlock()
             }
+            Self.instanceLock.unlock()
         }
     }
 
