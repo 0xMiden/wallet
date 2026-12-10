@@ -1362,4 +1362,55 @@ describe('rewards/engine', () => {
     expect(replaceSeasonReceipts).not.toHaveBeenCalled();
     emptyEngine.stop();
   });
+
+  it('rejects bridge-in events missing verifyTxIds in filterVerifiedMidenEvents while preserving verified ones', async () => {
+    const putStorage = jest.fn(async () => {});
+    let replaced: any[] = [];
+    const e = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 10_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1', evmAddress: '0xevm1' }],
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [
+        {
+          kind: 'bridge-in',
+          id: 'bridge-in:unproven',
+          accountId: 'acc1',
+          notionalUsd: 200,
+          settledAt: SEASON_1_START_MS + 5_000
+        },
+        {
+          kind: 'bridge-in',
+          id: 'bridge-in:proven',
+          accountId: 'acc1',
+          notionalUsd: 100,
+          settledAt: SEASON_1_START_MS + 6_000,
+          verifyTxIds: ['0x' + 'b'.repeat(64)]
+        }
+      ],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchBurnerFills: async () => [],
+      canVerifyWasm: () => true,
+      verifyChainTxCommitted: async () => true,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async () => null,
+      putStorage,
+      inTurn: async (_k, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async (_s, r) => {
+        replaced = r;
+      },
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+
+    await e.refresh();
+    expect(replaced.some(r => r.id === 'bridge-in:unproven')).toBe(false);
+    expect(replaced.some(r => r.id === 'bridge-in:proven')).toBe(true);
+    e.stop();
+  });
 });

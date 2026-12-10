@@ -606,6 +606,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
     for (const ev of midenEvents) {
       const txIds = 'verifyTxIds' in ev && Array.isArray(ev.verifyTxIds) ? ev.verifyTxIds.filter(isChainTxId) : [];
+      if (ev.kind === 'bridge-in' && txIds.length === 0) continue;
       if (txIds.length === 0 || alreadyCommittedReceiptIds.has(ev.id) || txIds.every(id => committedTxIds.has(id))) {
         txIds.forEach(id => committedTxIds.add(id));
         verified.push(ev);

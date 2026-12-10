@@ -202,7 +202,7 @@ export async function normalizeMidenTransactions(input: NormalizeMidenRowsInput)
   const exclusions = buildTransferExclusionSets(perpsTransfers, predictionsTransfers, earnWithdrawRows);
 
   const swapClaimsByOrder = new Map<string, ITransaction[]>();
-  const consumeTxByNoteId = new Map<string, string>();
+  const consumeTxByNoteId = new Map<string, { transactionId: string; accountId: string }>();
   for (const row of eligible) {
     if (row.type !== 'consume' || !isChainTxId(row.transactionId)) continue;
     const orderTxId = row.extraInputs?.swapOrderTxId;
@@ -216,7 +216,8 @@ export async function normalizeMidenTransactions(input: NormalizeMidenRowsInput)
       ...(row.consumedNotes ?? []).map(n => n.id)
     ];
     for (const cid of claimedIds) {
-      if (typeof cid === 'string' && cid) consumeTxByNoteId.set(normalizeNoteKey(cid), row.transactionId);
+      if (typeof cid === 'string' && cid)
+        consumeTxByNoteId.set(normalizeNoteKey(cid), { transactionId: row.transactionId, accountId: row.accountId });
     }
   }
 
@@ -338,21 +339,33 @@ export async function normalizeMidenTransactions(input: NormalizeMidenRowsInput)
         if (row.extraInputs?.phase !== 'received') break;
         if (isExcludedByTransfers(row, exclusions)) break;
         const provider = row.extraInputs?.provider;
-        if (provider === 'near-intents' && row.extraInputs?.oneClick?.phase !== 'delivered') break;
-        const noteId = row.extraInputs?.midenNoteId;
-        if (provider !== 'near-intents' && typeof noteId !== 'string') break;
+        if (
+          provider === 'near-intents' &&
+          row.extraInputs?.oneClick?.phase &&
+          row.extraInputs.oneClick.phase !== 'delivered'
+        )
+          break;
         if (row.transactionId && !isChainTxId(row.transactionId)) break;
-
-        const notionalUsd = await priceValuate(row.faucetId, row.amount);
-        if (!(notionalUsd > 0)) break;
-
-        const linkedConsumeTxId =
-          typeof noteId === 'string' ? consumeTxByNoteId.get(normalizeNoteKey(noteId)) : undefined;
+        const noteId = row.extraInputs?.midenNoteId;
+        const destinationNoteIds = row.extraInputs?.oneClick?.destinationNoteIds;
+        const linkedNoteIds = [
+          ...(typeof noteId === 'string' ? [noteId] : []),
+          ...(Array.isArray(destinationNoteIds)
+            ? destinationNoteIds.filter((id): id is string => typeof id === 'string')
+            : [])
+        ];
+        const linkedConsumeTxId = linkedNoteIds
+          .map(id => consumeTxByNoteId.get(normalizeNoteKey(id)))
+          .find(link => link && compareAccountIds(row.accountId, link.accountId))?.transactionId;
         const verifyTxIds = isChainTxId(row.transactionId)
           ? [row.transactionId]
           : linkedConsumeTxId
             ? [linkedConsumeTxId]
             : undefined;
+        if (!verifyTxIds) break;
+
+        const notionalUsd = await priceValuate(row.faucetId, row.amount);
+        if (!(notionalUsd > 0)) break;
 
         events.push({
           kind: 'bridge-in',

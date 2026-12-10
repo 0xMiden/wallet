@@ -250,11 +250,113 @@ describe('rewards/evidence', () => {
         completedAt: tSec,
         extraInputs: { provider: 'near-intents', phase: 'received', oneClick: { phase: 'expired' } }
       },
-      // Valid standalone bridge-in (AggLayer)
+      // Valid standalone bridge-in (AggLayer) with matching consume note proof
       {
         id: 'br-valid',
         type: 'bridged-receive',
         accountId: 'acc1',
+        faucetId: NATIVE_FAUCET,
+        amount: 50_000_000n,
+        status: ITransactionStatus.Completed,
+        badgeNetwork: 'mainnet',
+        completedAt: tSec,
+        extraInputs: { provider: 'agglayer', phase: 'received', midenNoteId: '0xagg1' }
+      },
+      {
+        id: 'br-valid-consume',
+        type: 'consume',
+        accountId: 'acc1',
+        transactionId: CHAIN_TX_4,
+        status: ITransactionStatus.Completed,
+        badgeNetwork: 'mainnet',
+        completedAt: tSec,
+        consumedNotes: [{ id: '0xagg1', senderAddress: '0xsender', faucetId: NATIVE_FAUCET, amount: 50_000_000n }]
+      },
+      // Unproven AggLayer bridge-in without transactionId or matching consume -> EXCLUDED
+      {
+        id: 'br-agglayer-no-proof',
+        type: 'bridged-receive',
+        accountId: 'acc1',
+        faucetId: NATIVE_FAUCET,
+        amount: 50_000_000n,
+        status: ITransactionStatus.Completed,
+        badgeNetwork: 'mainnet',
+        completedAt: tSec,
+        extraInputs: { provider: 'agglayer', phase: 'received', midenNoteId: '0xagg-no-proof' }
+      },
+      // Stale 1Click SUCCESS closed as delivered without tx or matching consume -> EXCLUDED
+      {
+        id: 'br-1click-stale',
+        type: 'bridged-receive',
+        accountId: 'acc1',
+        faucetId: NATIVE_FAUCET,
+        amount: 50_000_000n,
+        status: ITransactionStatus.Completed,
+        badgeNetwork: 'mainnet',
+        completedAt: tSec,
+        extraInputs: {
+          provider: 'near-intents',
+          phase: 'received',
+          oneClick: { phase: 'delivered', destinationNoteIds: ['0xstale-note'] }
+        }
+      },
+      // Valid 1Click delivery backed by destinationNoteIds linked to a consume tx -> INCLUDED with verifyTxIds
+      {
+        id: 'br-1click-linked',
+        type: 'bridged-receive',
+        accountId: 'acc1',
+        faucetId: NATIVE_FAUCET,
+        amount: 50_000_000n,
+        status: ITransactionStatus.Completed,
+        badgeNetwork: 'mainnet',
+        completedAt: tSec,
+        extraInputs: {
+          provider: 'near-intents',
+          phase: 'received',
+          oneClick: { phase: 'delivered', destinationNoteIds: ['0x1click-note'] }
+        }
+      },
+      {
+        id: 'br-1click-consume',
+        type: 'consume',
+        accountId: 'acc1',
+        transactionId: '0x' + '8'.repeat(64),
+        status: ITransactionStatus.Completed,
+        badgeNetwork: 'mainnet',
+        completedAt: tSec,
+        consumedNotes: [{ id: '0x1click-note', senderAddress: '0x1c', faucetId: NATIVE_FAUCET, amount: 50_000_000n }]
+      },
+      // Cross-account consume cannot prove bridge-in for acc1, and bad transactionId rejects note fallback
+      {
+        id: 'br-cross-acc',
+        type: 'bridged-receive',
+        accountId: 'acc1',
+        faucetId: NATIVE_FAUCET,
+        amount: 50_000_000n,
+        status: ITransactionStatus.Completed,
+        badgeNetwork: 'mainnet',
+        completedAt: tSec,
+        extraInputs: {
+          provider: 'near-intents',
+          phase: 'received',
+          oneClick: { phase: 'delivered', destinationNoteIds: ['0xother-acc-note'] }
+        }
+      },
+      {
+        id: 'br-cross-acc-consume',
+        type: 'consume',
+        accountId: 'acc2',
+        transactionId: '0x' + '9'.repeat(64),
+        status: ITransactionStatus.Completed,
+        badgeNetwork: 'mainnet',
+        completedAt: tSec,
+        consumedNotes: [{ id: '0xother-acc-note', senderAddress: '0x1c', faucetId: NATIVE_FAUCET, amount: 50_000_000n }]
+      },
+      {
+        id: 'br-bad-tx-with-note',
+        type: 'bridged-receive',
+        accountId: 'acc1',
+        transactionId: 'bad-tx-id',
         faucetId: NATIVE_FAUCET,
         amount: 50_000_000n,
         status: ITransactionStatus.Completed,
@@ -339,6 +441,15 @@ describe('rewards/evidence', () => {
     const ids = events.map(e => e.id);
     expect(ids).toContain('earn-withdraw:ew-1');
     expect(ids).toContain('bridge-in:br-valid');
+    expect(events.find(e => e.id === 'bridge-in:br-valid')).toHaveProperty('verifyTxIds', [CHAIN_TX_4]);
+    expect(ids).toContain('bridge-in:br-1click-linked');
+    expect(events.find(e => e.id === 'bridge-in:br-1click-linked')).toHaveProperty('verifyTxIds', [
+      '0x' + '8'.repeat(64)
+    ]);
+    expect(ids).not.toContain('bridge-in:br-agglayer-no-proof');
+    expect(ids).not.toContain('bridge-in:br-1click-stale');
+    expect(ids).not.toContain('bridge-in:br-cross-acc');
+    expect(ids).not.toContain('bridge-in:br-bad-tx-with-note');
     expect(ids).toContain('earn-deposit:ed-valid');
     expect(ids).toContain(`miden-name:${CHAIN_TX_5}`);
     expect(ids).toContain(`arcade-gc:${CHAIN_TX_6}`);
@@ -1211,6 +1322,8 @@ describe('rewards/evidence', () => {
       valueAssetUsd: (async (p: any) => (p.faucetId === '0xzero' ? 0 : mockValueAsset(p))) as any
     });
     expect(norm.some(e => e.id === `swap:${'0x' + '1'.repeat(64)}`)).toBe(true);
+    expect(norm.some(e => e.id === 'bridge-in:br-valid-tx')).toBe(true);
+    expect(norm.find(e => e.id === 'bridge-in:br-valid-tx')).toHaveProperty('verifyTxIds', ['0x' + '4'.repeat(64)]);
     expect(norm.some(e => e.id === 'bridge-in:br-linked-consume')).toBe(true);
     expect(norm.find(e => e.id === 'bridge-in:br-linked-consume')).toHaveProperty('verifyTxIds', [
       '0x' + '5'.repeat(64)
