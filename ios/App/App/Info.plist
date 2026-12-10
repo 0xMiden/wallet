@@ -106,6 +106,10 @@
 		<string>uniswap</string>
 		<string>okx</string>
 		<string>cbwallet</string>
+		<string>sms</string>
+		<string>tg</string>
+		<string>whatsapp</string>
+		<string>sgnl</string>
 	</array>
 </dict>
 </plist>

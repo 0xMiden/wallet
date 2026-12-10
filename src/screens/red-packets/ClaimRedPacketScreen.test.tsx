@@ -1,0 +1,145 @@
+/* eslint-disable import/first */
+import React from 'react';
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const mockNavigate = jest.fn();
+jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
+
+let mockNetworkId = 'testnet';
+jest.mock('lib/miden/front', () => ({
+  useAccount: () => ({ publicKey: '0xclaimer' }),
+  useNetwork: () => ({ id: mockNetworkId, name: mockNetworkId })
+}));
+
+const mockQueueClaim = jest.fn();
+jest.mock('lib/miden/claim-links/queue', () => ({
+  queueClaimRedPacketTransaction: (...args: unknown[]) => mockQueueClaim(...args)
+}));
+
+jest.mock('@capacitor/app', () => ({
+  App: {
+    addListener: jest.fn(async () => ({ remove: jest.fn(async () => undefined) })),
+    getLaunchUrl: jest.fn(async () => undefined)
+  }
+}));
+
+jest.mock('components/ui/SubPageLayout', () => ({
+  SubPageLayout: ({ children, title }: { children: React.ReactNode; title: string }) => (
+    <div>
+      <h1>{title}</h1>
+      {children}
+    </div>
+  )
+}));
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string, vars?: Record<string, unknown>) => `${key}:${JSON.stringify(vars ?? {})}` })
+}));
+
+import {
+  ClaimPacketAlreadyClaimedError,
+  ClaimPacketExpiredError,
+  ClaimPacketSpentError
+} from 'lib/miden/claim-links/errors';
+import { encodeClaimLinkUrl } from 'lib/miden/claim-links/payload';
+import {
+  __resetPendingClaimLinksForTest,
+  acceptClaimLink,
+  getPendingClaimLink
+} from 'lib/miden/claim-links/pending-claim';
+
+import { ClaimRedPacketScreen } from './ClaimRedPacketScreen';
+
+const LINK = encodeClaimLinkUrl({
+  mode: 'group',
+  network: 'testnet',
+  slotCount: 3,
+  slotIndex: 0,
+  createdAtBlock: 100,
+  reclaimHeight: 500,
+  senderAccountIdHex: '0x112233445566778899001122334455',
+  faucetIdHex: '0x998877665544332211009988776655',
+  feeDustFaucetIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  feeDustPerSlot: 200n,
+  amounts: [1_000_000n, 1_000_000n, 1_000_000n],
+  keyBytes: new Uint8Array(16).fill(0xcd),
+  previewSymbol: 'USDCx',
+  previewDecimals: 6,
+  memo: 'Surprise!'
+});
+
+describe('ClaimRedPacketScreen', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    __resetPendingClaimLinksForTest();
+    mockNetworkId = 'testnet';
+    jest.clearAllMocks();
+  });
+
+  it('auto-loads pending claim link, claims locally without delegation, and handles errors', async () => {
+    acceptClaimLink(LINK);
+    mockQueueClaim.mockRejectedValueOnce(new ClaimPacketAlreadyClaimedError());
+
+    render(<ClaimRedPacketScreen />);
+
+    expect(screen.getByTestId('claim-envelope-preview')).toHaveTextContent('3 USDCx');
+    expect(screen.getByTestId('claim-envelope-preview')).toHaveTextContent('"Surprise!"');
+
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('claim-red-packet-error')).toHaveTextContent('redPacketsErrorAlreadyClaimed');
+    });
+
+    mockQueueClaim.mockRejectedValueOnce(new ClaimPacketSpentError());
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    await waitFor(() =>
+      expect(screen.getByTestId('claim-red-packet-error')).toHaveTextContent('redPacketsErrorAllClaimed')
+    );
+
+    mockQueueClaim.mockRejectedValueOnce(new ClaimPacketExpiredError());
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    await waitFor(() =>
+      expect(screen.getByTestId('claim-red-packet-error')).toHaveTextContent('redPacketsErrorExpired')
+    );
+
+    mockQueueClaim.mockResolvedValueOnce({ txId: 'claim-tx-1', packId: 'pack-1' });
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    await waitFor(() => {
+      expect(mockQueueClaim).toHaveBeenLastCalledWith(
+        expect.objectContaining({ accountId: '0xclaimer', delegateTransaction: false })
+      );
+      expect(getPendingClaimLink()).toBeNull();
+      expect(screen.getByTestId('claim-red-packet-success')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('redPacketsBackToList:{}'));
+    expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
+  });
+
+  it('redacts claim URLs on generic errors and enforces valid link before submission', async () => {
+    acceptClaimLink(LINK);
+    mockQueueClaim.mockRejectedValueOnce(new Error(`boom ${LINK}`));
+
+    render(<ClaimRedPacketScreen />);
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    await waitFor(() => {
+      const err = screen.getByTestId('claim-red-packet-error');
+      expect(err).toHaveTextContent('[REDACTED]');
+      expect(err).not.toHaveTextContent('p=');
+    });
+  });
+
+  it('warns on network mismatch and invalid pasted link', () => {
+    mockNetworkId = 'mainnet';
+    render(<ClaimRedPacketScreen />);
+
+    const input = screen.getByTestId('claim-link-input');
+    fireEvent.change(input, { target: { value: 'https://bread.miden.xyz/claim#v=1&p=AQID' } });
+    expect(screen.getByTestId('claim-link-invalid')).toBeInTheDocument();
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: LINK } });
+    expect(screen.getByTestId('claim-network-mismatch')).toHaveTextContent('testnet');
+  });
+});

@@ -1,0 +1,206 @@
+/* eslint-disable import/first */
+import React from 'react';
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const mockNavigate = jest.fn();
+jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
+
+const mockIntercomRequest = jest.fn();
+jest.mock('lib/store', () => ({
+  getIntercom: () => ({ request: (...args: unknown[]) => mockIntercomRequest(...args) })
+}));
+
+const mockGetSyncHeight = jest.fn(async () => 250);
+jest.mock('lib/miden/sdk/miden-client', () => ({
+  getMidenClient: jest.fn(async () => ({ client: { getSyncHeight: () => mockGetSyncHeight() } }))
+}));
+
+const mockSyncClaimPacketStatuses = jest.fn();
+jest.mock('lib/miden/claim-links/recovery', () => ({
+  syncClaimPacketStatuses: (...args: unknown[]) => mockSyncClaimPacketStatuses(...args)
+}));
+
+const mockQueueReclaim = jest.fn(async () => ({ txId: 'reclaim-1' }));
+jest.mock('lib/miden/claim-links/queue', () => ({
+  queueReclaimRedPacketTransaction: (...args: unknown[]) => mockQueueReclaim(...args)
+}));
+
+const mockBuildShareUrls = jest.fn(() => ['https://bread.miden.xyz/claim#v=1&p=test']);
+jest.mock('lib/miden/claim-links/lifecycle', () => ({
+  buildShareUrlsForSecretBundle: (...args: unknown[]) => mockBuildShareUrls(...args)
+}));
+
+jest.mock('./ShareRedPacketSheet', () => ({
+  ShareRedPacketSheet: ({ open, shareUrls }: { open: boolean; shareUrls: string[] }) =>
+    open ? <div data-testid="mock-share-sheet">{shareUrls.join(',')}</div> : null
+}));
+
+jest.mock('components/ui/SubPageLayout', () => ({
+  SubPageLayout: ({ children, title }: { children: React.ReactNode; title: string }) => (
+    <div>
+      <h1>{title}</h1>
+      {children}
+    </div>
+  )
+}));
+
+jest.mock('app/icons/v2', () => ({
+  Icon: ({ name }: { name: string }) => <span data-icon={name} />,
+  IconName: { Add: 'add', Download: 'download' }
+}));
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string, vars?: Record<string, unknown>) => `${key}:${JSON.stringify(vars ?? {})}` })
+}));
+
+import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
+import { WalletMessageType } from 'lib/shared/types';
+
+import { RedPacketsScreen } from './RedPacketsScreen';
+
+const PACKETS: IClaimPacketRecord[] = [
+  {
+    packId: 'pack-sent-1',
+    role: 'sent',
+    mode: 'group',
+    network: 'testnet',
+    senderAccountId: '0x11',
+    faucetId: '0x22',
+    totalAmount: '5000000',
+    slotCount: 2,
+    createdAtBlock: 100,
+    reclaimHeight: 200,
+    createdAt: 1,
+    updatedAt: 1,
+    memo: 'Lunch',
+    displaySymbol: 'USDCx',
+    displayDecimals: 6,
+    slots: [
+      {
+        index: 0,
+        noteId: '0xn0',
+        nullifier: '0xnu0',
+        serialHex: '0x1',
+        digestHex: '0x2',
+        tag: 1,
+        amount: '2500000',
+        status: 'claimed'
+      },
+      {
+        index: 1,
+        noteId: '0xn1',
+        nullifier: '0xnu1',
+        serialHex: '0x3',
+        digestHex: '0x4',
+        tag: 2,
+        amount: '2500000',
+        status: 'expired'
+      }
+    ]
+  },
+  {
+    packId: 'pack-rx-1',
+    role: 'received',
+    mode: 'individual',
+    network: 'testnet',
+    senderAccountId: '0x33',
+    faucetId: '0x22',
+    totalAmount: '1000000',
+    slotCount: 1,
+    createdAtBlock: 150,
+    reclaimHeight: 400,
+    createdAt: 2,
+    updatedAt: 2,
+    displaySymbol: 'MIDEN',
+    displayDecimals: 6,
+    slots: [
+      {
+        index: 0,
+        noteId: '0xn2',
+        nullifier: '0xnu2',
+        serialHex: '0x5',
+        digestHex: '0x6',
+        tag: 3,
+        amount: '1000000',
+        status: 'claimed'
+      }
+    ]
+  }
+];
+
+describe('RedPacketsScreen', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSyncClaimPacketStatuses.mockResolvedValue(PACKETS);
+  });
+
+  it('lists sent & received packets, loads Vault secret for Share, and submits permissionless Reclaim', async () => {
+    render(<RedPacketsScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('packet-card-pack-sent-1')).toHaveTextContent('5 USDCx');
+    });
+
+    // Switch tab to Received
+    fireEvent.click(screen.getByTestId('red-packets-tab-received'));
+    expect(screen.getByTestId('packet-card-pack-rx-1')).toHaveTextContent('1 MIDEN');
+    fireEvent.click(screen.getByTestId('red-packets-tab-sent'));
+
+    // Share packet fetches decrypted bundle via Intercom
+    mockIntercomRequest.mockResolvedValueOnce({
+      type: WalletMessageType.GetClaimPacketSecretResponse,
+      bundle: { packId: 'pack-sent-1' }
+    });
+    fireEvent.click(screen.getByTestId('share-packet-pack-sent-1'));
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-share-sheet')).toHaveTextContent('https://bread.miden.xyz/claim#v=1&p=test');
+    });
+
+    // Reclaim expired packet
+    fireEvent.click(screen.getByTestId('reclaim-packet-pack-sent-1'));
+    await waitFor(() => {
+      expect(mockQueueReclaim).toHaveBeenCalledWith(
+        expect.objectContaining({ accountId: '0x11', currentBlockHeight: 250 })
+      );
+      expect(screen.getByTestId('red-packets-status')).toHaveTextContent('redPacketsReclaimSubmitted');
+    });
+
+    // CTAs navigate cleanly
+    fireEvent.click(screen.getByTestId('create-red-packet-btn'));
+    expect(mockNavigate).toHaveBeenCalledWith('/red-packets/create');
+    fireEvent.click(screen.getByTestId('claim-red-packet-btn'));
+    expect(mockNavigate).toHaveBeenCalledWith('/red-packets/claim');
+  });
+
+  it('handles missing Vault secrets, offline SDK, reclaim/load errors gracefully', async () => {
+    mockGetSyncHeight.mockRejectedValueOnce(new Error('offline'));
+    const offlineView = render(<RedPacketsScreen />);
+    await waitFor(() => expect(screen.getByTestId('share-packet-pack-sent-1')).toBeInTheDocument());
+    expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).not.toBeInTheDocument();
+    offlineView.unmount();
+
+    const online = render(<RedPacketsScreen />);
+    await waitFor(() => expect(screen.getByTestId('reclaim-packet-pack-sent-1')).toBeInTheDocument());
+
+    mockIntercomRequest.mockRejectedValueOnce(new Error('ipc down https://bread.miden.xyz/claim#v=1&p=secret'));
+    fireEvent.click(online.getAllByTestId('share-packet-pack-sent-1')[0]!);
+    await waitFor(() => {
+      expect(screen.getByTestId('red-packets-error')).toHaveTextContent('[REDACTED]');
+    });
+
+    mockIntercomRequest.mockResolvedValueOnce({ type: WalletMessageType.GetClaimPacketSecretResponse, bundle: null });
+    fireEvent.click(online.getAllByTestId('share-packet-pack-sent-1')[0]!);
+    await waitFor(() =>
+      expect(screen.getByTestId('red-packets-error')).toHaveTextContent('redPacketsSecretUnavailable')
+    );
+
+    mockQueueReclaim.mockRejectedValueOnce(new Error('reclaim failed'));
+    fireEvent.click(screen.getAllByTestId('reclaim-packet-pack-sent-1')[0]!);
+    await waitFor(() => expect(screen.getByTestId('red-packets-error')).toHaveTextContent('reclaim failed'));
+
+    mockSyncClaimPacketStatuses.mockRejectedValueOnce(new Error('db failed'));
+    render(<RedPacketsScreen />);
+    await waitFor(() => expect(screen.getAllByTestId('red-packets-error').length).toBeGreaterThanOrEqual(1));
+  });
+});

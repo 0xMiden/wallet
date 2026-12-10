@@ -354,6 +354,15 @@ jest.mock('screens/perps/PerpsDeposit', () => ({ PerpsDeposit: () => <div data-t
 jest.mock('screens/perps/PerpsWithdraw', () => ({ PerpsWithdraw: () => <div data-testid="perps-withdraw" /> }));
 jest.mock('screens/perps/PerpsHistory', () => ({ PerpsHistory: () => <div data-testid="perps-history" /> }));
 jest.mock('screens/perps/PerpsRecovery', () => ({ PerpsRecovery: () => <div data-testid="perps-recovery" /> }));
+jest.mock('screens/red-packets/RedPacketsScreen', () => ({
+  RedPacketsScreen: () => <div data-testid="red-packets-screen" />
+}));
+jest.mock('screens/red-packets/CreateRedPacketScreen', () => ({
+  CreateRedPacketScreen: () => <div data-testid="create-red-packet-screen" />
+}));
+jest.mock('screens/red-packets/ClaimRedPacketScreen', () => ({
+  ClaimRedPacketScreen: () => <div data-testid="claim-red-packet-screen" />
+}));
 jest.mock('lib/predictions/use-predictions-availability', () => ({
   usePredictionsAvailability: () => mockPredictionsAvailability
 }));
@@ -1320,6 +1329,23 @@ it('unfinished sidebar onboarding also returns to the full-page surface', () => 
   renderAt('/', { sidePanel: true, fullPage: false, locked: false, ready: false, hydrated: true });
   expect(screen.getByTestId('open-in-full-page')).toBeInTheDocument();
   expect(screen.queryByTestId('welcome')).not.toBeInTheDocument();
+});
+
+describe('app/PageRouter — Red Packet routes', () => {
+  it('renders /red-packets when ready', () => {
+    renderAt('/red-packets', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('red-packets-screen'));
+  });
+
+  it('renders /red-packets/create when ready', () => {
+    renderAt('/red-packets/create', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('create-red-packet-screen'));
+  });
+
+  it('renders /red-packets/claim when ready', () => {
+    renderAt('/red-packets/claim', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('claim-red-packet-screen'));
+  });
 });
 
 describe('app/PageRouter — Perps routes and compliance guards', () => {

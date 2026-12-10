@@ -29,15 +29,17 @@ export function CommandPalette({
   const [selected, setSelected] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
   const activeOption = useRef<HTMLButtonElement>(null);
-  const availableActions: readonly (readonly [CommandAction | 'explore', IconName])[] = [
+  const availableActions: readonly (readonly [CommandAction | 'explore' | 'redPackets', IconName])[] = [
     ...COMMAND_ACTION_ICONS,
     ...(canOpenPerps ? [['perps', IconName.Perps] as const] : []),
     ...(canOpenPredictions ? [['predictions', IconName.Predictions] as const] : []),
+    ['redPackets', IconName.Send],
     ['explore', IconName.Explore]
   ];
-  const labelForAction = (action: CommandAction | 'explore') => {
+  const labelForAction = (action: CommandAction | 'explore' | 'redPackets') => {
     if (action === 'bridge') return t('commandBridge');
     if (action === 'predictions') return t('commandPredictions');
+    if (action === 'redPackets') return t('redPacketsTitle');
     return t(action);
   };
   const matches = availableActions.filter(([action]) => {
@@ -55,10 +57,12 @@ export function CommandPalette({
       setSelected(-1);
     }
   }, [open]);
-  const choose = (action: CommandAction | 'explore') => {
+  const choose = (action: CommandAction | 'explore' | 'redPackets') => {
     hapticSelection();
     onOpenChange(false);
-    navigate(action === 'explore' ? '/browser' : COMMAND_DESTINATIONS[action]);
+    navigate(
+      action === 'explore' ? '/browser' : action === 'redPackets' ? '/red-packets' : COMMAND_DESTINATIONS[action]
+    );
   };
   return (
     <Dialog.Portal container={container ?? undefined}>

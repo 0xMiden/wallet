@@ -36,14 +36,14 @@ describe('open link declarations', () => {
     expect(captures(entitlements, /<string>applinks:([^<]+)<\/string>/g)).toEqual([OPEN_LINK_HOST]);
   });
 
-  it("has Android verify exactly the link host's open and Bread Connect request paths", () => {
+  it("has Android verify exactly the link host's open, Bread Connect request, and claim paths", () => {
     const request = new URL(BREAD_REQUEST_URL);
     expect(request.host).toBe(OPEN_LINK_HOST);
     expect(verifiedFilters).toHaveLength(1);
     const [filter = ''] = verifiedFilters;
-    expect(captures(filter, /android:scheme="([^"]+)"/g)).toEqual(['https', 'https']);
-    expect(captures(filter, /android:host="([^"]+)"/g)).toEqual([OPEN_LINK_HOST, OPEN_LINK_HOST]);
-    expect(captures(filter, /android:path="([^"]+)"/g)).toEqual(['/open', request.pathname]);
+    expect(captures(filter, /android:scheme="([^"]+)"/g)).toEqual(['https', 'https', 'https']);
+    expect(captures(filter, /android:host="([^"]+)"/g)).toEqual([OPEN_LINK_HOST, OPEN_LINK_HOST, OPEN_LINK_HOST]);
+    expect(captures(filter, /android:path="([^"]+)"/g)).toEqual(['/open', request.pathname, '/claim']);
   });
 
   it('has both Android link filters take the link a browser hands over', () => {

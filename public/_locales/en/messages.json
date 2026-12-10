@@ -14388,5 +14388,301 @@
   "predictionsYourPositions": {
     "message": "Your positions",
     "englishSource": "Your positions"
+  },
+  "redPacketsActiveCount": {
+    "message": "{{count}} active",
+    "englishSource": "{{count}} active"
+  },
+  "redPacketsAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "redPacketsAmountTooSmallError": {
+    "message": "Total amount must provide at least 1 base unit per recipient",
+    "englishSource": "Total amount must provide at least 1 base unit per recipient"
+  },
+  "redPacketsBackToList": {
+    "message": "Back to Red Packets",
+    "englishSource": "Back to Red Packets"
+  },
+  "redPacketsClaimCta": {
+    "message": "Claim Link",
+    "englishSource": "Claim Link"
+  },
+  "redPacketsClaimFailed": {
+    "message": "Failed to claim Red Packet",
+    "englishSource": "Failed to claim Red Packet"
+  },
+  "redPacketsClaimPlaceholder": {
+    "message": "https://bread.miden.xyz/claim#v=1&p=...",
+    "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
+  },
+  "redPacketsClaimQueuedBody": {
+    "message": "Your claim proof is being generated locally on your device.",
+    "englishSource": "Your claim proof is being generated locally on your device."
+  },
+  "redPacketsClaimQueuedTitle": {
+    "message": "Claim queued locally",
+    "englishSource": "Claim queued locally"
+  },
+  "redPacketsClaimTitle": {
+    "message": "Claim Red Packet",
+    "englishSource": "Claim Red Packet"
+  },
+  "redPacketsCreateCta": {
+    "message": "Create",
+    "englishSource": "Create"
+  },
+  "redPacketsCreateFailed": {
+    "message": "Failed to create Red Packet",
+    "englishSource": "Failed to create Red Packet"
+  },
+  "redPacketsCreateSubmit": {
+    "message": "Create & Share Red Packet",
+    "englishSource": "Create & Share Red Packet"
+  },
+  "redPacketsCreateTitle": {
+    "message": "New Red Packet",
+    "englishSource": "New Red Packet"
+  },
+  "redPacketsEmptyReceived": {
+    "message": "No claimed Red Packets yet",
+    "englishSource": "No claimed Red Packets yet"
+  },
+  "redPacketsEmptySent": {
+    "message": "No sent Red Packets yet",
+    "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsErrorAllClaimed": {
+    "message": "All gifts in this Red Packet have already been claimed.",
+    "englishSource": "All gifts in this Red Packet have already been claimed."
+  },
+  "redPacketsErrorAlreadyClaimed": {
+    "message": "You already claimed a gift from this Red Packet.",
+    "englishSource": "You already claimed a gift from this Red Packet."
+  },
+  "redPacketsErrorExpired": {
+    "message": "This Red Packet expired and was reclaimed by its sender.",
+    "englishSource": "This Red Packet expired and was reclaimed by its sender."
+  },
+  "redPacketsExpiryHours": {
+    "message": "{{hours}}h",
+    "englishSource": "{{hours}}h"
+  },
+  "redPacketsExpiryLabel": {
+    "message": "Auto-reclaim after",
+    "englishSource": "Auto-reclaim after"
+  },
+  "redPacketsFeeDustHint": {
+    "message": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim",
+    "englishSource": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim"
+  },
+  "redPacketsGiftNumber": {
+    "message": "Gift #{{index}}",
+    "englishSource": "Gift #{{index}}"
+  },
+  "redPacketsGroupSlotsSummary": {
+    "message": "Group packet ({{count}} gifts)",
+    "englishSource": "Group packet ({{count}} gifts)"
+  },
+  "redPacketsHomeHint": {
+    "message": "Private claimable gift links & envelopes",
+    "englishSource": "Private claimable gift links & envelopes"
+  },
+  "redPacketsIncludesFeeDust": {
+    "message": "Includes claim fee dust",
+    "englishSource": "Includes claim fee dust"
+  },
+  "redPacketsInvalidAmountError": {
+    "message": "Enter a valid amount",
+    "englishSource": "Enter a valid amount"
+  },
+  "redPacketsInvalidClaimLink": {
+    "message": "Enter a valid Bread Red Packet link",
+    "englishSource": "Enter a valid Bread Red Packet link"
+  },
+  "redPacketsInvalidSlotsError": {
+    "message": "Recipients must be between 1 and {{max}}",
+    "englishSource": "Recipients must be between 1 and {{max}}"
+  },
+  "redPacketsLinkCopied": {
+    "message": "Claim link copied",
+    "englishSource": "Claim link copied"
+  },
+  "redPacketsLinkModeLabel": {
+    "message": "Link type",
+    "englishSource": "Link type"
+  },
+  "redPacketsLoadError": {
+    "message": "Unable to load Red Packets",
+    "englishSource": "Unable to load Red Packets"
+  },
+  "redPacketsMemoLabel": {
+    "message": "Message (optional)",
+    "englishSource": "Message (optional)"
+  },
+  "redPacketsMemoPlaceholder": {
+    "message": "Best wishes!",
+    "englishSource": "Best wishes!"
+  },
+  "redPacketsMemoTooLongError": {
+    "message": "Message must fit within {{max}} bytes",
+    "englishSource": "Message must fit within {{max}} bytes"
+  },
+  "redPacketsModeGroup": {
+    "message": "Group Link",
+    "englishSource": "Group Link"
+  },
+  "redPacketsModeIndividual": {
+    "message": "Individual Links Pack",
+    "englishSource": "Individual Links Pack"
+  },
+  "redPacketsNetworkMismatch": {
+    "message": "This link is for {{network}}. Switch networks before claiming.",
+    "englishSource": "This link is for {{network}}. Switch networks before claiming."
+  },
+  "redPacketsOpenGiftButton": {
+    "message": "Open Red Packet",
+    "englishSource": "Open Red Packet"
+  },
+  "redPacketsPasteLinkLabel": {
+    "message": "Red Packet link",
+    "englishSource": "Red Packet link"
+  },
+  "redPacketsProgressSummary": {
+    "message": "{{claimed}} of {{total}} claimed",
+    "englishSource": "{{claimed}} of {{total}} claimed"
+  },
+  "redPacketsQrHint": {
+    "message": "Scan in Bread or any camera to claim",
+    "englishSource": "Scan in Bread or any camera to claim"
+  },
+  "redPacketsReclaimButton": {
+    "message": "Reclaim unclaimed",
+    "englishSource": "Reclaim unclaimed"
+  },
+  "redPacketsReclaimFailed": {
+    "message": "Failed to reclaim unclaimed notes",
+    "englishSource": "Failed to reclaim unclaimed notes"
+  },
+  "redPacketsReclaimSubmitted": {
+    "message": "Reclaim transaction queued",
+    "englishSource": "Reclaim transaction queued"
+  },
+  "redPacketsRecipientsLabel": {
+    "message": "Recipients",
+    "englishSource": "Recipients"
+  },
+  "redPacketsSealedBadge": {
+    "message": "Sealed Red Packet",
+    "englishSource": "Sealed Red Packet"
+  },
+  "redPacketsSealedEnvelopeAria": {
+    "message": "Pending Bread Red Packet",
+    "englishSource": "Pending Bread Red Packet"
+  },
+  "redPacketsSealedGiftFallback": {
+    "message": "Sealed Miden Gift",
+    "englishSource": "Sealed Miden Gift"
+  },
+  "redPacketsSealedOnboardingHint": {
+    "message": "Create or import a wallet to open your gift — it stays waiting here.",
+    "englishSource": "Create or import a wallet to open your gift — it stays waiting here."
+  },
+  "redPacketsSealedUnlockHint": {
+    "message": "Unlock your wallet to open your waiting gift.",
+    "englishSource": "Unlock your wallet to open your waiting gift."
+  },
+  "redPacketsSecretUnavailable": {
+    "message": "Envelope secret is unavailable in this session",
+    "englishSource": "Envelope secret is unavailable in this session"
+  },
+  "redPacketsSelectGiftLink": {
+    "message": "Choose a recipient link to share",
+    "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsSelectTokenError": {
+    "message": "Select a token first",
+    "englishSource": "Select a token first"
+  },
+  "redPacketsShareButton": {
+    "message": "Share",
+    "englishSource": "Share"
+  },
+  "redPacketsShareCopy": {
+    "message": "Copy Link",
+    "englishSource": "Copy Link"
+  },
+  "redPacketsShareFailed": {
+    "message": "Unable to open share target",
+    "englishSource": "Unable to open share target"
+  },
+  "redPacketsShareIMessage": {
+    "message": "iMessage",
+    "englishSource": "iMessage"
+  },
+  "redPacketsShareOpened": {
+    "message": "Share sheet opened",
+    "englishSource": "Share sheet opened"
+  },
+  "redPacketsShareQr": {
+    "message": "QR Code",
+    "englishSource": "QR Code"
+  },
+  "redPacketsShareSignal": {
+    "message": "Signal",
+    "englishSource": "Signal"
+  },
+  "redPacketsShareSystem": {
+    "message": "More",
+    "englishSource": "More"
+  },
+  "redPacketsShareTelegram": {
+    "message": "Telegram",
+    "englishSource": "Telegram"
+  },
+  "redPacketsShareTitle": {
+    "message": "Share Red Packet",
+    "englishSource": "Share Red Packet"
+  },
+  "redPacketsShareWhatsApp": {
+    "message": "WhatsApp",
+    "englishSource": "WhatsApp"
+  },
+  "redPacketsSingleRecipient": {
+    "message": "Single-recipient gift link",
+    "englishSource": "Single-recipient gift link"
+  },
+  "redPacketsSplitEqual": {
+    "message": "Equal Split",
+    "englishSource": "Equal Split"
+  },
+  "redPacketsSplitLucky": {
+    "message": "Lucky Random",
+    "englishSource": "Lucky Random"
+  },
+  "redPacketsSplitModeLabel": {
+    "message": "Amount distribution",
+    "englishSource": "Amount distribution"
+  },
+  "redPacketsTabReceived": {
+    "message": "Received",
+    "englishSource": "Received"
+  },
+  "redPacketsTabSent": {
+    "message": "Sent",
+    "englishSource": "Sent"
+  },
+  "redPacketsTitle": {
+    "message": "Red Packets",
+    "englishSource": "Red Packets"
+  },
+  "redPacketsTokenLabel": {
+    "message": "Token",
+    "englishSource": "Token"
+  },
+  "redPacketsUnknownToken": {
+    "message": "Tokens",
+    "englishSource": "Tokens"
   }
 }

@@ -1,0 +1,322 @@
+import React, { FC, useMemo, useState } from 'react';
+
+import { useTranslation } from 'react-i18next';
+
+import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
+import { Button, ButtonVariant } from 'components/ui/Button';
+import { Card } from 'components/ui/Card';
+import { Notice } from 'components/ui/Notice';
+import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { stringToBigInt } from 'lib/i18n/numbers';
+import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
+import { MAX_CLAIM_MEMO_UTF8_BYTES, redactClaimUrl } from 'lib/miden/claim-links/payload';
+import { queueCreateRedPacketTransaction } from 'lib/miden/claim-links/queue';
+import type { ClaimPacketDistribution, ClaimPacketMode } from 'lib/miden/claim-links/types';
+import { useAccount, useAllBalances, useAllTokensBaseMetadata, useNetwork } from 'lib/miden/front';
+import { navigate } from 'lib/woozie';
+
+import { expiryBlocksFromHours, normalizeClaimPacketNetwork, utf8ByteLength } from './format';
+import { ShareRedPacketSheet } from './ShareRedPacketSheet';
+
+const DEFAULT_FEE_DUST_PER_SLOT = 500n;
+const EXPIRY_OPTIONS = [24, 72, 168] as const;
+
+export const CreateRedPacketScreen: FC = () => {
+  const { t } = useTranslation();
+  const account = useAccount();
+  const network = useNetwork();
+  const allTokensMetadata = useAllTokensBaseMetadata();
+  const { data: balances = [] } = useAllBalances(account.publicKey, allTokensMetadata);
+  const nativeFeeFaucetId = useNativeFeeFaucetId();
+
+  const [selectedFaucetId, setSelectedFaucetId] = useState<string>('');
+  const [amountInput, setAmountInput] = useState('');
+  const [slotCountInput, setSlotCountInput] = useState('3');
+  const [distribution, setDistribution] = useState<ClaimPacketDistribution>('equal');
+  const [mode, setMode] = useState<ClaimPacketMode>('group');
+  const [expiryHours, setExpiryHours] = useState<number>(72);
+  const [memo, setMemo] = useState('');
+  const [includeFeeDust, setIncludeFeeDust] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [shareModal, setShareModal] = useState<{
+    open: boolean;
+    urls: string[];
+    amountDisplay: string;
+    symbol: string;
+    memo: string;
+    mode: ClaimPacketMode;
+    slotCount: number;
+  }>({ open: false, urls: [], amountDisplay: '', symbol: '', memo: '', mode: 'group', slotCount: 1 });
+
+  const activeToken = useMemo(() => {
+    if (selectedFaucetId) {
+      const found = balances.find(b => b.tokenId === selectedFaucetId);
+      if (found) return found;
+    }
+    return balances[0];
+  }, [balances, selectedFaucetId]);
+
+  const activeFaucetId = activeToken?.tokenId ?? nativeFeeFaucetId ?? '';
+  const activeSymbol = activeToken?.metadata?.symbol ?? 'MIDEN';
+  const activeDecimals = activeToken?.metadata?.decimals ?? 6;
+  const isNonNativeToken = Boolean(nativeFeeFaucetId && activeFaucetId && activeFaucetId !== nativeFeeFaucetId);
+  const memoBytes = utf8ByteLength(memo);
+  const memoTooLong = memoBytes > MAX_CLAIM_MEMO_UTF8_BYTES;
+  const trimmedSlots = slotCountInput.trim();
+  const parsedSlots = /^\d+$/.test(trimmedSlots) ? Number.parseInt(trimmedSlots, 10) : Number.NaN;
+  const validSlotCount = Number.isInteger(parsedSlots) && parsedSlots >= 1 && parsedSlots <= MAX_RED_PACKET_SLOTS;
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setErrorMsg(null);
+
+    if (!activeFaucetId) {
+      setErrorMsg(t('redPacketsSelectTokenError'));
+      return;
+    }
+    if (!validSlotCount) {
+      setErrorMsg(t('redPacketsInvalidSlotsError', { max: MAX_RED_PACKET_SLOTS }));
+      return;
+    }
+    if (memoTooLong) {
+      setErrorMsg(t('redPacketsMemoTooLongError', { max: MAX_CLAIM_MEMO_UTF8_BYTES }));
+      return;
+    }
+
+    let totalBaseUnits: bigint;
+    try {
+      totalBaseUnits = stringToBigInt(amountInput.trim(), activeDecimals);
+    } catch {
+      setErrorMsg(t('redPacketsInvalidAmountError'));
+      return;
+    }
+    if (totalBaseUnits < BigInt(parsedSlots)) {
+      setErrorMsg(t('redPacketsAmountTooSmallError'));
+      return;
+    }
+
+    const packetNetwork = normalizeClaimPacketNetwork(network.id) ?? 'testnet';
+    const trimMemo = memo.trim() || undefined;
+
+    setSubmitting(true);
+    try {
+      const created = await queueCreateRedPacketTransaction({
+        accountId: account.publicKey,
+        faucetId: activeFaucetId,
+        totalAmount: totalBaseUnits,
+        slotCount: parsedSlots,
+        distribution,
+        mode,
+        network: packetNetwork,
+        blocksUntilExpiry: expiryBlocksFromHours(expiryHours),
+        ...(isNonNativeToken && includeFeeDust && nativeFeeFaucetId
+          ? { feeDustFaucetId: nativeFeeFaucetId, feeDustPerSlot: DEFAULT_FEE_DUST_PER_SLOT }
+          : {}),
+        memo: trimMemo,
+        displaySymbol: activeSymbol,
+        displayDecimals: activeDecimals
+      });
+      setShareModal({
+        open: true,
+        urls: created.shareUrls,
+        amountDisplay: amountInput.trim(),
+        symbol: activeSymbol,
+        memo: trimMemo ?? '',
+        mode,
+        slotCount: parsedSlots
+      });
+    } catch (error) {
+      setErrorMsg(redactClaimUrl(error instanceof Error ? error.message : t('redPacketsCreateFailed')));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <SubPageLayout
+      title={t('redPacketsCreateTitle')}
+      commandTitle={t('redPacketsCreateTitle')}
+      onBack={() => navigate('/red-packets')}
+      formId="create-red-packet-form"
+      onSubmit={event => void handleSubmit(event)}
+      footer={
+        <Button
+          type="submit"
+          form="create-red-packet-form"
+          size="lg"
+          variant={ButtonVariant.Primary}
+          isLoading={submitting}
+          disabled={submitting}
+          data-testid="create-red-packet-submit"
+        >
+          {t('redPacketsCreateSubmit')}
+        </Button>
+      }
+      data-testid="create-red-packet-screen"
+    >
+      {errorMsg && (
+        <Notice tone="negative" role="alert" data-testid="create-red-packet-error">
+          {errorMsg}
+        </Notice>
+      )}
+
+      <Card surface="outline" padding="tile" className="flex flex-col gap-3">
+        <label className="flex flex-col gap-1">
+          <span className="text-caption-heading font-semibold text-muted">{t('redPacketsTokenLabel')}</span>
+          <select
+            data-testid="red-packet-token-select"
+            value={activeFaucetId}
+            onChange={e => setSelectedFaucetId(e.target.value)}
+            className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+          >
+            {balances.length > 0 ? (
+              balances.map(asset => (
+                <option key={asset.tokenId} value={asset.tokenId}>
+                  {`${asset.metadata.symbol} (${asset.balance})`}
+                </option>
+              ))
+            ) : (
+              <option value={activeFaucetId}>{activeSymbol}</option>
+            )}
+          </select>
+        </label>
+
+        <div className="grid grid-cols-2 gap-3">
+          <label className="flex flex-col gap-1">
+            <span className="text-caption-heading font-semibold text-muted">{t('amount')}</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder={t('redPacketsAmountPlaceholder')}
+              value={amountInput}
+              onChange={e => setAmountInput(e.target.value)}
+              data-testid="red-packet-amount-input"
+              className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-caption-heading font-semibold text-muted">{t('redPacketsRecipientsLabel')}</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={slotCountInput}
+              onChange={e => setSlotCountInput(e.target.value)}
+              data-testid="red-packet-slots-input"
+              className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <span className="text-caption-heading font-semibold text-muted">{t('redPacketsLinkModeLabel')}</span>
+          <div className="grid grid-cols-2 gap-2">
+            {(['group', 'individual'] as const).map(item => (
+              <button
+                key={item}
+                type="button"
+                data-testid={`red-packet-mode-${item}`}
+                onClick={() => setMode(item)}
+                className={`rounded-xl border px-3 py-2 text-caption font-semibold transition-colors ${
+                  mode === item
+                    ? 'border-accent-primary bg-accent-tint text-accent-tint-ink'
+                    : 'border-hairline bg-page text-ink'
+                }`}
+              >
+                {t(item === 'group' ? 'redPacketsModeGroup' : 'redPacketsModeIndividual')}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <span className="text-caption-heading font-semibold text-muted">{t('redPacketsSplitModeLabel')}</span>
+          <div className="grid grid-cols-2 gap-2">
+            {(['equal', 'random'] as const).map(item => (
+              <button
+                key={item}
+                type="button"
+                data-testid={`red-packet-split-${item}`}
+                onClick={() => setDistribution(item)}
+                className={`rounded-xl border px-3 py-2 text-caption font-semibold transition-colors ${
+                  distribution === item
+                    ? 'border-accent-primary bg-accent-tint text-accent-tint-ink'
+                    : 'border-hairline bg-page text-ink'
+                }`}
+              >
+                {t(item === 'equal' ? 'redPacketsSplitEqual' : 'redPacketsSplitLucky')}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <span className="text-caption-heading font-semibold text-muted">{t('redPacketsExpiryLabel')}</span>
+          <div className="grid grid-cols-3 gap-2">
+            {EXPIRY_OPTIONS.map(hours => (
+              <button
+                key={hours}
+                type="button"
+                data-testid={`red-packet-expiry-${hours}h`}
+                onClick={() => setExpiryHours(hours)}
+                className={`rounded-xl border px-3 py-2 text-caption font-semibold transition-colors ${
+                  expiryHours === hours
+                    ? 'border-accent-primary bg-accent-tint text-accent-tint-ink'
+                    : 'border-hairline bg-page text-ink'
+                }`}
+              >
+                {t('redPacketsExpiryHours', { hours })}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <label className="flex flex-col gap-1">
+          <div className="flex items-center justify-between">
+            <span className="text-caption-heading font-semibold text-muted">{t('redPacketsMemoLabel')}</span>
+            <span className={`text-caption tabular-nums ${memoTooLong ? 'text-negative-ink' : 'text-muted'}`}>
+              {`${memoBytes}/${MAX_CLAIM_MEMO_UTF8_BYTES}`}
+            </span>
+          </div>
+          <input
+            type="text"
+            placeholder={t('redPacketsMemoPlaceholder')}
+            value={memo}
+            onChange={e => setMemo(e.target.value)}
+            data-testid="red-packet-memo-input"
+            className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+          />
+        </label>
+
+        {isNonNativeToken && (
+          <label
+            data-testid="red-packet-fee-dust-toggle"
+            className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-hairline bg-page p-3"
+          >
+            <input
+              type="checkbox"
+              checked={includeFeeDust}
+              onChange={e => setIncludeFeeDust(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span className="text-caption text-ink">{t('redPacketsFeeDustHint')}</span>
+          </label>
+        )}
+      </Card>
+
+      <ShareRedPacketSheet
+        open={shareModal.open}
+        onOpenChange={open => {
+          setShareModal(prev => ({ ...prev, open }));
+          if (!open) navigate('/red-packets');
+        }}
+        shareUrls={shareModal.urls}
+        mode={shareModal.mode}
+        amountDisplay={shareModal.amountDisplay}
+        symbol={shareModal.symbol}
+        memo={shareModal.memo || undefined}
+        slotCount={shareModal.slotCount}
+      />
+    </SubPageLayout>
+  );
+};

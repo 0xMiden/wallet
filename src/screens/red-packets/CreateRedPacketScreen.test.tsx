@@ -1,0 +1,179 @@
+/* eslint-disable import/first */
+import React from 'react';
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const mockNavigate = jest.fn();
+jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
+
+jest.mock('lib/miden/front', () => ({
+  useAccount: () => ({ publicKey: '0x112233445566778899001122334455' }),
+  useNetwork: () => ({ id: 'testnet', name: 'Testnet' }),
+  useAllTokensBaseMetadata: () => ({
+    '0xusdcx': { symbol: 'USDCx', decimals: 6, name: 'USDCx' },
+    '0xmiden': { symbol: 'MIDEN', decimals: 6, name: 'Miden' }
+  }),
+  useAllBalances: () => ({
+    data: [
+      {
+        tokenId: '0xusdcx',
+        tokenSlug: 'USDCx',
+        balance: 50,
+        metadata: { symbol: 'USDCx', decimals: 6, name: 'USDCx' },
+        fiatPrice: 1,
+        change24h: 0
+      },
+      {
+        tokenId: '0xmiden',
+        tokenSlug: 'MIDEN',
+        balance: 100,
+        metadata: { symbol: 'MIDEN', decimals: 6, name: 'Miden' },
+        fiatPrice: 1,
+        change24h: 0
+      }
+    ]
+  })
+}));
+
+jest.mock('app/hooks/useNativeFeeFaucetId', () => () => '0xmiden');
+
+const mockQueueCreate = jest.fn();
+jest.mock('lib/miden/claim-links/queue', () => ({
+  queueCreateRedPacketTransaction: (...args: unknown[]) => mockQueueCreate(...args)
+}));
+
+jest.mock('./ShareRedPacketSheet', () => ({
+  ShareRedPacketSheet: ({
+    open,
+    shareUrls,
+    onOpenChange
+  }: {
+    open: boolean;
+    shareUrls: string[];
+    onOpenChange: (o: boolean) => void;
+  }) =>
+    open ? (
+      <div data-testid="create-share-sheet">
+        <span>{shareUrls.join(',')}</span>
+        <button type="button" data-testid="close-create-share" onClick={() => onOpenChange(false)}>
+          close
+        </button>
+      </div>
+    ) : null
+}));
+
+jest.mock('components/ui/SubPageLayout', () => ({
+  SubPageLayout: ({
+    children,
+    title,
+    footer,
+    onSubmit,
+    formId
+  }: {
+    children: React.ReactNode;
+    title: string;
+    footer?: React.ReactNode;
+    onSubmit?: React.FormEventHandler<HTMLFormElement>;
+    formId?: string;
+  }) => (
+    <div>
+      <h1>{title}</h1>
+      <form id={formId} onSubmit={onSubmit}>
+        {children}
+      </form>
+      {footer}
+    </div>
+  )
+}));
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string, vars?: Record<string, unknown>) => `${key}:${JSON.stringify(vars ?? {})}` })
+}));
+
+import { CreateRedPacketScreen } from './CreateRedPacketScreen';
+
+describe('CreateRedPacketScreen', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockQueueCreate.mockResolvedValue({
+      txId: 'tx-1',
+      packId: 'pack-1',
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=created']
+    });
+  });
+
+  it('validates amount/memo/slots and queues non-native Red Packet with native MIDEN fee dust then opens Share sheet', async () => {
+    render(<CreateRedPacketScreen />);
+
+    // Fee dust option visible for USDCx
+    expect(screen.getByTestId('red-packet-fee-dust-toggle')).toBeInTheDocument();
+
+    // Bad amount error
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsInvalidAmountError');
+
+    // Oversized memo error
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '10' } });
+    fireEvent.change(screen.getByTestId('red-packet-memo-input'), { target: { value: 'a'.repeat(65) } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsMemoTooLongError');
+
+    // Valid submit in individual lucky mode with 24h expiry
+    fireEvent.change(screen.getByTestId('red-packet-memo-input'), { target: { value: 'Lunar Gift' } });
+    fireEvent.change(screen.getByTestId('red-packet-slots-input'), { target: { value: '4' } });
+    fireEvent.click(screen.getByTestId('red-packet-mode-individual'));
+    fireEvent.click(screen.getByTestId('red-packet-split-random'));
+    fireEvent.click(screen.getByTestId('red-packet-expiry-24h'));
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+
+    await waitFor(() => {
+      expect(mockQueueCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          faucetId: '0xusdcx',
+          totalAmount: 10_000_000n,
+          slotCount: 4,
+          distribution: 'random',
+          mode: 'individual',
+          feeDustFaucetId: '0xmiden',
+          feeDustPerSlot: 500n,
+          memo: 'Lunar Gift',
+          displaySymbol: 'USDCx',
+          displayDecimals: 6
+        })
+      );
+      expect(screen.getByTestId('create-share-sheet')).toHaveTextContent('https://bread.miden.xyz/claim#v=1&p=created');
+    });
+
+    fireEvent.click(screen.getByTestId('close-create-share'));
+    expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
+  });
+
+  it('hides fee-dust toggle for native token, validates slots & tiny amount, and redacts queue errors', async () => {
+    render(<CreateRedPacketScreen />);
+
+    // Select native MIDEN token -> fee dust toggle hides
+    fireEvent.change(screen.getByTestId('red-packet-token-select'), { target: { value: '0xmiden' } });
+    expect(screen.queryByTestId('red-packet-fee-dust-toggle')).not.toBeInTheDocument();
+
+    // Invalid slot count 0
+    fireEvent.change(screen.getByTestId('red-packet-slots-input'), { target: { value: '0' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsInvalidSlotsError');
+
+    // Amount smaller than slot count (0.000001 MIDEN = 1 base unit across 5 slots)
+    fireEvent.change(screen.getByTestId('red-packet-slots-input'), { target: { value: '5' } });
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '0.000001' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsAmountTooSmallError');
+
+    // Error redaction on queue rejection
+    mockQueueCreate.mockRejectedValueOnce(new Error('failed https://bread.miden.xyz/claim#v=1&p=secret'));
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '5' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    await waitFor(() => {
+      const err = screen.getByTestId('create-red-packet-error');
+      expect(err).toHaveTextContent('[REDACTED]');
+      expect(err).not.toHaveTextContent('p=secret');
+    });
+  });
+});

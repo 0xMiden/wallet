@@ -1,0 +1,130 @@
+/* eslint-disable import/first */
+import React from 'react';
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const mockPark = jest.fn(async () => undefined);
+let mockDappSession: { id: string } | null = null;
+jest.mock('app/providers/DappBrowserProvider', () => ({
+  useOptionalDappBrowser: () => ({ session: mockDappSession, park: mockPark }),
+  useHideForegroundDappWhileOpen: jest.fn()
+}));
+
+let mockWallet = { locked: false, ready: true, hydrated: true };
+jest.mock('lib/miden/front', () => ({ useMidenContext: () => mockWallet }));
+
+let mockFinishing = false;
+jest.mock('app/onboarding-finish', () => ({ useOnboardingFinishing: () => mockFinishing }));
+
+let mockRotationGated = false;
+jest.mock('lib/store', () => ({
+  useWalletStore: (selector: (s: { currentAccount: { requiresHotKeyRotation: boolean } | null }) => unknown) =>
+    selector({ currentAccount: { requiresHotKeyRotation: mockRotationGated } })
+}));
+
+let mockPathname = '/';
+const mockNavigate = jest.fn();
+jest.mock('lib/woozie', () => ({
+  navigate: (to: string) => mockNavigate(to),
+  useLocation: () => ({ pathname: mockPathname })
+}));
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string, vars?: Record<string, unknown>) => `${key}:${JSON.stringify(vars ?? {})}` })
+}));
+
+jest.mock('@capacitor/app', () => ({
+  App: {
+    addListener: jest.fn(async () => ({ remove: jest.fn(async () => undefined) })),
+    getLaunchUrl: jest.fn(async () => undefined)
+  }
+}));
+
+jest.mock('app/icons/v2', () => ({
+  Icon: ({ name }: { name: string }) => <span data-icon={name} />,
+  IconName: { Send: 'send', Close: 'close' }
+}));
+
+import { encodeClaimLinkUrl } from 'lib/miden/claim-links/payload';
+import {
+  __resetPendingClaimLinksForTest,
+  acceptClaimLink,
+  getPendingClaimLink
+} from 'lib/miden/claim-links/pending-claim';
+
+import { RedPacketClaimPrompt } from './RedPacketClaimPrompt';
+
+const LINK = encodeClaimLinkUrl({
+  mode: 'group',
+  network: 'testnet',
+  slotCount: 3,
+  slotIndex: 0,
+  createdAtBlock: 100,
+  reclaimHeight: 500,
+  senderAccountIdHex: '0x112233445566778899001122334455',
+  faucetIdHex: '0x998877665544332211009988776655',
+  feeDustFaucetIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  feeDustPerSlot: 200n,
+  amounts: [1_000_000n, 1_000_000n, 1_000_000n],
+  keyBytes: new Uint8Array(16).fill(0xab),
+  previewSymbol: 'USDCx',
+  previewDecimals: 6,
+  memo: 'Welcome!'
+});
+
+describe('RedPacketClaimPrompt & Pre-Onboarding Sealed Envelope', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    __resetPendingClaimLinksForTest();
+    mockWallet = { locked: false, ready: true, hydrated: true };
+    mockFinishing = false;
+    mockRotationGated = false;
+    mockPathname = '/';
+    mockDappSession = null;
+    jest.clearAllMocks();
+  });
+
+  it('shows the pre-onboarding Sealed Envelope banner before wallet is ready and allows dismissal', () => {
+    mockWallet = { locked: false, ready: false, hydrated: true };
+    acceptClaimLink(LINK);
+    const { rerender } = render(<RedPacketClaimPrompt />);
+
+    const banner = screen.getByTestId('sealed-envelope-banner');
+    expect(banner).toHaveTextContent('3 USDCx');
+    expect(banner).toHaveTextContent('redPacketsIncludesFeeDust');
+    expect(banner).toHaveTextContent('"Welcome!"');
+    expect(banner).toHaveTextContent('redPacketsSealedOnboardingHint');
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    // Locked wallet state shows unlock hint
+    mockWallet = { locked: true, ready: true, hydrated: true };
+    rerender(<RedPacketClaimPrompt />);
+    expect(screen.getByTestId('sealed-envelope-banner')).toHaveTextContent('redPacketsSealedUnlockHint');
+
+    // Completing onboarding / unlocking navigates automatically after parking foreground dApp
+    mockDappSession = { id: 'dapp-1' };
+    mockWallet = { locked: false, ready: true, hydrated: true };
+    rerender(<RedPacketClaimPrompt />);
+    return waitFor(() => {
+      expect(mockPark).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith('/red-packets/claim');
+    });
+  });
+
+  it('dismisses the banner and clears sessionStorage when closed during onboarding', () => {
+    mockWallet = { locked: false, ready: false, hydrated: true };
+    acceptClaimLink(LINK);
+    render(<RedPacketClaimPrompt />);
+
+    fireEvent.click(screen.getByTestId('sealed-envelope-dismiss'));
+    expect(screen.queryByTestId('sealed-envelope-banner')).not.toBeInTheDocument();
+    expect(getPendingClaimLink()).toBeNull();
+  });
+
+  it('does not loop navigation when already on /red-packets/claim', () => {
+    mockPathname = '/red-packets/claim';
+    acceptClaimLink(LINK);
+    render(<RedPacketClaimPrompt />);
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+});

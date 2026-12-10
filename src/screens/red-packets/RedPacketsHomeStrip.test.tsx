@@ -1,0 +1,73 @@
+import React from 'react';
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import * as Repo from 'lib/miden/repo';
+import { navigate } from 'lib/woozie';
+
+import { RedPacketsHomeStrip } from './RedPacketsHomeStrip';
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string, vars?: Record<string, unknown>) => `${key}:${JSON.stringify(vars ?? {})}` })
+}));
+jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
+jest.mock('app/icons/v2', () => ({
+  Icon: ({ name }: { name: string }) => <span data-icon={name} />,
+  IconName: { Send: 'send', ChevronRightLucide: 'chevron-right-lucide' }
+}));
+
+describe('RedPacketsHomeStrip', () => {
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    await Repo.db.open();
+    await Repo.claimPackets.clear();
+  });
+
+  it('renders the home strip, shows active packet badge, and navigates to /red-packets', async () => {
+    await Repo.claimPackets.put({
+      packId: 'p1',
+      role: 'sent',
+      mode: 'group',
+      network: 'testnet',
+      senderAccountId: '0x11',
+      faucetId: '0x22',
+      totalAmount: '100',
+      slotCount: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 50,
+      createdAt: 1,
+      updatedAt: 1,
+      slots: [
+        {
+          index: 0,
+          noteId: '0xn1',
+          nullifier: '0xnu1',
+          serialHex: '0x1',
+          digestHex: '0x2',
+          tag: 1,
+          amount: '100',
+          status: 'unclaimed'
+        }
+      ]
+    });
+
+    render(<RedPacketsHomeStrip reveal />);
+    const strip = screen.getByTestId('red-packets-home-strip');
+    expect(strip).toHaveTextContent('redPacketsTitle');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('red-packets-active-badge')).toHaveTextContent('redPacketsActiveCount:{"count":1}');
+    });
+
+    fireEvent.click(strip);
+    expect(navigate).toHaveBeenCalledWith('/red-packets');
+  });
+
+  it('survives claimPackets read failures and cancellation gracefully', () => {
+    const spy = jest.spyOn(Repo.claimPackets, 'toArray').mockRejectedValueOnce(new Error('closed'));
+    const { unmount } = render(<RedPacketsHomeStrip />);
+    expect(screen.queryByTestId('red-packets-active-badge')).not.toBeInTheDocument();
+    unmount();
+    spy.mockRestore();
+  });
+});

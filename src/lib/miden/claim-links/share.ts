@@ -1,0 +1,242 @@
+import { Clipboard } from '@capacitor/clipboard';
+import { registerPlugin } from '@capacitor/core';
+import { Share } from '@capacitor/share';
+
+import { isIOS, isMobile } from 'lib/platform';
+
+import { parseClaimLinkUrl, redactClaimUrl } from './payload';
+import type { ClaimPacketMode } from './types';
+
+export type RedPacketShareChannel = 'imessage' | 'telegram' | 'whatsapp' | 'signal' | 'system' | 'copy' | 'qr';
+
+export type NativeMessengerChannel = 'imessage' | 'telegram' | 'whatsapp' | 'signal';
+
+export interface InstalledMessengerApps {
+  imessage?: boolean;
+  telegram?: boolean;
+  whatsapp?: boolean;
+  signal?: boolean;
+}
+
+export interface MessengerSharePlugin {
+  detectInstalledApps(): Promise<InstalledMessengerApps>;
+  shareToMessenger(options: {
+    channel: NativeMessengerChannel;
+    url: string;
+    text: string;
+    title?: string;
+    amountDisplay?: string;
+    symbol?: string;
+    memo?: string;
+    slotCount?: number;
+    mode?: ClaimPacketMode;
+  }): Promise<{ opened: boolean }>;
+}
+
+const MessengerShare = registerPlugin<MessengerSharePlugin>('MessengerShare');
+
+export interface RedPacketSharePayload {
+  url: string;
+  amountDisplay?: string;
+  symbol?: string;
+  memo?: string;
+  slotCount?: number;
+  mode?: ClaimPacketMode;
+}
+
+export interface RedPacketShareAvailability {
+  imessage: boolean;
+  telegram: boolean;
+  whatsapp: boolean;
+  signal: boolean;
+  system: boolean;
+  copy: boolean;
+  qr: boolean;
+  installedApps: InstalledMessengerApps;
+}
+
+function resolveAmountHeadline(input: Pick<RedPacketSharePayload, 'url' | 'amountDisplay' | 'symbol'>): {
+  amountDisplay?: string;
+  symbol?: string;
+} {
+  if (input.amountDisplay || input.symbol) {
+    return { amountDisplay: input.amountDisplay, symbol: input.symbol };
+  }
+  const parsed = parseClaimLinkUrl(input.url);
+  if (!parsed) return {};
+  return { symbol: parsed.previewSymbol };
+}
+
+/** Builds the human-readable share body with amount/symbol, optional memo, and the claim URL. */
+export function buildRedPacketShareMessage(input: RedPacketSharePayload): string {
+  const { amountDisplay, symbol } = resolveAmountHeadline(input);
+  const amountPart = amountDisplay && symbol ? `${amountDisplay} ${symbol}` : (amountDisplay ?? symbol ?? '');
+  const header = amountPart ? `Sent you a ${amountPart} Bread Red Packet` : 'Sent you a Bread Red Packet';
+  const memoPart = input.memo ? ` — "${input.memo}"` : '';
+  return `${header}${memoPart}\nOpen in Bread to claim privately:\n${input.url}`;
+}
+
+export function buildMessengerWebShareUrl(
+  channel: Extract<NativeMessengerChannel, 'telegram' | 'whatsapp'>,
+  url: string,
+  text: string
+): string {
+  if (channel === 'telegram') {
+    return `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+  }
+  return `https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`;
+}
+
+/** Resolves available Level-1 sharing channels for the current platform. */
+export async function detectAvailableShareChannels(): Promise<RedPacketShareAvailability> {
+  const mobile = isMobile();
+  const ios = isIOS();
+  let installedApps: InstalledMessengerApps = {};
+
+  if (mobile) {
+    try {
+      installedApps = (await MessengerShare.detectInstalledApps()) ?? {};
+    } catch (error) {
+      console.warn('[claim-links] detectInstalledApps failed:', error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  const canNavigatorShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  return {
+    imessage: ios,
+    telegram: true,
+    whatsapp: true,
+    signal: mobile ? Boolean(installedApps.signal) || canNavigatorShare : true,
+    system: mobile || canNavigatorShare,
+    copy: true,
+    qr: true,
+    installedApps
+  };
+}
+
+async function copyText(value: string): Promise<boolean> {
+  try {
+    if (isMobile()) {
+      await Clipboard.write({ string: value });
+      return true;
+    }
+  } catch (error) {
+    console.warn('[claim-links] native clipboard failed:', redactClaimUrl(String(error)));
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch (error) {
+      console.warn('[claim-links] web clipboard failed:', redactClaimUrl(String(error)));
+    }
+  }
+  return false;
+}
+
+function openExternalShareUrl(shareUrl: string): boolean {
+  if (typeof window === 'undefined' || typeof window.open !== 'function') return false;
+  window.open(shareUrl, '_blank', 'noopener,noreferrer');
+  return true;
+}
+
+/**
+ * Dispatches Level-1 Red Packet sharing to iMessage (iOS), Telegram, WhatsApp, Signal,
+ * System Share Sheet, or Copy Clipboard. Errors are redacted before logging so link secrets
+ * never hit telemetry or console logs.
+ */
+export async function shareRedPacket(
+  channel: RedPacketShareChannel,
+  payload: RedPacketSharePayload
+): Promise<{ shared: boolean; method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback' }> {
+  const { amountDisplay, symbol } = resolveAmountHeadline(payload);
+  const fullMessage = buildRedPacketShareMessage(payload);
+  const caption =
+    amountDisplay && symbol
+      ? `Bread Red Packet: ${amountDisplay} ${symbol}`
+      : 'Bread Red Packet — claim privately on Miden';
+  const memoCaption = payload.memo ? `${caption} ("${payload.memo}")` : caption;
+
+  if (channel === 'qr') {
+    return { shared: true, method: 'qr' };
+  }
+
+  if (channel === 'copy') {
+    const ok = await copyText(payload.url);
+    return { shared: ok, method: 'copy' };
+  }
+
+  if (channel === 'imessage' && !isIOS()) {
+    return { shared: false, method: 'imessage' };
+  }
+
+  if (channel === 'imessage' || channel === 'telegram' || channel === 'whatsapp' || channel === 'signal') {
+    if (isMobile()) {
+      try {
+        const res = await MessengerShare.shareToMessenger({
+          channel,
+          url: payload.url,
+          text: memoCaption,
+          title: caption,
+          amountDisplay,
+          symbol,
+          memo: payload.memo,
+          slotCount: payload.slotCount,
+          mode: payload.mode
+        });
+        if (res.opened) {
+          return { shared: true, method: channel };
+        }
+      } catch (error) {
+        console.warn('[claim-links] native shareToMessenger failed:', redactClaimUrl(String(error)));
+      }
+    }
+
+    if (channel === 'telegram' || channel === 'whatsapp') {
+      if (openExternalShareUrl(buildMessengerWebShareUrl(channel, payload.url, memoCaption))) {
+        return { shared: true, method: channel };
+      }
+    }
+
+    // Signal / iOS web fallback: prefer system share or copy so user still completes share seamlessly.
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: caption, text: fullMessage, url: payload.url });
+        return { shared: true, method: 'system-fallback' };
+      } catch {
+        // User cancelled or share failed; fall through to clipboard copy.
+      }
+    }
+
+    const copied = await copyText(fullMessage);
+    return { shared: copied, method: 'copy-fallback' };
+  }
+
+  if (isMobile()) {
+    try {
+      await Share.share({
+        title: caption,
+        text: memoCaption,
+        url: payload.url,
+        dialogTitle: caption
+      });
+      return { shared: true, method: 'system' };
+    } catch (error) {
+      console.warn('[claim-links] native Share.share failed:', redactClaimUrl(String(error)));
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title: caption, text: fullMessage, url: payload.url });
+      return { shared: true, method: 'system' };
+    } catch (error) {
+      console.warn('[claim-links] navigator.share failed:', redactClaimUrl(String(error)));
+    }
+  }
+
+  const copied = await copyText(payload.url);
+  return { shared: copied, method: 'copy-fallback' };
+}

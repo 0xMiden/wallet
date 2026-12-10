@@ -1,0 +1,197 @@
+/* eslint-disable import/first */
+const mockAddListener = jest.fn();
+const mockGetLaunchUrl = jest.fn();
+jest.mock('@capacitor/app', () => ({
+  App: {
+    addListener: (...args: unknown[]) => mockAddListener(...args),
+    getLaunchUrl: () => mockGetLaunchUrl()
+  }
+}));
+
+import { encodeClaimLinkUrl } from './payload';
+import {
+  __resetPendingClaimLinksForTest,
+  acceptClaimLink,
+  CLAIM_LINK_HOST,
+  clearPendingClaimLink,
+  getPendingClaimLink,
+  parseIncomingClaimUrl,
+  PENDING_CLAIM_LINK_KEY,
+  PENDING_CLAIM_TAKEN_KEY,
+  startClaimLinkCapture,
+  subscribePendingClaimLink,
+  takePendingClaimLink
+} from './pending-claim';
+
+const SENDER = '0x112233445566778899001122334455';
+const FAUCET = '0x998877665544332211009988776655';
+
+const LINK = encodeClaimLinkUrl({
+  mode: 'group',
+  network: 'testnet',
+  slotCount: 3,
+  slotIndex: 0,
+  createdAtBlock: 100,
+  reclaimHeight: 500,
+  senderAccountIdHex: SENDER,
+  faucetIdHex: FAUCET,
+  amounts: [100n, 100n, 100n],
+  keyBytes: new Uint8Array(16).fill(0xaa),
+  previewSymbol: 'USDCx',
+  previewDecimals: 6,
+  memo: 'Coffee'
+});
+
+const LINK_2 = encodeClaimLinkUrl({
+  mode: 'individual',
+  network: 'testnet',
+  slotCount: 1,
+  slotIndex: 0,
+  createdAtBlock: 101,
+  reclaimHeight: 501,
+  senderAccountIdHex: SENDER,
+  faucetIdHex: FAUCET,
+  amounts: [500n],
+  keyBytes: new Uint8Array(16).fill(0xbb)
+});
+
+const SCHEME_LINK = LINK.replace(`https://${CLAIM_LINK_HOST}/claim`, 'com.miden.wallet://claim');
+
+const flushPromises = () => new Promise(resolve => setTimeout(resolve, 0));
+
+describe('pending-claim link store & capture', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/');
+    sessionStorage.clear();
+    __resetPendingClaimLinksForTest();
+    mockAddListener.mockReset().mockResolvedValue({ remove: jest.fn(async () => undefined) });
+    mockGetLaunchUrl.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('parses https://bread.miden.xyz/claim and com.miden.wallet://claim and canonicalizes fragments', () => {
+    const universal = parseIncomingClaimUrl(LINK);
+    expect(universal?.url).toBe(LINK);
+    expect(universal?.payload.memo).toBe('Coffee');
+
+    const scheme = parseIncomingClaimUrl(SCHEME_LINK.replace('com.miden.wallet://claim', 'COM.MIDEN.WALLET://claim/'));
+    expect(scheme?.url).toBe(LINK);
+
+    const noisy = parseIncomingClaimUrl(`${LINK.replace('#', '?ref=x#foo=1&')}&bar=2`);
+    expect(noisy?.url).toBe(LINK);
+  });
+
+  it.each([
+    ['empty string', ''],
+    ['invalid url', 'not-a-url'],
+    ['foreign host', LINK.replace(CLAIM_LINK_HOST, 'evil.example')],
+    ['wrong https path', LINK.replace('/claim', '/open')],
+    ['plain http', LINK.replace('https://', 'http://')],
+    ['wrong scheme host', LINK.replace(`https://${CLAIM_LINK_HOST}/claim`, 'com.miden.wallet://open')],
+    ['scheme sub-path', SCHEME_LINK.replace('//claim', '//claim/extra')],
+    ['unsupported scheme', LINK.replace('https://', `${'java'}${'script'}://`)],
+    ['payload in query instead of fragment', LINK.replace('#', '?')],
+    ['missing version in fragment', LINK.replace('#v=1&', '#')],
+    ['missing p in fragment', `https://${CLAIM_LINK_HOST}/claim#v=1`],
+    ['corrupt payload bytes', `https://${CLAIM_LINK_HOST}/claim#v=1&p=AQID`]
+  ])('rejects %s', (_label, candidate) => {
+    expect(parseIncomingClaimUrl(candidate)).toBeNull();
+  });
+
+  it('stores, dedupes within 2s, clears, and hands over pending link once', () => {
+    const listener = jest.fn();
+    const unsub = subscribePendingClaimLink(listener);
+
+    expect(acceptClaimLink('https://evil.example/claim#v=1&p=AQID')).toBe(false);
+    expect(acceptClaimLink(LINK, 1_000)).toBe(true);
+    const firstSnap = getPendingClaimLink();
+    expect(firstSnap?.url).toBe(LINK);
+    expect(getPendingClaimLink()).toBe(firstSnap);
+
+    // Dedupe within 2s window
+    expect(acceptClaimLink(LINK, 2_000)).toBe(false);
+    expect(takePendingClaimLink()?.url).toBe(LINK);
+    expect(getPendingClaimLink()).toBeNull();
+
+    // After 2s window, same URL accepted again
+    expect(acceptClaimLink(LINK, 3_500)).toBe(true);
+    clearPendingClaimLink();
+    expect(getPendingClaimLink()).toBeNull();
+    unsub();
+    expect(listener).toHaveBeenCalledTimes(4);
+  });
+
+  it('captures Capacitor launch + live links, prioritizes live over delayed launch, and suppresses replay on reload', async () => {
+    let settleLaunch: (res: { url: string }) => void = () => {};
+    mockGetLaunchUrl.mockReturnValue(
+      new Promise(resolve => {
+        settleLaunch = resolve;
+      })
+    );
+
+    const stop = startClaimLinkCapture();
+    const stopDup = startClaimLinkCapture();
+    const onUrlOpen = mockAddListener.mock.calls[0][1] as (e: { url: string }) => void;
+
+    onUrlOpen({ url: LINK_2 });
+    settleLaunch({ url: LINK });
+    await flushPromises();
+
+    expect(getPendingClaimLink()?.url).toBe(LINK_2);
+    expect(takePendingClaimLink()?.url).toBe(LINK_2);
+
+    // Simulating reload where getLaunchUrl still returns skipped LINK or taken LINK_2
+    __resetPendingClaimLinksForTest();
+    mockGetLaunchUrl.mockResolvedValue({ url: LINK });
+    startClaimLinkCapture();
+    await flushPromises();
+    expect(getPendingClaimLink()).toBeNull();
+
+    mockGetLaunchUrl.mockResolvedValue({ url: LINK_2 });
+    acceptClaimLink(LINK_2, Date.now(), { fromLaunch: true });
+    expect(getPendingClaimLink()).toBeNull();
+
+    stopDup();
+    stop();
+  });
+
+  it('captures web hash fragment on load and hashchange, and survives corrupted/unavailable storage & plugin failure', async () => {
+    window.history.replaceState(null, '', `/claim${new URL(LINK).hash}`);
+    sessionStorage.setItem(PENDING_CLAIM_LINK_KEY, 'not-valid');
+    sessionStorage.setItem(PENDING_CLAIM_TAKEN_KEY, '{bad-json');
+    mockGetLaunchUrl.mockResolvedValue({ url: LINK_2 });
+
+    const stop = startClaimLinkCapture();
+    await flushPromises();
+    expect(getPendingClaimLink()?.url).toBe(LINK);
+    clearPendingClaimLink();
+    stop();
+
+    // Storage throws & plugin rejects
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const spyGet = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    const spySet = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    const spyRemove = jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    try {
+      __resetPendingClaimLinksForTest();
+      mockAddListener.mockRejectedValue(new Error('nope'));
+      mockGetLaunchUrl.mockRejectedValue(new Error('nope'));
+      const stopErr = startClaimLinkCapture();
+      window.history.replaceState(null, '', `/#${'v=1&p='}${new URL(LINK_2).hash.split('p=')[1]}`);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      await flushPromises();
+      expect(getPendingClaimLink()?.url).toBe(LINK_2);
+      stopErr();
+    } finally {
+      warn.mockRestore();
+      spyGet.mockRestore();
+      spySet.mockRestore();
+      spyRemove.mockRestore();
+    }
+  });
+});

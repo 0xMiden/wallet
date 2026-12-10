@@ -1,0 +1,69 @@
+import React, { FC, useEffect, useState } from 'react';
+
+import { useTranslation } from 'react-i18next';
+
+import { Icon, IconName } from 'app/icons/v2';
+import * as Repo from 'lib/miden/repo';
+import { navigate } from 'lib/woozie';
+
+export interface RedPacketsHomeStripProps {
+  reveal?: boolean;
+}
+
+/**
+ * Compact Home entrypoint to Bread Links / Red Packets (/red-packets), showing active
+ * unclaimed packet counts once Dexie resolves without blocking initial render.
+ */
+export const RedPacketsHomeStrip: FC<RedPacketsHomeStripProps> = ({ reveal }) => {
+  const { t } = useTranslation();
+  const [activeCount, setActiveCount] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    Repo.claimPackets
+      .toArray()
+      .then(packets => {
+        if (cancelled) return;
+        const count = packets.filter(
+          p => p.role === 'sent' && p.slots.some(s => s.status === 'pending' || s.status === 'unclaimed')
+        ).length;
+        setActiveCount(count);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <div data-home-reveal={reveal ? '' : undefined}>
+      <button
+        type="button"
+        data-testid="red-packets-home-strip"
+        onClick={() => navigate('/red-packets')}
+        className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-fill px-4 py-3 text-left transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-tint text-accent-tint-ink">
+            <Icon name={IconName.Send} size="sm" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-row-title font-semibold text-ink">{t('redPacketsTitle')}</div>
+            <div className="truncate text-caption text-muted">{t('redPacketsHomeHint')}</div>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {activeCount > 0 && (
+            <span
+              data-testid="red-packets-active-badge"
+              className="rounded-full bg-accent-tint px-2 py-0.5 text-badge font-semibold text-accent-tint-ink tabular-nums"
+            >
+              {t('redPacketsActiveCount', { count: activeCount })}
+            </span>
+          )}
+          <Icon name={IconName.ChevronRightLucide} size="xs" className="text-muted" aria-hidden="true" />
+        </div>
+      </button>
+    </div>
+  );
+};

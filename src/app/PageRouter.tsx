@@ -74,6 +74,9 @@ import { PredictionsPositionDetail } from 'screens/predictions/PredictionsPositi
 import { PredictionsRecovery } from 'screens/predictions/PredictionsRecovery';
 import { PredictionsRoot } from 'screens/predictions/PredictionsRoot';
 import { PredictionsWithdraw } from 'screens/predictions/PredictionsWithdraw';
+import { ClaimRedPacketScreen } from 'screens/red-packets/ClaimRedPacketScreen';
+import { CreateRedPacketScreen } from 'screens/red-packets/CreateRedPacketScreen';
+import { RedPacketsScreen } from 'screens/red-packets/RedPacketsScreen';
 import { ReviewTransaction } from 'screens/send-flow/ReviewTransaction';
 import { SendFlow } from 'screens/send-flow/SendManager';
 import { SwapFlow } from 'screens/swap-flow/SwapManager';
@@ -737,6 +740,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       );
     })
   ],
+  ['/red-packets/create', onlyReady((_params, ctx) => commandOrSlide(ctx, <CreateRedPacketScreen />))],
+  ['/red-packets/claim', onlyReady((_params, ctx) => commandOrSlide(ctx, <ClaimRedPacketScreen />))],
+  ['/red-packets', onlyReady((_params, ctx) => commandOrSlide(ctx, <RedPacketsScreen />))],
   [
     '/perps',
     onlyReady((_params, ctx) => {

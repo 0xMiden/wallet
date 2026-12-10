@@ -20,6 +20,7 @@ import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
+import { RedPacketsHomeStrip } from 'screens/red-packets/RedPacketsHomeStrip';
 
 import { buildActivityHistoryObservations } from './activity-history';
 import { CommandAiBar } from './CommandAiBar';
@@ -347,6 +348,7 @@ export function CommandPortfolio({
         <div className="flex flex-col gap-3 border-t border-hairline px-5 py-3.5 empty:hidden sm:px-8 lg:col-span-12 lg:row-start-2">
           <PerpsHomeStrip />
           <PredictionsHomeStrip />
+          <RedPacketsHomeStrip />
         </div>
         <section
           className="min-w-0 border-t border-hairline bg-page bg-[radial-gradient(ellipse_at_bottom_right,var(--ds-accent-tint),transparent_72%)] px-5 py-5 sm:px-8 lg:col-span-12 lg:row-start-3"

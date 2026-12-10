@@ -1,0 +1,111 @@
+import type { ParsedClaimLinkPayload } from 'lib/miden/claim-links/types';
+
+import {
+  expiryBlocksFromHours,
+  formatPacketBaseUnits,
+  formatPayloadHeadline,
+  isPacketNetworkMismatch,
+  normalizeClaimPacketNetwork,
+  summarizePacketProgress,
+  utf8ByteLength
+} from './format';
+
+describe('red-packets format helpers', () => {
+  it('formats base units, UTF-8 byte lengths, and expiry block estimates', () => {
+    expect(formatPacketBaseUnits(5_000_000n, 6)).toBe('5');
+    expect(formatPacketBaseUnits(1_500_000n)).toBe('1.5');
+    expect(utf8ByteLength('abc')).toBe(3);
+    expect(utf8ByteLength('🧧')).toBe(4);
+    expect(expiryBlocksFromHours(24)).toBe(17_280);
+    expect(expiryBlocksFromHours(72)).toBe(51_840);
+    expect(expiryBlocksFromHours(0)).toBe(17_280);
+  });
+
+  it('summarizes packet slot progress and normalizes networks', () => {
+    expect(
+      summarizePacketProgress([
+        {
+          index: 0,
+          noteId: 'a',
+          nullifier: 'n',
+          serialHex: 's',
+          digestHex: 'd',
+          tag: 1,
+          amount: '1',
+          status: 'claimed'
+        },
+        {
+          index: 1,
+          noteId: 'b',
+          nullifier: 'n',
+          serialHex: 's',
+          digestHex: 'd',
+          tag: 2,
+          amount: '1',
+          status: 'unclaimed'
+        },
+        {
+          index: 2,
+          noteId: 'c',
+          nullifier: 'n',
+          serialHex: 's',
+          digestHex: 'd',
+          tag: 3,
+          amount: '1',
+          status: 'expired'
+        },
+        {
+          index: 3,
+          noteId: 'd',
+          nullifier: 'n',
+          serialHex: 's',
+          digestHex: 'd',
+          tag: 4,
+          amount: '1',
+          status: 'pending'
+        },
+        {
+          index: 4,
+          noteId: 'e',
+          nullifier: 'n',
+          serialHex: 's',
+          digestHex: 'd',
+          tag: 5,
+          amount: '1',
+          status: 'reclaimed'
+        }
+      ])
+    ).toEqual({ total: 5, pending: 1, unclaimed: 1, claimed: 1, reclaimed: 1, expired: 1 });
+
+    expect(normalizeClaimPacketNetwork('MAINNET')).toBe('mainnet');
+    expect(normalizeClaimPacketNetwork('testnet')).toBe('testnet');
+    expect(normalizeClaimPacketNetwork('devnet')).toBe('devnet');
+    expect(normalizeClaimPacketNetwork('localnet')).toBe('local');
+    expect(normalizeClaimPacketNetwork('localhost')).toBe('local');
+    expect(normalizeClaimPacketNetwork('unknown')).toBeNull();
+
+    expect(isPacketNetworkMismatch('testnet', 'testnet')).toBe(false);
+    expect(isPacketNetworkMismatch('local', 'localnet')).toBe(false);
+    expect(isPacketNetworkMismatch('mainnet', 'testnet')).toBe(true);
+    expect(isPacketNetworkMismatch('testnet', 'custom')).toBe(true);
+  });
+
+  it('formats payload headline when preview metadata is present and returns null otherwise', () => {
+    const base: ParsedClaimLinkPayload = {
+      version: 1,
+      mode: 'group',
+      network: 'testnet',
+      equalSplit: true,
+      slotCount: 2,
+      slotIndex: 0,
+      createdAtBlock: 1,
+      reclaimHeight: 100,
+      senderAccountIdHex: '0x1122',
+      faucetIdHex: '0x3344',
+      amounts: [2_500_000n, 2_500_000n],
+      keyBytes: new Uint8Array(16)
+    };
+    expect(formatPayloadHeadline(base)).toBeNull();
+    expect(formatPayloadHeadline({ ...base, previewSymbol: 'USDCx', previewDecimals: 6 })).toBe('5 USDCx');
+  });
+});
