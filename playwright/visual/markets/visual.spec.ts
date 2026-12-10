@@ -37,6 +37,23 @@ test('detects contrast against the painted active lens', async ({ page }) => {
   expect(report.compositedContrastFailures.some(row => row.text === 'Pulse'), 'painted active label contrast').toBe(true);
 });
 
+test('detects contrast loss under a translucent cover', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.setContent(`
+    <div style="position:relative;width:220px;padding:10px;background:white;color:black">
+      <span>Covered label</span>
+      <div aria-hidden="true" style="position:absolute;inset:0;background:rgba(255,255,255,0.8)"></div>
+    </div>
+  `);
+  await expect(page.getByText('Covered label')).toBeVisible();
+  const report = await collectScreenAudit(page, {
+    screen: 'translucent-cover-contrast',
+    viewport: { width: 375, height: 812 },
+    theme: 'light'
+  });
+  expect(report.compositedContrastFailures.some(row => row.text === 'Covered label'), 'covered label contrast').toBe(true);
+});
+
 test('captures unified Markets visual matrix and runs Grader v2.0 mechanical audit', async ({ page }) => {
   await installClsObserver(page);
   page.on('pageerror', err => console.error('[pageerror]', err.message));
