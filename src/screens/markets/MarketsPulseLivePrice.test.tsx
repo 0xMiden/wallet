@@ -26,7 +26,10 @@ jest.mock('lib/miden/front/storage', () => ({
 
 jest.mock('lib/miden/swap/use-swap-tokens', () => ({ useSwapTokens: () => [] }));
 jest.mock('lib/markets/kline-cache-read', () => ({ useCachedSpotSparklines: () => undefined }));
-jest.mock('lib/prices/display-cache', () => ({ useCachedDisplayQuotes: () => ({}) }));
+jest.mock('lib/prices/display-cache', () => ({
+  ...jest.requireActual('lib/prices/display-cache'),
+  useCachedDisplayQuotes: () => ({})
+}));
 jest.mock('screens/perps/usePerpsRuntime', () => ({ usePerpsRuntime: jest.fn() }));
 jest.mock('screens/predictions/usePredictionsRuntime', () => ({ usePredictionsRuntime: jest.fn() }));
 jest.mock('lib/perps/use-perps-availability', () => ({ usePerpsAvailability: () => ({ canOpenPerps: true }) }));
