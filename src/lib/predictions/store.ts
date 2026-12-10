@@ -287,6 +287,7 @@ let prefsDiskHydratedScopeKey: string | null = null;
 let extensionStorageListenerAttached = false;
 let extensionStorageListenerPromise: Promise<void> | null = null;
 let extensionVaultBinding: string | null = null;
+let extensionVaultChangeSeq = 0;
 let retryExtensionPrefs: (() => void) | undefined;
 let extensionPrefsRetryTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -308,7 +309,12 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
         onChanged.addListener((changes, areaName) => {
           if (areaName !== 'local') return;
           const vaultChange = changes[VAULT_KEY_PASSWORD_STORAGE_KEY];
-          if (vaultChange && extensionVaultBinding !== null && vaultChange.newValue !== extensionVaultBinding) {
+          if (vaultChange) extensionVaultChangeSeq += 1;
+          if (
+            vaultChange &&
+            (vaultChange.newValue === undefined ||
+              (extensionVaultBinding !== null && vaultChange.newValue !== extensionVaultBinding))
+          ) {
             extensionVaultBinding = null;
             usePredictionsStore.getState().resetOnLock();
             return;
@@ -318,12 +324,12 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
             if (!doesPredictionsScopeMatchActiveWallet(changedKey) || (!isCurrent && !scopePrefSyncs.has(changedKey))) {
               continue;
             }
+            const sync = getScopePrefSync(changedKey);
+            sync.onChangedSeq += 1;
             if (extensionVaultBinding === null) {
               if (isCurrent) retryExtensionPrefs?.();
               continue;
             }
-            const sync = getScopePrefSync(changedKey);
-            sync.onChangedSeq += 1;
             if (change?.newValue === undefined) {
               resetScopeSyncState(sync, true);
               if (isCurrent) {
@@ -891,11 +897,24 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         if (!isCurrent()) return;
       }
       const startWriteEpoch = sync.writeEpoch;
-      const startOnChangedSeq = sync.onChangedSeq;
-      const startConfirmSeq = sync.confirmSeq;
+      const keys = extension ? [scopeKey, VAULT_KEY_PASSWORD_STORAGE_KEY] : [scopeKey];
+      let startOnChangedSeq = sync.onChangedSeq;
+      let startConfirmSeq = sync.confirmSeq;
+      let startVaultChangeSeq = extensionVaultChangeSeq;
       try {
-        const res = await getStorageProvider().get(extension ? [scopeKey, VAULT_KEY_PASSWORD_STORAGE_KEY] : [scopeKey]);
-        if (!isCurrent() || sync.writeEpoch !== startWriteEpoch) return;
+        const provider = getStorageProvider();
+        let res = await provider.get(keys);
+        for (let attempt = 0; ; attempt += 1) {
+          if (!isCurrent() || sync.writeEpoch !== startWriteEpoch) return;
+          const protectorChanged = extensionVaultChangeSeq !== startVaultChangeSeq;
+          const unboundPrefsChanged = extensionVaultBinding === null && sync.onChangedSeq !== startOnChangedSeq;
+          if (!extension || (!protectorChanged && !unboundPrefsChanged)) break;
+          if (attempt === 2) throw new Error('Prediction preferences changed during verification');
+          startOnChangedSeq = sync.onChangedSeq;
+          startConfirmSeq = sync.confirmSeq;
+          startVaultChangeSeq = extensionVaultChangeSeq;
+          res = await provider.get(keys);
+        }
         let recovered = false;
         if (extension) {
           const binding = res?.[VAULT_KEY_PASSWORD_STORAGE_KEY];
