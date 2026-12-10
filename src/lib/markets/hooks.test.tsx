@@ -7,6 +7,8 @@ import { PageActiveContext } from 'app/layouts/page-active';
 import { putToStorage, rereadStorageCache } from 'lib/miden/front/storage';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePredictionsStore } from 'lib/predictions/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { usePerpsRuntime } from 'screens/perps/usePerpsRuntime';
 import { usePredictionsRuntime } from 'screens/predictions/usePredictionsRuntime';
 
@@ -111,6 +113,7 @@ describe('markets privacy & public quote hooks', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     memStore.clear();
+    useWalletStore.setState({ status: WalletStatus.Ready });
     usePerpsStore.setState({ markets: [] });
     usePredictionsStore.setState({ markets: [] });
     await rereadStorageCache();
@@ -400,5 +403,65 @@ describe('markets privacy & public quote hooks', () => {
       publicOnly: true,
       skipAlerts: true
     });
+  });
+
+  it('requires non-null selectPerpsConfig and discards in-flight Perps/Predictions quotes on null config or wallet lock', async () => {
+    const { selectPerpsConfig, selectPredictionsConfig } = jest.requireMock('lib/remote-config/values') as {
+      selectPerpsConfig: jest.Mock;
+      selectPredictionsConfig: jest.Mock;
+    };
+
+    // 1. Initial null Perps config aborts Perps quote fetch on mainnet instead of falling back to hardcoded URL.
+    selectPerpsConfig.mockReturnValue(null);
+    selectPredictionsConfig.mockReturnValue(null);
+    const view1 = renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true }));
+    await Promise.resolve();
+    expect(mockFetchPerpsMarkets).not.toHaveBeenCalled();
+    expect(mockFetchPredMarkets).not.toHaveBeenCalled();
+    view1.unmount();
+
+    // 2. Perps config flipping to null mid-flight discards resolving markets.
+    selectPerpsConfig.mockReturnValue({ apiUrl: 'https://perps.example' });
+    let resolvePerpsNull!: (val: { markets: unknown[] }) => void;
+    mockFetchPerpsMarkets.mockImplementationOnce(() => new Promise(res => (resolvePerpsNull = res)));
+    const view2 = renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: false }));
+    expect(mockFetchPerpsMarkets).toHaveBeenCalledTimes(1);
+    selectPerpsConfig.mockReturnValue(null);
+    await act(async () => {
+      resolvePerpsNull({ markets: [{ coin: 'BTC', markPx: '95000' }] });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().markets).toEqual([]);
+    view2.unmount();
+
+    // 3. Locking wallet while Perps and Predictions quote fetches are in flight discards both responses.
+    selectPerpsConfig.mockReturnValue({ apiUrl: 'https://perps.example' });
+    selectPredictionsConfig.mockReturnValue({
+      venue: 'hyperliquid-hip4',
+      apiUrl: 'https://pred.example',
+      wsBaseUrl: 'wss://pred.example/ws'
+    });
+    let resolvePerpsLock!: (val: { markets: unknown[] }) => void;
+    let resolvePredLock!: (val: { outcomes: unknown[]; groups: unknown[] }) => void;
+    mockFetchPerpsMarkets.mockImplementationOnce(() => new Promise(res => (resolvePerpsLock = res)));
+    mockFetchPredMarkets.mockImplementationOnce(() => new Promise(res => (resolvePredLock = res)));
+    renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true }));
+    expect(mockFetchPerpsMarkets).toHaveBeenCalledTimes(2);
+    expect(mockFetchPredMarkets).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      useWalletStore.setState({ status: WalletStatus.Locked });
+      resolvePerpsLock({ markets: [{ coin: 'ETH', markPx: '3200' }] });
+      resolvePredLock({ outcomes: [{ outcomeId: 77, title: 'Locked Outcome' }], groups: [] });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().markets).toEqual([]);
+    expect(usePredictionsStore.getState().markets).toEqual([]);
+
+    // 4. Starting locked never initiates Perps/Predictions REST fetches.
+    renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true }));
+    await Promise.resolve();
+    expect(mockFetchPerpsMarkets).toHaveBeenCalledTimes(2);
+    expect(mockFetchPredMarkets).toHaveBeenCalledTimes(1);
   });
 });
