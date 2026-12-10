@@ -28,6 +28,19 @@ describe('alerts persisted store', () => {
     useAlertsStore.getState().reset();
   });
 
+  it('restores the pending deletion for an opted-out device after restart', async () => {
+    const deviceId = 'dev_pending_cleanup';
+    useAlertsStore.getState().setRemoteSyncState({ deviceId, pendingUnregisterDeviceId: deviceId });
+    await flushAlertsPersistence();
+    useAlertsStore.getState().reset();
+    await useAlertsStore.getState().hydrate();
+    expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+      profileRegistered: false,
+      deviceId,
+      pendingUnregisterDeviceId: deviceId
+    });
+  });
+
   it('isolates rules and inbox items per (account, network) scope and enforces 50-rule / 100-inbox caps', async () => {
     const scopeA = buildAlertScopeKey('pk_a', 'testnet');
     const scopeB = buildAlertScopeKey('pk_b', 'testnet');

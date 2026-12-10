@@ -35,6 +35,7 @@ export interface AlertsRemoteSyncState {
   profileRegistered: boolean;
   registeredAccountPublicKey?: string;
   deviceId?: string;
+  pendingUnregisterDeviceId?: string;
   pushTokenHash?: string;
   lastSyncedPrivacyMode?: AlertPrivacyMode;
   lastSyncedQuietHoursJson?: string;
@@ -342,6 +343,9 @@ function normalizePersistedPayload(raw: unknown): ReturnType<typeof createInitia
             ? { registeredAccountPublicKey: data.remoteSyncState.registeredAccountPublicKey }
             : {}),
           ...(typeof data.remoteSyncState.deviceId === 'string' ? { deviceId: data.remoteSyncState.deviceId } : {}),
+          ...(typeof data.remoteSyncState.pendingUnregisterDeviceId === 'string'
+            ? { pendingUnregisterDeviceId: data.remoteSyncState.pendingUnregisterDeviceId }
+            : {}),
           ...(typeof data.remoteSyncState.pushTokenHash === 'string'
             ? { pushTokenHash: data.remoteSyncState.pushTokenHash }
             : {}),
@@ -390,8 +394,8 @@ export const useAlertsStore = create<AlertsStoreState>()(
         const normalized = normalizePersistedPayload(rawStored);
         const hasExplicitPendingMismatch = Boolean(
           rawStored &&
-            typeof rawStored === 'object' &&
-            Object.prototype.hasOwnProperty.call(rawStored, 'pendingMismatchAccount')
+          typeof rawStored === 'object' &&
+          Object.prototype.hasOwnProperty.call(rawStored, 'pendingMismatchAccount')
         );
         set(state => ({
           ...normalized,
