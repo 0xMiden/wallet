@@ -160,11 +160,16 @@ jest.mock('components/Navigator', () => {
 let mockRealSwapDisplays = false;
 let mockRealSwapAmounts = false;
 let mockLastSwapOfferChange: ((amount: string) => void) | undefined;
+const mockCommittedSwapAmounts = jest.fn();
 jest.mock('./SwapAmounts', () => {
   const { AmountInput } = jest.requireActual<typeof import('components/AmountInput')>('components/AmountInput');
   return {
     SwapAmounts: (props: import('./SwapAmounts').SwapAmountsProps) => {
       mockLastSwapOfferChange = props.onOfferAmountChange;
+      const { offerAmount, requestAmount, requestToken } = props;
+      React.useLayoutEffect(() => {
+        mockCommittedSwapAmounts(requestToken.symbol, offerAmount, requestAmount);
+      }, [offerAmount, requestAmount, requestToken.symbol]);
       return (
         <div data-testid="swap-amounts">
           {mockRealSwapAmounts &&
@@ -3932,6 +3937,55 @@ it('ignores saved Command payAmount and autoReview when mounted on /swap?to=<tok
   expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
   expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
   expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+});
+
+it('cancels a queued Swap Review when a Markets link replaces its pair', () => {
+  mockRealNavigator = true;
+  jest.useFakeTimers();
+  try {
+    const { rerender } = render(<SwapFlow />);
+    setOffer('10');
+    expect(screen.getByTestId('sa-can-proceed')).toHaveTextContent('true');
+
+    fireEvent.click(screen.getByTestId('sa-confirm'));
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+
+    mockSearch = '?to=faucet-C';
+    mockHistoryPosition = 2;
+    rerender(<SwapFlow />);
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+    expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
+
+    act(() => jest.advanceTimersByTime(0));
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('keeps the receive amount blank when a deferred Markets link follows pay entry', async () => {
+  mockRealNavigator = true;
+  mockWalletState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+  const { rerender } = render(<SwapFlow />);
+
+  setOffer('10');
+  fireEvent.click(screen.getByTestId('sa-confirm'));
+  await screen.findByTestId('rs-back');
+  expect(screen.getByTestId('rs-request-amount')).toHaveTextContent(/^5$/);
+  await act(async () => fireEvent.click(screen.getByTestId('rs-submit')));
+  expect(screen.getByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 2;
+  rerender(<SwapFlow />);
+  expect(screen.getByTestId('rs-request-amount')).toHaveTextContent(/^5$/);
+  mockCommittedSwapAmounts.mockClear();
+
+  fireEvent.click(screen.getByRole('button', { name: 'cancel-limit' }));
+  await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  expect(mockCommittedSwapAmounts).not.toHaveBeenCalledWith('CCC', '', '5');
+  expect(screen.getByTestId('sa-request-amount')).toBeEmptyDOMElement();
 });
 
 it('pops ReviewSwap and resets requestEdited and submitWarning when /swap?to=<token> arrives while mounted', async () => {
