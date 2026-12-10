@@ -193,6 +193,22 @@ describe('MobileBackBridge', () => {
     expect(goBackMock).not.toHaveBeenCalled();
   });
 
+  it('on a cold-opened /perps/recovery: replaces to /settings/advanced', () => {
+    const { handler } = renderAt('/perps/recovery', 0);
+
+    expect(handler()).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith('/settings/advanced', HistoryAction.Replace);
+    expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('on a pushed /perps/recovery with history: calls goBack', () => {
+    const { handler } = renderAt('/perps/recovery', 2);
+
+    expect(handler()).toBe(true);
+    expect(goBackMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
   it('on a pushed /predictions/recovery with history: calls goBack', () => {
     const { handler } = renderAt('/predictions/recovery', 2);
 

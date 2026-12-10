@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { scanNextPerpsBurnerBatch, scanPerpsBurners } from 'lib/perps/recovery/scanner';
 import { usePerpsStore } from 'lib/perps/store';
+import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsRecovery } from '../PerpsRecovery';
 
@@ -12,7 +13,13 @@ jest.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-jest.mock('lib/woozie', () => ({ goBack: jest.fn() }));
+let mockHistoryPosition = 1;
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/perps/recovery', historyPosition: mockHistoryPosition }),
+  goBack: jest.fn(),
+  navigate: jest.fn()
+}));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 
 jest.mock('lib/perps/recovery/scanner', () => ({
@@ -49,6 +56,7 @@ jest.mock('../usePerpsRuntime', () => ({
 describe('PerpsRecovery', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockHistoryPosition = 1;
     mockAccountPublicKey = 'mid1acct';
     usePerpsStore.setState({ burners: [], hasRestoredBurners: false });
     mockPerpsPreviewBurnerAddresses.mockResolvedValue([
@@ -402,5 +410,21 @@ describe('PerpsRecovery', () => {
     });
     expect(screen.getByRole('alert')).toHaveTextContent('perpsRecoveryFailed');
     expect(screen.getByTestId('perps-recovery-run-scan')).not.toBeDisabled();
+  });
+
+  it('falls back to /settings/advanced on cold-open back and uses goBack when history exists', () => {
+    mockHistoryPosition = 0;
+    const coldView = render(<PerpsRecovery />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenCalledWith('/settings/advanced', HistoryAction.Replace);
+    expect(goBack).not.toHaveBeenCalled();
+    coldView.unmount();
+
+    jest.clearAllMocks();
+    mockHistoryPosition = 2;
+    render(<PerpsRecovery />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(goBack).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

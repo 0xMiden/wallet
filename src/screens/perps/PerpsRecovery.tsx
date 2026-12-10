@@ -3,6 +3,7 @@ import React, { FC, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Button, ButtonVariant, Card, ErrorLine } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -15,7 +16,6 @@ import {
 } from 'lib/perps/recovery/scanner';
 import { buildWalletPerpsSigner } from 'lib/perps/signing';
 import { usePerpsStore } from 'lib/perps/store';
-import { goBack } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
 
 import { formatBurnerIndexBadge } from './formatters';
@@ -25,6 +25,7 @@ const PREVIEW_BATCH_SIZE = 20;
 
 export const PerpsRecovery: FC = () => {
   const { t } = useTranslation();
+  const handleBack = useBackWithFallback('/settings/advanced');
   const { accountPublicKey, infoClient, refreshSnapshot } = usePerpsRuntime();
   const hydrateBurners = usePerpsStore(state => state.hydrateBurners);
   const setHasRestoredBurners = usePerpsStore(state => state.setHasRestoredBurners);
@@ -187,7 +188,7 @@ export const PerpsRecovery: FC = () => {
   };
 
   return (
-    <SubPageLayout data-testid="perps-recovery" title={t('perpsRecoveryTitle')} onBack={goBack}>
+    <SubPageLayout data-testid="perps-recovery" title={t('perpsRecoveryTitle')} onBack={handleBack}>
       <p className="text-body-sm text-muted">{t('perpsRecoveryDescription')}</p>
 
       <div className="flex flex-col gap-2">

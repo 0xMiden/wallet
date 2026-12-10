@@ -15,6 +15,7 @@ const COLD_FALLBACK_PARENTS: ReadonlyArray<readonly [prefix: string, parent: str
   ['/markets/', '/markets'],
   ['/predictions/recovery', '/settings/advanced'],
   ['/predictions/', '/markets/predictions'],
+  ['/perps/recovery', '/settings/advanced'],
   ['/perps/', '/markets/perps'],
   ['/activity/', '/history'],
   ['/history-details/', '/history']
