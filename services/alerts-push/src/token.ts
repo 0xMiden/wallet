@@ -1,4 +1,4 @@
-import { fromBase64Url, timingSafeEqualBytes, toBase64Url } from './encoding';
+import { fromBase64Url, toBase64Url } from './encoding';
 
 export const TOKEN_TTL_SEC = 15 * 60;
 
@@ -64,16 +64,19 @@ export async function verifyAccessToken(
   }
 
   const key = await importHmacKey(secret);
-  const expectedSig = new Uint8Array(
-    await crypto.subtle.sign('HMAC', key, encoder.encode(`${headerB64}.${payloadB64}`))
-  );
   let actualSig: Uint8Array;
   try {
     actualSig = fromBase64Url(sigB64);
   } catch {
     return null;
   }
-  if (!timingSafeEqualBytes(expectedSig, actualSig)) return null;
+  const valid = await crypto.subtle.verify(
+    'HMAC',
+    key,
+    actualSig,
+    encoder.encode(`${headerB64}.${payloadB64}`)
+  );
+  if (!valid) return null;
 
   if (!claims || typeof claims !== 'object') return null;
   const c = claims as Partial<JwtClaims>;

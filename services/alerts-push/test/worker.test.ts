@@ -270,6 +270,11 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const staleDeleteAttempt = await req('DELETE', '/v1/profile', undefined, login1.accessToken);
     expect(staleDeleteAttempt.status).toBe(401);
     expect(staleDeleteAttempt.json.error).toBe('stale_generation');
+    const tamperedSigToken = `${login2.accessToken.slice(0, -4)}AAAA`;
+    expect((await req('GET', '/v1/inbox?deviceId=dev_new_gen', undefined, tamperedSigToken)).status).toBe(401);
+    const shortSigToken = `${login2.accessToken.split('.').slice(0, 2).join('.')}.abcd`;
+    expect((await req('GET', '/v1/inbox?deviceId=dev_new_gen', undefined, shortSigToken)).status).toBe(401);
+    expect((await req('GET', '/v1/inbox?deviceId=dev_new_gen', undefined, 'not-a-jwt')).status).toBe(401);
     const survivingDevices = d1.db
       .prepare('SELECT COUNT(*) AS cnt FROM devices WHERE profile_id = ?')
       .get(login2.profileId) as { cnt: number };
