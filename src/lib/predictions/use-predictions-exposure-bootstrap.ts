@@ -6,7 +6,7 @@ import * as Repo from 'lib/miden/repo';
 import { tryAcquireUserRoleSlot } from 'lib/perps/user-role-rate-limiter';
 import { PREDICTIONS_DUST_EXPOSURE_USD } from 'lib/predictions/config';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
-import { usePredictionsStore } from 'lib/predictions/store';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
 import type {
   PerpsUserRole,
   PredictionBurnerAccountSnapshot,
@@ -327,12 +327,18 @@ export function usePredictionsExposureBootstrap(
 
       if (isAttemptStale()) return;
       let shouldRetry = false;
+      let waitingForPrefs = false;
       try {
         await usePredictionsStore.getState().hydratePrefs({
           accountPublicKey,
           networkScope: snapshot.network ?? apiUrl
         });
         if (isAttemptStale()) return;
+        const prefsScopeKey = buildPredictionsPrefsStorageKey(accountPublicKey, snapshot.network ?? apiUrl);
+        if (usePredictionsStore.getState().prefsHydratedScopeKey !== prefsScopeKey) {
+          waitingForPrefs = true;
+          return;
+        }
 
         const activeTransfers = await syncActivePredictionsTransfers(accountPublicKey, attemptEpoch);
         if (isAttemptStale()) return;
@@ -485,7 +491,9 @@ export function usePredictionsExposureBootstrap(
         shouldRetry = !isAttemptStale();
       } finally {
         if (!isAttemptStale()) {
-          if (shouldRetry && attempt < MAX_BOOTSTRAP_RETRIES) {
+          if (waitingForPrefs) {
+            usePredictionsStore.getState().setExposureChecking(true);
+          } else if (shouldRetry && attempt < MAX_BOOTSTRAP_RETRIES) {
             scheduleRetry();
           } else {
             usePredictionsStore.getState().setExposureChecking(false);
