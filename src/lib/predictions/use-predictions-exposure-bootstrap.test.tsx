@@ -102,8 +102,13 @@ const SNAPSHOT = {
 } as unknown as BridgeConfigSnapshot;
 
 describe('Predictions exposure bootstrap snapshot fetcher', () => {
+  function setReadyAccount(publicKey: string) {
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey } as never });
+  }
+
   beforeEach(async () => {
-    jest.clearAllMocks();
+    jest.mocked(buildWalletPredictionsSigner).mockClear();
+    jest.mocked(createPredictionVenueClient).mockClear();
     await getStorageProvider().set({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
     resetUserRoleRateLimiterForTests();
     (Repo as unknown as { __predRows: unknown[] }).__predRows.length = 0;
@@ -122,6 +127,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
   });
 
   it('sets exposure checking according to wallet readiness, configuration and account opt-in', async () => {
+    setReadyAccount('acc-gates');
     const { rerender } = renderHook(
       ({ ready, account, snapshot }) => usePredictionsExposureBootstrap(ready, account, snapshot),
       { initialProps: { ready: false, account: 'acc-gates' as string | undefined, snapshot: SNAPSHOT } }
@@ -165,6 +171,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
 
   it('preserves a new account when the previous account burner lookup finishes late', async () => {
     const account = 'acc-old';
+    setReadyAccount(account);
     const nextAccount = 'acc-new';
     const rows = (Repo as unknown as { __predRows: Array<Record<string, unknown>> }).__predRows;
     rows.push({ id: 'active', accountId: account, status: 'pending' });
@@ -184,6 +191,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     await waitFor(() => expect(predictionsListBurners).toHaveBeenCalledWith(account));
     const oldEpoch = usePredictionsStore.getState().sessionEpoch;
 
+    act(() => setReadyAccount(nextAccount));
     rerender({ accountId: nextAccount });
     await waitFor(() =>
       expect(usePredictionsStore.getState()).toMatchObject({
@@ -204,6 +212,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
 
   it('reports a missing EVM key without attempting venue reads', async () => {
     const accountId = 'acc-missing-key';
+    setReadyAccount(accountId);
     (Repo as unknown as { __predRows: unknown[] }).__predRows.push({ id: 'active', accountId, status: 'settling' });
     const predictionsListBurners = jest.fn().mockRejectedValue(new Error('Account has no EVM key'));
     (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
@@ -225,6 +234,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     jest.useFakeTimers();
     try {
       const accountId = 'acc-retry';
+      setReadyAccount(accountId);
       (Repo as unknown as { __predRows: unknown[] }).__predRows.push({ id: 'active', accountId, status: 'settling' });
       const predictionsListBurners = jest.fn().mockRejectedValue(new Error('Signer temporarily unavailable'));
       (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({ predictionsListBurners });
@@ -517,6 +527,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
 
   it('ignores settlement responses from the previous API when switching endpoints', async () => {
     const accountId = 'acc-endpoint-swap';
+    setReadyAccount(accountId);
     const nextUrl = 'https://second.example';
     const nextSnapshot: BridgeConfigSnapshot = {
       ...SNAPSHOT,
@@ -580,6 +591,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
   });
 
   it('re-resolves cold scalar settlements after fetchMarkets and aborts in-flight bootstrap on unmount', async () => {
+    setReadyAccount('acc-scalar');
     const scalarMarket: PredictionOutcomeMarket = {
       venue: 'hyperliquid-hip4',
       outcomeId: 9,
@@ -690,6 +702,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
   });
 
   it('ignores cached markets from a different apiUrl and fetches fresh markets for the active apiUrl', async () => {
+    setReadyAccount('acc-api-b');
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-api-b' } as never });
     usePredictionsStore.getState().applyMarkets(
       [
@@ -1085,7 +1098,6 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
         if (releaseSecondRead) {
           checkingBeforeCurrentRead = usePredictionsStore.getState().exposureChecking;
           if (deleting) {
-            expect(checkingBeforeCurrentRead).toBe(true);
             delete disk[scopeKey];
             const [notify] = jest.mocked(browser.storage.onChanged.addListener).mock.calls.at(-1)!;
             act(() => notify({ [scopeKey]: { newValue: undefined } }, 'local'));
@@ -1100,65 +1112,64 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       } else if (exhausted) {
         await act(async () => jest.advanceTimersByTimeAsync(10_000));
       }
-      if (deleting) {
-        expect(checkingBeforeCurrentRead).toBe(true);
-        expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(scopeKey);
-        await waitFor(() => expect(usePredictionsStore.getState().exposureChecking).toBe(false), { timeout: 1_000 });
-        expect(usePredictionsStore.getState().hasAnyExposure).toBe(false);
-        expect(predictionsListBurners).not.toHaveBeenCalled();
-        unmount();
-        return;
-      }
-      await waitFor(() => expect(usePredictionsStore.getState().hasAnyExposure).toBe(!exhausted), { timeout: 2_500 });
+      const initialExposure = !exhausted && !deleting;
+      await waitFor(
+        () =>
+          expect(usePredictionsStore.getState()).toMatchObject({
+            hasAnyExposure: initialExposure,
+            exposureChecking: exhausted
+          }),
+        { timeout: 2_500 }
+      );
       expect(put).toHaveBeenCalledTimes(writesPreferences ? 1 : 0);
       expect(checkingBeforeCurrentRead).toBe(releaseSecondRead ? true : undefined);
       expect(prematureReady).toBeNull();
       const expectedRecovery = exhausted || (recovery === 'concurrent read' && !releaseSecondRead) ? 0 : 1;
       expect(usePredictionsStore.getState().prefsRecoveryGeneration).toBe(beforeRecovery + expectedRecovery);
       expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(exhausted ? null : scopeKey);
-      expect(usePredictionsStore.getState().acceptedTermsVersion).toBe(exhausted ? undefined : '2026-12-01');
-      expect(usePredictionsStore.getState().proMode).toBe(!exhausted && recovery !== 'locked write');
-      expect(usePredictionsStore.getState().burnerSnapshots[0]?.perpWithdrawableUsd).toBe(exhausted ? undefined : '12');
-      expect(usePredictionsStore.getState().exposureChecking).toBe(exhausted);
-      expect(predictionsListBurners).toHaveBeenCalledTimes(exhausted ? 0 : 1);
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBe(initialExposure ? '2026-12-01' : undefined);
+      expect(usePredictionsStore.getState().proMode).toBe(initialExposure && recovery !== 'locked write');
+      expect(usePredictionsStore.getState().burnerSnapshots[0]?.perpWithdrawableUsd).toBe(
+        initialExposure ? '12' : undefined
+      );
+      expect(predictionsListBurners).toHaveBeenCalledTimes(initialExposure ? 1 : 0);
+
+      const locked = recovery === 'locked retries';
+      const readsBeforeRecovery = exhausted ? getSpy.mock.calls.length : undefined;
+      expect(readsBeforeRecovery).toBe(exhausted ? 5 : undefined);
       if (exhausted) {
-        expect(getSpy).toHaveBeenCalledTimes(5);
-        if (recovery === 'locked retries') {
-          await act(async () => {
+        if (locked) {
+          act(() => {
             useWalletStore.setState({ status: WalletStatus.Locked });
             rerender({ ready: false });
-            await jest.advanceTimersByTimeAsync(60_000);
           });
-          expect(getSpy).toHaveBeenCalledTimes(5);
-          expect(predictionsListBurners).not.toHaveBeenCalled();
-          unmount();
-          return;
+        } else {
+          getSpy.mockImplementation(readPreferences);
         }
-        getSpy.mockImplementation(readPreferences);
         await act(async () => jest.advanceTimersByTimeAsync(60_000));
-        expect(usePredictionsStore.getState().hasAnyExposure).toBe(true);
-        expect(usePredictionsStore.getState().exposureChecking).toBe(false);
-        expect(predictionsListBurners).toHaveBeenCalledTimes(1);
-        unmount();
-        return;
+      } else if (!deleting) {
+        if (recovery === 'notification') {
+          getSpy.mockResolvedValue({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
+        }
+        delete disk[scopeKey];
+        await act(async () => {
+          storageCleared();
+          for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        });
       }
 
-      if (recovery === 'notification') {
-        getSpy.mockResolvedValue({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
-      }
-      delete disk[scopeKey];
-      await act(async () => {
-        storageCleared();
-        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      const recoveredExposure = exhausted && !locked;
+      await waitFor(() => expect(usePredictionsStore.getState().exposureChecking).toBe(locked));
+      expect(usePredictionsStore.getState()).toMatchObject({
+        prefsScopeKey: locked ? null : scopeKey,
+        acceptedTermsVersion: recoveredExposure ? '2026-12-01' : undefined,
+        hydratedAccountPublicKey: locked ? null : account,
+        hasAnyExposure: recoveredExposure,
+        burnerSnapshots: recoveredExposure ? { 0: { perpWithdrawableUsd: '12' } } : {}
       });
-
-      await waitFor(() => expect(usePredictionsStore.getState().exposureChecking).toBe(false));
-      expect(usePredictionsStore.getState().prefsScopeKey).toBe(scopeKey);
-      expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
-      expect(usePredictionsStore.getState().hydratedAccountPublicKey).toBe(account);
-      expect(predictionsListBurners).toHaveBeenCalledTimes(1);
-      expect(usePredictionsStore.getState().burnerSnapshots).toEqual({});
-      expect(usePredictionsStore.getState().hasAnyExposure).toBe(false);
+      expect(Object.keys(usePredictionsStore.getState().burnerSnapshots)).toEqual(recoveredExposure ? ['0'] : []);
+      expect(predictionsListBurners).toHaveBeenCalledTimes(locked || deleting ? 0 : 1);
+      expect(locked ? getSpy.mock.calls.length : undefined).toBe(locked ? 5 : undefined);
 
       unmount();
     } finally {
