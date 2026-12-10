@@ -132,6 +132,20 @@ describe('markets watchlist store', () => {
     expect(stored[key]).toMatchObject({ migratedPredictions: false, removedLegacyKeys: ['predictions:82'] });
   });
 
+  it('leaves migration pending when a previously persisted watchlist disappears without a notification', async () => {
+    const accountPublicKey = 'acct-default';
+    const networkScope = getEffectiveNetworkName();
+    const key = buildWatchlistStorageKey(accountPublicKey, networkScope);
+    const legacyKey = `${PREDICTIONS_PREFS_STORAGE_KEY}:${accountPublicKey}:${networkScope}`;
+    const provider = getStorageProvider();
+    await provider.set({ [legacyKey]: { watchlist: [81] } });
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey, networkScope });
+    expect((await provider.get([key]))[key]).toMatchObject({ migratedPredictions: true });
+    await provider.remove([key]);
+    await useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'BTC');
+    expect((await provider.get([key]))[key]).toMatchObject({ migratedPredictions: false });
+  });
+
   it('does not replace a committed watchlist change with a stale listener-retry read', async () => {
     const networkScope = getEffectiveNetworkName();
     const accountPublicKey = 'acct-default';
