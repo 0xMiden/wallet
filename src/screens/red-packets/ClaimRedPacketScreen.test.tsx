@@ -1,7 +1,7 @@
 /* eslint-disable import/first */
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
@@ -134,6 +134,55 @@ describe('ClaimRedPacketScreen', () => {
 
     fireEvent.click(screen.getByText('redPacketsBackToList:{}'));
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
+  });
+
+  it('shows the claim action again after editing a successfully queued link', async () => {
+    acceptClaimLink(LINK);
+    mockQueueClaim.mockResolvedValueOnce({ txId: 'claim-tx-1', packId: 'pack-1' });
+    render(<ClaimRedPacketScreen />);
+
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    expect(await screen.findByTestId('claim-red-packet-success')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('claim-link-input'), { target: { value: claimLink(101) } });
+    expect(screen.queryByTestId('claim-red-packet-success')).not.toBeInTheDocument();
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeEnabled();
+  });
+
+  it('forwards the parsed display symbol and decimals to claim history', async () => {
+    acceptClaimLink(LINK);
+    mockQueueClaim.mockResolvedValueOnce({ txId: 'claim-tx-1', packId: 'pack-1' });
+    render(<ClaimRedPacketScreen />);
+
+    expect(screen.getByTestId('claim-envelope-preview')).toHaveTextContent('3 USDCx');
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    await screen.findByTestId('claim-red-packet-success');
+
+    expect(mockQueueClaim).toHaveBeenCalledWith(expect.objectContaining({ displaySymbol: 'USDCx', displayDecimals: 6 }));
+  });
+
+  it('keeps a newer pending link when an earlier UI submission finishes', async () => {
+    const result = { txId: 'claim-tx-1', packId: 'pack-1' };
+    let finishClaim!: (value: typeof result) => void;
+    mockQueueClaim.mockReturnValueOnce(
+      new Promise<typeof result>(resolve => {
+        finishClaim = resolve;
+      })
+    );
+    acceptClaimLink(LINK);
+    render(<ClaimRedPacketScreen />);
+
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    const nextLink = claimLink(101);
+    act(() => {
+      acceptClaimLink(nextLink);
+    });
+    expect(screen.getByTestId('claim-link-input')).toHaveValue(nextLink);
+
+    await act(async () => {
+      finishClaim(result);
+    });
+    expect(getPendingClaimLink()?.url).toBe(nextLink);
   });
 
   it('redacts claim URLs on generic errors and enforces valid link before submission', async () => {
