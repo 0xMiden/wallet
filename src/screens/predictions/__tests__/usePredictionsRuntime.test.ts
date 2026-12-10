@@ -3,6 +3,7 @@ import React, { StrictMode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { deterministicNotificationId } from 'lib/alerts/engine';
 import { usePredictionsStore } from 'lib/predictions/store';
 
 import { usePredictionsRuntime } from '../usePredictionsRuntime';
@@ -253,7 +254,7 @@ describe('usePredictionsRuntime', () => {
     const [address, cursor] = mockFetchUserFillsByTime.mock.calls[0]! as [string, number];
     expect(mockShowNotification).toHaveBeenCalledTimes(1);
     expect(mockShowNotification).toHaveBeenCalledWith(
-      301,
+      deterministicNotificationId('predictions:settled:101') % 1_000_000_000,
       expect.any(String),
       expect.any(String),
       '/predictions/event/101'
@@ -268,7 +269,7 @@ describe('usePredictionsRuntime', () => {
     expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, cursor, undefined, expect.any(AbortSignal));
     expect(mockShowNotification).toHaveBeenCalledTimes(2);
     expect(mockShowNotification).toHaveBeenLastCalledWith(
-      32,
+      deterministicNotificationId('predictions:fill:22:101') % 1_000_000_000,
       expect.any(String),
       expect.any(String),
       '/predictions/event/101'
