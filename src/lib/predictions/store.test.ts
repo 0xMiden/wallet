@@ -511,7 +511,9 @@ describe('Predictions Zustand store', () => {
       const hydratePromise = isolatedRace
         .getState()
         .hydratePrefs({ accountPublicKey: 'AcctExtRace', networkScope: 'testnet' });
-      await Promise.resolve();
+      for (let i = 0; i < 6 && (!isolatedListener || raceStorage.local.get.mock.calls.length === 0); i += 1) {
+        await Promise.resolve();
+      }
       expect(isolatedListener).not.toBeNull();
 
       isolatedListener!(
@@ -816,6 +818,91 @@ describe('Predictions Zustand store', () => {
         acceptedTermsVersion: 'v-persist-keep',
         hasRestoredBurners: true
       });
+    });
+
+    // 8. hydratePrefs() awaits extension storage.onChanged listener attachment BEFORE calling storage.get() and retries after transient listener setup error.
+    await jest.isolateModulesAsync(async () => {
+      let isExt = false;
+      let failStorageOnce = true;
+      let holdSecondGet = false;
+      const events: string[] = [];
+      let attachedListener:
+        | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+        | null = null;
+      let releaseSecondGet!: (val: Record<string, unknown>) => void;
+      const deferredExtStorage = {
+        local: {
+          get: jest.fn(() => {
+            events.push('get');
+            if (holdSecondGet) {
+              holdSecondGet = false;
+              return new Promise<Record<string, unknown>>(resolve => {
+                releaseSecondGet = resolve;
+              });
+            }
+            return Promise.resolve({});
+          }),
+          set: jest.fn(async (_items: Record<string, unknown>) => undefined),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(
+            (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+              events.push('addListener');
+              attachedListener = fn;
+            }
+          ),
+          removeListener: jest.fn()
+        }
+      };
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => isExt
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => deferredExtStorage.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          get storage() {
+            if (failStorageOnce) {
+              failStorageOnce = false;
+              throw new Error('transient storage attach error');
+            }
+            return deferredExtStorage;
+          },
+          runtime: { id: 'ext-deferred-pred', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      const { usePredictionsStore: deferredPred, buildPredictionsPrefsStorageKey: buildWaitKey } =
+        await import('./store');
+      isExt = true;
+      await deferredPred.getState().hydratePrefs({ accountPublicKey: 'AcctExtFail', networkScope: 'mainnet' });
+      expect(events).toEqual(['get']);
+      expect(attachedListener).toBeNull();
+
+      events.length = 0;
+      deferredPred.getState().resetOnLock();
+      holdSecondGet = true;
+      const scopeKey = buildWaitKey('AcctExtWait', 'mainnet');
+      const hydratePending = deferredPred
+        .getState()
+        .hydratePrefs({ accountPublicKey: 'AcctExtWait', networkScope: 'mainnet' });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(events).toEqual(['addListener', 'get']);
+      expect(attachedListener).not.toBeNull();
+
+      attachedListener!({ [scopeKey]: { newValue: { proMode: true, acceptedTermsVersion: 'v-pred-cross' } } }, 'local');
+      releaseSecondGet({ [scopeKey]: { proMode: false, acceptedTermsVersion: 'v-pred-stale' } });
+      await hydratePending;
+      expect(deferredPred.getState()).toMatchObject({
+        prefsHydratedScopeKey: scopeKey,
+        proMode: true,
+        acceptedTermsVersion: 'v-pred-cross'
+      });
+      expect(deferredExtStorage.onChanged.addListener).toHaveBeenCalledTimes(1);
     });
   });
 });

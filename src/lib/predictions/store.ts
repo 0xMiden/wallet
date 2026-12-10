@@ -214,6 +214,63 @@ function isPredictionsWalletScopeDisallowed(): boolean {
 let activePrefsEpoch = 0;
 let activePrefsMutationSeq = 0;
 let prefsDiskHydratedScopeKey: string | null = null;
+let extensionStorageListenerAttached = false;
+let extensionStorageListenerPromise: Promise<void> | null = null;
+
+function ensureExtensionStorageListener(): Promise<void> | undefined {
+  if (extensionStorageListenerAttached || !isExtension()) return undefined;
+  if (extensionStorageListenerPromise) return extensionStorageListenerPromise;
+
+  extensionStorageListenerPromise = import('webextension-polyfill')
+    .then(browserModule => {
+      const browser = browserModule.default ?? browserModule;
+      const onChanged = browser?.storage?.onChanged;
+      if (onChanged && typeof onChanged.addListener === 'function' && !extensionStorageListenerAttached) {
+        onChanged.addListener((changes, areaName) => {
+          if (areaName !== 'local' || isPredictionsWalletScopeDisallowed()) return;
+          const currentKey = usePredictionsStore.getState().prefsScopeKey;
+          if (!currentKey || !(currentKey in changes)) return;
+          activePrefsMutationSeq += 1;
+          const sync = getScopePrefSync(currentKey);
+          sync.onChangedSeq += 1;
+          const change = changes[currentKey];
+          if (change?.newValue === undefined) {
+            sync.writeEpoch += 1;
+            sync.dirtyPrefKeys.clear();
+            sync.pendingPatch = {};
+            sync.lastMutatedSeq = {};
+            prefsDiskHydratedScopeKey = currentKey;
+            usePredictionsStore.setState({
+              prefsHydratedScopeKey: currentKey,
+              ...DEFAULT_PREFS
+            });
+            return;
+          }
+          const source = isRecord(change.newValue) ? normalizePredictionsPrefs(change.newValue) : { ...DEFAULT_PREFS };
+          const patch: Partial<PredictionsPersistedPrefs> = {};
+          for (const key of PREF_KEYS) {
+            if (!sync.dirtyPrefKeys.has(key)) {
+              assignPrefField(patch, source, key);
+            }
+          }
+          prefsDiskHydratedScopeKey = currentKey;
+          usePredictionsStore.setState({
+            prefsHydratedScopeKey: currentKey,
+            ...patch
+          });
+        });
+      }
+      if (browser?.storage) {
+        extensionStorageListenerAttached = true;
+      }
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      extensionStorageListenerPromise = null;
+    });
+
+  return extensionStorageListenerPromise;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -319,6 +376,7 @@ function mutateAndPersistPrefs(
   patch: Partial<PredictionsStoreState> | ((state: PredictionsStoreState) => Partial<PredictionsStoreState>)
 ): void {
   if (isPredictionsWalletScopeDisallowed()) return;
+  void ensureExtensionStorageListener();
   set(patch);
   activePrefsMutationSeq += 1;
   const state = get();
@@ -485,6 +543,17 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         set({ prefsScopeKey: scopeKey });
       }
       const startEpoch = activePrefsEpoch;
+      const attachPromise = ensureExtensionStorageListener();
+      if (attachPromise) {
+        await attachPromise;
+        if (
+          activePrefsEpoch !== startEpoch ||
+          get().prefsScopeKey !== scopeKey ||
+          isPredictionsWalletScopeDisallowed()
+        ) {
+          return;
+        }
+      }
       const sync = getScopePrefSync(scopeKey);
       if (sync.dirtyPrefKeys.size > 0) {
         await sync.writeChain;
@@ -794,42 +863,4 @@ onStorageCleared(() => {
   usePredictionsStore.getState().resetOnLock();
 });
 
-if (isExtension()) {
-  void import('webextension-polyfill')
-    .then(({ default: browser }) => {
-      browser.storage.onChanged.addListener((changes, areaName) => {
-        if (areaName !== 'local' || isPredictionsWalletScopeDisallowed()) return;
-        const currentKey = usePredictionsStore.getState().prefsScopeKey;
-        if (!currentKey || !(currentKey in changes)) return;
-        activePrefsMutationSeq += 1;
-        const sync = getScopePrefSync(currentKey);
-        sync.onChangedSeq += 1;
-        const change = changes[currentKey];
-        if (change?.newValue === undefined) {
-          sync.writeEpoch += 1;
-          sync.dirtyPrefKeys.clear();
-          sync.pendingPatch = {};
-          sync.lastMutatedSeq = {};
-          prefsDiskHydratedScopeKey = currentKey;
-          usePredictionsStore.setState({
-            prefsHydratedScopeKey: currentKey,
-            ...DEFAULT_PREFS
-          });
-          return;
-        }
-        const source = isRecord(change.newValue) ? normalizePredictionsPrefs(change.newValue) : { ...DEFAULT_PREFS };
-        const patch: Partial<PredictionsPersistedPrefs> = {};
-        for (const key of PREF_KEYS) {
-          if (!sync.dirtyPrefKeys.has(key)) {
-            assignPrefField(patch, source, key);
-          }
-        }
-        prefsDiskHydratedScopeKey = currentKey;
-        usePredictionsStore.setState({
-          prefsHydratedScopeKey: currentKey,
-          ...patch
-        });
-      });
-    })
-    .catch(() => undefined);
-}
+void ensureExtensionStorageListener();

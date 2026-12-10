@@ -17,7 +17,9 @@ import { navigate } from 'lib/woozie';
 import { WatchlistStarButton } from './WatchlistStarButton';
 
 export function hasForegroundDialog(ownEl: HTMLElement | null): boolean {
-  return Array.from(document.querySelectorAll('[role="dialog"]')).some(dialog => !ownEl || !dialog.contains(ownEl));
+  return Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).some(
+    dialog => !ownEl || !dialog.contains(ownEl)
+  );
 }
 
 export interface MarketsSearchOverlayProps {

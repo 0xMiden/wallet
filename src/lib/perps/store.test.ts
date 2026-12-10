@@ -639,7 +639,7 @@ describe('usePerpsStore', () => {
         slippageBps: 75
       });
 
-      // 5. Disallowed/locked wallet blocks hydratePrefs, mutations, and onChanged listener updates.
+      // 5. Disallowed/locked wallet blocks hydratePrefs, mutations, and onChanged listener updates; locking resets prefs & storage clear stays un-trusted while locked.
       isolatedStore.getState().resetPrefs();
       isolatedWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
       const getCountWhileLocked = mockStorage.local.get.mock.calls.length;
@@ -653,6 +653,112 @@ describe('usePerpsStore', () => {
       expect(mockStorage.local.set.mock.calls.length).toBe(setCountWhileLocked);
       expect(isolatedStore.getState().acceptedTermsVersion).toBeUndefined();
       expect(isolatedStore.getState().prefsHydrated).toBe(false);
+
+      // 6. resetOnLock clears markets; locking wallet clears prefs; storageCleared while locked does NOT trust prefsHydrated.
+      const { storageCleared } = await import('lib/storage-cleared');
+      isolatedWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'acct-lock-clean' } as never
+      });
+      isolatedStore.getState().applyMarkets([{ coin: 'BTC', markPx: '90000' } as never]);
+      isolatedStore.getState().acceptTerms('v-prelock');
+      expect(isolatedStore.getState().markets).toHaveLength(1);
+      isolatedWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
+      expect(isolatedStore.getState().markets).toEqual([]);
+      expect(isolatedStore.getState().acceptedTermsVersion).toBeUndefined();
+      expect(isolatedStore.getState().prefsHydrated).toBe(false);
+
+      storageCleared();
+      expect(isolatedStore.getState().prefsHydrated).toBe(false);
+
+      // Unlocking without hydratePrefs must still read disk instead of trusting defaults after a locked clear.
+      mockStorage.local.get.mockReset();
+      mockStorage.local.get.mockImplementation(async () => ({}));
+      isolatedWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'acct-after-locked-clear' } as never
+      });
+      const getCountBeforeUnlockWrite = mockStorage.local.get.mock.calls.length;
+      mockStorage.local.get.mockResolvedValueOnce({
+        [PERPS_PREFS_STORAGE_KEY]: { acceptedTermsVersion: 'v-survived-clear' }
+      });
+      isolatedStore.getState().setProMode(true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(mockStorage.local.get.mock.calls.length).toBeGreaterThan(getCountBeforeUnlockWrite);
+      expect(mockStorage.local.set.mock.calls.at(-1)?.[0]?.[PERPS_PREFS_STORAGE_KEY]).toMatchObject({
+        proMode: true,
+        acceptedTermsVersion: 'v-survived-clear'
+      });
+
+      // Clearing while Ready & unlocked marks prefsHydrated as ready.
+      isolatedStore.setState({ prefsHydrated: false });
+      storageCleared();
+      expect(isolatedStore.getState().prefsHydrated).toBe(true);
+    });
+
+    // 7. hydratePrefs() awaits extension storage.onChanged listener attachment BEFORE calling storage.get().
+    await jest.isolateModulesAsync(async () => {
+      let isExt = false;
+      const events: string[] = [];
+      let attachedListener:
+        | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+        | null = null;
+      let releaseGet!: (val: Record<string, unknown>) => void;
+      const deferredStorage = {
+        local: {
+          get: jest.fn(() => {
+            events.push('get');
+            return new Promise<Record<string, unknown>>(resolve => {
+              releaseGet = resolve;
+            });
+          }),
+          set: jest.fn(async (_items: Record<string, unknown>) => undefined),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(
+            (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+              events.push('addListener');
+              attachedListener = fn;
+            }
+          ),
+          removeListener: jest.fn()
+        }
+      };
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => isExt
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => deferredStorage.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: deferredStorage,
+          runtime: { id: 'ext-deferred-perps', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      const { usePerpsStore: deferredStore } = await import('./store');
+      deferredStore.getState().resetPrefs();
+      isExt = true;
+      const hydratePending = deferredStore.getState().hydratePrefs();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(events).toEqual(['addListener', 'get']);
+      expect(attachedListener).not.toBeNull();
+
+      attachedListener!(
+        { [PERPS_PREFS_STORAGE_KEY]: { newValue: { proMode: true, acceptedTermsVersion: 'v-cross-tab' } } },
+        'local'
+      );
+      releaseGet({ [PERPS_PREFS_STORAGE_KEY]: { proMode: false, acceptedTermsVersion: 'v-stale' } });
+      await hydratePending;
+      expect(deferredStore.getState()).toMatchObject({
+        prefsHydrated: true,
+        proMode: true,
+        acceptedTermsVersion: 'v-cross-tab'
+      });
     });
   });
 

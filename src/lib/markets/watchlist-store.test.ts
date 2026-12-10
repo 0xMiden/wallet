@@ -801,10 +801,22 @@ describe('markets watchlist store', () => {
         );
         expect(store.getState().recentSearches).toEqual(['cross-a']);
 
-        // 8. Concurrent cross-tab edit on untouched field (recentSearches) in storage survives toggleWatchlist persistSnapshot.
+        // 8. Concurrent cross-tab edit on untouched field survives persistSnapshot readMergeUntouched (both directions).
+        walletStore.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-ext-f34' } as never });
+        await store.getState().hydrate({ accountPublicKey: 'acct-ext-f34', networkScope: 'testnet' });
         (disk[scopedKey] as { recentSearches: string[] }).recentSearches = ['other-tab-search'];
         await store.getState().toggleWatchlist('perps', 'SOL');
+        expect((disk[scopedKey] as { items: Array<{ key: string }> }).items.map(i => i.key)).toContain('perps:SOL');
         expect((disk[scopedKey] as { recentSearches: string[] }).recentSearches).toEqual(['other-tab-search']);
+
+        (disk[scopedKey] as { items: Array<{ key: string; kind: string; id: string; addedAt: number }> }).items = [
+          { key: 'spot:other-tab-item', kind: 'spot', id: 'other-tab-item', addedAt: 88 }
+        ];
+        await store.getState().addRecentSearch('local-tab-search');
+        expect((disk[scopedKey] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+          'spot:other-tab-item'
+        ]);
+        expect((disk[scopedKey] as { recentSearches: string[] }).recentSearches[0]).toBe('local-tab-search');
 
         // 9. Transient storage read failures never mark watchlist hydrated or overwrite untouched/unmigrated data on disk.
         const failScope = buildKey('acct-read-fail', 'testnet');
@@ -833,7 +845,7 @@ describe('markets watchlist store', () => {
         expect(extStorage.local.set.mock.calls.length).toBe(setCallsBeforeFailMut);
         expect((disk[failScope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual(['spot:keep-me']);
 
-        // 9b: Primary hydrate succeeds while legacy read rejects -> loads primary items without stamping migratedPredictions=true.
+        // 9b: Primary hydrate succeeds while legacy read rejects -> writes preserve migratedPredictions=false so follow-up hydrate() retries without resetPrefs().
         extStorage.local.get.mockImplementationOnce((keys: string[]) =>
           Promise.resolve({ [keys[0]!]: disk[failScope] })
         );
@@ -843,10 +855,12 @@ describe('markets watchlist store', () => {
         expect(store.getState().items.map(i => i.key)).toEqual(['spot:keep-me']);
         expect((disk[failScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(false);
 
-        // Retry hydrate succeeds cleanly once legacy storage recovers.
-        store.getState().resetPrefs();
+        await store.getState().toggleWatchlist('perps', 'POST_FAIL');
+        expect((disk[failScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(false);
+
+        // Retry hydrate() cleanly without calling resetPrefs() once legacy storage recovers.
         await store.getState().hydrate({ accountPublicKey: 'acct-read-fail', networkScope: 'testnet' });
-        expect(store.getState().items.map(i => i.key)).toEqual(['spot:keep-me', 'predictions:404']);
+        expect(store.getState().items.map(i => i.key)).toEqual(['perps:POST_FAIL', 'spot:keep-me', 'predictions:404']);
         expect((disk[failScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(true);
 
         // 9c: readMergeUntouched read rejection in persistSnapshot aborts instead of clobbering untouched disk field.

@@ -164,13 +164,20 @@ describe('MarketsSearchOverlay', () => {
     expect(navigate).not.toHaveBeenCalled();
     modalDialog.remove();
 
-    // Non-modal foreground drawer (role="dialog" without aria-modal) also blocks navigation.
+    // Non-modal foreground drawer (role="dialog" without aria-modal) and AlertSheet (role="alertdialog") both block navigation.
     const drawerDialog = document.createElement('div');
     drawerDialog.setAttribute('role', 'dialog');
     document.body.appendChild(drawerDialog);
     fireEvent.keyDown(window, { key: 'Enter' });
     expect(navigate).not.toHaveBeenCalled();
     drawerDialog.remove();
+
+    const alertDialog = document.createElement('div');
+    alertDialog.setAttribute('role', 'alertdialog');
+    document.body.appendChild(alertDialog);
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(navigate).not.toHaveBeenCalled();
+    alertDialog.remove();
     unmount();
 
     // Ancestor role="dialog" (CommandWorkbench) still allows overlay keyboard navigation.

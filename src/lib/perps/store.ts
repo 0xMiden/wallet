@@ -126,7 +126,7 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
 
   extensionStorageListenerPromise = import('webextension-polyfill')
     .then(browserModule => {
-      const browser = browserModule.default;
+      const browser = browserModule.default ?? browserModule;
       const onChanged = browser?.storage?.onChanged;
       if (onChanged && typeof onChanged.addListener === 'function' && !extensionStorageListenerAttached) {
         onChanged.addListener((changes, areaName) => {
@@ -150,6 +150,8 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
             }
           }
         });
+      }
+      if (browser?.storage) {
         extensionStorageListenerAttached = true;
       }
     })
@@ -379,8 +381,12 @@ export const usePerpsStore = create<PerpsStoreState>()(
 
     async hydratePrefs() {
       if (isPerpsWalletScopeDisallowed()) return;
-      void ensureExtensionStorageListener();
       const resetEpoch = prefsResetEpoch;
+      const attachPromise = ensureExtensionStorageListener();
+      if (attachPromise) {
+        await attachPromise;
+        if (resetEpoch !== prefsResetEpoch || isPerpsWalletScopeDisallowed()) return;
+      }
       const seqSnapshot = { ...lastMutatedSeq };
       if (pendingPrefsWrites > 0) {
         await prefsWriteChain;
@@ -409,9 +415,6 @@ export const usePerpsStore = create<PerpsStoreState>()(
         }
         if (pendingPrefsWrites > 0) {
           await prefsWriteChain;
-        }
-        if (extensionStorageListenerPromise) {
-          await extensionStorageListenerPromise;
         }
       } catch {
         // Settle UI readiness without trusting unhydrated defaults on subsequent writes.
@@ -582,6 +585,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
         hasActiveTransfers: false,
         hasAnyExposure: false,
         totalExposureUsd: 0,
+        markets: [],
         mids: {},
         orderBooks: {},
         candles: {},
@@ -600,6 +604,9 @@ if (typeof useWalletStore?.subscribe === 'function') {
     status => {
       if (status !== WalletStatus.Ready) {
         usePerpsStore.getState().resetOnLock();
+        if (status === WalletStatus.Locked) {
+          usePerpsStore.getState().resetPrefs();
+        }
       }
     }
   );
@@ -613,7 +620,9 @@ if (typeof useWalletStore?.subscribe === 'function') {
 
 onStorageCleared(() => {
   usePerpsStore.getState().resetPrefs();
-  prefsDiskHydrated = true;
-  usePerpsStore.setState({ prefsHydrated: true });
+  if (!isPerpsWalletScopeDisallowed()) {
+    prefsDiskHydrated = true;
+    usePerpsStore.setState({ prefsHydrated: true });
+  }
 });
 void ensureExtensionStorageListener();

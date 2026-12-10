@@ -626,6 +626,15 @@ describe('MarketsRoot', () => {
     expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
     foregroundDrawer.remove();
 
+    const alertDialog = document.createElement('div');
+    alertDialog.setAttribute('role', 'alertdialog');
+    document.body.appendChild(alertDialog);
+    fireEvent.keyDown(window, { key: '3' });
+    fireEvent.keyDown(window, { key: '/' });
+    expect(useMarketsWatchlistStore.getState().activeLens).toBe('spot');
+    expect(screen.queryByTestId('markets-search-overlay')).not.toBeInTheDocument();
+    alertDialog.remove();
+
     // 3. Inactive tab/page ignores Command shortcuts.
     rerender(
       <div role="dialog">
