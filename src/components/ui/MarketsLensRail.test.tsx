@@ -242,13 +242,14 @@ describe('MarketsLensRail', () => {
     const perpsBtn = screen.getByTestId('markets-lens-perps');
     expect(spotBtn).toBeDisabled();
 
-    fireEvent.keyDown(perpsBtn, { key: 'Enter' });
-    expect(onChange).toHaveBeenCalledWith('perps');
-    onChange.mockClear();
-
-    fireEvent.keyDown(perpsBtn, { key: ' ' });
-    expect(onChange).toHaveBeenCalledWith('perps');
-    onChange.mockClear();
+    for (const key of ['Enter', ' ']) {
+      expect(fireEvent.keyDown(perpsBtn, { key })).toBe(true);
+      expect(onChange).not.toHaveBeenCalled();
+      fireEvent.click(perpsBtn);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith('perps');
+      onChange.mockClear();
+    }
 
     fireEvent.keyDown(spotBtn, { key: 'Enter' });
     expect(onChange).not.toHaveBeenCalled();

@@ -162,12 +162,6 @@ const LensButton: React.FC<LensButtonProps> = ({
       disabled={option.disabled}
       data-testid={option['data-testid'] ?? `markets-lens-${option.id}`}
       onClick={handleClick}
-      onKeyDown={e => {
-        if ((e.key === 'Enter' || e.key === ' ') && !option.disabled) {
-          e.preventDefault();
-          handleClick();
-        }
-      }}
       onPointerDown={e => {
         if (option.disabled || !isPrimaryPress(e)) return;
         buttonPress.onPointerDown(e);
