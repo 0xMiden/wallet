@@ -73,14 +73,14 @@ describe('OrderBook', () => {
       <OrderBook
         book={BOOK}
         szDecimals={4}
-        priceLabel="Price"
+        priceLabel="Limit price"
         sizeLabel="Size (BTC)"
         spreadLabel="Spread"
         emptyLabel="Book unavailable"
       />
     );
 
-    expect(screen.getByRole('group', { name: '95120 0.8' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Limit price 95120, Size (BTC) 0.8' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /95120/ })).not.toBeInTheDocument();
   });
 
