@@ -1,8 +1,11 @@
 import { v4 as uuid } from 'uuid';
 
 import { requestSWTransactionProcessing } from 'lib/miden/activity';
-import { ConsumeTransaction, ITransactionStatus, SendTransaction } from 'lib/miden/db/types';
+import { ConsumeTransaction, type ITransaction, ITransactionStatus, SendTransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { sameSpendingLimitIdentity } from 'lib/miden/spending-limits/identity';
+import { admitOutgoingTransaction, hasSpendingLimits, resolveOutgoingSpendUsd } from 'lib/miden/spending-limits/queue';
+import type { SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { isExtension } from 'lib/platform';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
@@ -52,6 +55,7 @@ export interface QueueCreateRedPacketParams {
   displaySymbol?: string;
   displayDecimals?: number;
   delegateTransaction?: boolean;
+  spendingLimitAuthorization?: SpendingLimitAuthorization;
 }
 
 async function triggerRedPacketTransactionProcessing(): Promise<void> {
@@ -238,10 +242,23 @@ export async function queueCreateRedPacketTransaction(params: QueueCreateRedPack
   }
   const built = response.result;
   const requestBytes = b64ToU8(built.requestBytesB64);
+  const { totalAmount, faucetId, feeDustFaucetId, feeDustPerSlot, slotCount } = built.packetRecord;
+  const gift = { faucetId, amount: BigInt(totalAmount) };
+  const spends = [gift];
+  if (feeDustFaucetId && feeDustPerSlot) {
+    const dust = BigInt(feeDustPerSlot) * BigInt(slotCount);
+    if (dust > 0n) {
+      if (sameSpendingLimitIdentity(feeDustFaucetId, faucetId)) {
+        spends[0] = { faucetId, amount: gift.amount + dust };
+      } else {
+        spends.push({ faucetId: feeDustFaucetId, amount: dust });
+      }
+    }
+  }
 
   const tx = new SendTransaction(
     params.accountId,
-    params.totalAmount,
+    gift.amount,
     built.packetRecord.senderAccountId,
     built.packetRecord.faucetId,
     NoteTypeEnum.Private,
@@ -269,10 +286,25 @@ export async function queueCreateRedPacketTransaction(params: QueueCreateRedPack
     txId: tx.id
   };
 
-  await Repo.db.transaction('rw', [Repo.claimPackets, Repo.transactions], async () => {
+  const insert = async (row: ITransaction) => {
     await Repo.claimPackets.put(packetRecord);
-    await Repo.transactions.add(tx);
-  });
+    await Repo.transactions.add(row);
+  };
+  const tables = [Repo.spendingLimits, Repo.claimPackets, Repo.transactions];
+  const insertedWithoutLimit =
+    !(await hasSpendingLimits(tx.accountId)) &&
+    (await Repo.db.transaction('rw', tables, async () => {
+      if (await hasSpendingLimits(tx.accountId)) return false;
+      await insert(tx);
+      return true;
+    }));
+  if (!insertedWithoutLimit) {
+    const now = Math.floor(Date.now() / 1000);
+    const price = await resolveOutgoingSpendUsd(spends, now);
+    await Repo.db.transaction('rw', tables, async () => {
+      await insert(await admitOutgoingTransaction(tx, spends, price, params.spendingLimitAuthorization, now));
+    });
+  }
 
   await triggerRedPacketTransactionProcessing();
 

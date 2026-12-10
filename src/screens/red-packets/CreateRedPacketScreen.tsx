@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
+import { SpendingLimitChallenge } from 'components/SpendingLimitChallenge';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
@@ -12,8 +13,9 @@ import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { stringToBigInt } from 'lib/i18n/numbers';
 import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import { MAX_CLAIM_MEMO_UTF8_BYTES, redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
-import { queueCreateRedPacketTransaction } from 'lib/miden/claim-links/queue';
+import { queueCreateRedPacketTransaction, type QueueCreateRedPacketParams } from 'lib/miden/claim-links/queue';
 import type { ClaimPacketDistribution, ClaimPacketMode } from 'lib/miden/claim-links/types';
+import type { IConsumedAssetTotal } from 'lib/miden/db/types';
 import { redPacketClaimFeeDustBaseUnits } from 'lib/miden/fees/spendable';
 import {
   useAccount,
@@ -24,6 +26,12 @@ import {
 } from 'lib/miden/front';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
+import { sameSpendingLimitIdentity } from 'lib/miden/spending-limits/identity';
+import {
+  spendingLimitAssessmentFromError,
+  type SpendingLimitAssessment,
+  type SpendingLimitAuthorization
+} from 'lib/miden/spending-limits/types';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
@@ -59,6 +67,7 @@ export const CreateRedPacketScreen: FC = () => {
   const verificationBaseFee = useVerificationBaseFee();
   const dynamicFeeDust = redPacketClaimFeeDustBaseUnits(verificationBaseFee);
   const feeDustPerSlot = dynamicFeeDust > 0n ? dynamicFeeDust : DEFAULT_FEE_DUST_PER_SLOT;
+  const packetNetwork = normalizeClaimPacketNetwork(network.id) ?? 'testnet';
 
   const [selectedFaucetId, setSelectedFaucetId] = useState<string>('');
   const [amountInput, setAmountInput] = useState('');
@@ -69,12 +78,18 @@ export const CreateRedPacketScreen: FC = () => {
   const [memo, setMemo] = useState('');
   const [includeFeeDust, setIncludeFeeDust] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [spendingLimitChallenge, setSpendingLimitChallenge] = useState<{
+    assessment: SpendingLimitAssessment;
+    spends: IConsumedAssetTotal[];
+    params: QueueCreateRedPacketParams;
+  }>();
   const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
   const [shareModal, setShareModal] = useState<{
     open: boolean;
     packId?: string;
     urls: string[];
     amount?: bigint;
+    slotAmounts?: readonly bigint[];
     decimals?: number;
     symbol: string;
     memo: string;
@@ -97,15 +112,59 @@ export const CreateRedPacketScreen: FC = () => {
   const hasActiveScale = hasKnownScale(activeMeta);
   const activeSymbol = activeMeta?.symbol ?? 'MIDEN';
   const activeDecimals = hasActiveScale ? activeMeta?.decimals : undefined;
-  const isNonNativeToken = Boolean(nativeFeeFaucetId && activeFaucetId && activeFaucetId !== nativeFeeFaucetId);
+  const isNonNativeToken = Boolean(
+    nativeFeeFaucetId && activeFaucetId && !sameSpendingLimitIdentity(activeFaucetId, nativeFeeFaucetId)
+  );
   const memoBytes = utf8ByteLength(memo);
   const memoTooLong = memoBytes > MAX_CLAIM_MEMO_UTF8_BYTES;
   const trimmedSlots = slotCountInput.trim();
   const parsedSlots = /^\d+$/.test(trimmedSlots) ? Number.parseInt(trimmedSlots, 10) : Number.NaN;
   const validSlotCount = Number.isInteger(parsedSlots) && parsedSlots >= 1 && parsedSlots <= MAX_RED_PACKET_SLOTS;
 
+  const submitPacket = async (params: QueueCreateRedPacketParams, authorization?: SpendingLimitAuthorization) => {
+    setSubmitting(true);
+    try {
+      const created = await queueCreateRedPacketTransaction({
+        ...params,
+        ...(authorization && { spendingLimitAuthorization: authorization })
+      });
+      setShareModal({
+        open: true,
+        packId: created.packetRecord.packId,
+        urls: created.shareUrls,
+        amount: params.totalAmount,
+        slotAmounts: created.packetRecord.slots.map(slot => BigInt(slot.amount)),
+        decimals: params.displayDecimals,
+        symbol: params.displaySymbol ?? '',
+        memo: params.memo ?? '',
+        mode: params.mode,
+        slotCount: params.slotCount
+      });
+    } catch (error) {
+      const assessment = spendingLimitAssessmentFromError(error);
+      if (assessment?.breach && sameSpendingLimitIdentity(assessment.accountId, params.accountId)) {
+        const spends = [{ faucetId: params.faucetId, amount: params.totalAmount }];
+        if (params.feeDustFaucetId && params.feeDustPerSlot) {
+          spends.push({
+            faucetId: params.feeDustFaucetId,
+            amount: params.feeDustPerSlot * BigInt(params.slotCount)
+          });
+        }
+        setSpendingLimitChallenge({ assessment, spends, params });
+        return;
+      }
+      setErrorState({
+        id: 'redPacketsCreateFailed',
+        message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsCreateFailed'))
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (submitting || spendingLimitChallenge) return;
     setErrorState(null);
 
     if (!activeFaucetId || !hasActiveScale || activeDecimals === undefined) {
@@ -163,46 +222,24 @@ export const CreateRedPacketScreen: FC = () => {
       }
     }
 
-    const packetNetwork = normalizeClaimPacketNetwork(network.id) ?? 'testnet';
     const safeMemo = sanitizeClaimMemo(memo);
 
-    setSubmitting(true);
-    try {
-      const created = await queueCreateRedPacketTransaction({
-        accountId: account.publicKey,
-        faucetId: activeFaucetId,
-        totalAmount: totalBaseUnits,
-        slotCount: parsedSlots,
-        distribution,
-        mode,
-        network: packetNetwork,
-        blocksUntilExpiry: expiryBlocksFromHours(expiryHours),
-        ...(isNonNativeToken && includeFeeDust && nativeFeeFaucetId
-          ? { feeDustFaucetId: nativeFeeFaucetId, feeDustPerSlot }
-          : {}),
-        memo: safeMemo,
-        displaySymbol: activeSymbol,
-        displayDecimals: activeDecimals
-      });
-      setShareModal({
-        open: true,
-        packId: created.packetRecord.packId,
-        urls: created.shareUrls,
-        amount: totalBaseUnits,
-        decimals: activeDecimals,
-        symbol: activeSymbol,
-        memo: safeMemo ?? '',
-        mode,
-        slotCount: parsedSlots
-      });
-    } catch (error) {
-      setErrorState({
-        id: 'redPacketsCreateFailed',
-        message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsCreateFailed'))
-      });
-    } finally {
-      setSubmitting(false);
-    }
+    await submitPacket({
+      accountId: account.publicKey,
+      faucetId: activeFaucetId,
+      totalAmount: totalBaseUnits,
+      slotCount: parsedSlots,
+      distribution,
+      mode,
+      network: packetNetwork,
+      blocksUntilExpiry: expiryBlocksFromHours(expiryHours),
+      ...(isNonNativeToken && includeFeeDust && nativeFeeFaucetId
+        ? { feeDustFaucetId: nativeFeeFaucetId, feeDustPerSlot }
+        : {}),
+      memo: safeMemo,
+      displaySymbol: activeSymbol,
+      displayDecimals: activeDecimals
+    });
   };
 
   return (
@@ -219,7 +256,7 @@ export const CreateRedPacketScreen: FC = () => {
           size="lg"
           variant={ButtonVariant.Primary}
           isLoading={submitting}
-          disabled={submitting}
+          disabled={submitting || spendingLimitChallenge !== undefined}
           data-testid="create-red-packet-submit"
         >
           {t('redPacketsCreateSubmit')}
@@ -383,6 +420,24 @@ export const CreateRedPacketScreen: FC = () => {
         )}
       </Card>
 
+      {spendingLimitChallenge && (
+        <SpendingLimitChallenge
+          assessment={spendingLimitChallenge.assessment}
+          spends={spendingLimitChallenge.spends}
+          onResult={authorization => {
+            setSpendingLimitChallenge(undefined);
+            const { params } = spendingLimitChallenge;
+            if (
+              authorization &&
+              packetNetwork === params.network &&
+              sameSpendingLimitIdentity(account.publicKey, params.accountId)
+            ) {
+              void submitPacket(params, authorization);
+            }
+          }}
+        />
+      )}
+
       <ShareRedPacketSheet
         open={shareModal.open}
         onOpenChange={open => {
@@ -393,6 +448,7 @@ export const CreateRedPacketScreen: FC = () => {
         shareUrls={shareModal.urls}
         mode={shareModal.mode}
         amount={shareModal.amount}
+        slotAmounts={shareModal.slotAmounts}
         decimals={shareModal.decimals}
         symbol={shareModal.symbol}
         memo={shareModal.memo || undefined}
