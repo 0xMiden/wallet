@@ -152,7 +152,7 @@ const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
 
 export const MARKETS_DEFAULT_LENS = {
   '/markets': 'pulse',
-  '/markets/spot': 'spot',
+  '/markets/spot': 'predictions',
   '/markets/perps': 'perps',
   '/markets/predictions': 'predictions',
   '/perps': 'perps',
