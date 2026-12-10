@@ -30,6 +30,16 @@ export interface RewardsEligibilityAccountCaps {
   hasPredictionsExposure?: boolean;
 }
 
+function hasUsableSwapPair(swapPairs: ReturnType<typeof selectSwapPairs>): boolean {
+  if (!swapPairs || swapPairs.tokens.length === 0 || swapPairs.pairs.length === 0) return false;
+  const listed = new Set(swapPairs.tokens.map(token => token.faucetId.toLowerCase()));
+  return swapPairs.pairs.some(pair => {
+    const a = pair.faucetIds[0].toLowerCase();
+    const b = pair.faucetIds[1].toLowerCase();
+    return a !== b && listed.has(a) && listed.has(b);
+  });
+}
+
 /**
  * Unified eligibility matrix across `{Network x Platform x Geo x CloseOnly x AccountType}`.
  * Guarantees zero dead-end quest CTAs on iOS (!isSwapEnabled()), geo-restricted regions, Close-Only
@@ -49,7 +59,7 @@ export function resolveRewardsEligibility(
     isSwapEnabled() &&
     swapGeoAllowed &&
     Boolean(snapshot.config?.swap?.etaUrl) &&
-    Boolean(selectSwapPairs(snapshot as BridgeConfigSnapshot));
+    hasUsableSwapPair(selectSwapPairs(snapshot as BridgeConfigSnapshot));
 
   const bridgeSnapshot = snapshot as BridgeConfigSnapshot;
   const nearIntentsAvailable = swapGeoAllowed && Boolean(getNearIntentsConfig(bridgeSnapshot));

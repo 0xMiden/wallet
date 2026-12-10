@@ -31,7 +31,7 @@ jest.mock('lib/remote-config/availability', () => {
 jest.mock('lib/remote-config/values', () => ({
   selectPerpsConfig: jest.fn(() => ({ isTestnet: false, apiUrl: 'https://api.hyperliquid.xyz' })),
   selectPredictionsConfig: jest.fn(() => ({ isTestnet: false, apiUrl: 'https://api.hyperliquid.xyz' })),
-  selectSwapPairs: jest.fn(() => []),
+  selectSwapPairs: jest.fn(() => null),
   selectGcSale: jest.fn(() => ({ seller: '0x1234' }))
 }));
 jest.mock('lib/one-click/config', () => ({
@@ -69,7 +69,13 @@ describe('rewards/eligibility', () => {
       .mockReturnValue({ tradeAvailable: true, closeOnly: false } as any);
     jest.mocked(selectPerpsConfig).mockReturnValue({ isTestnet: false, apiUrl: 'https://hl' } as any);
     jest.mocked(selectPredictionsConfig).mockReturnValue({ isTestnet: false, apiUrl: 'https://hl' } as any);
-    jest.mocked(selectSwapPairs).mockReturnValue([{ offered: 'a', requested: 'b' }] as any);
+    jest.mocked(selectSwapPairs).mockReturnValue({
+      tokens: [
+        { faucetId: '0xaaaa', ticker: 'AAA', decimals: 6 },
+        { faucetId: '0xbbbb', ticker: 'BBB', decimals: 6 }
+      ],
+      pairs: [{ faucetIds: ['0xaaaa', '0xbbbb'] }]
+    } as any);
     jest.mocked(selectGcSale).mockReturnValue({ seller: '0xseller' } as any);
     jest.mocked(getNearIntentsConfig).mockReturnValue({ apiUrl: 'https://1click' } as any);
   });
@@ -141,5 +147,25 @@ describe('rewards/eligibility', () => {
     expect(elig.isMainnet).toBe(true);
     expect(elig.canBridgeIn).toBe(false);
     expect(elig.canSendExternal).toBe(true);
+  });
+
+  it('requires at least one valid pair with listed tokens (treats empty {tokens:[], pairs:[]} as swapAvailable: false)', () => {
+    jest.mocked(selectSwapPairs).mockReturnValue({ tokens: [], pairs: [] } as any);
+    expect(resolveRewardsEligibility(makeSnapshot(), { hasEvmKey: true }).swapAvailable).toBe(false);
+
+    jest.mocked(selectSwapPairs).mockReturnValue({
+      tokens: [{ faucetId: '0xaaaa', ticker: 'AAA', decimals: 6 }],
+      pairs: [{ faucetIds: ['0xaaaa', '0xmissing'] }]
+    } as any);
+    expect(resolveRewardsEligibility(makeSnapshot(), { hasEvmKey: true }).swapAvailable).toBe(false);
+
+    jest.mocked(selectSwapPairs).mockReturnValue({
+      tokens: [{ faucetId: '0xaaaa', ticker: 'AAA', decimals: 6 }],
+      pairs: [{ faucetIds: ['0xaaaa', '0xaaaa'] }]
+    } as any);
+    expect(resolveRewardsEligibility(makeSnapshot(), { hasEvmKey: true }).swapAvailable).toBe(false);
+
+    jest.mocked(selectSwapPairs).mockReturnValue(null);
+    expect(resolveRewardsEligibility(makeSnapshot(), { hasEvmKey: true }).swapAvailable).toBe(false);
   });
 });
