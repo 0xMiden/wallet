@@ -1007,6 +1007,71 @@ describe('usePerpsStore', () => {
     });
   });
 
+  it('preserves remote slippage after the pending local write fails and Pro mode changes', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const prefsKey = PERPS_PREFS_STORAGE_KEY;
+      let disk = { proMode: false, slippageBps: 100 };
+      type PreferenceListener = (changes: Record<string, { newValue?: unknown }>, areaName: string) => void;
+      let onChanged: PreferenceListener | undefined;
+      const storage = {
+        get: jest.fn(async () => ({ [prefsKey]: disk })),
+        set: jest.fn(async (items: Record<string, typeof disk>) => {
+          disk = items[prefsKey]!;
+        }),
+        remove: jest.fn(async () => undefined)
+      };
+      jest.doMock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => true }));
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: {
+            onChanged: {
+              addListener: (listener: PreferenceListener) => {
+                onChanged = listener;
+              }
+            }
+          }
+        }
+      }));
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-perps-race' } as never });
+        await store.getState().hydratePrefs();
+        expect(store.getState().slippageBps).toBe(100);
+        expect(onChanged).toBeDefined();
+
+        let rejectWrite!: (error: Error) => void;
+        const writeStarted = new Promise<void>(started => {
+          storage.set.mockImplementationOnce(() => {
+            started();
+            return new Promise<void>((_, reject) => {
+              rejectWrite = reject;
+            });
+          });
+        });
+        store.getState().setSlippageBps(321);
+        await writeStarted;
+        disk = { ...disk, slippageBps: 175 };
+        onChanged?.({ [prefsKey]: { newValue: disk } }, 'local');
+        expect(store.getState().slippageBps).toBe(321);
+
+        rejectWrite(new Error('temporary storage failure'));
+        store.getState().setProMode(true);
+        await store.getState().hydratePrefs();
+
+        expect(disk).toMatchObject({ proMode: true, slippageBps: 175 });
+        expect(store.getState().slippageBps).toBe(175);
+      } finally {
+        jest.dontMock('webextension-polyfill');
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
   it('drains chained writes queued during writeChain drain before issuing hydratePrefs storage.get (F77)', async () => {
     await jest.isolateModulesAsync(async () => {
       let releaseW1Set!: () => void;
