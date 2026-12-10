@@ -274,6 +274,23 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       expect(listTransfers).not.toHaveBeenCalled();
       expect(quote).not.toHaveBeenCalled();
     });
+
+    it('stays disabled without a funding route even with an active account and burner', async () => {
+      mockAdapters = [];
+      const listTransfers = jest.fn().mockResolvedValue([]);
+      mockListTransfersImpl = listTransfers;
+
+      render(<Screen />);
+      const amount = screen.getByTestId(`predictions-${flow}-amount`);
+      await act(async () => {
+        fireEvent.change(amount, { target: { value: '20' } });
+      });
+
+      expect(amount).toHaveValue('20');
+      expect(listTransfers).toHaveBeenCalled();
+      expect(quote).not.toHaveBeenCalled();
+      expect(screen.getByTestId(`predictions-${flow}-submit`)).toBeDisabled();
+    });
   });
 
   it.each([
