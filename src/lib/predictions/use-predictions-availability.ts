@@ -1,5 +1,10 @@
+import { PREDICTIONS_DEFAULT_MAINNET_API_URL } from 'lib/predictions/config';
 import { usePredictionsStore } from 'lib/predictions/store';
-import { resolvePredictionsAvailability, type ResolvedPredictionsAvailability } from 'lib/remote-config/availability';
+import {
+  hasHydratedMarketScopeMismatch,
+  resolvePredictionsAvailability,
+  type ResolvedPredictionsAvailability
+} from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PredictionsConfig } from 'lib/remote-config/schema';
 import { type BridgeConfigSnapshotOptions, useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
@@ -26,7 +31,7 @@ export function usePredictionsAvailability(options?: BridgeConfigSnapshotOptions
   const snapshot = useBridgeConfigSnapshot(options);
   const effectiveSnapshot = snapshot ?? LOADING_SNAPSHOT;
   const predictionsConfig = selectPredictionsConfig(effectiveSnapshot);
-  const expectedApiUrl = predictionsConfig?.apiUrl ?? null;
+  const expectedApiUrl = predictionsConfig ? (predictionsConfig.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL) : null;
 
   const hasAnyExposure = usePredictionsStore(s => s.hasAnyExposure);
   const exposureChecking = usePredictionsStore(s => s.exposureChecking);
@@ -35,11 +40,12 @@ export function usePredictionsAvailability(options?: BridgeConfigSnapshotOptions
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
   const currentAccountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
 
-  const accountMismatch =
-    Boolean(currentAccountPublicKey) &&
-    hydratedAccountPublicKey !== null &&
-    hydratedAccountPublicKey !== currentAccountPublicKey;
-  const apiUrlMismatch = Boolean(expectedApiUrl) && hydratedApiUrl !== null && hydratedApiUrl !== expectedApiUrl;
+  const { accountMismatch, apiUrlMismatch } = hasHydratedMarketScopeMismatch({
+    currentAccountPublicKey,
+    hydratedAccountPublicKey,
+    expectedApiUrl,
+    hydratedApiUrl
+  });
 
   const resolved = resolvePredictionsAvailability(effectiveSnapshot, {
     hasAnyExposure,

@@ -311,7 +311,12 @@ export function resolvePerpsAvailability(
   const closeOnlyAvailability = perpsCloseOnlyAvailability(snapshot, options.hasAnyExposure);
   const tradeAvailable = tradeAvailability.state === 'available';
   const geoPending = tradeAvailability.state === 'unavailable' && tradeAvailability.reason === 'pending';
-  const closeOnly = !tradeAvailable && !geoPending && closeOnlyAvailability.state === 'available';
+  const closeOnly =
+    !tradeAvailable &&
+    !geoPending &&
+    !options.accountMismatch &&
+    !options.apiUrlMismatch &&
+    closeOnlyAvailability.state === 'available';
   const canOpenPerps = tradeAvailable || closeOnly;
   const recoveryAvailable = snapshot.config?.perps !== undefined;
   const configResolved =
@@ -347,10 +352,10 @@ export function hasHydratedMarketScopeMismatch(params: {
 }): { accountMismatch: boolean; apiUrlMismatch: boolean } {
   const accountMismatch =
     Boolean(params.currentAccountPublicKey) &&
-    params.hydratedAccountPublicKey !== null &&
+    Boolean(params.hydratedAccountPublicKey) &&
     params.hydratedAccountPublicKey !== params.currentAccountPublicKey;
   const apiUrlMismatch =
-    Boolean(params.expectedApiUrl) && params.hydratedApiUrl !== null && params.hydratedApiUrl !== params.expectedApiUrl;
+    Boolean(params.expectedApiUrl) && Boolean(params.hydratedApiUrl) && params.hydratedApiUrl !== params.expectedApiUrl;
   return { accountMismatch, apiUrlMismatch };
 }
 

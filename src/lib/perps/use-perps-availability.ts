@@ -1,9 +1,14 @@
-import { type FeatureAvailability, resolvePerpsAvailability } from 'lib/remote-config/availability';
+import {
+  type FeatureAvailability,
+  hasHydratedMarketScopeMismatch,
+  resolvePerpsAvailability
+} from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { type BridgeConfigSnapshotOptions, useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectPerpsConfig } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
 
+import { PERPS_DEFAULT_MAINNET_API_URL } from './config';
 import { usePerpsStore } from './store';
 
 const FALLBACK_SNAPSHOT: BridgeConfigSnapshot = {
@@ -39,13 +44,14 @@ export function usePerpsAvailability(options?: BridgeConfigSnapshotOptions): Per
   const currentAccountPublicKey = useWalletStore(state => state.currentAccount?.publicKey ?? null);
 
   const perpsConfig = selectPerpsConfig(snapshot);
-  const perpsApiUrl = perpsConfig?.apiUrl ?? null;
+  const perpsApiUrl = perpsConfig ? (perpsConfig.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL) : null;
   const recoveryAvailable = perpsConfig !== null;
-  const accountMismatch =
-    Boolean(currentAccountPublicKey) &&
-    Boolean(hydratedAccountPublicKey) &&
-    hydratedAccountPublicKey !== currentAccountPublicKey;
-  const apiUrlMismatch = Boolean(perpsApiUrl) && Boolean(hydratedApiUrl) && hydratedApiUrl !== perpsApiUrl;
+  const { accountMismatch, apiUrlMismatch } = hasHydratedMarketScopeMismatch({
+    currentAccountPublicKey,
+    hydratedAccountPublicKey,
+    expectedApiUrl: perpsApiUrl,
+    hydratedApiUrl
+  });
   const resolved = resolvePerpsAvailability(snapshot, {
     hasAnyExposure,
     exposureChecking,

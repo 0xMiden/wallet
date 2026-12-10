@@ -104,13 +104,21 @@ export function useEnsurePublicMarketQuotes({
       .then(({ markets }) => {
         if (useWalletStore.getState().status !== WalletStatus.Ready) return;
         const currentSnapshot = getBridgeConfigSnapshot();
+        const currentCfg = selectPerpsConfig(currentSnapshot);
         const perpsState = usePerpsStore.getState();
+        const currentUrl = currentCfg ? (currentCfg.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL) : '';
+        const { accountMismatch, apiUrlMismatch } = hasHydratedMarketScopeMismatch({
+          currentAccountPublicKey: useWalletStore.getState().currentAccount?.publicKey ?? null,
+          hydratedAccountPublicKey: perpsState.hydratedAccountPublicKey,
+          expectedApiUrl: currentUrl || null,
+          hydratedApiUrl: perpsState.hydratedApiUrl
+        });
         const { canOpenPerps: stillCanOpen } = resolvePerpsAvailability(currentSnapshot, {
           hasAnyExposure: perpsState.hasAnyExposure,
-          exposureChecking: perpsState.exposureChecking
+          exposureChecking: perpsState.exposureChecking,
+          accountMismatch,
+          apiUrlMismatch
         });
-        const currentCfg = selectPerpsConfig(currentSnapshot);
-        const currentUrl = currentCfg ? (currentCfg.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL) : '';
         if (stillCanOpen && currentUrl === apiUrl && markets.length > 0) {
           usePerpsStore.getState().applyMarkets(markets);
         }
@@ -147,10 +155,11 @@ export function useEnsurePublicMarketQuotes({
         const currentCfg = selectPredictionsConfig(currentSnapshot);
         const predState = usePredictionsStore.getState();
         const currentAccountPublicKey = useWalletStore.getState().currentAccount?.publicKey ?? null;
+        const expectedPredApiUrl = currentCfg ? (currentCfg.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL) : null;
         const { accountMismatch, apiUrlMismatch } = hasHydratedMarketScopeMismatch({
           currentAccountPublicKey,
           hydratedAccountPublicKey: predState.hydratedAccountPublicKey,
-          expectedApiUrl: currentCfg?.apiUrl ?? null,
+          expectedApiUrl: expectedPredApiUrl,
           hydratedApiUrl: predState.hydratedApiUrl
         });
         const { canOpenPredictions: stillCanOpen } = resolvePredictionsAvailability(currentSnapshot, {

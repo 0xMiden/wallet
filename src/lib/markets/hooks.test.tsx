@@ -161,8 +161,14 @@ describe('markets privacy & public quote hooks', () => {
     jest.clearAllMocks();
     mockBridgeSnapshot = createDefaultBridgeSnapshot();
     memStore.clear();
-    useWalletStore.setState({ status: WalletStatus.Ready });
-    usePerpsStore.setState({ markets: [], hasAnyExposure: false, exposureChecking: false });
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: null });
+    usePerpsStore.setState({
+      markets: [],
+      hasAnyExposure: false,
+      exposureChecking: false,
+      hydratedAccountPublicKey: null,
+      hydratedApiUrl: null
+    });
     usePredictionsStore.setState({
       markets: [],
       hasAnyExposure: false,
@@ -598,5 +604,53 @@ describe('markets privacy & public quote hooks', () => {
     expect(usePerpsAvailability).toHaveBeenLastCalledWith({ load: false });
     expect(usePredictionsAvailability).toHaveBeenLastCalledWith({ load: false });
     fullCatalog.unmount();
+
+    // Disallow stale Perps exposure when hydratedAccountPublicKey !== currentAccount, and detect Predictions apiUrlMismatch when config omits apiUrl.
+    const { selectPredictionsConfig } = jest.requireMock('lib/remote-config/values') as {
+      selectPredictionsConfig: jest.Mock;
+    };
+    mockBridgeSnapshot = createDefaultBridgeSnapshot();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acctB' } as never });
+    usePerpsStore.setState({ markets: [], hasAnyExposure: false, exposureChecking: false });
+    let resolvePerpsScope!: (val: { markets: unknown[] }) => void;
+    mockFetchPerpsMarkets.mockImplementationOnce(() => new Promise(res => (resolvePerpsScope = res)));
+    const perpsMismatchView = renderHook(() =>
+      useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: false })
+    );
+
+    mockBridgeSnapshot.geo.allowed.perps = false;
+    await act(async () => {
+      usePerpsStore.setState({
+        markets: [],
+        hasAnyExposure: true,
+        exposureChecking: false,
+        hydratedAccountPublicKey: 'acctA',
+        hydratedApiUrl: 'https://perps.example'
+      });
+      resolvePerpsScope({ markets: [{ coin: 'BTC', markPx: '95000' }] });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().markets).toEqual([]);
+    perpsMismatchView.unmount();
+
+    selectPredictionsConfig.mockReturnValue({ venue: 'hyperliquid-hip4' });
+    usePredictionsStore.setState({
+      markets: [],
+      hasAnyExposure: true,
+      exposureChecking: false,
+      hydratedApiUrl: 'https://api.hyperliquid-testnet.xyz'
+    });
+    let resolvePredUrlMismatch!: (val: { outcomes: unknown[]; groups: unknown[] }) => void;
+    mockFetchPredMarkets.mockImplementationOnce(() => new Promise(res => (resolvePredUrlMismatch = res)));
+    const predMismatchView = renderHook(() =>
+      useEnsurePublicMarketQuotes({ needsPerps: false, needsPredictions: true })
+    );
+    mockBridgeSnapshot.geo.allowed.predictions = false;
+    await act(async () => {
+      resolvePredUrlMismatch({ outcomes: [{ outcomeId: 91, title: 'Url Mismatch Outcome' }], groups: [] });
+      await Promise.resolve();
+    });
+    expect(usePredictionsStore.getState().markets).toEqual([]);
+    predMismatchView.unmount();
   });
 });

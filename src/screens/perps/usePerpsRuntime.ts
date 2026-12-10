@@ -115,7 +115,13 @@ function usePerpsRuntimeInternal({
   const accountPublicKey = useWalletStore(state => state.currentAccount?.publicKey ?? '');
   const accountPublicKeyRef = useRef(accountPublicKey);
   accountPublicKeyRef.current = accountPublicKey;
-  const { snapshot, closeOnly, tradeAvailable, configResolved } = usePerpsAvailability();
+  const {
+    snapshot,
+    closeOnly,
+    tradeAvailable,
+    canOpenPerps = tradeAvailable || closeOnly,
+    configResolved
+  } = usePerpsAvailability();
   const effectiveCloseOnly = closeOnly || !tradeAvailable;
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
@@ -133,10 +139,10 @@ function usePerpsRuntimeInternal({
 
   const infoClient = useMemo(
     () =>
-      pageActive && (Boolean(accountPublicKey) || publicOnly) && hasPerpsConfig
+      pageActive && (!publicOnly || canOpenPerps) && (Boolean(accountPublicKey) || publicOnly) && hasPerpsConfig
         ? buildPerpsInfoClient({ apiUrl })
         : null,
-    [accountPublicKey, apiUrl, hasPerpsConfig, pageActive, publicOnly]
+    [accountPublicKey, apiUrl, canOpenPerps, hasPerpsConfig, pageActive, publicOnly]
   );
 
   const exchangeClient = useMemo(
@@ -160,8 +166,10 @@ function usePerpsRuntimeInternal({
   );
 
   useEffect(() => {
-    usePerpsStore.getState().setCloseOnly(closeOnly);
-  }, [closeOnly]);
+    if (!publicOnly && pageActive) {
+      usePerpsStore.getState().setCloseOnly(closeOnly);
+    }
+  }, [closeOnly, pageActive, publicOnly]);
 
   const runtimeEpochRef = useRef(0);
   const snapshotSeqByBurnerRef = useRef<Map<number, number>>(new Map());
@@ -210,9 +218,9 @@ function usePerpsRuntimeInternal({
   );
 
   useEffect(() => {
-    if (!active) return;
+    if (publicOnly || !pageActive || !accountPublicKey) return;
     void usePerpsStore.getState().hydratePrefs();
-  }, [active]);
+  }, [accountPublicKey, pageActive, publicOnly]);
 
   useEffect(() => {
     if (!pageActive || !accountPublicKey || !shouldListBurners) return undefined;

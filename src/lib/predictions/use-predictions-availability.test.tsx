@@ -76,4 +76,34 @@ describe('usePredictionsAvailability', () => {
     expect(res.canOpenPredictions).toBe(false);
     expect(res.configResolved).toBe(false);
   });
+
+  it('detects apiUrlMismatch against default mainnet apiUrl when predictions config omits apiUrl', () => {
+    const base = mockSnapshot();
+    const basePred = (base.config as unknown as { predictions: Record<string, unknown> }).predictions;
+    const { apiUrl: _omitted, ...predWithoutUrl } = basePred;
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(
+      mockSnapshot({
+        config: {
+          ...(base.config as unknown as Record<string, unknown>),
+          predictions: predWithoutUrl
+        } as unknown as BridgeConfigSnapshot['config'],
+        geo: {
+          state: 'ready',
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+        } as unknown as BridgeConfigSnapshot['geo']
+      })
+    );
+    act(() => {
+      usePredictionsStore.setState({
+        hasAnyExposure: true,
+        exposureChecking: false,
+        hydratedApiUrl: 'https://api.hyperliquid-testnet.xyz'
+      });
+    });
+
+    const mismatch = renderHook(() => usePredictionsAvailability()).result.current;
+    expect(mismatch.closeOnly).toBe(false);
+    expect(mismatch.canOpenPredictions).toBe(false);
+    expect(mismatch.configResolved).toBe(false);
+  });
 });

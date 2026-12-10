@@ -200,4 +200,48 @@ describe('usePerpsAvailability', () => {
     renderHook(() => usePerpsAvailability({ load: false }));
     expect(useBridgeConfigSnapshot).toHaveBeenCalledWith({ load: false });
   });
+
+  it('denies closeOnly and canOpenPerps when accountMismatch or apiUrlMismatch holds under stale exposure (including default mainnet apiUrl)', () => {
+    const base = mockSnapshot();
+    const basePerpsCfg = (base.config as unknown as { perps: Record<string, unknown> }).perps;
+    const { apiUrl: _omittedApiUrl, ...perpsWithoutApiUrl } = basePerpsCfg;
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(
+      mockSnapshot({
+        config: {
+          ...(base.config as unknown as Record<string, unknown>),
+          perps: perpsWithoutApiUrl
+        } as unknown as BridgeConfigSnapshot['config'],
+        geo: {
+          state: 'ready',
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+        } as unknown as BridgeConfigSnapshot['geo']
+      })
+    );
+
+    act(() => {
+      useWalletStore.setState({
+        currentAccount: { publicKey: 'miden-acc-b', name: 'B', type: 0, hdIndex: 1, isPublic: false } as never
+      });
+      usePerpsStore.setState({
+        hasAnyExposure: true,
+        exposureChecking: false,
+        hydratedAccountPublicKey: 'miden-acc-a',
+        hydratedApiUrl: 'https://api.hyperliquid.xyz'
+      });
+    });
+    const acctMismatch = renderHook(() => usePerpsAvailability()).result.current;
+    expect(acctMismatch.closeOnly).toBe(false);
+    expect(acctMismatch.canOpenPerps).toBe(false);
+
+    act(() => {
+      usePerpsStore.setState({
+        hydratedAccountPublicKey: 'miden-acc-b',
+        hydratedApiUrl: 'https://api.hyperliquid-testnet.xyz'
+      });
+    });
+    const urlMismatch = renderHook(() => usePerpsAvailability()).result.current;
+    expect(urlMismatch.closeOnly).toBe(false);
+    expect(urlMismatch.canOpenPerps).toBe(false);
+    expect(urlMismatch.configResolved).toBe(false);
+  });
 });

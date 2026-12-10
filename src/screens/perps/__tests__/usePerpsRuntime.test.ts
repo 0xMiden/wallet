@@ -1360,4 +1360,61 @@ describe('usePerpsRuntime', () => {
     });
     expect(usePerpsStore.getState().markets).toEqual([]);
   });
+
+  it('gates hydratePrefs, setCloseOnly, and publicOnly infoClient/ws on accountPublicKey, pageActive, publicOnly, and canOpenPerps', async () => {
+    const hydrateSpy = jest.spyOn(usePerpsStore.getState(), 'hydratePrefs').mockResolvedValue(undefined);
+    const setCloseOnlySpy = jest.spyOn(usePerpsStore.getState(), 'setCloseOnly');
+    const prevAvailability = mockAvailabilityValue;
+    try {
+      // 1. publicOnly with canOpenPerps: false suppresses hydratePrefs, setCloseOnly, infoClient, and ws.
+      mockAvailabilityValue = {
+        ...mockAvailabilityValue,
+        tradeAvailable: false,
+        closeOnly: false,
+        canOpenPerps: false
+      } as typeof mockAvailabilityValue;
+      const blockedPublic = renderHook(() => usePerpsRuntime({ publicOnly: true }));
+      expect(blockedPublic.result.current.infoClient).toBeNull();
+      expect(hydrateSpy).not.toHaveBeenCalled();
+      expect(setCloseOnlySpy).not.toHaveBeenCalled();
+      expect(mockBuildPerpsWsManager).not.toHaveBeenCalled();
+      blockedPublic.unmount();
+
+      // 2. publicOnly with canOpenPerps: true still skips hydratePrefs and setCloseOnly.
+      mockAvailabilityValue = {
+        ...mockAvailabilityValue,
+        tradeAvailable: true,
+        closeOnly: false,
+        canOpenPerps: true
+      } as typeof mockAvailabilityValue;
+      const openPublic = renderHook(() => usePerpsRuntime({ publicOnly: true }));
+      expect(openPublic.result.current.infoClient).not.toBeNull();
+      expect(hydrateSpy).not.toHaveBeenCalled();
+      expect(setCloseOnlySpy).not.toHaveBeenCalled();
+      openPublic.unmount();
+
+      // 3. Private runtime hydrates on initial account, suppresses when pageActive is false, and re-hydrates on account switch while active stays true.
+      setMockAccountPublicKey('mid1acct-one');
+      let pageActive = false;
+      const Wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(PageActiveContext.Provider, { value: pageActive }, children);
+      const { rerender, unmount } = renderHook(() => usePerpsRuntime({ active: true }), { wrapper: Wrapper });
+      expect(hydrateSpy).not.toHaveBeenCalled();
+      expect(setCloseOnlySpy).not.toHaveBeenCalled();
+
+      pageActive = true;
+      rerender();
+      expect(hydrateSpy).toHaveBeenCalledTimes(1);
+      expect(setCloseOnlySpy).toHaveBeenCalledWith(false);
+
+      setMockAccountPublicKey('mid1acct-two');
+      rerender();
+      expect(hydrateSpy).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      mockAvailabilityValue = prevAvailability;
+      hydrateSpy.mockRestore();
+      setCloseOnlySpy.mockRestore();
+    }
+  });
 });
