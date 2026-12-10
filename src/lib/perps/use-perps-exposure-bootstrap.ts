@@ -339,7 +339,7 @@ export function usePerpsExposureBootstrap(
     const runAttempt = async (attempt: number): Promise<void> => {
       let shouldRetry = false;
       try {
-        await usePerpsStore.getState().hydratePrefs();
+        const confirmedPrefs = await usePerpsStore.getState().hydratePrefs();
 
         const activeTransfers = await syncActivePerpsTransfers(accountPublicKey, lockEpoch, () => cancelled);
         if (!isWalletScopeActive()) return;
@@ -348,7 +348,11 @@ export function usePerpsExposureBootstrap(
           usePerpsStore.getState();
         if (cancelled) return;
         if (!acceptedTermsVersion && !hasRestoredBurners && !activeTransfers) {
-          usePerpsStore.getState().setHydratedAccountPublicKey(accountPublicKey, apiUrl);
+          if (confirmedPrefs) {
+            usePerpsStore.getState().setHydratedAccountPublicKey(accountPublicKey, apiUrl);
+          } else {
+            shouldRetry = true;
+          }
           return;
         }
         if (exposureHydrated && hydratedAccountPublicKey === accountPublicKey && hydratedApiUrl === apiUrl) {
