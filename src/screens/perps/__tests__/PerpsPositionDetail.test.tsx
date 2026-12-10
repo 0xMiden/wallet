@@ -1,7 +1,9 @@
 import React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { mutate } from 'swr';
 
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
 
@@ -69,9 +71,10 @@ describe('PerpsPositionDetail', () => {
     Element.prototype.scrollIntoView = jest.fn();
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
     mockCloseOnly = false;
+    await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
     usePerpsStore.setState({
       markets: [BTC_MARKET],
       mids: { BTC: '98000' },

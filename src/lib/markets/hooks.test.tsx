@@ -1,4 +1,7 @@
+import React from 'react';
+
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { mutate, SWRConfig } from 'swr';
 
 import { putToStorage, rereadStorageCache } from 'lib/miden/front/storage';
 import { usePerpsStore } from 'lib/perps/store';
@@ -15,6 +18,11 @@ import {
 } from './hooks';
 
 const memStore = new Map<string, unknown>();
+const mockStorageGet = jest.fn(async (keys: string[]) => {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (memStore.has(k)) out[k] = memStore.get(k);
+  return out;
+});
 
 jest.mock('lib/platform', () => ({
   ...jest.requireActual('lib/platform'),
@@ -25,11 +33,7 @@ jest.mock('lib/platform', () => ({
 
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
-    get: async (keys: string[]) => {
-      const out: Record<string, unknown> = {};
-      for (const k of keys) if (memStore.has(k)) out[k] = memStore.get(k);
-      return out;
-    },
+    get: (keys: string[]) => mockStorageGet(keys),
     set: async (items: Record<string, unknown>) => {
       for (const [k, v] of Object.entries(items)) memStore.set(k, v);
     },
@@ -252,5 +256,40 @@ describe('markets privacy & public quote hooks', () => {
     await Promise.resolve();
     expect(usePredictionsStore.getState().markets).toEqual([]);
     expect(selectPerpsConfig).toHaveBeenCalled();
+  });
+
+  it('fails closed to redacted (true) while command_hide_balances is pending or rejects', async () => {
+    await mutate(HIDE_BALANCES_STORAGE_KEY, undefined, { revalidate: false });
+    let resolvePending!: (v: Record<string, unknown>) => void;
+    mockStorageGet.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePending = resolve;
+        })
+    );
+
+    const makeWrapper = () => {
+      const cache = new Map();
+      return ({ children }: { children: React.ReactNode }) => (
+        <SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}>{children}</SWRConfig>
+      );
+    };
+    const { result, unmount } = renderHook(() => useHideBalances(), { wrapper: makeWrapper() });
+    expect(result.current).toBe(true);
+
+    await act(async () => {
+      resolvePending({});
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current).toBe(false));
+    unmount();
+
+    mockStorageGet.mockRejectedValueOnce(new Error('storage offline'));
+    const failed = renderHook(() => useHideBalances(), { wrapper: makeWrapper() });
+    expect(failed.result.current).toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(failed.result.current).toBe(true);
   });
 });

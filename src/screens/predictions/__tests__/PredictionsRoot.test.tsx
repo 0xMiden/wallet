@@ -1,7 +1,9 @@
 import React from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { mutate } from 'swr';
 
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
@@ -182,8 +184,9 @@ describe('PredictionsRoot', () => {
     });
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
     mockPresentation = 'mobile';
     mockRuntime = { ...mockRuntime, closeOnly: false, accountPublicKey: 'mid1acct' };
     act(() => {

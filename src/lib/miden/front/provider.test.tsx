@@ -272,7 +272,8 @@ describe('MidenProvider', () => {
         'wallet_badges:v1:mainnet',
         'wallet_badges_seen:v1:mainnet',
         'seed_backup_required_v1',
-        'wallet_prompts_v1'
+        'wallet_prompts_v1',
+        'command_hide_balances'
       ],
       expect.objectContaining({ onSettled: expect.any(Function) })
     );
@@ -407,5 +408,18 @@ describe('MidenProvider', () => {
       </MidenProvider>
     );
     expect(await findByTestId('price-provider')).toBeDefined();
+  });
+
+  it('preloads command_hide_balances before rendering wallet children', async () => {
+    const { findByText } = render(
+      <MidenProvider>
+        <div>preloaded-child</div>
+      </MidenProvider>
+    );
+    expect(await findByText('preloaded-child')).toBeDefined();
+    expect(mockPreloadStorage).toHaveBeenCalledWith(
+      expect.arrayContaining(['command_hide_balances']),
+      expect.any(Object)
+    );
   });
 });

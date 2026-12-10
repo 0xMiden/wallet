@@ -30,9 +30,10 @@ export const REDACTED_AMOUNT_TEXT = '••••••';
 /**
  * Non-suspending privacy toggle reader safe for Mobile, Sidepanel, and Desktop Command screens.
  * Shares the same SWR cache key written by `useCommandPrivacy` (`command_hide_balances`).
+ * Fails closed (`true`) while unresolved or on read error until storage settles.
  */
 export function useHideBalances(): boolean {
-  return useNonSuspendingStorage<boolean>(HIDE_BALANCES_STORAGE_KEY, false);
+  return useNonSuspendingStorage<boolean>(HIDE_BALANCES_STORAGE_KEY, false, true);
 }
 
 export function formatPrivateAmount(displayValue: string, hidden: boolean): string {

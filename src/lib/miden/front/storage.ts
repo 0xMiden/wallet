@@ -35,13 +35,16 @@ export function useStorage<T = any>(key: string, fallback?: T): [T, (val: SetSta
  * Non-suspending reactive reader sharing the same numbered cache (`readThrough` / `putToStorage` / `onStorageChanged`)
  * as `useStorage`, safe for surfaces without a Suspense boundary or where suspending would hide UI.
  */
-export function useNonSuspendingStorage<T = any>(key: string, fallback: T): T {
+export function useNonSuspendingStorage<T = any>(key: string, fallback: T, unresolvedFallback?: T): T {
   const { data } = useRetryableSWR<T | null>(key, readThrough<T>, {
     suspense: false,
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
     shouldRetryOnError: false
   });
+  if (data === undefined) {
+    return unresolvedFallback ?? fallback;
+  }
   return data ?? fallback;
 }
 

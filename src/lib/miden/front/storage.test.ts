@@ -11,6 +11,7 @@ import {
   preloadStorage,
   putToStorage,
   onStorageChanged,
+  useNonSuspendingStorage,
   usePassiveStorage,
   useStorage
 } from './storage';
@@ -760,6 +761,22 @@ describe('storage utilities', () => {
       } finally {
         warn.mockRestore();
       }
+    });
+  });
+
+  describe('useNonSuspendingStorage unresolved fallback', () => {
+    it('returns unresolvedFallback while data is undefined or errored and fallback once null settles', () => {
+      mockUseRetryableSWR.mockReturnValue({ data: undefined, error: undefined, mutate: jest.fn() });
+      const pending = renderHook(() => useNonSuspendingStorage('command_hide_balances', false, true));
+      expect(pending.result.current).toBe(true);
+
+      mockUseRetryableSWR.mockReturnValue({ data: undefined, error: new Error('read failed'), mutate: jest.fn() });
+      const errored = renderHook(() => useNonSuspendingStorage('command_hide_balances', false, true));
+      expect(errored.result.current).toBe(true);
+
+      mockUseRetryableSWR.mockReturnValue({ data: null, error: undefined, mutate: jest.fn() });
+      const absent = renderHook(() => useNonSuspendingStorage('command_hide_balances', false, true));
+      expect(absent.result.current).toBe(false);
     });
   });
 });
