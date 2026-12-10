@@ -106,6 +106,29 @@ describe('CommandPalette', () => {
     expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
   });
 
+  it('keeps the selected result when a live market moves it down', () => {
+    const onOpenChange = jest.fn();
+    const palette = () => (
+      <Dialog.Root open={true}>
+        <CommandPalette open={true} onOpenChange={onOpenChange} container={null} />
+      </Dialog.Root>
+    );
+    const catalog = useMarketsCatalog();
+    jest.mocked(useMarketsCatalog).mockReturnValue({ ...catalog, perpsAvailable: false });
+    const { rerender } = render(palette());
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+    fireEvent.change(input, { target: { value: 'eth' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Ethereum');
+
+    jest.mocked(useMarketsCatalog).mockReturnValue(catalog);
+    rerender(palette());
+
+    expect(screen.getByRole('option', { name: /marketsPerpTicker/ })).toBeVisible();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/token-detail/faucet-eth?from=markets');
+  });
+
   it('does not navigate when the selected result disappears', () => {
     const onOpenChange = jest.fn();
     const palette = () => (
