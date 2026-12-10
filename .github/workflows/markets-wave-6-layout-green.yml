@@ -1,0 +1,74 @@
+name: Standalone Predictions Watchlist membership regression
+run-name: Standalone Predictions Watchlist membership regression 826aa2e5a448e2df6b0645e43b8dbb7a8327bcab
+on:
+  push:
+    branches: [ci/markets-w6-prediction-filter-20261211]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  markets-visual:
+    name: markets-visual
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out frozen Markets source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 826aa2e5a448e2df6b0645e43b8dbb7a8327bcab
+          persist-credentials: false
+      - name: Verify frozen Markets source
+        run: test "$(git rev-parse HEAD)" = "826aa2e5a448e2df6b0645e43b8dbb7a8327bcab"
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+      - name: Drop apt repositories this repo never installs from
+        uses: ./.github/actions/apt-drop-unused-repos
+      - name: Install Playwright Browsers
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+      - name: Check the exact standalone fixture on unchanged app code
+        run: |
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/predictions-green.json" yarn playwright test --config playwright.predictions-visual.config.ts --grep 'fixture retains outcome 101' --reporter=json
+          node -e 'const a=require("node:assert/strict"), r=require(process.argv[1]); a.equal(r.stats.expected,1); a.equal(r.stats.unexpected,0); a.equal(r.stats.skipped,0)' "$RUNNER_TEMP/predictions-green.json"
+      - name: Prove the same assertion detects a removed filter
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          p=Path("src/screens/predictions/PredictionsRoot.tsx")
+          text=p.read_text()
+          predicate="return group.outcomes.some(o => watchSet.has(o.outcomeId));"
+          assert text.count(predicate)==1
+          p.write_text(text.replace(predicate,"return true;"))
+          PYCODE
+          set +e
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/predictions-mutant.json" yarn playwright test --config playwright.predictions-visual.config.ts --grep 'fixture retains outcome 101' --reporter=json
+          status=$?
+          set -e
+          test "$status" -eq 1
+          node - "$RUNNER_TEMP/predictions-mutant.json" <<'JS'
+          const assert = require('node:assert/strict');
+          const report = require(process.argv[2]);
+          assert.equal(report.stats.unexpected, 1);
+          assert.equal(report.stats.expected, 0);
+          assert.equal(report.stats.skipped, 0);
+          const failures = report.suites.flatMap(s => s.specs).flatMap(s => s.tests).flatMap(t => t.results).flatMap(r => r.errors);
+          assert.equal(failures.some(error => error.message.includes('watchlist excludes unsaved outcome 103') && error.message.includes("toHaveCount")), true);
+          JS
+      - name: Upload focused browser proof
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: predictions-watchlist-filter
+          path: |
+            ${{ runner.temp }}/predictions-green.json
+            ${{ runner.temp }}/predictions-mutant.json
+          retention-days: 7
+          if-no-files-found: error
