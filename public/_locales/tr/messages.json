@@ -14619,6 +14619,18 @@
     "message": "Talep edilmeyen notes geri alınamadı",
     "englishSource": "Failed to reclaim unclaimed notes"
   },
+  "redPacketsReclaimLockedUntil": {
+    "message": "#$block$ numaralı bloka kadar kilitli (~$duration$)",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsReclaimSubmitted": {
     "message": "Geri alma işlemi sıraya alındı",
     "englishSource": "Reclaim transaction queued"
@@ -14707,6 +14719,18 @@
     "message": "Tek alıcılı hediye bağlantısı",
     "englishSource": "Single-recipient gift link"
   },
+  "redPacketsSlotsRemaining": {
+    "message": "$total$ paketten $remaining$ kaldı",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsSplitEqual": {
     "message": "Eşit Bölüştürme",
     "englishSource": "Equal Split"
@@ -14727,6 +14751,10 @@
     "message": "Gönderilen",
     "englishSource": "Sent"
   },
+  "redPacketsTapToUnwrap": {
+    "message": "Zarfı açmak için dokun",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
   "redPacketsTitle": {
     "message": "Kırmızı Paketler",
     "englishSource": "Red Packets"
@@ -14738,5 +14766,9 @@
   "redPacketsUnknownToken": {
     "message": "Tokenler",
     "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "Zarf açıldı",
+    "englishSource": "Envelope Unwrapped"
   }
 }

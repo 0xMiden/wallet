@@ -14622,6 +14622,18 @@
     "message": "Nie udało się odzyskać nieodebranych notes",
     "englishSource": "Failed to reclaim unclaimed notes"
   },
+  "redPacketsReclaimLockedUntil": {
+    "message": "Zablokowane do bloku #$block$ (~$duration$)",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsReclaimSubmitted": {
     "message": "Transakcja odzyskania w kolejce",
     "englishSource": "Reclaim transaction queued"
@@ -14710,6 +14722,18 @@
     "message": "Link prezentowy dla jednego odbiorcy",
     "englishSource": "Single-recipient gift link"
   },
+  "redPacketsSlotsRemaining": {
+    "message": "Pozostało $remaining$ z $total$",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsSplitEqual": {
     "message": "Równy podział",
     "englishSource": "Equal Split"
@@ -14730,6 +14754,10 @@
     "message": "Wysłane",
     "englishSource": "Sent"
   },
+  "redPacketsTapToUnwrap": {
+    "message": "Dotknij, aby otworzyć kopertę",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
   "redPacketsTitle": {
     "message": "Czerwone Koperty",
     "englishSource": "Red Packets"
@@ -14741,5 +14769,9 @@
   "redPacketsUnknownToken": {
     "message": "Tokeny",
     "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "Koperta otwarta",
+    "englishSource": "Envelope Unwrapped"
   }
 }

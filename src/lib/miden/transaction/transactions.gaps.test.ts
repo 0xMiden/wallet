@@ -11,6 +11,7 @@
 
 import { NoteScript, NoteType } from '@miden-sdk/miden-sdk/lazy';
 
+import { setEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import { clearGuardianAccountLocks } from 'lib/miden/guardian/serialize';
 import { installLandedTrapRetirement } from 'lib/miden/sdk/landed-trap-retirement';
 import { bindFeeFaucetClientScope } from 'lib/miden/sdk/sync-and-record-fee-faucet';
@@ -2009,6 +2010,66 @@ describe('a throw after the leaf resolved', () => {
       noteDelivery: 'undelivered'
     });
     expect(row.outputNoteIds).toBeUndefined();
+  });
+
+  it('retries group Red Packet claim with fallback slot when first note was already spent', async () => {
+    const id = 'tx-red-packet-collision-retry';
+    const slot0Link = {
+      packId: 'pack-col',
+      slotIndex: 0,
+      noteId: '0xnote0',
+      faucetId: '0xf1',
+      amount: '100',
+      senderAccountId: '0xs1',
+      serialHex: '0x01',
+      digestHex: '0x02',
+      tag: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 100,
+      isReclaim: false
+    };
+    const slot1Link = { ...slot0Link, slotIndex: 1, noteId: '0xnote1' };
+    setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x11), undefined, [
+      { link: slot1Link, secretWordBytes32: new Uint8Array(32).fill(0x22) }
+    ]);
+
+    queuedRow(id, {
+      type: 'consume',
+      noteId: slot0Link.noteId,
+      noteIds: [slot0Link.noteId],
+      faucetId: '0xf1',
+      amount: 100n,
+      delegateTransaction: false,
+      extraInputs: { claimPacketClaim: slot0Link }
+    });
+
+    const seenSecrets: Uint8Array[] = [];
+    const buildClaimPacketConsumeRequest = jest.fn(
+      async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) => {
+        if (secretBytes) seenSecrets.push(Uint8Array.from(secretBytes));
+        if (seenSecrets.length === 1) {
+          throw new Error('input note already spent');
+        }
+        return new Uint8Array([9, 9]);
+      }
+    );
+    const newTransaction = jest.fn(async () => ({
+      executedTransaction: () => ({ id: () => ({ toHex: () => '0xok' }) }),
+      serialize: () => new Uint8Array([])
+    }));
+
+    await runLoopAgainstOffscreen({ buildClaimPacketConsumeRequest, newTransaction });
+
+    expect(buildClaimPacketConsumeRequest).toHaveBeenCalledTimes(2);
+    expect(buildClaimPacketConsumeRequest.mock.calls[0]?.[1]?.[0]?.noteId).toBe('0xnote0');
+    expect(seenSecrets[0]).toEqual(new Uint8Array(32).fill(0x11));
+    expect(buildClaimPacketConsumeRequest.mock.calls[0]?.[2]).toEqual(new Uint8Array(32).fill(0x00));
+    expect(buildClaimPacketConsumeRequest.mock.calls[1]?.[1]?.[0]?.noteId).toBe('0xnote1');
+    expect(seenSecrets[1]).toEqual(new Uint8Array(32).fill(0x22));
+    expect(buildClaimPacketConsumeRequest.mock.calls[1]?.[2]).toEqual(new Uint8Array(32).fill(0x00));
+    expect(newTransaction).toHaveBeenCalledTimes(1);
+    const row = txStore.find(stored => stored.id === id)!;
+    expect(row.extraInputs?.claimPacketClaim?.noteId).toBe('0xnote1');
   });
 
   it('a loop epoch bridged-send that is already Failed still records the landed id', async () => {

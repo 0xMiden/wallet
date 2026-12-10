@@ -14617,6 +14617,18 @@
     "message": "未請求の notes の回収に失敗しました",
     "englishSource": "Failed to reclaim unclaimed notes"
   },
+  "redPacketsReclaimLockedUntil": {
+    "message": "ブロック #$block$ までロック中（約 $duration$）",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsReclaimSubmitted": {
     "message": "回収トランザクションをキューに登録しました",
     "englishSource": "Reclaim transaction queued"
@@ -14705,6 +14717,18 @@
     "message": "1人専用のギフトリンク",
     "englishSource": "Single-recipient gift link"
   },
+  "redPacketsSlotsRemaining": {
+    "message": "残り $remaining$ / $total$",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsSplitEqual": {
     "message": "均等割り",
     "englishSource": "Equal Split"
@@ -14725,6 +14749,10 @@
     "message": "送信済み",
     "englishSource": "Sent"
   },
+  "redPacketsTapToUnwrap": {
+    "message": "タップして封筒を開封",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
   "redPacketsTitle": {
     "message": "レッドパケット",
     "englishSource": "Red Packets"
@@ -14736,5 +14764,9 @@
   "redPacketsUnknownToken": {
     "message": "トークン",
     "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "開封済み",
+    "englishSource": "Envelope Unwrapped"
   }
 }

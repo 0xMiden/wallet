@@ -198,6 +198,13 @@ function resetControl() {
     inlineGetDetailsCommitmentMatches: jest.fn(async () => [{ notes: [{ __inlineDetail: true }], uncommitted: 1 }]),
     inlineGetConsumableNoteDtos: jest.fn(async () => [{ __inlineConsumable: true }]),
     inlineBuildPswapCancelRequest: jest.fn(async () => new Uint8Array([20, 14, 7, 6])),
+    inlineBuildClaimPacketCreateRequest: jest.fn(async () => ({
+      requestBytes: new Uint8Array([1, 2, 3]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' },
+      secretBundle: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    })),
     inlineConsumeNoteId: jest.fn(async () => ({ __inlineTxResult: true })),
     // Slice 5b: the flag-off passthrough of each remaining non-guardian write.
     inlineSendTransaction: jest.fn(async () => ({ __inlineSendResult: true })),
@@ -277,6 +284,7 @@ function resetControl() {
       getConsumableNoteDtos: (...a: any[]) => G.__px.inlineGetConsumableNoteDtos(...a),
       getBalanceVaultSnapshot: (...args: unknown[]) => G.__px.inlineGetBalanceVaultSnapshot(...args),
       buildPswapCancelRequest: (...a: any[]) => G.__px.inlineBuildPswapCancelRequest(...a),
+      buildClaimPacketCreateRequest: (...a: any[]) => G.__px.inlineBuildClaimPacketCreateRequest(...a),
       consumeNoteId: (...a: any[]) => G.__px.inlineConsumeNoteId(...a),
       sendTransaction: (...a: any[]) => G.__px.inlineSendTransaction(...a),
       swapTransaction: (...a: any[]) => G.__px.inlineSwapTransaction(...a),
@@ -1475,6 +1483,78 @@ describe('MidenClientProxy — zero-fill PSWAP cancel request', () => {
     fireReady();
 
     await expect(pending).rejects.toThrow('returned no request bytes');
+  });
+
+  it('flag OFF → buildClaimPacketCreateRequest delegates to inline client', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const input = {
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal' as const,
+      mode: 'group' as const,
+      network: 'testnet' as const,
+      blocksUntilExpiry: 0
+    };
+    const res = await midenClientProxy.buildClaimPacketCreateRequest(input);
+    expect(G.__px.inlineBuildClaimPacketCreateRequest).toHaveBeenCalledWith(input);
+    expect(res.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it('flag ON → buildClaimPacketCreateRequest decodes offscreen JSON + requestBytesB64 and throws on null', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const wire = {
+      requestBytesB64: Buffer.from([7, 8, 9]).toString('base64'),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' },
+      secretBundle: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    };
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: any) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(JSON.stringify(wire), 'utf8').toString('base64'),
+      durationMs: 3
+    }));
+
+    const pending = midenClientProxy.buildClaimPacketCreateRequest({
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 0
+    });
+    await flush();
+    fireReady();
+    const res = await pending;
+    expect(res.requestBytes).toEqual(new Uint8Array([7, 8, 9]));
+    expect(res.packetRecord.packId).toBe('p1');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: any) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: null,
+      durationMs: 1
+    }));
+    const errPending = midenClientProxy
+      .buildClaimPacketCreateRequest({
+        accountId: 'acc',
+        faucetId: '0xf1',
+        totalAmount: '100',
+        slotCount: 1,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 0
+      })
+      .catch((e: Error) => e);
+    await flush();
+    fireReady();
+    expect(((await errPending) as Error).message).toContain('returned no payload');
   });
 });
 

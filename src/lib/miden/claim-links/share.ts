@@ -5,7 +5,7 @@ import { Share } from '@capacitor/share';
 import { openUrlInNewTab } from 'app/env';
 import { isDesktop, isExtension, isIOS, isMobile } from 'lib/platform';
 
-import { parseClaimLinkUrl, redactClaimUrl } from './payload';
+import { parseClaimLinkUrl, redactClaimUrl, sanitizeClaimMemo } from './payload';
 import type { ClaimPacketMode } from './types';
 
 export type RedPacketShareChannel = 'imessage' | 'telegram' | 'whatsapp' | 'signal' | 'system' | 'copy' | 'qr';
@@ -74,7 +74,7 @@ export async function stagePacketForIMessage(payload: RedPacketSharePayload): Pr
       slotIndex: payload.slotIndex,
       amountDisplay: payload.amountDisplay,
       symbol: payload.symbol,
-      memo: payload.memo
+      memo: sanitizeClaimMemo(payload.memo)
     });
     return Boolean(res?.staged);
   } catch (error) {
@@ -131,7 +131,8 @@ export function buildRedPacketShareMessage(input: RedPacketSharePayload): string
   const { amountDisplay, symbol } = resolveAmountHeadline(input);
   const amountPart = amountDisplay && symbol ? `${amountDisplay} ${symbol}` : (amountDisplay ?? symbol ?? '');
   const header = amountPart ? `Sent you a ${amountPart} Bread Red Packet` : 'Sent you a Bread Red Packet';
-  const memoPart = input.memo ? ` — "${input.memo}"` : '';
+  const safeMemo = sanitizeClaimMemo(input.memo);
+  const memoPart = safeMemo ? ` — "${safeMemo}"` : '';
   return `${header}${memoPart}\nOpen in Bread to claim privately:\n${input.url}`;
 }
 
@@ -235,7 +236,8 @@ export async function shareRedPacket(
     amountDisplay && symbol
       ? `Bread Red Packet: ${amountDisplay} ${symbol}`
       : 'Bread Red Packet — claim privately on Miden';
-  const memoCaption = payload.memo ? `${caption} ("${payload.memo}")` : caption;
+  const safeMemo = sanitizeClaimMemo(payload.memo);
+  const memoCaption = safeMemo ? `${caption} ("${safeMemo}")` : caption;
 
   if (channel === 'qr') {
     return { shared: true, method: 'qr' };
@@ -263,7 +265,7 @@ export async function shareRedPacket(
           title: caption,
           amountDisplay,
           symbol,
-          memo: payload.memo,
+          memo: safeMemo,
           slotCount: payload.slotCount,
           mode: payload.mode
         });

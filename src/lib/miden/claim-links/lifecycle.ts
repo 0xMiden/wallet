@@ -27,7 +27,7 @@ import {
   ClaimPacketSpentError
 } from './errors';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
-import { DEFAULT_CLAIM_LINK_BASE_URL, encodeClaimLinkUrl } from './payload';
+import { DEFAULT_CLAIM_LINK_BASE_URL, encodeClaimLinkUrl, sanitizeClaimMemo } from './payload';
 import { loadClaimPacketScript } from './script';
 import { hex32ToWord, reconstructPacketSlotForReclaim, reconstructPacketSlotFromPayload } from './transport';
 import type {
@@ -125,6 +125,7 @@ export async function buildCreateRedPacketRequest(
 
   const amounts = splitPacketAmount(totalAmount, slotCount, distribution, rng);
   const equalSplit = amounts.every(a => a === amounts[0]);
+  const safeMemo = sanitizeClaimMemo(memo);
   const slotKeys =
     mode === 'individual' ? Array.from({ length: slotCount }, () => generateMasterKey()) : [generateMasterKey()];
 
@@ -151,7 +152,7 @@ export async function buildCreateRedPacketRequest(
             feeDustPerSlot: effectiveFeeDustPerSlot,
             amounts: [amounts[i]!],
             keyBytes: slotKeys[i]!,
-            memo,
+            memo: safeMemo,
             previewSymbol: displaySymbol,
             previewDecimals: displayDecimals
           }
@@ -170,7 +171,7 @@ export async function buildCreateRedPacketRequest(
             feeDustPerSlot: effectiveFeeDustPerSlot,
             amounts,
             keyBytes: slotKeys[0]!,
-            memo,
+            memo: safeMemo,
             previewSymbol: displaySymbol,
             previewDecimals: displayDecimals
           };
@@ -218,7 +219,7 @@ export async function buildCreateRedPacketRequest(
     reclaimHeight,
     createdAt: now,
     updatedAt: now,
-    ...(memo ? { memo } : {}),
+    ...(safeMemo ? { memo: safeMemo } : {}),
     ...(displaySymbol ? { displaySymbol } : {}),
     ...(displayDecimals !== undefined ? { displayDecimals } : {}),
     slots: slotRecords
@@ -237,7 +238,7 @@ export async function buildCreateRedPacketRequest(
       : {}),
     amounts: amounts.map(a => a.toString()),
     slotKeysHex: slotKeys.map(bytesToHex),
-    ...(memo ? { memo } : {}),
+    ...(safeMemo ? { memo: safeMemo } : {}),
     ...(displaySymbol ? { displaySymbol } : {}),
     ...(displayDecimals !== undefined ? { displayDecimals } : {}),
     createdAt: now

@@ -14617,6 +14617,18 @@
     "message": "미수령 notes 회수에 실패했습니다",
     "englishSource": "Failed to reclaim unclaimed notes"
   },
+  "redPacketsReclaimLockedUntil": {
+    "message": "블록 #$block$까지 잠금 (약 $duration$)",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsReclaimSubmitted": {
     "message": "회수 트랜잭션이 대기열에 추가되었습니다",
     "englishSource": "Reclaim transaction queued"
@@ -14705,6 +14717,18 @@
     "message": "단일 수령인 선물 링크",
     "englishSource": "Single-recipient gift link"
   },
+  "redPacketsSlotsRemaining": {
+    "message": "$total$개 중 $remaining$개 남음",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsSplitEqual": {
     "message": "균등 분배",
     "englishSource": "Equal Split"
@@ -14725,6 +14749,10 @@
     "message": "보낸 내역",
     "englishSource": "Sent"
   },
+  "redPacketsTapToUnwrap": {
+    "message": "탭하여 봉투 개봉",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
   "redPacketsTitle": {
     "message": "레드 패킷",
     "englishSource": "Red Packets"
@@ -14736,5 +14764,9 @@
   "redPacketsUnknownToken": {
     "message": "토큰",
     "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "봉투 개봉됨",
+    "englishSource": "Envelope Unwrapped"
   }
 }

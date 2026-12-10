@@ -79,8 +79,8 @@ export function isRedPacketsCreateDeepLink(raw: string): boolean {
   if (!raw || typeof raw !== 'string') return false;
   const match = raw.trim().match(SCHEME_CREATE_REGEX);
   if (!match) return false;
-  const host = (match[1] ?? '').toLowerCase();
-  const path = (match[2] ?? '').replace(/\/+$/, '');
+  const host = match[1]!.toLowerCase();
+  const path = match[2]!.replace(/\/+$/, '');
   return host === 'red-packets' && path === '/new';
 }
 
@@ -107,8 +107,8 @@ export function parseIncomingClaimUrl(raw: string): PendingClaimLink | null {
   let hash = '';
   const schemeMatch = trimmed.match(SCHEME_CLAIM_REGEX);
   if (schemeMatch) {
-    const rawHost = schemeMatch[1] ?? '';
-    const pathname = schemeMatch[2] ?? '';
+    const rawHost = schemeMatch[1]!;
+    const pathname = schemeMatch[2]!;
     if (rawHost.includes('@') || rawHost.includes(':')) return null;
     if (rawHost.toLowerCase() !== 'claim') return null;
     if (pathname !== '' && pathname !== '/') return null;

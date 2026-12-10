@@ -135,3 +135,29 @@ export interface DerivedSlotMaterial {
   /** 32-bit unsigned local note tag. */
   tag: number;
 }
+
+export interface BuildClaimPacketCreateInput {
+  accountId: string;
+  faucetId: string;
+  /** Decimal base-unit bigint serialized as string for structured IPC boundaries. */
+  totalAmount: string;
+  slotCount: number;
+  distribution: ClaimPacketDistribution;
+  mode: ClaimPacketMode;
+  network: ClaimPacketNetwork;
+  blocksUntilExpiry: number;
+  feeDustFaucetId?: string;
+  feeDustPerSlot?: string;
+  memo?: string;
+  displaySymbol?: string;
+  displayDecimals?: number;
+  baseUrl?: string;
+}
+
+export interface BuiltClaimPacketCreateWireResult {
+  requestBytesB64: string;
+  approvedOutputNoteIds: string[];
+  packetRecord: IClaimPacketRecord;
+  secretBundle: ClaimPacketSecretBundle;
+  shareUrls: string[];
+}

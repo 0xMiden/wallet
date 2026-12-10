@@ -30,6 +30,8 @@ jest.mock('lib/miden/front', () => ({
 
 let mockNativeFeeFaucetId: string | undefined = '0xmiden';
 jest.mock('app/hooks/useNativeFeeFaucetId', () => () => mockNativeFeeFaucetId);
+let mockVerificationBaseFee: number | null = null;
+jest.mock('app/hooks/useVerificationBaseFee', () => () => mockVerificationBaseFee);
 
 const mockQueueCreate = jest.fn();
 jest.mock('lib/miden/claim-links/queue', () => ({
@@ -90,6 +92,7 @@ describe('CreateRedPacketScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockNativeFeeFaucetId = '0xmiden';
+    mockVerificationBaseFee = null;
     mockNetworkId = 'testnet';
     mockBalances = [
       {
@@ -285,5 +288,49 @@ describe('CreateRedPacketScreen', () => {
       expect(mockQueueCreate).toHaveBeenCalledTimes(2);
     });
     nanView.unmount();
+
+    mockQueueCreate.mockClear();
+    mockNativeFeeFaucetId = '0xmiden';
+    mockVerificationBaseFee = 25;
+    mockBalances = [
+      {
+        tokenId: '0xusdcx',
+        tokenSlug: 'USDCx',
+        balance: 50,
+        balanceBaseUnits: '50000000',
+        metadata: { symbol: 'USDCx', decimals: 6, name: 'USDCx' },
+        fiatPrice: 1,
+        change24h: 0
+      },
+      {
+        tokenId: '0xmiden',
+        tokenSlug: 'MIDEN',
+        balance: 100,
+        balanceBaseUnits: '100000000',
+        metadata: { symbol: 'MIDEN', decimals: 6, name: 'Miden' },
+        fiatPrice: 1,
+        change24h: 0
+      }
+    ];
+    mockQueueCreate.mockResolvedValueOnce({
+      txId: 'tx-dyn',
+      packetRecord: { packId: 'pack-dyn' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=dyn']
+    });
+    const dynView = render(<CreateRedPacketScreen />);
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '1' } });
+    fireEvent.change(screen.getByTestId('red-packet-memo-input'), {
+      target: { value: 'Happy Gift https://evil.example' }
+    });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    await waitFor(() => {
+      expect(mockQueueCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          feeDustPerSlot: 750n,
+          memo: 'Happy Gift'
+        })
+      );
+    });
+    dynView.unmount();
   });
 });

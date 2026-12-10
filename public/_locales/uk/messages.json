@@ -14619,6 +14619,18 @@
     "message": "Не вдалося повернути незатребувані notes",
     "englishSource": "Failed to reclaim unclaimed notes"
   },
+  "redPacketsReclaimLockedUntil": {
+    "message": "Заблоковано до блоку #$block$ (~$duration$)",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsReclaimSubmitted": {
     "message": "Транзакцію повернення додано в чергу",
     "englishSource": "Reclaim transaction queued"
@@ -14707,6 +14719,18 @@
     "message": "Подарункове посилання для одного отримувача",
     "englishSource": "Single-recipient gift link"
   },
+  "redPacketsSlotsRemaining": {
+    "message": "Залишилось $remaining$ з $total$",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsSplitEqual": {
     "message": "Порівну",
     "englishSource": "Equal Split"
@@ -14727,6 +14751,10 @@
     "message": "Надіслані",
     "englishSource": "Sent"
   },
+  "redPacketsTapToUnwrap": {
+    "message": "Торкніться, щоб відкрити конверт",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
   "redPacketsTitle": {
     "message": "Червоні конверти",
     "englishSource": "Red Packets"
@@ -14738,5 +14766,9 @@
   "redPacketsUnknownToken": {
     "message": "Токени",
     "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "Конверт відкрито",
+    "englishSource": "Envelope Unwrapped"
   }
 }

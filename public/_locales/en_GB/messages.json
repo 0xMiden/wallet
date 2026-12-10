@@ -14617,6 +14617,18 @@
     "message": "Failed to reclaim unclaimed notes",
     "englishSource": "Failed to reclaim unclaimed notes"
   },
+  "redPacketsReclaimLockedUntil": {
+    "message": "Locked until Block #$block$ (~$duration$)",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsReclaimSubmitted": {
     "message": "Reclaim transaction queued",
     "englishSource": "Reclaim transaction queued"
@@ -14705,6 +14717,18 @@
     "message": "Single-recipient gift link",
     "englishSource": "Single-recipient gift link"
   },
+  "redPacketsSlotsRemaining": {
+    "message": "$remaining$ of $total$ left",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsSplitEqual": {
     "message": "Equal Split",
     "englishSource": "Equal Split"
@@ -14725,6 +14749,10 @@
     "message": "Sent",
     "englishSource": "Sent"
   },
+  "redPacketsTapToUnwrap": {
+    "message": "Tap to Unwrap Envelope",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
   "redPacketsTitle": {
     "message": "Red Packets",
     "englishSource": "Red Packets"
@@ -14736,5 +14764,9 @@
   "redPacketsUnknownToken": {
     "message": "Tokens",
     "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "Envelope Unwrapped",
+    "englishSource": "Envelope Unwrapped"
   }
 }

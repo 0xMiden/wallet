@@ -27,6 +27,19 @@ export function expiryBlocksFromHours(hours: number): number {
   return Math.max(1, Math.round((safeHours * 3600) / BLOCK_SECONDS));
 }
 
+export function formatBlocksDuration(blocksRemaining: number): string {
+  const safeBlocks = Number.isFinite(blocksRemaining) && blocksRemaining > 0 ? Math.ceil(blocksRemaining) : 0;
+  const seconds = safeBlocks * BLOCK_SECONDS;
+  if (seconds < 60) return '<1m';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(seconds / 3600);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+
 export function summarizePacketProgress(slots: readonly IClaimPacketSlotRecord[]): PacketProgressSummary {
   const summary: PacketProgressSummary = {
     total: slots.length,

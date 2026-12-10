@@ -465,6 +465,13 @@ function resetControl() {
     clientBuildPswapCancelRequest: jest.fn(
       async (_accountId: string, _noteId: string) => new Uint8Array([20, 14, 7, 6])
     ),
+    clientBuildClaimPacketCreateRequest: jest.fn(async () => ({
+      requestBytes: new Uint8Array([4, 5, 6]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' },
+      secretBundle: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    })),
     // Slice-5 consume: the offscreen-owned client's consumeNoteId returns a
     // TransactionResult-like object exposing serialize() (the offscreen DISPATCH
     // ships the serialized bytes back).
@@ -628,6 +635,8 @@ function resetControl() {
         getConsumableNoteDtos: (...a: any[]) => (globalThis as any).__off.clientGetConsumableNoteDtos(...a),
         getBalanceVaultSnapshot: (...args: unknown[]) => G.__off.clientGetBalanceVaultSnapshot(...args),
         buildPswapCancelRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapCancelRequest(...a),
+        buildClaimPacketCreateRequest: (...a: any[]) =>
+          (globalThis as any).__off.clientBuildClaimPacketCreateRequest(...a),
         consumeNoteId: (...a: any[]) => (globalThis as any).__off.clientConsumeNoteId(...a),
         sendTransaction: (...a: any[]) => (globalThis as any).__off.clientSendTransaction(...a),
         swapTransaction: (...a: any[]) => (globalThis as any).__off.clientSwapTransaction(...a),
@@ -2683,6 +2692,38 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       }
     );
     expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+  });
+
+  it('dispatches buildClaimPacketCreateRequest → encodes wire payload with requestBytesB64', async () => {
+    await loadModule();
+    const sendResponse = jest.fn();
+    const input = {
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 10
+    };
+    const ret = capturedListener!(
+      callReq({
+        method: 'buildClaimPacketCreateRequest',
+        argsB64: [encodeArg(JSON.stringify(input))]
+      }),
+      {},
+      sendResponse
+    );
+    expect(ret).toBe(true);
+    await flush();
+
+    expect(G.__off.clientBuildClaimPacketCreateRequest).toHaveBeenCalledWith(input);
+    const resp = sendResponse.mock.calls[0][0];
+    expect(resp.ok).toBe(true);
+    const wire = JSON.parse(Buffer.from(resp.resultB64, 'base64').toString('utf8'));
+    expect(wire.requestBytesB64).toBe(Buffer.from([4, 5, 6]).toString('base64'));
+    expect(wire.packetRecord.packId).toBe('p1');
   });
 
   // ─── Slice 7a: deferred reach-through reads ─────────────────────────────────

@@ -1,5 +1,6 @@
 import type { TransactionResult } from '@miden-sdk/miden-sdk/lazy';
 
+import { peekEphemeralClaimSecret, setEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
@@ -191,4 +192,64 @@ it('leaves the close of a Guardian-recovered order to its lineage when its recla
   expect((await Repo.transactions.get('reclaim'))?.status).toBe(ITransactionStatus.Completed);
   expect(order?.extraInputs?.reclaimedAt).toBeUndefined();
   expect(order && isOpenRecoveredOrder(order)).toBe(true);
+});
+
+it('purges ephemeral claim secret and marks claimPacket slot claimed when Red Packet consume settles', async () => {
+  await Repo.transactions.put({
+    id: 'claim-row',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.GeneratingTransaction,
+    initiatedAt: 1,
+    extraInputs: {
+      claimPacketClaim: {
+        packId: 'pack-c1',
+        slotIndex: 0,
+        noteId: 'order-note',
+        faucetId: 'offer',
+        amount: '70',
+        senderAccountId: 'sender',
+        serialHex: '0x01',
+        digestHex: '0x02',
+        tag: 1,
+        createdAtBlock: 1,
+        reclaimHeight: 100,
+        isReclaim: false
+      }
+    }
+  } as ITransaction);
+  await Repo.claimPackets.put({
+    packId: 'pack-c1',
+    role: 'claimed',
+    mode: 'group',
+    network: 'testnet',
+    senderAccountId: 'sender',
+    faucetId: 'offer',
+    totalAmount: '70',
+    slotCount: 1,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    createdAt: 1,
+    updatedAt: 1,
+    slots: [
+      {
+        index: 0,
+        noteId: 'order-note',
+        nullifier: '0xnull',
+        serialHex: '0x01',
+        digestHex: '0x02',
+        tag: 1,
+        amount: '70',
+        status: 'pending'
+      }
+    ]
+  });
+  setEphemeralClaimSecret('claim-row', new Uint8Array(32).fill(0x5a));
+
+  await completeConsumeTransaction('claim-row', reclaimOfOrderNote());
+
+  expect(peekEphemeralClaimSecret('claim-row')).toBeUndefined();
+  const updatedPack = await Repo.claimPackets.get('pack-c1');
+  expect(updatedPack?.slots[0]?.status).toBe('claimed');
+  expect((await Repo.transactions.get('claim-row'))?.displayMessage).toBe('Red Packet claimed');
 });

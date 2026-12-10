@@ -14622,6 +14622,18 @@
     "message": "Échec de la récupération des notes non réclamées",
     "englishSource": "Failed to reclaim unclaimed notes"
   },
+  "redPacketsReclaimLockedUntil": {
+    "message": "Verrouillé jusqu’au bloc #$block$ (~$duration$)",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsReclaimSubmitted": {
     "message": "Transaction de récupération en file",
     "englishSource": "Reclaim transaction queued"
@@ -14710,6 +14722,18 @@
     "message": "Lien cadeau pour un seul destinataire",
     "englishSource": "Single-recipient gift link"
   },
+  "redPacketsSlotsRemaining": {
+    "message": "$remaining$ sur $total$ restant(s)",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsSplitEqual": {
     "message": "Partage égal",
     "englishSource": "Equal Split"
@@ -14730,6 +14754,10 @@
     "message": "Envoyées",
     "englishSource": "Sent"
   },
+  "redPacketsTapToUnwrap": {
+    "message": "Appuyez pour ouvrir l’enveloppe",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
   "redPacketsTitle": {
     "message": "Enveloppes Rouges",
     "englishSource": "Red Packets"
@@ -14741,5 +14769,9 @@
   "redPacketsUnknownToken": {
     "message": "Jetons",
     "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "Enveloppe ouverte",
+    "englishSource": "Envelope Unwrapped"
   }
 }

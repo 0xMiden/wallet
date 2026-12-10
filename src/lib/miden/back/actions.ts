@@ -21,6 +21,7 @@ import {
   revertGuardianEndpointAfterDiscard as revertDiscardedGuardianEndpoint
 } from 'lib/miden/back/guardian-drift';
 import { maybeStartGuardianRecovery, releaseGuardianRecoveriesOnLock } from 'lib/miden/back/guardian-recovery';
+import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
 import * as PlatformUnlock from 'lib/miden/back/platform-unlock-store';
 import {
   toFront,
@@ -39,10 +40,16 @@ import { Vault, type GuardianBindingPatch } from 'lib/miden/back/vault';
 import {
   clearEphemeralClaimSecrets,
   deleteEphemeralClaimSecret,
-  setEphemeralClaimSecret
+  setEphemeralClaimSecret,
+  type EphemeralClaimFallbackCandidate
 } from 'lib/miden/claim-links/ephemeral-secrets';
 import { clearStagedIMessagePackets } from 'lib/miden/claim-links/share';
-import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
+import type {
+  BuildClaimPacketCreateInput,
+  BuiltClaimPacketCreateWireResult,
+  ClaimPacketSecretBundle,
+  IConsumeClaimPacketLink
+} from 'lib/miden/claim-links/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsBurnerEvmWithdrawTarget } from 'lib/miden/perps-key/sign-rules';
@@ -97,7 +104,7 @@ import {
   selectPredictionsConfig,
   selectPredictionsRelayConfig
 } from 'lib/remote-config/values';
-import { b64ToU8 } from 'lib/shared/helpers';
+import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import {
   BackupRefreshOutcome,
   BackupRefreshReason,
@@ -2069,7 +2076,11 @@ export function deleteClaimPacketSecret(packId: string): Promise<void> {
   return withUnlocked(({ vault }) => vault.deleteClaimPacketSecret(packId));
 }
 
-export function stageEphemeralClaimSecret(txId: string, secretBase64: string): Promise<void> {
+export function stageEphemeralClaimSecret(
+  txId: string,
+  secretBase64: string,
+  fallbackCandidates?: ReadonlyArray<{ link: IConsumeClaimPacketLink; secretBase64: string }>
+): Promise<void> {
   return withUnlocked(async () => {
     if (!txId || typeof txId !== 'string') {
       throw new PublicError('Invalid ephemeral claim secret token');
@@ -2079,14 +2090,42 @@ export function stageEphemeralClaimSecret(txId: string, secretBase64: string): P
       bytes.fill(0);
       throw new PublicError('Ephemeral claim secret must be 32 bytes');
     }
+    const decodedFallbacks: EphemeralClaimFallbackCandidate[] = [];
     try {
-      setEphemeralClaimSecret(txId, bytes);
+      if (fallbackCandidates) {
+        for (const item of fallbackCandidates) {
+          const fbBytes = b64ToU8(item.secretBase64);
+          if (fbBytes.length !== 32) {
+            fbBytes.fill(0);
+            throw new PublicError('Ephemeral claim secret must be 32 bytes');
+          }
+          decodedFallbacks.push({ link: item.link, secretWordBytes32: fbBytes });
+        }
+      }
+      setEphemeralClaimSecret(txId, bytes, undefined, decodedFallbacks);
     } finally {
       bytes.fill(0);
+      for (const fb of decodedFallbacks) {
+        fb.secretWordBytes32.fill(0);
+      }
     }
   });
 }
 
 export async function deleteEphemeralClaimSecretByTxId(txId: string): Promise<void> {
   deleteEphemeralClaimSecret(txId);
+}
+
+export function buildClaimPacketCreate(input: BuildClaimPacketCreateInput): Promise<BuiltClaimPacketCreateWireResult> {
+  return withUnlocked(async () => {
+    const { requestBytes, ...rest } = await midenClientProxy.buildClaimPacketCreateRequest(input);
+    return {
+      ...rest,
+      requestBytesB64: u8ToB64(requestBytes)
+    };
+  });
+}
+
+export function getClaimPacketSyncHeight(): Promise<number> {
+  return withUnlocked(() => midenClientProxy.getSyncHeight());
 }

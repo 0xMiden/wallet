@@ -15,6 +15,8 @@ import {
 import type { ClaimPacketMode } from 'lib/miden/claim-links/types';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
+import { formatSanitizedMemo } from './format';
+
 export interface ShareRedPacketSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -76,6 +78,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
   }, [open]);
 
   const activeUrl = useMemo(() => shareUrls[selectedIndex] ?? shareUrls[0] ?? '', [shareUrls, selectedIndex]);
+  const safeMemo = useMemo(() => formatSanitizedMemo(memo), [memo]);
 
   const handleShare = async (channel: RedPacketShareChannel) => {
     if (!activeUrl) return;
@@ -92,7 +95,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
         slotIndex: selectedIndex,
         amountDisplay,
         symbol,
-        memo,
+        memo: safeMemo,
         slotCount,
         mode
       });
@@ -135,7 +138,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
               {mode === 'individual' ? t('redPacketsModeIndividual') : t('redPacketsModeGroup')}
             </div>
             <div className="mt-1 font-heading text-2xl font-extrabold text-ink">{headline}</div>
-            {memo && <div className="mt-1 text-caption italic text-muted">{`"${memo}"`}</div>}
+            {safeMemo && <div className="mt-1 text-caption italic text-muted">{`"${safeMemo}"`}</div>}
           </div>
 
           {shareUrls.length > 1 && (

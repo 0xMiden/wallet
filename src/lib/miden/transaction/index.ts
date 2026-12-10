@@ -11,7 +11,11 @@ import { configKey } from 'lib/bridge/core/routes';
 import { assertBridgeOperationCurrent, bridgeOperationOf, hasBridgeOperation } from 'lib/bridge/operation';
 import { assertCompactEpochScope, assertEpochReviewedOutput } from 'lib/epoch/bridge';
 import { getMessage } from 'lib/i18n/core';
-import { deleteEphemeralClaimSecret, peekEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
+import {
+  deleteEphemeralClaimSecret,
+  peekEphemeralClaimSecret,
+  popNextEphemeralClaimCandidate
+} from 'lib/miden/claim-links/ephemeral-secrets';
 import { ClaimPacketDelegationForbiddenError } from 'lib/miden/claim-links/errors';
 import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
@@ -2023,6 +2027,13 @@ const claimPacketConsumeSlotsOf = (transaction: ITransaction): IConsumeClaimPack
   return undefined;
 };
 
+const isNoteAlreadySpentOrNullifiedError = (error: unknown): boolean => {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return /already\s*(spent|consumed|nullified|exists)|nullifier|note\s+is\s+(spent|consumed)|input\s+notes?\s+.*\b(spent|consumed|invalid)/i.test(
+    msg
+  );
+};
+
 const clearInMemoryClaimPacketSecretIfNeeded = (transaction: ITransaction) => {
   const slots = claimPacketConsumeSlotsOf(transaction);
   if (!slots || slots.length === 0) return;
@@ -2756,36 +2767,73 @@ const generateTransactionWithProvider = async (
           // Only an eligible claim is stamped: a rotation-funding claim shares this leaf, and an entry on it would decide
           // nothing while its crossing relabelled it Not confirmed with no verdict ever coming (#1081).
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
-          const claimPacketSlots = claimPacketConsumeSlotsOf(transaction);
+          let claimPacketSlots = claimPacketConsumeSlotsOf(transaction);
           if (claimPacketSlots && claimPacketSlots.length > 0) {
             const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
             if (!isReclaim && transaction.delegateTransaction === true) {
               throw new ClaimPacketDelegationForbiddenError();
             }
-            const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
-            const preparedPacketBytes = await midenClientProxy.buildClaimPacketConsumeRequest(
-              transaction.accountId,
-              claimPacketSlots,
-              secretBytes32
-            );
             // Secret claim transactions ALWAYS prove locally (delegateTransaction = false) and never persist
             // `preparedPacketBytes` into Dexie or encrypted backups. Ephemeral secret stays in backend RAM
             // across pre-submit deferrals/unlocks and is cleared on terminal status or wallet lock.
             const delegate = isReclaim ? transaction.delegateTransaction : false;
-            return await runStampedWriteLeaf(
-              transaction.id,
-              attempt,
-              (stamp, submitGate) =>
-                midenClientProxy.newTransaction(
+            while (true) {
+              const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
+              try {
+                const preparedPacketBytes = await midenClientProxy.buildClaimPacketConsumeRequest(
                   transaction.accountId,
-                  preparedPacketBytes,
-                  delegate,
-                  signer,
-                  stamp,
-                  submitGate
-                ),
-              { gated: true }
-            );
+                  claimPacketSlots,
+                  secretBytes32
+                );
+                return await runStampedWriteLeaf(
+                  transaction.id,
+                  attempt,
+                  (stamp, submitGate) =>
+                    midenClientProxy.newTransaction(
+                      transaction.accountId,
+                      preparedPacketBytes,
+                      delegate,
+                      signer,
+                      stamp,
+                      submitGate
+                    ),
+                  { gated: true }
+                );
+              } catch (err) {
+                if (!isReclaim && isNoteAlreadySpentOrNullifiedError(err)) {
+                  const nextCandidate = popNextEphemeralClaimCandidate(transaction.id);
+                  if (nextCandidate) {
+                    nextCandidate.secretWordBytes32.fill(0);
+                    claimPacketSlots = [nextCandidate.link];
+                    transaction.extraInputs = {
+                      ...transaction.extraInputs,
+                      claimPacketClaim: nextCandidate.link
+                    };
+                    (transaction as ConsumeTransaction).noteId = nextCandidate.link.noteId;
+                    (transaction as ConsumeTransaction).noteIds = [nextCandidate.link.noteId];
+                    transaction.amount = BigInt(nextCandidate.link.amount);
+                    await Repo.transactions
+                      .where({ id: transaction.id })
+                      .modify(t => {
+                        t.extraInputs = {
+                          ...t.extraInputs,
+                          claimPacketClaim: nextCandidate.link
+                        };
+                        if ('noteId' in t) {
+                          (t as ConsumeTransaction).noteId = nextCandidate.link.noteId;
+                          (t as ConsumeTransaction).noteIds = [nextCandidate.link.noteId];
+                        }
+                        t.amount = BigInt(nextCandidate.link.amount);
+                      })
+                      .catch(() => {});
+                    continue;
+                  }
+                }
+                throw err;
+              } finally {
+                secretBytes32?.fill(0);
+              }
+            }
           }
           const gcPurchase = gcPurchaseOf(transaction);
           // A GC purchase's request is built right before it runs, so it binds a height the node still serves and the

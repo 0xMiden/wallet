@@ -91,9 +91,18 @@ import {
   swapHotKey,
   importHotKeyPair,
   refreshBackup,
-  deleteBackup
+  deleteBackup,
+  stageEphemeralClaimSecret,
+  buildClaimPacketCreate,
+  getClaimPacketSyncHeight
 } from './actions';
+import { midenClientProxy } from './miden-client-proxy';
 import packageJson from '../../../../package.json';
+import {
+  clearEphemeralClaimSecrets,
+  peekEphemeralClaimSecret,
+  popNextEphemeralClaimCandidate
+} from '../claim-links/ephemeral-secrets';
 
 jest.mock('lib/miden/spending-limits/valuation', () => ({ resolveSpendsUsd: jest.fn() }));
 
@@ -3377,5 +3386,73 @@ describe('handleReportTelemetryEvent', () => {
       platform: expect.any(String),
       network: expect.any(String)
     });
+  });
+});
+
+describe('Red Packets claim-link backend actions', () => {
+  beforeEach(() => {
+    const storeMock = jest.requireMock('lib/miden/back/store') as { withUnlocked: jest.Mock };
+    storeMock.withUnlocked.mockImplementation(async (fn: (arg: { vault: unknown }) => Promise<unknown>) =>
+      fn({ vault: mockVault })
+    );
+  });
+
+  afterEach(() => {
+    clearEphemeralClaimSecrets();
+    jest.restoreAllMocks();
+  });
+
+  it('validates & stages ephemeral claim secrets including fallback candidates', async () => {
+    const validB64 = Buffer.alloc(32, 0x11).toString('base64');
+    const fbB64 = Buffer.alloc(32, 0x22).toString('base64');
+    const badB64 = Buffer.alloc(16, 0x33).toString('base64');
+    const link = {
+      packId: 'p1',
+      slotIndex: 1,
+      noteId: '0xn1',
+      faucetId: '0xf1',
+      amount: '10',
+      senderAccountId: '0xs1',
+      serialHex: '0x01',
+      digestHex: '0x02',
+      tag: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 100
+    };
+
+    await expect(stageEphemeralClaimSecret('', validB64)).rejects.toThrow(PublicError);
+    await expect(stageEphemeralClaimSecret('tx-bad', badB64)).rejects.toThrow(PublicError);
+    await expect(stageEphemeralClaimSecret('tx-bad-fb', validB64, [{ link, secretBase64: badB64 }])).rejects.toThrow(
+      PublicError
+    );
+
+    await stageEphemeralClaimSecret('tx-ok', validB64, [{ link, secretBase64: fbB64 }]);
+    expect(peekEphemeralClaimSecret('tx-ok')).toEqual(new Uint8Array(32).fill(0x11));
+    expect(popNextEphemeralClaimCandidate('tx-ok')?.link.slotIndex).toBe(1);
+    expect(peekEphemeralClaimSecret('tx-ok')).toEqual(new Uint8Array(32).fill(0x22));
+  });
+
+  it('forwards buildClaimPacketCreate and getClaimPacketSyncHeight via midenClientProxy', async () => {
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce({
+      requestBytes: new Uint8Array([1, 2, 3]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' } as never,
+      secretBundle: { packId: 'p1' } as never,
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    });
+    jest.spyOn(midenClientProxy, 'getSyncHeight').mockResolvedValueOnce(512);
+
+    const created = await buildClaimPacketCreate({
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 0
+    });
+    expect(created.requestBytesB64).toBe(Buffer.from([1, 2, 3]).toString('base64'));
+    expect(await getClaimPacketSyncHeight()).toBe(512);
   });
 });

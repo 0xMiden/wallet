@@ -819,6 +819,17 @@ const DISPATCH: Record<string, DispatchFn> = {
     return client.buildClaimPacketConsumeRequest(accountId, slots, secretBytes);
   },
 
+  buildClaimPacketCreateRequest: async (_context, client, inputJson: string) => {
+    const input = JSON.parse(inputJson);
+    const { requestBytes, ...rest } = await client.buildClaimPacketCreateRequest(input);
+    return new TextEncoder().encode(
+      JSON.stringify({
+        ...rest,
+        requestBytesB64: bytesToB64(requestBytes)
+      })
+    );
+  },
+
   // Deferred reach-through READS moved offscreen (issue #260, slice 7a). Each reads
   // the OFFSCREEN client's canonical synced state — the whole point, since flag-on
   // the SW client is dormant and these formerly read stale data off it. The results

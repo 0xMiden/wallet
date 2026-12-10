@@ -2,8 +2,10 @@ import type { ParsedClaimLinkPayload } from 'lib/miden/claim-links/types';
 
 import {
   expiryBlocksFromHours,
+  formatBlocksDuration,
   formatPacketBaseUnits,
   formatPayloadHeadline,
+  formatSanitizedMemo,
   isPacketNetworkMismatch,
   normalizeClaimPacketNetwork,
   summarizePacketProgress,
@@ -107,5 +109,12 @@ describe('red-packets format helpers', () => {
     };
     expect(formatPayloadHeadline(base)).toBeNull();
     expect(formatPayloadHeadline({ ...base, previewSymbol: 'USDCx', previewDecimals: 6 })).toBe('5 USDCx');
+    expect(formatBlocksDuration(0)).toBe('<1m');
+    expect(formatBlocksDuration(6)).toBe('<1m');
+    expect(formatBlocksDuration(24)).toBe('2m');
+    expect(formatBlocksDuration(1440)).toBe('2h');
+    expect(formatBlocksDuration(17280)).toBe('1d');
+    expect(formatBlocksDuration(18720)).toBe('1d 2h');
+    expect(formatSanitizedMemo('Hi https://evil.test')).toBe('Hi');
   });
 });

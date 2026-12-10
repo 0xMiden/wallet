@@ -8,21 +8,19 @@ import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
-import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
 import { buildShareUrlsForSecretBundle } from 'lib/miden/claim-links/lifecycle';
 import { redactClaimUrl } from 'lib/miden/claim-links/payload';
-import { queueReclaimRedPacketTransaction } from 'lib/miden/claim-links/queue';
+import { getClaimPacketSyncHeight, queueReclaimRedPacketTransaction } from 'lib/miden/claim-links/queue';
 import { syncClaimPacketStatuses } from 'lib/miden/claim-links/recovery';
 import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
 import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
-import { getMidenClient } from 'lib/miden/sdk/miden-client';
 import { getRpcEndpoint } from 'lib/miden-chain/constants';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
-import { formatPacketBaseUnits, summarizePacketProgress } from './format';
+import { formatBlocksDuration, formatPacketBaseUnits, formatSanitizedMemo, summarizePacketProgress } from './format';
 import { ShareRedPacketSheet } from './ShareRedPacketSheet';
 
 type PacketTab = 'sent' | 'received';
@@ -48,18 +46,9 @@ export const RedPacketsScreen: FC = () => {
   const refreshPackets = useCallback(async () => {
     setLoading(true);
     try {
-      let blockHeight = 0;
-      try {
-        blockHeight = await midenClientProxy.getSyncHeight();
+      const blockHeight = await getClaimPacketSyncHeight();
+      if (blockHeight > 0) {
         setCurrentBlock(blockHeight);
-      } catch {
-        try {
-          const client = await getMidenClient();
-          blockHeight = await client.client.getSyncHeight();
-          setCurrentBlock(blockHeight);
-        } catch {
-          // Offline / uninitialized WASM still reconciles Dexie statuses.
-        }
       }
 
       let rpcClient: RpcClient | undefined;
@@ -219,12 +208,15 @@ export const RedPacketsScreen: FC = () => {
             const summary = summarizePacketProgress(packet.slots);
             const displayAmount = formatPacketBaseUnits(BigInt(packet.totalAmount), packet.displayDecimals ?? 6);
             const symbol = packet.displaySymbol ?? t('redPacketsUnknownToken');
+            const safeMemo = formatSanitizedMemo(packet.memo);
             const hasRemaining = summary.unclaimed + summary.pending + summary.expired > 0;
             const canReclaim =
               packet.role === 'sent' &&
               hasRemaining &&
               packet.reclaimHeight > 0 &&
               currentBlock >= packet.reclaimHeight;
+            const isReclaimLocked =
+              packet.role === 'sent' && hasRemaining && packet.reclaimHeight > 0 && currentBlock < packet.reclaimHeight;
 
             return (
               <Card
@@ -246,7 +238,19 @@ export const RedPacketsScreen: FC = () => {
                   </span>
                 </div>
 
-                {packet.memo && <div className="text-caption italic text-ink">{`"${packet.memo}"`}</div>}
+                {safeMemo && <div className="text-caption italic text-ink">{`"${safeMemo}"`}</div>}
+
+                {isReclaimLocked && (
+                  <div
+                    data-testid={`reclaim-locked-${packet.packId}`}
+                    className="rounded-xl bg-fill px-2.5 py-1.5 text-caption font-medium text-muted"
+                  >
+                    {t('redPacketsReclaimLockedUntil', {
+                      block: packet.reclaimHeight,
+                      duration: formatBlocksDuration(Math.max(1, packet.reclaimHeight - currentBlock))
+                    })}
+                  </div>
+                )}
 
                 {packet.role === 'sent' && (
                   <div className="flex gap-2 pt-1">
@@ -293,7 +297,7 @@ export const RedPacketsScreen: FC = () => {
             shareModal.packet.displayDecimals ?? 6
           )}
           symbol={shareModal.packet.displaySymbol}
-          memo={shareModal.packet.memo}
+          memo={formatSanitizedMemo(shareModal.packet.memo)}
           slotCount={shareModal.packet.slotCount}
         />
       )}

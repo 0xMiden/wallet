@@ -3,15 +3,17 @@ import React, { FC, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
+import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { stringToBigInt } from 'lib/i18n/numbers';
 import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
-import { MAX_CLAIM_MEMO_UTF8_BYTES, redactClaimUrl } from 'lib/miden/claim-links/payload';
+import { MAX_CLAIM_MEMO_UTF8_BYTES, redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import { queueCreateRedPacketTransaction } from 'lib/miden/claim-links/queue';
 import type { ClaimPacketDistribution, ClaimPacketMode } from 'lib/miden/claim-links/types';
+import { FEE_RESERVE_MULTIPLE } from 'lib/miden/fees/spendable';
 import {
   useAccount,
   useAllBalances,
@@ -49,6 +51,11 @@ export const CreateRedPacketScreen: FC = () => {
   const allTokensMetadata = useAllTokensBaseMetadata();
   const { data: balances = [] } = useAllBalances(account.publicKey, allTokensMetadata);
   const nativeFeeFaucetId = useNativeFeeFaucetId();
+  const verificationBaseFee = useVerificationBaseFee();
+  const feeDustPerSlot =
+    verificationBaseFee !== null && Number.isFinite(verificationBaseFee) && verificationBaseFee > 0
+      ? BigInt(Math.ceil(verificationBaseFee)) * BigInt(FEE_RESERVE_MULTIPLE)
+      : DEFAULT_FEE_DUST_PER_SLOT;
 
   const [selectedFaucetId, setSelectedFaucetId] = useState<string>('');
   const [amountInput, setAmountInput] = useState('');
@@ -136,7 +143,7 @@ export const CreateRedPacketScreen: FC = () => {
     if (isNonNativeToken && includeFeeDust && nativeFeeFaucetId) {
       const nativeToken = balances.find(b => b.tokenId === nativeFeeFaucetId);
       const nativeBaseUnits = resolveTokenBaseUnits(nativeToken);
-      const requiredDust = DEFAULT_FEE_DUST_PER_SLOT * BigInt(parsedSlots);
+      const requiredDust = feeDustPerSlot * BigInt(parsedSlots);
       if (nativeBaseUnits !== null && requiredDust > nativeBaseUnits) {
         setErrorState({
           id: 'redPacketsInsufficientBalanceError',
@@ -149,7 +156,7 @@ export const CreateRedPacketScreen: FC = () => {
     }
 
     const packetNetwork = normalizeClaimPacketNetwork(network.id) ?? 'testnet';
-    const trimMemo = memo.trim() || undefined;
+    const safeMemo = sanitizeClaimMemo(memo);
 
     setSubmitting(true);
     try {
@@ -163,9 +170,9 @@ export const CreateRedPacketScreen: FC = () => {
         network: packetNetwork,
         blocksUntilExpiry: expiryBlocksFromHours(expiryHours),
         ...(isNonNativeToken && includeFeeDust && nativeFeeFaucetId
-          ? { feeDustFaucetId: nativeFeeFaucetId, feeDustPerSlot: DEFAULT_FEE_DUST_PER_SLOT }
+          ? { feeDustFaucetId: nativeFeeFaucetId, feeDustPerSlot }
           : {}),
-        memo: trimMemo,
+        memo: safeMemo,
         displaySymbol: activeSymbol,
         displayDecimals: activeDecimals
       });
@@ -175,7 +182,7 @@ export const CreateRedPacketScreen: FC = () => {
         urls: created.shareUrls,
         amountDisplay: amountInput.trim(),
         symbol: activeSymbol,
-        memo: trimMemo ?? '',
+        memo: safeMemo ?? '',
         mode,
         slotCount: parsedSlots
       });

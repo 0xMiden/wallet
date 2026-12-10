@@ -19,8 +19,13 @@ import {
   parseIncomingClaimUrl,
   subscribePendingClaimLink
 } from 'lib/miden/claim-links/pending-claim';
-import { queueClaimRedPacketTransaction } from 'lib/miden/claim-links/queue';
+import {
+  inspectClaimPacketAvailability,
+  queueClaimRedPacketTransaction,
+  type ClaimPacketAvailability
+} from 'lib/miden/claim-links/queue';
 import { useAccount, useNetwork } from 'lib/miden/front';
+import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
@@ -33,6 +38,8 @@ export const ClaimRedPacketScreen: FC = () => {
   const pending = useSyncExternalStore(subscribePendingClaimLink, getPendingClaimLink, getPendingClaimLink);
 
   const [rawInput, setRawInput] = useState(() => pending?.url ?? '');
+  const [unwrapped, setUnwrapped] = useState(false);
+  const [availability, setAvailability] = useState<ClaimPacketAvailability | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
   const [claimedTxId, setClaimedTxId] = useState<string | null>(null);
@@ -52,13 +59,45 @@ export const ClaimRedPacketScreen: FC = () => {
     return parseIncomingClaimUrl(trimmed)?.payload ?? null;
   }, [rawInput]);
 
+  useEffect(() => {
+    setUnwrapped(false);
+  }, [rawInput]);
+
+  useEffect(() => {
+    if (!parsedPayload || claimedTxId) {
+      setAvailability(null);
+      return;
+    }
+    let cancelled = false;
+    inspectClaimPacketAvailability(parsedPayload)
+      .then(result => {
+        if (!cancelled) setAvailability(result);
+      })
+      .catch(() => {
+        if (!cancelled) setAvailability(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [parsedPayload, claimedTxId]);
+
   const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, network.id) : false;
+  const blockedStatusErrorId: UserErrorId | null =
+    availability?.state === 'already-claimed'
+      ? 'redPacketsErrorAlreadyClaimed'
+      : availability?.state === 'all-claimed'
+        ? 'redPacketsErrorAllClaimed'
+        : availability?.state === 'expired'
+          ? 'redPacketsErrorExpired'
+          : null;
 
   const handleClaim = async () => {
     if (!parsedPayload) {
       setErrorState({ id: 'redPacketsInvalidClaimLink', message: t('redPacketsInvalidClaimLink') });
       return;
     }
+    hapticMedium();
+    setUnwrapped(true);
     setErrorState(null);
     setSubmitting(true);
     try {
@@ -122,27 +161,53 @@ export const ClaimRedPacketScreen: FC = () => {
         {parsedPayload && (
           <motion.div
             data-testid="claim-envelope-preview"
+            data-unwrapped={unwrapped ? 'true' : 'false'}
             initial={{ opacity: 0, y: 10, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
+            animate={{ opacity: 1, y: 0, scale: unwrapped ? 1.01 : 1 }}
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             className="relative overflow-hidden rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#9F1D1B] via-[#C82A1E] to-[#E64D1E] p-4 text-white shadow-lg"
           >
             <div className="pointer-events-none absolute -right-6 -top-6 size-24 rounded-full bg-amber-300/15" />
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center rounded-full border border-amber-200/45 bg-amber-300/20 px-2.5 py-0.5 text-caption-heading font-semibold uppercase tracking-wide text-amber-100">
-                {t('redPacketsSealedBadge')}
-              </span>
+              <button
+                type="button"
+                data-testid="claim-envelope-unwrap"
+                onClick={() => {
+                  hapticLight();
+                  setUnwrapped(true);
+                }}
+                className="inline-flex items-center rounded-full border border-amber-200/45 bg-amber-300/20 px-2.5 py-0.5 text-caption-heading font-semibold uppercase tracking-wide text-amber-100 transition-colors hover:bg-amber-300/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
+              >
+                {t(unwrapped ? 'redPacketsUnwrappedBadge' : 'redPacketsTapToUnwrap')}
+              </button>
               <span className="rounded-full bg-pure-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
                 {parsedPayload.network}
               </span>
             </div>
-            <div className="mt-2 font-heading text-2xl font-extrabold text-white">{headline}</div>
+            <motion.div
+              animate={{ opacity: 1, y: unwrapped ? 0 : 2 }}
+              transition={{ duration: 0.2 }}
+              className="mt-2 font-heading text-2xl font-extrabold text-white"
+            >
+              {headline}
+            </motion.div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-amber-100/90">
               <span>
                 {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1
                   ? t('redPacketsGroupSlotsSummary', { count: parsedPayload.slotCount })
                   : t('redPacketsSingleRecipient')}
               </span>
+              {availability &&
+                parsedPayload.mode === 'group' &&
+                parsedPayload.slotCount > 1 &&
+                availability.remainingSlots > 0 && (
+                  <span className="rounded-full bg-pure-black/25 px-2 py-0.5 text-[11px] font-semibold text-amber-50">
+                    {t('redPacketsSlotsRemaining', {
+                      remaining: availability.remainingSlots,
+                      total: availability.totalSlots
+                    })}
+                  </span>
+                )}
               {parsedPayload.feeDustPerSlot !== undefined && parsedPayload.feeDustPerSlot > 0n && (
                 <span className="rounded-full bg-amber-300/25 px-2 py-0.5 text-[11px] font-semibold text-amber-50">
                   {t('redPacketsIncludesFeeDust')}
@@ -156,6 +221,12 @@ export const ClaimRedPacketScreen: FC = () => {
             )}
             {safeMemo && <div className="mt-2 text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
           </motion.div>
+        )}
+
+        {blockedStatusErrorId && (
+          <Notice errorId={blockedStatusErrorId} tone="warning" role="status" data-testid="claim-status-banner">
+            {t(blockedStatusErrorId)}
+          </Notice>
         )}
 
         {networkMismatch && parsedPayload && (
@@ -190,7 +261,7 @@ export const ClaimRedPacketScreen: FC = () => {
           size="lg"
           variant={ButtonVariant.Primary}
           isLoading={submitting}
-          disabled={!parsedPayload || submitting}
+          disabled={!parsedPayload || submitting || Boolean(blockedStatusErrorId)}
           data-testid="claim-red-packet-submit"
           onClick={() => void handleClaim()}
         >

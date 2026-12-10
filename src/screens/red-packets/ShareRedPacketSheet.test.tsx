@@ -116,4 +116,26 @@ describe('ShareRedPacketSheet', () => {
     expect(screen.getByText('redPacketsSealedGiftFallback:{}')).toBeInTheDocument();
     expect(screen.getByTestId('share-channel-copy')).toBeDisabled();
   });
+
+  it('sanitizes phishing URLs out of memo in both preview and shared payload', async () => {
+    render(
+      <ShareRedPacketSheet
+        open
+        onOpenChange={jest.fn()}
+        shareUrls={['https://bread.miden.xyz/claim#v=1&p=one']}
+        mode="group"
+        amountDisplay="5"
+        symbol="USDCx"
+        memo="Lucky gift https://evil.example now"
+        slotCount={1}
+      />
+    );
+
+    expect(screen.getByText('"Lucky gift now"')).toBeInTheDocument();
+    mockShareRedPacket.mockResolvedValueOnce({ shared: true, method: 'telegram' });
+    fireEvent.click(screen.getByTestId('share-channel-telegram'));
+    await waitFor(() =>
+      expect(mockShareRedPacket).toHaveBeenCalledWith('telegram', expect.objectContaining({ memo: 'Lucky gift now' }))
+    );
+  });
 });

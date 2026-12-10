@@ -13,8 +13,19 @@ jest.mock('lib/miden/front', () => ({
 }));
 
 const mockQueueClaim = jest.fn();
+const mockInspectAvailability = jest.fn(async () => ({
+  state: 'available' as 'available' | 'already-claimed' | 'all-claimed' | 'expired',
+  remainingSlots: 2,
+  totalSlots: 2
+}));
 jest.mock('lib/miden/claim-links/queue', () => ({
+  inspectClaimPacketAvailability: (...args: unknown[]) => mockInspectAvailability(...args),
   queueClaimRedPacketTransaction: (...args: unknown[]) => mockQueueClaim(...args)
+}));
+
+jest.mock('lib/mobile/haptics', () => ({
+  hapticLight: jest.fn(),
+  hapticMedium: jest.fn()
 }));
 
 jest.mock('@capacitor/app', () => ({
@@ -194,8 +205,52 @@ describe('ClaimRedPacketScreen', () => {
     expect(preview).toHaveTextContent('"Claim at now"');
     expect(preview).toHaveTextContent('Block #500');
     expect(preview).not.toHaveTextContent('https://phish.xyz');
+    await waitFor(() => expect(mockInspectAvailability).toHaveBeenCalled());
 
     fireEvent.change(input, { target: { value: '' } });
     fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+  });
+
+  it('supports interactive unwrap animation and disables claim when packet is unavailable or expired', async () => {
+    const groupUrl = encodeClaimLinkUrl({
+      mode: 'group',
+      network: 'testnet',
+      slotCount: 3,
+      slotIndex: 0,
+      createdAtBlock: 10,
+      reclaimHeight: 500,
+      senderAccountIdHex: '0x112233445566778899001122334455',
+      faucetIdHex: '0x998877665544332211009988776655',
+      amounts: [1_000n, 1_000n, 1_000n],
+      keyBytes: new Uint8Array(16).fill(0xaa),
+      previewSymbol: 'USDCx',
+      previewDecimals: 6
+    });
+
+    mockInspectAvailability.mockResolvedValueOnce({ state: 'available', remainingSlots: 2, totalSlots: 3 });
+    const view = render(<ClaimRedPacketScreen />);
+    fireEvent.change(screen.getByTestId('claim-link-input'), { target: { value: groupUrl } });
+
+    const preview = screen.getByTestId('claim-envelope-preview');
+    expect(preview).toHaveAttribute('data-unwrapped', 'false');
+    await waitFor(() => expect(preview).toHaveTextContent('redPacketsSlotsRemaining'));
+
+    fireEvent.click(screen.getByTestId('claim-envelope-unwrap'));
+    expect(preview).toHaveAttribute('data-unwrapped', 'true');
+    expect(preview).toHaveTextContent('redPacketsUnwrappedBadge');
+    view.unmount();
+
+    for (const [state, expectedId] of [
+      ['already-claimed', 'redPacketsErrorAlreadyClaimed'],
+      ['all-claimed', 'redPacketsErrorAllClaimed'],
+      ['expired', 'redPacketsErrorExpired']
+    ] as const) {
+      mockInspectAvailability.mockResolvedValueOnce({ state, remainingSlots: 0, totalSlots: 3 });
+      const blocked = render(<ClaimRedPacketScreen />);
+      fireEvent.change(blocked.getByTestId('claim-link-input'), { target: { value: groupUrl } });
+      await waitFor(() => expect(blocked.getByTestId('claim-status-banner')).toHaveTextContent(expectedId));
+      expect(blocked.getByTestId('claim-red-packet-submit')).toBeDisabled();
+      blocked.unmount();
+    }
   });
 });

@@ -10,6 +10,7 @@ import {
   type ExpectedEarnWithdrawIntent
 } from 'lib/epoch/intent-key';
 import { getMessage } from 'lib/i18n/core';
+import { deleteEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { clearGuardianServiceFor, type GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
 import { MultisigService } from 'lib/miden/guardian';
@@ -330,8 +331,9 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
     })
   );
 
-  // Sync ClaimPackets store when a Red Packet claim or reclaim lands (best-effort).
+  // Sync ClaimPackets store and purge any ephemeral claim secret once settled.
   if (claimPacketSlots && claimPacketSlots.length > 0) {
+    deleteEphemeralClaimSecret(id);
     try {
       const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
       const packId = claimPacketSlots[0]!.packId;

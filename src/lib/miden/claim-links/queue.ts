@@ -2,32 +2,25 @@ import { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 import { v4 as uuid } from 'uuid';
 
 import { requestSWTransactionProcessing } from 'lib/miden/activity';
-import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
 import { ConsumeTransaction, SendTransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
-import { getMidenClient } from 'lib/miden/sdk/miden-client';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { getRpcEndpoint } from 'lib/miden-chain/constants';
 import { isExtension } from 'lib/platform';
-import { u8ToB64 } from 'lib/shared/helpers';
+import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
-import { computePackId } from './crypto';
+import { computePackId, limbsToBytes32 } from './crypto';
 import {
   ClaimPacketAlreadyClaimedError,
   ClaimPacketDelegationForbiddenError,
   ClaimPacketPayloadError,
   ClaimPacketSpentError
 } from './errors';
-import {
-  buildClaimPacketSlotRequest,
-  buildCreateRedPacketRequest,
-  selectCandidateSlotOrder,
-  toClaimPacketBackupHeader
-} from './lifecycle';
+import { buildClaimPacketSlotRequest, selectCandidateSlotOrder, toClaimPacketBackupHeader } from './lifecycle';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
-import { checkPacketSlotStatuses, reconstructPacketSlotFromPayload } from './transport';
+import { checkPacketSlotStatuses, type ReconstructedPacketSlot, reconstructPacketSlotFromPayload } from './transport';
 import type {
   ClaimPacketDistribution,
   ClaimPacketMode,
@@ -84,33 +77,128 @@ function createSafeRpcClient(): RpcClient | undefined {
   }
 }
 
+export interface ClaimPacketAvailability {
+  state: 'available' | 'already-claimed' | 'all-claimed' | 'expired';
+  remainingSlots: number;
+  totalSlots: number;
+}
+
+export async function getClaimPacketSyncHeight(): Promise<number> {
+  try {
+    const response = await getIntercom().request({
+      type: WalletMessageType.GetClaimPacketSyncHeightRequest
+    });
+    if (response.type === WalletMessageType.GetClaimPacketSyncHeightResponse) {
+      return response.syncHeight;
+    }
+  } catch {
+    // Non-fatal fallback when unlocked SW / offscreen client is unavailable.
+  }
+  return 0;
+}
+
+export async function inspectClaimPacketAvailability(
+  payload: ParsedClaimLinkPayload
+): Promise<ClaimPacketAvailability> {
+  const reconstructedSlots: ReconstructedPacketSlot[] = [];
+  for (let i = 0; i < payload.slotCount; i++) {
+    reconstructedSlots.push(await reconstructPacketSlotFromPayload(payload, i));
+  }
+  const packId = await computePackId(reconstructedSlots.map(s => s.noteId));
+
+  const existingPack = await Repo.claimPackets.get(packId);
+  const alreadyClaimedHere =
+    existingPack?.claimedSlotIndex !== undefined &&
+    existingPack.slots.some(s => s.index === existingPack.claimedSlotIndex && s.status === 'claimed');
+  if (alreadyClaimedHere) {
+    return { state: 'already-claimed', remainingSlots: 0, totalSlots: payload.slotCount };
+  }
+
+  let remainingSlots = payload.slotCount;
+  const rpcClient = createSafeRpcClient();
+  if (rpcClient) {
+    const statuses = await checkPacketSlotStatuses({
+      slots: reconstructedSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifierHex })),
+      createdAtBlock: payload.createdAtBlock,
+      rpcClient
+    });
+    remainingSlots = reconstructedSlots.filter(s => !statuses.get(s.noteId.toLowerCase())?.isSpent).length;
+    if (remainingSlots === 0) {
+      return { state: 'all-claimed', remainingSlots: 0, totalSlots: payload.slotCount };
+    }
+  }
+
+  if (payload.reclaimHeight > 0) {
+    const syncHeight = await getClaimPacketSyncHeight();
+    if (syncHeight >= payload.reclaimHeight) {
+      return { state: 'expired', remainingSlots: 0, totalSlots: payload.slotCount };
+    }
+  }
+
+  return { state: 'available', remainingSlots, totalSlots: payload.slotCount };
+}
+
+function toConsumeClaimLink(
+  packId: string,
+  payload: ParsedClaimLinkPayload,
+  slot: {
+    slotIndex: number;
+    noteId: string;
+    amount: bigint;
+    feeDustAmount?: bigint;
+    serialHex: string;
+    digestHex: string;
+    tag: number;
+  }
+): IConsumeClaimPacketLink {
+  return {
+    packId,
+    slotIndex: slot.slotIndex,
+    noteId: slot.noteId,
+    faucetId: payload.faucetIdHex,
+    amount: slot.amount.toString(),
+    ...(payload.feeDustFaucetIdHex && slot.feeDustAmount !== undefined
+      ? { feeDustFaucetId: payload.feeDustFaucetIdHex, feeDustAmount: slot.feeDustAmount.toString() }
+      : {}),
+    senderAccountId: payload.senderAccountIdHex,
+    serialHex: slot.serialHex,
+    digestHex: slot.digestHex,
+    tag: slot.tag,
+    createdAtBlock: payload.createdAtBlock,
+    reclaimHeight: payload.reclaimHeight,
+    isReclaim: false
+  };
+}
+
 export async function queueCreateRedPacketTransaction(params: QueueCreateRedPacketParams): Promise<{
   txId: string;
   packetRecord: IClaimPacketRecord;
   shareUrls: string[];
 }> {
-  const clientWrapper = await getMidenClient();
-  const createdAtBlock = await midenClientProxy.getSyncHeight().catch(() => clientWrapper.client.getSyncHeight());
-  const reclaimHeight = params.blocksUntilExpiry > 0 ? createdAtBlock + params.blocksUntilExpiry : 0;
-
-  const built = await buildCreateRedPacketRequest({
-    client: clientWrapper.client,
-    senderAccountId: params.accountId,
-    faucetId: params.faucetId,
-    totalAmount: params.totalAmount,
-    slotCount: params.slotCount,
-    distribution: params.distribution,
-    mode: params.mode,
-    network: params.network,
-    createdAtBlock,
-    reclaimHeight,
-    feeDustFaucetId: params.feeDustFaucetId,
-    feeDustPerSlot: params.feeDustPerSlot,
-    memo: params.memo,
-    displaySymbol: params.displaySymbol,
-    displayDecimals: params.displayDecimals,
-    baseUrl: params.baseUrl
+  const response = await getIntercom().request({
+    type: WalletMessageType.BuildClaimPacketCreateRequest,
+    input: {
+      accountId: params.accountId,
+      faucetId: params.faucetId,
+      totalAmount: params.totalAmount.toString(),
+      slotCount: params.slotCount,
+      distribution: params.distribution,
+      mode: params.mode,
+      network: params.network,
+      blocksUntilExpiry: params.blocksUntilExpiry,
+      ...(params.feeDustFaucetId ? { feeDustFaucetId: params.feeDustFaucetId } : {}),
+      ...(params.feeDustPerSlot !== undefined ? { feeDustPerSlot: params.feeDustPerSlot.toString() } : {}),
+      ...(params.memo !== undefined ? { memo: params.memo } : {}),
+      ...(params.displaySymbol !== undefined ? { displaySymbol: params.displaySymbol } : {}),
+      ...(params.displayDecimals !== undefined ? { displayDecimals: params.displayDecimals } : {}),
+      ...(params.baseUrl !== undefined ? { baseUrl: params.baseUrl } : {})
+    }
   });
+  if (response.type !== WalletMessageType.BuildClaimPacketCreateResponse) {
+    throw new ClaimPacketPayloadError('Failed to build Red Packet transaction');
+  }
+  const built = response.result;
+  const requestBytes = b64ToU8(built.requestBytesB64);
 
   const tx = new SendTransaction(
     params.accountId,
@@ -122,7 +210,7 @@ export async function queueCreateRedPacketTransaction(params: QueueCreateRedPack
     params.delegateTransaction ?? true
   );
   tx.displayMessage = 'Sending Red Packet';
-  tx.requestBytes = built.requestBytes;
+  tx.requestBytes = requestBytes;
   tx.approvedOutputNoteIds = built.approvedOutputNoteIds;
   tx.extraInputs = {
     ...tx.extraInputs,
@@ -219,23 +307,22 @@ export async function queueClaimRedPacketTransaction(params: {
     delegateTransaction: false
   });
 
-  const claimLink: IConsumeClaimPacketLink = {
-    packId,
-    slotIndex: built.slotIndex,
-    noteId: built.noteId,
-    faucetId: params.payload.faucetIdHex,
-    amount: built.amount.toString(),
-    ...(params.payload.feeDustFaucetIdHex && built.feeDustAmount !== undefined
-      ? { feeDustFaucetId: params.payload.feeDustFaucetIdHex, feeDustAmount: built.feeDustAmount.toString() }
-      : {}),
-    senderAccountId: params.payload.senderAccountIdHex,
-    serialHex: built.serialHex,
-    digestHex: built.digestHex,
-    tag: built.tag,
-    createdAtBlock: params.payload.createdAtBlock,
-    reclaimHeight: params.payload.reclaimHeight,
-    isReclaim: false
-  };
+  const claimLink = toConsumeClaimLink(packId, params.payload, built);
+  const fallbackCandidates: Array<{ link: IConsumeClaimPacketLink; secretBase64: string }> = [];
+  if (params.payload.mode === 'group' && candidates.length > 1) {
+    for (const candidateIdx of candidates) {
+      if (candidateIdx === built.slotIndex) continue;
+      const slot = reconstructedSlots.find(s => s.slotIndex === candidateIdx);
+      if (!slot?.secretWord) continue;
+      const u64s = slot.secretWord.toU64s();
+      const fbSecretBytes = limbsToBytes32([u64s[0] ?? 0n, u64s[1] ?? 0n, u64s[2] ?? 0n, u64s[3] ?? 0n]);
+      fallbackCandidates.push({
+        link: toConsumeClaimLink(packId, params.payload, slot),
+        secretBase64: u8ToB64(fbSecretBytes)
+      });
+      fbSecretBytes.fill(0);
+    }
+  }
 
   const tx = new ConsumeTransaction(
     params.accountId,
@@ -307,7 +394,8 @@ export async function queueClaimRedPacketTransaction(params: {
   await getIntercom().request({
     type: WalletMessageType.StageEphemeralClaimSecretRequest,
     txId,
-    secretBase64
+    secretBase64,
+    ...(fallbackCandidates.length > 0 ? { fallbackCandidates } : {})
   });
 
   try {

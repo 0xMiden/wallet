@@ -1,6 +1,11 @@
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
-import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
+import type {
+  BuildClaimPacketCreateInput,
+  BuiltClaimPacketCreateWireResult,
+  ClaimPacketSecretBundle,
+  IConsumeClaimPacketLink
+} from 'lib/miden/claim-links/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidUserActionPayload, HyperliquidWireSignature } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
@@ -150,6 +155,10 @@ export enum WalletMessageType {
   StageEphemeralClaimSecretResponse = 'STAGE_EPHEMERAL_CLAIM_SECRET_RESPONSE',
   DeleteEphemeralClaimSecretRequest = 'DELETE_EPHEMERAL_CLAIM_SECRET_REQUEST',
   DeleteEphemeralClaimSecretResponse = 'DELETE_EPHEMERAL_CLAIM_SECRET_RESPONSE',
+  BuildClaimPacketCreateRequest = 'BUILD_CLAIM_PACKET_CREATE_REQUEST',
+  BuildClaimPacketCreateResponse = 'BUILD_CLAIM_PACKET_CREATE_RESPONSE',
+  GetClaimPacketSyncHeightRequest = 'GET_CLAIM_PACKET_SYNC_HEIGHT_REQUEST',
+  GetClaimPacketSyncHeightResponse = 'GET_CLAIM_PACKET_SYNC_HEIGHT_RESPONSE',
   PersistNewHotKeyRequest = 'PERSIST_NEW_HOT_KEY_REQUEST',
   PersistNewHotKeyResponse = 'PERSIST_NEW_HOT_KEY_RESPONSE',
   SwapHotKeyRequest = 'SWAP_HOT_KEY_REQUEST',
@@ -1471,6 +1480,7 @@ export interface StageEphemeralClaimSecretRequest extends WalletMessageBase {
   type: WalletMessageType.StageEphemeralClaimSecretRequest;
   txId: string;
   secretBase64: string;
+  fallbackCandidates?: Array<{ link: IConsumeClaimPacketLink; secretBase64: string }>;
 }
 
 export interface StageEphemeralClaimSecretResponse extends WalletMessageBase {
@@ -1484,6 +1494,25 @@ export interface DeleteEphemeralClaimSecretRequest extends WalletMessageBase {
 
 export interface DeleteEphemeralClaimSecretResponse extends WalletMessageBase {
   type: WalletMessageType.DeleteEphemeralClaimSecretResponse;
+}
+
+export interface BuildClaimPacketCreateRequest extends WalletMessageBase {
+  type: WalletMessageType.BuildClaimPacketCreateRequest;
+  input: BuildClaimPacketCreateInput;
+}
+
+export interface BuildClaimPacketCreateResponse extends WalletMessageBase {
+  type: WalletMessageType.BuildClaimPacketCreateResponse;
+  result: BuiltClaimPacketCreateWireResult;
+}
+
+export interface GetClaimPacketSyncHeightRequest extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSyncHeightRequest;
+}
+
+export interface GetClaimPacketSyncHeightResponse extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSyncHeightResponse;
+  syncHeight: number;
 }
 
 export interface PersistNewHotKeyRequest extends WalletMessageBase {
@@ -1965,6 +1994,8 @@ export type WalletRequest =
   | DeleteClaimPacketSecretRequest
   | StageEphemeralClaimSecretRequest
   | DeleteEphemeralClaimSecretRequest
+  | BuildClaimPacketCreateRequest
+  | GetClaimPacketSyncHeightRequest
   | PersistNewHotKeyRequest
   | SwapHotKeyRequest
   | ImportHotKeyPairRequest
@@ -2074,6 +2105,8 @@ export type WalletResponse =
   | DeleteClaimPacketSecretResponse
   | StageEphemeralClaimSecretResponse
   | DeleteEphemeralClaimSecretResponse
+  | BuildClaimPacketCreateResponse
+  | GetClaimPacketSyncHeightResponse
   | PersistNewHotKeyResponse
   | SwapHotKeyResponse
   | ImportHotKeyPairResponse

@@ -14623,6 +14623,18 @@
     "message": "Не удалось вернуть невостребованные notes",
     "englishSource": "Failed to reclaim unclaimed notes"
   },
+  "redPacketsReclaimLockedUntil": {
+    "message": "Заблокировано до блока #$block$ (~$duration$)",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsReclaimSubmitted": {
     "message": "Транзакция возврата поставлена в очередь",
     "englishSource": "Reclaim transaction queued"
@@ -14711,6 +14723,18 @@
     "message": "Ссылка для одного получателя",
     "englishSource": "Single-recipient gift link"
   },
+  "redPacketsSlotsRemaining": {
+    "message": "Осталось $remaining$ из $total$",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsSplitEqual": {
     "message": "Поровну",
     "englishSource": "Equal Split"
@@ -14731,6 +14755,10 @@
     "message": "Отправленные",
     "englishSource": "Sent"
   },
+  "redPacketsTapToUnwrap": {
+    "message": "Нажмите, чтобы открыть конверт",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
   "redPacketsTitle": {
     "message": "Красные конверты",
     "englishSource": "Red Packets"
@@ -14742,5 +14770,9 @@
   "redPacketsUnknownToken": {
     "message": "Токены",
     "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "Конверт открыт",
+    "englishSource": "Envelope Unwrapped"
   }
 }

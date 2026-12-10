@@ -42,9 +42,13 @@ import { clearConnectivityIssue, markConnectivityIssue } from 'lib/miden/activit
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import { PublicError } from 'lib/miden/back/defaults';
 import { isOffscreenAvailable, proveViaOffscreen } from 'lib/miden/back/offscreen-prover';
-import { buildConsumeClaimRequestFromLink } from 'lib/miden/claim-links/lifecycle';
+import {
+  buildConsumeClaimRequestFromLink,
+  buildCreateRedPacketRequest,
+  type BuiltCreateRedPacketResult
+} from 'lib/miden/claim-links/lifecycle';
 import { importReconstructedPacketNote, reconstructPacketSlotForReclaim } from 'lib/miden/claim-links/transport';
-import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
+import type { BuildClaimPacketCreateInput, IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
 import { ensureSdkWasmReady, isOtherNetworkGuardian } from 'lib/miden-chain/constants';
@@ -2395,6 +2399,33 @@ export class MidenClientInterface {
       accountId,
       slots,
       secretWordBytes32
+    });
+  }
+
+  /**
+   * Build the fee-aware create request + encrypted secret bundle against this realm's
+   * canonical synced `MidenClient` so UI Extension views never open a parallel client.
+   */
+  async buildClaimPacketCreateRequest(input: BuildClaimPacketCreateInput): Promise<BuiltCreateRedPacketResult> {
+    const createdAtBlock = await this.client.getSyncHeight();
+    const reclaimHeight = input.blocksUntilExpiry > 0 ? createdAtBlock + input.blocksUntilExpiry : 0;
+    return buildCreateRedPacketRequest({
+      client: this.client,
+      senderAccountId: input.accountId,
+      faucetId: input.faucetId,
+      totalAmount: BigInt(input.totalAmount),
+      slotCount: input.slotCount,
+      distribution: input.distribution,
+      mode: input.mode,
+      network: input.network,
+      createdAtBlock,
+      reclaimHeight,
+      feeDustFaucetId: input.feeDustFaucetId,
+      feeDustPerSlot: input.feeDustPerSlot ? BigInt(input.feeDustPerSlot) : undefined,
+      memo: input.memo,
+      displaySymbol: input.displaySymbol,
+      displayDecimals: input.displayDecimals,
+      baseUrl: input.baseUrl
     });
   }
 

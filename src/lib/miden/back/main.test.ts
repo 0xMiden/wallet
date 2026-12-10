@@ -262,7 +262,11 @@ jest.mock('lib/miden/back/actions', () => ({
   predictionsMarkAgentApproved: jest.fn(),
   predictionsSignL1Action: jest.fn(),
   predictionsSignUserAction: jest.fn(),
-  predictionsSignBurnerEvmOp: jest.fn()
+  predictionsSignBurnerEvmOp: jest.fn(),
+  stageEphemeralClaimSecret: jest.fn(),
+  deleteEphemeralClaimSecretByTxId: jest.fn(),
+  buildClaimPacketCreate: jest.fn(),
+  getClaimPacketSyncHeight: jest.fn()
 }));
 const Actions: any = jest.requireMock('lib/miden/back/actions');
 
@@ -1526,6 +1530,70 @@ describe('processRequest', () => {
       key: 'pk'
     });
     expect(res.key).toBe('secret-key');
+  });
+
+  it('forwards Red Packet secret staging, build create, and sync height requests to Actions', async () => {
+    const fb = [
+      {
+        link: {
+          packId: 'p1',
+          slotIndex: 1,
+          noteId: '0xn1',
+          faucetId: '0xf1',
+          amount: '10',
+          senderAccountId: '0xs1',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          createdAtBlock: 10,
+          reclaimHeight: 100
+        },
+        secretBase64: Buffer.alloc(32, 2).toString('base64')
+      }
+    ];
+    const stageRes = await dispatch({
+      type: WalletMessageType.StageEphemeralClaimSecretRequest,
+      txId: 'tx-1',
+      secretBase64: Buffer.alloc(32, 1).toString('base64'),
+      fallbackCandidates: fb
+    });
+    expect(Actions.stageEphemeralClaimSecret).toHaveBeenCalledWith('tx-1', Buffer.alloc(32, 1).toString('base64'), fb);
+    expect(stageRes.type).toBe(WalletMessageType.StageEphemeralClaimSecretResponse);
+
+    const mockWire = {
+      requestBytesB64: 'AQID',
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' },
+      secretBundle: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    };
+    Actions.buildClaimPacketCreate.mockResolvedValueOnce(mockWire);
+    const buildRes = await dispatch({
+      type: WalletMessageType.BuildClaimPacketCreateRequest,
+      input: {
+        accountId: 'acc',
+        faucetId: '0xf1',
+        totalAmount: '100',
+        slotCount: 1,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 0
+      }
+    });
+    expect(buildRes).toEqual({
+      type: WalletMessageType.BuildClaimPacketCreateResponse,
+      result: mockWire
+    });
+
+    Actions.getClaimPacketSyncHeight.mockResolvedValueOnce(777);
+    const heightRes = await dispatch({
+      type: WalletMessageType.GetClaimPacketSyncHeightRequest
+    });
+    expect(heightRes).toEqual({
+      type: WalletMessageType.GetClaimPacketSyncHeightResponse,
+      syncHeight: 777
+    });
   });
 
   it('SetGuardianOperatorCommitmentRequest forwards to Actions', async () => {

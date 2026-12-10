@@ -19,7 +19,12 @@ import { Account, getWasmOrThrow, Note, TransactionResult, type NoteQuery } from
 import { Buffer } from 'buffer';
 import { z } from 'zod';
 
-import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
+import type { BuiltCreateRedPacketResult } from 'lib/miden/claim-links/lifecycle';
+import type {
+  BuildClaimPacketCreateInput,
+  BuiltClaimPacketCreateWireResult,
+  IConsumeClaimPacketLink
+} from 'lib/miden/claim-links/types';
 import { TRANSACTION_STAGES } from 'lib/miden/db/types';
 import { ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
@@ -1661,6 +1666,24 @@ export const midenClientProxy = {
       throw new Error('buildClaimPacketConsumeRequest: offscreen document returned no request bytes');
     }
     return b64ToBytes(resultB64);
+  },
+
+  async buildClaimPacketCreateRequest(input: BuildClaimPacketCreateInput): Promise<BuiltCreateRedPacketResult> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).buildClaimPacketCreateRequest(input);
+    }
+    const resultB64 = await this.call('buildClaimPacketCreateRequest', [JSON.stringify(input)], {
+      deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS
+    });
+    if (resultB64 == null) {
+      throw new Error('buildClaimPacketCreateRequest: offscreen document returned no payload');
+    }
+    const wire = JSON.parse(new TextDecoder().decode(b64ToBytes(resultB64))) as BuiltClaimPacketCreateWireResult;
+    const { requestBytesB64, ...rest } = wire;
+    return {
+      ...rest,
+      requestBytes: b64ToBytes(requestBytesB64)
+    };
   },
 
   /**

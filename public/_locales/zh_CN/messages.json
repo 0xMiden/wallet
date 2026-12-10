@@ -14617,6 +14617,18 @@
     "message": "未能取回未领取的 notes",
     "englishSource": "Failed to reclaim unclaimed notes"
   },
+  "redPacketsReclaimLockedUntil": {
+    "message": "锁定至区块 #$block$（约 $duration$）",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsReclaimSubmitted": {
     "message": "收回交易已加入队列",
     "englishSource": "Reclaim transaction queued"
@@ -14705,6 +14717,18 @@
     "message": "单人礼物链接",
     "englishSource": "Single-recipient gift link"
   },
+  "redPacketsSlotsRemaining": {
+    "message": "剩余 $remaining$ / $total$",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
   "redPacketsSplitEqual": {
     "message": "均分金额",
     "englishSource": "Equal Split"
@@ -14725,6 +14749,10 @@
     "message": "已发出",
     "englishSource": "Sent"
   },
+  "redPacketsTapToUnwrap": {
+    "message": "轻触拆开红包",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
   "redPacketsTitle": {
     "message": "红包",
     "englishSource": "Red Packets"
@@ -14736,5 +14764,9 @@
   "redPacketsUnknownToken": {
     "message": "代币",
     "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "红包已拆开",
+    "englishSource": "Envelope Unwrapped"
   }
 }

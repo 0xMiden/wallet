@@ -118,9 +118,30 @@ describe('claim-links script loader', () => {
     await expect(loadClaimPacketScript()).rejects.toThrow(ClaimPacketScriptMismatchError);
     expect(mockFree).toHaveBeenCalled();
 
-    // Recovery succeeds after failure was not cached
-    mockDeserializedRoot = CLAIM_PACKET_SCRIPT_ROOT_HEX;
-    const recovered = await loadClaimPacketScript();
-    expect(recovered.root().toHex()).toBe(CLAIM_PACKET_SCRIPT_ROOT_HEX);
+    // Recovery succeeds after failure was not cached; chrome.runtime.getURL with extension scheme is preserved
+    const origChrome = (globalThis as { chrome?: unknown }).chrome;
+    (globalThis as { chrome?: unknown }).chrome = {
+      runtime: {
+        getURL: (rel: string) => `chrome-extension://ext-id/${rel}`
+      }
+    };
+    try {
+      mockDeserializedRoot = CLAIM_PACKET_SCRIPT_ROOT_HEX;
+      const recovered = await loadClaimPacketScript();
+      expect(recovered.root().toHex()).toBe(CLAIM_PACKET_SCRIPT_ROOT_HEX);
+      expect(global.fetch).toHaveBeenCalledWith(expect.stringMatching(/^chrome-extension:\/\/ext-id\//));
+    } finally {
+      (globalThis as { chrome?: unknown }).chrome = origChrome;
+    }
+
+    // Without chrome runtime API, falls back to root-relative URL
+    resetClaimPacketScriptCacheForTests();
+    (globalThis as { chrome?: unknown }).chrome = undefined;
+    try {
+      await loadClaimPacketScript();
+      expect(global.fetch).toHaveBeenCalledWith(`/${CLAIM_LINKS_NOTE_SCRIPTS_ASSET_PATH}`);
+    } finally {
+      (globalThis as { chrome?: unknown }).chrome = origChrome;
+    }
   });
 });

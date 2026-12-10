@@ -63,8 +63,16 @@ function parseClaimPacketAsset(value: unknown): SerializedNoteScript {
   return entry;
 }
 
+function resolveNoteScriptsAssetUrl(): string {
+  if (typeof chrome !== 'undefined' && typeof chrome.runtime?.getURL === 'function') {
+    const resolved = chrome.runtime.getURL(CLAIM_LINKS_NOTE_SCRIPTS_ASSET_PATH);
+    return resolved.includes('://') || resolved.startsWith('/') ? resolved : `/${resolved}`;
+  }
+  return `/${CLAIM_LINKS_NOTE_SCRIPTS_ASSET_PATH}`;
+}
+
 async function fetchVerifiedClaimPacketBytes(captureFirstScript: (script: NoteScript) => void): Promise<Uint8Array> {
-  const url = `/${CLAIM_LINKS_NOTE_SCRIPTS_ASSET_PATH}`;
+  const url = resolveNoteScriptsAssetUrl();
   const response = await fetch(url);
   if (!response.ok) {
     throw new ClaimPacketScriptAssetError(`HTTP ${response.status} for ${url}`);
