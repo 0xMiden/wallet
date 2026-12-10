@@ -2588,35 +2588,21 @@ describe('markets watchlist store', () => {
         await isoStore.getState().toggleWatchlist('perps', 'P14', { title: 'FRESH_P14' });
         expect(isoStore.getState().items.find(i => i.key === 'perps:P14')?.snapshot?.title).toBe('FRESH_P14');
 
-        // Same-key peer replacement (distinct addedAt, no delete event) is immune both optimistically and on flush.
-        disk[f14Scope] = {
-          version: 1,
-          items: [{ key: 'perps:REP', kind: 'perps', id: 'REP', addedAt: 200 }],
-          recentSearches: [],
-          migratedPredictions: true
-        };
-        await isoStore.getState().hydrate({ accountPublicKey: 'acct-f14', networkScope: net });
+        const replacementRow = { key: 'perps:REP', kind: 'perps', id: 'REP', addedAt: 200 };
+        const replacementState = { version: 1, recentSearches: [], migratedPredictions: true };
+        disk[f14Scope] = { ...replacementState, items: [{ ...replacementRow, membershipId: 'previous' }] };
+        emitStorage(f14Scope, disk[f14Scope]);
         const repSnap = isoStore.getState().updateSnapshots({ 'perps:REP': { title: 'STALE_REP' } });
+        expect(isoStore.getState().items[0]?.snapshot?.title).toBe('STALE_REP');
         disk[f14Scope] = {
-          version: 1,
-          items: [
-            {
-              key: 'perps:REP',
-              kind: 'perps',
-              id: 'REP',
-              addedAt: Date.now() + 5_000,
-              snapshot: { title: 'PEER_NEW' }
-            }
-          ],
-          recentSearches: [],
-          migratedPredictions: true
+          ...replacementState,
+          items: [{ ...replacementRow, membershipId: 'replacement', snapshot: { title: 'PEER_NEW' } }]
         };
         await isoStore.getState().addRecentSearch('before-debounce');
-        expect(isoStore.getState().items.find(i => i.key === 'perps:REP')?.snapshot?.title).toBe('PEER_NEW');
+        const optimisticReplacementTitle = isoStore.getState().items[0]?.snapshot?.title;
         await repSnap;
-        expect((disk[f14Scope] as { items: Array<{ snapshot?: { title: string } }> }).items[0]?.snapshot?.title).toBe(
-          'PEER_NEW'
-        );
+        const savedReplacementTitle = (disk[f14Scope] as { items: Array<{ snapshot?: { title: string } }> }).items[0]
+          ?.snapshot?.title;
 
         // F15 + 4p#3 + 4p2#2: removal racing onStorageChanged removes immediately, and unmigrated tombstones persist across reset.
         isoStore.getState().resetPrefs();
@@ -2705,6 +2691,30 @@ describe('markets watchlist store', () => {
         isoStore.getState().resetOnLock();
         await isoStore.getState().hydrate(queuedScope);
         expect(isoStore.getState().items.map(item => item.key)).toEqual(['spot:FIRST', 'predictions:81']);
+
+        isoStore.getState().resetPrefs();
+        const accountPublicKey = 'acct-peer-migration';
+        isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: accountPublicKey } as never });
+        const peerKey = `markets_watchlist_v1:${accountPublicKey}:${net}`;
+        disk[`${PREDICTIONS_PREFS_STORAGE_KEY}:${accountPublicKey}:${net}`] = { watchlist: [82] };
+        putMock.mockRejectedValueOnce(new Error('local migration failed'));
+        await isoStore.getState().hydrate({ accountPublicKey, networkScope: net });
+        expect(isoStore.getState().items.map(item => item.key)).toEqual(['predictions:82']);
+        putMock.mockImplementationOnce(async () => {
+          disk[peerKey] = { version: 1, items: [], recentSearches: [], migratedPredictions: true };
+          throw new Error('local retry failed before the peer migrated and unstarred');
+        });
+        await isoStore.getState().addRecentSearch('after-peer-unstar');
+
+        expect({
+          optimisticReplacementTitle,
+          savedReplacementTitle,
+          peerUnstarred: disk[peerKey]
+        }).toMatchObject({
+          optimisticReplacementTitle: 'PEER_NEW',
+          savedReplacementTitle: 'PEER_NEW',
+          peerUnstarred: { items: [], recentSearches: ['after-peer-unstar'] }
+        });
       } finally {
         warnSpy.mockRestore();
       }
