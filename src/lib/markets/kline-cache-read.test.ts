@@ -105,6 +105,35 @@ describe('useCachedSpotSparklines', () => {
     expect(readPoint).toHaveBeenCalledTimes(initialValidations);
   });
 
+  it('reveals a future candle when the clock reaches it without revalidating the cache', async () => {
+    jest.useFakeTimers();
+    const now = Date.now();
+    const series = {
+      stepMs: 3_600_000,
+      points: [
+        { time: now - 1_000, value: 90_000 },
+        { time: now + 500, value: 90_100 }
+      ]
+    };
+    const readSeries = jest.fn(() => series);
+    mockFetchFromStorage.mockResolvedValue({
+      'BTC:1D:binance': {
+        fetchedAt: now - 100,
+        get series() {
+          return readSeries();
+        }
+      }
+    });
+
+    const { result } = renderHook(() => useCachedSpotSparklines(['BTC']));
+    await waitFor(() => expect(result.current?.get('BTC')?.points).toHaveLength(1));
+    const readsBeforeClockTick = readSeries.mock.calls.length;
+    act(() => jest.advanceTimersByTime(500));
+    expect(result.current?.get('BTC')?.points).toEqual(series.points);
+    expect(readSeries).toHaveBeenCalledTimes(readsBeforeClockTick);
+    expect(mockFetchFromStorage).toHaveBeenCalledTimes(1);
+  });
+
   it('tracks per-symbol provider switching, mixed providers, pinned misses, and legacy records', async () => {
     const now = Date.now();
     mockFetchFromStorage.mockResolvedValue({

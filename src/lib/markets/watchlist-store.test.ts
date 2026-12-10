@@ -182,6 +182,14 @@ describe('markets watchlist store', () => {
         expect((await provider.get([key]))[key]).toMatchObject({
           items: [{ key: itemKey, membershipId: replacement?.membershipId, snapshot: { title: 'new membership' } }]
         });
+        store.resetOnLock();
+        await store.hydrate({ accountPublicKey, networkScope });
+        expect(useMarketsWatchlistStore.getState().items[0]).toMatchObject({
+          key: itemKey,
+          addedAt: now,
+          membershipId: replacement?.membershipId,
+          snapshot: { title: 'new membership' }
+        });
       } finally {
         clock.mockRestore();
       }
