@@ -240,8 +240,25 @@ final class PushAlertsLogicTests: XCTestCase {
         XCTAssertEqual(next, expected)
 
         let reloaded = expectation(description: "WebView reset and next pending drain checked")
-        bridge.dispatchQueue.async { plugin.addListener(firstCall) }
-        plugin.removeAllListeners(nil)
+        let staleAttached = expectation(description: "listener active in the previous WebView")
+        let webView = try XCTUnwrap(controller.webView)
+        let navigationDelegate = try XCTUnwrap(webView.navigationDelegate as? WebViewDelegationHandler)
+        bridge.dispatchQueue.async {
+            plugin.addListener(firstCall)
+            bridge.saveCall(firstCall)
+            staleAttached.fulfill()
+        }
+        await fulfillment(of: [staleAttached], timeout: 5)
+
+        let releaseReload = DispatchSemaphore(value: 0)
+        bridge.dispatchQueue.async {
+            guard releaseReload.wait(timeout: .now() + 5) == .success else {
+                return XCTFail("The test must reset the WebView before releasing alert delivery")
+            }
+        }
+        submitFromColdStartDelegate("before_reload")
+        navigationDelegate.webView(webView, didStartProvisionalNavigation: nil)
+        XCTAssertNil(bridge.savedCall(withID: firstCall.callbackId))
         submitFromColdStartDelegate("during_reload")
         bridge.dispatchQueue.async {
             plugin.addListener(nextCall)
@@ -249,9 +266,10 @@ final class PushAlertsLogicTests: XCTestCase {
             plugin.removeAllListeners(removeCall)
             reloaded.fulfill()
         }
+        releaseReload.signal()
         await fulfillment(of: [reloaded], timeout: 5)
         XCTAssertTrue(first.isEmpty, "An alert action reached the listener from the previous WebView")
-        XCTAssertEqual(next, expected + ["during_reload"])
+        XCTAssertEqual(next, expected + ["before_reload", "during_reload"])
     }
 
     func testExtractActionPayloadHandlesLegacyCapExtraColdStartNote() {
