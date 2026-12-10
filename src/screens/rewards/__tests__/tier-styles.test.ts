@@ -45,46 +45,56 @@ describe('screens/rewards/tier-styles', () => {
 
   it('maps every vertical, status reason, and quest action CTA cleanly', () => {
     const verticals = [
-      'perps',
-      'predictions',
-      'pred-win',
-      'swap',
-      'earn-deposit',
-      'earn-hold',
-      'bridge-in',
-      'bridge-out',
-      'send',
-      'miden-name',
-      'arcade-gc',
-      'legacy-badge'
+      ['perps', 'rewardsVerticalPerps', IconName.Perps],
+      ['predictions', 'rewardsVerticalPredictions', IconName.Predictions],
+      ['pred-win', 'rewardsVerticalPredWin', IconName.Predictions],
+      ['swap', 'rewardsVerticalSwap', IconName.Convert],
+      ['earn-deposit', 'rewardsVerticalEarnDeposit', IconName.Earn],
+      ['earn-hold', 'rewardsVerticalEarnHold', IconName.Earn],
+      ['bridge-in', 'rewardsVerticalBridgeIn', IconName.BridgeIn],
+      ['bridge-out', 'rewardsVerticalBridgeOut', IconName.BridgeOut],
+      ['send', 'rewardsVerticalSend', IconName.Send],
+      ['miden-name', 'rewardsVerticalMidenName', IconName.ProfileBadge],
+      ['arcade-gc', 'rewardsVerticalArcadeGc', IconName.Arcade],
+      ['legacy-badge', 'rewardsVerticalLegacyBadge', IconName.ProfileBadge]
     ] as const;
-    for (const v of verticals) {
-      expect(verticalTitleKey(v)).toMatch(/^rewardsVertical/);
-      expect(Object.values(IconName)).toContain(verticalIconName(v));
+    for (const [vertical, title, icon] of verticals) {
+      expect(verticalTitleKey(vertical)).toBe(title);
+      expect(verticalIconName(vertical)).toBe(icon);
     }
 
     const reasons = [
-      'daily-cap',
-      'weekly-cap',
-      'wash-penalty',
-      'below-floor',
-      'net-flow-zero',
-      'bridge-out-zero',
-      'duplicate-outcome',
-      'roi-below-threshold',
-      'unpriced-fail-closed',
-      'credited',
-      undefined
+      ['daily-cap', 'rewardsReasonDailyCap'],
+      ['weekly-cap', 'rewardsReasonWeeklyCap'],
+      ['wash-penalty', 'rewardsReasonWashPenalty'],
+      ['below-floor', 'rewardsReasonBelowFloor'],
+      ['net-flow-zero', 'rewardsReasonNetFlowZero'],
+      ['bridge-out-zero', 'rewardsReasonBridgeOutZero'],
+      ['duplicate-outcome', 'rewardsReasonDuplicateOutcome'],
+      ['roi-below-threshold', 'rewardsReasonRoiBelow'],
+      ['unpriced-fail-closed', 'rewardsReasonUnpriced'],
+      ['credited', 'rewardsReasonCredited'],
+      [undefined, 'rewardsReasonCredited']
     ] as const;
-    for (const r of reasons) {
-      expect(receiptReasonKey(r)).toMatch(/^rewardsReason/);
+    for (const [reason, key] of reasons) {
+      expect(receiptReasonKey(reason)).toBe(key);
     }
 
-    const targets = ['swap', 'perps', 'predictions', 'earn', 'bridge', 'send', 'miden-name', 'arcade'] as const;
-    for (const target of targets) {
-      expect(questActionCtaKey(target)).toMatch(/^rewardsQuestCta/);
+    const targets = [
+      ['swap', 'rewardsQuestCtaSwap'],
+      ['perps', 'rewardsQuestCtaPerps'],
+      ['predictions', 'rewardsQuestCtaPredictions'],
+      ['earn', 'rewardsQuestCtaEarn'],
+      ['bridge', 'rewardsQuestCtaBridge'],
+      ['send', 'rewardsQuestCtaSend'],
+      ['miden-name', 'rewardsQuestCtaName'],
+      ['arcade', 'rewardsQuestCtaArcade'],
+      ['rewards', 'rewardsQuestCtaExplore']
+    ] as const;
+    for (const [target, key] of targets) {
+      expect(questActionCtaKey(target)).toBe(key);
     }
-    expect(questActionCtaKey('any' as any)).toMatch(/^rewardsQuestCta/);
+    expect(questActionCtaKey('any' as any)).toBe('rewardsQuestCtaExplore');
   });
 
   it('derives fee visibility flags across valid and degenerate remote configs', () => {
