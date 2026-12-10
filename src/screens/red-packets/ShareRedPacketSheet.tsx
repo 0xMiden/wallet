@@ -139,7 +139,9 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
                     data-testid={`share-slot-${idx}`}
                     onClick={() => setSelectedIndex(idx)}
                     className={`rounded-full px-3 py-1 text-caption font-semibold transition-colors ${
-                      selectedIndex === idx ? 'bg-accent-primary text-white' : 'bg-fill text-ink hover:bg-fill-pressed'
+                      selectedIndex === idx
+                        ? 'bg-accent-primary text-pure-white'
+                        : 'bg-fill text-ink hover:bg-fill-pressed'
                     }`}
                   >
                     {t('redPacketsGiftNumber', { index: idx + 1 })}

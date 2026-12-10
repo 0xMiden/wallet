@@ -105,6 +105,11 @@ describe('RedPacketClaimPrompt & Pre-Onboarding Sealed Envelope', () => {
     expect(banner).toHaveTextContent('redPacketsIncludesFeeDust');
     expect(banner).toHaveTextContent('"Welcome!"');
     expect(banner).toHaveTextContent('redPacketsSealedOnboardingHint');
+    expect(banner.className).toContain('text-pure-white');
+    expect(banner.className).not.toContain('text-white');
+    expect(banner.innerHTML).toContain('hover:bg-pure-white/15');
+    expect(banner.innerHTML).not.toContain('text-white');
+    expect(banner.innerHTML).not.toContain('hover:bg-white/15');
     expect(mockNavigate).not.toHaveBeenCalled();
 
     // Locked wallet state shows unlock hint

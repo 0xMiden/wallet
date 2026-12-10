@@ -98,7 +98,7 @@ export const RedPacketClaimPrompt: FC = () => {
       initial={{ opacity: 0, y: 16, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-      className="fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-50 mx-auto max-w-md rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#9F1D1B] via-[#C82A1E] to-[#E64D1E] p-4 text-white shadow-xl sm:inset-x-auto sm:top-4 sm:right-4 sm:w-[360px]"
+      className="fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-50 mx-auto max-w-md rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#9F1D1B] via-[#C82A1E] to-[#E64D1E] p-4 text-pure-white shadow-xl sm:inset-x-auto sm:top-4 sm:right-4 sm:w-[360px]"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
@@ -109,7 +109,7 @@ export const RedPacketClaimPrompt: FC = () => {
             <div className="text-caption-heading font-semibold uppercase tracking-wide text-amber-100">
               {t('redPacketsSealedBadge')}
             </div>
-            <div className="truncate font-heading text-lg font-extrabold text-white">{headline}</div>
+            <div className="truncate font-heading text-lg font-extrabold text-pure-white">{headline}</div>
             <div className="text-caption text-amber-100/90">
               {slotSummary}
               {payload.feeDustPerSlot ? ` · ${t('redPacketsIncludesFeeDust')}` : ''}
@@ -130,7 +130,7 @@ export const RedPacketClaimPrompt: FC = () => {
           data-testid="sealed-envelope-dismiss"
           aria-label={t('close')}
           onClick={() => clearPendingClaimLink()}
-          className="rounded-full p-1 text-amber-100/80 transition-colors hover:bg-white/15 hover:text-white"
+          className="rounded-full p-1 text-amber-100/80 transition-colors hover:bg-pure-white/15 hover:text-pure-white"
         >
           <Icon name={IconName.Close} size="xs" />
         </button>

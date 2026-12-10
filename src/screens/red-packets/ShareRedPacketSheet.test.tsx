@@ -77,6 +77,8 @@ describe('ShareRedPacketSheet', () => {
 
     // Switch to slot 1 and toggle QR
     fireEvent.click(screen.getByTestId('share-slot-1'));
+    expect(screen.getByTestId('share-slot-1').className).toContain('text-pure-white');
+    expect(screen.getByTestId('share-slot-1').className).not.toContain('text-white');
     fireEvent.click(screen.getByTestId('share-channel-qr'));
     const qr = screen.getByTestId('mock-qr');
     expect(qr).toHaveAttribute('data-address', 'https://bread.miden.xyz/claim#v=1&p=two');

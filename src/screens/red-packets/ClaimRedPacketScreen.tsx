@@ -168,7 +168,7 @@ export const ClaimRedPacketScreen: FC = () => {
             initial={{ opacity: 0, y: 10, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: unwrapped ? 1.01 : 1 }}
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-            className="relative overflow-hidden rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#9F1D1B] via-[#C82A1E] to-[#E64D1E] p-4 text-white shadow-lg"
+            className="relative overflow-hidden rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#9F1D1B] via-[#C82A1E] to-[#E64D1E] p-4 text-pure-white shadow-lg"
           >
             <div className="pointer-events-none absolute -right-6 -top-6 size-24 rounded-full bg-amber-300/15" />
             <div className="flex items-center justify-between gap-2">
@@ -190,7 +190,7 @@ export const ClaimRedPacketScreen: FC = () => {
             <motion.div
               animate={{ opacity: 1, y: unwrapped ? 0 : 2 }}
               transition={{ duration: 0.2 }}
-              className="mt-2 font-heading text-2xl font-extrabold text-white"
+              className="mt-2 font-heading text-2xl font-extrabold text-pure-white"
             >
               {headline}
             </motion.div>

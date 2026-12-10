@@ -99,8 +99,12 @@ describe('ClaimRedPacketScreen', () => {
 
     render(<ClaimRedPacketScreen />);
 
-    expect(screen.getByTestId('claim-envelope-preview')).toHaveTextContent('3 USDCx');
-    expect(screen.getByTestId('claim-envelope-preview')).toHaveTextContent('"Surprise!"');
+    const preview = screen.getByTestId('claim-envelope-preview');
+    expect(preview).toHaveTextContent('3 USDCx');
+    expect(preview).toHaveTextContent('"Surprise!"');
+    expect(preview.className).toContain('text-pure-white');
+    expect(preview.className).not.toContain('text-white');
+    expect(preview.innerHTML).not.toContain('text-white');
 
     fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
     await waitFor(() => {
