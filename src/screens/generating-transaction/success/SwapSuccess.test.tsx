@@ -5,6 +5,7 @@ import { render, screen } from '@testing-library/react';
 import { SwapTransaction } from 'lib/miden/db/types';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IETH, TEST_TOKEN_IMIDEN } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
+import { NoteTypeEnum } from 'lib/miden/types';
 
 import { SwapSuccess } from './SwapSuccess';
 
@@ -94,5 +95,20 @@ describe('SwapSuccess', () => {
     expect(screen.getByText('swapOrderCreatedHeadline')).toBeInTheDocument();
     expect(screen.getByTestId('swap-success-status')).toHaveTextContent('swapStatusFilling');
     expect(screen.getByText('swapReceivingEstimate')).toBeInTheDocument();
+  });
+
+  it('marks a private order with its lock tag in the Order type row', () => {
+    const transaction: SwapTransaction = { ...swapTx(TEST_TOKEN_IMIDEN.faucetId), noteType: NoteTypeEnum.Private };
+    render(<SwapSuccess transaction={transaction} onDoneClick={jest.fn()} />);
+
+    const row = screen.getByTestId('swap-success-order-type');
+    expect(row).toHaveTextContent('swapOrderType');
+    expect(row).toHaveTextContent('private');
+  });
+
+  it('names an order with no note type as public', () => {
+    render(<SwapSuccess transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)} onDoneClick={jest.fn()} />);
+
+    expect(screen.getByTestId('swap-success-order-type')).toHaveTextContent('public');
   });
 });

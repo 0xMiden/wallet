@@ -4,7 +4,7 @@ import { liveQuery } from 'dexie';
 import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
 import { createIntercomClient, type IIntercomClient } from 'lib/intercom/client';
 import * as Repo from 'lib/miden/repo';
-import { u8ToB64 } from 'lib/shared/helpers';
+import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import { WalletMessageType } from 'lib/shared/types';
 import { classifyError } from 'lib/telemetry/classify';
 import { logOperationEnd } from 'lib/telemetry/diagnostic-log';
@@ -923,6 +923,18 @@ export interface AttemptContext {
   readonly guardianProposalNonce?: number;
 }
 
+/** The order note a swap leaf sent with its crossing, decoded, or undefined when there is none or it does not decode. */
+const orderNoteBytesOfEvidence = (evidence: SubmitEvidenceFields | undefined): Uint8Array | undefined => {
+  const encoded = evidence?.orderNoteB64;
+  if (encoded === undefined) return undefined;
+  try {
+    return b64ToU8(encoded);
+  } catch (error) {
+    console.warn('[swap] could not decode the order note of a submit crossing', error);
+    return undefined;
+  }
+};
+
 const recordCrossing = async (
   id: string,
   attempt: AttemptContext,
@@ -930,6 +942,9 @@ const recordCrossing = async (
   evidence?: SubmitEvidenceFields
 ): Promise<void> => {
   const nowSec = Math.floor(Date.now() / 1000);
+  const orderNoteBytes = orderNoteBytesOfEvidence(evidence);
+  // The order note goes onto the row, never into the evidence entry, which keeps only verdict facts.
+  const { orderNoteB64: _orderNote, ...entryEvidence } = evidence ?? {};
   await Repo.transactions.where({ id }).modify(tx => {
     if (tx.attemptId !== attempt.attemptId) return false;
     const raised = tx.mayHaveSubmitted !== true;
@@ -937,12 +952,17 @@ const recordCrossing = async (
       ? tx.submitEvidence?.map(({ raisedFlag: _staleFlag, ...entry }) => entry)
       : tx.submitEvidence;
     tx.mayHaveSubmitted = true;
+    // A single-key swap's order note, in the same write that records the crossing, so the bytes are on the row
+    // before the submit. Each attempt draws a new serial, so the attempt that crosses sets the bytes.
+    if (orderNoteBytes !== undefined && tx.type === 'swap') {
+      tx.extraInputs = { ...tx.extraInputs, orderNoteBytes };
+    }
     tx.submitEvidence = upsertEvidenceEntry(
       baseEvidence,
       attempt.attemptId,
       {
         source,
-        ...(evidence !== undefined ? { evidence } : {}),
+        ...(evidence !== undefined ? { evidence: entryEvidence } : {}),
         guardianProposalNonce: attempt.guardianProposalNonce,
         fromExecute: attempt.fromExecute,
         ...(raised ? { raisedFlag: true } : {})

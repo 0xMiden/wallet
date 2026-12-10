@@ -1461,6 +1461,29 @@ describe('MidenClientProxy — zero-fill PSWAP cancel request', () => {
     expect(env.deadline_ms).toBe(25_000);
   });
 
+  // A private order note has no body on the node: the row's own copy crosses as base64 as a fourth argument.
+  it("flag ON sends the row's order note bytes as base64 only when the caller has them", async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const bytes = new Uint8Array([7]);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(bytes).toString('base64'),
+      durationMs: 2
+    }));
+
+    const pending = midenClientProxy.buildPswapCancelRequest('acc-4', 'tip-4', undefined, {
+      orderNoteBytes: new Uint8Array([1, 2, 3])
+    });
+    await flush();
+    fireReady();
+
+    await expect(pending).resolves.toEqual(bytes);
+    const env = fakeChrome.runtime.sendMessage.mock.calls[0][0];
+    expect(env.argsB64).toEqual(['s:"acc-4"', 's:"tip-4"', 's:false', 's:"AQID"']);
+    expect(env.deadline_ms).toBe(15_000);
+  });
+
   it('flag ON refuses a missing request payload', async () => {
     const { midenClientProxy } = await loadProxy(true);
     fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => ({

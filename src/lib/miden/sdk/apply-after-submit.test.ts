@@ -6,6 +6,7 @@ import {
   type ApplyAfterSubmitRetry,
   isLandedTailError,
   LandedTailError,
+  orderNoteBytesOf,
   recordedSwapOrder,
   requestOrderOf,
   submittedSwapOrder,
@@ -816,6 +817,13 @@ describe('requestOrderOf', () => {
     expect(requestOrderOf(readNotes)).toBeUndefined();
   });
 
+  it('names the private PSWAP note of a private order when the reader includes private orders', () => {
+    expect(requestOrderOf(() => [requestNote(NoteType.Private)], { includePrivate: true })).toEqual({
+      orderId: '42',
+      orderNoteId: ORDER_NOTE_ID
+    });
+  });
+
   it('records no order when the read fails, and says so', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -971,5 +979,50 @@ describe('swapOrderOf', () => {
       })
     ).toBeUndefined();
     expect(swapOrderOf({ feeNote: outputNote(NoteType.Public), userNotes: [] })).toBeUndefined();
+  });
+
+  it('opens a private PSWAP note only for a reader that includes private orders', () => {
+    const split = { feeNote: undefined, userNotes: asUserNotes([orderNote(NoteType.Private)]) };
+
+    expect(swapOrderOf(split)).toBeUndefined();
+    expect(swapOrderOf(split, { includePrivate: true })).toEqual({ orderId: '42', orderNoteId: ORDER_NOTE_ID });
+  });
+});
+
+describe('orderNoteBytesOf', () => {
+  const pswapRoot = NoteScript.pswap().root().toHex();
+  const candidate = (root: string, bytes: number[]) => ({
+    recipient: () => ({ script: () => ({ root: () => ({ toHex: () => root }) }) }),
+    serialize: () => new Uint8Array(bytes)
+  });
+
+  it('serializes the one PSWAP note of the request, whatever other notes it holds', () => {
+    expect(orderNoteBytesOf(() => [candidate('other', [9]), candidate(pswapRoot, [1, 2, 3])])).toEqual(
+      new Uint8Array([1, 2, 3])
+    );
+  });
+
+  it('names no bytes for no PSWAP note or for two', () => {
+    expect(orderNoteBytesOf(() => [candidate('other', [9])])).toBeUndefined();
+    expect(orderNoteBytesOf(() => [candidate(pswapRoot, [1]), candidate(pswapRoot, [2])])).toBeUndefined();
+  });
+
+  it('records no bytes when the read fails, and lets a trap leave as itself', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(
+        orderNoteBytesOf(() => {
+          throw new Error('null pointer passed to rust');
+        })
+      ).toBeUndefined();
+      const trap = new WebAssembly.RuntimeError('unreachable');
+      expect(() =>
+        orderNoteBytesOf(() => {
+          throw trap;
+        })
+      ).toThrow(trap);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

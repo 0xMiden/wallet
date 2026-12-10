@@ -1909,3 +1909,21 @@ describe('predictions config section', () => {
     ).toBeNull();
   });
 });
+
+describe('features.privateSwapOrders', () => {
+  it('is absent when the document does not set it, and kept as written when it does', () => {
+    expect(parseBridgeConfig(doc(), 'testnet')?.features.privateSwapOrders).toBeUndefined();
+    const on = parseBridgeConfig(doc({ features: { earn: true, privateSwapOrders: true } }), 'testnet');
+    expect(on?.features.privateSwapOrders).toBe(true);
+    const off = parseBridgeConfig(doc({ features: { earn: true, privateSwapOrders: false } }), 'testnet');
+    expect(off?.features.privateSwapOrders).toBe(false);
+  });
+
+  it.each<[string, ConfigValue]>([
+    ['a string', 'true'],
+    ['a number', 1],
+    ['null', null]
+  ])('rejects the document when the switch is %s', (_name, value) => {
+    expect(parseBridgeConfig(doc({ features: { earn: true, privateSwapOrders: value } }), 'testnet')).toBeNull();
+  });
+});

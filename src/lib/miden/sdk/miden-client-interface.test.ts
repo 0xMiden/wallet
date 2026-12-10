@@ -1696,6 +1696,75 @@ describe('MidenClientInterface', () => {
     expect(buildPswapCreateRequest.mock.calls[0][4]).toBe(600);
   });
 
+  it.each([
+    ['a private order', 'private', 0],
+    ['a public order', 'public', 1],
+    ['a row without a type', undefined, 1]
+  ])('builds %s note with a public payback', async (_label, noteType, orderType) => {
+    const staged = stagedExecuteRequest();
+    mockStagedSdk();
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const newPswapCreateTransactionRequest = jest.fn(() => ({ serialize: () => new Uint8Array([3]) }));
+    const client = MidenClientInterface.fromClient(
+      buildFakeMidenClient({
+        transactions: { executeRequest: staged.executeRequest },
+        __inner: { newPswapCreateTransactionRequest }
+      }) as any,
+      'testnet'
+    );
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      await client.swapTransaction({
+        accountId: 'acc-id',
+        faucetId: 'offered-faucet',
+        amount: 10n,
+        type: 'swap',
+        ...(noteType === undefined ? {} : { noteType }),
+        extraInputs: { requestedFaucetId: 'wanted-faucet', requestedAmount: 20n }
+      } as any);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(newPswapCreateTransactionRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      10n,
+      expect.anything(),
+      20n,
+      orderType,
+      1
+    );
+  });
+
+  it('refuses a swap row whose note type it cannot read, before any request exists', async () => {
+    const staged = stagedExecuteRequest();
+    mockStagedSdk();
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const newPswapCreateTransactionRequest = jest.fn();
+    const client = MidenClientInterface.fromClient(
+      buildFakeMidenClient({
+        transactions: { executeRequest: staged.executeRequest },
+        __inner: { newPswapCreateTransactionRequest }
+      }) as any,
+      'testnet'
+    );
+
+    await expect(
+      client.swapTransaction({
+        accountId: 'acc-id',
+        faucetId: 'offered-faucet',
+        amount: 10n,
+        type: 'swap',
+        noteType: 'secret',
+        extraInputs: { requestedFaucetId: 'wanted-faucet', requestedAmount: 20n }
+      } as any)
+    ).rejects.toThrow();
+    expect(newPswapCreateTransactionRequest).not.toHaveBeenCalled();
+    expect(staged.executeRequest).not.toHaveBeenCalled();
+  });
+
   // `newTransaction` (dApp custom transactions + the Agglayer bridged-send) is
   // staged for the same reason the send path is: so a failure at or after submit
   // cannot be retried into a second broadcast of the same request.

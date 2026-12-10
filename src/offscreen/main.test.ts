@@ -2685,6 +2685,28 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(sendResponse.mock.calls[0][0].ok).toBe(true);
   });
 
+  it("dispatches buildPswapCancelRequest with the row's order note bytes decoded from base64", async () => {
+    await loadModule();
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        method: 'buildPswapCancelRequest',
+        argsB64: [encodeArg('mtst1qqaccount'), encodeArg('0xtip'), encodeArg(false), encodeArg('AQID')]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+
+    expect(G.__off.clientBuildPswapCancelRequest).toHaveBeenCalledWith(
+      'mtst1qqaccount',
+      '0xtip',
+      expect.any(Function),
+      { allowNodeNote: false, orderNoteBytes: new Uint8Array([1, 2, 3]) }
+    );
+    expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+  });
+
   // ─── Slice 7a: deferred reach-through reads ─────────────────────────────────
   it('dispatches getSyncHeight(fresh:false) → reads the last-synced height, JSON-encoded', async () => {
     await loadModule();

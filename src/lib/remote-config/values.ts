@@ -234,6 +234,14 @@ export function selectBackupBaseUrl(s: BridgeConfigSnapshot): string | null {
 }
 
 /**
+ * True only while the accepted document sets `features.privateSwapOrders` to exactly true AND names the solver
+ * (`swap.etaUrl`), because the solver's Wallet Orders API is on the origin of that URL. False with no document.
+ */
+export function selectPrivateSwapOrdersEnabled(s: BridgeConfigSnapshot): boolean {
+  return s.config?.features.privateSwapOrders === true && s.config.swap?.etaUrl !== undefined;
+}
+
+/**
  * The deposit-address relay (`relay`): its base URL and the values for every chain, addresses in lowercase. Null
  * while no document is accepted, or while `features.relayDeposit` is not exactly true.
  */
@@ -460,6 +468,14 @@ export function getEarnMarket(): EarnMarket {
  */
 export function getBackupBaseUrl(): string | null {
   return selectBackupBaseUrl(getBridgeConfigSnapshot());
+}
+
+/**
+ * This realm's `selectPrivateSwapOrdersEnabled`: false, never a throw, while no document is accepted. A path that runs
+ * without a user action awaits `initBridgeConfig()` first, since this realm may not have hydrated its snapshot yet.
+ */
+export function getPrivateSwapOrdersEnabled(): boolean {
+  return selectPrivateSwapOrdersEnabled(getBridgeConfigSnapshot());
 }
 
 /**

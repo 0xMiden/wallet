@@ -197,3 +197,74 @@ describe('MidenClientInterface PSWAP cancel request from the node', () => {
     expect(readPswapOrderNote).not.toHaveBeenCalled();
   });
 });
+
+// A private order note has no body on the node: the row's own copy of the note is the source when the store has none.
+describe('MidenClientInterface PSWAP cancel request from the row`s order note bytes', () => {
+  afterEach(() => {
+    jest.resetModules();
+    jest.clearAllMocks();
+  });
+
+  const arrange = async (sender: string) => {
+    const requestBytes = new Uint8Array([4, 5, 6]);
+    const orderNote = {
+      id: () => ({ toString: () => 'order-note' }),
+      metadata: () => ({ sender: () => ({ toString: () => sender }) })
+    };
+    const deserialize = jest.fn(() => orderNote);
+    const readPswapOrderNote = jest.fn();
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+      Note: { deserialize }
+    }));
+    jest.doMock('./helpers', () => ({
+      ...jest.requireActual('./helpers'),
+      walletAccountIdToSdk: (accountId: string) => ({ toString: () => `sdk-${accountId}` })
+    }));
+    jest.doMock('./pswap-order-note', () => ({ readPswapOrderNote }));
+    const inner = { newPswapCancelTransactionRequest: jest.fn(async () => ({ serialize: () => requestBytes })) };
+    const fakeClient = {
+      notes: { listSent: jest.fn(async () => []) },
+      _withInnerWebClient: jest.fn(async (operation: (value: typeof inner) => Promise<unknown>) => operation(inner))
+    };
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const client = Reflect.apply(MidenClientInterface.fromClient, MidenClientInterface, [fakeClient, 'test']);
+    return { client, inner, deserialize, readPswapOrderNote, requestBytes, orderNote };
+  };
+
+  it('builds the cancel from the bytes when they rebuild the tip, and never reads the node', async () => {
+    const { client, inner, deserialize, readPswapOrderNote, requestBytes, orderNote } = await arrange('sdk-account-1');
+    const bytes = new Uint8Array([1, 2, 3]);
+
+    await expect(
+      client.buildPswapCancelRequest('account-1', 'order-note', undefined, { orderNoteBytes: bytes })
+    ).resolves.toEqual(requestBytes);
+
+    expect(deserialize).toHaveBeenCalledWith(bytes);
+    expect(readPswapOrderNote).not.toHaveBeenCalled();
+    expect(inner.newPswapCancelTransactionRequest).toHaveBeenCalledWith(
+      orderNote,
+      expect.objectContaining({ toString: expect.any(Function) })
+    );
+  });
+
+  it('does not use bytes of another note: a remainder tip stays untracked', async () => {
+    const { client, inner } = await arrange('sdk-account-1');
+
+    await expect(
+      client.buildPswapCancelRequest('account-1', 'remainder-note', undefined, {
+        orderNoteBytes: new Uint8Array([1])
+      })
+    ).rejects.toThrow('is not tracked');
+    expect(inner.newPswapCancelTransactionRequest).not.toHaveBeenCalled();
+  });
+
+  it('refuses bytes of a note another account created', async () => {
+    const { client, inner } = await arrange('sdk-account-2');
+
+    await expect(
+      client.buildPswapCancelRequest('account-1', 'order-note', undefined, { orderNoteBytes: new Uint8Array([1]) })
+    ).rejects.toThrow('was not created by account account-1');
+    expect(inner.newPswapCancelTransactionRequest).not.toHaveBeenCalled();
+  });
+});

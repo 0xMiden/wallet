@@ -115,6 +115,7 @@ import {
 } from '../guardian/history-errors';
 import { guardianSummarySchema } from '../sdk/guardian-history';
 import { buildSignCallbackError, type SignCallbackReason } from '../transaction/sign-callback';
+import type { NoteType } from '../types';
 
 /**
  * Feature flag: route proxied methods through the offscreen document.
@@ -1104,6 +1105,8 @@ type OffscreenSwapDto = {
   faucetId: string;
   amount: string;
   delegateTransaction?: boolean;
+  /** The order note's type as the row keeps it; absent means public. */
+  noteType?: NoteType;
   extraInputs: { requestedFaucetId: string; requestedAmount: string; balanceScope?: string };
   swapFeeContext: OffscreenSwapFeeContextDto;
 };
@@ -1604,12 +1607,21 @@ export const midenClientProxy = {
     accountId: string,
     noteId: string,
     assertLive?: AssertLive,
-    { allowNodeNote = false }: PswapCancelRequestOptions = {}
+    { allowNodeNote = false, orderNoteBytes }: PswapCancelRequestOptions = {}
   ): Promise<Uint8Array> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
-      return (await getMidenClient()).buildPswapCancelRequest(accountId, noteId, assertLive, { allowNodeNote });
+      return (await getMidenClient()).buildPswapCancelRequest(accountId, noteId, assertLive, {
+        allowNodeNote,
+        ...(orderNoteBytes === undefined ? {} : { orderNoteBytes })
+      });
     }
-    const resultB64 = await this.call('buildPswapCancelRequest', [accountId, noteId, allowNodeNote], {
+    // The order note crosses as base64, like the request bytes that come back. A call without it keeps three
+    // arguments, so the message is the same as before private orders.
+    const args =
+      orderNoteBytes === undefined
+        ? [accountId, noteId, allowNodeNote]
+        : [accountId, noteId, allowNodeNote, bytesToB64(orderNoteBytes)];
+    const resultB64 = await this.call('buildPswapCancelRequest', args, {
       deadlineMs: allowNodeNote ? NODE_NOTE_CANCEL_DEADLINE_MS : READ_DEADLINE_MS
     });
     if (resultB64 == null) {
@@ -2059,6 +2071,8 @@ export const midenClientProxy = {
       faucetId: transaction.faucetId,
       amount: transaction.amount.toString(),
       delegateTransaction: transaction.delegateTransaction,
+      // The ORDER note's type; the leaf refuses a value that is not a note type before it builds anything.
+      ...(transaction.noteType === undefined ? {} : { noteType: transaction.noteType }),
       extraInputs: {
         requestedFaucetId: transaction.extraInputs.requestedFaucetId,
         requestedAmount: transaction.extraInputs.requestedAmount.toString(),

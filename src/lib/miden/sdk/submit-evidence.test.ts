@@ -342,6 +342,20 @@ describe('parseSubmitEvidence (#1081)', () => {
     expect(parseSubmitEvidence({ ...valid, ...order })).toEqual(valid);
   });
 
+  // A swap's order note rides the stamp so the crossing can write it onto the row before the submit.
+  it('keeps the order note bytes as base64', () => {
+    expect(parseSubmitEvidence({ ...valid, orderNoteB64: 'AQID' })).toEqual({ ...valid, orderNoteB64: 'AQID' });
+  });
+
+  it.each<[string, unknown]>([
+    ['a value that is not a string', 7],
+    ['an empty string', ''],
+    ['text that is not base64', 'not base64!'],
+    ['a copy over the size the solver takes', 'A'.repeat(5468)]
+  ])('drops order note bytes that are %s and keeps the rest of the evidence', (_label, orderNoteB64) => {
+    expect(parseSubmitEvidence({ ...valid, orderNoteB64 })).toEqual(valid);
+  });
+
   // Read with outputNoteIds off the same notes, so a list that is not part of them is not that read.
   it('keeps privateOutputNoteIds that are part of outputNoteIds, lower-cased, and a known empty one', () => {
     const outputNoteIds = [hex(9), hex(0xab)];

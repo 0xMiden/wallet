@@ -1,4 +1,5 @@
 import {
+  type Note,
   NoteType,
   type TransactionRequest,
   TransactionProver,
@@ -230,6 +231,7 @@ import {
   IConsumeGcPurchaseExtraInputs,
   IRequeueStreak,
   IRequeueStreakArm,
+  type ISwapExtraInputs,
   type ISwapLandedOrder,
   ITransaction,
   ITransactionStage,
@@ -253,6 +255,7 @@ import {
   isLandedTailError,
   LandedTailError,
   landedTailErrorIn,
+  orderNoteBytesOf,
   recordedSwapOrder,
   requestOrderOf,
   submittedSwapOrder
@@ -316,6 +319,7 @@ import {
 } from '../sdk/test-guardian-authorization';
 import { observeTransactionExecutionRequest } from '../sdk/transaction-execution-diagnostics';
 import { isSyncWatchdogEviction, WasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 import { isRecoveredReturnOrder } from '../swap/recovered-order';
 
 export * from './cancel';
@@ -1481,7 +1485,9 @@ const runLandedTail = async (
     throw new LandedTailError(error, {
       transactionId:
         kept.transactionId ?? keptLandedTransactionId(result) ?? readLandedTransactionId(transaction.id, result),
-      ...(transaction.type === 'swap' ? (kept.order ?? landedSwapOrder(transaction.id, result)) : {})
+      ...(transaction.type === 'swap'
+        ? (kept.order ?? landedSwapOrder(transaction.id, result, isPrivateSwapOrder(transaction)))
+        : {})
     });
   } finally {
     if (!structural) forgetLandedCompletion(result);
@@ -4856,6 +4862,9 @@ const generateGuardianTransaction = async (
         // Only a Guardian-recovered order's tip is a note this client never tracked, read on the node (#1487).
         const swapOrderTxId = transaction.extraInputs?.swapOrderTxId;
         const swapOrder = swapOrderTxId ? await Repo.transactions.where({ id: swapOrderTxId }).first() : undefined;
+        // The order's own copy of its note, for a store that has no record of it. A private order note has no body on
+        // the node, so the build never reads it there. The builder checks that the bytes rebuild the tip's id.
+        const orderNoteBytes = swapOrder?.type === 'swap' ? swapOrder.extraInputs?.orderNoteBytes : undefined;
         proposalResult = await service.createPswapCancelProposal(
           consumeTx.noteId,
           async requestBytes => {
@@ -4864,7 +4873,10 @@ const generateGuardianTransaction = async (
               t.requestBytes = requestBytes;
             });
           },
-          { allowNodeNote: swapOrder !== undefined && isRecoveredReturnOrder(swapOrder) }
+          {
+            allowNodeNote: swapOrder !== undefined && isRecoveredReturnOrder(swapOrder),
+            ...(orderNoteBytes instanceof Uint8Array ? { orderNoteBytes } : {})
+          }
         );
       } else {
         const consumeNoteIds = consumeTx.noteIds?.length > 0 ? consumeTx.noteIds : [consumeTx.noteId];
@@ -5222,6 +5234,8 @@ const generateGuardianTransaction = async (
       // map, and throws if they're missing). Persist them so a retry after a
       // process restart reuses the same request instead of registering a
       // second, divergent proposal.
+      // Read before any build: a value that is not a note type fails the row before a proposal exists.
+      const privateOrder = isPrivateNoteType(swapTx.noteType);
       if (!transaction.requestBytes) {
         const built = await swapStep('request_build', () =>
           withProposalStep('swap_request_build', async () => {
@@ -5266,7 +5280,8 @@ const generateGuardianTransaction = async (
                 swapTx.amount,
                 accountRefToSdk(swapTx.extraInputs.requestedFaucetId),
                 swapTx.extraInputs.requestedAmount,
-                NoteType.Public,
+                // The order note takes the row's type. The payback stays public: the solver delivers no note bodies.
+                privateOrder ? NoteType.Private : NoteType.Public,
                 NoteType.Public
               );
               // `buildPswapCreateRequest` reads the creator Account - the SHARED
@@ -5290,19 +5305,32 @@ const generateGuardianTransaction = async (
                 GUARDIAN_EXPIRATION_DELTA_BLOCKS,
                 baseBuilder
               );
-              // Off the built request, never the reference note, which moved by value into its NoteArray.
-              return { bytes: request.serialize(), order: requestOrderOf(() => request.expectedOutputOwnNotes()) };
+              // Off the built request, never the reference note, which moved by value into its NoteArray. One read
+              // of its own notes serves both readers, each inside its own catch.
+              let ownNotes: Note[] | undefined;
+              const readOwnNotes = (): Note[] => (ownNotes ??= request.expectedOutputOwnNotes());
+              return {
+                bytes: request.serialize(),
+                order: requestOrderOf(readOwnNotes, { includePrivate: privateOrder }),
+                orderNoteBytes: orderNoteBytesOf(readOwnNotes)
+              };
             });
           })
         );
-        const { bytes: requestBytes, order } = built;
+        const { bytes: requestBytes, order, orderNoteBytes } = built;
+        // The order note is written with the request bytes, before any proposal exists: for a private order the
+        // solver can get the order only from these bytes. A rebase keeps the same note, so it keeps them too.
+        const withOrderNote = (extraInputs: ISwapExtraInputs | undefined): ISwapExtraInputs | undefined => {
+          const recorded = withRequestOrder(extraInputs, order);
+          return recorded === undefined || orderNoteBytes === undefined ? recorded : { ...recorded, orderNoteBytes };
+        };
         transaction.requestBytes = requestBytes;
-        transaction.extraInputs = withRequestOrder(transaction.extraInputs, order);
+        transaction.extraInputs = withOrderNote(transaction.extraInputs);
         await swapStep('request_persist', () =>
           withProposalStep('swap_request_persist', () =>
             Repo.transactions.where({ id: transaction.id }).modify(t => {
               t.requestBytes = requestBytes;
-              t.extraInputs = withRequestOrder(t.extraInputs, order);
+              t.extraInputs = withOrderNote(t.extraInputs);
             })
           )
         );

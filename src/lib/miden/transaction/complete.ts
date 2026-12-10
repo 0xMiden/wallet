@@ -420,10 +420,12 @@ export const completeSwapTransaction = async (tx: SwapTransaction, result: Trans
 /** Read the swap order again when its tail fails, without replacing the original failure if the result traps. */
 export const landedSwapOrder = (
   landing: string,
-  result: TransactionResult
+  result: TransactionResult,
+  /** The row's order note is private: open the private PSWAP note too. */
+  includePrivate = false
 ): { orderId?: string; orderNoteId?: string } => {
   try {
-    return swapOrderOf(splitLandedOutputNotes(result, landing)) ?? {};
+    return swapOrderOf(splitLandedOutputNotes(result, landing), { includePrivate }) ?? {};
   } catch (error) {
     retireLandedTrap(error, landing, result);
     return {};

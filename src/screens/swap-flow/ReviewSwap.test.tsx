@@ -9,6 +9,7 @@ import { isMobile } from 'lib/platform';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { ReviewSwap, ReviewSwapProps } from './ReviewSwap';
+import { SOLVER_ORDERS_POLL_MS } from './useSolverOrdersOpen';
 
 // react-i18next: echo the key back, and fold interpolation options into the
 // returned string so we can assert what `swapRateNote`'s slippage and fee were
@@ -58,6 +59,41 @@ jest.mock('lib/miden/swap/tokens', () => ({
 jest.mock('lib/remote-config/use-feature-availability', () => ({
   useBridgeConfigSnapshot: () => jest.requireActual('lib/epoch/testing/bridge-config').TEST_BRIDGE_CONFIG_SNAPSHOT
 }));
+
+// Private swap orders are off unless a test turns them on; the solver's gate is open unless a test closes it.
+const mockPrivateOrdersEnabled = jest.fn(() => false);
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual('lib/remote-config/values'),
+  selectPrivateSwapOrdersEnabled: () => mockPrivateOrdersEnabled()
+}));
+const mockFetchOrdersOpen = jest.fn();
+jest.mock('lib/miden/swap/solver-orders', () => ({
+  fetchOrdersOpen: () => mockFetchOrdersOpen()
+}));
+// The order type sheet has its own suite; this stub shows its state and reports a pick.
+jest.mock('screens/send-flow/TransferTypeDrawer', () => ({
+  TransferTypeDrawer: ({
+    open,
+    value,
+    variant,
+    onChange
+  }: {
+    open: boolean;
+    value: string;
+    variant?: string;
+    onChange: (value: 'private' | 'public') => void;
+  }) =>
+    open ? (
+      <div data-testid="order-type-drawer" data-value={value} data-variant={variant}>
+        <button type="button" data-testid="order-type-pick-public" onClick={() => onChange('public')} />
+      </div>
+    ) : null
+}));
+beforeEach(() => {
+  mockPrivateOrdersEnabled.mockReturnValue(false);
+  mockFetchOrdersOpen.mockReset();
+  mockFetchOrdersOpen.mockResolvedValue({ open: true });
+});
 
 // The real ReviewLayout transitively pulls in `components/Button` (framer-motion +
 // Capacitor haptics) and the navbar hook. Stub those with light DOM so the test stays
@@ -170,6 +206,8 @@ const renderComponent = (overrides: Partial<ReviewSwapProps> = {}) => {
     expirySeconds: '120',
     slippageBps: 20,
     autoConsume: true,
+    orderType: 'private',
+    onOrderTypeChange: jest.fn(),
     onExpirySecondsChange: jest.fn(),
     onSlippageBpsChange: jest.fn(),
     onAutoConsumeChange: jest.fn(),
@@ -196,6 +234,8 @@ describe('ReviewSwap', () => {
           expirySeconds="120"
           slippageBps={20}
           autoConsume
+          orderType="private"
+          onOrderTypeChange={jest.fn()}
           onExpirySecondsChange={jest.fn()}
           onSlippageBpsChange={jest.fn()}
           onAutoConsumeChange={jest.fn()}
@@ -659,6 +699,90 @@ describe('ReviewSwap', () => {
     renderComponent();
 
     expect(screen.getByTestId('network-mode-banner')).toBeInTheDocument();
+  });
+});
+
+describe('private swap orders', () => {
+  /** Renders with the feature on and lets the first gate read settle. */
+  const renderWithPrivateOrders = async (overrides: Partial<ReviewSwapProps> = {}) => {
+    mockPrivateOrdersEnabled.mockReturnValue(true);
+    const result = renderComponent(overrides);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    return result;
+  };
+
+  it('shows no order type row, reads no gate and keeps the CTA on while the feature is off', () => {
+    renderComponent();
+    expect(screen.queryByTestId('swap-order-type-row')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('swap-orders-paused')).not.toBeInTheDocument();
+    expect(mockFetchOrdersOpen).not.toHaveBeenCalled();
+    expect(screen.getByTestId('swap-submit')).not.toBeDisabled();
+  });
+
+  it('puts the order type first in the details, Private with its lock tag by default', async () => {
+    await renderWithPrivateOrders();
+    const row = screen.getByTestId('swap-order-type-row');
+    expect(row).toHaveTextContent('swapOrderType');
+    expect(screen.getByTestId('swap-order-type-tag')).toHaveTextContent('private');
+    // The first row of the details, before the rate.
+    expect(row.compareDocumentPosition(screen.getByTestId('swap-rate-row'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('opens the swap variant of the sheet and reports a change to Public', async () => {
+    const { props } = await renderWithPrivateOrders();
+    expect(screen.queryByTestId('order-type-drawer')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('swap-order-type-row'));
+    const drawer = screen.getByTestId('order-type-drawer');
+    expect(drawer).toHaveAttribute('data-variant', 'swap');
+    expect(drawer).toHaveAttribute('data-value', 'private');
+    fireEvent.click(screen.getByTestId('order-type-pick-public'));
+    expect(props.onOrderTypeChange).toHaveBeenCalledWith('public');
+  });
+
+  it('shows Public on the row when the flow says Public', async () => {
+    await renderWithPrivateOrders({ orderType: 'public' });
+    expect(screen.getByTestId('swap-order-type-tag')).toHaveTextContent('public');
+  });
+
+  it('enables the CTA once the solver says it takes orders', async () => {
+    await renderWithPrivateOrders();
+    expect(mockFetchOrdersOpen).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('swap-submit')).not.toBeDisabled();
+    expect(screen.queryByTestId('swap-orders-paused')).not.toBeInTheDocument();
+  });
+
+  it('disables the CTA and says swaps are paused while the gate is closed, for a public order too', async () => {
+    mockFetchOrdersOpen.mockResolvedValue({ open: false, reason: 'maintenance' });
+    await renderWithPrivateOrders({ orderType: 'public' });
+    expect(screen.getByTestId('swap-submit')).toBeDisabled();
+    expect(screen.getByTestId('swap-orders-paused')).toHaveTextContent('swapsPaused');
+  });
+
+  it('keeps the CTA off before the first answer', () => {
+    mockPrivateOrdersEnabled.mockReturnValue(true);
+    mockFetchOrdersOpen.mockReturnValue(new Promise(() => undefined));
+    renderComponent();
+    expect(screen.getByTestId('swap-submit')).toBeDisabled();
+    expect(screen.getByTestId('swap-orders-paused')).toBeInTheDocument();
+  });
+
+  it('reads the gate again on its interval and follows the answer', async () => {
+    jest.useFakeTimers();
+    try {
+      mockFetchOrdersOpen.mockResolvedValueOnce({ open: false, reason: 'maintenance' });
+      await renderWithPrivateOrders();
+      expect(screen.getByTestId('swap-submit')).toBeDisabled();
+      await act(async () => {
+        jest.advanceTimersByTime(SOLVER_ORDERS_POLL_MS);
+        await Promise.resolve();
+      });
+      expect(mockFetchOrdersOpen).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('swap-submit')).not.toBeDisabled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

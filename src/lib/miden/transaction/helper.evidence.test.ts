@@ -75,6 +75,29 @@ describe('recordSubmitCrossing (#1081)', () => {
     await recordSubmitCrossing('tx-1', undefined, { attemptId: 'a1', fromExecute: true });
     expect((await read())?.submitEvidence?.[0]?.fromExecute).toBe(true);
   });
+
+  // A private order reaches the solver only from these bytes, so the crossing writes them before the submit.
+  it("writes a swap's order note onto the row in the crossing's write, never into the evidence entry", async () => {
+    await Repo.transactions.put(
+      generating({ type: 'swap', extraInputs: { requestedFaucetId: 'wanted', requestedAmount: 20n } })
+    );
+    await recordSubmitCrossing('tx-1', { refBlock: 10, orderNoteB64: 'AQID' }, attempt);
+    const row = await read();
+    expect(row?.extraInputs?.orderNoteBytes).toEqual(new Uint8Array([1, 2, 3]));
+    expect(row?.extraInputs?.requestedFaucetId).toBe('wanted');
+    expect(row?.submitEvidence?.[0]).not.toHaveProperty('orderNoteB64');
+    expect(row?.submitEvidence?.[0]?.refBlock).toBe(10);
+  });
+
+  it('writes no order note for a row that is not a swap or a crossing of another attempt', async () => {
+    await Repo.transactions.put(generating({ type: 'send' }));
+    await recordSubmitCrossing('tx-1', { orderNoteB64: 'AQID' }, attempt);
+    expect((await read())?.extraInputs?.orderNoteBytes).toBeUndefined();
+
+    await Repo.transactions.put(generating({ type: 'swap', attemptId: 'a2', extraInputs: {} }));
+    await recordSubmitCrossing('tx-1', { orderNoteB64: 'AQID' }, attempt);
+    expect((await read())?.extraInputs?.orderNoteBytes).toBeUndefined();
+  });
 });
 
 describe('updateTransactionStatus keeps the live evidence (#1081)', () => {

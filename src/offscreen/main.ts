@@ -785,13 +785,24 @@ const DISPATCH: Record<string, DispatchFn> = {
   // Fee-aware depth-0 PSWAP reclaim request. The full output-note record exists
   // only in the creator's canonical realm; return the serialized request, never
   // a live note or request object. The third argument lets the build read the
-  // note on the node when no record exists, as for a recovered order (#1487).
-  buildPswapCancelRequest: async (context, client, accountId: string, noteId: string, allowNodeNote?: boolean) =>
+  // note on the node when no record exists, as for a recovered order (#1487). The fourth argument is the row's own
+  // copy of the order note in base64 (a private order has no body on the node), or null.
+  buildPswapCancelRequest: async (
+    context,
+    client,
+    accountId: string,
+    noteId: string,
+    allowNodeNote?: boolean,
+    orderNoteB64?: string | null
+  ) =>
     client.buildPswapCancelRequest(
       accountId,
       noteId,
       step => assertWasmHoldCurrent(context.hold, 'in offscreen buildPswapCancelRequest', step),
-      { allowNodeNote: allowNodeNote === true }
+      {
+        allowNodeNote: allowNodeNote === true,
+        ...(typeof orderNoteB64 === 'string' ? { orderNoteBytes: b64ToBytes(orderNoteB64) } : {})
+      }
     ),
 
   // Fee-aware fill of a public PSWAP sale note (an Arcade GC purchase). The note is read on the
@@ -1018,6 +1029,7 @@ const DISPATCH: Record<string, DispatchFn> = {
       faucetId: string;
       amount: string;
       delegateTransaction?: boolean;
+      noteType?: string;
       extraInputs: { requestedFaucetId: string; requestedAmount: string; balanceScope?: string };
       swapFeeContext: { scope: string; nativeAssetId: string; feeFaucetId: string | null; baseFee: string };
     },
@@ -1030,6 +1042,8 @@ const DISPATCH: Record<string, DispatchFn> = {
           faucetId: dto.faucetId,
           amount: BigInt(dto.amount),
           delegateTransaction: dto.delegateTransaction,
+          // The leaf reads it with `isPrivateNoteType` and refuses a value that is not a note type before the build.
+          noteType: dto.noteType,
           extraInputs: {
             requestedFaucetId: dto.extraInputs.requestedFaucetId,
             requestedAmount: BigInt(dto.extraInputs.requestedAmount),

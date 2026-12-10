@@ -135,7 +135,14 @@ export type SubmitEvidenceFields = Pick<
   | 'expirationBlock'
   | 'orderId'
   | 'orderNoteId'
->;
+> & {
+  /**
+   * A single-key swap attempt's order note, `Note.serialize()` in base64, read off the request before the execute.
+   * It is not an evidence field: the crossing write moves it onto the row as `extraInputs.orderNoteBytes`, before the
+   * submit, and never keeps it in the evidence entry.
+   */
+  orderNoteB64?: string;
+};
 
 /**
  * What a stage stamp carries besides its stage (#1081): `reliable: false` for a stamp replayed from the offscreen
@@ -1868,6 +1875,39 @@ export interface ISwapExtraInputs {
    * replay resends the same bytes. Absent on single-key rows, which save no request, and on older rows.
    */
   requestOrder?: ISwapRequestOrder;
+  /**
+   * The standard serialization of the order note (`Note.serialize()`), read off the request before the submit. A
+   * Guardian swap writes it with its request bytes. A single-key swap writes it with the submit crossing of the
+   * attempt that submits it. For a private order this is the only copy of the note body outside the SDK store: the
+   * solver gets the order only from these bytes (`swap/solver-orders.ts`), and a cancel uses them when the store has
+   * no record of the note.
+   */
+  orderNoteBytes?: Uint8Array;
+  /**
+   * The state of the order's post to the solver's Wallet Orders API. Set to `pending` when the swap is queued while
+   * the solver orders feature is on. Absent: the wallet does not post this order (feature off, or an older row).
+   * This state does not change the transaction status.
+   */
+  solverPost?: ISwapSolverPost;
+}
+
+/** The answers of the solver's Wallet Orders API that the wallet keeps on the order (`swap/solver-orders.ts`). */
+export type SwapSolverPostState = 'pending' | 'live' | 'settling' | 'done' | 'rejected';
+
+export interface ISwapSolverPost {
+  /**
+   * `pending`: the solver did not accept the order yet. `live`, `settling`, `done`: the solver's last answer.
+   * `rejected`: the solver refused the order for good, and the wallet started the reclaim.
+   */
+  state: SwapSolverPostState;
+  /** The refusal reason for `rejected`, or the last temporary failure while the order waits for the solver. */
+  reason?: string;
+  /** The first post attempt, in unix seconds. */
+  firstAttemptAt?: number;
+  /** The earliest time for the next post, in unix seconds. */
+  nextAttemptAt?: number;
+  /** The number of temporary failures in sequence. An answer from the solver sets it to zero. */
+  failures?: number;
 }
 
 export interface ISwapRequestOrder {
@@ -1921,6 +1961,11 @@ export class SwapTransaction implements ITransaction {
   displayIcon: ITransactionIcon;
   extraInputs: ISwapExtraInputs;
   delegateTransaction?: boolean;
+  /**
+   * The note type of the ORDER note. Absent means public (every order before private orders). The payback note is
+   * always public, because the solver delivers no payback note bodies.
+   */
+  noteType?: NoteType;
   /**
    * Serialized PSWAP-create `TransactionRequest`, populated lazily by the
    * Guardian path (`generateGuardianTransaction`) the first time the swap is

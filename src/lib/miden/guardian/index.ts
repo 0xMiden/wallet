@@ -936,7 +936,9 @@ export class MultisigService {
   async createRebasedCustomProposal(
     requestBytes: Uint8Array,
     proposalType: string,
-    approvalExpirationDelta?: number
+    approvalExpirationDelta?: number,
+    /** A swap whose order note is private: its order is read off the private PSWAP note too. */
+    { privateOrder = false }: { privateOrder?: boolean } = {}
   ): Promise<{ proposal: Proposal; requestBytes: Uint8Array; order?: RequestOrder }> {
     return await this.withChainSyncedHold('rebased custom proposal', async (hold, client) => {
       const { notes, builder } = await this.proposalStep('rebase_build', async () => ({
@@ -950,7 +952,10 @@ export class MultisigService {
         // have moved into its NoteArray by value.
         return {
           rebased: request.serialize(),
-          order: proposalType === 'swap' ? requestOrderOf(() => request.expectedOutputOwnNotes()) : undefined
+          order:
+            proposalType === 'swap'
+              ? requestOrderOf(() => request.expectedOutputOwnNotes(), { includePrivate: privateOrder })
+              : undefined
         };
       });
       assertWasmHoldCurrent(hold, 'rebased custom proposal: after the rebuild');
@@ -980,7 +985,7 @@ export class MultisigService {
   async createPswapCancelProposal(
     noteId: string,
     persistRequest: (requestBytes: Uint8Array) => Promise<void>,
-    { allowNodeNote = false }: PswapCancelRequestOptions = {}
+    { allowNodeNote = false, orderNoteBytes }: PswapCancelRequestOptions = {}
   ): Promise<Proposal> {
     return await this.withChainSyncedHold('PSWAP cancel proposal', async (hold, client) => {
       const requestBytes = await this.proposalStep('reclaim_build', () =>
@@ -988,7 +993,7 @@ export class MultisigService {
           this.accountId,
           noteId,
           step => assertWasmHoldCurrent(hold, 'PSWAP cancel proposal: inside the cancel-request build', step),
-          { allowNodeNote }
+          { allowNodeNote, ...(orderNoteBytes === undefined ? {} : { orderNoteBytes }) }
         )
       );
       assertWasmHoldCurrent(hold, 'PSWAP cancel proposal: after the cancel-request build');

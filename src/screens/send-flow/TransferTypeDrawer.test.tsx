@@ -148,3 +148,38 @@ it('hands its anchor to the drawer, so Command opens it as a dropdown under the 
   );
   expect(mockDrawerAnchor).toBe(anchorRef);
 });
+
+describe('TransferTypeDrawer swap variant', () => {
+  const renderSwap = (value: 'private' | 'public' = 'private') => {
+    const onOpenChange = jest.fn();
+    const onChange = jest.fn();
+    render(<TransferTypeDrawer open onOpenChange={onOpenChange} value={value} onChange={onChange} variant="swap" />);
+    return { onOpenChange, onChange };
+  };
+
+  it('names the sheet "Order type" and tells who sees the order under each choice', () => {
+    renderSwap();
+    expect(screen.getByTestId('drawer-title')).toHaveTextContent('swapOrderType');
+    expect(screen.getByRole('radiogroup', { name: 'swapOrderType' })).toBeInTheDocument();
+    const privateRow = screen.getByRole('radio', { name: /private/ });
+    expect(privateRow).toHaveAttribute('aria-checked', 'true');
+    expect(privateRow).toHaveTextContent('swapOrderTypePrivateHelp');
+    expect(privateRow).toHaveTextContent('default');
+    expect(screen.getByRole('radio', { name: /public/ })).toHaveTextContent('swapOrderTypePublicHelp');
+  });
+
+  it('keeps the send transfer help out of the swap sheet when Public is the choice', () => {
+    renderSwap('public');
+    expect(screen.queryByTestId('transfer-type-public-help')).not.toBeInTheDocument();
+  });
+
+  it('reports the pick and closes on Done in the swap flow colour', () => {
+    const { onChange, onOpenChange } = renderSwap();
+    fireEvent.click(screen.getByRole('radio', { name: /public/ }));
+    expect(onChange).toHaveBeenCalledWith('public');
+    const done = screen.getByTestId('transfer-type-done');
+    expect(done).toHaveAttribute('data-accent', 'swap');
+    fireEvent.click(done);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});

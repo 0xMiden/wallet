@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FEAT][all] Swap orders are private by default and go to the solver through its Wallet Orders API; the wallet sends each order note to the solver (public orders too, so they fill sooner), checks its state until it is filled, and takes the funds back when the solver refuses a private order. The remote config switch `features.privateSwapOrders` turns it on.
 - [FEAT][all] Add native Hyperliquid HIP-4 prediction markets trading with deterministic multi-burner addresses, binary/multi-outcome/scalar markets, Simple/Pro order book and charts, NEAR Intents and CCTP funding rails, Close-Only Safe Mode, and remote kill-switch/geo-gating.
 - [FEAT][all] Add native Hyperliquid perpetual futures trading with deterministic multi-burner addresses, Simple/Pro charts, funding rails, and Close-Only Safe Mode.
 - [FIX][all] Retry the startup eligibility check once after reconnecting so Swap and Earn can recover from an offline launch.

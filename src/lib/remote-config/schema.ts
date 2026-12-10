@@ -225,6 +225,12 @@ export interface BridgeConfig {
     encryptedBackup?: boolean;
     /** The deposit-address relay; only there when the document sets it, absent means off, and `relay` exists exactly when true. */
     relayDeposit?: boolean;
+    /**
+     * Private swap orders go to the solver through its Wallet Orders API (`POST /v1/orders` on the origin of
+     * `swap.etaUrl`). Only there when the document sets it; absent means off. Read it through
+     * `selectPrivateSwapOrdersEnabled`, which also needs `swap.etaUrl`.
+     */
+    privateSwapOrders?: boolean;
     openFullscreen?: boolean;
     /** Hyperliquid Perps trading enable switch; Close-Only Safe Mode ignores when `perps` endpoints exist. */
     perps?: boolean;
@@ -1323,6 +1329,7 @@ function readConfig(
           'arcadeGcPurchase',
           'encryptedBackup',
           'relayDeposit',
+          'privateSwapOrders',
           'openFullscreen',
           'perps',
           'predictions'

@@ -78,7 +78,8 @@ import {
   assertValidRecallBlocks,
   CalendarRecallReviewRequiredError,
   resolveSendReclaimHeight,
-  toNoteTypeString
+  toNoteTypeString,
+  toPersistedNoteType
 } from '../helpers';
 import { sameWalletAccountId } from '../sdk/helpers';
 import { withWasmClientLock } from '../sdk/miden-client';
@@ -1048,6 +1049,10 @@ export const MAX_RETRY_BACKOFF_SEC = 24 * 60 * 60; // 24 hours - backoff ceiling
  * of `offeredFaucetId` in exchange for `requestedAmount` of `requestedFaucetId`.
  * The offered side maps onto `faucetId`/`amount`; the requested side lives in
  * `extraInputs`. Dispatched via `MidenClientInterface.swapTransaction`.
+ *
+ * `noteType` is the type of the ORDER note. A private order reaches the solver only through the solver's Wallet
+ * Orders API, so the caller offers it only while that API is on and open; this function does not check the API.
+ * The row keeps `noteType` only for a private order, so a public row has the same shape as before.
  */
 export const initiateSwapTransaction = async (
   accountId: string,
@@ -1059,8 +1064,11 @@ export const initiateSwapTransaction = async (
   expirySeconds: number = 120,
   autoConsume: boolean = true,
   slippageBps?: number,
-  spendingLimitAuthorization?: SpendingLimitAuthorization
+  spendingLimitAuthorization?: SpendingLimitAuthorization,
+  noteType: NoteTypeString = NoteTypeEnum.Public
 ): Promise<string> => {
+  // Normalized before any write, as a send's is: a numeric SDK value stored on the row would fail string compares.
+  const persistedNoteType = toPersistedNoteType(noteType);
   const scope = cacheScope();
   await assertSwapVaultBalance(accountId, offeredFaucetId, offeredAmount, scope);
   const dbTransaction = new SwapTransaction(
@@ -1075,6 +1083,7 @@ export const initiateSwapTransaction = async (
     slippageBps
   );
   dbTransaction.extraInputs.balanceScope = scope;
+  if (persistedNoteType === NoteTypeEnum.Private) dbTransaction.noteType = NoteTypeEnum.Private;
   await queueOutgoingTransaction(
     { ...dbTransaction, badgeNetwork: badgeNetwork() },
     spendsOf(dbTransaction),

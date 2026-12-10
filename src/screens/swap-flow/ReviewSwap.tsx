@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { formatNetworkFeeEstimate, useNetworkFeeEstimateDetails } from 'app/hooks/useNetworkFeeEstimate';
 import { ReactComponent as ChevronRightIcon } from 'app/icons/v2/chevron-right-lucide.svg';
 import { ReviewLayout } from 'components/review';
+import { SwapOrderTypeTag } from 'components/SwapOrderTypeTag';
 import { SwapTokenInfoButton } from 'components/SwapTokenInfoSheet';
 import { Toggle } from 'components/Toggle';
 import { TokenLogo } from 'components/TokenLogo';
@@ -28,14 +29,17 @@ import { hapticLight } from 'lib/mobile/haptics';
 import { isMobile } from 'lib/platform';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectPrivateSwapOrdersEnabled } from 'lib/remote-config/values';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
+import { TransferType, TransferTypeDrawer } from 'screens/send-flow/TransferTypeDrawer';
 
 import { swapPayEstimate } from './amount-display';
 import { EXPIRY_PRESETS, ExpiryPresetId, presetForSeconds } from './expiry';
 import { SLIPPAGE_PERCENT_BOUNDS, slippageBpsToPercent, slippagePercentToBps } from './slippage';
 import { recordSwapLogoHandoff } from './SwapPairHero';
+import { useSolverOrdersOpen } from './useSolverOrdersOpen';
 
 export interface ReviewSwapProps {
   offerToken: SwapToken;
@@ -49,6 +53,12 @@ export interface ReviewSwapProps {
   expirySeconds: string;
   slippageBps: number;
   autoConsume: boolean;
+  /**
+   * The type of the order note the user chose. The review shows the choice only while private swap orders are on
+   * (`selectPrivateSwapOrdersEnabled`); while they are off, the flow places a public order and ignores this value.
+   */
+  orderType: TransferType;
+  onOrderTypeChange: (orderType: TransferType) => void;
   onExpirySecondsChange: (seconds: string) => void;
   onSlippageBpsChange: (bps: number) => void;
   onAutoConsumeChange: (enabled: boolean) => void;
@@ -198,6 +208,8 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
   expirySeconds,
   slippageBps,
   autoConsume,
+  orderType,
+  onOrderTypeChange,
   onExpirySecondsChange,
   onSlippageBpsChange,
   onAutoConsumeChange,
@@ -214,6 +226,13 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const offerLabel = midenTokenLabel(bridgeConfig, offerToken.faucetId, offerToken.symbol);
   const requestLabel = midenTokenLabel(bridgeConfig, requestToken.faucetId, requestToken.symbol);
+  // Private orders go to the solver's Wallet Orders API. While that feature is on, the review offers the order
+  // type, and the solver's gate must be open before the user can confirm any order, private or public.
+  const privateOrdersEnabled = selectPrivateSwapOrdersEnabled(bridgeConfig);
+  const solverOrdersGate = useSolverOrdersOpen(privateOrdersEnabled);
+  const swapsPaused = solverOrdersGate !== 'open';
+  const [showOrderType, setShowOrderType] = useState(false);
+  const orderTypeRowRef = useRef<HTMLElement>(null);
   // The quote is re-fetched while this screen is open, so the rate counts to each new one. It is
   // the FILL price, the most the ask can name and still fill, with the solver's fee already in it.
   const rate = parseRate(quote?.price.fillPrice);
@@ -340,214 +359,260 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
     'flex flex-col divide-y divide-hairline [&_[data-slot=label]]:font-extrabold [&_.text-value]:font-black';
 
   return (
-    <ReviewLayout
-      hero={hero}
-      accent="swap"
-      dividers={false}
-      primary={{
-        label: t('swap'),
-        onPress: submit,
-        disabled: slippageOutOfRange,
-        loading: submitting,
-        'data-testid': 'swap-submit'
-      }}
-      // On a phone the swap is confirmed with a swipe, so a stray tap cannot place an order.
-      primaryControl={
-        isMobile() ? (
-          <SwipeToConfirm
-            label={t('swipeToSwap')}
-            onConfirm={submit}
-            disabled={slippageOutOfRange}
-            loading={submitting}
-            accent="swap"
-            data-testid="swap-submit"
-          />
-        ) : undefined
-      }
-      secondary={{ label: t('back'), onPress: onGoBack, disabled: submitting }}
-      beforeActions={
-        warningKey && (
-          <Notice tone="warning" role="status" data-testid="swap-fill-warning">
-            {t(warningKey)}
-          </Notice>
-        )
-      }
-    >
-      <div className="face-heading">
-        {requestEdited && <p className="mt-4 text-body-sm text-muted">{t('swapReceiveTargetNote')}</p>}
-        <div className="mt-5">{rule}</div>
-        <div className={rowsClass}>
-          <DetailRow
-            label={t('rate')}
-            className="px-0 py-3.5"
-            info={
-              rate !== undefined && quote !== undefined ? (
-                <InfoHint label={t('moreInfoAbout', { label: t('rate') })} data-testid="swap-rate-info">
-                  {t('swapRateNote', {
-                    slippage: `${slippageBpsToPercent(slippageBps)}%`,
-                    fee: `${feePpmToPercent(quote.price.feePpm)}%`
-                  })}
-                </InfoHint>
-              ) : undefined
-            }
-            data-testid="swap-rate-row"
-          >
-            {rate !== undefined && (
-              <AnimatedNumber
-                value={rate}
-                format={value => `1 ${offerLabel} ≈ ${formatRateValue(value)} ${requestLabel}`}
-              />
+    <>
+      <ReviewLayout
+        hero={hero}
+        accent="swap"
+        dividers={false}
+        primary={{
+          label: t('swap'),
+          onPress: submit,
+          disabled: slippageOutOfRange || swapsPaused,
+          loading: submitting,
+          'data-testid': 'swap-submit'
+        }}
+        // On a phone the swap is confirmed with a swipe, so a stray tap cannot place an order.
+        primaryControl={
+          isMobile() ? (
+            <SwipeToConfirm
+              label={t('swipeToSwap')}
+              onConfirm={submit}
+              disabled={slippageOutOfRange || swapsPaused}
+              loading={submitting}
+              accent="swap"
+              data-testid="swap-submit"
+            />
+          ) : undefined
+        }
+        secondary={{ label: t('back'), onPress: onGoBack, disabled: submitting }}
+        beforeActions={
+          (swapsPaused || warningKey) && (
+            <>
+              {swapsPaused && (
+                <Notice tone="warning" role="status" data-testid="swap-orders-paused">
+                  {t('swapsPaused')}
+                </Notice>
+              )}
+              {warningKey && (
+                <Notice tone="warning" role="status" data-testid="swap-fill-warning">
+                  {t(warningKey)}
+                </Notice>
+              )}
+            </>
+          )
+        }
+      >
+        <div className="face-heading">
+          {requestEdited && <p className="mt-4 text-body-sm text-muted">{t('swapReceiveTargetNote')}</p>}
+          <div className="mt-5">{rule}</div>
+          <div className={rowsClass}>
+            {privateOrdersEnabled && (
+              <DetailRow
+                ref={orderTypeRowRef}
+                label={t('swapOrderType')}
+                onClick={() => setShowOrderType(true)}
+                aria-haspopup="dialog"
+                disabled={submitting}
+                className="px-0 py-3.5"
+                data-testid="swap-order-type-row"
+              >
+                <SwapOrderTypeTag orderType={orderType} size="sm" />
+              </DetailRow>
             )}
-          </DetailRow>
-          {requestEdited && (
-            <DetailRow label={t('swapExactPayAmount')} stacked className="px-0 py-3.5" data-testid="swap-exact-pay-row">
-              <span className="break-all">
-                <TokenAmount amount={offerAmount} symbol={offerLabel} formatting="exact" />
-              </span>
-            </DetailRow>
-          )}
-          {verdict !== undefined && (
             <DetailRow
-              label={t('swapFillStatus')}
-              sub={
-                expected !== undefined ? (
-                  <>
-                    {t('swapVerdictExpected', { amount: expected, symbol: requestLabel })}
-                    <TokenUsdValue
-                      amount={expected}
-                      decimals={requestToken.decimals}
-                      faucetId={requestToken.faucetId}
-                      symbol={requestToken.symbol}
-                      className="block"
-                    />
-                  </>
+              label={t('rate')}
+              className="px-0 py-3.5"
+              info={
+                rate !== undefined && quote !== undefined ? (
+                  <InfoHint label={t('moreInfoAbout', { label: t('rate') })} data-testid="swap-rate-info">
+                    {t('swapRateNote', {
+                      slippage: `${slippageBpsToPercent(slippageBps)}%`,
+                      fee: `${feePpmToPercent(quote.price.feePpm)}%`
+                    })}
+                  </InfoHint>
                 ) : undefined
               }
-              className={classNames('px-0 py-3.5', blocksSubmit && 'text-negative-ink')}
-              data-testid="swap-verdict-row"
+              data-testid="swap-rate-row"
             >
-              <span data-verdict={verdict}>{t(SWAP_VERDICT_LABEL_KEYS[verdict])}</span>
+              {rate !== undefined && (
+                <AnimatedNumber
+                  value={rate}
+                  format={value => `1 ${offerLabel} ≈ ${formatRateValue(value)} ${requestLabel}`}
+                />
+              )}
             </DetailRow>
-          )}
-          {networkFee && (
-            <DetailRow
-              label={t('networkFeeMax')}
-              className="px-0 py-3.5"
-              sub={
-                networkFeeDetails && (
-                  <TokenUsdValue {...networkFeeDetails} faucetId={networkFeeDetails.faucetId ?? undefined} />
-                )
-              }
+            {requestEdited && (
+              <DetailRow
+                label={t('swapExactPayAmount')}
+                stacked
+                className="px-0 py-3.5"
+                data-testid="swap-exact-pay-row"
+              >
+                <span className="break-all">
+                  <TokenAmount amount={offerAmount} symbol={offerLabel} formatting="exact" />
+                </span>
+              </DetailRow>
+            )}
+            {verdict !== undefined && (
+              <DetailRow
+                label={t('swapFillStatus')}
+                sub={
+                  expected !== undefined ? (
+                    <>
+                      {t('swapVerdictExpected', { amount: expected, symbol: requestLabel })}
+                      <TokenUsdValue
+                        amount={expected}
+                        decimals={requestToken.decimals}
+                        faucetId={requestToken.faucetId}
+                        symbol={requestToken.symbol}
+                        className="block"
+                      />
+                    </>
+                  ) : undefined
+                }
+                className={classNames('px-0 py-3.5', blocksSubmit && 'text-negative-ink')}
+                data-testid="swap-verdict-row"
+              >
+                <span data-verdict={verdict}>{t(SWAP_VERDICT_LABEL_KEYS[verdict])}</span>
+              </DetailRow>
+            )}
+            {networkFee && (
+              <DetailRow
+                label={t('networkFeeMax')}
+                className="px-0 py-3.5"
+                sub={
+                  networkFeeDetails && (
+                    <TokenUsdValue {...networkFeeDetails} faucetId={networkFeeDetails.faucetId ?? undefined} />
+                  )
+                }
+                info={
+                  <InfoHint
+                    label={t('moreInfoAbout', { label: t('networkFeeMax') })}
+                    data-testid="swap-network-fee-info"
+                  >
+                    {t('networkFeeEstimateNote')}
+                  </InfoHint>
+                }
+              >
+                {networkFee}
+              </DetailRow>
+            )}
+            <DetailRow label={t('usuallyFillsIn')} className="px-0 py-3.5" data-testid="swap-fills-in-row">
+              {formatFillsIn(t, quote)}
+            </DetailRow>
+          </div>
+
+          <div className="mt-2">{rule}</div>
+          <div className={rowsClass}>
+            <SettingRow
+              label={t('swapSlippage')}
+              value={slippageOutOfRange ? '—' : `${slippageDraft}${t('percentSign')}`}
+              open={openSetting === 'slippage'}
+              onToggle={() => toggleSetting('slippage')}
               info={
-                <InfoHint label={t('moreInfoAbout', { label: t('networkFeeMax') })} data-testid="swap-network-fee-info">
-                  {t('networkFeeEstimateNote')}
+                <InfoHint label={t('moreInfoAbout', { label: t('swapSlippage') })} data-testid="swap-slippage-info">
+                  {t(requestEdited ? 'swapReceiveSlippageNote' : 'swapSlippageNote')}
                 </InfoHint>
               }
+              data-testid="swap-slippage-row"
             >
-              {networkFee}
+              <AnimatePresence initial={false}>
+                {(openSetting === 'slippage' || slippageOutOfRange) && (
+                  <motion.div
+                    key="slippage"
+                    className="overflow-hidden"
+                    initial={reveal.initial}
+                    animate={reveal.animate}
+                    exit={reveal.exit}
+                    transition={reveal.transition}
+                  >
+                    <div className="pb-3">
+                      <TextField
+                        size="sm"
+                        containerClassName="w-32"
+                        inputMode="decimal"
+                        enterKeyHint="done"
+                        aria-label={t('swapSlippage')}
+                        value={slippageDraft}
+                        disabled={submitting}
+                        clearable={false}
+                        onChange={event => onSlippageChange(event.target.value)}
+                        trailing={<span className="text-body text-muted">{t('percentSign')}</span>}
+                        errorId="swapSlippageRange"
+                        error={slippageOutOfRange ? t('swapSlippageRange', SLIPPAGE_PERCENT_BOUNDS) : undefined}
+                        errorTestId="swap-slippage-range"
+                        data-testid="swap-slippage-percent"
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </SettingRow>
+            <SettingRow
+              label={t('swapExpiryLabel')}
+              value={t(preset.labelKey)}
+              open={openSetting === 'expiry'}
+              onToggle={() => toggleSetting('expiry')}
+              data-testid="swap-expiry-row"
+            >
+              <AnimatePresence initial={false}>
+                {openSetting === 'expiry' && (
+                  <motion.div
+                    key="expiry"
+                    className="overflow-hidden"
+                    initial={reveal.initial}
+                    animate={reveal.animate}
+                    exit={reveal.exit}
+                    transition={reveal.transition}
+                  >
+                    <div className="pb-3">
+                      <SegmentedControl
+                        items={presetItems}
+                        value={preset.id}
+                        onChange={onPresetChange}
+                        size="sm"
+                        layout="fill"
+                        aria-label={t('swapExpiryLabel')}
+                        data-testid="swap-expiry-preset"
+                        className="w-full"
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </SettingRow>
+            <DetailRow label={t('swapAutoConsume')} className="items-center px-0 py-2.5">
+              <Toggle
+                data-testid="swap-auto-consume"
+                accent="swap"
+                value={autoConsume}
+                onChangeValue={onAutoConsumeChange}
+                disabled={submitting}
+                aria-label={t('swapAutoConsume')}
+                className="!h-8 !w-16 !px-1.5 [&>div]:!h-5 [&>div]:!w-5"
+              />
             </DetailRow>
-          )}
-          <DetailRow label={t('usuallyFillsIn')} className="px-0 py-3.5" data-testid="swap-fills-in-row">
-            {formatFillsIn(t, quote)}
-          </DetailRow>
+          </div>
+          <p className="mt-2 text-caption text-muted" data-testid="swap-expiry-note">
+            {t('swapExpiryNote', { amount: `${offerAmount} ${offerLabel}` })}
+          </p>
+          {submitError && <p className="select-text pt-2 text-sm font-medium text-status-negative">{submitError}</p>}
         </div>
-
-        <div className="mt-2">{rule}</div>
-        <div className={rowsClass}>
-          <SettingRow
-            label={t('swapSlippage')}
-            value={slippageOutOfRange ? '—' : `${slippageDraft}${t('percentSign')}`}
-            open={openSetting === 'slippage'}
-            onToggle={() => toggleSetting('slippage')}
-            info={
-              <InfoHint label={t('moreInfoAbout', { label: t('swapSlippage') })} data-testid="swap-slippage-info">
-                {t(requestEdited ? 'swapReceiveSlippageNote' : 'swapSlippageNote')}
-              </InfoHint>
-            }
-            data-testid="swap-slippage-row"
-          >
-            <AnimatePresence initial={false}>
-              {(openSetting === 'slippage' || slippageOutOfRange) && (
-                <motion.div
-                  key="slippage"
-                  className="overflow-hidden"
-                  initial={reveal.initial}
-                  animate={reveal.animate}
-                  exit={reveal.exit}
-                  transition={reveal.transition}
-                >
-                  <div className="pb-3">
-                    <TextField
-                      size="sm"
-                      containerClassName="w-32"
-                      inputMode="decimal"
-                      enterKeyHint="done"
-                      aria-label={t('swapSlippage')}
-                      value={slippageDraft}
-                      disabled={submitting}
-                      clearable={false}
-                      onChange={event => onSlippageChange(event.target.value)}
-                      trailing={<span className="text-body text-muted">{t('percentSign')}</span>}
-                      errorId="swapSlippageRange"
-                      error={slippageOutOfRange ? t('swapSlippageRange', SLIPPAGE_PERCENT_BOUNDS) : undefined}
-                      errorTestId="swap-slippage-range"
-                      data-testid="swap-slippage-percent"
-                    />
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </SettingRow>
-          <SettingRow
-            label={t('swapExpiryLabel')}
-            value={t(preset.labelKey)}
-            open={openSetting === 'expiry'}
-            onToggle={() => toggleSetting('expiry')}
-            data-testid="swap-expiry-row"
-          >
-            <AnimatePresence initial={false}>
-              {openSetting === 'expiry' && (
-                <motion.div
-                  key="expiry"
-                  className="overflow-hidden"
-                  initial={reveal.initial}
-                  animate={reveal.animate}
-                  exit={reveal.exit}
-                  transition={reveal.transition}
-                >
-                  <div className="pb-3">
-                    <SegmentedControl
-                      items={presetItems}
-                      value={preset.id}
-                      onChange={onPresetChange}
-                      size="sm"
-                      layout="fill"
-                      aria-label={t('swapExpiryLabel')}
-                      data-testid="swap-expiry-preset"
-                      className="w-full"
-                    />
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </SettingRow>
-          <DetailRow label={t('swapAutoConsume')} className="items-center px-0 py-2.5">
-            <Toggle
-              data-testid="swap-auto-consume"
-              accent="swap"
-              value={autoConsume}
-              onChangeValue={onAutoConsumeChange}
-              disabled={submitting}
-              aria-label={t('swapAutoConsume')}
-              className="!h-8 !w-16 !px-1.5 [&>div]:!h-5 [&>div]:!w-5"
-            />
-          </DetailRow>
-        </div>
-        <p className="mt-2 text-caption text-muted" data-testid="swap-expiry-note">
-          {t('swapExpiryNote', { amount: `${offerAmount} ${offerLabel}` })}
-        </p>
-        {submitError && <p className="select-text pt-2 text-sm font-medium text-status-negative">{submitError}</p>}
-      </div>
-    </ReviewLayout>
+      </ReviewLayout>
+      {/* The shared Drawer closes itself on a mobile back, in the overlay tier, before the flow's own handler. */}
+      {privateOrdersEnabled && (
+        <TransferTypeDrawer
+          variant="swap"
+          open={showOrderType && !submitting}
+          anchorRef={orderTypeRowRef}
+          onOpenChange={setShowOrderType}
+          value={orderType}
+          onChange={next => {
+            if (submitting) return;
+            onOrderTypeChange(next);
+          }}
+        />
+      )}
+    </>
   );
 };
