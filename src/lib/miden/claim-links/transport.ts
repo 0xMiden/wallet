@@ -25,7 +25,7 @@ import { accountRefToSdk, resolveHeldFungibleAsset, walletAccountIdToSdk } from 
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { readWithOwnRpcClient } from 'lib/usdcx/rpc-client';
 
-import { bytes32ToLimbs, deriveSlotMaterial, limbsToBytes32, normalizeAccountHex15 } from './crypto';
+import { deriveSlotMaterial, normalizeAccountHex15 } from './crypto';
 import { loadClaimPacketScript } from './script';
 import type { IClaimPacketSlotRecord, ParsedClaimLinkPayload } from './types';
 
@@ -56,24 +56,6 @@ function buildWordFromLimbs(limbs: readonly [bigint, bigint, bigint, bigint]): W
 
 export function wordToHex32(word: Word): string {
   return word.toHex().toLowerCase();
-}
-
-export function limbsToHex32(limbs: readonly [bigint, bigint, bigint, bigint]): string {
-  const bytes = limbsToBytes32(limbs);
-  let out = '0x';
-  for (let i = 0; i < bytes.length; i++) {
-    out += (bytes[i] ?? 0).toString(16).padStart(2, '0');
-  }
-  return out;
-}
-
-export function hex32ToWord(hex: string): Word {
-  const clean = (hex.startsWith('0x') || hex.startsWith('0X') ? hex.slice(2) : hex).toLowerCase();
-  const bytes = new Uint8Array(32);
-  for (let i = 0; i < 32; i++) {
-    bytes[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-  }
-  return buildWordFromLimbs(bytes32ToLimbs(bytes));
 }
 
 function buildPacketAssets(
@@ -176,7 +158,7 @@ export async function reconstructPacketSlotFromPayload(
   const digestWord = Poseidon2.hashElements(new FeltArray(secretWord.toFelts()));
   const script = options?.script ?? (await loadClaimPacketScript());
 
-  const built = buildPacketNote({
+  return buildPacketNote({
     slotIndex,
     serialWord,
     digestWord,
@@ -191,11 +173,6 @@ export async function reconstructPacketSlotFromPayload(
     senderAccount: options?.senderAccount,
     secretWord
   });
-
-  return {
-    ...built,
-    serialHex: limbsToHex32(material.serialLimbs)
-  };
 }
 
 /**
@@ -212,7 +189,7 @@ export async function reconstructPacketSlotForReclaim(params: {
 }): Promise<ReconstructedPacketSlot> {
   await ensureSdkWasmReady();
   const script = params.script ?? (await loadClaimPacketScript());
-  const serialWord = hex32ToWord(params.slot.serialHex);
+  const serialWord = Word.fromHex(params.slot.serialHex);
   const digestWord = Word.fromHex(params.slot.digestHex);
   const amount = BigInt(params.slot.amount);
   const feeDustAmount = params.slot.feeDustAmount ? BigInt(params.slot.feeDustAmount) : undefined;

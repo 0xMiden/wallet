@@ -1,6 +1,6 @@
-import { MidenClient, RpcClient } from '@miden-sdk/miden-sdk/lazy';
+import { MidenClient, RpcClient, Word } from '@miden-sdk/miden-sdk/lazy';
 
-import { deriveSlotMaterial } from './crypto';
+import { deriveSlotMaterial, limbsToBytes32 } from './crypto';
 import { ClaimPacketPayloadError } from './errors';
 import {
   buildConsumeClaimRequestFromLink,
@@ -51,10 +51,14 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
       this.limbs = limbs;
     }
     static fromHex(hex: string): FakeWord {
-      const clean = hex.startsWith('0x') ? hex.slice(2) : hex;
+      const clean = (hex.startsWith('0x') || hex.startsWith('0X') ? hex.slice(2) : hex).padEnd(64, '0');
       const arr = new BigUint64Array(4);
       for (let i = 0; i < 4; i++) {
-        arr[i] = BigInt(`0x${clean.slice(i * 16, i * 16 + 16).padStart(16, '0')}`);
+        let limb = 0n;
+        for (let b = 0; b < 8; b++) {
+          limb |= BigInt(`0x${clean.slice(i * 16 + b * 2, i * 16 + b * 2 + 2)}`) << BigInt(b * 8);
+        }
+        arr[i] = limb;
       }
       return new FakeWord(arr);
     }
@@ -65,9 +69,16 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
       return this.limbs;
     }
     toHex(): string {
-      return `0x${Array.from(this.limbs)
-        .map(v => v.toString(16).padStart(16, '0'))
-        .join('')}`;
+      let out = '0x';
+      for (let i = 0; i < 4; i++) {
+        const limb = this.limbs[i] ?? 0n;
+        for (let b = 0; b < 8; b++) {
+          out += Number((limb >> BigInt(b * 8)) & 0xffn)
+            .toString(16)
+            .padStart(2, '0');
+        }
+      }
+      return out;
     }
   }
   class FakeFungibleAsset {
@@ -379,8 +390,11 @@ describe('claim-links lifecycle & transport', () => {
     expect(online.get(slot1.noteId.toLowerCase())?.isSpent).toBe(false);
 
     const payload = parseClaimLinkUrl(created.shareUrls[0]!)!;
-    const { hex32ToWord, reconstructPacketSlotFromPayload } = await import('./transport');
+    const { reconstructPacketSlotFromPayload } = await import('./transport');
     const rec = await reconstructPacketSlotFromPayload(payload, 0);
+    expect(rec.serialHex).toBe(created.packetRecord.slots[0]!.serialHex);
+    expect((transportModule as Record<string, unknown>).limbsToHex32).toBeUndefined();
+    expect((transportModule as Record<string, unknown>).hex32ToWord).toBeUndefined();
 
     await importReconstructedPacketNote({
       client: fakeClient,
@@ -433,9 +447,41 @@ describe('claim-links lifecycle & transport', () => {
       rpcClient: failingRpc
     });
 
-    // hex32ToWord without 0x and with 0X
-    const strippedHex = slot0.serialHex.slice(2).toUpperCase();
-    expect(hex32ToWord(strippedHex).toHex()).toBe(hex32ToWord(`0X${strippedHex}`).toHex());
+    // Canonical Word.fromHex round-trip for little-endian SDK Word hex
+    const word0 = new Word(BigUint64Array.from([1n, 2n, 3n, 4n]));
+    expect(word0.toHex()).toBe('0x0100000000000000020000000000000003000000000000000400000000000000');
+    expect(Word.fromHex(word0.toHex()).toU64s()).toEqual(word0.toU64s());
+
+    const secretLimbs = [0x1122334455667788n, 2n, 3n, 4n] as const;
+    await buildConsumeClaimRequestFromLink({
+      client: fakeClient,
+      accountId: SENDER,
+      slots: [
+        {
+          packId: created.packetRecord.packId,
+          slotIndex: 0,
+          noteId: slot0.noteId,
+          serialHex: slot0.serialHex,
+          digestHex: slot0.digestHex,
+          tag: slot0.tag,
+          createdAtBlock: 1,
+          reclaimHeight: 50,
+          senderAccountId: SENDER,
+          faucetId: FAUCET,
+          amount: slot0.amount,
+          isReclaim: false
+        }
+      ],
+      secretWordBytes32: limbsToBytes32(secretLimbs)
+    });
+    const lastInputArgs = mockBuilderChain.withInputNotes.mock.calls.at(-1)?.[0] as {
+      items: Array<{
+        note: { recipient(): { serial: { toU64s(): BigUint64Array } } };
+        args?: { toU64s(): BigUint64Array };
+      }>;
+    };
+    expect(lastInputArgs.items[0]!.note.recipient().serial.toU64s()).toEqual(rec.note.recipient().serial.toU64s());
+    expect(lastInputArgs.items[0]!.args?.toU64s()).toEqual(BigUint64Array.from([...secretLimbs]));
 
     // reconstructPacketSlotFromPayload missing slot & same-faucet dust dedup
     await expect(reconstructPacketSlotFromPayload(payload, 5)).rejects.toThrow('Missing amount for slot 5');

@@ -812,9 +812,7 @@ const DISPATCH: Record<string, DispatchFn> = {
     const slots = JSON.parse(slotsJson);
     let secretBytes: Uint8Array | undefined;
     if (secretB64) {
-      const bin = atob(secretB64);
-      secretBytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) secretBytes[i] = bin.charCodeAt(i);
+      secretBytes = b64ToBytes(secretB64);
     }
     try {
       return await client.buildClaimPacketConsumeRequest(accountId, slots, secretBytes, step =>

@@ -6,6 +6,7 @@
 import { NoteScript } from '@miden-sdk/miden-sdk/lazy';
 
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
+import { b64ToU8 } from 'lib/shared/helpers';
 
 import { ClaimPacketScriptAssetError, ClaimPacketScriptMismatchError } from './errors';
 import {
@@ -23,15 +24,6 @@ interface SerializedNoteScript {
 }
 
 let claimPacketBytesPromise: Promise<Uint8Array> | undefined;
-
-function base64ToBytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -78,7 +70,7 @@ async function fetchVerifiedClaimPacketBytes(captureFirstScript: (script: NoteSc
     throw new ClaimPacketScriptAssetError(`HTTP ${response.status} for ${url}`);
   }
   const entry = parseClaimPacketAsset(await response.json());
-  const bytes = base64ToBytes(entry.serializedBase64);
+  const bytes = b64ToU8(entry.serializedBase64);
   if (bytes.length !== CLAIM_PACKET_SCRIPT_BYTE_LENGTH) {
     throw new ClaimPacketScriptAssetError(
       `the "claimPacket" payload decodes to ${bytes.length} bytes, expected ${CLAIM_PACKET_SCRIPT_BYTE_LENGTH}`

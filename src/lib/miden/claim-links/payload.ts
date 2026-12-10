@@ -1,3 +1,5 @@
+import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
+
 import { accountHex15ToBytes, bytesToAccountHex15 } from './crypto';
 import { ClaimPacketPayloadError } from './errors';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
@@ -67,11 +69,7 @@ const MAX_U32 = 0xffff_ffff;
 const MAX_U64 = 0xffff_ffff_ffff_ffffn;
 
 function toBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i] ?? 0);
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return u8ToB64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 function fromBase64Url(encoded: string): Uint8Array {
@@ -79,20 +77,16 @@ function fromBase64Url(encoded: string): Uint8Array {
     throw new ClaimPacketPayloadError('Payload is not valid base64url');
   }
   const padded = encoded.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (encoded.length % 4)) % 4);
-  let binary: string;
+  let bytes: Uint8Array;
   try {
-    binary = atob(padded);
+    bytes = b64ToU8(padded);
   } catch {
     throw new ClaimPacketPayloadError('Failed to base64url decode payload');
   }
-  if (binary.length === 0 || binary.length > MAX_CLAIM_PAYLOAD_BYTES) {
-    throw new ClaimPacketPayloadError(`Decoded payload length out of bounds: ${binary.length}`);
+  if (bytes.length === 0 || bytes.length > MAX_CLAIM_PAYLOAD_BYTES) {
+    throw new ClaimPacketPayloadError(`Decoded payload length out of bounds: ${bytes.length}`);
   }
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
+  return bytes;
 }
 
 class BinaryWriter {

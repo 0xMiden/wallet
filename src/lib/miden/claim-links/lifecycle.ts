@@ -11,6 +11,7 @@ import { accountRefToSdk, feeAwareRequestBuilder, randomFeeSalt, walletAccountId
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 
 import {
+  bytes32ToLimbs,
   bytesToHex,
   computePackId,
   generateMasterKey,
@@ -22,7 +23,7 @@ import { ClaimPacketPayloadError } from './errors';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
 import { DEFAULT_CLAIM_LINK_BASE_URL, encodeClaimLinkUrl, sanitizeClaimMemo } from './payload';
 import { loadClaimPacketScript } from './script';
-import { hex32ToWord, reconstructPacketSlotForReclaim, reconstructPacketSlotFromPayload } from './transport';
+import { reconstructPacketSlotForReclaim, reconstructPacketSlotFromPayload } from './transport';
 import type {
   ClaimPacketDistribution,
   ClaimPacketMode,
@@ -354,7 +355,7 @@ export async function buildConsumeClaimRequestFromLink(params: {
     throw new ClaimPacketPayloadError('Missing ephemeral claim secret for secret claim transaction');
   }
 
-  const secretHex = isReclaim ? undefined : bytesToHex(params.secretWordBytes32!);
+  const secretLimbs = isReclaim ? undefined : bytes32ToLimbs(params.secretWordBytes32!);
   for (const link of params.slots) {
     const reconstructed = await reconstructPacketSlotForReclaim({
       slot: {
@@ -371,7 +372,9 @@ export async function buildConsumeClaimRequestFromLink(params: {
       reclaimHeight: link.reclaimHeight
     });
     // Construct a fresh `Word` per slot because `new NoteAndArgs(...)` moves WASM ownership.
-    const noteArgWord = isReclaim ? new Word(BigUint64Array.from([0n, 0n, 0n, 0n])) : hex32ToWord(secretHex!);
+    const noteArgWord = isReclaim
+      ? new Word(BigUint64Array.from([0n, 0n, 0n, 0n]))
+      : new Word(BigUint64Array.from([...secretLimbs!]));
     noteAndArgs.push(new NoteAndArgs(reconstructed.note, noteArgWord));
   }
 

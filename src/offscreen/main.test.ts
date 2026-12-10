@@ -2733,35 +2733,48 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
   });
 
   it('dispatches buildClaimPacketConsumeRequest with hold guard and zeroes secretBytes after build', async () => {
-    await loadModule();
-    const sendResponse = jest.fn();
-    let seenSecretRef: Uint8Array | undefined;
-    G.__off.clientBuildClaimPacketConsumeRequest.mockImplementationOnce(
-      async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) => {
-        seenSecretRef = secretBytes;
-        return new Uint8Array([7, 8, 9]);
-      }
-    );
-    const secretB64 = Buffer.alloc(32, 0xab).toString('base64');
-    const ret = capturedListener!(
-      callReq({
-        method: 'buildClaimPacketConsumeRequest',
-        argsB64: [encodeArg('acc'), encodeArg('[]'), encodeArg(secretB64)]
-      }),
-      {},
-      sendResponse
-    );
-    expect(ret).toBe(true);
-    await flush();
+    const actualCodec = jest.requireActual(
+      'lib/miden/back/offscreen-codec'
+    ) as typeof import('lib/miden/back/offscreen-codec');
+    const mockB64ToBytes = jest.fn((b64: string) => actualCodec.b64ToBytes(b64));
+    jest.doMock('lib/miden/back/offscreen-codec', () => ({ ...actualCodec, b64ToBytes: mockB64ToBytes }));
+    try {
+      await loadModule();
+      const sendResponse = jest.fn();
+      let seenSecretRef: Uint8Array | undefined;
+      let seenSecretCopy: Uint8Array | undefined;
+      G.__off.clientBuildClaimPacketConsumeRequest.mockImplementationOnce(
+        async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) => {
+          seenSecretRef = secretBytes;
+          seenSecretCopy = secretBytes ? Uint8Array.from(secretBytes) : undefined;
+          return new Uint8Array([7, 8, 9]);
+        }
+      );
+      const secretB64 = Buffer.alloc(32, 0xab).toString('base64');
+      const ret = capturedListener!(
+        callReq({
+          method: 'buildClaimPacketConsumeRequest',
+          argsB64: [encodeArg('acc'), encodeArg('[]'), encodeArg(secretB64)]
+        }),
+        {},
+        sendResponse
+      );
+      expect(ret).toBe(true);
+      await flush();
 
-    expect(G.__off.clientBuildClaimPacketConsumeRequest).toHaveBeenCalledWith(
-      'acc',
-      [],
-      expect.any(Uint8Array),
-      expect.any(Function)
-    );
-    expect(seenSecretRef).toEqual(new Uint8Array(32).fill(0));
-    expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+      expect(mockB64ToBytes).toHaveBeenCalledWith(secretB64);
+      expect(seenSecretCopy).toEqual(new Uint8Array(32).fill(0xab));
+      expect(G.__off.clientBuildClaimPacketConsumeRequest).toHaveBeenCalledWith(
+        'acc',
+        [],
+        expect.any(Uint8Array),
+        expect.any(Function)
+      );
+      expect(seenSecretRef).toEqual(new Uint8Array(32).fill(0));
+      expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+    } finally {
+      jest.dontMock('lib/miden/back/offscreen-codec');
+    }
   });
 
   // ─── Slice 7a: deferred reach-through reads ─────────────────────────────────
