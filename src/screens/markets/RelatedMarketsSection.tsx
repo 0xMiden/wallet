@@ -157,7 +157,10 @@ export const RelatedMarketsSection: FC<RelatedMarketsSectionProps> = ({
     predictionsAvailable
   } = usePublicMarketsCatalog();
   const spotRows = explicitSpotRows !== undefined ? explicitSpotRows : catalogSpotRows;
-  const verifiedSpot = kind === 'spot' ? verifiedSpotSource(spotRows, id) : undefined;
+  const verifiedSpot =
+    kind === 'spot'
+      ? ((explicitSpotRows && verifiedSpotSource(explicitSpotRows, id)) ?? verifiedSpotSource(catalogSpotRows, id))
+      : undefined;
   const spotSourceReady = kind !== 'spot' || verifiedSpot !== undefined;
   const needsPerps = pageActive && perpsAvailable && kind !== 'perps' && spotSourceReady;
   const needsPredictions = pageActive && predictionsAvailable && kind !== 'predictions' && spotSourceReady;
