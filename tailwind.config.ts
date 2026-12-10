@@ -254,6 +254,12 @@ export default {
 
     extend: {
       // Custom shadows
+      backgroundImage: {
+        // The balance card's top-left light, over the card's own color.
+        'balance-glow': 'var(--surface-balance-glow)',
+        // The chunky key's gloss, over its page color.
+        'chunky-gloss': 'var(--ds-chunky-gloss)'
+      },
       boxShadow: {
         'xs-white': '0 0 0 1px rgba(255, 255, 255, 0.05)',
         'top-light': '0 -1px 2px 0 rgba(0, 0, 0, 0.1)',
@@ -266,6 +272,8 @@ export default {
         'chunky-pressed': 'var(--ds-shadow-chunky-pressed)',
         'chunky-accent': 'var(--ds-shadow-chunky-accent)',
         'chunky-accent-pressed': 'var(--ds-shadow-chunky-accent-pressed)',
+        // The balance card: lit from the top edge and lifted off the page.
+        balance: 'var(--ds-shadow-balance)',
         outline: isDevnet ? '0 0 0 3px rgba(114, 134, 160, 0.5)' : '0 0 0 3px rgba(231, 117, 55, 0.5)'
       },
       // Custom border radius

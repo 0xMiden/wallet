@@ -174,7 +174,7 @@ export const BalanceCard: FC<BalanceCardProps> = ({
       animate={{ scale: pressed ? CARD_PRESS_SCALE : 1 }}
       transition={press.transition}
       className={classNames(
-        'relative w-full overflow-hidden text-surface-balance-fg rounded-lg-token',
+        'relative w-full overflow-hidden text-surface-balance-fg rounded-lg-token shadow-balance',
         CARD_COLOR_SURFACE[cardColor],
         onMore && 'cursor-pointer',
         className
@@ -185,6 +185,8 @@ export const BalanceCard: FC<BalanceCardProps> = ({
           the copy control stopped being reachable for assistive tech. The content above it is
           transparent to taps, so a tap anywhere still opens the options, while the copy button
           keeps its own. */}
+      {/* The card's light, over its color and under everything else; taps pass through it. */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-balance-glow" />
       {onMore && (
         <button
           type="button"
@@ -269,7 +271,7 @@ export const BalanceCard: FC<BalanceCardProps> = ({
         )}
       >
         {accountName && (
-          <span data-testid="balance-card-account-name" className="min-w-0 truncate text-caption-heading font-bold">
+          <span data-testid="balance-card-account-name" className="min-w-0 truncate text-value">
             {accountName}
           </span>
         )}
@@ -289,7 +291,7 @@ export const BalanceCard: FC<BalanceCardProps> = ({
             copiedLabel={null}
             icon="trailing"
             className="-mr-2 flex min-h-11 min-w-0 items-center px-2 text-surface-balance-fg active:opacity-80 transition-opacity"
-            contentClassName="text-caption-heading font-bold leading-none"
+            contentClassName="text-value leading-none"
           />
         </span>
       </div>

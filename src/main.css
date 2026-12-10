@@ -312,9 +312,11 @@ button:disabled,
     'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans',
     sans-serif;
   --font-heading:
-    'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
   --font-onboarding-heading:
-    'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
   --font-inter: 'Inter', system-ui, sans-serif;
   --default-font-family: var(--font-sans);
 }
@@ -900,6 +902,24 @@ body[data-home-band]::before {
     --surface-balance-pill: rgba(0, 0, 0, 0.24);
     /* The balance card's footer: its second tone, a darker well of the card's own color. */
     --surface-balance-footer: rgba(0, 0, 0, 0.2);
+    --surface-balance-glow: radial-gradient(
+      130% 100% at 0% 0%,
+      rgba(255, 255, 255, 0.08) 0%,
+      rgba(255, 255, 255, 0) 45%,
+      rgba(0, 0, 0, 0.18) 100%
+    );
+    /* No drop on the dark page: only the top highlight carries the light. */
+    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    /* The balance card's light: a lift at the top-left falling to a shade at the bottom-right, over the
+     * card's own color, so it suits every card color. Kept gentle: a brighter corner takes the white
+     * label under 4.5:1 on the lighter card colors. */
+    --surface-balance-glow: radial-gradient(
+      130% 100% at 0% 0%,
+      rgba(255, 255, 255, 0.1) 0%,
+      rgba(255, 255, 255, 0) 45%,
+      rgba(0, 0, 0, 0.18) 100%
+    );
+    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 12px 26px rgba(63, 63, 63, 0.2);
     --surface-balance-positive: #4ade80;
     --surface-balance-handle: #b2b2b2;
 
@@ -950,15 +970,20 @@ body[data-home-band]::before {
     --ds-raised: #ffffff;
     --ds-shadow-raised: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.08);
     --ds-shadow-raised-pressed: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 1px rgba(0, 0, 0, 0.05);
-    /* A chunky key (Home's Deposit and Withdraw): a grey ring for its outline, a solid grey edge
-     * under it that it stands on, and a soft drop. Pressed, it sinks onto the edge. */
+    /* A glossy key (Home's Deposit and Withdraw): a bright top lip, a grey ring for its outline and a
+     * soft drop. Pressed, the drop tightens as the key shrinks a little. */
     --ds-shadow-chunky:
-      0 0 0 1.5px #dcd7d0, 0 5px 0 1.5px #d3cdc5, 0 9px 14px 1.5px rgba(63, 63, 63, 0.12);
-    --ds-shadow-chunky-pressed: 0 0 0 1.5px #dcd7d0, 0 1px 0 1.5px #d3cdc5, 0 3px 6px rgba(63, 63, 63, 0.1);
+      inset 0 1.5px 0 #ffffff, inset 0 -2px 4px rgba(63, 63, 63, 0.04), 0 0 0 1.5px #dcd7d0,
+      0 6px 14px rgba(63, 63, 63, 0.1);
+    --ds-shadow-chunky-pressed:
+      inset 0 1.5px 0 #ffffff, inset 0 -2px 4px rgba(63, 63, 63, 0.04), 0 0 0 1.5px #dcd7d0,
+      0 2px 6px rgba(63, 63, 63, 0.08);
+    /* The chunky key's gloss, the balance card's light on a white key: bright at the top-left, a warm
+     * shade toward the bottom-right. An overlay, so it sits on the key's own page color. */
+    --ds-chunky-gloss: radial-gradient(140% 120% at 0% 0%, rgba(120, 90, 60, 0) 40%, rgba(120, 90, 60, 0.08) 100%);
     /* The brand CTA as a chunky key: an orange ring, a darker orange edge it stands on and a warm drop.
      * The accent is the same in both themes, so dark mode keeps these. */
-    --ds-shadow-chunky-accent:
-      0 0 0 1.5px #d0662d, 0 5px 0 1.5px #b85a26, 0 9px 14px 1.5px rgba(184, 90, 38, 0.25);
+    --ds-shadow-chunky-accent: 0 0 0 1.5px #d0662d, 0 5px 0 1.5px #b85a26, 0 9px 14px 1.5px rgba(184, 90, 38, 0.25);
     --ds-shadow-chunky-accent-pressed: 0 0 0 1.5px #d0662d, 0 1px 0 1.5px #b85a26, 0 3px 6px rgba(184, 90, 38, 0.2);
     /* Status badge tones, drawn from the activity icon family (sage #99ac94 for received): opaque
      * fills and their own inks, so a badge holds 4.5:1 on `page` and on `fill` alike. The inks
@@ -1080,9 +1105,14 @@ body[data-home-band]::before {
       inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.5);
     --ds-shadow-raised-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(255, 255, 255, 0.06);
     /* Dark keeps the chunky key's shape: a faint ring and a near-black edge under it. */
-    --ds-shadow-chunky:
-      inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1.5px rgba(255, 255, 255, 0.1), 0 5px 0 1.5px #0d0d0d;
-    --ds-shadow-chunky-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1.5px rgba(255, 255, 255, 0.1), 0 1px 0 1.5px #0d0d0d;
+    --ds-shadow-chunky: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1.5px rgba(255, 255, 255, 0.1);
+    --ds-shadow-chunky-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1.5px rgba(255, 255, 255, 0.1);
+    --ds-chunky-gloss: radial-gradient(
+      140% 120% at 0% 0%,
+      rgba(255, 255, 255, 0.05) 0%,
+      rgba(255, 255, 255, 0) 40%,
+      rgba(0, 0, 0, 0.2) 100%
+    );
     --ds-ink: #ffffff;
     --ds-back-glyph: var(--ds-ink);
     --ds-muted: #a8a29c;

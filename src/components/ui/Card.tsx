@@ -24,11 +24,12 @@ const cardVariants = cva('rounded-2xl text-left', {
       fill: 'bg-fill',
       // On `page` with a hairline edge: Activity's rows and pending transfers.
       outline: outlineSurfaceClassName,
-      // On `page`, standing on a solid edge that it sinks onto when pressed: Home's Deposit and Withdraw.
+      // On `page`, glossy with an outline and a soft drop, shrinking a little when pressed: Home's Deposit
+      // and Withdraw.
       chunky: [
-        'bg-page shadow-chunky transition-[translate,box-shadow,background-color] duration-150 ease-hover',
-        'active:translate-y-1 active:shadow-chunky-pressed',
-        'disabled:active:translate-y-0 disabled:active:shadow-chunky'
+        'bg-page bg-chunky-gloss shadow-chunky transition-[scale,box-shadow,background-color] duration-150 ease-hover',
+        'active:scale-98 active:shadow-chunky-pressed',
+        'disabled:active:scale-100 disabled:active:shadow-chunky'
       ]
     },
     padding: {
