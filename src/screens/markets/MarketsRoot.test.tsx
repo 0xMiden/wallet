@@ -283,4 +283,53 @@ describe('MarketsRoot', () => {
     expect(panesContainer.style.display).toBe('');
     expect(backingScrollTop).toBe(260);
   });
+
+  it('syncs routeLensOverride for PageRouter across lens switches and clears it when tab goes inactive', () => {
+    mockCatalog.perpsAvailable = true;
+    mockCatalog.predictionsAvailable = true;
+
+    const { rerender } = render(
+      <TabActiveContext.Provider value={true}>
+        <MarketsRoot routePath="/markets" />
+      </TabActiveContext.Provider>
+    );
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'pulse' });
+
+    fireEvent.click(screen.getByTestId('markets-lens-perps'));
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
+
+    rerender(
+      <TabActiveContext.Provider value={false}>
+        <MarketsRoot routePath="/markets" />
+      </TabActiveContext.Provider>
+    );
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toBeNull();
+
+    rerender(
+      <TabActiveContext.Provider value={true}>
+        <MarketsRoot initialLens="perps" routePath="/markets/perps" />
+      </TabActiveContext.Provider>
+    );
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({
+      pathname: '/markets/perps',
+      lens: 'perps'
+    });
+
+    fireEvent.click(screen.getByTestId('markets-lens-spot'));
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({
+      pathname: '/markets/perps',
+      lens: 'spot'
+    });
+  });
+
+  it('clears routeLensOverride on MarketsRoot unmount', () => {
+    mockCatalog.perpsAvailable = true;
+    const { unmount } = render(<MarketsRoot initialLens="perps" routePath="/markets/perps" />);
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({
+      pathname: '/markets/perps',
+      lens: 'perps'
+    });
+    unmount();
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toBeNull();
+  });
 });

@@ -23,6 +23,8 @@ import { ARCADE_COINS_PATH } from 'lib/arcade';
 import { ONBOARDING_HANDOFF_ROUTES, OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
+import type { MarketLensId } from 'lib/markets/types';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { useMidenContext } from 'lib/miden/front';
 import { isMidenNameSupported } from 'lib/miden/name/config';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
@@ -638,10 +640,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
     '/markets/spot',
     onlyReady((_params, ctx) =>
       ctx.command ? (
-        <MarketsRoot initialLens="spot" />
+        <MarketsRoot initialLens="spot" routePath="/markets/spot" />
       ) : (
         <TabLayout>
-          <MarketsRoot initialLens="spot" />
+          <MarketsRoot initialLens="spot" routePath="/markets/spot" />
         </TabLayout>
       )
     )
@@ -652,10 +654,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
       if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/markets" />;
       return ctx.command ? (
-        <MarketsRoot initialLens="perps" />
+        <MarketsRoot initialLens="perps" routePath="/markets/perps" />
       ) : (
         <TabLayout>
-          <MarketsRoot initialLens="perps" />
+          <MarketsRoot initialLens="perps" routePath="/markets/perps" />
         </TabLayout>
       );
     })
@@ -666,10 +668,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
       if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/markets" />;
       return ctx.command ? (
-        <MarketsRoot initialLens="predictions" />
+        <MarketsRoot initialLens="predictions" routePath="/markets/predictions" />
       ) : (
         <TabLayout>
-          <MarketsRoot initialLens="predictions" />
+          <MarketsRoot initialLens="predictions" routePath="/markets/predictions" />
         </TabLayout>
       );
     })
@@ -678,10 +680,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
     '/markets',
     onlyReady((_params, ctx) =>
       ctx.command ? (
-        <MarketsRoot />
+        <MarketsRoot routePath="/markets" />
       ) : (
         <TabLayout>
-          <MarketsRoot />
+          <MarketsRoot routePath="/markets" />
         </TabLayout>
       )
     )
@@ -798,10 +800,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
       if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
       return ctx.command ? (
-        <MarketsRoot initialLens="perps" />
+        <MarketsRoot initialLens="perps" routePath="/perps" />
       ) : (
         <TabLayout>
-          <MarketsRoot initialLens="perps" />
+          <MarketsRoot initialLens="perps" routePath="/perps" />
         </TabLayout>
       );
     })
@@ -850,10 +852,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
     '/predictions',
     onlyPredictions((_params, ctx) =>
       ctx.command ? (
-        <MarketsRoot initialLens="predictions" />
+        <MarketsRoot initialLens="predictions" routePath="/predictions" />
       ) : (
         <TabLayout>
-          <MarketsRoot initialLens="predictions" />
+          <MarketsRoot initialLens="predictions" routePath="/predictions" />
         </TabLayout>
       )
     )
@@ -977,8 +979,13 @@ const PageRouter: FC = () => {
     page.type === FullScreenPage &&
     (page.props.entrance ?? defaultPageEntrance()) === 'slide';
   const walletOpen = ctx.ready && !ctx.locked && ctx.hydrated;
+  const routeLensOverride = useMarketsWatchlistStore(s => s.routeLensOverride);
   const perpsRuntimeActive =
-    walletOpen && Boolean(accountId) && !lockPending && perps.configResolved && isEnabledPerpsRoute(pathname, perps);
+    walletOpen &&
+    Boolean(accountId) &&
+    !lockPending &&
+    perps.configResolved &&
+    isEnabledPerpsRoute(pathname, perps, routeLensOverride);
   // The banner follows the router's own root view (not locked, hydrated, ready, and not holding for
   // onboarding to finish) and stays off the onboarding and recovery routes.
   const appView = resolveRootView(ctx) === 'app';
@@ -1027,12 +1034,30 @@ const PageRouter: FC = () => {
 
 export default PageRouter;
 
-function isEnabledPerpsRoute(pathname: string, perps: PerpsAvailabilityState): boolean {
+const MARKETS_DEFAULT_LENS: Record<string, MarketLensId> = {
+  '/markets': 'pulse',
+  '/markets/spot': 'spot',
+  '/markets/perps': 'perps',
+  '/markets/predictions': 'predictions',
+  '/perps': 'perps',
+  '/predictions': 'predictions'
+};
+
+function isEnabledPerpsRoute(
+  pathname: string,
+  perps: PerpsAvailabilityState,
+  routeLensOverride: { pathname: string; lens: MarketLensId } | null
+): boolean {
   if (pathname === '/perps/recovery') {
     return perps.recoveryAvailable;
   }
-  if (pathname === '/markets/perps' || pathname === '/perps' || pathname.startsWith('/perps/')) {
+  if (pathname.startsWith('/perps/')) {
     return perps.canOpenPerps;
+  }
+  if (pathname in MARKETS_DEFAULT_LENS) {
+    const effectiveLens =
+      routeLensOverride?.pathname === pathname ? routeLensOverride.lens : MARKETS_DEFAULT_LENS[pathname];
+    return effectiveLens === 'perps' ? perps.canOpenPerps : false;
   }
   return false;
 }

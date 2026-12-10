@@ -1,8 +1,9 @@
 import React from 'react';
 
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { mutate, SWRConfig } from 'swr';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import { putToStorage, rereadStorageCache } from 'lib/miden/front/storage';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -14,7 +15,8 @@ import {
   REDACTED_AMOUNT_TEXT,
   formatPrivateAmount,
   useEnsurePublicMarketQuotes,
-  useHideBalances
+  useHideBalances,
+  useMarketsPublicFeeds
 } from './hooks';
 
 const memStore = new Map<string, unknown>();
@@ -291,5 +293,49 @@ describe('markets privacy & public quote hooks', () => {
       await Promise.resolve();
     });
     expect(failed.result.current).toBe(true);
+  });
+
+  it('gates useMarketsPublicFeeds on PageActiveContext so inactive tabs pause public runtimes', () => {
+    const Probe: React.FC = () => {
+      useMarketsPublicFeeds({
+        activeLens: 'pulse',
+        searchOpen: false,
+        perpsAvailable: true,
+        predictionsAvailable: true
+      });
+      return null;
+    };
+
+    const { rerender } = render(
+      <PageActiveContext.Provider value={true}>
+        <Probe />
+      </PageActiveContext.Provider>
+    );
+    expect(usePerpsRuntime).toHaveBeenLastCalledWith({
+      active: true,
+      publicOnly: true,
+      skipTransferReconcile: true
+    });
+    expect(usePredictionsRuntime).toHaveBeenLastCalledWith({
+      active: true,
+      publicOnly: true,
+      skipAlerts: true
+    });
+
+    rerender(
+      <PageActiveContext.Provider value={false}>
+        <Probe />
+      </PageActiveContext.Provider>
+    );
+    expect(usePerpsRuntime).toHaveBeenLastCalledWith({
+      active: false,
+      publicOnly: true,
+      skipTransferReconcile: true
+    });
+    expect(usePredictionsRuntime).toHaveBeenLastCalledWith({
+      active: false,
+      publicOnly: true,
+      skipAlerts: true
+    });
   });
 });

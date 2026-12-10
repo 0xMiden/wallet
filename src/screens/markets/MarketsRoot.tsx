@@ -32,9 +32,10 @@ export const MARKETS_TAB_RESET_EVENT = 'markets-tab-reset';
 
 export interface MarketsRootProps {
   initialLens?: MarketLensId;
+  routePath?: string;
 }
 
-export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
+export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) => {
   const { t } = useTranslation();
   const isCommand = useFlowPresentation() === 'command';
   const catalog = useMarketsCatalog();
@@ -55,6 +56,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
   const hydrate = useMarketsWatchlistStore(s => s.hydrate);
   const storedLens = useMarketsWatchlistStore(s => s.activeLens);
   const setStoredLens = useMarketsWatchlistStore(s => s.setActiveLens);
+  const setRouteLensOverride = useMarketsWatchlistStore(s => s.setRouteLensOverride);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -90,18 +92,44 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens }) => {
     [availableIds, setStoredLens]
   );
 
-  // Sync explicit route lenses (e.g. /perps or /markets/spot) on mount, route change, or TabLayout tab revisit without resetting across slide overlays
+  // Sync explicit route lenses on mount/revisit and publish active route lens override for PageRouter PerpsRuntimeProvider
   useEffect(() => {
     if (!tabActive || initialLens === undefined) {
       lastInitialLensRef.current = undefined;
-      return;
     }
-    if (initialLens !== lastInitialLensRef.current && availableIds.includes(initialLens)) {
+    let publishedLens = activeLens;
+    if (
+      tabActive &&
+      initialLens !== undefined &&
+      initialLens !== lastInitialLensRef.current &&
+      availableIds.includes(initialLens)
+    ) {
       lastInitialLensRef.current = initialLens;
       setLocalLens(initialLens);
       setStoredLens(initialLens);
+      publishedLens = initialLens;
     }
-  }, [availableIds, initialLens, setStoredLens, tabActive]);
+    if (!routePath) return undefined;
+    if (!tabActive) {
+      const current = useMarketsWatchlistStore.getState().routeLensOverride;
+      if (current?.pathname === routePath) {
+        setRouteLensOverride(null);
+      }
+      return undefined;
+    }
+    setRouteLensOverride({ pathname: routePath, lens: publishedLens });
+    return undefined;
+  }, [activeLens, availableIds, initialLens, routePath, setRouteLensOverride, setStoredLens, tabActive]);
+
+  useEffect(() => {
+    if (!routePath) return undefined;
+    return () => {
+      const current = useMarketsWatchlistStore.getState().routeLensOverride;
+      if (current?.pathname === routePath) {
+        setRouteLensOverride(null);
+      }
+    };
+  }, [routePath, setRouteLensOverride]);
 
   // Tab reset listener (re-tapping active Markets BottomNav tab resets search and returns to default lens)
   useEffect(() => {

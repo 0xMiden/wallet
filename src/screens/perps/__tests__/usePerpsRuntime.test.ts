@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
 import { useWalletStore } from 'lib/store';
@@ -1034,5 +1035,120 @@ describe('usePerpsRuntime', () => {
     });
     expect(mockPerpsListBurners).not.toHaveBeenCalled();
     unmount();
+  });
+
+  it('stops Perps WebSocket, burner polling, and reconcile/fill timers when PageActiveContext turns false', async () => {
+    jest.useFakeTimers();
+    try {
+      usePerpsStore.setState({
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            accountValueUsd: '250.00',
+            withdrawableUsd: '250.00',
+            spotUsdcUsd: '0',
+            clearinghouse: null,
+            openOrders: [],
+            updatedAt: 1
+          }
+        }
+      });
+
+      const observed: Array<ReturnType<typeof usePerpsRuntime>> = [];
+      const Probe: React.FC = () => {
+        observed.push(usePerpsRuntime());
+        return React.createElement('div', { 'data-testid': 'probe-page-active' }, 'ok');
+      };
+
+      const { rerender, unmount } = render(
+        React.createElement(PageActiveContext.Provider, { value: true }, React.createElement(Probe))
+      );
+
+      await waitFor(() => {
+        expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(1);
+        expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1);
+      });
+
+      mockWsReset.mockClear();
+      mockFetchUserFillsByTime.mockClear();
+      mockReconcilePendingOrders.mockClear();
+      mockPerpsListBurners.mockClear();
+
+      rerender(React.createElement(PageActiveContext.Provider, { value: false }, React.createElement(Probe)));
+
+      expect(mockWsReset).toHaveBeenCalledTimes(1);
+      expect(observed.at(-1)?.infoClient).toBeNull();
+      expect(observed.at(-1)?.exchangeClient).toBeNull();
+
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+        await Promise.resolve();
+      });
+
+      expect(mockFetchUserFillsByTime).not.toHaveBeenCalled();
+      expect(mockReconcilePendingOrders).not.toHaveBeenCalled();
+      expect(mockPerpsListBurners).not.toHaveBeenCalled();
+
+      rerender(React.createElement(PageActiveContext.Provider, { value: true }, React.createElement(Probe)));
+
+      await waitFor(() => {
+        expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(2);
+        expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
+      });
+
+      await act(async () => {
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('suppresses exchangeClient and 15s alert fill polling in publicOnly mode even with activated burners', async () => {
+    jest.useFakeTimers();
+    try {
+      usePerpsStore.setState({
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            accountValueUsd: '250.00',
+            withdrawableUsd: '250.00',
+            spotUsdcUsd: '0',
+            clearinghouse: null,
+            openOrders: [],
+            updatedAt: 1
+          }
+        }
+      });
+
+      const { result, unmount } = renderHook(() => usePerpsRuntime({ publicOnly: true }));
+
+      await waitFor(() => {
+        expect(result.current.infoClient).not.toBeNull();
+      });
+      expect(result.current.exchangeClient).toBeNull();
+
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+        await Promise.resolve();
+      });
+
+      expect(mockFetchUserFillsByTime).not.toHaveBeenCalled();
+      expect(mockReconcilePendingOrders).not.toHaveBeenCalled();
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

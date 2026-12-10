@@ -30,6 +30,7 @@ import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { setMidenNameDeployment } from 'lib/miden/name/deployment';
 import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -359,8 +360,8 @@ jest.mock('lib/markets/hooks', () => ({
   formatPrivateAmount: (value: string) => value
 }));
 jest.mock('screens/markets/MarketsRoot', () => ({
-  MarketsRoot: ({ initialLens }: { initialLens?: string }) => (
-    <div data-testid="markets-root" data-initial-lens={initialLens ?? 'pulse'} />
+  MarketsRoot: ({ initialLens, routePath }: { initialLens?: string; routePath?: string }) => (
+    <div data-testid="markets-root" data-initial-lens={initialLens ?? 'pulse'} data-route-path={routePath ?? ''} />
   )
 }));
 jest.mock('screens/perps/PerpsRoot', () => ({ PerpsRoot: () => <div data-testid="perps-root" /> }));
@@ -1695,12 +1696,14 @@ describe('app/PageRouter - unified /markets routes', () => {
     mockPerpsAvailability.configResolved = true;
     mockPredictionsAvailability.canOpenPredictions = true;
     mockPredictionsAvailability.configResolved = true;
+    useMarketsWatchlistStore.getState().setRouteLensOverride(null);
   });
 
   afterEach(() => {
     mockExtension.value = false;
     mockPerpsAvailability.canOpenPerps = false;
     mockPredictionsAvailability.canOpenPredictions = false;
+    useMarketsWatchlistStore.getState().setRouteLensOverride(null);
   });
 
   it.each([
@@ -1712,12 +1715,14 @@ describe('app/PageRouter - unified /markets routes', () => {
     const { unmount } = renderAt(path, ready);
     expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
     expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', lens);
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-route-path', path);
     unmount();
 
     mockExtension.value = true;
     renderAt(path, { ...ready, fullPage: true });
     expect(screen.getByTestId('command-workbench')).toContainElement(screen.getByTestId('markets-root'));
     expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', lens);
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-route-path', path);
   });
 
   it('redirects /markets/perps and /markets/predictions back to /markets when venue disabled', () => {
@@ -1741,5 +1746,41 @@ describe('app/PageRouter - unified /markets routes', () => {
     mockPerpsRuntimeProvider.mockClear();
     renderAt('/markets/perps', ready);
     expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+  });
+
+  it('activates PerpsRuntimeProvider on /markets when switching to the perps lens and deactivates when leaving perps lens on /markets/perps or /perps', () => {
+    mockPerpsRuntimeProvider.mockClear();
+    const marketsView = renderAt('/markets', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/markets', lens: 'perps' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+    marketsView.unmount();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const perpsMarketsView = renderAt('/markets/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/markets/perps', lens: 'spot' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+
+    mockLocation.pathname = '/perps/market/BTC';
+    perpsMarketsView.rerender(<PageRouter />);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+    perpsMarketsView.unmount();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const perpsAliasView = renderAt('/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/perps', lens: 'pulse' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    perpsAliasView.unmount();
   });
 });

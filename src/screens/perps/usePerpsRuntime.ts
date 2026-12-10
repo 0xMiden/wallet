@@ -11,6 +11,7 @@ import {
   useState
 } from 'react';
 
+import { usePageActive } from 'app/layouts/page-active';
 import { showPerpsAlertNotification } from 'lib/mobile/native-notifications';
 import { buildPerpsAlertMonitor, type PerpsAlertMonitor } from 'lib/perps/alerts/monitor';
 import { PERPS_DEFAULT_MAINNET_API_URL, PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
@@ -110,6 +111,7 @@ function usePerpsRuntimeInternal({
   publicOnly = false,
   skipTransferReconcile = false
 }: UsePerpsRuntimeOptions = {}): PerpsRuntimeState {
+  const pageActive = usePageActive() && active;
   const accountPublicKey = useWalletStore(state => state.currentAccount?.publicKey ?? '');
   const accountPublicKeyRef = useRef(accountPublicKey);
   accountPublicKeyRef.current = accountPublicKey;
@@ -134,20 +136,22 @@ function usePerpsRuntimeInternal({
 
   const infoClient = useMemo(
     () =>
-      active && (Boolean(accountPublicKey) || publicOnly) && hasPerpsConfig ? buildPerpsInfoClient({ apiUrl }) : null,
-    [accountPublicKey, active, apiUrl, hasPerpsConfig, publicOnly]
+      pageActive && (Boolean(accountPublicKey) || publicOnly) && hasPerpsConfig
+        ? buildPerpsInfoClient({ apiUrl })
+        : null,
+    [accountPublicKey, apiUrl, hasPerpsConfig, pageActive, publicOnly]
   );
 
   const exchangeClient = useMemo(
     () =>
-      infoClient
+      !publicOnly && infoClient
         ? buildPerpsExchangeClient({
             apiUrl,
             infoClient,
             signer: buildWalletPerpsSigner()
           })
         : null,
-    [apiUrl, infoClient]
+    [apiUrl, infoClient, publicOnly]
   );
 
   const fundingAdapters = useMemo(
@@ -192,12 +196,14 @@ function usePerpsRuntimeInternal({
   );
 
   useEffect(() => {
-    if (!active) return undefined;
+    if (!active) return;
+    void usePerpsStore.getState().hydratePrefs();
+  }, [active]);
+
+  useEffect(() => {
+    if (!pageActive || !accountPublicKey || !shouldListBurners) return undefined;
     let cancelled = false;
     const store = usePerpsStore.getState();
-    void store.hydratePrefs();
-
-    if (!accountPublicKey || !shouldListBurners) return undefined;
 
     const signer = buildWalletPerpsSigner();
     void signer
@@ -214,7 +220,7 @@ function usePerpsRuntimeInternal({
     return () => {
       cancelled = true;
     };
-  }, [accountPublicKey, active, shouldListBurners]);
+  }, [accountPublicKey, pageActive, shouldListBurners]);
 
   const refreshMarkets = useCallback(async () => {
     if (!infoClient || (!accountPublicKey && !publicOnly)) return;
@@ -354,7 +360,7 @@ function usePerpsRuntimeInternal({
       disposeAlertSession();
       return undefined;
     }
-    if (!active) return undefined;
+    if (publicOnly || !pageActive || !infoClient) return undefined;
     const session = getOrCreateAlertSession(accountPublicKey);
     let cancelled = false;
 
@@ -435,7 +441,7 @@ function usePerpsRuntimeInternal({
       unsubSnapshots();
       unsubMids();
     };
-  }, [accountPublicKey, active, infoClient]);
+  }, [accountPublicKey, infoClient, pageActive, publicOnly]);
 
   return useMemo(
     () => ({

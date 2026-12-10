@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react';
 
+import { usePageActive } from 'app/layouts/page-active';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { useNonSuspendingStorage } from 'lib/miden/front/storage';
 import { useSwapTokens } from 'lib/miden/swap/use-swap-tokens';
@@ -55,9 +56,11 @@ export function useMarketsPublicFeeds({
   perpsAvailable: boolean;
   predictionsAvailable: boolean;
 }): void {
-  const needsPerpsPublic = perpsAvailable && (activeLens === 'pulse' || searchOpen) && activeLens !== 'perps';
+  const pageActive = usePageActive();
+  const needsPerpsPublic =
+    pageActive && perpsAvailable && (activeLens === 'pulse' || searchOpen) && activeLens !== 'perps';
   const needsPredictionsPublic =
-    predictionsAvailable && (activeLens === 'pulse' || searchOpen) && activeLens !== 'predictions';
+    pageActive && predictionsAvailable && (activeLens === 'pulse' || searchOpen) && activeLens !== 'predictions';
 
   usePerpsRuntime({ active: needsPerpsPublic, publicOnly: true, skipTransferReconcile: true });
   usePredictionsRuntime({ active: needsPredictionsPublic, publicOnly: true, skipAlerts: true });

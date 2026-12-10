@@ -119,7 +119,9 @@ export interface MarketsWatchlistState {
   items: WatchlistItem[];
   recentSearches: string[];
   activeLens: MarketLensId;
+  routeLensOverride: { pathname: string; lens: MarketLensId } | null;
   setActiveLens: (lens: MarketLensId) => void;
+  setRouteLensOverride: (override: { pathname: string; lens: MarketLensId } | null) => void;
   isWatchlisted: (kind: MarketKind, id: string) => boolean;
   toggleWatchlist: (kind: MarketKind, id: string, snapshot?: WatchlistSnapshot) => Promise<boolean>;
   removeMany: (kind: MarketKind, ids: readonly string[]) => Promise<void>;
@@ -310,9 +312,16 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
     items: [],
     recentSearches: [],
     activeLens: 'pulse',
+    routeLensOverride: null,
 
     setActiveLens(activeLens) {
       set({ activeLens });
+    },
+
+    setRouteLensOverride(next) {
+      const prev = get().routeLensOverride;
+      if (prev?.pathname === next?.pathname && prev?.lens === next?.lens) return;
+      set({ routeLensOverride: next });
     },
 
     isWatchlisted(kind, id) {
@@ -540,7 +549,8 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         storageKey: MARKETS_WATCHLIST_STORAGE_KEY,
         items: [],
         recentSearches: [],
-        activeLens: 'pulse'
+        activeLens: 'pulse',
+        routeLensOverride: null
       });
     },
 
@@ -551,7 +561,8 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
         storageKey: MARKETS_WATCHLIST_STORAGE_KEY,
         items: [],
         recentSearches: [],
-        activeLens: 'pulse'
+        activeLens: 'pulse',
+        routeLensOverride: null
       });
     }
   }))
