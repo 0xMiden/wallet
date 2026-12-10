@@ -93,6 +93,9 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
       shareUrl = await walletA.page.evaluate(() => navigator.clipboard.readText());
       expect(shareUrl).toMatch(/^https:\/\/bread\.miden\.xyz\/claim#v=1&p=[A-Za-z0-9_-]+$/);
 
+      await walletA.page.evaluate(() => {
+        Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+      });
       const context = walletA.page.context();
       const initialTabCount = context.pages().length;
       let messengerRequests = 0;

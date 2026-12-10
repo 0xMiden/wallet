@@ -180,14 +180,16 @@ final class RedPacketExtensionTests: XCTestCase {
 
         try store.stage(packet, now: 1_000)
         let captured = try XCTUnwrap(store.listActive(now: 1_050).first)
-        XCTAssertEqual(store.packetForInsertion(captured, now: 1_050), packet)
+        var inserted: [StagedRedPacket] = []
+        XCTAssertTrue(store.withPacketForInsertion(captured, now: 1_050) { inserted.append($0) })
 
-        store.remove(id: packet.id, now: 1_075)
-        XCTAssertNil(store.packetForInsertion(captured, now: 1_075))
+        try store.remove(id: packet.id, now: 1_075)
+        XCTAssertFalse(store.withPacketForInsertion(captured, now: 1_075) { inserted.append($0) })
 
         try store.stage(packet, now: 1_080)
-        XCTAssertEqual(store.packetForInsertion(captured, now: 1_099), packet)
-        XCTAssertNil(store.packetForInsertion(captured, now: 1_100))
+        XCTAssertTrue(store.withPacketForInsertion(captured, now: 1_099) { inserted.append($0) })
+        XCTAssertFalse(store.withPacketForInsertion(captured, now: 1_100) { inserted.append($0) })
+        XCTAssertEqual(inserted, [packet, packet])
     }
 
     private final class UnavailableAppGroupFileManager: FileManager, @unchecked Sendable {
@@ -234,6 +236,35 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertThrowsError(try unstage(packet.packId, 1_000)) { error in
             XCTAssertEqual((error as NSError).code, CocoaError.fileWriteNoPermission.rawValue)
         }
+
+        try store.stage(packet, now: 1_010)
+        let stagedFile = tempDir.appendingPathComponent("staged_red_packets.json")
+        let staleData = try Data(contentsOf: stagedFile)
+        XCTAssertThrowsError(try store.wipeAll())
+        try staleData.write(to: stagedFile, options: .completeFileProtection)
+        let extensionStore = AppGroupRedPacketStore(baseDirectory: tempDir)
+        XCTAssertTrue(extensionStore.listActive(now: 1_020).isEmpty)
+        XCTAssertFalse(extensionStore.withPacketForInsertion(packet, now: 1_020) { _ in
+            XCTFail("A revoked Messages card must never reach the insertion callback")
+        })
+
+        let fresh = StagedRedPacket(
+            id: "new:0",
+            packId: "new",
+            shareUrl: "https://example.invalid/claim#new-synthetic-fixture",
+            mode: "individual",
+            network: "testnet",
+            slotCount: 1,
+            slotIndex: 0,
+            amountDisplay: nil,
+            symbol: nil,
+            memo: nil,
+            hasFeeDust: false,
+            createdAtEpochSec: 1_025,
+            expiresAtEpochSec: 1_125
+        )
+        try extensionStore.stage(fresh, now: 1_025)
+        XCTAssertEqual(extensionStore.listActive(now: 1_030), [fresh])
     }
 
     func testAppGroupStorePersistsPrunesByTtlAndWipesCleanly() throws {

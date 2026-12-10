@@ -65,7 +65,11 @@ public class RedPacketBridgePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("Missing packId")
             return
         }
-        store.removeByPackId(packId)
-        call.resolve(["unstaged": true])
+        do {
+            try store.removeByPackId(packId)
+            call.resolve(["unstaged": true])
+        } catch {
+            call.reject("Failed to remove staged Red Packet")
+        }
     }
 }

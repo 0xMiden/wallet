@@ -54,6 +54,7 @@ public final class AppGroupRedPacketStore {
     public static let defaultTtlSeconds: TimeInterval = 15 * 60
     public static let maxStagedPackets = 20
     private static let storeFileName = "staged_red_packets.json"
+    private static let shelfAuthorizationFileName = "staged_red_packets_active"
 
     private let baseDirectory: URL?
     private let fileManager: FileManager
@@ -63,13 +64,27 @@ public final class AppGroupRedPacketStore {
         self.fileManager = fileManager
     }
 
-    private func storeFileURL() -> URL? {
-        let dir = baseDirectory ?? fileManager.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier)
-        return dir?.appendingPathComponent(Self.storeFileName, isDirectory: false)
+    private func storeFileURL() throws -> URL {
+        guard let dir = baseDirectory ?? fileManager.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return dir.appendingPathComponent(Self.storeFileName, isDirectory: false)
+    }
+
+    private func shelfAuthorizationURL(for url: URL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent(Self.shelfAuthorizationFileName)
+    }
+
+    private func shelfIsAuthorized(at url: URL) -> Bool {
+        (try? Data(contentsOf: shelfAuthorizationURL(for: url))) == Data([1])
+    }
+
+    private func writeShelfAuthorization(_ authorized: Bool, at url: URL) throws {
+        try Data([authorized ? 1 : 0]).write(to: shelfAuthorizationURL(for: url), options: [.atomic, .completeFileProtection])
     }
 
     public func stage(_ packet: StagedRedPacket, now: TimeInterval = Date().timeIntervalSince1970) throws {
-        guard let url = storeFileURL() else { return }
+        let url = try storeFileURL()
         try ensureParentDirectoryExists(for: url)
         try coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
             var existing = readValidUnlocked(from: coordinatedURL, now: now).filter { $0.id != packet.id }
@@ -83,12 +98,15 @@ public final class AppGroupRedPacketStore {
                 try wipeUnlocked(at: coordinatedURL)
             } else {
                 try persistUnlocked(existing, to: coordinatedURL)
+                if !shelfIsAuthorized(at: coordinatedURL) {
+                    try writeShelfAuthorization(true, at: coordinatedURL)
+                }
             }
         }
     }
 
     public func listActive(now: TimeInterval = Date().timeIntervalSince1970) -> [StagedRedPacket] {
-        guard let url = storeFileURL(), fileManager.fileExists(atPath: url.path) else {
+        guard let url = try? storeFileURL(), fileManager.fileExists(atPath: url.path) else {
             return []
         }
 
@@ -98,7 +116,7 @@ public final class AppGroupRedPacketStore {
                 decoded = decodeUnlocked(from: coordinatedURL)
             }
         } catch {
-            decoded = decodeUnlocked(from: url)
+            return []
         }
 
         let valid = decoded.filter { $0.expiresAtEpochSec > now }
@@ -115,29 +133,41 @@ public final class AppGroupRedPacketStore {
         return valid
     }
 
-    func packetForInsertion(
+    func withPacketForInsertion(
         _ packet: StagedRedPacket,
-        now: TimeInterval = Date().timeIntervalSince1970
-    ) -> StagedRedPacket? {
-        listActive(now: now).first { $0 == packet }
-    }
-
-    public func remove(id: String, now: TimeInterval = Date().timeIntervalSince1970) {
-        guard let url = storeFileURL(), fileManager.fileExists(atPath: url.path) else { return }
-        try? coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
-            let remaining = readValidUnlocked(from: coordinatedURL, now: now).filter { $0.id != id }
-            if remaining.isEmpty {
-                try wipeUnlocked(at: coordinatedURL)
-            } else {
-                try persistUnlocked(remaining, to: coordinatedURL)
+        now: TimeInterval? = nil,
+        insert: (StagedRedPacket) -> Void
+    ) -> Bool {
+        guard let url = try? storeFileURL(), fileManager.fileExists(atPath: url.path) else { return false }
+        var inserted = false
+        do {
+            try coordinateRead(at: url) { coordinatedURL in
+                let checkedAt = now ?? Date().timeIntervalSince1970
+                if let current = readValidUnlocked(from: coordinatedURL, now: checkedAt).first(where: { $0 == packet }) {
+                    insert(current)
+                    inserted = true
+                }
             }
+        } catch {
+            return false
         }
+        return inserted
     }
 
-    public func removeByPackId(_ packId: String, now: TimeInterval = Date().timeIntervalSince1970) {
-        guard !packId.isEmpty, let url = storeFileURL(), fileManager.fileExists(atPath: url.path) else { return }
-        try? coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
-            let remaining = readValidUnlocked(from: coordinatedURL, now: now).filter { $0.packId != packId }
+    public func remove(id: String, now: TimeInterval = Date().timeIntervalSince1970) throws {
+        try removeMatching(now: now) { $0.id == id }
+    }
+
+    public func removeByPackId(_ packId: String, now: TimeInterval = Date().timeIntervalSince1970) throws {
+        guard !packId.isEmpty else { return }
+        try removeMatching(now: now) { $0.packId == packId }
+    }
+
+    private func removeMatching(now: TimeInterval, matches: (StagedRedPacket) -> Bool) throws {
+        let url = try storeFileURL()
+        guard fileManager.fileExists(atPath: url.path) else { return }
+        try coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
+            let remaining = readValidUnlocked(from: coordinatedURL, now: now).filter { !matches($0) }
             if remaining.isEmpty {
                 try wipeUnlocked(at: coordinatedURL)
             } else {
@@ -147,10 +177,18 @@ public final class AppGroupRedPacketStore {
     }
 
     public func wipeAll() throws {
-        guard let url = storeFileURL(), fileManager.fileExists(atPath: url.path) else {
+        let url = try storeFileURL()
+        guard fileManager.fileExists(atPath: url.path) || fileManager.fileExists(atPath: shelfAuthorizationURL(for: url).path) else {
             return
         }
-        try coordinateWrite(at: url, options: .forDeleting) { coordinatedURL in
+        try coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
+            // The extension must reject earlier staged cards even if removing the data file fails.
+            do {
+                try writeShelfAuthorization(false, at: coordinatedURL)
+            } catch {
+                try wipeUnlocked(at: coordinatedURL)
+                throw error
+            }
             try wipeUnlocked(at: coordinatedURL)
         }
     }
@@ -201,7 +239,8 @@ public final class AppGroupRedPacketStore {
     }
 
     private func decodeUnlocked(from url: URL) -> [StagedRedPacket] {
-        guard fileManager.fileExists(atPath: url.path),
+        guard shelfIsAuthorized(at: url),
+              fileManager.fileExists(atPath: url.path),
               let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode([StagedRedPacket].self, from: data)
         else {
@@ -222,11 +261,15 @@ public final class AppGroupRedPacketStore {
         if let handle = try? FileHandle(forUpdating: url) {
             let fileSize = (try? fileManager.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 64
             let zeroCount = max(64, min(fileSize, 65_536))
-            handle.seek(toFileOffset: 0)
-            handle.write(Data(repeating: 0, count: zeroCount))
-            handle.truncateFile(atOffset: 0)
-            handle.synchronizeFile()
-            handle.closeFile()
+            defer { try? handle.close() }
+            do {
+                try handle.seek(toOffset: 0)
+                try handle.write(contentsOf: Data(repeating: 0, count: zeroCount))
+                try handle.truncate(atOffset: 0)
+                try handle.synchronize()
+            } catch {
+                // Unlink still invalidates the on-disk entry when zeroing cannot complete.
+            }
         }
         try fileManager.removeItem(at: url)
     }

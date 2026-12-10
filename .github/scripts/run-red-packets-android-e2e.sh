@@ -36,9 +36,11 @@ if [[ "$RECORD_DEMO" == "true" ]]; then
   sleep 1
 fi
 
+TEST_CLASS='com.miden.wallet.RedPacketShareAndClaimTest'
+TEST_METHOD='incomingClaimDeepLinkRendersSealedEnvelopeAndMessengerShareBridge'
 set +e
 OUT=$(adb shell am instrument -w -r \
-  -e class 'com.miden.wallet.RedPacketShareAndClaimTest#incomingClaimDeepLinkRendersSealedEnvelopeAndMessengerShareBridge' \
+  -e class "$TEST_CLASS#$TEST_METHOD" \
   com.miden.wallet.test/androidx.test.runner.AndroidJUnitRunner 2>&1)
 RC=$?
 set -e
@@ -68,3 +70,13 @@ fi
 if [[ "$RC" -ne 0 ]] || grep -qF 'FAILURES!!!' <<< "$OUT" || ! grep -qxF 'OK (1 test)' <<< "$OUT"; then
   exit 1
 fi
+
+awk -v className="$TEST_CLASS" -v methodName="$TEST_METHOD" '
+  /^INSTRUMENTATION_STATUS: class=/ { correctClass = ($0 == "INSTRUMENTATION_STATUS: class=" className) }
+  /^INSTRUMENTATION_STATUS: test=/ { correctMethod = ($0 == "INSTRUMENTATION_STATUS: test=" methodName) }
+  /^INSTRUMENTATION_STATUS_CODE:/ {
+    if ($0 == "INSTRUMENTATION_STATUS_CODE: 0" && correctClass && correctMethod) completed++
+    correctClass = correctMethod = 0
+  }
+  END { exit (completed != 1) }
+' <<< "$OUT"

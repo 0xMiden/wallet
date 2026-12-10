@@ -234,6 +234,25 @@ describe('claim-links Level-1 messenger share engine', () => {
     openSpy.mockRestore();
   });
 
+  it('does not open a delayed Messages share after the shelf is invalidated', async () => {
+    mockIsMobile.mockReturnValue(true);
+    mockIsIOS.mockReturnValue(true);
+    let finishStaging = () => {};
+    mockStagePacket.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishStaging = () => resolve({ staged: true, id: 'pack:0' });
+        })
+    );
+
+    const share = shareRedPacket('imessage', { url: LINK });
+    await clearStagedIMessagePackets();
+    finishStaging();
+
+    await expect(share).resolves.toEqual({ shared: false, method: 'imessage' });
+    expect(mockShareToMessenger).not.toHaveBeenCalled();
+  });
+
   it('stages and clears App Group packets only on iOS and logs fixed diagnostics on failure', async () => {
     mockIsIOS.mockReturnValue(false);
     expect(await stagePacketForIMessage({ url: LINK })).toBe(false);
@@ -255,7 +274,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(warnSpy.mock.calls[0]).toEqual([expect.stringContaining('stagePacketForIMessage failed')]);
 
     mockClearStagedPackets.mockRejectedValueOnce(new Error('wipe err'));
-    await clearStagedIMessagePackets();
+    await expect(clearStagedIMessagePackets()).rejects.toThrow('Could not clear the Messages Red Packet shelf');
 
     mockIsIOS.mockReturnValue(false);
     await unstageIMessagePacket('pack-1');

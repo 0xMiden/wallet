@@ -134,9 +134,9 @@ function removeSessionStorageExcept(keep: readonly string[]): void {
  * from other tabs/contexts" semantic, call `resetStorageDestructive` below.
  */
 export async function clearStorage(clearDb: boolean = true, keep: readonly string[] = PRESERVED_STORAGE_KEYS) {
+  await clearStagedIMessagePackets();
   await clearPlatformKeyValueStorage(keep);
   clearEphemeralClaimSecrets();
-  void clearStagedIMessagePackets();
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
   if (clearDb) {
@@ -186,13 +186,13 @@ export async function resetStorageDestructive({
 }: { keepEndpointOverride?: boolean } = {}) {
   // A reset wallet must not stay on the developer's network choice, so the kept override loses it before anything
   // is wiped: a failure here leaves the wallet as it was, and no later failure can leave the choice behind.
+  await clearStagedIMessagePackets();
   if (keepEndpointOverride) await forgetDeveloperNetworkChoice();
   // The reload after it would hold again the request links Bread held for the wallet it removes. On desktop the
   // key-value clear empties localStorage, and the extension's service worker has none.
   if (isMobile()) localStorage.removeItem(BREAD_CONNECT_QUEUE_KEY);
   discardPendingClaimLinksForWalletReplacement();
   clearEphemeralClaimSecrets();
-  void clearStagedIMessagePackets();
   await clearPlatformKeyValueStorage(keepEndpointOverride ? PRESERVED_STORAGE_KEYS : DEVELOPER_RESET_KEPT_KEYS);
   try {
     await Repo.db.delete();
@@ -237,8 +237,8 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
 }
 
 export async function clearClientStorage(): Promise<void> {
+  await clearStagedIMessagePackets();
   clearEphemeralClaimSecrets();
-  void clearStagedIMessagePackets();
   await runClientStorageCleanup(false, false);
   await Repo.perpsTransfers.clear();
   await Repo.predictionsTransfers.clear();
@@ -252,8 +252,8 @@ export async function clearClientStorage(): Promise<void> {
  * keep them so post-restore UI cleanup never deletes the new vault.
  */
 export async function clearClientStorageAfterRestore(): Promise<void> {
+  await clearStagedIMessagePackets();
   clearEphemeralClaimSecrets();
-  void clearStagedIMessagePackets();
   await runClientStorageCleanup(isDesktop(), true);
   await Repo.claimPackets.clear();
 }

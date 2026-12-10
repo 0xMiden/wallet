@@ -38,24 +38,19 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
         DispatchQueue.main.async {
             switch channel {
             case "imessage":
-                self.openIMessageComposer(call: call, body: body, urlString: urlString)
+                self.openIMessageComposer(call: call, body: body)
             case "telegram":
                 self.openScheme(
                     call: call,
-                    nativeUrlString: self.encodedUrl(
+                    url: self.encodedUrl(
                         "tg://msg_url",
-                        queryItems: [URLQueryItem(name: "url", value: urlString), URLQueryItem(name: "text", value: text)]
-                    ),
-                    fallbackUrlString: self.encodedUrl(
-                        "https://t.me/share/url",
                         queryItems: [URLQueryItem(name: "url", value: urlString), URLQueryItem(name: "text", value: text)]
                     )
                 )
             case "whatsapp":
                 self.openScheme(
                     call: call,
-                    nativeUrlString: self.encodedUrl("whatsapp://send", queryItems: [URLQueryItem(name: "text", value: body)]),
-                    fallbackUrlString: self.encodedUrl("https://wa.me/", queryItems: [URLQueryItem(name: "text", value: body)])
+                    url: self.encodedUrl("whatsapp://send", queryItems: [URLQueryItem(name: "text", value: body)])
                 )
             default:
                 call.reject("Unsupported messenger channel: \(channel)")
@@ -69,7 +64,7 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
         return components.url
     }
 
-    private func openIMessageComposer(call: CAPPluginCall, body: String, urlString: String) {
+    private func openIMessageComposer(call: CAPPluginCall, body: String) {
         if MFMessageComposeViewController.canSendText(), let presenter = bridge?.viewController {
             let composer = MFMessageComposeViewController()
             composer.messageComposeDelegate = self
@@ -79,28 +74,18 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
             return
         }
 
-        openScheme(
-            call: call,
-            nativeUrlString: Self.buildSmsFallbackUrl(body: body),
-            fallbackUrlString: nil
-        )
+        openScheme(call: call, url: Self.buildSmsFallbackUrl(body: body))
     }
 
-    private func openScheme(call: CAPPluginCall, nativeUrlString: URL?, fallbackUrlString: URL?) {
+    private func openScheme(call: CAPPluginCall, url: URL?) {
         let application = UIApplication.shared
-        if let nativeUrl = nativeUrlString, application.canOpenURL(nativeUrl) {
-            application.open(nativeUrl, options: [:]) { opened in
-                call.resolve(["opened": opened])
-            }
+        guard let url, application.canOpenURL(url) else {
+            call.resolve(["opened": false])
             return
         }
-        if let fallbackUrl = fallbackUrlString {
-            application.open(fallbackUrl, options: [:]) { opened in
-                call.resolve(["opened": opened])
-            }
-            return
+        application.open(url, options: [:]) { opened in
+            call.resolve(["opened": opened])
         }
-        call.resolve(["opened": false])
     }
 
     public func messageComposeViewController(

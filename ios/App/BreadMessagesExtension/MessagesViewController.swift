@@ -90,7 +90,11 @@ public final class MessagesViewController: MSMessagesAppViewController {
         super.didStartSending(message, conversation: conversation)
         if let packetId = pendingSendPacketId {
             pendingSendPacketId = nil
-            store.remove(id: packetId)
+            do {
+                try store.remove(id: packetId)
+            } catch {
+                NSLog("Failed to remove sent Red Packet from Messages shelf")
+            }
             stagedPackets = store.listActive()
             rebuildUI(for: conversation)
         }
@@ -448,30 +452,31 @@ public final class MessagesViewController: MSMessagesAppViewController {
         slotsLabel: String
     ) {
         guard let conversation = activeConversation else { return }
-        guard let packet = store.packetForInsertion(stagedPacket) else {
+        let inserted = store.withPacketForInsertion(stagedPacket) { packet in
+            guard let shareUrl = URL(string: packet.shareUrl) else { return }
+
+            let session = conversation.selectedMessage?.session ?? MSSession()
+            let message = MSMessage(session: session)
+            let layout = MSMessageTemplateLayout()
+            layout.image = image
+            layout.caption = String(format: localized("red_packets_caption_prefix"), headline)
+            layout.subcaption = packet.memo ?? slotsLabel
+            layout.trailingCaption = localized("red_packets_trailing_caption")
+            message.layout = layout
+            message.url = shareUrl
+            message.summaryText = String(format: localized("red_packets_summary_prefix"), headline)
+
+            conversation.insert(message) { [weak self] error in
+                guard error == nil else { return }
+                DispatchQueue.main.async {
+                    self?.pendingSendPacketId = packet.id
+                    self?.requestPresentationStyle(.compact)
+                }
+            }
+        }
+        if !inserted {
             stagedPackets = store.listActive()
             rebuildUI(for: conversation)
-            return
-        }
-        guard let shareUrl = URL(string: packet.shareUrl) else { return }
-
-        let session = conversation.selectedMessage?.session ?? MSSession()
-        let message = MSMessage(session: session)
-        let layout = MSMessageTemplateLayout()
-        layout.image = image
-        layout.caption = String(format: localized("red_packets_caption_prefix"), headline)
-        layout.subcaption = packet.memo ?? slotsLabel
-        layout.trailingCaption = localized("red_packets_trailing_caption")
-        message.layout = layout
-        message.url = shareUrl
-        message.summaryText = String(format: localized("red_packets_summary_prefix"), headline)
-
-        conversation.insert(message) { [weak self] error in
-            guard error == nil else { return }
-            DispatchQueue.main.async {
-                self?.pendingSendPacketId = packet.id
-                self?.requestPresentationStyle(.compact)
-            }
         }
     }
 

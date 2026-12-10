@@ -2,8 +2,7 @@ import { Clipboard } from '@capacitor/clipboard';
 import { registerPlugin } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 
-import { openUrlInNewTab } from 'app/env';
-import { isDesktop, isExtension, isIOS, isMobile } from 'lib/platform';
+import { isIOS, isMobile } from 'lib/platform';
 
 import { parseClaimLinkUrl, sanitizeClaimMemo } from './payload';
 import type { ClaimPacketMode } from './types';
@@ -37,6 +36,9 @@ interface RedPacketBridgePlugin {
 const MessengerShare = registerPlugin<MessengerSharePlugin>('MessengerShare');
 const RedPacketBridge = registerPlugin<RedPacketBridgePlugin>('RedPacketBridge');
 
+let shelfGeneration = 0;
+let shelfClearInFlight: Promise<void> | undefined;
+
 export interface RedPacketSharePayload {
   url: string;
   packId?: string;
@@ -52,7 +54,8 @@ const checkIsIOS = (): boolean => typeof isIOS === 'function' && isIOS();
 
 /** Stages a Red Packet summary inside iOS App Group storage (`.completeFileProtection`) for `BreadMessagesExtension`. */
 export async function stagePacketForIMessage(payload: RedPacketSharePayload): Promise<boolean> {
-  if (!checkIsIOS()) return false;
+  if (!checkIsIOS() || shelfClearInFlight) return false;
+  const generation = shelfGeneration;
   try {
     const res = await RedPacketBridge.stagePacket({
       packId: payload.packId,
@@ -62,7 +65,7 @@ export async function stagePacketForIMessage(payload: RedPacketSharePayload): Pr
       symbol: payload.symbol,
       memo: sanitizeClaimMemo(payload.memo)
     });
-    return Boolean(res?.staged);
+    return generation === shelfGeneration && Boolean(res?.staged);
   } catch {
     console.warn('[claim-links] stagePacketForIMessage failed');
     return false;
@@ -72,11 +75,20 @@ export async function stagePacketForIMessage(payload: RedPacketSharePayload): Pr
 /** Wipes App Group staged iMessage Red Packet summaries on wallet lock or reset. */
 export async function clearStagedIMessagePackets(): Promise<void> {
   if (!checkIsIOS()) return;
-  try {
-    await RedPacketBridge.clearStagedPackets();
-  } catch {
-    console.warn('[claim-links] clearStagedIMessagePackets failed');
-  }
+  if (shelfClearInFlight) return shelfClearInFlight;
+  shelfGeneration += 1;
+  const clearing = RedPacketBridge.clearStagedPackets()
+    .then(result => {
+      if (!result?.cleared) throw new Error('Red Packet shelf is still active');
+    })
+    .catch(() => {
+      throw new Error('Could not clear the Messages Red Packet shelf');
+    })
+    .finally(() => {
+      shelfClearInFlight = undefined;
+    });
+  shelfClearInFlight = clearing;
+  return clearing;
 }
 
 /** Unstages a specific pack from iOS App Group storage once all slots are terminal. */
@@ -120,17 +132,6 @@ export function buildRedPacketShareMessage(input: RedPacketSharePayload): string
   const safeMemo = sanitizeClaimMemo(input.memo);
   const memoPart = safeMemo ? ` — "${safeMemo}"` : '';
   return `${header}${memoPart}\nOpen in Bread to claim privately:\n${input.url}`;
-}
-
-export function buildMessengerWebShareUrl(
-  channel: Extract<NativeMessengerChannel, 'telegram' | 'whatsapp'>,
-  url: string,
-  text: string
-): string {
-  if (channel === 'telegram') {
-    return `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
-  }
-  return `https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`;
 }
 
 /** Resolves available Level-1 sharing channels for the current platform. */
@@ -220,30 +221,6 @@ async function copyText(value: string): Promise<boolean> {
   return false;
 }
 
-async function openExternalShareUrl(shareUrl: string): Promise<boolean> {
-  if (typeof isExtension === 'function' && isExtension()) {
-    try {
-      await openUrlInNewTab(shareUrl);
-      return true;
-    } catch {
-      console.warn('[claim-links] openUrlInNewTab failed');
-      return false;
-    }
-  }
-
-  if (typeof isDesktop === 'function' && isDesktop()) {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('plugin:shell|open', { path: shareUrl });
-      return true;
-    } catch {
-      console.warn('[claim-links] tauri shell open failed');
-    }
-  }
-
-  return false;
-}
-
 /**
  * Dispatches Level-1 Red Packet sharing to iMessage (iOS), Telegram, WhatsApp, Signal,
  * System Share Sheet, or Copy Clipboard. Logs contain only fixed diagnostics.
@@ -276,7 +253,10 @@ export async function shareRedPacket(
 
   if (channel === 'imessage' || channel === 'telegram' || channel === 'whatsapp' || channel === 'signal') {
     if (channel === 'imessage') {
+      if (shelfClearInFlight) return { shared: false, method: 'imessage' };
+      const generation = shelfGeneration;
       await stagePacketForIMessage(payload);
+      if (generation !== shelfGeneration) return { shared: false, method: 'imessage' };
     }
     if (isMobile() && !(channel === 'signal' && checkIsIOS())) {
       try {
@@ -293,16 +273,12 @@ export async function shareRedPacket(
       }
     }
 
-    if (channel === 'telegram' || channel === 'whatsapp') {
-      if (await openExternalShareUrl(buildMessengerWebShareUrl(channel, payload.url, memoCaption))) {
-        return { shared: true, method: channel };
-      }
-    }
-
-    if (channel === 'signal') {
+    if (channel !== 'imessage') {
       const nativeStatus = await tryNativeShareSheet(caption, memoCaption, payload.url);
-      if (nativeStatus === 'shared') return { shared: true, method: 'signal' };
-      if (nativeStatus === 'cancelled') return { shared: false, method: 'signal' };
+      if (nativeStatus === 'shared') {
+        return { shared: true, method: channel === 'signal' ? 'signal' : 'system-fallback' };
+      }
+      if (nativeStatus === 'cancelled') return { shared: false, method: channel };
     }
 
     const navStatus = await tryNavigatorShare(caption, fullMessage, payload.url);

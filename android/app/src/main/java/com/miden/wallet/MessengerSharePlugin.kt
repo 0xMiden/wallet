@@ -2,7 +2,6 @@ package com.miden.wallet
 
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
@@ -39,18 +38,6 @@ class MessengerSharePlugin : Plugin() {
             }
             if (targeted.resolveActivity(pm) != null) {
                 context.startActivity(targeted)
-                call.resolve(JSObject().put("opened", true))
-                return
-            }
-        }
-
-        val fallbackUrl = MessengerShareLogic.buildWebFallbackUrl(channel, url, text)
-        if (fallbackUrl != null) {
-            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (browserIntent.resolveActivity(pm) != null) {
-                context.startActivity(browserIntent)
                 call.resolve(JSObject().put("opened", true))
                 return
             }

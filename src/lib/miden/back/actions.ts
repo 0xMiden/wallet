@@ -667,12 +667,12 @@ export async function lockForResetInTurn() {
     // Synchronous fire-and-forget Perps teardown; never await inside WASM lock.
     onPerpsLock();
     clearEphemeralClaimSecrets();
-    void clearStagedIMessagePackets().catch(() => {});
     locked();
     // Only the vault being locked gives up its insert-key sink; one an unlock in
     // flight just installed stays (#878).
     vault?.retire();
   });
+  await clearStagedIMessagePackets();
 }
 
 export function unlock(password?: string) {
