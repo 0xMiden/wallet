@@ -51,6 +51,61 @@ const DELIVERY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const CRON_LEASE_MS = 55_000;
 const ACTIVE_RULES_BATCH_LIMIT = 500;
 const PUSH_DISPATCH_CONCURRENCY = 8;
+const SPOT_FETCH_CONCURRENCY = 6;
+
+interface BinanceTickerEntry {
+  symbol?: string;
+  lastPrice?: string;
+  priceChangePercent?: string;
+}
+
+function ingestBinanceSpotPayload(
+  target: Record<string, { price: number; pct24h?: number }>,
+  payload: unknown
+): void {
+  const list = (Array.isArray(payload) ? payload : payload && typeof payload === 'object' ? [payload] : []) as BinanceTickerEntry[];
+  for (const entry of list) {
+    const base = String(entry.symbol ?? '').replace(/USDT$/, '');
+    const price = Number(entry.lastPrice);
+    const pct24h = Number(entry.priceChangePercent);
+    if (base && Number.isFinite(price) && price > 0) {
+      target[base] = { price, ...(Number.isFinite(pct24h) ? { pct24h } : {}) };
+    }
+  }
+}
+
+function ingestKrakenSpotPayload(
+  target: Record<string, { price: number; pct24h?: number }>,
+  body: { error?: unknown[]; result?: Record<string, { c?: [string, string]; o?: string }> },
+  symbols: readonly string[]
+): void {
+  if (!body.result || typeof body.result !== 'object') return;
+  for (const sym of symbols) {
+    const krakenSym = sym === 'BTC' ? 'XBT' : sym;
+    const entry =
+      body.result[`${krakenSym}USD`] ??
+      body.result[`X${krakenSym}ZUSD`] ??
+      Object.entries(body.result).find(([k]) => k.includes(krakenSym))?.[1];
+    const last = Number(entry?.c?.[0]);
+    const open = Number(entry?.o);
+    if (Number.isFinite(last) && last > 0) {
+      const pct24h = Number.isFinite(open) && open > 0 ? ((last - open) / open) * 100 : undefined;
+      target[sym] = { price: last, ...(pct24h !== undefined ? { pct24h } : {}) };
+    }
+  }
+}
+
+async function runBoundedPool<T>(items: readonly T[], concurrency: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let idx = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (idx < items.length) {
+        const item = items[idx++]!;
+        await fn(item);
+      }
+    })
+  );
+}
 
 function hyperliquidInfoUrl(network: string): string {
   return network === 'testnet' ? 'https://api.hyperliquid-testnet.xyz/info' : 'https://api.hyperliquid.xyz/info';
@@ -171,56 +226,80 @@ export async function resolveCronMarketData(
   const out: MarketEvalOverrides = {};
 
   if (spotSymbols.size > 0) {
-    let resolvedSpot = false;
+    const allSpotSymbols = [...spotSymbols];
+    const spotPrices: Record<string, { price: number; pct24h?: number }> = {};
+    let binanceBatchSucceeded = false;
+
     try {
-      const pairs = [...spotSymbols].map(s => `${s}USDT`);
+      const pairs = allSpotSymbols.map(s => `${s}USDT`);
       const res = await boundedFetch(
         fetchImpl,
         `${BINANCE_VISION_API}?symbols=${encodeURIComponent(JSON.stringify(pairs))}`
       );
       if (res.ok) {
-        const list = (await res.json()) as Array<{ symbol?: string; lastPrice?: string; priceChangePercent?: string }>;
-        out.spotPrices = {};
-        for (const entry of list) {
-          const base = String(entry.symbol ?? '').replace(/USDT$/, '');
-          const price = Number(entry.lastPrice);
-          const pct24h = Number(entry.priceChangePercent);
-          if (base && Number.isFinite(price) && price > 0) {
-            out.spotPrices[base] = { price, ...(Number.isFinite(pct24h) ? { pct24h } : {}) };
-          }
-        }
-        resolvedSpot = Object.keys(out.spotPrices).length > 0;
+        ingestBinanceSpotPayload(spotPrices, await res.json());
+        binanceBatchSucceeded = true;
       }
     } catch {
-      // Fall back to Kraken below
+      // Fall back to isolated per-symbol Binance lookups below
     }
 
-    if (!resolvedSpot) {
+    if (!binanceBatchSucceeded && allSpotSymbols.length > 1) {
+      await runBoundedPool(allSpotSymbols, SPOT_FETCH_CONCURRENCY, async sym => {
+        try {
+          const res = await boundedFetch(fetchImpl, `${BINANCE_VISION_API}?symbol=${encodeURIComponent(`${sym}USDT`)}`);
+          if (res.ok) {
+            ingestBinanceSpotPayload(spotPrices, await res.json());
+          }
+        } catch {
+          // Skip unlisted or failing individual symbol without affecting other symbols
+        }
+      });
+    }
+
+    const missingAfterBinance = allSpotSymbols.filter(sym => !spotPrices[sym]);
+    if (missingAfterBinance.length > 0) {
+      let krakenBatchSucceeded = false;
       try {
-        const krakenPairs = [...spotSymbols].map(s => `${s === 'BTC' ? 'XBT' : s}USD`).join(',');
+        const krakenPairs = missingAfterBinance.map(s => `${s === 'BTC' ? 'XBT' : s}USD`).join(',');
         const res = await boundedFetch(fetchImpl, `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(krakenPairs)}`);
         if (res.ok) {
           const body = (await res.json()) as {
+            error?: unknown[];
             result?: Record<string, { c?: [string, string]; o?: string }>;
           };
-          out.spotPrices = out.spotPrices ?? {};
-          for (const sym of spotSymbols) {
-            const krakenKey = `${sym === 'BTC' ? 'XBT' : sym}USD`;
-            const entry =
-              body.result?.[krakenKey] ??
-              body.result?.[`X${sym === 'BTC' ? 'BT' : sym}ZUSD`] ??
-              Object.entries(body.result ?? {}).find(([k]) => k.includes(sym === 'BTC' ? 'XBT' : sym))?.[1];
-            const last = Number(entry?.c?.[0]);
-            const open = Number(entry?.o);
-            if (Number.isFinite(last) && last > 0) {
-              const pct24h = Number.isFinite(open) && open > 0 ? ((last - open) / open) * 100 : undefined;
-              out.spotPrices[sym] = { price: last, ...(pct24h !== undefined ? { pct24h } : {}) };
-            }
+          if (!Array.isArray(body.error) || body.error.length === 0) {
+            ingestKrakenSpotPayload(spotPrices, body, missingAfterBinance);
+            krakenBatchSucceeded = true;
           }
         }
       } catch {
-        // Non-fatal spot fallback failure
+        // Fall back to isolated per-symbol Kraken lookups below
       }
+
+      if (!krakenBatchSucceeded && missingAfterBinance.length > 1) {
+        await runBoundedPool(missingAfterBinance, SPOT_FETCH_CONCURRENCY, async sym => {
+          try {
+            const pair = `${sym === 'BTC' ? 'XBT' : sym}USD`;
+            const res = await boundedFetch(fetchImpl, `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(pair)}`);
+            if (res.ok) {
+              const body = (await res.json()) as {
+                error?: unknown[];
+                result?: Record<string, { c?: [string, string]; o?: string }>;
+              };
+              if (!Array.isArray(body.error) || body.error.length === 0) {
+                ingestKrakenSpotPayload(spotPrices, body, [sym]);
+              }
+            }
+          } catch {
+            // Skip unlisted or failing individual Kraken pair
+          }
+        });
+      }
+    }
+
+    if (Object.keys(spotPrices).length > 0) {
+      out.spotPrices = spotPrices;
     }
   }
 

@@ -1654,4 +1654,168 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       .all(auth.profileId) as Array<{ rule_id: string }>;
     expect(remaining.map(r => r.rule_id)).toEqual(['r_dev_b_1', 'watch_prs_mainnet_devB']);
   });
+
+  it('isolates unlisted spot symbols so one tenant cannot poison Binance/Kraken batches for BTC/ETH rules', async () => {
+    const idA = makeIdentity(102);
+    const idB = makeIdentity(103);
+    const authA = await loginAs(idA);
+    const authB = await loginAs(idB);
+    const devA = makeDeviceE2eeKeyPair();
+    const devB = makeDeviceE2eeKeyPair();
+
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_spot_iso_a',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devA.publicKeyB64Url,
+        pushToken: VALID_APNS_TOKEN_A
+      },
+      authA.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_spot_iso_b',
+        platform: 'ios',
+        privacyMode: 'private',
+        e2eePublicKey: devB.publicKeyB64Url
+      },
+      authB.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_spot_iso_a',
+        rules: [
+          {
+            id: 'r_spot_iso_btc',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      authA.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        rules: [
+          {
+            id: 'r_spot_iso_miden',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'MIDEN', direction: 'above', targetPrice: '2' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      authB.accessToken
+    );
+
+    const poisonedFetch = (async (input: RequestInfo | URL) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes('binance.vision')) {
+        if (url.includes('MIDENUSDT') || url.includes('INVALIDSYMUSDT')) {
+          return new Response(JSON.stringify({ code: -1121, msg: 'Invalid symbol.' }), { status: 400 });
+        }
+        if (url.includes('BTCUSDT')) {
+          return new Response(
+            JSON.stringify({ symbol: 'BTCUSDT', lastPrice: '92000', priceChangePercent: '3.2' }),
+            { status: 200 }
+          );
+        }
+        return new Response('[]', { status: 200 });
+      }
+      if (url.includes('api.kraken.com')) {
+        if (url.includes('MIDENUSD') || url.includes('INVALIDSYMUSD')) {
+          return new Response(JSON.stringify({ error: ['EQuery:Unknown asset pair'] }), { status: 200 });
+        }
+        if (url.includes('XBTUSD')) {
+          return new Response(
+            JSON.stringify({ error: [], result: { XXBTZUSD: { c: ['92000', '1'], o: '90000' } } }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ error: [], result: {} }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    apnsCalls.length = 0;
+    const res1 = await evaluateActiveRules(d1, env, undefined, nowMs + 60_000, transports, poisonedFetch);
+    expect(res1.triggered).toBe(1);
+    expect(apnsCalls.some(c => c.body.ruleId === 'r_spot_iso_btc')).toBe(true);
+
+    // Also verify Kraken per-symbol isolation when Binance returns 451 and Kraken batch returns error: [...]
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'dev_spot_iso_a',
+        rules: [
+          {
+            id: 'r_spot_iso_eth',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'ETH', direction: 'above', targetPrice: '3000' },
+            updatedAt: nowMs + 70_000
+          }
+        ]
+      },
+      authA.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        rules: [
+          {
+            id: 'r_spot_iso_bad',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'INVALIDSYM', direction: 'above', targetPrice: '1' },
+            updatedAt: nowMs + 70_000
+          }
+        ]
+      },
+      authB.accessToken
+    );
+    const krakenPoisonedFetch = (async (input: RequestInfo | URL) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes('binance.vision')) return new Response('blocked', { status: 451 });
+      if (url.includes('api.kraken.com')) {
+        if (url.includes('INVALIDSYMUSD') || url.includes('MIDENUSD')) {
+          return new Response(JSON.stringify({ error: ['EQuery:Unknown asset pair'] }), { status: 200 });
+        }
+        if (url.includes('ETHUSD')) {
+          return new Response(
+            JSON.stringify({ error: [], result: { XETHZUSD: { c: ['3500', '1'], o: '3200' } } }),
+            { status: 200 }
+          );
+        }
+      }
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    apnsCalls.length = 0;
+    const res2 = await evaluateActiveRules(d1, env, undefined, nowMs + 120_000, transports, krakenPoisonedFetch);
+    expect(res2.triggered).toBe(1);
+    expect(apnsCalls.some(c => c.body.ruleId === 'r_spot_iso_eth')).toBe(true);
+  });
 });
