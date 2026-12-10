@@ -115,6 +115,13 @@ public final class AppGroupRedPacketStore {
         return valid
     }
 
+    func packetForInsertion(
+        _ packet: StagedRedPacket,
+        now _: TimeInterval = Date().timeIntervalSince1970
+    ) -> StagedRedPacket? {
+        packet
+    }
+
     public func remove(id: String, now: TimeInterval = Date().timeIntervalSince1970) {
         guard let url = storeFileURL(), fileManager.fileExists(atPath: url.path) else { return }
         try? coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in

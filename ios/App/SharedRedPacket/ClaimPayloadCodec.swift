@@ -33,6 +33,10 @@ public struct DecodedClaimPayload: Equatable {
     public let previewDecimals: Int?
     public let memo: String?
 
+    func handoffURLs(selectedMessageURL: URL) -> [URL] {
+        [URL(string: canonicalUrl), URL(string: appClaimUrl), selectedMessageURL].compactMap { $0 }
+    }
+
     public var formattedHeadline: String? {
         guard let symbol = previewSymbol, let decimals = previewDecimals else { return nil }
         return "\(ClaimPayloadCodec.formatAmount(totalAmount, decimals: decimals)) \(symbol)"

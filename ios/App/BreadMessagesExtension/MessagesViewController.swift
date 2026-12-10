@@ -316,11 +316,7 @@ public final class MessagesViewController: MSMessagesAppViewController {
         config.baseBackgroundColor = Self.accentCrimson
         config.cornerStyle = .capsule
 
-        let candidateUrls = [
-            URL(string: parsed.canonicalUrl),
-            URL(string: parsed.appClaimUrl),
-            url,
-        ].compactMap { $0 }
+        let candidateUrls = parsed.handoffURLs(selectedMessageURL: url)
 
         let openBtn = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             self?.openHostApp(urls: candidateUrls, fallbackCopyText: parsed.canonicalUrl, feedbackStack: feedbackStack)
@@ -446,12 +442,13 @@ public final class MessagesViewController: MSMessagesAppViewController {
     }
 
     private func insertRedPacketMessage(
-        packet: StagedRedPacket,
+        packet stagedPacket: StagedRedPacket,
         image: UIImage,
         headline: String,
         slotsLabel: String
     ) {
         guard let conversation = activeConversation,
+              let packet = store.packetForInsertion(stagedPacket),
               let shareUrl = URL(string: packet.shareUrl)
         else {
             return
