@@ -13,6 +13,7 @@ type Field =
   | 'boolean'
   | 'decimal'
   | 'identifier'
+  | 'noteId'
   | { literal: string }
   | { fields: Shape; required?: readonly string[] }
   | { list: Field }
@@ -137,6 +138,7 @@ const receiptFields: Record<ITransactionType, Shape> = {
   },
   execute: {},
   consume: {
+    claimPacketReclaimSettlement: fields({ packId: 'string', noteIds: list('noteId') }, ['packId', 'noteIds']),
     swapOrderTxId: 'string',
     swapSettleKind: 'string',
     // What each payback of the claim paid. A device that did not place the order has no lineage, so these amounts
@@ -274,6 +276,8 @@ function readField(field: Field, value: ReceiptInput | undefined): ReceiptValue 
         return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
       case 'identifier':
         return typeof value === 'string' || typeof value === 'bigint' ? value.toString() : undefined;
+      case 'noteId':
+        return typeof value === 'string' && NOTE_ID_KEY.test(value) ? value.toLowerCase() : undefined;
       case 'boolean':
         return typeof value === 'boolean' ? value : undefined;
       case 'string':

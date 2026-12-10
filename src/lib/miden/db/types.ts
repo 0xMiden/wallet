@@ -992,6 +992,8 @@ export interface IConsumeClaimPacketExtraInputs {
   claimPacketClaim?: IConsumeClaimPacketLink;
   /** Batch sender reclaim of multiple unclaimed expired Red Packet slots. */
   claimPacketReclaimSlots?: IConsumeClaimPacketLink[];
+  /** Reclaim inputs confirmed by the executed transaction, carried in encrypted history. */
+  claimPacketReclaimSettlement?: { packId: string; noteIds: string[] };
 }
 
 export type IConsumeExtraInputs = Partial<IConsumeBridgeInExtraInputs> &

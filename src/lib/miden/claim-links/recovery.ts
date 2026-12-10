@@ -1,6 +1,6 @@
 import { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 
-import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import { type IConsumeClaimPacketExtraInputs, type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
 import { checkPacketSlotStatuses } from './transport';
@@ -77,7 +77,9 @@ export async function restoreClaimPacketsFromHistoryTransactions(): Promise<void
       }))
     };
 
-    await Repo.claimPackets.put(restored);
+    await Repo.db.transaction('rw', Repo.claimPackets, async () => {
+      if (!(await Repo.claimPackets.get(restored.packId))) await Repo.claimPackets.add(restored);
+    });
     existingPackIds.add(header.packId);
   }
 }
@@ -95,11 +97,11 @@ export async function syncClaimPacketStatuses(options?: {
   if (packets.length === 0) return [];
 
   const updatedRecords: IClaimPacketRecord[] = [];
+  let reclaimTxs: ITransaction[] | undefined;
   const rpcClient = options?.rpcClient;
   const currentBlock = options?.currentBlockHeight ?? 0;
 
   for (const packet of packets) {
-    let changed = false;
     let nextSlots: IClaimPacketSlotRecord[] = packet.slots;
 
     // 1. Check transaction lifecycle status for pending sent packets.
@@ -107,7 +109,6 @@ export async function syncClaimPacketStatuses(options?: {
       const txRow = await Repo.transactions.where({ id: packet.txId }).first();
       if (txRow?.status === ITransactionStatus.Completed && packet.slots.some(s => s.status === 'pending')) {
         nextSlots = nextSlots.map(s => (s.status === 'pending' ? { ...s, status: 'unclaimed' } : s));
-        changed = true;
       } else if (
         txRow?.status === ITransactionStatus.Failed &&
         packet.slots.some(s => s.status === 'pending' || s.status === 'unclaimed')
@@ -115,86 +116,84 @@ export async function syncClaimPacketStatuses(options?: {
         nextSlots = nextSlots.map(s =>
           s.status === 'pending' || s.status === 'unclaimed' ? { ...s, status: 'expired' } : s
         );
-        changed = true;
       }
     }
 
-    // 2. Check on-chain nullifier commitments when RPC client is available.
     const activeSlots = nextSlots.filter(s => s.status === 'unclaimed' || s.status === 'expired');
-    if (rpcClient && activeSlots.length > 0) {
-      const statuses = await checkPacketSlotStatuses({
-        slots: activeSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifier })),
-        createdAtBlock: packet.createdAtBlock,
-        rpcClient
-      });
+    const statuses =
+      rpcClient && activeSlots.length > 0
+        ? await checkPacketSlotStatuses({
+            slots: activeSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifier })),
+            createdAtBlock: packet.createdAtBlock,
+            rpcClient
+          })
+        : undefined;
 
-      const reclaimedNoteIds = new Set<string>();
-      if (packet.role === 'sent') {
-        const reclaimLinksForTx = (t: ITransaction) =>
-          t.type === 'consume'
-            ? [
-                ...(t.extraInputs?.claimPacketReclaimSlots ?? []),
-                ...(t.extraInputs?.claimPacketClaim ? [t.extraInputs.claimPacketClaim] : [])
-              ]
-            : [];
-        const reclaimTxs = await Repo.transactions
-          .filter(
-            t =>
-              t.type === 'consume' &&
-              t.status === ITransactionStatus.Completed &&
-              reclaimLinksForTx(t).some(s => s.packId === packet.packId && s.isReclaim === true)
-          )
-          .toArray();
-        for (const tx of reclaimTxs) {
-          for (const slotLink of reclaimLinksForTx(tx)) {
-            if (slotLink.packId === packet.packId && slotLink.isReclaim === true) {
-              reclaimedNoteIds.add(slotLink.noteId.toLowerCase());
-            }
-          }
+    const reclaims = new Map<string, { txId: string; claimedAt: number }>();
+    if (
+      packet.role === 'sent' &&
+      nextSlots.some(slot => slot.status !== 'reclaimed' && (slot.status !== 'claimed' || slot.txId === undefined))
+    ) {
+      reclaimTxs ??= await Repo.transactions
+        .where({ type: 'consume' })
+        .filter(
+          row =>
+            row.status === ITransactionStatus.Completed && row.extraInputs?.claimPacketReclaimSettlement !== undefined
+        )
+        .toArray();
+      for (const tx of reclaimTxs) {
+        const settlement: IConsumeClaimPacketExtraInputs['claimPacketReclaimSettlement'] =
+          tx.extraInputs?.claimPacketReclaimSettlement;
+        if (settlement?.packId !== packet.packId) continue;
+        for (const noteId of settlement.noteIds) {
+          reclaims.set(noteId.toLowerCase(), {
+            txId: tx.transactionId ?? tx.id,
+            claimedAt: tx.completedAt === undefined ? Date.now() : tx.completedAt * 1000
+          });
         }
       }
-
-      nextSlots = nextSlots.map(slot => {
-        const check = statuses.get(slot.noteId.toLowerCase());
-        if (check?.isSpent && slot.status !== 'claimed' && slot.status !== 'reclaimed') {
-          changed = true;
-          return {
-            ...slot,
-            status: reclaimedNoteIds.has(slot.noteId.toLowerCase()) ? 'reclaimed' : 'claimed',
-            claimedAt: Date.now()
-          };
-        }
-        if (
-          !check?.isSpent &&
-          slot.status === 'unclaimed' &&
-          packet.reclaimHeight > 0 &&
-          currentBlock >= packet.reclaimHeight
-        ) {
-          changed = true;
-          return { ...slot, status: 'expired' };
-        }
-        return slot;
-      });
-    } else if (
-      packet.reclaimHeight > 0 &&
-      currentBlock >= packet.reclaimHeight &&
-      nextSlots.some(s => s.status === 'unclaimed')
-    ) {
-      changed = true;
-      nextSlots = nextSlots.map(s => (s.status === 'unclaimed' ? { ...s, status: 'expired' } : s));
     }
 
-    if (changed) {
-      const updated: IClaimPacketRecord = {
-        ...packet,
-        slots: nextSlots,
-        updatedAt: Date.now()
-      };
-      await Repo.claimPackets.put(updated);
-      updatedRecords.push(updated);
-    } else {
-      updatedRecords.push(packet);
-    }
+    nextSlots = nextSlots.map(slot => {
+      const noteId = slot.noteId.toLowerCase();
+      const reclaim = reclaims.get(noteId);
+      if (slot.status === 'reclaimed' || (slot.status === 'claimed' && slot.txId !== undefined)) return slot;
+      if (reclaim) return { ...slot, ...reclaim, status: 'reclaimed' };
+      if (statuses?.get(noteId)?.isSpent && slot.status !== 'claimed') {
+        return { ...slot, status: 'claimed', claimedAt: Date.now() };
+      }
+      if (slot.status === 'unclaimed' && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight) {
+        return { ...slot, status: 'expired' };
+      }
+      return slot;
+    });
+
+    const originals = new Map(packet.slots.map(slot => [slot.noteId, slot]));
+    const changes = new Map(
+      nextSlots.filter(slot => originals.get(slot.noteId) !== slot).map(slot => [slot.noteId, slot])
+    );
+    const refreshed = changes.size
+      ? await Repo.db.transaction('rw', Repo.claimPackets, async () => {
+          const latest = await Repo.claimPackets.get(packet.packId);
+          if (!latest || latest.role !== packet.role || latest.network !== packet.network) return latest;
+          const slots = latest.slots.map(slot => {
+            const original = originals.get(slot.noteId);
+            const change = changes.get(slot.noteId);
+            if (!original || !change) return slot;
+            const agrees =
+              slot.status === original.status && slot.txId === original.txId && slot.claimedAt === original.claimedAt;
+            const confirmedReclaim =
+              change.status === 'reclaimed' && slot.status === 'claimed' && slot.txId === undefined;
+            if (!agrees && !confirmedReclaim) return slot;
+            return { ...slot, status: change.status, claimedAt: change.claimedAt, txId: change.txId };
+          });
+          if (slots.every((slot, index) => slot === latest.slots[index])) return latest;
+          const updated = { ...latest, slots, updatedAt: Date.now() };
+          await Repo.claimPackets.put(updated);
+          return updated;
+        })
+      : await Repo.claimPackets.get(packet.packId);
+    if (refreshed) updatedRecords.push(refreshed);
   }
 
   return updatedRecords;

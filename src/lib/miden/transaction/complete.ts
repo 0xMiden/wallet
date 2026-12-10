@@ -404,12 +404,19 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
           ? [dbTransaction.extraInputs.claimPacketClaim as IConsumeClaimPacketLink]
           : undefined))
       : undefined;
-  if (claimPacketSlots && claimPacketSlots.length > 0) {
-    const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
-    displayMessage = isReclaim ? 'Red Packet reclaimed' : 'Red Packet claimed';
+  const packetReclaim = Boolean(claimPacketSlots?.length && claimPacketSlots.every(slot => slot.isReclaim === true));
+  if (claimPacketSlots?.length) {
+    displayMessage = packetReclaim ? 'Red Packet reclaimed' : 'Red Packet claimed';
   }
   const secondaryAccountId = reclaimed ? undefined : sender;
   const { resultBytes, deliveries } = await withCompletionStep('result_serialize', async () => keptOrThrow(bytes));
+  const landedNoteIds = packetReclaim
+    ? new Set(keptValue(deliveries)?.map(note => note.id.toLowerCase()) ?? [])
+    : undefined;
+  const settledPacketSlots = landedNoteIds
+    ? claimPacketSlots?.filter(slot => landedNoteIds.has(slot.noteId.toLowerCase()))
+    : claimPacketSlots;
+  const reclaimedSlot = packetReclaim ? settledPacketSlots?.[0] : undefined;
   // A GC purchase consumed the whole sale note, but received only what its fill bought; the rest went back out as
   // the remainder note. The row keeps the amount the fill was quoted at, which the PSWAP script's arithmetic fixes.
   const gcPurchase = dbTransaction?.type === 'consume' ? dbTransaction.extraInputs?.gcPurchase : undefined;
@@ -430,18 +437,26 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
       ...received,
       noteType: uniformNoteType,
       completedAt: Math.floor(Date.now() / 1000), // Convert to seconds.
+      ...(reclaimedSlot && {
+        extraInputs: {
+          ...dbTransaction?.extraInputs,
+          claimPacketReclaimSettlement: {
+            packId: reclaimedSlot.packId,
+            noteIds: [...new Set(settledPacketSlots?.map(slot => slot.noteId.toLowerCase()))]
+          }
+        }
+      }),
       resultBytes
     })
   );
 
   // Sync ClaimPackets store and purge any ephemeral claim secret once settled.
-  if (claimPacketSlots && claimPacketSlots.length > 0) {
-    deleteEphemeralClaimSecret(id);
-    const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
+  if (claimPacketSlots?.length) deleteEphemeralClaimSecret(id);
+  if (settledPacketSlots?.length) {
     await syncClaimPacketSlotRecords({
       localTxId: id,
-      claimPacketSlots,
-      targetStatus: isReclaim ? 'reclaimed' : 'claimed',
+      claimPacketSlots: settledPacketSlots,
+      targetStatus: packetReclaim ? 'reclaimed' : 'claimed',
       recordedTxId: transactionId
     });
   }
@@ -1232,17 +1247,19 @@ export const completeSendTransaction = async (tx: SendTransaction, result: Trans
     resultBytes: keptValue(landed.resultBytes) ?? result.serialize()
   });
 
-  if (tx.extraInputs?.claimPacket?.packId) {
+  const packId = tx.extraInputs?.claimPacket?.packId;
+  if (packId) {
     try {
-      const packet = await Repo.claimPackets.get(tx.extraInputs.claimPacket.packId);
-      if (packet) {
+      await Repo.db.transaction('rw', Repo.claimPackets, async () => {
+        const packet = await Repo.claimPackets.get(packId);
+        if (!packet) return;
         await Repo.claimPackets.put({
           ...packet,
           txId: landedId(),
           updatedAt: Date.now(),
           slots: packet.slots.map(slot => (slot.status === 'pending' ? { ...slot, status: 'unclaimed' } : slot))
         });
-      }
+      });
     } catch {
       // Non-fatal UI sync update
     }
