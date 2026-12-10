@@ -1,3 +1,5 @@
+import Capacitor
+import UIKit
 import XCTest
 import UserNotifications
 @testable import App
@@ -162,6 +164,74 @@ final class PushAlertsLogicTests: XCTestCase {
         // Fresh store instance reads persisted UserDefaults across process termination
         XCTAssertEqual(readerStore.drainAll(), [event])
         XCTAssertTrue(readerStore.drainAll().isEmpty)
+    }
+
+    @MainActor
+    func testAlertIngressKeepsBridgeListenerOrderAndDrainsEachActionOnce() async throws {
+        let controller = try XCTUnwrap(UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .compactMap { $0.rootViewController as? AppViewController }
+            .first)
+        let bridge = try XCTUnwrap(controller.bridge as? CapacitorBridge)
+        let plugin = try XCTUnwrap(bridge.plugin(withName: "PushAlerts") as? PushAlertsPlugin)
+        let firstAttached = expectation(description: "first alert listener attached")
+        let nextAttached = expectation(description: "next alert listener attached")
+        let checked = expectation(description: "live alert actions and explicit drain checked")
+        var first: [String] = []
+        var next: [String] = []
+
+        let firstCall = try XCTUnwrap(CAPPluginCall(callbackId: UUID().uuidString, methodName: "addListener",
+            options: ["eventName": "alertAction"], success: { result, _ in
+                first.append(result?.data?["notificationId"] as? String ?? "missing")
+            }, error: { _ in XCTFail("The first alert listener must succeed") }))
+        let nextCall = try XCTUnwrap(CAPPluginCall(callbackId: UUID().uuidString, methodName: "addListener",
+            options: ["eventName": "alertAction"], success: { result, _ in
+                next.append(result?.data?["notificationId"] as? String ?? "missing")
+            }, error: { _ in XCTFail("The next alert listener must succeed") }))
+        let removeCall = try XCTUnwrap(CAPPluginCall(callbackId: UUID().uuidString, methodName: "removeAllListeners",
+            options: [:], success: { _, _ in }, error: { _ in XCTFail("Alert listener removal must succeed") }))
+        let consumeCall = try XCTUnwrap(CAPPluginCall(callbackId: UUID().uuidString, methodName: "consumePendingAction",
+            options: [:], success: { result, _ in
+                XCTAssertEqual((result?.data?["actions"] as? [[String: Any]])?.count, 0)
+            }, error: { _ in XCTFail("The explicit drain must succeed") }))
+
+        func submit(_ id: String) {
+            plugin.dispatchOrBufferAction(PushAlertsActionEvent(
+                type: "navigate", route: "/alerts", alertId: nil, ruleId: nil, category: nil, notificationId: id
+            ))
+        }
+
+        bridge.dispatchQueue.async {
+            plugin.addListener(firstCall)
+            firstAttached.fulfill()
+        }
+        await fulfillment(of: [firstAttached], timeout: 5)
+
+        let releaseReset = DispatchSemaphore(value: 0)
+        bridge.dispatchQueue.async {
+            guard releaseReset.wait(timeout: .now() + 5) == .success else {
+                return XCTFail("The test must submit the action before releasing listener removal")
+            }
+            plugin.removeAllListeners(removeCall)
+        }
+        submit("during_reset")
+        bridge.dispatchQueue.async {
+            plugin.addListener(nextCall)
+            nextAttached.fulfill()
+        }
+        releaseReset.signal()
+        await fulfillment(of: [nextAttached], timeout: 5)
+
+        for id in 1...20 { submit("live_\(id)") }
+        bridge.dispatchQueue.async {
+            XCTAssertTrue(first.isEmpty, "An alert action reached the removed listener")
+            XCTAssertEqual(next, ["during_reset"] + (1...20).map { "live_\($0)" })
+            plugin.consumePendingAction(consumeCall)
+            plugin.removeAllListeners(removeCall)
+            checked.fulfill()
+        }
+        await fulfillment(of: [checked], timeout: 5)
     }
 
     func testExtractActionPayloadHandlesLegacyCapExtraColdStartNote() {
