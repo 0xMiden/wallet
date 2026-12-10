@@ -163,13 +163,27 @@ function usePerpsRuntimeInternal({
     usePerpsStore.getState().setCloseOnly(closeOnly);
   }, [closeOnly]);
 
+  const runtimeEpochRef = useRef(0);
+  const snapshotSeqByBurnerRef = useRef<Map<number, number>>(new Map());
+  useEffect(() => {
+    const seqMap = snapshotSeqByBurnerRef.current;
+    return () => {
+      runtimeEpochRef.current += 1;
+      seqMap.clear();
+    };
+  }, [accountPublicKey, infoClient, publicOnly]);
+
   const refreshSnapshot = useCallback(
     async (burnerIndex?: number) => {
       if (publicOnly || !infoClient || !accountPublicKey) return;
+      const requestEpoch = runtimeEpochRef.current;
       const store = usePerpsStore.getState();
       const targetIndex = burnerIndex ?? store.activeBurnerIndex;
       const burner = store.burners.find(b => b.index === targetIndex);
       if (!burner) return;
+
+      const nextSeq = (snapshotSeqByBurnerRef.current.get(targetIndex) ?? 0) + 1;
+      snapshotSeqByBurnerRef.current.set(targetIndex, nextSeq);
 
       const existingSnap = store.burnerSnapshots[burner.index];
       const prevSnapshot =
@@ -179,6 +193,8 @@ function usePerpsRuntimeInternal({
       const latestStore = usePerpsStore.getState();
       const latestBurner = latestStore.burners.find(b => b.index === targetIndex);
       if (
+        runtimeEpochRef.current !== requestEpoch ||
+        snapshotSeqByBurnerRef.current.get(targetIndex) !== nextSeq ||
         accountPublicKeyRef.current !== accountPublicKey ||
         latestBurner?.address.toLowerCase() !== burner.address.toLowerCase()
       ) {

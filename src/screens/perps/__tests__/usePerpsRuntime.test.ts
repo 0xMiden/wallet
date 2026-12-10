@@ -1186,4 +1186,78 @@ describe('usePerpsRuntime', () => {
     expect(mockFetchUserFillsByTime).not.toHaveBeenCalled();
     unmount();
   });
+
+  it('drops stale in-flight snapshot writes when runtime deactivates and reactivates before older response settles', async () => {
+    const deferred: Array<(value: unknown) => void> = [];
+    mockPerpsListBurners.mockResolvedValue([
+      { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }
+    ]);
+    mockFetchClearinghouseState.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          deferred.push(resolve);
+        })
+    );
+
+    let active = true;
+    const Wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(PageActiveContext.Provider, { value: active }, children);
+
+    const { rerender, result, unmount } = renderHook(() => usePerpsRuntime(), { wrapper: Wrapper });
+    await waitFor(() => expect(deferred.length).toBe(1));
+
+    // Leave lens while first snapshot request is in flight, then return to kick off a fresh request
+    active = false;
+    rerender();
+    active = true;
+    rerender();
+    await waitFor(() => expect(deferred.length).toBe(2));
+
+    // Newer snapshot settles first with $250, then older stale snapshot settles later with $50
+    await act(async () => {
+      deferred[1]!({
+        marginSummary: { accountValue: '250', totalNtlPos: '0', totalRawUsd: '250', totalMarginUsed: '0' },
+        withdrawable: '250',
+        assetPositions: []
+      });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250');
+
+    await act(async () => {
+      deferred[0]!({
+        marginSummary: { accountValue: '50', totalNtlPos: '0', totalRawUsd: '50', totalMarginUsed: '0' },
+        withdrawable: '50',
+        assetPositions: []
+      });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250');
+
+    // Also fence out-of-order concurrent refreshSnapshot calls within the same active runtime
+    void result.current.refreshSnapshot(0);
+    void result.current.refreshSnapshot(0);
+    await waitFor(() => expect(deferred.length).toBe(4));
+
+    await act(async () => {
+      deferred[3]!({
+        marginSummary: { accountValue: '400', totalNtlPos: '0', totalRawUsd: '400', totalMarginUsed: '0' },
+        withdrawable: '400',
+        assetPositions: []
+      });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('400');
+
+    await act(async () => {
+      deferred[2]!({
+        marginSummary: { accountValue: '100', totalNtlPos: '0', totalRawUsd: '100', totalMarginUsed: '0' },
+        withdrawable: '100',
+        assetPositions: []
+      });
+      await Promise.resolve();
+    });
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('400');
+    unmount();
+  });
 });
