@@ -7,6 +7,34 @@ import { collectScreenAudit, installClsObserver, markClsPhase, type ScreenAuditR
 
 const OUTPUT_DIR = 'test-results/markets-visual';
 
+test('attributes delayed layout shifts to their entry phase', async ({ page }) => {
+  await page.goto('about:blank');
+  await page.evaluate(() => {
+    const harness = window as Window & { deliverShift?: () => void };
+    Object.defineProperty(window, 'PerformanceObserver', {
+      value: class {
+        constructor(callback: (list: { getEntries: () => unknown[] }) => void) {
+          harness.deliverShift = () => callback({ getEntries: () => [{ startTime: 0, value: 0.4 }] });
+        }
+
+        observe() {}
+      }
+    });
+  });
+  await installClsObserver({ addInitScript: (script: () => void) => page.evaluate(script) } as Page);
+  const interactionStartMs = await markClsPhase(page);
+  await page.evaluate(() => (window as Window & { deliverShift: () => void }).deliverShift());
+
+  const report = await collectScreenAudit(page, {
+    screen: 'layout-shift-delivery',
+    viewport: page.viewportSize()!,
+    theme: 'light',
+    interactionStartMs
+  });
+  expect(report.initialCls, 'pre-phase layout shift is counted at its entry time').toBe(0.4);
+  expect(report.interactionCls).toBe(0);
+});
+
 async function snap(page: Page, filename: string): Promise<void> {
   mkdirSync(OUTPUT_DIR, { recursive: true });
   await page.evaluate(
