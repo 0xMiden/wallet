@@ -211,7 +211,7 @@ export async function installClsObserver(page: Page): Promise<void> {
           PerformanceEntry & { value?: number; hadRecentInput?: boolean }
         >) {
           if (!entry.hadRecentInput && typeof entry.value === 'number') {
-            win.__clsEntries?.push({ t: performance.now(), value: entry.value });
+            win.__clsEntries?.push({ t: entry.startTime, value: entry.value });
           }
         }
       });
