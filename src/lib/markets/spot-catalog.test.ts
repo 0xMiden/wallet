@@ -65,6 +65,35 @@ describe('spot catalog', () => {
     expect(build(false).find(row => row.symbol === 'ETH')?.swappable).toBe(false);
   });
 
+  it('marks tokens non-swappable when swap is blocked or pending by geo policy', () => {
+    const buildWithGeo = (geo: BridgeConfigSnapshot['geo']) =>
+      buildSpotCatalog({
+        swapTokens: [{ symbol: 'ETH', faucetId: 'faucet-eth', decimals: 8 }],
+        tokenPrices: {},
+        bridgeConfig: { ...BRIDGE_CONFIG, geo },
+        network: 'mainnet'
+      });
+
+    expect(
+      buildWithGeo({
+        state: 'ready',
+        network: 'mainnet',
+        version: 1,
+        allowed: { wallet: true, earn: true, swap: false, perps: true, predictions: true }
+      }).find(row => row.symbol === 'ETH')?.swappable
+    ).toBe(false);
+    expect(buildWithGeo({ state: 'loading' }).find(row => row.symbol === 'ETH')?.swappable).toBe(false);
+    expect(buildWithGeo({ state: 'failed' }).find(row => row.symbol === 'ETH')?.swappable).toBe(false);
+    expect(
+      buildWithGeo({
+        state: 'ready',
+        network: 'mainnet',
+        version: 1,
+        allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true }
+      }).find(row => row.symbol === 'ETH')?.swappable
+    ).toBe(true);
+  });
+
   it('merges balances, swap pairs, verified tokens, and display quotes sorted held-first', () => {
     const rows = buildSpotCatalog({
       balances: [

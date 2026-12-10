@@ -8,6 +8,7 @@ import { quotedPrice } from 'lib/prices';
 import { basketChange24h } from 'lib/prices/basket';
 import type { TokenPrices } from 'lib/prices/binance';
 import { selectDisplayQuotes } from 'lib/prices/display-cache';
+import { geoFeatureGate } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { peekTokenDecimals, peekTokenLogos, peekTokenSymbols, peekVerifiedFaucetIds } from 'lib/token-list/runtime';
@@ -115,7 +116,8 @@ export function buildSpotCatalog({
         : balance === 0
           ? 0
           : null;
-    const swappable = isSwapEnabled() && getSwapPartners(entry.tokenId).length > 0;
+    const swappable =
+      geoFeatureGate('swap', bridgeConfig.geo) === null && isSwapEnabled() && getSwapPartners(entry.tokenId).length > 0;
     const verified =
       canonicalVerified.size > 0
         ? canonicalVerified.has(canonicalTokenId) || Boolean(entry.swapToken)
