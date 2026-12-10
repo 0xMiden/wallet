@@ -5,7 +5,7 @@ import { SIDEBAR_SYNC_VAULT_KEY, sidebarVaultProof } from '../../src/lib/extensi
 import { encodeClaimLinkUrl, parseClaimLinkUrl } from '../../src/lib/miden/claim-links/payload';
 import type { IClaimPacketRecord } from '../../src/lib/miden/claim-links/types';
 import type { ITransaction } from '../../src/lib/miden/db/types';
-import { TEST_TOKEN_IMIDEN } from '../../src/lib/miden/swap/testing/registry';
+import { TEST_SWAP_PAIRS_RESPONSE, TEST_TOKEN_IMIDEN } from '../../src/lib/miden/swap/testing/registry';
 import type { SyncData } from '../../src/lib/shared/types';
 import { IMPORTED_WALLET_PASSWORD, importWallet } from '../e2e/helpers/import-wallet';
 import { expect, test } from '../fixtures/extension';
@@ -57,30 +57,36 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
   await expect(sealedBanner).toBeHidden();
   await preOnboardingPage.close();
 
-  // 2. Import wallet and seed a funded balance snapshot in chrome.storage.local before opening CommandShell
+  // Native scale comes from a separate chain lookup, so use the registered test faucet in the mock snapshot.
+  await extensionContext.route('https://raw.githubusercontent.com/0xMiden/token-list/main/*.json', route =>
+    route.abort()
+  );
   await importWallet(extensionContext, extensionId);
   const worker = extensionContext.serviceWorkers()[0] ?? (await extensionContext.waitForEvent('serviceworker'));
   const readSnapshot = () =>
     worker.evaluate(async () => (await chrome.storage.local.get('miden_sync_data')).miden_sync_data as SyncData);
   await expect.poll(async () => (await readSnapshot())?.balanceSnapshot?.accountNonce).toBeDefined();
-  const network = (await readSnapshot()).balanceSnapshot?.effectiveNetwork ?? 'testnet';
+  const snapshot = await readSnapshot();
+  expect(snapshot.accountPublicKey).toBeTruthy();
+  expect(snapshot.balanceSnapshot?.rpcUrl).toBeTruthy();
+  const network = snapshot.balanceSnapshot?.effectiveNetwork;
+  expect(network).toBe('testnet');
 
-  const seededVault = [
-    {
-      faucetId: TEST_TOKEN_IMIDEN.faucetId,
-      amountBaseUnits: '50000000',
-      metadata: { symbol: 'MIDEN', name: 'Miden', decimals: 6 }
-    }
-  ];
-  const fixture: SyncData = { ...(await readSnapshot()), vaultAssets: seededVault };
+  const { faucetId, symbol, decimals } = TEST_TOKEN_IMIDEN;
+  const hexFaucetId = TEST_SWAP_PAIRS_RESPONSE.tokens.find(token => token.ticker === symbol)?.faucetId;
+  if (!hexFaucetId) throw new Error('The fixture faucet has no canonical hex ID');
+  const slotBaseUnits = 10n ** BigInt(decimals);
+  const metadata = { symbol, name: 'Test MIDEN', decimals };
+  const fixture: SyncData = {
+    ...snapshot,
+    vaultAssets: [{ faucetId, amountBaseUnits: (50n * slotBaseUnits).toString(), metadata }]
+  };
   await worker.evaluate(values => chrome.storage.local.set(values), {
     miden_sync_data: fixture,
     [SIDEBAR_SYNC_VAULT_KEY]: sidebarVaultProof(fixture),
     [`token_list_cache_v2:${network}`]: {
       fetchedAt: Date.now(),
-      body: {
-        tokens: [{ network, faucetId: TEST_TOKEN_IMIDEN.faucetId, symbol: 'MIDEN', name: 'Miden', decimals: 6 }]
-      }
+      body: { tokens: [{ network, faucetId, ...metadata }] }
     }
   });
 
@@ -93,7 +99,7 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
   const page = await extensionContext.newPage();
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.addInitScript(
-    ({ syncFixture, sidebarKey, sidebarValue }) => {
+    syncFixture => {
       (window as unknown as { __copiedTexts?: string[]; __sharedPayloads?: unknown[] }).__copiedTexts = [];
       (window as unknown as { __sharedPayloads?: unknown[] }).__sharedPayloads = [];
       Object.defineProperty(navigator, 'clipboard', {
@@ -111,35 +117,17 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
         }
       });
 
-      (window as unknown as { __seededSyncFixture?: unknown }).__seededSyncFixture = syncFixture;
       const storage = chrome.storage.local;
-      const originalGet = storage.get.bind(storage);
-      const mergeSeeded = (keys: unknown, base: Record<string, unknown>) => {
-        const activeFixture =
-          (window as unknown as { __seededSyncFixture?: unknown }).__seededSyncFixture ?? syncFixture;
-        const hasKey = (target: string) =>
-          keys === target ||
-          (Array.isArray(keys) && keys.includes(target)) ||
-          (typeof keys === 'object' && keys !== null && !Array.isArray(keys) && target in keys);
-        return {
-          ...base,
-          ...(keys == null || hasKey('miden_sync_data') ? { miden_sync_data: activeFixture } : {}),
-          ...(keys == null || hasKey(sidebarKey) ? { [sidebarKey]: sidebarValue } : {})
-        };
-      };
-      storage.get = ((keys?: unknown, callback?: (items: Record<string, unknown>) => void) => {
-        if (typeof callback === 'function') {
-          (originalGet as (k: unknown, cb: (res: Record<string, unknown>) => void) => void)(keys, res => {
-            callback(mergeSeeded(keys, res ?? {}));
-          });
-          return undefined as unknown as Promise<Record<string, unknown>>;
+      storage.get = new Proxy(storage.get, {
+        apply: (target, receiver, args) => {
+          if (args[0] !== 'miden_sync_data' || typeof args[1] !== 'function') {
+            return Reflect.apply(target, receiver, args);
+          }
+          args[1]({ miden_sync_data: syncFixture });
         }
-        return (originalGet as (k?: unknown) => Promise<Record<string, unknown>>)(keys).then(res =>
-          mergeSeeded(keys, res ?? {})
-        );
-      }) as typeof storage.get;
+      });
     },
-    { syncFixture: fixture, sidebarKey: SIDEBAR_SYNC_VAULT_KEY, sidebarValue: sidebarVaultProof(fixture) }
+    fixture
   );
 
   try {
@@ -169,35 +157,13 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
     await page.getByTestId('create-red-packet-btn').click();
     await expect(page.getByTestId('create-red-packet-screen')).toBeVisible({ timeout: 15_000 });
     const tokenSelect = page.getByTestId('red-packet-token-select');
-    const usdcxOption = tokenSelect.locator('option', { hasText: /USDCX/i }).first();
-    const nativeUsdcxValue = await usdcxOption.getAttribute('value');
-    if (!nativeUsdcxValue) throw new Error('Native USDCX option was unavailable');
-
-    const updatedFixture: SyncData = {
-      ...fixture,
-      vaultAssets: [
-        ...seededVault,
-        {
-          faucetId: nativeUsdcxValue,
-          amountBaseUnits: '50000000',
-          metadata: { symbol: 'USDCX', name: 'USDCX', decimals: 6 }
-        }
-      ]
-    };
-    await page.evaluate(
-      ({ nextFixture, sidebarKey, sidebarValue }) => {
-        (window as unknown as { __seededSyncFixture: unknown }).__seededSyncFixture = nextFixture;
-        return chrome.storage.local.set({ miden_sync_data: nextFixture, [sidebarKey]: sidebarValue });
-      },
-      {
-        nextFixture: updatedFixture,
-        sidebarKey: SIDEBAR_SYNC_VAULT_KEY,
-        sidebarValue: sidebarVaultProof(updatedFixture)
-      }
-    );
-    await expect(usdcxOption).toContainText('50');
-    await tokenSelect.selectOption(nativeUsdcxValue);
-    await expect(tokenSelect).toHaveValue(nativeUsdcxValue);
+    const fundedOption = tokenSelect.getByRole('option', { name: `${symbol} (50)`, exact: true });
+    await expect(fundedOption).toHaveAttribute('value', faucetId);
+    await tokenSelect.selectOption(faucetId);
+    await expect(tokenSelect).toHaveValue(faucetId);
+    const feeDust = page.getByTestId('red-packet-fee-dust-toggle').getByRole('checkbox');
+    await expect(feeDust).toBeChecked();
+    await feeDust.uncheck();
     await page.getByTestId('red-packet-mode-individual').click();
     await page.getByTestId('red-packet-split-random').click();
     await page.getByTestId('red-packet-mode-group').click();
@@ -227,9 +193,10 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
     if (!copiedClaimUrl) throw new Error('No claim link was copied');
     const payload = parseClaimLinkUrl(copiedClaimUrl);
     if (!payload) throw new Error('The copied claim link was invalid');
-    expect(payload.previewSymbol?.toUpperCase()).toBe('USDCX');
-    expect(payload.previewDecimals).toBe(6);
-    expect(payload.amounts).toEqual([1_000_000n, 1_000_000n, 1_000_000n]);
+    expect(payload.faucetIdHex).toBe(hexFaucetId);
+    expect(payload.previewSymbol).toBe(symbol);
+    expect(payload.previewDecimals).toBe(decimals);
+    expect(payload.amounts).toEqual([slotBaseUnits, slotBaseUnits, slotBaseUnits]);
 
     const tabCount = extensionContext.pages().length;
     for (const channel of ['telegram', 'whatsapp', 'signal']) {
@@ -284,7 +251,7 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
     expect(createdPacket).toMatchObject({
       role: 'sent',
       faucetId: payload.faucetIdHex,
-      totalAmount: '3000000',
+      totalAmount: (3n * slotBaseUnits).toString(),
       memo: 'Lunar New Year Gift'
     });
     expect('slotKeysHex' in createdPacket).toBe(false);
@@ -312,7 +279,7 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
       const preview = claimPage.getByTestId('claim-envelope-preview');
       await expect(preview).toBeVisible();
       await expect(preview).toHaveAttribute('data-unwrapped', 'false');
-      await expect(preview).toContainText(/3 USDCX/i);
+      await expect(preview).toContainText(`3 ${symbol}`);
       await expect(preview).toContainText('Lunar New Year Gift');
 
       await claimPage.getByTestId('claim-envelope-unwrap').click();
@@ -348,7 +315,7 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
       if (!queuedClaim || !claimLink) throw new Error('The mock recipient did not queue the matching Red Packet claim');
       expect(claimLink).toMatchObject({
         faucetId: createdPacket.faucetId,
-        amount: '1000000'
+        amount: slotBaseUnits.toString()
       });
       expect(createdPacket.slots.map(slot => slot.noteId)).toContain(claimLink.noteId);
       expect(queuedClaim.delegateTransaction).toBe(false);

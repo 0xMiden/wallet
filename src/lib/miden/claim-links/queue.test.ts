@@ -192,12 +192,13 @@ describe('claim-links queue orchestration', () => {
       createdAt: 1,
       updatedAt: 1
     });
+    const built = {
+      ...CREATED_WIRE_RESULT,
+      packetRecord: { ...CREATED_WIRE_RESULT.packetRecord, feeDustFaucetId: FAUCET, feeDustPerSlot: '20' }
+    };
     mockIntercomRequest.mockResolvedValueOnce({
       type: WalletMessageType.BuildClaimPacketCreateResponse,
-      result: {
-        ...CREATED_WIRE_RESULT,
-        packetRecord: { ...CREATED_WIRE_RESULT.packetRecord, feeDustFaucetId: FAUCET, feeDustPerSlot: '20' }
-      }
+      result: built
     });
     jest.mocked(resolveSpendsUsd).mockResolvedValueOnce(240n);
 
