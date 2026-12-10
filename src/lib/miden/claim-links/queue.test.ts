@@ -255,7 +255,6 @@ describe('claim-links queue orchestration', () => {
       distribution: 'equal',
       mode: 'group',
       network: 'mainnet',
-      createdAtBlock: 100,
       blocksUntilExpiry: 100,
       feeDustFaucetId: FAUCET,
       feeDustPerSlot: 20n,
@@ -293,6 +292,129 @@ describe('claim-links queue orchestration', () => {
           previewSymbol: 'USDCx',
           previewDecimals: 6
         }
+      })
+    ).rejects.toThrow(ClaimPacketSpentError);
+
+    // Additional queue branch coverage: blocksUntilExpiry = 0, existingPack partial claim, feeDust + memo/displayMeta, and reclaim with 0 eligible slots
+    const noExpiryCreated = await queueCreateRedPacketTransaction({
+      accountId: SENDER,
+      faucetId: FAUCET,
+      totalAmount: 200n,
+      slotCount: 1,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 0,
+      delegateTransaction: false
+    });
+    expect(noExpiryCreated.txId).toBeTruthy();
+
+    // Queue claim with existingPack in Repo.claimPackets (partial slot update) + feeDust + display meta + non-mock RPC
+    mockGetRpcEndpoint.mockReturnValue('https://rpc.testnet.miden.io');
+    const { getMidenClient } = jest.requireMock('lib/miden/sdk/miden-client') as {
+      getMidenClient: jest.Mock;
+    };
+    getMidenClient.mockResolvedValueOnce({
+      network: 'testnet',
+      client: { getSyncHeight: jest.fn(async () => 100) }
+    });
+    const partialPayload = {
+      version: 1 as const,
+      mode: 'group' as const,
+      network: 'testnet' as const,
+      equalSplit: true,
+      slotCount: 2,
+      slotIndex: 0,
+      createdAtBlock: 100,
+      reclaimHeight: 200,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      feeDustFaucetIdHex: FAUCET,
+      feeDustPerSlot: 20n,
+      amounts: [100n, 100n],
+      keyBytes: new Uint8Array(16).fill(2),
+      memo: 'Gift',
+      previewSymbol: 'USDCx',
+      previewDecimals: 6
+    };
+    // Queue first claim -> creates pack record with memo/displayMeta/feeDust, then reclaim slot update hits existingPack
+    const claim1 = await queueClaimRedPacketTransaction({
+      accountId: '0xclaimer3',
+      payload: partialPayload,
+      displaySymbol: 'USDCx',
+      displayDecimals: 6
+    });
+    const storedForReuse = await Repo.claimPackets.get(claim1.packId);
+    await Repo.claimPackets.put({
+      ...storedForReuse!,
+      slots: [
+        {
+          index: 0,
+          noteId: '0xnote0',
+          nullifier: '0xnull0',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          amount: '100',
+          feeDustAmount: '20',
+          status: 'unclaimed'
+        },
+        {
+          index: 1,
+          noteId: '0xnote1',
+          nullifier: '0xnull1',
+          serialHex: '0x03',
+          digestHex: '0x04',
+          tag: 2,
+          amount: '100',
+          status: 'unclaimed'
+        }
+      ]
+    });
+    const existingClaim = await queueClaimRedPacketTransaction({
+      accountId: '0xclaimer3',
+      payload: partialPayload,
+      displaySymbol: 'USDCx',
+      displayDecimals: 6
+    });
+    expect(existingClaim.packId).toBe(claim1.packId);
+
+    // Reclaim with feeDustFaucetId + feeDustAmount
+    const dustPacket = {
+      ...createdMainnet.packetRecord,
+      packId: '0xpack_dust_reclaim',
+      feeDustFaucetId: FAUCET,
+      slots: [
+        {
+          index: 0,
+          noteId: '0xnote0',
+          nullifier: '0xnull0',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          amount: '100',
+          feeDustAmount: '20',
+          status: 'unclaimed' as const
+        }
+      ]
+    };
+    const dustReclaim = await queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet: dustPacket,
+      currentBlockHeight: 200,
+      delegateTransaction: false
+    });
+    expect(dustReclaim.noteIds).toEqual(['0xnote0']);
+
+    // Reclaim when 0 eligible slots remain -> throws ClaimPacketSpentError
+    await expect(
+      queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet: {
+          ...dustPacket,
+          slots: [{ ...dustPacket.slots[0]!, status: 'claimed' }]
+        },
+        currentBlockHeight: 200
       })
     ).rejects.toThrow(ClaimPacketSpentError);
   });

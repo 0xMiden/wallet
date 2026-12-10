@@ -152,5 +152,85 @@ describe('claim-links recovery reconciliation', () => {
     });
     const reclaimed = await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 60 });
     expect(reclaimed[0]!.slots[0]!.status).toBe('reclaimed');
+
+    // Additional recovery branches: default args, claimed role with RPC, unchanged tx status, before reclaimHeight
+    await Repo.claimPackets.clear();
+    await Repo.transactions.clear();
+    await Repo.transactions.add({
+      id: 'tx-completed-noop',
+      type: 'send',
+      accountId: '0x111111111111111111111111111111',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 3,
+      displayIcon: 'SEND',
+      faucetId: '0x222222222222222222222222222222'
+    });
+    await Repo.transactions.add({
+      id: 'tx-failed-noop',
+      type: 'send',
+      accountId: '0x111111111111111111111111111111',
+      status: ITransactionStatus.Failed,
+      initiatedAt: 4,
+      displayIcon: 'SEND',
+      faucetId: '0x222222222222222222222222222222'
+    });
+    await Repo.claimPackets.put(
+      makePacket('pack-noop-completed', {
+        txId: 'tx-completed-noop',
+        slots: [
+          {
+            index: 0,
+            noteId: '0xnote0',
+            nullifier: '0xnull0',
+            serialHex: '0x1',
+            digestHex: '0x2',
+            tag: 1,
+            amount: '100',
+            status: 'claimed'
+          }
+        ]
+      })
+    );
+    await Repo.claimPackets.put(
+      makePacket('pack-noop-failed', {
+        txId: 'tx-failed-noop',
+        slots: [
+          {
+            index: 0,
+            noteId: '0xnote1',
+            nullifier: '0xnull1',
+            serialHex: '0x3',
+            digestHex: '0x4',
+            tag: 2,
+            amount: '100',
+            status: 'expired'
+          }
+        ]
+      })
+    );
+    await Repo.claimPackets.put(
+      makePacket('pack-claimed-role', {
+        role: 'claimed',
+        txId: 'tx-c1',
+        reclaimHeight: 500,
+        slots: [
+          {
+            index: 0,
+            noteId: '0xnote1',
+            nullifier: '0xnull1',
+            serialHex: '0x5',
+            digestHex: '0x6',
+            tag: 3,
+            amount: '100',
+            status: 'unclaimed'
+          }
+        ]
+      })
+    );
+
+    const noArgsRes = await syncClaimPacketStatuses();
+    expect(noArgsRes).toHaveLength(3);
+    const beforeExpiryRpc = await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 10 });
+    expect(beforeExpiryRpc.find(p => p.packId === 'pack-claimed-role')?.slots[0]?.status).toBe('unclaimed');
   });
 });

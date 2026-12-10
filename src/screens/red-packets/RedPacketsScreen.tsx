@@ -112,7 +112,7 @@ export const RedPacketsScreen: FC = () => {
     }
   };
 
-  const visiblePackets = packets.filter(p => p.role === tab);
+  const visiblePackets = packets.filter(p => p.role === (tab === 'sent' ? 'sent' : 'claimed'));
 
   return (
     <SubPageLayout

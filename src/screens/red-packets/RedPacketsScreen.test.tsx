@@ -21,14 +21,14 @@ jest.mock('lib/miden/claim-links/recovery', () => ({
   syncClaimPacketStatuses: (...args: unknown[]) => mockSyncClaimPacketStatuses(...args)
 }));
 
-const mockQueueReclaim = jest.fn(async () => ({ txId: 'reclaim-1' }));
+const mockQueueReclaim = jest.fn<Promise<{ txId: string }>, [unknown]>(async () => ({ txId: 'reclaim-1' }));
 jest.mock('lib/miden/claim-links/queue', () => ({
-  queueReclaimRedPacketTransaction: (...args: unknown[]) => mockQueueReclaim(...args)
+  queueReclaimRedPacketTransaction: (arg: unknown) => mockQueueReclaim(arg)
 }));
 
-const mockBuildShareUrls = jest.fn(() => ['https://bread.miden.xyz/claim#v=1&p=test']);
+const mockBuildShareUrls = jest.fn<string[], [unknown]>(() => ['https://bread.miden.xyz/claim#v=1&p=test']);
 jest.mock('lib/miden/claim-links/lifecycle', () => ({
-  buildShareUrlsForSecretBundle: (...args: unknown[]) => mockBuildShareUrls(...args)
+  buildShareUrlsForSecretBundle: (arg: unknown) => mockBuildShareUrls(arg)
 }));
 
 jest.mock('./ShareRedPacketSheet', () => ({
@@ -101,7 +101,7 @@ const PACKETS: IClaimPacketRecord[] = [
   },
   {
     packId: 'pack-rx-1',
-    role: 'received',
+    role: 'claimed',
     mode: 'individual',
     network: 'testnet',
     senderAccountId: '0x33',
@@ -200,6 +200,30 @@ describe('RedPacketsScreen', () => {
     await waitFor(() => expect(screen.getByTestId('red-packets-error')).toHaveTextContent('reclaim failed'));
 
     mockSyncClaimPacketStatuses.mockRejectedValueOnce(new Error('db failed'));
+    render(<RedPacketsScreen />);
+    await waitFor(() => expect(screen.getAllByTestId('red-packets-error').length).toBeGreaterThanOrEqual(1));
+
+    // Additional fallback branches: missing decimals/symbol, reclaimHeight=0, non-Error throws
+    mockSyncClaimPacketStatuses.mockResolvedValueOnce([
+      {
+        ...PACKETS[0]!,
+        packId: 'pack-bare',
+        mode: 'individual',
+        reclaimHeight: 0,
+        memo: undefined,
+        displaySymbol: undefined,
+        displayDecimals: undefined
+      }
+    ]);
+    mockIntercomRequest.mockRejectedValueOnce('ipc non-error');
+    mockQueueReclaim.mockRejectedValueOnce('reclaim non-error');
+    const bareView = render(<RedPacketsScreen />);
+    await waitFor(() =>
+      expect(bareView.getByTestId('packet-card-pack-bare')).toHaveTextContent('redPacketsUnknownToken')
+    );
+    fireEvent.click(bareView.getByTestId('share-packet-pack-bare'));
+    await waitFor(() => expect(bareView.getAllByTestId('red-packets-error').length).toBeGreaterThanOrEqual(1));
+    mockSyncClaimPacketStatuses.mockRejectedValueOnce('load non-error');
     render(<RedPacketsScreen />);
     await waitFor(() => expect(screen.getAllByTestId('red-packets-error').length).toBeGreaterThanOrEqual(1));
   });

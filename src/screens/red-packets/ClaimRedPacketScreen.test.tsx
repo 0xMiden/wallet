@@ -142,4 +142,34 @@ describe('ClaimRedPacketScreen', () => {
     fireEvent.change(input, { target: { value: LINK } });
     expect(screen.getByTestId('claim-network-mismatch')).toHaveTextContent('testnet');
   });
+
+  it('covers no-preview-meta fallback, single recipient label, empty submit guard, and non-Error rejection', async () => {
+    const bareIndivLink = encodeClaimLinkUrl({
+      mode: 'individual',
+      network: 'testnet',
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 10,
+      reclaimHeight: 500,
+      senderAccountIdHex: '0x112233445566778899001122334455',
+      faucetIdHex: '0x998877665544332211009988776655',
+      amounts: [1_000n],
+      keyBytes: new Uint8Array(16).fill(0xef)
+    });
+    acceptClaimLink(bareIndivLink);
+    mockQueueClaim.mockRejectedValueOnce('raw claim rejection');
+
+    render(<ClaimRedPacketScreen />);
+    expect(screen.getByTestId('claim-envelope-preview')).toHaveTextContent('redPacketsSealedGiftFallback');
+    expect(screen.getByTestId('claim-envelope-preview')).toHaveTextContent('redPacketsSingleRecipient');
+
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('claim-red-packet-error')).toHaveTextContent('redPacketsClaimFailed');
+    });
+
+    // Empty input submit guard
+    fireEvent.change(screen.getByTestId('claim-link-input'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+  });
 });

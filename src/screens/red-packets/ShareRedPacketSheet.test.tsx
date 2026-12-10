@@ -103,4 +103,17 @@ describe('ShareRedPacketSheet', () => {
     fireEvent.click(screen.getByTestId('share-channel-signal'));
     await waitFor(() => expect(screen.getByTestId('share-feedback')).toHaveTextContent('redPacketsShareFailed'));
   });
+
+  it('covers group fallback headline, empty shareUrls disable, open=false, and detect rejection', async () => {
+    mockDetectAvailable.mockRejectedValueOnce(new Error('detect fail'));
+    const { rerender } = render(
+      <ShareRedPacketSheet open={false} onOpenChange={jest.fn()} shareUrls={[]} mode="group" />
+    );
+    expect(mockDetectAvailable).not.toHaveBeenCalled();
+
+    rerender(<ShareRedPacketSheet open onOpenChange={jest.fn()} shareUrls={[]} mode="group" />);
+    await waitFor(() => expect(mockDetectAvailable).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('redPacketsSealedGiftFallback:{}')).toBeInTheDocument();
+    expect(screen.getByTestId('share-channel-copy')).toBeDisabled();
+  });
 });

@@ -131,10 +131,37 @@ describe('RedPacketClaimPrompt & Pre-Onboarding Sealed Envelope', () => {
     });
   });
 
-  it('does not loop navigation when already on /red-packets/claim', () => {
+  it('does not loop navigation when already on /red-packets/claim and handles bare payload without dappBrowser session', async () => {
     mockPathname = '/red-packets/claim';
     acceptClaimLink(LINK);
     render(<RedPacketClaimPrompt />);
     expect(mockNavigate).not.toHaveBeenCalled();
+
+    __resetPendingClaimLinksForTest();
+    mockWallet = { locked: false, ready: false, hydrated: true };
+    const bareLink = encodeClaimLinkUrl({
+      mode: 'individual',
+      network: 'testnet',
+      slotCount: 1,
+      slotIndex: 0,
+      createdAtBlock: 10,
+      reclaimHeight: 500,
+      senderAccountIdHex: '0x112233445566778899001122334455',
+      faucetIdHex: '0x998877665544332211009988776655',
+      amounts: [500n],
+      keyBytes: new Uint8Array(16).fill(0xcd)
+    });
+    acceptClaimLink(bareLink);
+    mockPathname = '/';
+    const { rerender } = render(<RedPacketClaimPrompt />);
+    expect(screen.getAllByTestId('sealed-envelope-banner')[0]).toHaveTextContent('redPacketsSealedGiftFallback');
+
+    mockDappSession = null;
+    mockWallet = { locked: false, ready: true, hydrated: true };
+    rerender(<RedPacketClaimPrompt />);
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith('/red-packets/claim');
+      expect(mockPark).not.toHaveBeenCalled();
+    });
   });
 });

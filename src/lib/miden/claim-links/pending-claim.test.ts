@@ -210,4 +210,53 @@ describe('pending-claim link store & capture', () => {
       spyRemove.mockRestore();
     }
   });
+
+  it('caps taken history at 16 entries, handles non-claim pathname, empty create clear, and async unmount cleanup', async () => {
+    // Clearing create route when already false is a safe no-op
+    clearPendingCreateRedPacketRoute();
+    expect(getPendingCreateRedPacketRoute()).toBe(false);
+
+    // Replacing active current link records previous in taken list, up to 16 entries
+    acceptClaimLink(LINK, 1_000);
+    acceptClaimLink(LINK_2, 1_100);
+    expect(parseIncomingClaimUrl('   ')).toBeNull();
+    expect(parseIncomingClaimUrl('com.miden.wallet://claim/bad#v=1&p=AQID')).toBeNull();
+    expect(parseIncomingClaimUrl('com.miden.wallet://claim')).toBeNull();
+    takePendingClaimLink();
+
+    for (let i = 0; i < 18; i++) {
+      const link = encodeClaimLinkUrl({
+        mode: 'individual',
+        network: 'testnet',
+        slotCount: 1,
+        slotIndex: 0,
+        createdAtBlock: 200 + i,
+        reclaimHeight: 500 + i,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        amounts: [BigInt(100 + i)],
+        keyBytes: new Uint8Array(16).fill((i + 1) & 0xff)
+      });
+      acceptClaimLink(link, 2_000 + i * 3_000);
+      takePendingClaimLink();
+    }
+    const storedTaken = JSON.parse(sessionStorage.getItem(PENDING_CLAIM_TAKEN_KEY) || '[]') as string[];
+    expect(storedTaken).toHaveLength(16);
+
+    // Non-claim web pathname hash is ignored; stopping capture before addListener resolves removes handle on settle
+    let resolveListener: (h: { remove: jest.Mock }) => void = () => {};
+    const lateRemove = jest.fn(async () => undefined);
+    mockAddListener.mockReturnValueOnce(
+      new Promise(r => {
+        resolveListener = r;
+      })
+    );
+    window.history.replaceState(null, '', '/send#v=1&p=abc');
+    const stopEarly = startClaimLinkCapture();
+    stopEarly();
+    resolveListener({ remove: lateRemove });
+    await flushPromises();
+    expect(lateRemove).toHaveBeenCalledTimes(1);
+    expect(getPendingClaimLink()).toBeNull();
+  });
 });

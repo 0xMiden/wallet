@@ -548,6 +548,7 @@ describe('claim-links lifecycle & transport', () => {
             serialHex: slot0.serialHex,
             digestHex: slot0.digestHex,
             tag: slot0.tag,
+            createdAtBlock: 1,
             reclaimHeight: 50,
             senderAccountId: SENDER,
             faucetId: FAUCET,
@@ -557,5 +558,92 @@ describe('claim-links lifecycle & transport', () => {
         ]
       })
     ).rejects.toThrow(ClaimPacketPayloadError);
+
+    // Non-hex bech32 refs, null senderAccount, feeAware builders, feeDust bundle/reclaim, isReclaim consume, and backup header
+    (fakeClient.accounts.get as jest.Mock).mockResolvedValueOnce(null);
+    const bechCreated = await buildCreateRedPacketRequest({
+      client: fakeClient,
+      senderAccountId: SENDER.slice(2), // exercises !startsWith('0x') -> walletAccountIdToSdk
+      faucetId: FAUCET.slice(2),
+      feeDustFaucetId: DUST_FAUCET.slice(2),
+      feeDustPerSlot: 25n,
+      totalAmount: 100n,
+      slotCount: 1,
+      distribution: 'equal',
+      mode: 'individual',
+      network: 'testnet',
+      createdAtBlock: 10,
+      reclaimHeight: 50,
+      memo: 'Gift Note Memo'
+    });
+    expect(bechCreated.shareUrls).toHaveLength(1);
+    const dustGroupUrls = buildShareUrlsForSecretBundle({
+      ...created.secretBundle,
+      feeDustFaucetIdHex: DUST_FAUCET,
+      feeDustPerSlot: '50'
+    });
+    expect(dustGroupUrls).toHaveLength(1);
+    const dustIndivUrls = buildShareUrlsForSecretBundle({
+      ...bechCreated.secretBundle,
+      feeDustFaucetIdHex: DUST_FAUCET,
+      feeDustPerSlot: '25'
+    });
+    expect(dustIndivUrls).toHaveLength(1);
+
+    const backupHeader = toClaimPacketBackupHeader({
+      ...bechCreated.packetRecord,
+      feeDustFaucetId: DUST_FAUCET,
+      feeDustPerSlot: '25',
+      memo: 'Memo '.repeat(12)
+    });
+    expect(backupHeader.feeDustFaucetId).toBe(DUST_FAUCET);
+    expect(backupHeader.memo).toHaveLength(40);
+
+    const claimPayload = parseClaimLinkUrl(dustGroupUrls[0]!)!;
+    const individualPayload = parseClaimLinkUrl(dustIndivUrls[0]!)!;
+    expect(selectCandidateSlotOrder(individualPayload, [0])).toEqual([0]);
+    expect(selectCandidateSlotOrder(individualPayload, [])).toEqual([]);
+
+    const withClientClaim = await buildClaimPacketSlotRequest({
+      payload: claimPayload,
+      candidateSlotIndices: [0],
+      alreadyClaimedPack: false,
+      delegateTransaction: false,
+      client: fakeClient,
+      accountId: SENDER
+    });
+    expect(withClientClaim.noteId).toBeTruthy();
+
+    const reclaimConsumeBytes = await buildConsumeClaimRequestFromLink({
+      client: fakeClient,
+      accountId: SENDER,
+      slots: [
+        {
+          packId: bechCreated.packetRecord.packId,
+          slotIndex: 0,
+          noteId: bechCreated.packetRecord.slots[0]!.noteId,
+          serialHex: bechCreated.packetRecord.slots[0]!.serialHex,
+          digestHex: bechCreated.packetRecord.slots[0]!.digestHex,
+          tag: bechCreated.packetRecord.slots[0]!.tag,
+          createdAtBlock: 10,
+          reclaimHeight: 50,
+          senderAccountId: SENDER,
+          faucetId: FAUCET,
+          feeDustFaucetId: DUST_FAUCET,
+          feeDustAmount: '25',
+          amount: '100',
+          isReclaim: true
+        }
+      ]
+    });
+    expect(reclaimConsumeBytes.length).toBeGreaterThan(0);
+
+    const reclaimWithClient = await buildReclaimPacketRequest({
+      client: fakeClient,
+      accountId: SENDER,
+      packet: bechCreated.packetRecord,
+      currentBlockHeight: 50
+    });
+    expect(reclaimWithClient.noteIds).toHaveLength(1);
   });
 });

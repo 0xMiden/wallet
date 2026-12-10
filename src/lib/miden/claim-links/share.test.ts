@@ -209,4 +209,48 @@ describe('claim-links Level-1 messenger share engine', () => {
     await clearStagedIMessagePackets();
     warnSpy.mockRestore();
   });
+
+  it('covers message fallbacks, clipboard errors, missing window.open, and undefined installedApps', async () => {
+    expect(buildRedPacketShareMessage({ url: LINK })).toContain('USDCx');
+    expect(buildRedPacketShareMessage({ url: 'not-a-claim-url' })).toContain('Sent you a Bread Red Packet');
+    expect(buildRedPacketShareMessage({ url: 'https://example.com', amountDisplay: '5' })).toContain('5');
+
+    mockIsMobile.mockReturnValue(true);
+    mockIsIOS.mockReturnValue(false);
+    mockDetectInstalledApps.mockResolvedValueOnce(undefined);
+    const undefApps = await detectAvailableShareChannels();
+    expect(undefApps.installedApps).toEqual({});
+
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockDetectInstalledApps.mockRejectedValueOnce('string err');
+    await detectAvailableShareChannels();
+
+    // Clipboard failures on both Capacitor Clipboard and navigator.clipboard
+    mockClipboardWrite.mockRejectedValueOnce(new Error(`cap fail ${LINK}`));
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: jest.fn(async () => {
+          throw new Error('web clip fail');
+        })
+      }
+    });
+    expect(await shareRedPacket('copy', { url: LINK })).toEqual({ shared: false, method: 'copy' });
+
+    // Non-mobile Telegram fallback when window.open is missing & navigator.share missing
+    mockIsMobile.mockReturnValue(false);
+    const origOpen = window.open;
+    // @ts-expect-error test unset window.open
+    window.open = undefined;
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: jest.fn(async () => undefined) }
+    });
+    expect(await shareRedPacket('telegram', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
+    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
+    window.open = origOpen;
+
+    warn.mockRestore();
+  });
 });

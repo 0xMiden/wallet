@@ -6,6 +6,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
 
+let mockBalances: Array<{
+  tokenId: string;
+  tokenSlug: string;
+  balance: number;
+  metadata: { symbol: string; decimals: number; name: string };
+  fiatPrice: number;
+  change24h: number;
+}> = [];
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: '0x112233445566778899001122334455' }),
   useNetwork: () => ({ id: 'testnet', name: 'Testnet' }),
@@ -14,28 +22,12 @@ jest.mock('lib/miden/front', () => ({
     '0xmiden': { symbol: 'MIDEN', decimals: 6, name: 'Miden' }
   }),
   useAllBalances: () => ({
-    data: [
-      {
-        tokenId: '0xusdcx',
-        tokenSlug: 'USDCx',
-        balance: 50,
-        metadata: { symbol: 'USDCx', decimals: 6, name: 'USDCx' },
-        fiatPrice: 1,
-        change24h: 0
-      },
-      {
-        tokenId: '0xmiden',
-        tokenSlug: 'MIDEN',
-        balance: 100,
-        metadata: { symbol: 'MIDEN', decimals: 6, name: 'Miden' },
-        fiatPrice: 1,
-        change24h: 0
-      }
-    ]
+    data: mockBalances
   })
 }));
 
-jest.mock('app/hooks/useNativeFeeFaucetId', () => () => '0xmiden');
+let mockNativeFeeFaucetId: string | undefined = '0xmiden';
+jest.mock('app/hooks/useNativeFeeFaucetId', () => () => mockNativeFeeFaucetId);
 
 const mockQueueCreate = jest.fn();
 jest.mock('lib/miden/claim-links/queue', () => ({
@@ -95,6 +87,25 @@ import { CreateRedPacketScreen } from './CreateRedPacketScreen';
 describe('CreateRedPacketScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockNativeFeeFaucetId = '0xmiden';
+    mockBalances = [
+      {
+        tokenId: '0xusdcx',
+        tokenSlug: 'USDCx',
+        balance: 50,
+        metadata: { symbol: 'USDCx', decimals: 6, name: 'USDCx' },
+        fiatPrice: 1,
+        change24h: 0
+      },
+      {
+        tokenId: '0xmiden',
+        tokenSlug: 'MIDEN',
+        balance: 100,
+        metadata: { symbol: 'MIDEN', decimals: 6, name: 'Miden' },
+        fiatPrice: 1,
+        change24h: 0
+      }
+    ];
     mockQueueCreate.mockResolvedValue({
       txId: 'tx-1',
       packetRecord: { packId: 'pack-1' },
@@ -149,7 +160,7 @@ describe('CreateRedPacketScreen', () => {
   });
 
   it('hides fee-dust toggle for native token, validates slots & tiny amount, and redacts queue errors', async () => {
-    render(<CreateRedPacketScreen />);
+    const view = render(<CreateRedPacketScreen />);
 
     // Select native MIDEN token -> fee dust toggle hides
     fireEvent.change(screen.getByTestId('red-packet-token-select'), { target: { value: '0xmiden' } });
@@ -175,5 +186,19 @@ describe('CreateRedPacketScreen', () => {
       expect(err).toHaveTextContent('[REDACTED]');
       expect(err).not.toHaveTextContent('p=secret');
     });
+
+    // Non-Error rejection & empty balances -> redPacketsSelectTokenError
+    mockQueueCreate.mockRejectedValueOnce('raw create fail');
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsCreateFailed');
+    });
+
+    view.unmount();
+    mockBalances = [];
+    mockNativeFeeFaucetId = undefined;
+    render(<CreateRedPacketScreen />);
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsSelectTokenError');
   });
 });
