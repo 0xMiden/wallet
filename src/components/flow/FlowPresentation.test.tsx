@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 
 import {
   CommandWorkbenchSlotsProvider,
@@ -26,6 +26,24 @@ it('defaults to compact, opting in only the provider subtree', () => {
   );
   expect(screen.getAllByText('compact')).toHaveLength(1);
   expect(screen.getAllByText('command')).toHaveLength(1);
+});
+
+function ActiveHeaderOwner({ children }: { children: React.ReactNode }) {
+  const { slotContextValue } = useCommandWorkbenchSlotsState();
+  return <CommandWorkbenchSlotsProvider value={slotContextValue}>{children}</CommandWorkbenchSlotsProvider>;
+}
+
+it('returns the header node without a portaled flag', () => {
+  const outside = renderHook(() => useCommandWorkbenchHeaderSlots(<span>Lens</span>, <span>Go</span>));
+  expect(outside.result.current).not.toHaveProperty('portaled');
+  expect(outside.result.current).toHaveProperty('node');
+
+  const active = renderHook(() => useCommandWorkbenchHeaderSlots(<span>Lens</span>, <span>Go</span>), {
+    wrapper: ActiveHeaderOwner
+  });
+  expect(active.result.current).not.toHaveProperty('portaled');
+  expect(active.result.current).toHaveProperty('node');
+  expect(active.result.current.node).not.toBeNull();
 });
 
 it('puts the current header owner in the real workbench outlets and restores the earlier owner on removal', () => {
