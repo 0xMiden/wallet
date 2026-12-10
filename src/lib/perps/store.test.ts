@@ -390,8 +390,8 @@ describe('usePerpsStore', () => {
       | null = null;
     const mockStorage = {
       local: {
-        get: jest.fn(async () => ({})),
-        set: jest.fn(async () => {}),
+        get: jest.fn(async (_keys?: string[]) => ({}) as Record<string, unknown>),
+        set: jest.fn(async (_items: Record<string, unknown>) => {}),
         remove: jest.fn(async () => {})
       },
       onChanged: {
