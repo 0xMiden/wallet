@@ -350,7 +350,7 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     expect(report.horizontalOverflowPx, `${filename} horizontal overflow`).toBeLessThanOrEqual(1);
     expect(report.touchTargetViolations, `${filename} touch target violations`).toEqual([]);
     expect(report.buttonTruncationViolations, `${filename} button truncation violations`).toEqual([]);
-    expect(report.compositedContrastFailures, `${filename} composited contrast failures`).toEqual([]);
+    expect.soft(report.compositedContrastFailures, `${filename} composited contrast failures`).toEqual([]);
     expect(report.untranslatedKeyViolations, `${filename} untranslated keys`).toEqual([]);
     expect(report.cardShadowViolations, `${filename} flat card shadows`).toBe(0);
 
