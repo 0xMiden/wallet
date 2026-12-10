@@ -2,8 +2,11 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { setPendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
+import { consumePendingAlertDeepLink, setPendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
+import { useAlertsStore } from 'lib/alerts/store';
 import type { PlatformUnlockState } from 'lib/platform-auth/types';
+import { getPlatformCredential } from 'lib/platform-auth/webauthn';
+import { useWalletStore } from 'lib/store';
 
 import Unlock from './Unlock';
 
@@ -11,6 +14,10 @@ const mockUnlock = jest.fn();
 const mockPlatformUnlock = jest.fn();
 const mockNavigate = jest.fn();
 const mockStore = new Map<string, unknown>();
+let mockExt = false;
+let mockConfirmWin = false;
+let mockSidePanel = false;
+let mockPlatformUnlockState: PlatformUnlockState = { available: false, hasPassword: false, credential: null };
 
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
@@ -27,7 +34,7 @@ jest.mock('lib/platform/storage-adapter', () => ({
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
 jest.mock('app/hooks/usePlatformUnlock', () => ({
   usePlatformUnlock: () => ({
-    state: { available: false, hasPassword: false, credential: null } as PlatformUnlockState,
+    state: mockPlatformUnlockState,
     loading: false,
     refresh: jest.fn()
   })
@@ -37,7 +44,7 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
 jest.mock('lib/platform', () => ({
-  isExtension: () => false,
+  isExtension: () => mockExt,
   isDesktop: () => false,
   isMobile: () => false
 }));
@@ -46,7 +53,7 @@ jest.mock('lib/woozie', () => ({
 }));
 jest.mock('app/env', () => ({
   openInFullPage: jest.fn(),
-  useAppEnv: () => ({ compact: false, sidePanel: false, confirmWindow: false })
+  useAppEnv: () => ({ compact: false, sidePanel: mockSidePanel, confirmWindow: mockConfirmWin })
 }));
 jest.mock('lib/biometric', () => ({
   hasHardwareKey: () => Promise.resolve(false),
@@ -67,7 +74,15 @@ describe('Unlock alert deep-link consumption', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockStore.clear();
+    mockExt = false;
+    mockConfirmWin = false;
+    mockSidePanel = false;
+    mockPlatformUnlockState = { available: false, hasPassword: false, credential: null };
+    useAlertsStore.getState().reset();
+    useWalletStore.setState({ currentAccount: null } as any);
+    window.location.hash = '#/';
     mockUnlock.mockResolvedValue(undefined);
+    mockPlatformUnlock.mockResolvedValue({ action: 'unlock' });
   });
 
   it('consumes a valid pending alert deep-link after password unlock', async () => {
@@ -104,5 +119,71 @@ describe('Unlock alert deep-link consumption', () => {
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith('/');
     });
+  });
+
+  it('guards confirmWindow from consuming or overriding route on passkey and password unlock, and persists pendingMismatchAccount across extension reload', async () => {
+    mockExt = true;
+    mockConfirmWin = true;
+    mockPlatformUnlockState = {
+      available: true,
+      hasPassword: true,
+      credential: { credentialId: 'cred_1', prfSalt: 'salt_1' } as any
+    };
+    jest.mocked(getPlatformCredential).mockResolvedValue({
+      credentialId: 'cred_1',
+      prfOutput: 'prf_1'
+    } as any);
+
+    await setPendingAlertDeepLink({
+      route: '/perps/position/BTC?action=add-margin',
+      accountPublicKey: 'pk_mismatch_target',
+      alertId: 'alrt_cw'
+    });
+    window.location.hash = '#/confirm-tx?id=42';
+
+    const { rerender, unmount } = render(<Unlock />);
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'unlockWithPasskey' }));
+    });
+    await waitFor(() => expect(mockPlatformUnlock).toHaveBeenCalledTimes(1));
+    expect(window.location.hash).toBe('#/confirm-tx?id=42');
+
+    // Password unlock inside confirmWindow also preserves route and leaves pending link intact
+    const input = await screen.findByPlaceholderText('enterPassword');
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'pw-123456' } });
+      fireEvent.click(screen.getByRole('button', { name: 'unlock' }));
+    });
+    await waitFor(() => expect(mockUnlock).toHaveBeenCalledTimes(1));
+    expect(window.location.hash).toBe('#/confirm-tx?id=42');
+
+    const preservedLink = await consumePendingAlertDeepLink();
+    expect(preservedLink?.route).toBe('/perps/position/BTC?action=add-margin');
+    unmount();
+
+    // Non-confirmWindow extension unlock sets hash, flushes pendingMismatchAccount, and survives simulated reload
+    mockConfirmWin = false;
+    mockSidePanel = true;
+    useWalletStore.setState({ currentAccount: { publicKey: 'pk_active_wallet' } } as any);
+    await setPendingAlertDeepLink({
+      route: '/perps/position/BTC?action=add-margin',
+      accountPublicKey: 'pk_mismatch_target',
+      alertId: 'alrt_reload'
+    });
+    window.location.hash = '#/';
+    render(<Unlock />);
+    const input2 = await screen.findByPlaceholderText('enterPassword');
+    await act(async () => {
+      fireEvent.change(input2, { target: { value: 'pw-123456' } });
+      fireEvent.click(screen.getByRole('button', { name: 'unlock' }));
+    });
+    await waitFor(() => expect(window.location.hash).toBe('#/perps/position/BTC?action=add-margin'));
+
+    // Simulate extension reload wiping in-memory Zustand state before re-hydrating from storage
+    useAlertsStore.getState().reset();
+    expect(useAlertsStore.getState().pendingMismatchAccount).toBeNull();
+    await useAlertsStore.getState().hydrate();
+    expect(useAlertsStore.getState().pendingMismatchAccount).toBe('pk_mismatch_target');
+    void rerender;
   });
 });

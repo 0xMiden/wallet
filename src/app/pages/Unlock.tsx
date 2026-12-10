@@ -32,18 +32,26 @@ const BrandIcon = () => {
   );
 };
 
-async function consumeAndBuildPostUnlockRoute(): Promise<string> {
+async function consumeAndBuildPostUnlockRoute(skipPendingAlert = false): Promise<string> {
+  if (skipPendingAlert) return '/';
   const pendingLink = await consumePendingAlertDeepLink().catch(() => null);
   if (!pendingLink?.route || pendingLink.route === '/') return '/';
   if (pendingLink.accountPublicKey) {
     try {
-      const [{ useWalletStore }, { useAlertsStore }] = await Promise.all([
+      const [{ useWalletStore }, { useAlertsStore, flushAlertsPersistence }] = await Promise.all([
         import('lib/store'),
         import('lib/alerts/store')
       ]);
       const currentPub = useWalletStore.getState().currentAccount?.publicKey;
       if (currentPub && pendingLink.accountPublicKey !== currentPub) {
+        const store = useAlertsStore.getState();
+        if (!store.hydrated) {
+          await store.hydrate();
+        }
         useAlertsStore.getState().setPendingMismatchAccount(pendingLink.accountPublicKey);
+        if (isExtension()) {
+          await flushAlertsPersistence();
+        }
       }
     } catch {
       // Ignore in standalone visual fixtures without full wallet stores
@@ -237,7 +245,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
             console.log('[Unlock] Attempting desktop hardware unlock (Touch ID)...');
             await unlock();
             setAttempt(1);
-            navigate(await consumeAndBuildPostUnlockRoute());
+            navigate(await consumeAndBuildPostUnlockRoute(confirmWindow));
             navigated = true;
             return;
           }
@@ -260,7 +268,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
             console.log('[Unlock] Attempting mobile hardware unlock (biometric)...');
             await unlock();
             setAttempt(1);
-            navigate(await consumeAndBuildPostUnlockRoute());
+            navigate(await consumeAndBuildPostUnlockRoute(confirmWindow));
             navigated = true;
             return;
           }
@@ -286,7 +294,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
     };
 
     tryHardwareUnlock();
-  }, [hardwareUnlockAttempted, unlock, setAttempt, beginUnlock, endUnlock]);
+  }, [hardwareUnlockAttempted, confirmWindow, unlock, setAttempt, beginUnlock, endUnlock]);
 
   const [timeleft, setTimeleft] = useState(getTimeLeft(timelock, lockLevel));
 
@@ -382,11 +390,11 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
 
         // On mobile/desktop, don't reload - the backend state is already updated in-process.
         // On extension, preserve any pending alert deep-link across reload without letting background observers race-consume it.
-        const postUnlockRoute = await consumeAndBuildPostUnlockRoute();
+        const postUnlockRoute = await consumeAndBuildPostUnlockRoute(confirmWindow);
         if (!isExtension()) {
           navigate(postUnlockRoute);
         } else {
-          if (postUnlockRoute !== '/') {
+          if (!confirmWindow && postUnlockRoute !== '/') {
             window.location.hash = `#${postUnlockRoute}`;
           }
           window.location.reload();
@@ -411,7 +419,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
         endUnlock();
       }
     },
-    [isSubmitting, unlock, setAttempt, beginUnlock, endUnlock, adoptLockout]
+    [isSubmitting, unlock, setAttempt, beginUnlock, endUnlock, adoptLockout, confirmWindow]
   );
 
   useEffect(() => {
@@ -486,8 +494,8 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
       if (mounted.current) {
         retireLockoutRecord();
         setAttempt(1);
-        const postUnlockRoute = await consumeAndBuildPostUnlockRoute();
-        if (isExtension() && postUnlockRoute !== '/') {
+        const postUnlockRoute = await consumeAndBuildPostUnlockRoute(confirmWindow);
+        if (isExtension() && !confirmWindow && postUnlockRoute !== '/') {
           window.location.hash = `#${postUnlockRoute}`;
         }
         // Keep the current route, including a confirmation window's request ID.
@@ -506,7 +514,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
       endUnlock();
       if (mounted.current) setIsSubmitting(false);
     }
-  }, [platformState.credential, canUsePlatform, beginUnlock, endUnlock, platformUnlock, setAttempt]);
+  }, [platformState.credential, canUsePlatform, beginUnlock, endUnlock, platformUnlock, setAttempt, confirmWindow]);
 
   const onRetryHardwareUnlock = useCallback(async () => {
     if (!beginUnlock()) return;

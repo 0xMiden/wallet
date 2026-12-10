@@ -52,6 +52,7 @@ interface PersistedAlertsPayload {
   dedupLedger: Record<string, DedupLedgerEntry>;
   rearmState: Record<string, boolean>;
   dismissedMismatchScopes: Record<string, boolean>;
+  pendingMismatchAccount?: string | null;
   remoteSyncState: AlertsRemoteSyncState;
 }
 
@@ -255,6 +256,7 @@ function snapshotForPersist(state: AlertsStoreState): PersistedAlertsPayload {
     dedupLedger: state.dedupLedger,
     rearmState: state.rearmState,
     dismissedMismatchScopes: state.dismissedMismatchScopes,
+    pendingMismatchAccount: state.pendingMismatchAccount,
     remoteSyncState: state.remoteSyncState
   };
 }
@@ -364,6 +366,10 @@ function normalizePersistedPayload(raw: unknown): ReturnType<typeof createInitia
     dedupLedger,
     rearmState,
     dismissedMismatchScopes,
+    pendingMismatchAccount:
+      typeof data.pendingMismatchAccount === 'string' && data.pendingMismatchAccount.trim()
+        ? data.pendingMismatchAccount.trim()
+        : null,
     remoteSyncState
   };
 }
@@ -381,7 +387,11 @@ export const useAlertsStore = create<AlertsStoreState>()(
         const stored = await getStorageProvider().get([ALERTS_STORE_STORAGE_KEY]);
         if (epochAtStart !== lifecycleEpoch) return;
         const normalized = normalizePersistedPayload(stored?.[ALERTS_STORE_STORAGE_KEY]);
-        set(state => ({ ...normalized, pendingMismatchAccount: state.pendingMismatchAccount, hydrated: true }));
+        set(state => ({
+          ...normalized,
+          pendingMismatchAccount: normalized.pendingMismatchAccount ?? state.pendingMismatchAccount,
+          hydrated: true
+        }));
       } catch {
         if (epochAtStart === lifecycleEpoch) {
           set({ hydrated: true });
@@ -622,6 +632,7 @@ export const useAlertsStore = create<AlertsStoreState>()(
 
     setPendingMismatchAccount(pendingMismatchAccount) {
       set({ pendingMismatchAccount });
+      persistSoon(get);
     },
 
     setRemoteSyncState(patch) {
