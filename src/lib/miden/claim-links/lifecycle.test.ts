@@ -1,18 +1,10 @@
 import { MidenClient, RpcClient } from '@miden-sdk/miden-sdk/lazy';
 
 import { deriveSlotMaterial } from './crypto';
-import { clearEphemeralClaimSecrets, peekEphemeralClaimSecret } from './ephemeral-secrets';
+import { ClaimPacketPayloadError } from './errors';
 import {
-  ClaimPacketAlreadyClaimedError,
-  ClaimPacketDelegationForbiddenError,
-  ClaimPacketPayloadError,
-  ClaimPacketSpentError
-} from './errors';
-import {
-  buildClaimPacketSlotRequest,
   buildConsumeClaimRequestFromLink,
   buildCreateRedPacketRequest,
-  buildReclaimPacketRequest,
   buildShareUrlsForSecretBundle,
   selectCandidateSlotOrder,
   toClaimPacketBackupHeader
@@ -210,7 +202,6 @@ const fakeClient = {
 
 describe('claim-links lifecycle & transport', () => {
   beforeEach(() => {
-    clearEphemeralClaimSecrets();
     jest.clearAllMocks();
   });
 
@@ -282,7 +273,7 @@ describe('claim-links lifecycle & transport', () => {
     expect(buildShareUrlsForSecretBundle(res.secretBundle)).toEqual(res.shareUrls);
   });
 
-  it('handles claim request building, delegation prohibition, ephemeral secret staging, and candidate ordering', async () => {
+  it('handles candidate ordering and builds consume request from link', async () => {
     const created = await buildCreateRedPacketRequest({
       client: fakeClient,
       senderAccountId: SENDER,
@@ -301,98 +292,29 @@ describe('claim-links lifecycle & transport', () => {
     expect(order).toHaveLength(3);
     expect([...order].sort()).toEqual([0, 1, 2]);
 
-    await expect(
-      buildClaimPacketSlotRequest({
-        payload,
-        candidateSlotIndices: order,
-        delegateTransaction: true
-      })
-    ).rejects.toThrow(ClaimPacketDelegationForbiddenError);
-
-    await expect(
-      buildClaimPacketSlotRequest({
-        payload,
-        candidateSlotIndices: order,
-        alreadyClaimedPack: true
-      })
-    ).rejects.toThrow(ClaimPacketAlreadyClaimedError);
-
-    await expect(
-      buildClaimPacketSlotRequest({
-        payload,
-        candidateSlotIndices: []
-      })
-    ).rejects.toThrow(ClaimPacketSpentError);
-
-    const built = await buildClaimPacketSlotRequest({
-      payload,
-      candidateSlotIndices: order,
-      delegateTransaction: false,
-      ephemeralTokenId: 'tx-claim-1',
-      client: fakeClient,
-      accountId: SENDER
-    });
-    expect(mockFeeAwareRequestBuilder).toHaveBeenCalled();
-    expect(peekEphemeralClaimSecret('tx-claim-1')).toEqual(built.secretWordBytes32);
-
+    const slot0 = created.packetRecord.slots[0]!;
     const inMemBytes = await buildConsumeClaimRequestFromLink({
       client: fakeClient,
       accountId: SENDER,
       slots: [
         {
           packId: created.packetRecord.packId,
-          slotIndex: built.slotIndex,
-          noteId: built.noteId,
+          slotIndex: slot0.index,
+          noteId: slot0.noteId,
           faucetId: FAUCET,
-          amount: built.amount.toString(),
+          amount: slot0.amount,
           senderAccountId: SENDER,
-          serialHex: built.serialHex,
-          digestHex: built.digestHex,
-          tag: built.tag,
+          serialHex: slot0.serialHex,
+          digestHex: slot0.digestHex,
+          tag: slot0.tag,
           createdAtBlock: 10,
           reclaimHeight: 50
         }
       ],
-      secretWordBytes32: built.secretWordBytes32
+      secretWordBytes32: new Uint8Array(32).fill(7)
     });
+    expect(mockFeeAwareRequestBuilder).toHaveBeenCalled();
     expect(inMemBytes).toEqual(Uint8Array.of(9, 8, 7, 6));
-  });
-
-  it('builds sender batch reclaim without secret and validates block height bounds', async () => {
-    const created = await buildCreateRedPacketRequest({
-      client: fakeClient,
-      senderAccountId: SENDER,
-      faucetId: FAUCET,
-      totalAmount: 400n,
-      slotCount: 2,
-      distribution: 'equal',
-      mode: 'group',
-      network: 'testnet',
-      createdAtBlock: 10,
-      reclaimHeight: 50
-    });
-
-    await expect(buildReclaimPacketRequest({ packet: created.packetRecord, currentBlockHeight: 49 })).rejects.toThrow(
-      ClaimPacketPayloadError
-    );
-
-    const reclaimed = await buildReclaimPacketRequest({
-      packet: created.packetRecord,
-      currentBlockHeight: 50,
-      client: fakeClient,
-      accountId: SENDER
-    });
-    expect(reclaimed.slotIndices).toEqual([0, 1]);
-    expect(reclaimed.noteIds).toHaveLength(2);
-    expect(reclaimed.requestBytes).toEqual(Uint8Array.of(9, 8, 7, 6));
-
-    const allClaimed = {
-      ...created.packetRecord,
-      slots: created.packetRecord.slots.map(s => ({ ...s, status: 'claimed' as const }))
-    };
-    await expect(buildReclaimPacketRequest({ packet: allClaimed, currentBlockHeight: 60 })).rejects.toThrow(
-      ClaimPacketSpentError
-    );
   });
 
   it('checks slot statuses via RPC nullifiers and imports private notes with proof or hint', async () => {
@@ -602,20 +524,9 @@ describe('claim-links lifecycle & transport', () => {
     expect(backupHeader.feeDustFaucetId).toBe(DUST_FAUCET);
     expect(backupHeader.memo).toHaveLength(40);
 
-    const claimPayload = parseClaimLinkUrl(dustGroupUrls[0]!)!;
     const individualPayload = parseClaimLinkUrl(dustIndivUrls[0]!)!;
     expect(selectCandidateSlotOrder(individualPayload, [0])).toEqual([0]);
     expect(selectCandidateSlotOrder(individualPayload, [])).toEqual([]);
-
-    const withClientClaim = await buildClaimPacketSlotRequest({
-      payload: claimPayload,
-      candidateSlotIndices: [0],
-      alreadyClaimedPack: false,
-      delegateTransaction: false,
-      client: fakeClient,
-      accountId: SENDER
-    });
-    expect(withClientClaim.noteId).toBeTruthy();
 
     const reclaimConsumeBytes = await buildConsumeClaimRequestFromLink({
       client: fakeClient,
@@ -640,14 +551,6 @@ describe('claim-links lifecycle & transport', () => {
       ]
     });
     expect(reclaimConsumeBytes.length).toBeGreaterThan(0);
-
-    const reclaimWithClient = await buildReclaimPacketRequest({
-      client: fakeClient,
-      accountId: SENDER,
-      packet: bechCreated.packetRecord,
-      currentBlockHeight: 50
-    });
-    expect(reclaimWithClient.noteIds).toHaveLength(1);
 
     // Minimal backup header, omitted optional feeDust/memo/symbol paths, and out-of-range/spent candidate slots
     const minimalHeader = toClaimPacketBackupHeader({
@@ -676,42 +579,6 @@ describe('claim-links lifecycle & transport', () => {
       feeDustPerSlot: undefined
     });
     expect(noMetaUrls).toHaveLength(1);
-
-    const reclaimNoDust = await buildReclaimPacketRequest({
-      accountId: SENDER,
-      packet: {
-        ...created.packetRecord,
-        feeDustFaucetId: undefined,
-        slots: [{ ...slot0, feeDustAmount: undefined }]
-      },
-      currentBlockHeight: 50
-    });
-    expect(reclaimNoDust.noteIds).toHaveLength(1);
-
-    const minimalClaim = await buildClaimPacketSlotRequest({
-      payload: parseClaimLinkUrl(noMetaUrls[0]!)!,
-      candidateSlotIndices: [0]
-    });
-    expect(minimalClaim.slotIndex).toBe(0);
-    expect(minimalClaim.requestBytes.length).toBeGreaterThan(0);
-
-    await expect(
-      buildClaimPacketSlotRequest({
-        payload: { ...claimPayload, slotCount: 2, amounts: [10n] },
-        candidateSlotIndices: [1],
-        alreadyClaimedPack: false,
-        accountId: SENDER
-      })
-    ).rejects.toThrow('Missing amount for slot 1');
-
-    // Retries across candidateSlotIndices when first slot throws and succeeds on fallback slot
-    const retryClaim = await buildClaimPacketSlotRequest({
-      payload: { ...claimPayload, slotCount: 2, amounts: [10n] },
-      candidateSlotIndices: [1, 0],
-      alreadyClaimedPack: false,
-      accountId: SENDER
-    });
-    expect(retryClaim.slotIndex).toBe(0);
 
     // Reclaim link path uses ignoreInvalidInputNotes() and expiration delta 180
     const linkReclaimBytes = await buildConsumeClaimRequestFromLink({

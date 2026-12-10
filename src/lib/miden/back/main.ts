@@ -1192,11 +1192,6 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         type: WalletMessageType.GetClaimPacketSecretResponse,
         bundle: await Actions.getClaimPacketSecret(req.packId)
       };
-    case WalletMessageType.DeleteClaimPacketSecretRequest:
-      await Actions.deleteClaimPacketSecret(req.packId);
-      return {
-        type: WalletMessageType.DeleteClaimPacketSecretResponse
-      };
     case WalletMessageType.StageEphemeralClaimSecretRequest:
       await Actions.stageEphemeralClaimSecret(req.txId, req.secretBase64, req.fallbackCandidates);
       return {

@@ -17,7 +17,7 @@ import {
   queueCreateRedPacketTransaction,
   queueReclaimRedPacketTransaction
 } from './queue';
-import { checkPacketSlotStatuses } from './transport';
+import { checkPacketSlotStatuses, reconstructPacketSlotFromPayload } from './transport';
 
 const CREATED_WIRE_RESULT = {
   requestBytesB64: 'AQID',
@@ -124,28 +124,6 @@ jest.mock('lib/miden-chain/constants', () => ({
 const SENDER = '0x112233445566778899001122334455';
 const FAUCET = '0x998877665544332211009988776655';
 
-jest.mock('./lifecycle', () => {
-  const actual = jest.requireActual('./lifecycle');
-  return {
-    ...actual,
-    buildClaimPacketSlotRequest: jest.fn(async ({ ephemeralTokenId }: { ephemeralTokenId: string }) => {
-      const { setEphemeralClaimSecret } = jest.requireActual('./ephemeral-secrets');
-      setEphemeralClaimSecret(ephemeralTokenId, new Uint8Array(32).fill(7));
-      return {
-        slotIndex: 0,
-        noteId: '0xnote0',
-        nullifierHex: '0xnull0',
-        serialHex: '0x'.padEnd(66, '1'),
-        digestHex: '0x'.padEnd(66, '2'),
-        tag: 1,
-        amount: 100n,
-        requestBytes: Uint8Array.of(9, 9),
-        secretWordBytes32: new Uint8Array(32).fill(7)
-      };
-    })
-  };
-});
-
 jest.mock('./transport', () => ({
   reconstructPacketSlotFromPayload: jest.fn(async (_payload: unknown, i: number) => ({
     slotIndex: i,
@@ -230,10 +208,17 @@ describe('claim-links queue orchestration', () => {
       })
     ).rejects.toThrow(ClaimPacketDelegationForbiddenError);
 
-    const claim = await queueClaimRedPacketTransaction({
-      accountId: '0xclaimer',
-      payload
-    });
+    const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.99);
+    let claim;
+    try {
+      claim = await queueClaimRedPacketTransaction({
+        accountId: '0xclaimer',
+        payload
+      });
+    } finally {
+      randomSpy.mockRestore();
+    }
+    expect(reconstructPacketSlotFromPayload).toHaveBeenCalledTimes(payload.slotCount);
 
     const row = await Repo.transactions.get(claim.txId);
     expect(row?.delegateTransaction).toBe(false);
@@ -264,19 +249,12 @@ describe('claim-links queue orchestration', () => {
 
     // If the first attempt fails cleanly, retrying onto another slot upserts it into slots
     await Repo.transactions.update(claim.txId, { status: ITransactionStatus.Failed });
-    const { buildClaimPacketSlotRequest } = jest.requireMock('./lifecycle') as {
-      buildClaimPacketSlotRequest: jest.Mock;
-    };
-    buildClaimPacketSlotRequest.mockResolvedValueOnce({
-      slotIndex: 1,
-      noteId: '0xnote1',
-      nullifierHex: '0xnull1',
-      serialHex: '0xserial1',
-      digestHex: '0xdigest1',
-      tag: 2,
-      amount: 100n,
-      secretWordBytes32: new Uint8Array(32).fill(8)
-    });
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
+      new Map([
+        ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isSpent: true }],
+        ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isSpent: false }]
+      ])
+    );
     const retriedClaim = await queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload });
     expect(retriedClaim.slotIndex).toBe(1);
     const packAfterRetry = await Repo.claimPackets.get(claim.packId);

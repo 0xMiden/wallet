@@ -53,17 +53,16 @@ describe('Vault claim packet encrypted secrets', () => {
     createdAt: 1234
   });
 
-  it('encrypts, updates, reads, selectively deletes, and clears ClaimPacketSecretBundles under vaultKey', async () => {
+  it('encrypts, updates, and reads ClaimPacketSecretBundles under vaultKey', async () => {
     const aesKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
     const vault = new Vault(aesKey);
     const b1 = makeBundle('pack-1');
     const b2 = makeBundle('pack-2');
 
     expect(await vault.getClaimPacketSecret('missing')).toBeNull();
-    await vault.clearAllClaimPacketSecrets();
 
     await vault.saveClaimPacketSecret(b1);
-    await vault.saveClaimPacketSecret(b1); // idempotent update keeps pack-1 once
+    await vault.saveClaimPacketSecret(b1); // idempotent overwrite keeps bundle intact
     await vault.saveClaimPacketSecret(b2);
 
     // Ensure ciphertext in backing storage does not leak plaintext hex keys
@@ -73,21 +72,5 @@ describe('Vault claim packet encrypted secrets', () => {
 
     expect(await vault.getClaimPacketSecret('pack-1')).toEqual(b1);
     expect(await vault.getClaimPacketSecret('pack-2')).toEqual(b2);
-
-    // Deleting one when another remains keeps the remaining bundle accessible
-    await vault.deleteClaimPacketSecret('pack-1');
-    expect(await vault.getClaimPacketSecret('pack-1')).toBeNull();
-    expect(await vault.getClaimPacketSecret('pack-2')).toEqual(b2);
-
-    // Deleting the last one cleans up the id list cleanly
-    await vault.deleteClaimPacketSecret('pack-2');
-    expect(await vault.getClaimPacketSecret('pack-2')).toBeNull();
-
-    // Deleting when ids key is absent is a safe no-op
-    await vault.deleteClaimPacketSecret('pack-missing');
-
-    await vault.saveClaimPacketSecret(b1);
-    await vault.clearAllClaimPacketSecrets();
-    expect(await vault.getClaimPacketSecret('pack-1')).toBeNull();
   });
 });

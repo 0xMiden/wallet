@@ -2073,10 +2073,6 @@ export function getClaimPacketSecret(packId: string): Promise<ClaimPacketSecretB
   return withUnlocked(({ vault }) => vault.getClaimPacketSecret(packId));
 }
 
-export function deleteClaimPacketSecret(packId: string): Promise<void> {
-  return withUnlocked(({ vault }) => vault.deleteClaimPacketSecret(packId));
-}
-
 export function stageEphemeralClaimSecret(
   txId: string,
   secretBase64: string,

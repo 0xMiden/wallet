@@ -74,16 +74,6 @@ export function setEphemeralClaimSecret(
   });
 }
 
-export function takeEphemeralClaimSecret(tokenId: string): Uint8Array | undefined {
-  pruneExpired();
-  const entry = activeSecrets.get(tokenId);
-  if (!entry) return undefined;
-  activeSecrets.delete(tokenId);
-  const out = copyBytes(entry.bytes);
-  zeroizeEntry(entry);
-  return out;
-}
-
 export function peekEphemeralClaimSecret(tokenId: string): Uint8Array | undefined {
   pruneExpired();
   const entry = activeSecrets.get(tokenId);

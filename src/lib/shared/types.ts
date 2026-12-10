@@ -149,8 +149,6 @@ export enum WalletMessageType {
   SaveClaimPacketSecretResponse = 'SAVE_CLAIM_PACKET_SECRET_RESPONSE',
   GetClaimPacketSecretRequest = 'GET_CLAIM_PACKET_SECRET_REQUEST',
   GetClaimPacketSecretResponse = 'GET_CLAIM_PACKET_SECRET_RESPONSE',
-  DeleteClaimPacketSecretRequest = 'DELETE_CLAIM_PACKET_SECRET_REQUEST',
-  DeleteClaimPacketSecretResponse = 'DELETE_CLAIM_PACKET_SECRET_RESPONSE',
   StageEphemeralClaimSecretRequest = 'STAGE_EPHEMERAL_CLAIM_SECRET_REQUEST',
   StageEphemeralClaimSecretResponse = 'STAGE_EPHEMERAL_CLAIM_SECRET_RESPONSE',
   DeleteEphemeralClaimSecretRequest = 'DELETE_EPHEMERAL_CLAIM_SECRET_REQUEST',
@@ -1751,15 +1749,6 @@ export interface GetClaimPacketSecretResponse extends WalletMessageBase {
   bundle: ClaimPacketSecretBundle | null;
 }
 
-export interface DeleteClaimPacketSecretRequest extends WalletMessageBase {
-  type: WalletMessageType.DeleteClaimPacketSecretRequest;
-  packId: string;
-}
-
-export interface DeleteClaimPacketSecretResponse extends WalletMessageBase {
-  type: WalletMessageType.DeleteClaimPacketSecretResponse;
-}
-
 export interface ConfirmationRequest extends WalletMessageBase {
   type: WalletMessageType.ConfirmationRequest;
   id: string;
@@ -1991,7 +1980,6 @@ export type WalletRequest =
   | PredictionsSignBurnerEvmOpRequest
   | SaveClaimPacketSecretRequest
   | GetClaimPacketSecretRequest
-  | DeleteClaimPacketSecretRequest
   | StageEphemeralClaimSecretRequest
   | DeleteEphemeralClaimSecretRequest
   | BuildClaimPacketCreateRequest
@@ -2102,7 +2090,6 @@ export type WalletResponse =
   | PredictionsSignBurnerEvmOpResponse
   | SaveClaimPacketSecretResponse
   | GetClaimPacketSecretResponse
-  | DeleteClaimPacketSecretResponse
   | StageEphemeralClaimSecretResponse
   | DeleteEphemeralClaimSecretResponse
   | BuildClaimPacketCreateResponse

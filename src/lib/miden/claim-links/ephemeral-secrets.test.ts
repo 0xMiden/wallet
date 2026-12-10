@@ -3,8 +3,7 @@ import {
   deleteEphemeralClaimSecret,
   peekEphemeralClaimSecret,
   popNextEphemeralClaimCandidate,
-  setEphemeralClaimSecret,
-  takeEphemeralClaimSecret
+  setEphemeralClaimSecret
 } from './ephemeral-secrets';
 
 describe('ephemeral claim secrets', () => {
@@ -12,18 +11,13 @@ describe('ephemeral claim secrets', () => {
     clearEphemeralClaimSecrets();
   });
 
-  it('isolates caller buffer mutations and zeroizes on take/delete/clear', () => {
+  it('isolates caller buffer mutations and zeroizes on delete/clear', () => {
     const secret = new Uint8Array(32).fill(0x55);
     setEphemeralClaimSecret('tx-1', secret);
     secret.fill(0x00);
 
     const peeked = peekEphemeralClaimSecret('tx-1');
     expect(peeked).toEqual(new Uint8Array(32).fill(0x55));
-
-    const taken = takeEphemeralClaimSecret('tx-1');
-    expect(taken).toEqual(new Uint8Array(32).fill(0x55));
-    expect(peekEphemeralClaimSecret('tx-1')).toBeUndefined();
-    expect(takeEphemeralClaimSecret('tx-1')).toBeUndefined();
 
     setEphemeralClaimSecret('tx-2', new Uint8Array(32).fill(0x22));
     deleteEphemeralClaimSecret('tx-2');

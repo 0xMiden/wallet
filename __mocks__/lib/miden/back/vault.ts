@@ -124,12 +124,4 @@ export class Vault {
   async getClaimPacketSecret(packId: string) {
     return state.claimPacketSecrets.get(packId) ?? null;
   }
-
-  async deleteClaimPacketSecret(packId: string) {
-    state.claimPacketSecrets.delete(packId);
-  }
-
-  async clearAllClaimPacketSecrets() {
-    state.claimPacketSecrets.clear();
-  }
 }

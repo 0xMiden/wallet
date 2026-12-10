@@ -18,7 +18,7 @@ import {
   ClaimPacketPayloadError,
   ClaimPacketSpentError
 } from './errors';
-import { buildClaimPacketSlotRequest, selectCandidateSlotOrder, toClaimPacketBackupHeader } from './lifecycle';
+import { selectCandidateSlotOrder, toClaimPacketBackupHeader } from './lifecycle';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
 import { checkPacketSlotStatuses, type ReconstructedPacketSlot, reconstructPacketSlotFromPayload } from './transport';
 import type {
@@ -304,23 +304,31 @@ export async function queueClaimRedPacketTransaction(params: {
   }
 
   const candidates = selectCandidateSlotOrder(params.payload, unclaimedIndices);
-  const txId = uuid();
-  const built = await buildClaimPacketSlotRequest({
-    payload: params.payload,
-    candidateSlotIndices: candidates,
-    alreadyClaimedPack: false,
-    delegateTransaction: false
-  });
+  const slotByIndex = new Map(reconstructedSlots.map(s => [s.slotIndex, s]));
+  const primarySlot = candidates.map(idx => slotByIndex.get(idx)).find((s): s is ReconstructedPacketSlot => Boolean(s));
+  if (!primarySlot) {
+    throw new ClaimPacketSpentError();
+  }
+  const slotSecretBytes32 = (slot: ReconstructedPacketSlot): Uint8Array => {
+    if (!slot.secretWord) {
+      throw new ClaimPacketPayloadError('Derived slot material lacked secretWord');
+    }
+    const u64s = slot.secretWord.toU64s();
+    return limbsToBytes32([u64s[0] ?? 0n, u64s[1] ?? 0n, u64s[2] ?? 0n, u64s[3] ?? 0n]);
+  };
+  const primarySecretBytes = slotSecretBytes32(primarySlot);
+  const secretBase64 = u8ToB64(primarySecretBytes);
+  primarySecretBytes.fill(0);
 
-  const claimLink = toConsumeClaimLink(packId, params.payload, built);
+  const txId = uuid();
+  const claimLink = toConsumeClaimLink(packId, params.payload, primarySlot);
   const fallbackCandidates: Array<{ link: IConsumeClaimPacketLink; secretBase64: string }> = [];
   if (params.payload.mode === 'group' && candidates.length > 1) {
     for (const candidateIdx of candidates) {
-      if (candidateIdx === built.slotIndex) continue;
-      const slot = reconstructedSlots.find(s => s.slotIndex === candidateIdx);
+      if (candidateIdx === primarySlot.slotIndex) continue;
+      const slot = slotByIndex.get(candidateIdx);
       if (!slot?.secretWord) continue;
-      const u64s = slot.secretWord.toU64s();
-      const fbSecretBytes = limbsToBytes32([u64s[0] ?? 0n, u64s[1] ?? 0n, u64s[2] ?? 0n, u64s[3] ?? 0n]);
+      const fbSecretBytes = slotSecretBytes32(slot);
       fallbackCandidates.push({
         link: toConsumeClaimLink(packId, params.payload, slot),
         secretBase64: u8ToB64(fbSecretBytes)
@@ -332,9 +340,9 @@ export async function queueClaimRedPacketTransaction(params: {
   const tx = new ConsumeTransaction(
     params.accountId,
     {
-      id: built.noteId,
+      id: primarySlot.noteId,
       faucetId: params.payload.faucetIdHex,
-      amount: built.amount.toString(),
+      amount: primarySlot.amount.toString(),
       senderAddress: params.payload.senderAccountIdHex,
       isBeingClaimed: true,
       type: NoteTypeEnum.Private
@@ -344,21 +352,21 @@ export async function queueClaimRedPacketTransaction(params: {
   tx.id = txId;
   tx.delegateTransaction = false;
   tx.displayMessage = 'Claiming Red Packet';
-  tx.amount = built.amount;
+  tx.amount = primarySlot.amount;
   tx.extraInputs = {
     claimPacketClaim: claimLink
   };
 
   const now = Date.now();
   const claimedSlotRecord: IClaimPacketSlotRecord = {
-    index: built.slotIndex,
-    noteId: built.noteId,
-    nullifier: built.nullifierHex,
-    serialHex: built.serialHex,
-    digestHex: built.digestHex,
-    tag: built.tag,
-    amount: built.amount.toString(),
-    ...(built.feeDustAmount !== undefined ? { feeDustAmount: built.feeDustAmount.toString() } : {}),
+    index: primarySlot.slotIndex,
+    noteId: primarySlot.noteId,
+    nullifier: primarySlot.nullifierHex,
+    serialHex: primarySlot.serialHex,
+    digestHex: primarySlot.digestHex,
+    tag: primarySlot.tag,
+    amount: primarySlot.amount.toString(),
+    ...(primarySlot.feeDustAmount !== undefined ? { feeDustAmount: primarySlot.feeDustAmount.toString() } : {}),
     status: 'pending',
     txId
   };
@@ -366,9 +374,9 @@ export async function queueClaimRedPacketTransaction(params: {
     ? {
         ...existingPack,
         updatedAt: now,
-        claimedSlotIndex: built.slotIndex,
-        slots: existingPack.slots.some(s => s.index === built.slotIndex)
-          ? existingPack.slots.map(s => (s.index === built.slotIndex ? { ...s, ...claimedSlotRecord } : s))
+        claimedSlotIndex: primarySlot.slotIndex,
+        slots: existingPack.slots.some(s => s.index === primarySlot.slotIndex)
+          ? existingPack.slots.map(s => (s.index === primarySlot.slotIndex ? { ...s, ...claimedSlotRecord } : s))
           : [...existingPack.slots, claimedSlotRecord]
       }
     : {
@@ -378,9 +386,9 @@ export async function queueClaimRedPacketTransaction(params: {
         network: params.payload.network,
         senderAccountId: params.payload.senderAccountIdHex,
         faucetId: params.payload.faucetIdHex,
-        totalAmount: built.amount.toString(),
-        ...(params.payload.feeDustFaucetIdHex && built.feeDustAmount !== undefined
-          ? { feeDustFaucetId: params.payload.feeDustFaucetIdHex, feeDustPerSlot: built.feeDustAmount.toString() }
+        totalAmount: primarySlot.amount.toString(),
+        ...(params.payload.feeDustFaucetIdHex && primarySlot.feeDustAmount !== undefined
+          ? { feeDustFaucetId: params.payload.feeDustFaucetIdHex, feeDustPerSlot: primarySlot.feeDustAmount.toString() }
           : {}),
         slotCount: params.payload.slotCount,
         createdAtBlock: params.payload.createdAtBlock,
@@ -391,12 +399,10 @@ export async function queueClaimRedPacketTransaction(params: {
         ...(params.displaySymbol ? { displaySymbol: params.displaySymbol } : {}),
         ...(params.displayDecimals !== undefined ? { displayDecimals: params.displayDecimals } : {}),
         txId,
-        claimedSlotIndex: built.slotIndex,
+        claimedSlotIndex: primarySlot.slotIndex,
         slots: [claimedSlotRecord]
       };
 
-  const secretBase64 = u8ToB64(built.secretWordBytes32);
-  built.secretWordBytes32.fill(0);
   await getIntercom().request({
     type: WalletMessageType.StageEphemeralClaimSecretRequest,
     txId,
@@ -424,9 +430,9 @@ export async function queueClaimRedPacketTransaction(params: {
   return {
     txId,
     packId,
-    slotIndex: built.slotIndex,
-    noteId: built.noteId,
-    amount: built.amount
+    slotIndex: primarySlot.slotIndex,
+    noteId: primarySlot.noteId,
+    amount: primarySlot.amount
   };
 }
 

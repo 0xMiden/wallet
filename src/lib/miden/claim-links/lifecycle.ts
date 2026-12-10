@@ -15,17 +15,10 @@ import {
   computePackId,
   generateMasterKey,
   hexToBytes,
-  limbsToBytes32,
   normalizeAccountHex15,
   splitPacketAmount
 } from './crypto';
-import { setEphemeralClaimSecret } from './ephemeral-secrets';
-import {
-  ClaimPacketAlreadyClaimedError,
-  ClaimPacketDelegationForbiddenError,
-  ClaimPacketPayloadError,
-  ClaimPacketSpentError
-} from './errors';
+import { ClaimPacketPayloadError } from './errors';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
 import { DEFAULT_CLAIM_LINK_BASE_URL, encodeClaimLinkUrl, sanitizeClaimMemo } from './payload';
 import { loadClaimPacketScript } from './script';
@@ -340,102 +333,6 @@ export function selectCandidateSlotOrder(
   return pool;
 }
 
-export interface BuildClaimPacketSlotRequestParams {
-  payload: ParsedClaimLinkPayload;
-  candidateSlotIndices: readonly number[];
-  alreadyClaimedPack?: boolean;
-  delegateTransaction?: boolean;
-  ephemeralTokenId?: string;
-  client?: MidenClient;
-  accountId?: string;
-}
-
-/**
- * Picks an unclaimed slot, prepares `TransactionRequest` with `NOTE_ARG = secretWord`
- * (using `feeAwareRequestBuilder` when `client` & `accountId` are passed so Guardian
- * accounts work cleanly), enforces `delegateTransaction === false`, and optionally stages
- * the secret in memory.
- */
-export async function buildClaimPacketSlotRequest(params: BuildClaimPacketSlotRequestParams): Promise<{
-  slotIndex: number;
-  noteId: string;
-  nullifierHex: string;
-  serialHex: string;
-  digestHex: string;
-  tag: number;
-  amount: bigint;
-  feeDustAmount?: bigint;
-  requestBytes: Uint8Array;
-  secretWordBytes32: Uint8Array;
-}> {
-  if (params.delegateTransaction === true) {
-    throw new ClaimPacketDelegationForbiddenError();
-  }
-  if (params.alreadyClaimedPack) {
-    throw new ClaimPacketAlreadyClaimedError();
-  }
-  if (params.candidateSlotIndices.length === 0) {
-    throw new ClaimPacketSpentError();
-  }
-
-  await ensureSdkWasmReady();
-  let lastError: unknown;
-
-  for (const slotIndex of params.candidateSlotIndices) {
-    try {
-      const reconstructed = await reconstructPacketSlotFromPayload(params.payload, slotIndex);
-      if (!reconstructed.secretWord) {
-        throw new ClaimPacketPayloadError('Derived slot material lacked secretWord');
-      }
-
-      const u64s = reconstructed.secretWord.toU64s();
-      const secretWordBytes32 = limbsToBytes32([u64s[0] ?? 0n, u64s[1] ?? 0n, u64s[2] ?? 0n, u64s[3] ?? 0n]);
-      let request: ReturnType<TransactionRequestBuilder['build']>;
-      try {
-        const builder =
-          params.client && params.accountId
-            ? await feeAwareRequestBuilder(
-                params.client,
-                walletAccountIdToSdk(params.accountId).toString(),
-                randomFeeSalt()
-              )
-            : new TransactionRequestBuilder();
-        const agedBuilder =
-          typeof builder.withExpirationDelta === 'function' ? builder.withExpirationDelta(180) : builder;
-
-        // Read `secretWord` limbs before `new NoteAndArgs(...)` moves WASM ownership of the `Word`.
-        request = agedBuilder
-          .withInputNotes(new NoteAndArgsArray([new NoteAndArgs(reconstructed.note, reconstructed.secretWord)]))
-          .build();
-      } catch (buildError) {
-        secretWordBytes32.fill(0);
-        throw buildError;
-      }
-
-      if (params.ephemeralTokenId) {
-        setEphemeralClaimSecret(params.ephemeralTokenId, secretWordBytes32);
-      }
-
-      return {
-        slotIndex,
-        noteId: reconstructed.noteId,
-        nullifierHex: reconstructed.nullifierHex,
-        serialHex: reconstructed.serialHex,
-        digestHex: reconstructed.digestHex,
-        tag: reconstructed.tag,
-        amount: reconstructed.amount,
-        feeDustAmount: reconstructed.feeDustAmount,
-        requestBytes: request.serialize(),
-        secretWordBytes32
-      };
-    } catch (error) {
-      lastError = error;
-    }
-  }
-
-  throw lastError instanceof Error ? lastError : new ClaimPacketSpentError();
-}
-
 /**
  * Rebuilds a consume TransactionRequest strictly in memory right before transaction submission
  * (so secret NOTE_ARG bytes never land in Dexie or encrypted backups).
@@ -490,70 +387,6 @@ export async function buildConsumeClaimRequestFromLink(params: {
       : agedBuilder;
 
   return tolerantBuilder.withInputNotes(new NoteAndArgsArray(noteAndArgs)).build().serialize();
-}
-
-/**
- * Builds a permissionless batch reclaim `TransactionRequest` using `ZERO_WORD` as
- * `NOTE_ARG` for any expired unclaimed slots. Does NOT require Vault secret `$K`.
- */
-export async function buildReclaimPacketRequest(params: {
-  packet: IClaimPacketRecord;
-  currentBlockHeight: number;
-  maxBatch?: number;
-  client?: MidenClient;
-  accountId?: string;
-}): Promise<{
-  slotIndices: number[];
-  noteIds: string[];
-  requestBytes: Uint8Array;
-}> {
-  const { packet, currentBlockHeight, maxBatch = MAX_RED_PACKET_SLOTS } = params;
-  if (packet.reclaimHeight <= 0 || currentBlockHeight < packet.reclaimHeight) {
-    throw new ClaimPacketPayloadError('Red Packet is not eligible for sender reclaim at current block height');
-  }
-
-  const eligibleSlots = packet.slots
-    .filter(s => s.status === 'unclaimed' || s.status === 'expired' || s.status === 'pending')
-    .slice(0, maxBatch);
-
-  if (eligibleSlots.length === 0) {
-    throw new ClaimPacketSpentError('No unclaimed Red Packet slots left to reclaim');
-  }
-
-  await ensureSdkWasmReady();
-  const noteAndArgs: NoteAndArgs[] = [];
-  const noteIds: string[] = [];
-
-  for (let i = 0; i < eligibleSlots.length; i++) {
-    const slot = eligibleSlots[i]!;
-    const reconstructed = await reconstructPacketSlotForReclaim({
-      slot,
-      senderAccountId: packet.senderAccountId,
-      faucetId: packet.faucetId,
-      feeDustFaucetId: packet.feeDustFaucetId,
-      reclaimHeight: packet.reclaimHeight
-    });
-    noteIds.push(reconstructed.noteId);
-    // Construct a fresh `Word` per slot because `new NoteAndArgs(...)` moves WASM ownership.
-    noteAndArgs.push(new NoteAndArgs(reconstructed.note, new Word(BigUint64Array.from([0n, 0n, 0n, 0n]))));
-  }
-
-  const builder =
-    params.client && params.accountId
-      ? await feeAwareRequestBuilder(params.client, walletAccountIdToSdk(params.accountId).toString(), randomFeeSalt())
-      : new TransactionRequestBuilder();
-  params.assertLive?.('after fee-aware consume request builder');
-  const agedBuilder = typeof builder.withExpirationDelta === 'function' ? builder.withExpirationDelta(180) : builder;
-  const tolerantBuilder =
-    typeof agedBuilder.ignoreInvalidInputNotes === 'function' ? agedBuilder.ignoreInvalidInputNotes() : agedBuilder;
-
-  const request = tolerantBuilder.withInputNotes(new NoteAndArgsArray(noteAndArgs)).build();
-
-  return {
-    slotIndices: eligibleSlots.map(s => s.index),
-    noteIds,
-    requestBytes: request.serialize()
-  };
 }
 
 /** Projects a bounded non-secret backup header (<160B) for `ISendExtraInputs.claimPacket`. */
