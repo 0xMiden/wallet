@@ -122,8 +122,9 @@ jest.mock('webextension-polyfill', () => {
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 type Polyfill = {
+  default: { windows?: { update?: jest.Mock } };
   runtime: { onUpdateAvailable: CapturedEvent; onStartup: CapturedEvent; reload: jest.Mock; getURL: jest.Mock };
-  tabs: { create: jest.Mock };
+  tabs: { create: jest.Mock; query?: jest.Mock; update?: jest.Mock };
   alarms: { onAlarm: CapturedEvent };
   notifications: { onClicked: CapturedEvent; onButtonClicked: CapturedEvent; clear: jest.Mock };
   browserAction: { onClicked: CapturedEvent };
@@ -483,6 +484,83 @@ describe('background.ts — core service-worker listeners', () => {
     fire(wep.notifications.onButtonClicked, 'miden-alert-margin-1', 1);
     await flush();
     expect(wep.tabs.create).not.toHaveBeenCalled();
+  });
+
+  it('reuses and focuses an existing fullpage tab when tabs.query returns one', async () => {
+    const wep = loadBackground({ target: 'chrome', chrome: makeChromeStub({}, 'resolve') });
+    const query = jest.fn().mockResolvedValue([{ id: 42, windowId: 7 }]);
+    const updateTab = jest.fn().mockResolvedValue({});
+    const updateWindow = jest.fn().mockResolvedValue({});
+    wep.tabs.query = query;
+    wep.tabs.update = updateTab;
+    wep.default.windows = { update: updateWindow };
+    mockResolveExtensionAlertClickRoute.mockResolvedValueOnce('/token/ETH');
+
+    fire(wep.notifications.onClicked, 'miden-alert-price-tab-reuse');
+    await flush();
+
+    expect(query).toHaveBeenCalledWith({ url: 'chrome-extension://test-id/fullpage.html*' });
+    expect(updateTab).toHaveBeenCalledWith(42, {
+      url: 'chrome-extension://test-id/fullpage.html#/token/ETH',
+      active: true
+    });
+    expect(updateWindow).toHaveBeenCalledWith(7, { focused: true });
+    expect(wep.tabs.create).not.toHaveBeenCalled();
+  });
+
+  it('reuses a tab without windowId or when windows.update rejects and normalizes relative routes', async () => {
+    const wep = loadBackground({ target: 'chrome', chrome: makeChromeStub({}, 'resolve') });
+    const query = jest.fn().mockResolvedValue([{ id: 99 }]);
+    const updateTab = jest.fn().mockResolvedValue({});
+    wep.tabs.query = query;
+    wep.tabs.update = updateTab;
+    mockResolveExtensionAlertClickRoute.mockResolvedValueOnce('alerts');
+
+    fire(wep.notifications.onClicked, 'miden-alert-relative-route');
+    await flush();
+
+    expect(updateTab).toHaveBeenCalledWith(99, {
+      url: 'chrome-extension://test-id/fullpage.html#/alerts',
+      active: true
+    });
+    expect(wep.tabs.create).not.toHaveBeenCalled();
+
+    updateTab.mockClear();
+    query.mockResolvedValueOnce([{ id: 100, windowId: 12 }]);
+    wep.default.windows = { update: jest.fn().mockRejectedValue(new Error('window focus unavailable')) };
+    mockResolveExtensionAlertClickRoute.mockResolvedValueOnce('/alerts?tab=inbox');
+
+    fire(wep.notifications.onClicked, 'miden-alert-window-focus-reject');
+    await flush();
+
+    expect(updateTab).toHaveBeenCalledWith(100, {
+      url: 'chrome-extension://test-id/fullpage.html#/alerts?tab=inbox',
+      active: true
+    });
+    expect(wep.tabs.create).not.toHaveBeenCalled();
+  });
+
+  it('falls back to tabs.create when tabs.query returns no matching tabs or rejects', async () => {
+    const wep = loadBackground({ target: 'chrome', chrome: makeChromeStub({}, 'resolve') });
+    const query = jest.fn().mockResolvedValueOnce([{}]).mockRejectedValueOnce(new Error('query unsupported'));
+    const updateTab = jest.fn();
+    wep.tabs.query = query;
+    wep.tabs.update = updateTab;
+    mockResolveExtensionAlertClickRoute.mockResolvedValue('/alerts');
+
+    fire(wep.notifications.onClicked, 'miden-alert-empty-tabs');
+    await flush();
+    expect(wep.tabs.create).toHaveBeenCalledWith({
+      url: 'chrome-extension://test-id/fullpage.html#/alerts'
+    });
+
+    wep.tabs.create.mockClear();
+    fire(wep.notifications.onClicked, 'miden-alert-query-reject');
+    await flush();
+    expect(updateTab).not.toHaveBeenCalled();
+    expect(wep.tabs.create).toHaveBeenCalledWith({
+      url: 'chrome-extension://test-id/fullpage.html#/alerts'
+    });
   });
 });
 

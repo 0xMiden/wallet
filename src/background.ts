@@ -84,14 +84,16 @@ async function openOrFocusFullPageRoute(route: string): Promise<void> {
   const targetUrl = runtime.getURL(`fullpage.html#${normalized}`);
   const fullpageBase = runtime.getURL('fullpage.html');
   try {
-    const existingTabs = await tabs.query({ url: `${fullpageBase}*` });
-    const existing = existingTabs.find(tab => typeof tab.id === 'number');
-    if (existing?.id !== undefined) {
-      await tabs.update(existing.id, { url: targetUrl, active: true });
-      if (typeof existing.windowId === 'number') {
-        await browser.windows?.update?.(existing.windowId, { focused: true }).catch(() => {});
+    if (typeof tabs.query === 'function' && typeof tabs.update === 'function') {
+      const existingTabs = await tabs.query({ url: `${fullpageBase}*` });
+      const existing = existingTabs.find(tab => typeof tab.id === 'number');
+      if (existing?.id !== undefined) {
+        await tabs.update(existing.id, { url: targetUrl, active: true });
+        if (typeof existing.windowId === 'number') {
+          await browser.windows?.update?.(existing.windowId, { focused: true }).catch(() => {});
+        }
+        return;
       }
-      return;
     }
   } catch {
     // Fall through to opening a new tab when query/update is unavailable
@@ -136,5 +138,9 @@ browser.notifications.onButtonClicked?.addListener?.((notificationId, buttonInde
 });
 
 function openFullPage() {
-  openOrFocusFullPageRoute('/').catch((err: Error) => console.warn('[Background] Could not open the full page:', err));
+  tabs
+    .create({
+      url: runtime.getURL('fullpage.html')
+    })
+    .catch((err: Error) => console.warn('[Background] Could not open the full page:', err));
 }
