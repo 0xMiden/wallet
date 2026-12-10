@@ -3934,6 +3934,33 @@ it('ignores saved Command payAmount and autoReview when mounted on /swap?to=<tok
   expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
 });
 
+it('keeps both amounts blank when a deferred Markets swap link opens after cancelling a limit challenge', async () => {
+  mockRealNavigator = true;
+  mockWalletState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+  const { rerender } = render(<SwapFlow />);
+
+  setRequest('5');
+  fireEvent.click(screen.getByTestId('sa-confirm'));
+  await screen.findByTestId('rs-back');
+  expect(screen.getByTestId('rs-offer-amount')).toHaveTextContent(/^10$/);
+
+  await act(async () => fireEvent.click(screen.getByTestId('rs-submit')));
+  expect(screen.getByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 2;
+  rerender(<SwapFlow />);
+  expect(screen.getByTestId('rs-offer-amount')).toHaveTextContent(/^10$/);
+
+  fireEvent.click(screen.getByRole('button', { name: 'cancel-limit' }));
+  await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
+  expect(screen.getByTestId('sa-request-amount')).toBeEmptyDOMElement();
+  expect(mockInitiateSwap).not.toHaveBeenCalled();
+});
+
 it('pops ReviewSwap and resets requestEdited and submitWarning when /swap?to=<token> arrives while mounted', async () => {
   mockRealNavigator = true;
   const usdQuote = { price: 1, change24h: 0, percentageChange24h: 0, observedAt: Date.now(), kind: 'market' as const };
