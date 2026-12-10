@@ -263,6 +263,37 @@ describe('useAlertsCoordinator', () => {
     evaluateActivePredictionMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
   });
 
+  it('retries the pending device deletion after restoring an opted-out wallet', async () => {
+    jest.useFakeTimers();
+    const deviceId = 'dev_consent_1';
+    const restoredState = {
+      ...useAlertsStore.getState().remoteSyncState,
+      profileRegistered: false,
+      deviceId,
+      pendingUnregisterDeviceId: deviceId
+    };
+    useAlertsStore.setState({ hydrated: true, remoteSyncState: restoredState });
+    mockUnregisterDevice.mockRejectedValueOnce(new Error('temporarily unavailable'));
+    const { unmount } = render(<CoordinatorHarness />);
+
+    try {
+      await act(async () => {});
+      expect(mockUnregisterDevice).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().remoteSyncState).toMatchObject({ pendingUnregisterDeviceId: deviceId });
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(60_000);
+      });
+      expect(mockUnregisterDevice.mock.calls.map(([, target]) => target)).toEqual([deviceId, deviceId]);
+      expect(useAlertsStore.getState().remoteSyncState).not.toMatchObject({ pendingUnregisterDeviceId: deviceId });
+      expect(mockRegisterDevice).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      mockUnregisterDevice.mockReset().mockResolvedValue(true);
+      jest.useRealTimers();
+    }
+  });
+
   it('evaluates spot pct, perps, and prediction market rules directly and consumes pending deep links', async () => {
     const sink = jest.fn();
     registerPlatformNotificationSink(sink);
