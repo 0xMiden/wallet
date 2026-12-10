@@ -136,7 +136,9 @@ jest.mock('lib/store', () => ({
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'testnet',
   getEffectiveRpcUrl: () => 'https://rpc.test',
-  subscribeEffectiveEndpoints: () => () => {}
+  subscribeEffectiveEndpoints: () => () => {},
+  getActiveOverride: () => null,
+  hasCustomEndpointOverride: () => false
 }));
 
 // App-lifecycle telemetry (`open` / `return`) is a leaf concern here and has its
