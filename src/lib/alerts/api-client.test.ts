@@ -1044,11 +1044,12 @@ describe('alerts API client & triple-gate zero egress', () => {
     function setup(beforeLogin?: (endpoint: string) => Promise<void>) {
       const inboxRequests: { endpoint: string; authorization: string | null }[] = [];
       const logins: string[] = [];
-      const json = (payload: unknown) => ({
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify(payload)
-      } as Response);
+      const json = (payload: unknown) =>
+        ({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(payload)
+        }) as Response;
       const fetchImpl: typeof fetch = async (input, init) => {
         const url = new URL(String(input));
         const endpoint = url.origin;
