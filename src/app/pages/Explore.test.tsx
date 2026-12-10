@@ -2,7 +2,6 @@ import React from 'react';
 
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
-import { mutate } from 'swr';
 
 import { resetHiddenTokens, useHiddenTokens } from 'app/hooks/useHiddenTokens';
 import { homeReveal } from 'lib/animation';
@@ -356,10 +355,14 @@ const mockHapticLight = jest.mocked(hapticLight);
 
 // The hidden-token set is the real module store (`useHiddenTokens`); only its storage is stubbed.
 let mockStoredHiddenTokens: string[] | null = null;
+let mockHideBalances = false;
+const mockHideBalancesStorageKey = HIDE_BALANCES_STORAGE_KEY;
 jest.mock('lib/miden/front/storage', () => ({
   fetchFromStorage: jest.fn(),
   putToStorage: jest.fn(),
-  useNonSuspendingStorage: jest.fn((_key: string, fallback: unknown) => fallback),
+  useNonSuspendingStorage: jest.fn((key: string, fallback: unknown) =>
+    key === mockHideBalancesStorageKey ? mockHideBalances : fallback
+  ),
   inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn,
   onStorageChanged: jest.fn(() => () => {}),
   registerStorageReread: jest.fn()
@@ -453,6 +456,7 @@ describe('Explore', () => {
     mockFloorFee = undefined;
     resetHiddenTokens();
     mockStoredHiddenTokens = null;
+    mockHideBalances = false;
     mockReadStorage.mockReset();
     mockReadStorage.mockImplementation((key: string) =>
       Promise.resolve(key.startsWith('hidden-tokens:') ? mockStoredHiddenTokens : null)
@@ -1525,8 +1529,7 @@ describe('Explore', () => {
       mockPortfolioTotal = new BigNumber(100);
       mockBalanceChange = { absolute: 5, percentage: 5 };
       mockTokenPrices = { MIDEN: { price: 1, change24h: 0, percentageChange24h: 0, kind: 'market' } };
-      await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
-      await renderExplore();
+      const view = await renderExplore();
       await openSection();
       const normalRow = within(screen.getByTestId('asset-list')).getAllByTestId('asset-row')[0]!;
       const foldedRow = within(screen.getByTestId('hidden-asset-list')).getByTestId('asset-row');
@@ -1536,35 +1539,28 @@ describe('Explore', () => {
       expect(foldedRow).toHaveAttribute('data-hide-balances', 'false');
 
       try {
-        await act(async () => {
-          await mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false });
-        });
+        mockHideBalances = true;
+        view.rerender(<Explore />);
         expect(screen.getByTestId('balance-amount')).toHaveTextContent('••••••');
         expect(screen.getByTestId('balance-amount')).not.toHaveTextContent('100.00');
         expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
         expect(normalRow).toHaveAttribute('data-hide-balances', 'true');
         expect(foldedRow).toHaveAttribute('data-hide-balances', 'true');
       } finally {
-        await act(async () => {
-          await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
-        });
+        mockHideBalances = false;
       }
     });
 
     it('applies the Home balance privacy preference to note and faucet prompts', async () => {
-      await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
-      await renderExplore();
+      const view = await renderExplore();
       expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-mask-monetary-values', 'false');
 
       try {
-        await act(async () => {
-          await mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false });
-        });
+        mockHideBalances = true;
+        view.rerender(<Explore />);
         expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-mask-monetary-values', 'true');
       } finally {
-        await act(async () => {
-          await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
-        });
+        mockHideBalances = false;
       }
     });
 
