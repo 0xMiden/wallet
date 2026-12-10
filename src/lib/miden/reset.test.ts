@@ -100,6 +100,36 @@ jest.mock('lib/miden/front/storage', () => ({
   putToStorage: (key: string, value: unknown) => mockPutToStorage(key, value)
 }));
 
+let mockAlertsHydrated = true;
+let mockAlertsProfileRegistered = false;
+const mockAlertsHydrate = jest.fn(async () => {
+  mockAlertsHydrated = true;
+});
+const mockSetAlertsRemoteSyncState = jest.fn((patch: { profileRegistered?: boolean }) => {
+  if (typeof patch.profileRegistered === 'boolean') {
+    mockAlertsProfileRegistered = patch.profileRegistered;
+  }
+});
+const mockDeleteRemoteProfile = jest.fn(async () => true);
+jest.mock('lib/alerts/store', () => ({
+  useAlertsStore: {
+    getState: () => ({
+      hydrated: mockAlertsHydrated,
+      remoteSyncState: { profileRegistered: mockAlertsProfileRegistered },
+      hydrate: () => mockAlertsHydrate(),
+      setRemoteSyncState: (patch: { profileRegistered?: boolean }) => mockSetAlertsRemoteSyncState(patch)
+    })
+  }
+}));
+jest.mock('lib/alerts/api-client', () => ({
+  sharedAlertsApiClient: {
+    deleteRemoteProfileBestEffort: (...args: unknown[]) => (mockDeleteRemoteProfile as (...a: unknown[]) => unknown)(...args)
+  }
+}));
+jest.mock('lib/remote-config/runtime', () => ({
+  getBridgeConfigSnapshot: () => ({ status: 'ready', config: null })
+}));
+
 jest.mock(
   '@capacitor/preferences',
   () => ({
@@ -128,6 +158,7 @@ import {
   clearClientStorage,
   clearClientStorageAfterRestore,
   clearStorage,
+  deleteRegisteredRemoteAlertsProfileBestEffort,
   PENDING_ADMISSION_STORAGE_KEY,
   PRESERVED_STORAGE_KEYS,
   resetStorageDestructive,
@@ -136,6 +167,11 @@ import {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAlertsHydrated = true;
+  mockAlertsProfileRegistered = false;
+  mockAlertsHydrate.mockClear();
+  mockSetAlertsRemoteSyncState.mockClear();
+  mockDeleteRemoteProfile.mockClear();
   mockStorageTurnTails.clear();
   mockStorageTurnObservers.clear();
   mockInStorageTurn.mockClear();
@@ -1132,5 +1168,33 @@ describe('the Explore catalog version floor', () => {
     await clearClientStorage();
 
     expect(Object.keys(localStorage)).toEqual(['miden_wallet_explore_config_floor_v1']);
+  });
+
+  it('skips remote profile delete when profileRegistered is false and deletes once when registered', async () => {
+    mockAlertsProfileRegistered = false;
+    await resetStorageDestructive();
+    expect(mockDeleteRemoteProfile).not.toHaveBeenCalled();
+
+    mockAlertsHydrated = false;
+    mockAlertsProfileRegistered = true;
+    await resetStorageDestructive();
+    expect(mockAlertsHydrate).toHaveBeenCalledTimes(1);
+    expect(mockDeleteRemoteProfile).toHaveBeenCalledTimes(1);
+    expect(mockDeleteRemoteProfile).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 800 });
+    expect(mockAlertsProfileRegistered).toBe(false);
+
+    // Repeating resetStorageDestructive after cleanup does not re-issue remote delete
+    await resetStorageDestructive();
+    expect(mockDeleteRemoteProfile).toHaveBeenCalledTimes(1);
+
+    // Custom timeoutMs forwarding + boolean return value
+    mockAlertsProfileRegistered = true;
+    await expect(deleteRegisteredRemoteAlertsProfileBestEffort(600)).resolves.toBe(true);
+    expect(mockDeleteRemoteProfile).toHaveBeenLastCalledWith(expect.anything(), { timeoutMs: 600 });
+
+    // Non-fatal catch returns boolean false
+    mockAlertsHydrated = false;
+    mockAlertsHydrate.mockRejectedValueOnce(new Error('hydrate err'));
+    await expect(deleteRegisteredRemoteAlertsProfileBestEffort(600)).resolves.toBe(false);
   });
 });

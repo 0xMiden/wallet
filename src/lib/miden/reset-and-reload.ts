@@ -62,23 +62,6 @@ export async function resetWalletAndReload(
   }
   try {
     try {
-      const { useAlertsStore } = await import('lib/alerts/store');
-      if (!useAlertsStore.getState().hydrated) {
-        await useAlertsStore.getState().hydrate();
-      }
-      if (useAlertsStore.getState().remoteSyncState.profileRegistered) {
-        const [{ sharedAlertsApiClient }, { getBridgeConfigSnapshot }] = await Promise.all([
-          import('lib/alerts/api-client'),
-          import('lib/remote-config/runtime')
-        ]);
-        await sharedAlertsApiClient
-          .deleteRemoteProfileBestEffort(getBridgeConfigSnapshot(), { timeoutMs: 600 })
-          .catch(() => false);
-      }
-    } catch {
-      // Never block destructive wallet wipe on alerts cleanup
-    }
-    try {
       if (isExtension()) {
         await requestExtensionReset({ keepEndpointOverride: true, targetNetwork, accessCode });
       } else {

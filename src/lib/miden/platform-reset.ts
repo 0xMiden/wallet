@@ -84,23 +84,8 @@ async function finishResetInTurn(expectedNonce?: string, beforePendingReset?: ()
   const { nonce } = authorization;
   if (authorization.phase === 'pending') {
     beforePendingReset?.();
-    try {
-      const { useAlertsStore } = await import('lib/alerts/store');
-      if (!useAlertsStore.getState().hydrated) {
-        await useAlertsStore.getState().hydrate();
-      }
-      if (useAlertsStore.getState().remoteSyncState.profileRegistered) {
-        const [{ sharedAlertsApiClient }, { getBridgeConfigSnapshot }] = await Promise.all([
-          import('lib/alerts/api-client'),
-          import('lib/remote-config/runtime')
-        ]);
-        await sharedAlertsApiClient
-          .deleteRemoteProfileBestEffort(getBridgeConfigSnapshot(), { timeoutMs: 600 })
-          .catch(() => false);
-      }
-    } catch {
-      // Never block authorized extension reset on best-effort alerts cleanup
-    }
+    const { deleteRegisteredRemoteAlertsProfileBestEffort } = await import('lib/miden/reset');
+    await deleteRegisteredRemoteAlertsProfileBestEffort(600);
     const provider = getStorageProvider();
     await provider.set({ [PLATFORM_RESET_STORAGE_KEY]: { nonce } });
     const { lockForResetInTurn } = await import('lib/miden/back/actions');

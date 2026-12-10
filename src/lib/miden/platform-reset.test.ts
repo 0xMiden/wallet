@@ -38,8 +38,13 @@ jest.mock('lib/platform/storage-adapter', () => ({
     }
   })
 }));
+const mockRemoteAlertsCleanup = jest.fn(async (timeoutMs?: number) => {
+  mockSteps.push(`remote-cleanup:${timeoutMs ?? 0}`);
+  return false;
+});
 jest.mock('lib/miden/reset', () => ({
-  resetStorageDestructive: (options: { keepEndpointOverride: boolean }) => mockWipe(options)
+  resetStorageDestructive: (options: { keepEndpointOverride: boolean }) => mockWipe(options),
+  deleteRegisteredRemoteAlertsProfileBestEffort: (timeoutMs?: number) => mockRemoteAlertsCleanup(timeoutMs)
 }));
 jest.mock('lib/miden/back/actions', () => ({ lockForResetInTurn: () => mockLock() }));
 jest.mock('lib/carried-mainnet-code', () => ({ carryMainnetAccessCode: (code: string) => mockCarry(code) }));
@@ -56,6 +61,7 @@ beforeEach(async () => {
   mockWipeFailure = false;
   mockMarkerRemovalFailure = false;
   mockWipe.mockClear();
+  mockRemoteAlertsCleanup.mockClear();
   mockLock.mockClear();
   mockApplyNetwork.mockClear();
   mockCarry.mockClear();
@@ -82,7 +88,7 @@ it('uses the protected full request rather than altered marker fields', async ()
     mockSteps.push('revoke');
   });
   expect(mockWipe).toHaveBeenCalledWith({ keepEndpointOverride: true });
-  expect(mockSteps).toEqual(['revoke', 'lock', 'wipe', 'network', 'code']);
+  expect(mockSteps).toEqual(['revoke', 'remote-cleanup:600', 'lock', 'wipe', 'network', 'code']);
   expect(mockData.has('vault_key_password')).toBe(false);
   expect(mockData.has(PLATFORM_RESET_STORAGE_KEY)).toBe(false);
 });
@@ -148,5 +154,5 @@ it('does not clear before an existing account-writer turn ends', async () => {
     release();
     await Promise.all([blocker, resetting]);
   }
-  expect(mockSteps).toEqual(['writer', 'lock', 'wipe']);
+  expect(mockSteps).toEqual(['writer', 'remote-cleanup:600', 'lock', 'wipe']);
 });

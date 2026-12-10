@@ -172,21 +172,35 @@ export async function clearStorage(clearDb: boolean = true, keep: readonly strin
  * spending limits, each step best effort, then rethrows the original error. A caller's re-entry guard stays set
  * through its report until the reload has been attempted.
  */
-export async function resetStorageDestructive({
-  keepEndpointOverride = true
-}: { keepEndpointOverride?: boolean } = {}) {
-  // Best-effort remote alert profile deletion while Vault credentials & local sync metadata still exist.
+export async function deleteRegisteredRemoteAlertsProfileBestEffort(timeoutMs = 800): Promise<boolean> {
   try {
+    const { useAlertsStore } = await import('lib/alerts/store');
+    if (!useAlertsStore.getState().hydrated) {
+      await useAlertsStore.getState().hydrate();
+    }
+    const store = useAlertsStore.getState();
+    if (!store.remoteSyncState.profileRegistered) {
+      return false;
+    }
     const [{ sharedAlertsApiClient }, { getBridgeConfigSnapshot }] = await Promise.all([
       import('lib/alerts/api-client'),
       import('lib/remote-config/runtime')
     ]);
-    await sharedAlertsApiClient
-      .deleteRemoteProfileBestEffort(getBridgeConfigSnapshot(), { timeoutMs: 800 })
+    const deleted = await sharedAlertsApiClient
+      .deleteRemoteProfileBestEffort(getBridgeConfigSnapshot(), { timeoutMs })
       .catch(() => false);
+    store.setRemoteSyncState({ profileRegistered: false });
+    return deleted;
   } catch {
-    // Non-fatal: continue local destructive wipe even if remote cleanup fails or is unavailable
+    return false;
   }
+}
+
+export async function resetStorageDestructive({
+  keepEndpointOverride = true
+}: { keepEndpointOverride?: boolean } = {}) {
+  // Best-effort remote alert profile deletion while Vault credentials & local sync metadata still exist.
+  await deleteRegisteredRemoteAlertsProfileBestEffort(800);
 
   // A reset wallet must not stay on the developer's network choice, so the kept override loses it before anything
   // is wiped: a failure here leaves the wallet as it was, and no later failure can leave the choice behind.

@@ -42,6 +42,26 @@ jest.mock('lib/carried-mainnet-code', () => ({
   carryMainnetAccessCode: (code: string) => mockCarryCode(code)
 }));
 
+const mockDeleteRemoteProfileInReload = jest.fn(async () => true);
+jest.mock('lib/alerts/store', () => ({
+  useAlertsStore: {
+    getState: () => ({
+      hydrated: true,
+      remoteSyncState: { profileRegistered: true },
+      hydrate: async () => {}
+    })
+  }
+}));
+jest.mock('lib/alerts/api-client', () => ({
+  sharedAlertsApiClient: {
+    deleteRemoteProfileBestEffort: (...args: unknown[]) =>
+      (mockDeleteRemoteProfileInReload as (...a: unknown[]) => unknown)(...args)
+  }
+}));
+jest.mock('lib/remote-config/runtime', () => ({
+  getBridgeConfigSnapshot: () => ({ status: 'ready', config: null })
+}));
+
 describe('resetWalletAndReload', () => {
   it('binds the endpoint switch and accepted code inside the worker reset request', async () => {
     mockIsExtension.value = true;
@@ -65,6 +85,7 @@ describe('resetWalletAndReload', () => {
     onWipeError.mockClear();
     mockApplyOverride.mockReset().mockResolvedValue(undefined);
     mockCarryCode.mockReset().mockResolvedValue(undefined);
+    mockDeleteRemoteProfileInReload.mockClear();
   });
 
   it('wipes with the endpoint override kept, then reloads in place off the extension', async () => {
@@ -192,6 +213,16 @@ describe('resetWalletAndReload', () => {
 
     expect(onWipeError).toHaveBeenCalledWith(failure);
     expect(runtimeReload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not invoke duplicate remote profile delete directly from resetWalletAndReload', async () => {
+    mockIsExtension.value = false;
+    await resetWalletAndReload(onWipeError);
+    expect(mockDeleteRemoteProfileInReload).not.toHaveBeenCalled();
+
+    mockIsExtension.value = true;
+    await resetWalletAndReload(onWipeError);
+    expect(mockDeleteRemoteProfileInReload).not.toHaveBeenCalled();
   });
 
   it('reports a reload that cannot start', async () => {
