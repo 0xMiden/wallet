@@ -115,8 +115,8 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
             )
             popover.permittedArrowDirections = []
         }
-        sheet.completionWithItemsHandler = { _, completed, _, _ in
-            call.resolve(["opened": completed])
+        sheet.completionWithItemsHandler = { _, completed, _, error in
+            call.resolve(["opened": completed, "cancelled": !completed && error == nil])
         }
         presenter.present(sheet, animated: true)
     }
@@ -145,7 +145,7 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
         let call = pendingMessageCall
         pendingMessageCall = nil
         controller.dismiss(animated: true) {
-            call?.resolve(["opened": result != .failed])
+            call?.resolve(["opened": result == .sent, "cancelled": result == .cancelled])
         }
     }
 }

@@ -99,6 +99,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
         slotCount,
         mode
       });
+      if (res.cancelled) return;
       if (res.shared) {
         setFeedback(
           res.method === 'copy' || res.method === 'copy-fallback'
