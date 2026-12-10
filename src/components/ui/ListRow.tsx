@@ -181,6 +181,8 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
   const interactive = Boolean(onClick || to || href || htmlFor);
   const showChevron = chevron ?? Boolean(to || href);
   const tone = accent ? ACCENT_CLASSES[accent] : null;
+  // A choice row says so, so a plain group can give its selection tile room past the row's content.
+  const rowData = variant === 'choice' ? { ...dataAttributes, 'data-variant': 'choice' } : dataAttributes;
   const classes = cn(
     rowVariants({ leading, variant, size: subtitle || variant === 'choice' ? 'default' : 'compact', interactive }),
     // Choices keep neutral rules; flow color belongs to their selection and keyboard focus. The
@@ -242,7 +244,7 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
         data-testid={dataTestId}
         aria-label={ariaLabel}
         className={classes}
-        {...dataAttributes}
+        {...rowData}
       >
         {content}
       </Link>
@@ -259,7 +261,7 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
         aria-label={ariaLabel}
         data-testid={dataTestId}
         className={classes}
-        {...dataAttributes}
+        {...rowData}
       >
         {content}
       </a>
@@ -268,7 +270,7 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
 
   if (htmlFor) {
     return (
-      <label htmlFor={htmlFor} aria-label={ariaLabel} data-testid={dataTestId} className={classes} {...dataAttributes}>
+      <label htmlFor={htmlFor} aria-label={ariaLabel} data-testid={dataTestId} className={classes} {...rowData}>
         {content}
       </label>
     );
@@ -292,7 +294,7 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
         aria-label={ariaLabel}
         data-testid={dataTestId}
         className={classes}
-        {...dataAttributes}
+        {...rowData}
       >
         {content}
       </button>
@@ -300,7 +302,7 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
   }
 
   return (
-    <div aria-label={ariaLabel} data-testid={dataTestId} className={classes} {...dataAttributes}>
+    <div aria-label={ariaLabel} data-testid={dataTestId} className={classes} {...rowData}>
       {content}
     </div>
   );
