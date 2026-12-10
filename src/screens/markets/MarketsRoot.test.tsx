@@ -2,8 +2,8 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { PageActiveContext, TabActiveContext } from 'app/layouts/page-active';
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 
 import { MarketsRoot } from './MarketsRoot';
