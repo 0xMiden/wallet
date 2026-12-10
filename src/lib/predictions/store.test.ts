@@ -1674,7 +1674,14 @@ describe('Predictions Zustand store', () => {
 
       // Once onChanged becomes available, calling hydratePrefs for the SAME scope attaches without resetOnLock.
       mode = 'ok';
+      const scopeKey = buildKey('acct-f71', 'mainnet');
+      disk[scopeKey] = { acceptedTermsVersion: 'v-new', proMode: false };
+      storageMock.local.get.mockRejectedValueOnce(new Error('first read after listener attach failed'));
       await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f71', networkScope: 'mainnet' });
+      expect(isoPred.getState().prefsHydratedScopeKey).toBeNull();
+      await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f71', networkScope: 'mainnet' });
+      expect(isoPred.getState().prefsHydratedScopeKey).toBe(scopeKey);
+      expect(isoPred.getState().acceptedTermsVersion).toBe('v-new');
       expect(storageMock.onChanged.addListener).toHaveBeenCalledTimes(1);
       expect(capturedListener).not.toBeNull();
       capturedListener!(
