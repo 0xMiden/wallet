@@ -421,14 +421,14 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
             latestStore.applySettledOutcomes(result.settledOutcomes);
           }
 
-          if (!skipAlerts && result.snapshot?.activated) {
+          if (result.snapshot?.activated) {
             const session = getOrCreateAlertSession(accountPublicKey);
             const heldOutcomeIds = result.snapshot.holdings.map(h => h.outcomeId);
             if (heldOutcomeIds.length > 0 && Object.keys(result.settledOutcomes).length > 0) {
               session.monitor.evaluateSettlements(result.settledOutcomes, heldOutcomeIds);
             }
             const addrKey = burner.address.toLowerCase();
-            if (!session.inFlightFillBurners.has(addrKey)) {
+            if (!skipAlerts && !session.inFlightFillBurners.has(addrKey)) {
               session.inFlightFillBurners.add(addrKey);
               const sinceMs = session.sinceByBurner.get(addrKey) ?? session.alertSinceMs;
               try {
