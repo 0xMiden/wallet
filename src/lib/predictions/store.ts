@@ -991,9 +991,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
             return;
           }
           const trusted =
-            get().prefsHydratedScopeKey === scopeKey &&
-            prefsDiskHydratedScopeKey === scopeKey &&
-            canUseConfirmedPrefs;
+            get().prefsHydratedScopeKey === scopeKey && prefsDiskHydratedScopeKey === scopeKey && canUseConfirmedPrefs;
           if (!trusted) {
             if (extension && get().prefsHydratedScopeKey === scopeKey) {
               prefsDiskHydratedScopeKey = null;
