@@ -2039,13 +2039,73 @@ const isNoteAlreadySpentOrNullifiedError = (error: unknown): boolean => {
   );
 };
 
-const clearInMemoryClaimPacketSecretIfNeeded = (transaction: ITransaction) => {
+const isNonReclaimClaimPacketConsume = (transaction: ITransaction): boolean => {
   const slots = claimPacketConsumeSlotsOf(transaction);
-  if (!slots || slots.length === 0) return;
-  const isReclaim = slots.every(slot => slot.isReclaim === true);
-  if (!isReclaim) {
+  return Boolean(slots && slots.length > 0 && !slots.every(slot => slot.isReclaim === true));
+};
+
+const clearClaimPacketRequestBytesIfNeeded = (transaction: ITransaction) => {
+  if (isNonReclaimClaimPacketConsume(transaction)) {
+    transaction.requestBytes = undefined;
+  }
+};
+
+const clearInMemoryClaimPacketSecretIfNeeded = (transaction: ITransaction) => {
+  if (isNonReclaimClaimPacketConsume(transaction)) {
     deleteEphemeralClaimSecret(transaction.id);
     transaction.requestBytes = undefined;
+  }
+};
+
+const runWithClaimPacketSlotRetry = async <T>(
+  transaction: ITransaction,
+  initialSlots: readonly IConsumeClaimPacketLink[],
+  isReclaim: boolean,
+  runAttempt: (slots: readonly IConsumeClaimPacketLink[], secretBytes32: Uint8Array | undefined) => Promise<T>,
+  onAttemptError?: () => void
+): Promise<T> => {
+  let currentSlots = initialSlots;
+  while (true) {
+    const attemptSlots = currentSlots;
+    const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
+    try {
+      return await runAttempt(attemptSlots, secretBytes32);
+    } catch (err) {
+      onAttemptError?.();
+      if (!isReclaim && isNoteAlreadySpentOrNullifiedError(err)) {
+        const nextCandidate = popNextEphemeralClaimCandidate(transaction.id);
+        if (nextCandidate) {
+          nextCandidate.secretWordBytes32.fill(0);
+          currentSlots = [nextCandidate.link];
+          const consumeTx = transaction as ConsumeTransaction;
+          consumeTx.extraInputs = {
+            ...consumeTx.extraInputs,
+            claimPacketClaim: nextCandidate.link
+          };
+          consumeTx.noteId = nextCandidate.link.noteId;
+          consumeTx.noteIds = [nextCandidate.link.noteId];
+          consumeTx.amount = BigInt(nextCandidate.link.amount);
+          await Repo.transactions
+            .where({ id: transaction.id })
+            .modify(t => {
+              t.extraInputs = {
+                ...t.extraInputs,
+                claimPacketClaim: nextCandidate.link
+              };
+              if ('noteId' in t) {
+                (t as ConsumeTransaction).noteId = nextCandidate.link.noteId;
+                (t as ConsumeTransaction).noteIds = [nextCandidate.link.noteId];
+              }
+              t.amount = BigInt(nextCandidate.link.amount);
+            })
+            .catch(() => {});
+          continue;
+        }
+      }
+      throw err;
+    } finally {
+      secretBytes32?.fill(0);
+    }
   }
 };
 
@@ -2772,7 +2832,7 @@ const generateTransactionWithProvider = async (
           // Only an eligible claim is stamped: a rotation-funding claim shares this leaf, and an entry on it would decide
           // nothing while its crossing relabelled it Not confirmed with no verdict ever coming (#1081).
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
-          let claimPacketSlots = claimPacketConsumeSlotsOf(transaction);
+          const claimPacketSlots = claimPacketConsumeSlotsOf(transaction);
           if (claimPacketSlots && claimPacketSlots.length > 0) {
             const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
             if (!isReclaim && transaction.delegateTransaction === true) {
@@ -2782,10 +2842,11 @@ const generateTransactionWithProvider = async (
             // `preparedPacketBytes` into Dexie or encrypted backups. Ephemeral secret stays in backend RAM
             // across pre-submit deferrals/unlocks and is cleared on terminal status or wallet lock.
             const delegate = isReclaim ? transaction.delegateTransaction : false;
-            while (true) {
-              const currentSlots = claimPacketSlots;
-              const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
-              try {
+            return await runWithClaimPacketSlotRetry(
+              transaction,
+              claimPacketSlots,
+              isReclaim,
+              async (currentSlots, secretBytes32) => {
                 const buildConsume = (assertLive?: (step?: string) => void) =>
                   midenClientProxy.buildClaimPacketConsumeRequest(
                     transaction.accountId,
@@ -2813,42 +2874,8 @@ const generateTransactionWithProvider = async (
                     ),
                   { gated: true }
                 );
-              } catch (err) {
-                if (!isReclaim && isNoteAlreadySpentOrNullifiedError(err)) {
-                  const nextCandidate = popNextEphemeralClaimCandidate(transaction.id);
-                  if (nextCandidate) {
-                    nextCandidate.secretWordBytes32.fill(0);
-                    claimPacketSlots = [nextCandidate.link];
-                    const consumeTx = transaction as ConsumeTransaction;
-                    consumeTx.extraInputs = {
-                      ...consumeTx.extraInputs,
-                      claimPacketClaim: nextCandidate.link
-                    };
-                    consumeTx.noteId = nextCandidate.link.noteId;
-                    consumeTx.noteIds = [nextCandidate.link.noteId];
-                    consumeTx.amount = BigInt(nextCandidate.link.amount);
-                    await Repo.transactions
-                      .where({ id: transaction.id })
-                      .modify(t => {
-                        t.extraInputs = {
-                          ...t.extraInputs,
-                          claimPacketClaim: nextCandidate.link
-                        };
-                        if ('noteId' in t) {
-                          (t as ConsumeTransaction).noteId = nextCandidate.link.noteId;
-                          (t as ConsumeTransaction).noteIds = [nextCandidate.link.noteId];
-                        }
-                        t.amount = BigInt(nextCandidate.link.amount);
-                      })
-                      .catch(() => {});
-                    continue;
-                  }
-                }
-                throw err;
-              } finally {
-                secretBytes32?.fill(0);
               }
-            }
+            );
           }
           const gcPurchase = gcPurchaseOf(transaction);
           // A GC purchase's request is built right before it runs, so it binds a height the node still serves and the
@@ -4366,7 +4393,6 @@ const generateDirectSwitchGuardianTransaction = async (
     await completeSwitchGuardianTransaction(transaction, result, undefined, guardianProvider, commitUnconfirmed);
     await stampPostSubmitStage(transaction.id, 'complete');
   });
-  clearInMemoryClaimPacketSecretIfNeeded(transaction);
 };
 
 /**
@@ -5012,11 +5038,17 @@ const generateGuardianTransaction = async (
         service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
         await releaseUnabandonedCandidate(transaction, service);
         await assertPriorCandidateSettled(transaction, service);
-        const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
-        proposalResult = await service.createClaimPacketConsumeProposal(claimPacketSlots, secretBytes32, bytes => {
-          // Keep secret-bearing request bytes strictly in RAM for co-signing; never persist to Dexie.
-          transaction.requestBytes = bytes;
-        });
+        proposalResult = await runWithClaimPacketSlotRetry(
+          transaction,
+          claimPacketSlots,
+          isReclaim,
+          (currentSlots, secretBytes32) =>
+            service.createClaimPacketConsumeProposal(currentSlots, secretBytes32, bytes => {
+              // Keep secret-bearing request bytes strictly in RAM for co-signing; never persist to Dexie.
+              transaction.requestBytes = bytes;
+            }),
+          () => clearClaimPacketRequestBytesIfNeeded(transaction)
+        );
         break;
       }
       const gcPurchase = gcPurchaseOf(transaction);
@@ -6198,7 +6230,7 @@ const generateGuardianTransaction = async (
     }
     throw error;
   } finally {
-    clearInMemoryClaimPacketSecretIfNeeded(transaction);
+    clearClaimPacketRequestBytesIfNeeded(transaction);
   }
 
   // From the landing on, so a client replaced by the commit wait or the Guardian sync is not retired for this result.
