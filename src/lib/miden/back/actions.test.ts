@@ -228,6 +228,11 @@ const mockExportAccountFile = jest.fn();
 const mockGetMidenClient = jest.fn();
 const mockAssertWasmHoldCurrent = jest.fn();
 const mockWithWasmClientLock = jest.fn();
+const mockClearStagedIMessagePackets = jest.fn<Promise<void>, []>().mockResolvedValue(undefined);
+jest.mock('lib/miden/claim-links/share', () => ({
+  clearStagedIMessagePackets: () => mockClearStagedIMessagePackets()
+}));
+
 let mockRealmGetKey: ((key: Uint8Array) => Promise<Uint8Array | null | undefined>) | null = null;
 const mockInstallRealmKeystore = jest.fn();
 const mockUninstallRealmKeystore = jest.fn();
@@ -612,6 +617,32 @@ describe('actions', () => {
   });
 
   describe('lock', () => {
+    it('waits for Messages shelf invalidation without holding the WASM lock', async () => {
+      let acknowledge!: () => void;
+      const acknowledgement = new Promise<void>(resolve => {
+        acknowledge = resolve;
+      });
+      mockClearStagedIMessagePackets.mockReturnValueOnce(acknowledgement);
+      let released = false;
+      mockWithWasmClientLock.mockImplementationOnce(async operation => {
+        await operation(mockHold);
+        released = true;
+      });
+
+      let completed = false;
+      const locking = lock().then(() => {
+        completed = true;
+      });
+      try {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(released).toBe(true);
+        expect(completed).toBe(false);
+      } finally {
+        acknowledge();
+        await locking;
+      }
+    });
+
     it('drops every reveal approval and closes open prompts', async () => {
       mockDiscardRevealApproval.mockClear();
 

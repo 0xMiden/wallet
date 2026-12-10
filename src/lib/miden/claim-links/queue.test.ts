@@ -8,7 +8,6 @@ import { getIntercom } from 'lib/store';
 import { clearEphemeralClaimSecrets } from './ephemeral-secrets';
 import {
   ClaimPacketAlreadyClaimedError,
-  ClaimPacketExpiredError,
   ClaimPacketPayloadError,
   ClaimPacketSpentError,
   ClaimPacketStatusUnavailableError
@@ -273,6 +272,31 @@ describe('claim-links queue orchestration', () => {
     }
   });
 
+  it('treats an unavailable direct RPC client after reclaim height as retryable', async () => {
+    mockIntercomRequest.mockImplementation(async request =>
+      request.type === WalletMessageType.GetClaimPacketSyncHeightRequest
+        ? { type: WalletMessageType.GetClaimPacketSyncHeightResponse, syncHeight: 250 }
+        : defaultIntercomRequest(request)
+    );
+    const payload = claimPayload();
+    try {
+      mockEnsureSdkWasmReady.mockRejectedValueOnce(new Error('SDK initialization unavailable'));
+      expect(await inspectClaimPacketAvailability(payload)).toEqual({
+        state: 'unavailable',
+        remainingSlots: 0,
+        totalSlots: 2
+      });
+
+      mockEnsureSdkWasmReady.mockRejectedValueOnce(new Error('SDK initialization unavailable'));
+      await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload })).rejects.toThrow(
+        ClaimPacketStatusUnavailableError
+      );
+      expect(await Repo.transactions.count()).toBe(0);
+    } finally {
+      mockIntercomRequest.mockImplementation(defaultIntercomRequest);
+    }
+  });
+
   it('commits one of two overlapping claims and deletes only the rejected attempt secret', async () => {
     let releaseFirstStage = () => {};
     let firstStagedTxId = '';
@@ -344,6 +368,29 @@ describe('claim-links queue orchestration', () => {
     expect(JSON.stringify(storedRow, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))).not.toContain(
       'aa'.repeat(16)
     );
+  });
+
+  it('recognizes the completed recipient receipt after restoring history without packet records', async () => {
+    const claimedNoteId = '0xnote0';
+    await Repo.transactions.add({
+      id: 'restored-packet-claim',
+      type: 'consume',
+      accountId: '0x111111111111111111111111111111',
+      secondaryAccountId: SENDER,
+      status: ITransactionStatus.Completed,
+      initiatedAt: 100,
+      completedAt: 101,
+      displayMessage: 'Red Packet claimed',
+      noteId: claimedNoteId,
+      noteIds: [claimedNoteId],
+      inputNoteIds: [claimedNoteId],
+      restoredFromBackup: true
+    });
+
+    const availability = await inspectClaimPacketAvailability(claimPayload());
+
+    expect(availability).toEqual({ state: 'already-claimed', remainingSlots: 0, totalSlots: 2 });
+    expect(mockIntercomRequest).not.toHaveBeenCalled();
   });
 
   it('queues secret claim with zero secret/requestBytes in Dexie, stages secret over Intercom, enforces local prove and 1-claim guard', async () => {
@@ -852,12 +899,8 @@ describe('claim-links queue orchestration', () => {
     });
 
     (checkPacketSlotStatuses as jest.Mock).mockResolvedValueOnce(new Map());
-    mockIntercomRequest.mockResolvedValueOnce({
-      type: WalletMessageType.GetClaimPacketSyncHeightResponse,
-      syncHeight: 250
-    });
     expect(await inspectClaimPacketAvailability(samplePayload)).toEqual({
-      state: 'expired',
+      state: 'unavailable',
       remainingSlots: 0,
       totalSlots: 2
     });
@@ -961,7 +1004,7 @@ describe('claim-links queue orchestration', () => {
     expect(order).toEqual(['wasm-ready', 'rpc-new', 'rpc-free']);
   });
 
-  it('distinguishes expired/reclaimed from all-claimed and allows claiming RPC-confirmed unspent slots past reclaimHeight', async () => {
+  it('keeps confirmed unspent slots available and identifies confirmed spends at any height', async () => {
     const expiryPayload = {
       version: 1 as const,
       mode: 'group' as const,
@@ -1015,7 +1058,7 @@ describe('claim-links queue orchestration', () => {
       totalSlots: 2
     });
 
-    // Any slot spent AT/AFTER reclaimHeight (reclaimed) -> expired in both inspect and queueClaim
+    // A post-reclaim-height spend does not identify which party consumed the note.
     jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
       new Map([
         ['0xnote0', slotEntry('0xnote0', '0xnull0', true, 150)],
@@ -1023,7 +1066,7 @@ describe('claim-links queue orchestration', () => {
       ])
     );
     expect(await inspectClaimPacketAvailability(expiryPayload)).toEqual({
-      state: 'expired',
+      state: 'all-claimed',
       remainingSlots: 0,
       totalSlots: 2
     });
@@ -1035,20 +1078,8 @@ describe('claim-links queue orchestration', () => {
       ])
     );
     await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload: expiryPayload })).rejects.toThrow(
-      ClaimPacketExpiredError
+      ClaimPacketSpentError
     );
-
-    // Offline (MIDEN_USE_MOCK_CLIENT=true) past reclaimHeight -> ClaimPacketExpiredError
-    const prevMock = process.env.MIDEN_USE_MOCK_CLIENT;
-    process.env.MIDEN_USE_MOCK_CLIENT = 'true';
-    try {
-      await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload: expiryPayload })).rejects.toThrow(
-        ClaimPacketExpiredError
-      );
-    } finally {
-      if (prevMock === undefined) delete process.env.MIDEN_USE_MOCK_CLIENT;
-      else process.env.MIDEN_USE_MOCK_CLIENT = prevMock;
-    }
 
     // A failed live nullifier read is inconclusive for recipients and keeps the sender's fallback.
     const actualTransport = jest.requireActual<typeof import('./transport')>('./transport');

@@ -93,31 +93,24 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
       shareUrl = await walletA.page.evaluate(() => navigator.clipboard.readText());
       expect(shareUrl).toMatch(/^https:\/\/bread\.miden\.xyz\/claim#v=1&p=[A-Za-z0-9_-]+$/);
 
-      const telegramTabPromise = walletA.page.context().waitForEvent('page');
-      await walletA.page.getByTestId('share-channel-telegram').click();
-      const telegramTab = await telegramTabPromise;
-      await expect(telegramTab).toHaveURL(/^https:\/\/t\.me\/share\/url/, { timeout: 15_000 });
-      const decodedTelegramUrl = decodeURIComponent(telegramTab.url());
-      expect(decodedTelegramUrl).toContain(shareUrl);
-      expect(decodedTelegramUrl.replace(/\+/g, ' ')).toContain('Bread Link E2E');
-      expect(decodedTelegramUrl).not.toMatch(/discord/i);
-      await telegramTab.waitForLoadState('domcontentloaded', { timeout: 5_000 }).catch(() => {});
-      await telegramTab.waitForTimeout(1_500);
-      await telegramTab.close();
-      await expect(walletA.page.getByTestId('share-feedback')).toBeVisible();
+      const context = walletA.page.context();
+      const initialTabCount = context.pages().length;
+      let messengerRequests = 0;
+      await context.route(/^https?:\/\/(?:t\.me|(?:[a-z]+\.)?whatsapp\.com|wa\.me)\//, route => {
+        messengerRequests++;
+        return route.abort();
+      });
 
-      const whatsappTabPromise = walletA.page.context().waitForEvent('page');
-      await walletA.page.getByTestId('share-channel-whatsapp').click();
-      const whatsappTab = await whatsappTabPromise;
-      await expect(whatsappTab).toHaveURL(/^https:\/\/(?:wa\.me|api\.whatsapp\.com\/send)/, { timeout: 15_000 });
-      const decodedWhatsappUrl = decodeURIComponent(whatsappTab.url());
-      expect(decodedWhatsappUrl).toContain(shareUrl);
-      expect(decodedWhatsappUrl.replace(/\+/g, ' ')).toContain('Bread Link E2E');
-      expect(decodedWhatsappUrl).not.toMatch(/discord/i);
-      await whatsappTab.waitForLoadState('domcontentloaded', { timeout: 5_000 }).catch(() => {});
-      await whatsappTab.waitForTimeout(1_500);
-      await whatsappTab.close();
-      await expect(walletA.page.getByTestId('share-feedback')).toBeVisible();
+      for (const channel of ['telegram', 'whatsapp']) {
+        await walletA.page.evaluate(() => navigator.clipboard.writeText(''));
+        await walletA.page.getByTestId(`share-channel-${channel}`).click();
+        await expect(walletA.page.getByTestId('share-feedback')).toBeVisible();
+        expect(messengerRequests).toBe(0);
+        expect(context.pages().length).toBe(initialTabCount);
+        const copiedMessage = await walletA.page.evaluate(() => navigator.clipboard.readText());
+        expect(copiedMessage.includes(shareUrl)).toBe(true);
+        expect(copiedMessage.includes('Bread Link E2E')).toBe(true);
+      }
 
       // Wait for Wallet A's local proof & submission to debit sender vault
       await waitForVaultDebit(walletA.page, TOKEN, vaultABeforeCreate, PACKET_BASE_UNITS, {

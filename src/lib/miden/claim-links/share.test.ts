@@ -55,7 +55,6 @@ jest.mock('lib/platform', () => ({
 
 import { encodeClaimLinkUrl } from './payload';
 import {
-  buildMessengerWebShareUrl,
   buildRedPacketShareMessage,
   clearStagedIMessagePackets,
   detectAvailableShareChannels,
@@ -108,7 +107,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     });
   });
 
-  it('builds share messages and messenger web URLs without Discord', () => {
+  it('builds share messages with amount and optional memo', () => {
     const msg = buildRedPacketShareMessage({
       url: LINK,
       amountDisplay: '3',
@@ -120,13 +119,6 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     const parsedFallback = buildRedPacketShareMessage({ url: LINK });
     expect(parsedFallback).toContain('USDCx');
-
-    const tgUrl = buildMessengerWebShareUrl('telegram', LINK, 'Gift');
-    expect(tgUrl.startsWith('https://t.me/share/url?')).toBe(true);
-    expect(tgUrl).toContain(encodeURIComponent(LINK));
-
-    const waUrl = buildMessengerWebShareUrl('whatsapp', LINK, 'Gift');
-    expect(waUrl.startsWith('https://wa.me/?text=')).toBe(true);
   });
 
   it('detects channels synchronously across desktop, iOS, and Android', () => {
@@ -173,12 +165,16 @@ describe('claim-links Level-1 messenger share engine', () => {
     Object.defineProperty(navigator, 'share', { configurable: true, value: navShare });
     expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: true, method: 'system-fallback' });
 
+    const webClipboard = jest.mocked(navigator.clipboard.writeText);
+    const copiedBeforeCancel = webClipboard.mock.calls.length;
     navShare.mockRejectedValueOnce(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
     expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: false, method: 'signal' });
+    expect(webClipboard).toHaveBeenCalledTimes(copiedBeforeCancel);
     expect(mockClipboardWrite).not.toHaveBeenCalled();
 
     navShare.mockRejectedValue(new Error('share not supported'));
     expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
+    expect(webClipboard).toHaveBeenLastCalledWith(expect.stringContaining(LINK));
 
     // Native iOS iMessage, iOS Signal -> Share.share (without MessengerShare), and error redaction
     mockIsMobile.mockReturnValue(true);
@@ -278,63 +274,35 @@ describe('claim-links Level-1 messenger share engine', () => {
     warnSpy.mockRestore();
   });
 
-  it('uses confirmed platform openers and reports the real fallback result when either opener rejects', async () => {
-    const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  it.each([
+    ['extension', 'telegram'],
+    ['desktop', 'whatsapp']
+  ] as const)('keeps %s %s shares on the local clipboard', async (platform, channel) => {
+    const url = 'https://example.invalid/claim#synthetic-fixture';
+    mockIsExtension.mockReturnValue(platform === 'extension');
+    mockIsDesktop.mockReturnValue(platform === 'desktop');
 
-    try {
-      mockIsExtension.mockReturnValue(true);
-      expect(await shareRedPacket('telegram', { url: LINK })).toEqual({ shared: true, method: 'telegram' });
-      expect(mockOpenUrlInNewTab).toHaveBeenCalledWith(expect.stringContaining('https://t.me/share/url?'));
+    const result = await shareRedPacket(channel, { url, memo: 'Gift' });
 
-      mockOpenUrlInNewTab.mockRejectedValueOnce(new Error('tab failed'));
-      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
-      expect(await shareRedPacket('telegram', { url: LINK })).toEqual({ shared: false, method: 'copy-fallback' });
-
-      mockIsExtension.mockReturnValue(false);
-      mockIsDesktop.mockReturnValue(true);
-      expect(await shareRedPacket('whatsapp', { url: LINK })).toEqual({ shared: true, method: 'whatsapp' });
-      expect(mockTauriInvoke).toHaveBeenCalledWith('plugin:shell|open', {
-        path: expect.stringContaining('https://wa.me/?text=')
-      });
-
-      mockTauriInvoke.mockRejectedValueOnce(new Error('shell failed'));
-      const nativeShare = jest.fn(async () => undefined);
-      Object.defineProperty(navigator, 'share', { configurable: true, value: nativeShare });
-      expect(await shareRedPacket('whatsapp', { url: LINK })).toEqual({ shared: true, method: 'system-fallback' });
-      expect(nativeShare).toHaveBeenCalledTimes(1);
-      expect(openSpy).not.toHaveBeenCalled();
-    } finally {
-      warnSpy.mockRestore();
-      openSpy.mockRestore();
-    }
+    expect(mockOpenUrlInNewTab.mock.calls.length + mockTauriInvoke.mock.calls.length).toBe(0);
+    expect(result).toEqual({ shared: true, method: 'copy-fallback' });
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining(url));
   });
 
-  it('keeps encoded claim URLs out of messenger opener warnings', async () => {
-    const openSpy = jest.spyOn(window, 'open').mockImplementation(() => null);
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      mockIsExtension.mockReturnValue(true);
-      mockOpenUrlInNewTab.mockImplementationOnce(async (url: string) => {
-        throw new Error(url);
-      });
-      await shareRedPacket('telegram', { url: LINK });
+  it.each(['telegram', 'whatsapp'] as const)('uses the OS share sheet when native %s is unavailable', async channel => {
+    const url = 'https://example.invalid/claim#synthetic-fixture';
+    mockIsMobile.mockReturnValue(true);
+    mockShareToMessenger.mockResolvedValue({ opened: false });
 
-      mockIsExtension.mockReturnValue(false);
-      mockIsDesktop.mockReturnValue(true);
-      mockTauriInvoke.mockImplementationOnce(async (_command: string, { path }: { path: string }) => {
-        throw new Error(path);
-      });
-      await shareRedPacket('whatsapp', { url: LINK });
+    const result = await shareRedPacket(channel, { url });
 
-      expect(warnSpy.mock.calls).toEqual([
-        [expect.stringContaining('openUrlInNewTab failed')],
-        [expect.stringContaining('tauri shell open failed')]
-      ]);
-    } finally {
-      warnSpy.mockRestore();
-      openSpy.mockRestore();
-    }
+    expect(mockSharePlugin).toHaveBeenCalledWith(expect.objectContaining({ url }));
+    expect(result).toEqual({ shared: true, method: 'system-fallback' });
+
+    mockSharePlugin.mockRejectedValueOnce(new Error('Share canceled'));
+    expect(await shareRedPacket(channel, { url })).toEqual({ shared: false, method: channel });
+    expect(mockClipboardWrite).not.toHaveBeenCalled();
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
   });
 
   it('covers message fallbacks, clipboard errors, and missing window.open', async () => {

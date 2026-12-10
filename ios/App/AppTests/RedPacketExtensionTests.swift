@@ -190,6 +190,52 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertNil(store.packetForInsertion(captured, now: 1_100))
     }
 
+    private final class UnavailableAppGroupFileManager: FileManager, @unchecked Sendable {
+        override func containerURL(forSecurityApplicationGroupIdentifier groupIdentifier: String) -> URL? {
+            nil
+        }
+
+        override func removeItem(at URL: URL) throws {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+    }
+
+    func testAppGroupStoreReportsUnavailableStorageAndRemovalFailure() throws {
+        let fileManager = UnavailableAppGroupFileManager()
+        let packet = StagedRedPacket(
+            id: "fixture:0",
+            packId: "fixture",
+            shareUrl: "https://example.invalid/claim#synthetic-fixture",
+            mode: "group",
+            network: "testnet",
+            slotCount: 1,
+            slotIndex: 0,
+            amountDisplay: nil,
+            symbol: nil,
+            memo: nil,
+            hasFeeDust: false,
+            createdAtEpochSec: 1_000,
+            expiresAtEpochSec: 1_100
+        )
+
+        let unavailable = AppGroupRedPacketStore(fileManager: fileManager)
+        let unstageUnavailable: (String, TimeInterval) throws -> Void = unavailable.removeByPackId
+        XCTAssertThrowsError(try unavailable.stage(packet, now: 1_000))
+        XCTAssertThrowsError(try unavailable.wipeAll())
+        XCTAssertThrowsError(try unstageUnavailable(packet.packId, 1_000))
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rp-storage-failure-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = AppGroupRedPacketStore(baseDirectory: tempDir, fileManager: fileManager)
+        let unstage: (String, TimeInterval) throws -> Void = store.removeByPackId
+        try unstage(packet.packId, 1_000)
+        try store.stage(packet, now: 1_000)
+
+        XCTAssertThrowsError(try unstage(packet.packId, 1_000)) { error in
+            XCTAssertEqual((error as NSError).code, CocoaError.fileWriteNoPermission.rawValue)
+        }
+    }
+
     func testAppGroupStorePersistsPrunesByTtlAndWipesCleanly() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rp-store-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -232,9 +278,16 @@ final class RedPacketExtensionTests: XCTestCase {
         try store.stage(p1, now: 1_000)
         XCTAssertEqual(store.listActive(now: 1_050).count, 2)
         XCTAssertEqual(store.listActive(now: 1_200).map(\.id), ["pack-1:0"])
+        let persistedURL = tempDir.appendingPathComponent("staged_red_packets.json")
+        XCTAssertEqual(try JSONDecoder().decode([StagedRedPacket].self, from: Data(contentsOf: persistedURL)), [p1])
 
-        store.removeByPackId("pack-1", now: 1_200)
+        let unstage: (String, TimeInterval) throws -> Void = store.removeByPackId
+        try unstage("pack-1", 1_200)
         XCTAssertTrue(store.listActive(now: 1_200).isEmpty)
+
+        try store.stage(p1, now: 1_000)
+        XCTAssertTrue(store.listActive(now: 1_600).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: persistedURL.path))
 
         try store.stage(p1, now: 1_000)
         try store.wipeAll()

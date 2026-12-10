@@ -123,13 +123,13 @@ describe('red-packets format helpers', () => {
       decimals: 6,
       symbol: 'USDCx'
     });
-    expect(resolvePayloadAmountDisplay(base, { '0x3344': { decimals: 8, symbol: 'TST', name: 'Test' } }, null)).toEqual(
-      {
-        amount: 5_000_000n,
-        decimals: 8,
-        symbol: 'TST'
-      }
-    );
+    expect(
+      resolvePayloadAmountDisplay(
+        { ...base, previewSymbol: 'Preview' },
+        { '0x3344': { decimals: 8, symbol: 'TST', name: 'Test' } },
+        null
+      )
+    ).toEqual({ amount: 5_000_000n, decimals: 8, symbol: 'TST' });
     expect(
       resolvePacketRecordAmountDisplay(
         {
@@ -175,11 +175,13 @@ describe('red-packets format helpers', () => {
     const bech32Metadata = {
       mtst1faucetcanonical: { decimals: 6, symbol: 'USDCx', name: 'USD Coin' }
     };
-    expect(resolvePayloadAmountDisplay(base, bech32Metadata, 'mtst1faucetcanonical')).toEqual({
-      amount: 5_000_000n,
-      decimals: 6,
-      symbol: 'USDCx'
-    });
+    expect(
+      resolvePayloadAmountDisplay(
+        { ...base, previewSymbol: 'Preview', previewDecimals: 8 },
+        bech32Metadata,
+        'mtst1faucetcanonical'
+      )
+    ).toEqual({ amount: 5_000_000n, decimals: 6, symbol: 'USDCx' });
 
     mockAccountRefToSdk.mockReturnValueOnce({ toString: () => '0x33445566778899001122334455667788' } as never);
     mockGetBech32AddressFromAccountId.mockReturnValueOnce('mtst1faucetcanonical');
@@ -207,5 +209,14 @@ describe('red-packets format helpers', () => {
       decimals: undefined,
       symbol: undefined
     });
+  });
+
+  it('prefers known token metadata to historical packet display hints', () => {
+    expect(
+      resolvePacketRecordAmountDisplay(
+        { faucetId: '0x3344', totalAmount: '5000000', displaySymbol: 'Preview', displayDecimals: 8 },
+        { '0x3344': { decimals: 6, symbol: 'TST', name: 'Test' } }
+      )
+    ).toEqual({ amount: 5_000_000n, decimals: 6, symbol: 'TST' });
   });
 });

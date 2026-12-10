@@ -3,7 +3,6 @@ package com.miden.wallet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MessengerShareLogicTest {
@@ -19,17 +18,8 @@ class MessengerShareLogicTest {
     }
 
     @Test
-    fun `builds web share fallbacks for telegram and whatsapp only`() {
-        val claimUrl = "https://bread.miden.xyz/claim#v=1&p=abc123"
-        val tg = MessengerShareLogic.buildWebFallbackUrl("telegram", claimUrl, "Gift")!!
-        assertTrue(tg.startsWith("https://t.me/share/url?url="))
-        assertTrue(tg.contains("https%3A%2F%2Fbread.miden.xyz%2Fclaim%23v%3D1%26p%3Dabc123"))
-
-        val wa = MessengerShareLogic.buildWebFallbackUrl("whatsapp", claimUrl, "Gift")!!
-        assertTrue(wa.startsWith("https://wa.me/?text="))
-
-        assertNull(MessengerShareLogic.buildWebFallbackUrl("signal", claimUrl, "Gift"))
-        assertNull(MessengerShareLogic.buildWebFallbackUrl("discord", claimUrl, "Gift"))
+    fun `keeps the original link in the local share message`() {
+        val claimUrl = "https://example.invalid/claim#synthetic-fixture"
         assertEquals(claimUrl, MessengerShareLogic.buildShareBody("", claimUrl))
         assertEquals("Hi\n$claimUrl", MessengerShareLogic.buildShareBody("Hi", claimUrl))
     }

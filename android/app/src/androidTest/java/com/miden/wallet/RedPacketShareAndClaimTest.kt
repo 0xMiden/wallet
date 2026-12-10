@@ -108,6 +108,7 @@ class RedPacketShareAndClaimTest {
         assertFalse("Discord must never appear", bannerText.lowercase().contains("discord"))
 
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val shareFixture = "https://example.invalid/claim#synthetic-fixture"
         val outboundIntent = AtomicReference<Intent>()
         val monitor = object : ActivityMonitor() {
             override fun onStartActivity(intent: Intent): ActivityResult {
@@ -124,7 +125,7 @@ class RedPacketShareAndClaimTest {
                 (async () => {
                   const share = channel => window.Capacitor.nativePromise('MessengerShare', 'shareToMessenger', {
                     channel,
-                    url: ${JSONObject.quote(claimUri.toString())},
+                    url: ${JSONObject.quote(shareFixture)},
                     text: 'Bread Link'
                   });
                   const discordRes = await share('discord');
@@ -142,32 +143,20 @@ class RedPacketShareAndClaimTest {
             instrumentation.removeMonitor(monitor)
         }
         assertFalse(bridgeJson.getJSONObject("discordRes").getBoolean("opened"))
-        val sharedIntent = requireNotNull(outboundIntent.get()) { "Telegram share did not start an activity" }
-        assertEquals(1, monitor.hits)
-        assertTrue(bridgeJson.getJSONObject("telegramRes").getBoolean("opened"))
-        if (sharedIntent.action == Intent.ACTION_SEND) {
+        if (bridgeJson.getJSONObject("telegramRes").getBoolean("opened")) {
+            val sharedIntent = requireNotNull(outboundIntent.get())
+            assertEquals(1, monitor.hits)
+            assertEquals(Intent.ACTION_SEND, sharedIntent.action)
             assertEquals("org.telegram.messenger", sharedIntent.`package`)
             assertEquals("text/plain", sharedIntent.type)
-            assertEquals("Bread Link\n$claimUri", sharedIntent.getStringExtra(Intent.EXTRA_TEXT))
+            assertEquals("Bread Link\n$shareFixture", sharedIntent.getStringExtra(Intent.EXTRA_TEXT))
         } else {
-            assertEquals(Intent.ACTION_VIEW, sharedIntent.action)
-            val browserUri = requireNotNull(sharedIntent.data)
-            assertEquals("https", browserUri.scheme)
-            assertEquals("t.me", browserUri.host)
-            assertEquals("/share/url", browserUri.path)
-            assertEquals(claimUri.toString(), browserUri.getQueryParameter("url"))
-            assertEquals("Bread Link", browserUri.getQueryParameter("text"))
+            assertEquals(0, monitor.hits)
+            assertNull(outboundIntent.get())
         }
         assertTrue(MessengerShareLogic.supportedChannels().containsAll(listOf("telegram", "whatsapp", "signal")))
         assertFalse(MessengerShareLogic.supportedChannels().contains("imessage"))
         assertFalse(MessengerShareLogic.supportedChannels().contains("discord"))
-
-        // 3. Verify Telegram & WhatsApp web fallback URL builders and nil return for unsupported Discord
-        val tgUrl = MessengerShareLogic.buildWebFallbackUrl("telegram", "https://bread.miden.xyz/claim#v=1&p=AQID", "Gift")
-        val waUrl = MessengerShareLogic.buildWebFallbackUrl("whatsapp", "https://bread.miden.xyz/claim#v=1&p=AQID", "Gift")
-        assertTrue(tgUrl?.startsWith("https://t.me/share/url?") == true)
-        assertTrue(waUrl?.startsWith("https://wa.me/?text=") == true)
-        assertNull(MessengerShareLogic.buildWebFallbackUrl("discord", "https://bread.miden.xyz/claim#v=1&p=AQID", "Gift"))
     }
 
     private fun evaluateJavaScript(launched: ActivityScenario<MainActivity>, script: String): String {

@@ -70,7 +70,7 @@ import {
 
 import { ClaimRedPacketScreen } from './ClaimRedPacketScreen';
 
-const LINK = encodeClaimLinkUrl({
+const PACKET: Parameters<typeof encodeClaimLinkUrl>[0] = {
   mode: 'group',
   network: 'testnet',
   slotCount: 3,
@@ -86,7 +86,8 @@ const LINK = encodeClaimLinkUrl({
   previewSymbol: 'USDCx',
   previewDecimals: 6,
   memo: 'Surprise!'
-});
+};
+const LINK = encodeClaimLinkUrl(PACKET);
 
 describe('ClaimRedPacketScreen', () => {
   beforeEach(() => {
@@ -156,6 +157,36 @@ describe('ClaimRedPacketScreen', () => {
       expect(err).toHaveTextContent('[REDACTED]');
       expect(err).not.toHaveTextContent('p=');
     });
+  });
+
+  it.each([
+    ['a different link', encodeClaimLinkUrl({ ...PACKET, keyBytes: new Uint8Array(16).fill(0xce) })],
+    ['the same link reopened', LINK]
+  ])('keeps %s that arrived while a claim was being submitted', async (_arrival, incomingLink) => {
+    acceptClaimLink(LINK, 1);
+    const original = getPendingClaimLink();
+    let completeClaim!: (result: { txId: string; packId: string }) => void;
+    mockQueueClaim.mockReturnValueOnce(
+      new Promise(resolve => {
+        completeClaim = resolve;
+      })
+    );
+
+    render(<ClaimRedPacketScreen />);
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    await act(async () => {
+      expect(acceptClaimLink(incomingLink, 3_001)).toBe(true);
+    });
+    const nextPending = getPendingClaimLink();
+    expect(nextPending?.url).toBe(incomingLink);
+    expect(nextPending).not.toBe(original);
+
+    await act(async () => {
+      completeClaim({ txId: 'claim-tx-1', packId: 'pack-1' });
+    });
+
+    expect(screen.getByTestId('claim-red-packet-success')).toBeInTheDocument();
+    expect(getPendingClaimLink() === nextPending).toBe(true);
   });
 
   it('shows retryable availability when the live slot check is inconclusive', async () => {

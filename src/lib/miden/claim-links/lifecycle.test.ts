@@ -1,6 +1,7 @@
 import { MidenClient, RpcClient, Word } from '@miden-sdk/miden-sdk/lazy';
 
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 
 import { deriveSlotMaterial, limbsToBytes32 } from './crypto';
 import { ClaimPacketPayloadError } from './errors';
@@ -775,6 +776,97 @@ describe('claim-links lifecycle & transport', () => {
       if (origMockEnv === undefined) delete process.env.MIDEN_USE_MOCK_CLIENT;
       else process.env.MIDEN_USE_MOCK_CLIENT = origMockEnv;
     }
+  });
+
+  it.each([true, false])('stops a note import if the WASM hold expires during RPC (proof: %s)', async hasProof => {
+    const reconstructed = await transportModule.reconstructPacketSlotFromPayload(
+      {
+        version: 1,
+        mode: 'individual',
+        network: 'testnet',
+        createdAtBlock: 10,
+        reclaimHeight: 50,
+        senderAccountIdHex: SENDER,
+        faucetIdHex: FAUCET,
+        slotCount: 1,
+        slotIndex: 0,
+        equalSplit: true,
+        amounts: [100n],
+        keyBytes: new Uint8Array(16)
+      },
+      0
+    );
+    let live = true;
+    const params = {
+      client: fakeClient,
+      reconstructed,
+      createdAtBlock: 10,
+      rpcClient: {
+        getNotesById: jest.fn(async () => {
+          live = false;
+          return hasProof ? [{ inclusionProof: { proof: true } }] : [];
+        })
+      } as unknown as RpcClient,
+      assertLive: () => {
+        if (!live) throw new WasmClientPoisonedError('watchdog');
+      }
+    };
+
+    await expect(importReconstructedPacketNote(params)).rejects.toThrow(WasmClientPoisonedError);
+    expect(fakeClient.notes.import).not.toHaveBeenCalled();
+  });
+
+  it.each(['create', 'consume'])('stops the %s fee-aware request builder after the WASM hold expires', async mode => {
+    let live = true;
+    jest
+      .mocked(ensureSdkWasmReady)
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async () => {
+        live = false;
+      });
+    const assertLive = () => {
+      if (!live) throw new WasmClientPoisonedError('watchdog');
+    };
+
+    const request =
+      mode === 'create'
+        ? buildCreateRedPacketRequest({
+            client: fakeClient,
+            senderAccountId: SENDER,
+            faucetId: FAUCET,
+            totalAmount: 100n,
+            slotCount: 1,
+            distribution: 'equal',
+            mode: 'individual',
+            network: 'testnet',
+            createdAtBlock: 10,
+            reclaimHeight: 50,
+            assertLive
+          })
+        : buildConsumeClaimRequestFromLink({
+            client: fakeClient,
+            accountId: SENDER,
+            slots: [
+              {
+                packId: 'fixture-pack',
+                slotIndex: 0,
+                noteId: '0x01',
+                senderAccountId: SENDER,
+                faucetId: FAUCET,
+                amount: '100',
+                serialHex: '0x01',
+                digestHex: '0x02',
+                tag: 1,
+                createdAtBlock: 10,
+                reclaimHeight: 50,
+                isReclaim: true
+              }
+            ],
+            assertLive
+          });
+
+    await expect(request).rejects.toThrow(WasmClientPoisonedError);
+    expect(mockFeeAwareRequestBuilder).not.toHaveBeenCalled();
   });
 
   it('keeps importReconstructedPacketNote trap-safe, uses retries: 0 RPC lookup, and never double-imports', async () => {

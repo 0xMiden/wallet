@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { SIDEBAR_SYNC_VAULT_KEY, sidebarVaultProof } from '../../src/lib/extension/sidebar-home-cache';
-import { encodeClaimLinkUrl } from '../../src/lib/miden/claim-links/payload';
+import { encodeClaimLinkUrl, parseClaimLinkUrl } from '../../src/lib/miden/claim-links/payload';
+import type { IClaimPacketRecord } from '../../src/lib/miden/claim-links/types';
+import type { ITransaction } from '../../src/lib/miden/db/types';
 import { TEST_TOKEN_IMIDEN } from '../../src/lib/miden/swap/testing/registry';
 import type { SyncData } from '../../src/lib/shared/types';
 import { IMPORTED_WALLET_PASSWORD, importWallet } from '../e2e/helpers/import-wallet';
@@ -11,7 +13,7 @@ import { expect, test } from '../fixtures/extension';
 test.describe.configure({ mode: 'serial' });
 test.use({ actionTimeout: 20_000, extensionHeadless: true });
 
-test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, Pre-Onboarding Sealed Envelope, and zero Discord', async ({
+test('Chrome CommandShell queues Red Packet creation and claim, previews the sealed envelope, and shares locally', async ({
   extensionContext,
   extensionId,
   extensionPath
@@ -82,16 +84,11 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
     }
   });
 
-  // Fulfill Telegram / WhatsApp share tab navigations deterministically in E2E
-  await extensionContext.route('https://t.me/**', route =>
-    route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' })
-  );
-  await extensionContext.route('https://wa.me/**', route =>
-    route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' })
-  );
-  await extensionContext.route('https://api.whatsapp.com/**', route =>
-    route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' })
-  );
+  let messengerRequests = 0;
+  await extensionContext.route(/^https?:\/\/(?:t\.me|(?:[a-z]+\.)?whatsapp\.com|wa\.me)\//, route => {
+    messengerRequests++;
+    return route.abort();
+  });
 
   const page = await extensionContext.newPage();
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -168,22 +165,20 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
     await page.getByTestId('red-packets-tab-sent').click();
     expect(await page.getByText(/discord/i).count()).toBe(0);
 
-    // 4. Create a real Group Red Packet (mode/split/expiry/memo sanitization) -> ShareRedPacketSheet
+    // 4. Queue a Group Red Packet and open its share sheet
     await page.getByTestId('create-red-packet-btn').click();
     await expect(page.getByTestId('create-red-packet-screen')).toBeVisible({ timeout: 15_000 });
-    const nativeUsdcxValue = await page
-      .getByTestId('red-packet-token-select')
-      .locator('option', { hasText: /USDCX/i })
-      .first()
-      .getAttribute('value');
-    expect(nativeUsdcxValue).toBeTruthy();
+    const tokenSelect = page.getByTestId('red-packet-token-select');
+    const usdcxOption = tokenSelect.locator('option', { hasText: /USDCX/i }).first();
+    const nativeUsdcxValue = await usdcxOption.getAttribute('value');
+    if (!nativeUsdcxValue) throw new Error('Native USDCX option was unavailable');
 
     const updatedFixture: SyncData = {
       ...fixture,
       vaultAssets: [
         ...seededVault,
         {
-          faucetId: nativeUsdcxValue!,
+          faucetId: nativeUsdcxValue,
           amountBaseUnits: '50000000',
           metadata: { symbol: 'USDCX', name: 'USDCX', decimals: 6 }
         }
@@ -200,12 +195,9 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
         sidebarValue: sidebarVaultProof(updatedFixture)
       }
     );
-    await page.goto(`chrome-extension://${extensionId}/fullpage.html#/red-packets/create`, {
-      waitUntil: 'domcontentloaded'
-    });
-    await expect(
-      page.getByTestId('red-packet-token-select').locator('option', { hasText: /USDCX/i }).first()
-    ).toContainText('50');
+    await expect(usdcxOption).toContainText('50');
+    await tokenSelect.selectOption(nativeUsdcxValue);
+    await expect(tokenSelect).toHaveValue(nativeUsdcxValue);
     await page.getByTestId('red-packet-mode-individual').click();
     await page.getByTestId('red-packet-split-random').click();
     await page.getByTestId('red-packet-mode-group').click();
@@ -232,28 +224,36 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
     await expect(page.getByTestId('share-feedback')).toBeVisible();
     const copiedAfterCopy = await page.evaluate(() => (window as unknown as { __copiedTexts: string[] }).__copiedTexts);
     const copiedClaimUrl = copiedAfterCopy.find(text => text.includes('#v=1&p='));
-    expect(copiedClaimUrl).toBeDefined();
+    if (!copiedClaimUrl) throw new Error('No claim link was copied');
+    const payload = parseClaimLinkUrl(copiedClaimUrl);
+    if (!payload) throw new Error('The copied claim link was invalid');
+    expect(payload.previewSymbol?.toUpperCase()).toBe('USDCX');
+    expect(payload.previewDecimals).toBe(6);
+    expect(payload.amounts).toEqual([1_000_000n, 1_000_000n, 1_000_000n]);
 
-    const telegramTabPromise = extensionContext.waitForEvent('page');
-    await page.getByTestId('share-channel-telegram').click();
-    const telegramTab = await telegramTabPromise;
-    await expect(telegramTab).toHaveURL(/^https:\/\/t\.me\/share\/url/, { timeout: 15_000 });
-    const telegramUrl = telegramTab.url();
-    await telegramTab.close();
-
-    const whatsappTabPromise = extensionContext.waitForEvent('page');
-    await page.getByTestId('share-channel-whatsapp').click();
-    const whatsappTab = await whatsappTabPromise;
-    await expect(whatsappTab).toHaveURL(/^https:\/\/(?:wa\.me|api\.whatsapp\.com\/send)/, { timeout: 15_000 });
-    const whatsappUrl = whatsappTab.url();
-    await whatsappTab.close();
-
-    await page.getByTestId('share-channel-signal').click();
-    await expect(page.getByTestId('share-feedback')).toBeVisible();
-
-    for (const sharedUrl of [telegramUrl, whatsappUrl]) {
-      expect(decodeURIComponent(sharedUrl)).toContain('#v=1&p=');
-      expect(sharedUrl).not.toContain('?p=');
+    const tabCount = extensionContext.pages().length;
+    for (const channel of ['telegram', 'whatsapp', 'signal']) {
+      const before = await page.evaluate(
+        () => (window as unknown as { __sharedPayloads: ShareData[] }).__sharedPayloads.length
+      );
+      await page.getByTestId(`share-channel-${channel}`).click();
+      await expect
+        .poll(() =>
+          page.evaluate(
+            ({ url, count }) => {
+              const shares = (window as unknown as { __sharedPayloads: ShareData[] }).__sharedPayloads;
+              return (
+                shares.length === count + 1 &&
+                shares[count]?.url === url &&
+                shares[count]?.text?.includes('Lunar New Year Gift') === true
+              );
+            },
+            { url: copiedClaimUrl, count: before }
+          )
+        )
+        .toBe(true);
+      expect(messengerRequests).toBe(0);
+      expect(extensionContext.pages().length).toBe(tabCount);
     }
 
     // Close drawer cleanly and inspect TridentMain IndexedDB for secretless sent record + SendTransaction
@@ -261,8 +261,8 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
     const createdDbState = await page.evaluate(
       () =>
         new Promise<{
-          packets: Array<Record<string, unknown>>;
-          txs: Array<Record<string, unknown>>;
+          packets: IClaimPacketRecord[];
+          txs: ITransaction[];
         }>((resolve, reject) => {
           const open = indexedDB.open('TridentMain');
           open.onerror = () => reject(new Error('Failed to open TridentMain'));
@@ -279,20 +279,17 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
         })
     );
     expect(createdDbState.packets).toHaveLength(1);
-    const createdPacket = createdDbState.packets[0] as {
-      packId: string;
-      memo?: string;
-      createdAtBlock: number;
-      reclaimHeight: number;
-      slotKeysHex?: unknown;
-    };
-    expect(createdPacket.memo).toBe('Lunar New Year Gift');
-    expect(createdPacket.slotKeysHex).toBeUndefined();
-    expect(
-      createdDbState.txs.some(
-        t => t.type === 'send' && Boolean((t.extraInputs as Record<string, unknown> | undefined)?.claimPacket)
-      )
-    ).toBe(true);
+    const createdPacket = createdDbState.packets[0];
+    expect(createdPacket).toMatchObject({
+      role: 'sent',
+      faucetId: payload.faucetIdHex,
+      totalAmount: '3000000',
+      memo: 'Lunar New Year Gift'
+    });
+    expect('slotKeysHex' in createdPacket).toBe(false);
+    expect(createdDbState.txs.filter(t => t.id === createdPacket.txId && t.type === 'send')).toMatchObject([
+      { extraInputs: { claimPacket: { packId: createdPacket.packId, faucetId: createdPacket.faucetId } } }
+    ]);
 
     // 5. Verify Sent Packet card & reclaim countdown lock badge on /red-packets
     await page.goto(`chrome-extension://${extensionId}/fullpage.html#/red-packets`, {
@@ -302,8 +299,8 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
     await expect(page.getByTestId(`reclaim-locked-${createdPacket.packId}`)).toBeVisible();
     expect(createdPacket.reclaimHeight).toBeGreaterThan(createdPacket.createdAtBlock);
 
-    // 6. Unlocked incoming real claim URL from Step 4 auto-routes to /red-packets/claim, supports unwrap & submits locally
-    const realClaimHash = new URL(copiedClaimUrl!).hash;
+    // 6. The copied link auto-routes to the claim screen and queues the matching note
+    const realClaimHash = new URL(copiedClaimUrl).hash;
     const claimPage = await extensionContext.newPage();
     await claimPage.setViewportSize({ width: 1280, height: 720 });
     try {
@@ -314,7 +311,7 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
       const preview = claimPage.getByTestId('claim-envelope-preview');
       await expect(preview).toBeVisible();
       await expect(preview).toHaveAttribute('data-unwrapped', 'false');
-      await expect(preview).toContainText('3 MIDEN');
+      await expect(preview).toContainText(/3 USDCX/i);
       await expect(preview).toContainText('Lunar New Year Gift');
 
       await claimPage.getByTestId('claim-envelope-unwrap').click();
@@ -324,10 +321,10 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
       await expect(claimPage.getByTestId('claim-red-packet-success')).toBeVisible({ timeout: 30_000 });
       expect(await claimPage.getByText(/discord/i).count()).toBe(0);
 
-      // Inspect IndexedDB to verify secretless ConsumeTransaction (local prove, zero persisted secrets)
+      // Inspect the matching queued consume for local proving and absence of persisted secrets
       const claimTxs = await claimPage.evaluate(
         () =>
-          new Promise<Array<Record<string, unknown>>>((resolve, reject) => {
+          new Promise<ITransaction[]>((resolve, reject) => {
             const open = indexedDB.open('TridentMain');
             open.onerror = () => reject(new Error('Failed to read TridentMain consume rows'));
             open.onsuccess = () => {
@@ -341,15 +338,21 @@ test('Chrome CommandShell Red Packets full create/share/unwrap/claim lifecycle, 
             };
           })
       );
-      const queuedClaim = claimTxs.find(
-        t => t.type === 'consume' && Boolean((t.extraInputs as Record<string, unknown> | undefined)?.claimPacketClaim)
+      const matchingClaims = claimTxs.filter(
+        t => t.type === 'consume' && t.extraInputs?.claimPacketClaim?.packId === createdPacket.packId
       );
-      expect(queuedClaim).toBeDefined();
-      expect(queuedClaim?.delegateTransaction).toBe(false);
-      expect(queuedClaim?.requestBytes).toBeUndefined();
+      expect(matchingClaims).toHaveLength(1);
+      const queuedClaim = matchingClaims[0];
+      expect(queuedClaim.extraInputs.claimPacketClaim).toMatchObject({
+        faucetId: createdPacket.faucetId,
+        amount: '1000000'
+      });
+      expect(createdPacket.slots.map(slot => slot.noteId)).toContain(queuedClaim.extraInputs.claimPacketClaim.noteId);
+      expect(queuedClaim.delegateTransaction).toBe(false);
+      expect(queuedClaim.requestBytes === undefined).toBe(true);
       const serialized = JSON.stringify(queuedClaim, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
-      expect(serialized).not.toContain('secretWord');
-      expect(serialized).not.toContain('keyBytes');
+      expect(serialized.includes('secretWord')).toBe(false);
+      expect(serialized.includes('keyBytes')).toBe(false);
     } finally {
       await claimPage.close();
     }
