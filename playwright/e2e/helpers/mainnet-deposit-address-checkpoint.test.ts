@@ -110,7 +110,6 @@ describe('carryDepositAddressCheckpoint', () => {
       funder: upperHex(FUNDER)
     });
     expect(carried.sourceRunId).toBe('100');
-    expect(carried.realizedCostUsdMicros).toBe('0');
     expect(carried.legs).toEqual(restored.legs);
     expect(carried.phase).toBe('open');
   });

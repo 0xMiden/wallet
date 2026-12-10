@@ -1,6 +1,5 @@
 /** @jest-environment node */
 import {
-  admitsLeg,
   chargeLeg,
   DEPOSIT_ADDRESS_DEFAULT_ALLOWANCE,
   depositAddressAllowance,
@@ -37,12 +36,7 @@ describe('worstCaseLegLoss', () => {
   });
 });
 
-describe('admitsLeg and chargeLeg', () => {
-  it('admits a leg whose worst case fits', () => {
-    expect(admitsLeg(600_000n, 600_000n)).toBe(true);
-    expect(admitsLeg(599_999n, 600_000n)).toBe(false);
-  });
-
+describe('chargeLeg', () => {
   it('charges the realized loss: fees and gas, not the value that reached Miden', () => {
     // 2 USDC left the EVM key; 1.95 USDCX reached the Miden account; 0.01 USD of ETH paid the gas.
     const samples = [
@@ -56,7 +50,7 @@ describe('admitsLeg and chargeLeg', () => {
       },
       { identity: 'miden:usdcx', decimals: 6, usdMicros: 1_000_000n, before: 0n, after: 1_950_000n }
     ];
-    expect(chargeLeg(1_000_000n, samples)).toEqual({ loss: 60_000n, remaining: 940_000n });
+    expect(chargeLeg(1_000_000n, samples)).toBe(60_000n);
   });
 
   it('stops the job when a leg lost more than is left', () => {

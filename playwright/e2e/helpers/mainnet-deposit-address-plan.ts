@@ -69,8 +69,6 @@ export interface DepositAddressLeg {
   amountBaseUnits: bigint;
   /** The amount as the job types it. */
   amountText: string;
-  /** The relay fee limit of the chain, micro-USD. */
-  feeCapMicros: bigint;
 }
 
 export interface DepositAddressSkip {
@@ -209,8 +207,7 @@ export function planDepositAddressLegs(
         chainId,
         ...token,
         amountBaseUnits: amount.baseUnits,
-        amountText: amount.text,
-        feeCapMicros: relayFeeCapMicros(chainId)
+        amountText: amount.text
       };
     }, undefined);
     if (leg === undefined) skipped.push({ route, reason: reasons.join('; ') });

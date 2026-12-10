@@ -76,21 +76,10 @@ export interface DepositAddressCheckpoint {
   funder: string;
   /** `complete` when no leg is left to finish. */
   phase: 'open' | 'complete';
-  /** The realized loss of the legs this run charged, micro-USD. */
-  realizedCostUsdMicros: string;
   legs: DepositLegState[];
 }
 
-const ROOT_KEYS = [
-  'version',
-  'sourceRunId',
-  'account',
-  'relayAddress',
-  'funder',
-  'phase',
-  'realizedCostUsdMicros',
-  'legs'
-];
+const ROOT_KEYS = ['version', 'sourceRunId', 'account', 'relayAddress', 'funder', 'phase', 'legs'];
 const LEG_KEYS = [
   'route',
   'runId',
@@ -226,7 +215,6 @@ export function parseDepositAddressCheckpoint(value: unknown): DepositAddressChe
     relayAddress: text(value.relayAddress, ADDRESS, 'relay address'),
     funder: text(value.funder, ADDRESS, 'funder'),
     phase: rootPhase(value.phase),
-    realizedCostUsdMicros: text(value.realizedCostUsdMicros, BASE_UNITS_OR_ZERO, 'realized cost'),
     legs
   };
   if (checkpoint.phase !== checkpointPhase(legs)) throw new Error('The checkpoint phase does not match its legs');
@@ -349,7 +337,6 @@ export function carryDepositAddressCheckpoint(
     relayAddress: current.relayAddress.toLowerCase(),
     funder: current.funder.toLowerCase(),
     phase: checkpointPhase(legs),
-    realizedCostUsdMicros: '0',
     legs
   });
 }

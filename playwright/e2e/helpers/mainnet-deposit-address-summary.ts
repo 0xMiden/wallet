@@ -30,7 +30,6 @@ export interface DepositAddressNightLeg {
   bridgedBaseUnits?: string;
   residueBaseUnits?: string;
   problems?: string[];
-  lossUsdMicros?: string;
   feeCap?: DepositAddressFeeCapReport;
 }
 
@@ -72,13 +71,13 @@ export function depositAddressNightMarkdown(night: DepositAddressNight): string 
   lines.push(`Loss allowance: ${usd(night.allowanceUsdMicros)}; charged: ${usd(night.spentUsdMicros)}`);
   lines.push('');
   if (night.legs.length > 0) {
-    lines.push('| Route | Chain | Amount | Kind | Outcome | Relay fee | Bridged | Left | Loss | Batch |');
-    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+    lines.push('| Route | Chain | Amount | Kind | Outcome | Relay fee | Bridged | Left | Batch |');
+    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
     for (const leg of night.legs) {
       lines.push(
         `| ${cell(leg.route)} | ${leg.chainId} | ${cell(leg.amountText)} ${cell(leg.symbol)} | ${leg.kind} | ` +
           `${cell(leg.outcome)} | ${cell(leg.feeBaseUnits)} | ${cell(leg.bridgedBaseUnits)} | ` +
-          `${cell(leg.residueBaseUnits)} | ${usd(leg.lossUsdMicros)} | ${cell(leg.relayTxHash)} |`
+          `${cell(leg.residueBaseUnits)} | ${cell(leg.relayTxHash)} |`
       );
     }
     lines.push('');

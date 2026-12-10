@@ -20,8 +20,7 @@ describe('depositAddressNightMarkdown', () => {
           relayTxHash: `0x${'b'.repeat(64)}`,
           feeBaseUnits: '12345',
           bridgedBaseUnits: '1987655',
-          residueBaseUnits: '0',
-          lossUsdMicros: '61234'
+          residueBaseUnits: '0'
         },
         {
           route: 'agglayer',
@@ -47,7 +46,7 @@ describe('depositAddressNightMarkdown', () => {
     expect(markdown).toContain('Relay: revision abc123, deduct mode, chains 1, 8453');
     expect(markdown).toContain('Loss allowance: $1.500000; charged: $0.061234');
     expect(markdown).toContain(
-      `| epoch | 8453 | 2 USDC | forward | arrived | 12345 | 1987655 | 0 | $0.061234 | 0x${'b'.repeat(64)} |`
+      `| epoch | 8453 | 2 USDC | forward | arrived | 12345 | 1987655 | 0 | 0x${'b'.repeat(64)} |`
     );
     expect(markdown).toContain(
       'Fee limit (agglayer on 1): quote gas 300000 at 1.300 gwei → $0.722085 against $0.500000 (refused); ' +

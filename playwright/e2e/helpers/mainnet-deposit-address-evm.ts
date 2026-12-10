@@ -52,15 +52,12 @@ function toHash(value: string): Hex {
   return `0x${value.slice(2)}`;
 }
 
-/** A JSON read of the relay. `origin`, when given, is sent as the `Origin` header. */
-export async function relayGet(
-  baseUrl: string,
-  path: string,
-  origin?: string
-): Promise<{ status: number; body: unknown }> {
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  if (origin !== undefined) headers.Origin = origin;
-  const response = await fetch(`${baseUrl}${path}`, { headers, signal: AbortSignal.timeout(RELAY_TIMEOUT_MS) });
+/** A JSON read of the relay. */
+export async function relayGet(baseUrl: string, path: string): Promise<{ status: number; body: unknown }> {
+  const response = await fetch(`${baseUrl}${path}`, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(RELAY_TIMEOUT_MS)
+  });
   const body: unknown = await response.json().catch(() => null);
   return { status: response.status, body };
 }
@@ -140,12 +137,6 @@ export async function readExpectedGasPrice(access: ChainAccess): Promise<bigint>
   const reader = client(access);
   const [block, priority] = await Promise.all([reader.getBlock(), reader.estimateMaxPriorityFeePerGas()]);
   return (block.baseFeePerGas ?? 0n) + priority;
-}
-
-/** The highest fee per gas that the funding transfer can pay, in wei: for the gas reserve of the job's EVM key. */
-export async function readMaxFeePerGas(access: ChainAccess): Promise<bigint> {
-  const fees = await client(access).estimateFeesPerGas();
-  return fees.maxFeePerGas;
 }
 
 export interface SignedFunding {

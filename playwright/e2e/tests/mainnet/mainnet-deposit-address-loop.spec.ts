@@ -10,12 +10,7 @@ import { expect, test } from '../../fixtures/two-wallets';
 import { bridgeReceiveState } from '../../helpers/bridge';
 import { AGGLAYER_BRIDGE, mainnetEvmKey, openPlainAccount } from '../../helpers/mainnet-bridge-run';
 import { CEDAR_ROLLUP_ID } from '../../helpers/mainnet-bridge-sources';
-import {
-  admitsLeg,
-  chargeLeg,
-  depositAddressAllowance,
-  worstCaseLegLoss
-} from '../../helpers/mainnet-deposit-address-budget';
+import { chargeLeg, depositAddressAllowance, worstCaseLegLoss } from '../../helpers/mainnet-deposit-address-budget';
 import {
   authorizeDepositLeg,
   blocksSpending,
@@ -403,8 +398,7 @@ test('bridges one inbound leg of each relay route through the deposit address', 
             tokenKey: open.tokenKey,
             token: open.token,
             amountBaseUnits: balance,
-            amountText: formatUnits(balance, open.token.decimals),
-            feeCapMicros: relayFeeCapMicros(open.chainId)
+            amountText: formatUnits(balance, open.token.decimals)
           };
           await openDepositAddressForm(walletA);
           await reviewDepositAddressLeg(page, leg, leg.amountText);
@@ -467,7 +461,7 @@ test('bridges one inbound leg of each relay route through the deposit address', 
       record();
     };
     const worst = worstCaseLegLoss(leg.route, leg.chainId, relay.mode);
-    if (!admitsLeg(allowance - reserved, worst)) {
+    if (worst > allowance - reserved) {
       skip('the loss allowance left does not cover the worst case of the leg');
       continue;
     }
@@ -631,7 +625,7 @@ test('bridges one inbound leg of each relay route through the deposit address', 
       const decimals = sample.decimals >= 0 ? sample.decimals : after.decimals;
       if (decimals >= 0) complete.push({ ...sample, decimals, after: after.baseUnits });
     }
-    record({ spentUsdMicros: chargeLeg(allowance, complete).loss.toString() });
+    record({ spentUsdMicros: chargeLeg(allowance, complete).toString() });
   }
 
   const outcome = nightOutcome(blocked.length, night.legs);

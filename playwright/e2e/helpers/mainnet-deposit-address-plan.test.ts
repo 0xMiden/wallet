@@ -161,10 +161,10 @@ describe('planDepositAddressLegs', () => {
       EXECUTOR
     );
     expect(plan.skipped).toEqual([]);
-    expect(plan.legs.map(leg => [leg.route, leg.chainId, leg.tokenKey, leg.token.address, leg.feeCapMicros])).toEqual([
-      ['usdcx', 5042, 'CIRCLE_USDC', ARC_USDC, 50_000n],
-      ['epoch', 8453, 'CIRCLE_USDC', BASE_USDC, 50_000n],
-      ['agglayer', 1, 'ETH', zeroAddress, 500_000n]
+    expect(plan.legs.map(leg => [leg.route, leg.chainId, leg.tokenKey, leg.token.address])).toEqual([
+      ['usdcx', 5042, 'CIRCLE_USDC', ARC_USDC],
+      ['epoch', 8453, 'CIRCLE_USDC', BASE_USDC],
+      ['agglayer', 1, 'ETH', zeroAddress]
     ]);
     expect(plan.legs.map(leg => [leg.amountText, leg.amountBaseUnits, leg.token.decimals])).toEqual([
       ['2', 2_000_000n, 6],

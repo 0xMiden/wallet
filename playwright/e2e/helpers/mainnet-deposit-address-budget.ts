@@ -44,17 +44,12 @@ export function worstCaseLegLoss(route: DepositAddressRoute, chainId: number, mo
   return relayFee + ROUTE_FEE_ALLOWANCE[route] + gas;
 }
 
-/** True when a leg whose worst case is `worstCase` fits in `remaining`. */
-export function admitsLeg(remaining: bigint, worstCase: bigint): boolean {
-  return worstCase >= 0n && worstCase <= remaining;
-}
-
 /**
- * The allowance left after a leg with these samples: `remaining` less the realized loss. An error when the loss is
- * above `remaining`: the job then spends nothing more.
+ * The realized loss of a leg with these samples. An error when it is above `remaining`: the job then spends nothing
+ * more.
  */
-export function chargeLeg(remaining: bigint, samples: readonly PortfolioSample[]): { loss: bigint; remaining: bigint } {
+export function chargeLeg(remaining: bigint, samples: readonly PortfolioSample[]): bigint {
   const loss = realizedMainnetLoopLoss(samples);
   if (loss > remaining) throw new Error(`The deposit-address loss ${loss} is above the allowance left ${remaining}`);
-  return { loss, remaining: remaining - loss };
+  return loss;
 }
