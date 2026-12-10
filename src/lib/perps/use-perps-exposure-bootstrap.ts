@@ -303,15 +303,6 @@ export function usePerpsExposureBootstrap(
     ) {
       store.resetOnLock();
     }
-    const currentStore = usePerpsStore.getState();
-    if (
-      currentStore.exposureHydrated &&
-      currentStore.hydratedAccountPublicKey === accountPublicKey &&
-      currentStore.hydratedApiUrl === apiUrl
-    ) {
-      store.setExposureChecking(false);
-      return undefined;
-    }
     if (snapshot.status !== 'ready') {
       store.setExposureChecking(true);
       return undefined;
