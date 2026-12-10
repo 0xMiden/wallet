@@ -11,6 +11,12 @@ import com.getcapacitor.annotation.CapacitorPlugin
 
 @CapacitorPlugin(name = "MessengerShare")
 class MessengerSharePlugin : Plugin() {
+    @Volatile
+    internal var isTargetAvailable: (String, Intent) -> Boolean = { packageName, intent ->
+        val pm = context.packageManager
+        isPackageInstalled(pm, packageName) && intent.resolveActivity(pm) != null
+    }
+
     @PluginMethod
     fun shareToMessenger(call: PluginCall) {
         val channel = call.getString("channel")
@@ -28,19 +34,16 @@ class MessengerSharePlugin : Plugin() {
         }
 
         val body = MessengerShareLogic.buildShareBody(text, url)
-        val pm = context.packageManager
-        if (isPackageInstalled(pm, targetPackage)) {
-            val targeted = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                setPackage(targetPackage)
-                putExtra(Intent.EXTRA_TEXT, body)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (targeted.resolveActivity(pm) != null) {
-                context.startActivity(targeted)
-                call.resolve(JSObject().put("opened", true))
-                return
-            }
+        val targeted = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            setPackage(targetPackage)
+            putExtra(Intent.EXTRA_TEXT, body)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (isTargetAvailable(targetPackage, targeted)) {
+            context.startActivity(targeted)
+            call.resolve(JSObject().put("opened", true))
+            return
         }
 
         call.resolve(JSObject().put("opened", false))

@@ -24,7 +24,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -109,6 +108,12 @@ class RedPacketShareAndClaimTest {
 
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val shareFixture = "https://example.invalid/claim#synthetic-fixture"
+        val telegramPackage = "org.telegram.messenger"
+        lateinit var messengerShare: MessengerSharePlugin
+        launched.onActivity { activity ->
+            messengerShare = activity.bridge.getPlugin("MessengerShare").instance as MessengerSharePlugin
+        }
+        val platformTargetAvailability = messengerShare.isTargetAvailable
         val outboundIntent = AtomicReference<Intent>()
         val monitor = object : ActivityMonitor() {
             override fun onStartActivity(intent: Intent): ActivityResult {
@@ -118,6 +123,7 @@ class RedPacketShareAndClaimTest {
         }
         instrumentation.addMonitor(monitor)
         val bridgeJson = try {
+            messengerShare.isTargetAvailable = { packageName, _ -> packageName == telegramPackage }
             evaluateJavaScript(
                 launched,
                 """
@@ -129,8 +135,9 @@ class RedPacketShareAndClaimTest {
                     text: 'Bread Link'
                   });
                   const discordRes = await share('discord');
+                  const whatsappRes = await share('whatsapp');
                   const telegramRes = await share('telegram');
-                  window.__redPacketBridgeCheck = { discordRes, telegramRes };
+                  window.__redPacketBridgeCheck = { discordRes, whatsappRes, telegramRes };
                 })();
                 true;
                 """.trimIndent()
@@ -140,20 +147,18 @@ class RedPacketShareAndClaimTest {
             }
             JSONObject(JSONArray("[$bridgeRaw]").getString(0))
         } finally {
+            messengerShare.isTargetAvailable = platformTargetAvailability
             instrumentation.removeMonitor(monitor)
         }
         assertFalse(bridgeJson.getJSONObject("discordRes").getBoolean("opened"))
-        if (bridgeJson.getJSONObject("telegramRes").getBoolean("opened")) {
-            val sharedIntent = requireNotNull(outboundIntent.get())
-            assertEquals(1, monitor.hits)
-            assertEquals(Intent.ACTION_SEND, sharedIntent.action)
-            assertEquals("org.telegram.messenger", sharedIntent.`package`)
-            assertEquals("text/plain", sharedIntent.type)
-            assertEquals("Bread Link\n$shareFixture", sharedIntent.getStringExtra(Intent.EXTRA_TEXT))
-        } else {
-            assertEquals(0, monitor.hits)
-            assertNull(outboundIntent.get())
-        }
+        assertFalse(bridgeJson.getJSONObject("whatsappRes").getBoolean("opened"))
+        assertTrue(bridgeJson.getJSONObject("telegramRes").getBoolean("opened"))
+        assertEquals(1, monitor.hits)
+        val sharedIntent = requireNotNull(outboundIntent.get())
+        assertEquals(Intent.ACTION_SEND, sharedIntent.action)
+        assertEquals(telegramPackage, sharedIntent.`package`)
+        assertEquals("text/plain", sharedIntent.type)
+        assertEquals("Bread Link\n$shareFixture", sharedIntent.getStringExtra(Intent.EXTRA_TEXT))
         assertTrue(MessengerShareLogic.supportedChannels().containsAll(listOf("telegram", "whatsapp", "signal")))
         assertFalse(MessengerShareLogic.supportedChannels().contains("imessage"))
         assertFalse(MessengerShareLogic.supportedChannels().contains("discord"))
