@@ -376,6 +376,12 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await page.getByTestId('markets-lens-perps').click();
   await expect(page.getByTestId('perps-root')).toBeVisible();
   await page.waitForTimeout(220);
+  const quickTrade = page.getByTestId('perps-quick-trade-BTC');
+  await expect(quickTrade).toHaveCSS('opacity', '0');
+  await page.getByTestId('perps-market-row-BTC').hover();
+  await expect(quickTrade).toHaveCSS('opacity', '1');
+  await page.mouse.move(0, 0);
+  await expect(quickTrade).toHaveCSS('opacity', '0');
   await captureWithRail('13-markets-perps-1440-dark.png', {
     screen: 'markets-perps-1440-dark',
     viewport: { width: 1440, height: 900 },
@@ -510,6 +516,10 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
 
   await page.goto('/?screen=markets-mobile&lens=perps&state=closeOnly&surface=mobile&dark=1');
   await expect(page.getByTestId('perps-close-only-banner')).toBeVisible();
+  await expect(page.getByTestId('perps-action-deposit')).toBeDisabled();
+  await expect(page.getByTestId('perps-market-row-BTC')).toBeDisabled();
+  await expect(page.getByTestId('perps-action-withdraw')).toBeEnabled();
+  await expect(page.getByTestId('perps-quick-trade-BTC')).toHaveCount(0);
 
   // 21: +30% i18n expanded labels must fit 375px viewport with horizontal overflow <= 1px, fade scrim, and scrollable rightmost pill
   await page.setViewportSize({ width: 375, height: 812 });
