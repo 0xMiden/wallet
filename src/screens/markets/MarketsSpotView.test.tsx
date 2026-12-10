@@ -100,7 +100,7 @@ describe('MarketsSpotView', () => {
     );
 
     const extraRows: SpotMarketRow[] = [
-      ...ROWS,
+      ROWS[1]!,
       {
         kind: 'spot',
         tokenId: 'faucet-usdc',
@@ -117,6 +117,22 @@ describe('MarketsSpotView', () => {
         swappable: false,
         isBasket: true
       },
+      {
+        kind: 'spot',
+        tokenId: 'faucet-sol',
+        canonicalTokenId: 'faucet-sol',
+        symbol: 'SOL',
+        title: 'Solana',
+        decimals: 8,
+        priceSymbol: 'SOL',
+        priceUsd: 210,
+        change24hPct: 2.1,
+        balance: 0,
+        balanceUsd: 0,
+        verified: true,
+        swappable: true
+      },
+      ROWS[0]!,
       {
         kind: 'spot',
         tokenId: 'faucet-unk',
@@ -137,6 +153,17 @@ describe('MarketsSpotView', () => {
 
     render(<MarketsSpotView rows={extraRows} />);
 
+    const rowSymbols = () =>
+      screen
+        .getAllByTestId(/^markets-spot-row-/)
+        .map(el => el.getAttribute('data-testid')?.replace('markets-spot-row-', ''));
+    const headerSort = (testId: string) => screen.getByTestId(testId).closest('[role="columnheader"]');
+
+    // Default order starts with ETH (MIDEN is not index 0 before sorting)
+    expect(rowSymbols()).toEqual(['ETH', 'USDCx', 'SOL', 'MIDEN', 'UNK']);
+    expect(headerSort('markets-spot-sort-change')).toHaveAttribute('aria-sort', 'none');
+    expect(headerSort('markets-spot-sort-price')).toHaveAttribute('aria-sort', 'none');
+
     // Badges & unknown-scale dash (global jest i18n mock returns key strings)
     const unkRow = screen.getByTestId('markets-spot-row-UNK');
     expect(unkRow).toHaveTextContent('unverifiedToken');
@@ -156,19 +183,22 @@ describe('MarketsSpotView', () => {
     fireEvent.click(screen.getByTestId('markets-spot-swap-MIDEN'));
     expect(navigate).toHaveBeenCalledWith('/swap?to=faucet-miden');
 
-    // Desktop sorting reorders rows (sort by change24h descending puts MIDEN +8.4% first)
+    // Desktop sorting reorders rows (sort by change24h descending moves MIDEN +8.4% ahead of SOL +2.1%)
     fireEvent.click(screen.getByTestId('markets-spot-sort-change'));
-    const rowButtons = screen.getAllByTestId(/^markets-spot-row-/);
-    expect(rowButtons[0]).toHaveAttribute('data-testid', 'markets-spot-row-MIDEN');
+    expect(rowSymbols()).toEqual(['MIDEN', 'SOL', 'USDCx', 'ETH', 'UNK']);
+    expect(headerSort('markets-spot-sort-change')).toHaveAttribute('aria-sort', 'descending');
 
+    // Sort by price descending moves ETH ($3200) and SOL ($210) ahead of MIDEN ($1.5)
     fireEvent.click(screen.getByTestId('markets-spot-sort-price'));
-    const byPriceDesc = screen.getAllByTestId(/^markets-spot-row-/);
-    expect(byPriceDesc[0]).toHaveAttribute('data-testid', 'markets-spot-row-ETH');
+    expect(rowSymbols()).toEqual(['ETH', 'SOL', 'MIDEN', 'USDCx', 'UNK']);
+    expect(headerSort('markets-spot-sort-price')).toHaveAttribute('aria-sort', 'descending');
+    expect(headerSort('markets-spot-sort-change')).toHaveAttribute('aria-sort', 'none');
 
-    // Switching to Gainers filter resets stale price sort to gainers delta desc (MIDEN +8.4% before ETH +2.1%)
+    // Switching to Gainers filter resets stale price sort (which would keep SOL ahead of MIDEN) to gainers delta desc
     fireEvent.click(screen.getByTestId('markets-spot-filter-gainers'));
-    const gainersOrder = screen.getAllByTestId(/^markets-spot-row-/);
-    expect(gainersOrder[0]).toHaveAttribute('data-testid', 'markets-spot-row-MIDEN');
+    expect(rowSymbols()).toEqual(['MIDEN', 'SOL', 'USDCx']);
+    expect(headerSort('markets-spot-sort-price')).toHaveAttribute('aria-sort', 'none');
+    expect(headerSort('markets-spot-sort-change')).toHaveAttribute('aria-sort', 'none');
 
     // Watchlist filter displays only starred spot tokens matching canonical faucet IDs
     const { useMarketsWatchlistStore } = await import('lib/markets/watchlist-store');

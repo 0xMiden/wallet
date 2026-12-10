@@ -285,4 +285,64 @@ describe('PerpsRoot', () => {
       unmount();
     }
   });
+
+  it('reorders markets on column sort and resets stale sort when switching filters', () => {
+    const [btcMarket, ethMarket] = usePerpsStore.getState().markets;
+    usePerpsStore.setState({
+      markets: [
+        ethMarket!,
+        btcMarket!,
+        {
+          assetIndex: 2,
+          coin: 'SOL',
+          szDecimals: 2,
+          maxLeverage: 20,
+          onlyIsolated: false,
+          markPx: '200',
+          oraclePx: '200',
+          midPx: '200',
+          prevDayPx: '188',
+          change24hPct: 6.5,
+          dayNtlVlm: '2500000000',
+          openInterest: '150000000',
+          fundingRate: '0.00002',
+          nextFundingTime: 1_700_003_600_000
+        }
+      ]
+    });
+
+    render(<PerpsRoot embedded />);
+
+    const rowCoins = () =>
+      screen
+        .getAllByTestId(/^perps-market-row-/)
+        .map(el => el.getAttribute('data-testid')?.replace('perps-market-row-', ''));
+    const headerSort = (testId: string) => screen.getByTestId(testId).closest('[role="columnheader"]');
+
+    // Default input order starts with ETH
+    expect(rowCoins()).toEqual(['ETH', 'BTC', 'SOL']);
+    expect(headerSort('perps-sort-price')).toHaveAttribute('aria-sort', 'none');
+
+    // Price descending moves BTC ($98k) to index 0
+    fireEvent.click(screen.getByTestId('perps-sort-price'));
+    expect(rowCoins()).toEqual(['BTC', 'ETH', 'SOL']);
+    expect(headerSort('perps-sort-price')).toHaveAttribute('aria-sort', 'descending');
+
+    // Switching to Volume filter resets stale price sort to 24h volume descending (SOL 2.5B first)
+    fireEvent.click(screen.getByTestId('perps-filter-volume'));
+    expect(rowCoins()).toEqual(['SOL', 'BTC', 'ETH']);
+    expect(headerSort('perps-sort-price')).toHaveAttribute('aria-sort', 'none');
+
+    // Return to All default order, sort by 24h change, then reset via Funding filter (BTC 0.00012 first)
+    fireEvent.click(screen.getByTestId('perps-filter-all'));
+    expect(rowCoins()).toEqual(['ETH', 'BTC', 'SOL']);
+
+    fireEvent.click(screen.getByTestId('perps-sort-change'));
+    expect(rowCoins()).toEqual(['SOL', 'BTC', 'ETH']);
+    expect(headerSort('perps-sort-change')).toHaveAttribute('aria-sort', 'descending');
+
+    fireEvent.click(screen.getByTestId('perps-filter-funding'));
+    expect(rowCoins()).toEqual(['BTC', 'ETH', 'SOL']);
+    expect(headerSort('perps-sort-change')).toHaveAttribute('aria-sort', 'none');
+  });
 });
