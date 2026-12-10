@@ -204,4 +204,27 @@ describe('rewards/RewardsEngineManager', () => {
     unmount();
     expect(getGen!()).toBeGreaterThan(genAfterConfig);
   });
+
+  it('advances the rewards lifecycle on destructive reset and leaves the engine started', async () => {
+    const clearCbs: Array<() => void> = [];
+    jest.mocked(onStorageCleared).mockImplementation(cb => {
+      clearCbs.push(cb);
+      return jest.fn();
+    });
+    const getGen = (rewardsStore as { getRewardsLifecycleGeneration?: () => number }).getRewardsLifecycleGeneration!;
+    const invalidate = (rewardsStore as { invalidateRewardsLifecycle?: () => number }).invalidateRewardsLifecycle!;
+    const { unmount } = render(<RewardsEngineManager />);
+    await waitFor(() => expect(rewardsEngine.start).toHaveBeenCalled());
+    const before = getGen();
+    jest.mocked(rewardsEngine.stop).mockClear();
+    jest.spyOn(useRewardsStore.getState(), 'resetMemory').mockImplementation(() => {
+      invalidate();
+    });
+    clearCbs.forEach(fn => fn());
+    expect(getGen()).toBeGreaterThan(before);
+    expect(rewardsEngine.resetMemory).toHaveBeenCalled();
+    expect(rewardsEngine.stop).not.toHaveBeenCalled();
+    unmount();
+    expect(getGen()).toBeGreaterThan(before + 1);
+  });
 });

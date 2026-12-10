@@ -10,7 +10,13 @@ import { encodeOutcome, outcomeCoin } from 'lib/predictions/venues/hyperliquid-h
 import { buildHip4InfoClient } from 'lib/predictions/venues/hyperliquid-hip4/info-client';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
-import { createRewardsEngine, reconstructHyperCoreEvents } from './engine';
+import {
+  advanceRewardsReplayCursor,
+  createRewardsEngine,
+  HYPERLIQUID_FILL_PAGE_LIMIT,
+  reconstructHyperCoreEvents,
+  rewardsCursorStorageKey
+} from './engine';
 import * as notificationsMod from './notifications';
 import { SEASON_1_START_MS, SEASON_DURATION_MS } from './seasons';
 import { invalidateRewardsLifecycle, useRewardsStore } from './store';
@@ -749,13 +755,15 @@ describe('rewards/engine', () => {
     await engine.refresh({ forceSecondaryPoll: true });
     expect(fetchBurnerFills).toHaveBeenCalledWith('perps', 'https://api.hl', '0xPerps_Acc1', SEASON_1_START_MS);
     const savedCursors = storage.get(REWARDS_CURSORS_STORAGE_KEY) as Record<string, { accountId?: string }>;
-    expect(savedCursors['perps:0xperps_acc1']?.accountId).toBe('acc1');
+    const perpsCursorKey = rewardsCursorStorageKey('perps', 'acc1', '0xPerps_Acc1', 'https://api.hl');
+    expect(savedCursors[perpsCursorKey]?.accountId).toBe('acc1');
 
     // Switch active account to acc2: getSecondaryBurners() now returns [], yet cached knownBurners still polls acc1's burner!
+    // The next read is inclusive of the accepted fill timestamp and skips that tid/oid pair.
     fetchBurnerFills.mockClear();
     selectedAccount = 'acc2';
     await engine.refresh({ forceSecondaryPoll: true });
-    expect(fetchBurnerFills).toHaveBeenCalledWith('perps', 'https://api.hl', '0xPerps_Acc1', SEASON_1_START_MS + 5_001);
+    expect(fetchBurnerFills).toHaveBeenCalledWith('perps', 'https://api.hl', '0xPerps_Acc1', SEASON_1_START_MS + 5_000);
     engine.stop();
   });
 
@@ -2205,7 +2213,7 @@ describe('rewards/engine', () => {
       actionRoute: '/swap'
     };
 
-    async function claimWhile(mutate: (flags: { mainnet: boolean; enabled: boolean }) => void): Promise<boolean> {
+    async function claimWhile(mutate: (flags: { mainnet: boolean; enabled: boolean }) => void) {
       const flags = { mainnet: true, enabled: true };
       let entered = false;
       let release = (): void => undefined;
@@ -2254,36 +2262,288 @@ describe('rewards/engine', () => {
       release();
       const wrote = await claim;
       engine.stop();
-      if (wrote) {
-        expect(putStorage).toHaveBeenCalledWith(
+      return { wrote, writes: putStorage.mock.calls };
+    }
+
+    await expect(claimWhile(() => undefined)).resolves.toEqual({
+      wrote: true,
+      writes: expect.arrayContaining([
+        [
           REWARDS_STATE_STORAGE_KEY,
           expect.objectContaining({
             claimedQuestKeys: expect.objectContaining({
               'season-1:pioneer-first-swap': SEASON_1_START_MS + 80_000
             })
           })
-        );
-      } else {
-        expect(putStorage).not.toHaveBeenCalled();
-      }
-      return wrote;
-    }
-
-    await expect(claimWhile(() => undefined)).resolves.toBe(true);
+        ]
+      ])
+    });
+    const blocked = { wrote: false, writes: [] };
     await expect(
       claimWhile(flags => {
         flags.mainnet = false;
       })
-    ).resolves.toBe(false);
+    ).resolves.toEqual(blocked);
     await expect(
       claimWhile(flags => {
         flags.enabled = false;
       })
-    ).resolves.toBe(false);
+    ).resolves.toEqual(blocked);
     await expect(
       claimWhile(() => {
         invalidateRewardsLifecycle();
       })
-    ).resolves.toBe(false);
+    ).resolves.toEqual(blocked);
+  });
+
+  it('reports settlement evidence and rejects stopped, ineligible, or incomplete snapshots', () => {
+    const engine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 10_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1', evmAddress: '0xevm' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: true }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchBurnerFills: async () => [],
+      canVerifyWasm: () => false,
+      verifyChainTxCommitted: async () => null,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async () => null,
+      putStorage: async () => {},
+      inTurn: async (_n, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+    const holding = {
+      outcomeId: 3,
+      side: 0 as const,
+      encoding: 30,
+      balanceCoin: '+30',
+      coin: '#30',
+      assetId: 30,
+      shares: '4',
+      holdShares: '0',
+      availableShares: '4',
+      markPx: '1',
+      marketValueUsd: '4'
+    };
+    const settled = {
+      outcomeId: 3,
+      settledPxBySide: ['1', '0'] as [string, string],
+      settleFractionSide0: 1,
+      winningSide: 0 as const,
+      settledAt: SEASON_1_START_MS + 1_000
+    };
+    const incomplete = engine.ingestPredictionsSnapshot({
+      accountId: 'acc1',
+      burnerAddress: '0xlocal',
+      fills: [],
+      holdings: [holding],
+      settledOutcomes: { 3: settled },
+      isTestnet: false
+    });
+    expect(incomplete.accepted).toBe(false);
+    expect(incomplete.settlementCandidates).toEqual([{ outcomeId: 3, side: 0, sufficientEvidence: false }]);
+
+    const local = engine.ingestPredictionsSnapshot({
+      accountId: 'acc1',
+      burnerAddress: '0xlocal',
+      fills: [],
+      holdings: [{ ...holding, entryNtlUsd: '4', settled }],
+      settledOutcomes: {},
+      isTestnet: false
+    });
+    expect(local.accepted).toBe(true);
+    expect(local.settlementCandidates).toEqual([{ outcomeId: 3, side: 0, sufficientEvidence: true }]);
+
+    const olderFill = {
+      coin: '#30',
+      px: '0.5',
+      sz: '4',
+      side: 'B' as const,
+      time: SEASON_1_START_MS + 500,
+      hash: '0xhistorical',
+      tid: 5,
+      oid: 6,
+      fee: '0',
+      feeToken: 'USDC',
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      crossed: true
+    };
+    const perpsFill = { ...olderFill, coin: 'BTC', time: olderFill.time + 1, tid: 7, oid: 8 };
+    const perps = engine.ingestPerpsSnapshot({
+      accountId: 'acc1',
+      burnerAddress: '0xlocal',
+      fills: [olderFill, perpsFill],
+      isTestnet: false
+    });
+    expect(perps.acceptedFillPairs).toContainEqual({ tid: perpsFill.tid, oid: perpsFill.oid });
+    expect(perps.unacceptedFillPairs).toEqual([]);
+
+    const historical = engine.ingestPredictionsSnapshot({
+      accountId: 'acc1',
+      burnerAddress: '0xlocal',
+      fills: [],
+      basisFills: [olderFill],
+      holdings: [holding],
+      settledOutcomes: { 3: { ...settled, settledAt: undefined } },
+      isTestnet: false
+    });
+    expect(historical.acceptedFillPairs).toEqual([]);
+    expect(historical.settlementCandidates).toEqual([{ outcomeId: 3, side: 0, sufficientEvidence: true }]);
+
+    expect(
+      engine.ingestPerpsSnapshot({ accountId: 'acc1', burnerAddress: '0x1', fills: [], isTestnet: true }).accepted
+    ).toBe(false);
+
+    engine.stop();
+    expect(
+      engine.ingestPredictionsSnapshot({
+        accountId: 'acc1',
+        burnerAddress: '0xlocal',
+        fills: [],
+        holdings: [{ ...holding, entryNtlUsd: '4', settled }],
+        isTestnet: false
+      }).accepted
+    ).toBe(false);
+  });
+
+  it('keeps an inclusive venue cursor and credits each shared-timestamp tid/oid once', async () => {
+    const storage = new Map<string, unknown>();
+    let latestReceipts: { id: string }[] = [];
+    const at = SEASON_1_START_MS + 8_000;
+    const fill = (tid: number, oid: number, sz = '1') => ({
+      coin: 'ETH',
+      px: '100',
+      sz,
+      side: 'B' as const,
+      time: at,
+      oid,
+      fee: '0.01',
+      tid,
+      hash: `0xh${tid}`,
+      dir: 'Open Long',
+      startPosition: '0',
+      closedPnl: '0',
+      crossed: true
+    });
+    let round = 0;
+    const starts: number[] = [];
+    let apiUrl = 'https://api.hl';
+    const fetchBurnerFills = jest.fn(async (_venue: string, url: string, _addr: string, startMs: number) => {
+      starts.push(startMs);
+      if (url !== 'https://api.hl') return [fill(7, 70)];
+      round += 1;
+      if (round === 1) return [fill(1, 11)];
+      if (round === 2) return [fill(1, 11), fill(2, 22)];
+      return [fill(1, 11), fill(2, 22), fill(3, 33, '0')];
+    });
+    const engine = createRewardsEngine({
+      now: () => SEASON_1_START_MS + 90_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1', evmAddress: '0xevm' }],
+      getExposureFlags: () => ({ hasPerpsExposure: true, hasPredictionsExposure: false }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => latestReceipts,
+      getSecondaryBurners: () => [
+        {
+          venue: 'perps',
+          accountId: 'acc1',
+          address: '0xcursor',
+          apiUrl,
+          activated: true,
+          isTestnet: false,
+          hasEvmKey: true,
+          isActiveBurner: false
+        }
+      ],
+      fetchBurnerFills,
+      canVerifyWasm: () => false,
+      verifyChainTxCommitted: async () => null,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async key => storage.get(key) ?? null,
+      putStorage: async (key, value) => {
+        storage.set(key, value);
+      },
+      inTurn: async (_name, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async (_season, receipts) => {
+        latestReceipts = receipts;
+      },
+      notify: async () => ({}),
+      randomJitterMs: () => 0,
+      waitMs: async () => {}
+    });
+    const key = rewardsCursorStorageKey('perps', 'acc1', '0xcursor', 'https://api.hl');
+    const saved = () =>
+      (
+        storage.get(REWARDS_CURSORS_STORAGE_KEY) as Record<
+          string,
+          { lastFillTimeMs: number; acceptedPairs?: { tid: number; oid: number }[] }
+        >
+      )[key];
+
+    await engine.refresh({ forceSecondaryPoll: true });
+    expect(starts[0]).toBe(SEASON_1_START_MS);
+    expect(saved()?.lastFillTimeMs).toBe(at);
+    expect(saved()?.acceptedPairs).toEqual([{ tid: 1, oid: 11 }]);
+
+    await engine.refresh({ forceSecondaryPoll: true });
+    expect(starts[1]).toBe(at);
+    expect(saved()?.acceptedPairs).toEqual([
+      { tid: 1, oid: 11 },
+      { tid: 2, oid: 22 }
+    ]);
+    expect(saved()!.acceptedPairs!.length).toBeLessThanOrEqual(HYPERLIQUID_FILL_PAGE_LIMIT);
+    expect(latestReceipts.filter(receipt => receipt.id.includes('0xh1') || receipt.id.includes('0xh2'))).toHaveLength(
+      2
+    );
+
+    await engine.refresh({ forceSecondaryPoll: true });
+    expect(starts[2]).toBe(at);
+    expect(saved()?.lastFillTimeMs).toBe(at);
+    expect(saved()?.acceptedPairs?.some(pair => pair.tid === 3)).toBe(false);
+
+    apiUrl = 'https://api.other';
+    await engine.refresh({ forceSecondaryPoll: true });
+    expect(fetchBurnerFills).toHaveBeenCalledWith('perps', 'https://api.other', '0xcursor', SEASON_1_START_MS);
+    expect(saved()?.lastFillTimeMs).toBe(at);
+    engine.stop();
+  });
+
+  it('caps retained accepted pairs at the venue page and does not advance an empty batch', () => {
+    const time = 50_000;
+    const fills = Array.from({ length: HYPERLIQUID_FILL_PAGE_LIMIT + 1 }, (_, index) => ({
+      coin: 'ETH',
+      px: '1',
+      sz: '1',
+      side: 'B' as const,
+      time,
+      oid: index + 1,
+      fee: '0',
+      tid: index + 1,
+      hash: `0x${index}`,
+      dir: '',
+      startPosition: '0',
+      closedPnl: '0',
+      crossed: true
+    }));
+    const accepted = new Set(fills.slice(0, HYPERLIQUID_FILL_PAGE_LIMIT).map(fill => `${fill.tid}:${fill.oid}`));
+    const cursor = advanceRewardsReplayCursor(undefined, fills, accepted);
+    expect(cursor?.timeMs).toBe(time);
+    expect(cursor?.acceptedPairs).toHaveLength(HYPERLIQUID_FILL_PAGE_LIMIT);
+    expect(advanceRewardsReplayCursor(cursor, [], new Set())).toEqual(cursor);
   });
 });

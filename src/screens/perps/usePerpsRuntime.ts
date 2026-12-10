@@ -18,7 +18,7 @@ import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adap
 import { buildPerpsInfoClient, type PerpsInfoClient } from 'lib/perps/info-client';
 import { buildWalletPerpsSigner } from 'lib/perps/signing';
 import { registerPerpsWsResetHook, usePerpsStore } from 'lib/perps/store';
-import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
+import type { PerpsBurnerAccountSnapshot, PerpsUserFill } from 'lib/perps/types';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { fetchBurnerAccountSnapshot, isMissingEvmKeyError } from 'lib/perps/use-perps-exposure-bootstrap';
 import { runSharedPerpsTransferReconcile } from 'lib/perps/use-perps-transfer-reconciler';
@@ -26,10 +26,30 @@ import { buildPerpsWsManager } from 'lib/perps/ws-manager';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsConfig } from 'lib/remote-config/schema';
 import { selectPerpsConfig } from 'lib/remote-config/values';
-import { rewardsEngine } from 'lib/rewards/engine';
+import {
+  advanceRewardsReplayCursor,
+  fillAlreadyAccepted,
+  HYPERLIQUID_FILL_PAGE_LIMIT,
+  retainUnacceptedFills,
+  rewardsEngine,
+  rewardsFillPairKey,
+  type RewardsIngestResult,
+  type RewardsReplayCursor
+} from 'lib/rewards/engine';
+import { getRewardsLifecycleGeneration } from 'lib/rewards/store';
 import { useWalletStore } from 'lib/store';
 
 const PERPS_RECONCILE_INTERVAL_MS = 15_000;
+
+interface RewardsFillFlight {
+  token: symbol;
+}
+
+interface RewardsBurnerBook {
+  lifecycle: number;
+  cursor?: RewardsReplayCursor;
+  pending: PerpsUserFill[];
+}
 
 // Privacy-preserving alert monitor lifecycle (persists across /perps/* route unmounts; reset on lock or account switch).
 interface AlertRuntimeSession {
@@ -37,8 +57,11 @@ interface AlertRuntimeSession {
   monitor: PerpsAlertMonitor;
   alertSinceMs: number;
   polledActivatedBurners: Set<string>;
-  inFlightFillBurners: Set<string>;
   sinceByBurner: Map<string, number>;
+  rewardsVenueId: string | null;
+  rewardsBackfill: boolean;
+  rewardsBooks: Map<string, RewardsBurnerBook>;
+  fillFlights: Map<string, RewardsFillFlight>;
   unregisterReset: () => void;
 }
 
@@ -50,6 +73,38 @@ function disposeAlertSession(): void {
   activeAlertSession = null;
   session.unregisterReset();
   session.monitor.reset();
+}
+
+function bindPerpsRewardsVenue(session: AlertRuntimeSession, venueId: string): void {
+  if (session.rewardsVenueId === venueId) return;
+  const firstBind = session.rewardsVenueId === null;
+  session.rewardsVenueId = venueId;
+  if (firstBind) return;
+  session.rewardsBooks.clear();
+  session.fillFlights.clear();
+  session.polledActivatedBurners.clear();
+  session.rewardsBackfill = true;
+}
+
+function readRewardsIngest(value: RewardsIngestResult | void): RewardsIngestResult {
+  if (value && typeof value === 'object' && typeof value.accepted === 'boolean') return value;
+  return { accepted: false, acceptedFillPairs: [], unacceptedFillPairs: [], settlementCandidates: [] };
+}
+
+function dedupeFills(fills: readonly PerpsUserFill[]): PerpsUserFill[] {
+  const byId = new Map<string, PerpsUserFill>();
+  for (const fill of fills) {
+    const key = rewardsFillPairKey(fill);
+    if (!byId.has(key)) byId.set(key, fill);
+  }
+  return [...byId.values()];
+}
+
+function parkRewardsCursor(book: RewardsBurnerBook, timeMs: number): void {
+  book.cursor = {
+    timeMs,
+    acceptedPairs: book.cursor?.timeMs === timeMs ? book.cursor.acceptedPairs : []
+  };
 }
 
 function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession {
@@ -73,8 +128,11 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
     monitor,
     alertSinceMs: Date.now(),
     polledActivatedBurners: new Set<string>(),
-    inFlightFillBurners: new Set<string>(),
     sinceByBurner: new Map<string, number>(),
+    rewardsVenueId: null,
+    rewardsBackfill: false,
+    rewardsBooks: new Map(),
+    fillFlights: new Map(),
     unregisterReset
   };
   activeAlertSession = session;
@@ -321,6 +379,8 @@ function usePerpsRuntimeInternal({
     }
     if (!active) return undefined;
     const session = getOrCreateAlertSession(accountPublicKey);
+    const rewardsVenueId = `${apiUrl}|${wsUrl}`;
+    bindPerpsRewardsVenue(session, rewardsVenueId);
     let cancelled = false;
 
     const evaluateSnapshotsClearinghouse = (
@@ -335,43 +395,95 @@ function usePerpsRuntimeInternal({
       }
     };
 
-    const pollBurnerFills = (snap: PerpsBurnerAccountSnapshot, force = false) => {
+    const pollBurnerFills = (snap: PerpsBurnerAccountSnapshot, force = false, backfill = false) => {
       if (cancelled || activeAlertSession !== session || !infoClient || !snap.activated) return;
       const burnerKey = snap.address.toLowerCase();
+      const scope = `${accountPublicKey}\n${burnerKey}\n${rewardsVenueId}`;
       if (!force && session.polledActivatedBurners.has(burnerKey)) return;
-      if (session.inFlightFillBurners.has(burnerKey)) return;
+      if (session.fillFlights.has(scope)) return;
       session.polledActivatedBurners.add(burnerKey);
-      session.inFlightFillBurners.add(burnerKey);
+      const token = Symbol('perps-fill');
+      session.fillFlights.set(scope, { token });
 
       const prevSince = session.sinceByBurner.get(burnerKey) ?? session.alertSinceMs;
       const pollStartedAt = Date.now();
+      const lifecycle = getRewardsLifecycleGeneration();
+      const book = session.rewardsBooks.get(scope) ?? { lifecycle, pending: [] };
+      if (book.lifecycle !== lifecycle) {
+        book.lifecycle = lifecycle;
+        book.cursor = { timeMs: 0, acceptedPairs: [] };
+      }
+      session.rewardsBooks.set(scope, book);
+      const rewardsCursor = book.cursor?.timeMs;
       void (async () => {
+        const stillOwner = () =>
+          !cancelled &&
+          activeAlertSession === session &&
+          session.fillFlights.get(scope)?.token === token &&
+          session.rewardsVenueId === rewardsVenueId;
         try {
           const fills = await infoClient.fetchUserFillsByTime(snap.address, prevSince);
-          if (cancelled || activeAlertSession !== session) return;
+          if (!stillOwner()) return;
           const maxFillTime = fills.reduce((max, fill) => Math.max(max, fill.time), -1);
           const nextSince = Math.max(prevSince, maxFillTime >= 0 ? maxFillTime + 1 : prevSince, pollStartedAt - 5_000);
           session.sinceByBurner.set(burnerKey, nextSince);
           session.monitor.evaluateFills(fills);
-          if (fills.length > 0) {
+
+          let rewardsBatch = fills;
+          if (rewardsCursor !== undefined && rewardsCursor !== prevSince) {
+            rewardsBatch = await infoClient.fetchUserFillsByTime(snap.address, rewardsCursor);
+            if (!stillOwner()) return;
+          } else if (backfill && rewardsCursor === undefined && prevSince !== 0) {
+            rewardsBatch = await infoClient.fetchUserFillsByTime(snap.address, 0);
+            if (!stillOwner()) return;
+          }
+          if (!stillOwner()) return;
+
+          const fresh = rewardsBatch.filter(fill => !fillAlreadyAccepted(book.cursor, fill));
+          let presented = dedupeFills([...book.pending, ...fresh]);
+          if (presented.length > HYPERLIQUID_FILL_PAGE_LIMIT) {
+            const retained = retainUnacceptedFills(book.pending, fresh);
+            book.pending = retained.pending;
+            if (retained.cursorFloor !== null) parkRewardsCursor(book, retained.cursorFloor);
+            presented = book.pending;
+          }
+          if (presented.length === 0) return;
+          const acceptance = readRewardsIngest(
             rewardsEngine.ingestPerpsSnapshot({
               accountId: accountPublicKey,
               burnerAddress: snap.address,
-              fills,
+              fills: presented,
               isTestnet: perpsConfig?.isTestnet !== false
-            });
+            })
+          );
+          if (!stillOwner()) return;
+          if (!acceptance.accepted) {
+            const retained = retainUnacceptedFills(book.pending, presented);
+            book.pending = retained.pending;
+            if (retained.cursorFloor !== null) parkRewardsCursor(book, retained.cursorFloor);
+            return;
           }
+          const acceptedKeys = new Set(acceptance.acceptedFillPairs.map(rewardsFillPairKey));
+          book.cursor = advanceRewardsReplayCursor(book.cursor, presented, acceptedKeys) ?? book.cursor;
+          book.pending = retainUnacceptedFills(
+            presented.filter(fill => !acceptedKeys.has(rewardsFillPairKey(fill))),
+            []
+          ).pending;
         } catch {
           // Ignore transient fill polling failures; next interval will retry.
         } finally {
-          session.inFlightFillBurners.delete(burnerKey);
+          if (session.fillFlights.get(scope)?.token === token) {
+            session.fillFlights.delete(scope);
+          }
         }
       })();
     };
 
     const evaluateActiveFills = (snapshots: Record<number, PerpsBurnerAccountSnapshot>, force = false) => {
+      const backfill = session.rewardsBackfill;
+      if (backfill) session.rewardsBackfill = false;
       for (const snap of Object.values(snapshots)) {
-        pollBurnerFills(snap, force);
+        pollBurnerFills(snap, force, backfill);
       }
     };
 
@@ -408,7 +520,7 @@ function usePerpsRuntimeInternal({
       unsubSnapshots();
       unsubMids();
     };
-  }, [accountPublicKey, active, infoClient, perpsConfig?.isTestnet]);
+  }, [accountPublicKey, active, apiUrl, infoClient, perpsConfig?.isTestnet, wsUrl]);
 
   return useMemo(
     () => ({

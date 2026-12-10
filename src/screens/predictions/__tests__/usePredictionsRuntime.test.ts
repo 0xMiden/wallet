@@ -4,12 +4,14 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import { usePredictionsStore } from 'lib/predictions/store';
-import { rewardsEngine } from 'lib/rewards/engine';
+import { HYPERLIQUID_FILL_PAGE_LIMIT, rewardsEngine } from 'lib/rewards/engine';
+import { getRewardsLifecycleGeneration, invalidateRewardsLifecycle } from 'lib/rewards/store';
 
 import { usePredictionsRuntime } from '../usePredictionsRuntime';
 
 const mockShowNotification = jest.fn();
 let mockAccountPublicKey = 'mid1acct';
+let mockPredictionsApiUrl = 'https://api.example';
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: mockAccountPublicKey })
 }));
@@ -30,7 +32,7 @@ jest.mock('lib/predictions/use-predictions-availability', () => ({
         features: { predictions: true },
         predictions: {
           venue: 'hyperliquid-hip4',
-          apiUrl: 'https://api.example',
+          apiUrl: mockPredictionsApiUrl,
           wsBaseUrl: 'wss://ws.example',
           isTestnet: true,
           platforms: { ios: true, android: true, extension: true, desktop: true },
@@ -47,6 +49,13 @@ jest.mock('lib/predictions/use-predictions-availability', () => ({
 const mockListBurners = jest
   .fn()
   .mockResolvedValue([{ index: 0, address: '0x1111111111111111111111111111111111111111' }]);
+jest.mock('lib/predictions/use-predictions-exposure-bootstrap', () => {
+  const actual = jest.requireActual('lib/predictions/use-predictions-exposure-bootstrap');
+  return {
+    ...actual,
+    fetchPredictionBurnerAccountSnapshot: (...args: unknown[]) => mockFetchPredictionSnapshot(...args)
+  };
+});
 jest.mock('lib/predictions/signing', () => ({
   buildWalletPredictionsSigner: () => ({
     predictionsListBurners: (...args: unknown[]) => mockListBurners(...args)
@@ -108,6 +117,7 @@ const mockFetchOpenOrders = jest.fn().mockResolvedValue([]);
 const mockReconcilePendingOrders = jest.fn().mockResolvedValue(undefined);
 const mockFetchUserFillsByTime = jest.fn().mockResolvedValue([]);
 const mockFetchSettledOutcomes = jest.fn().mockResolvedValue({});
+const mockFetchPredictionSnapshot = jest.fn();
 
 const createdClients: Array<{ venueId: string }> = [];
 const mockCreateVenueClient = jest.fn();
@@ -136,6 +146,7 @@ describe('usePredictionsRuntime', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockAccountPublicKey = 'mid1acct';
+    mockPredictionsApiUrl = 'https://api.example';
     mockListBurners.mockResolvedValue([{ index: 0, address: '0x1111111111111111111111111111111111111111' }]);
     mockFetchSpot.mockResolvedValue({ balances: [{ coin: 'USDC', total: '20', hold: '0' }] });
     mockFetchCh.mockResolvedValue({
@@ -146,6 +157,11 @@ describe('usePredictionsRuntime', () => {
     mockFetchOpenOrders.mockResolvedValue([]);
     mockFetchUserFillsByTime.mockResolvedValue([]);
     mockFetchSettledOutcomes.mockResolvedValue({});
+    mockFetchPredictionSnapshot.mockImplementation((...args: unknown[]) =>
+      jest
+        .requireActual('lib/predictions/use-predictions-exposure-bootstrap')
+        .fetchPredictionBurnerAccountSnapshot(...args)
+    );
     createdClients.length = 0;
     mockDispose = undefined;
     act(() => {
@@ -783,18 +799,24 @@ describe('usePredictionsRuntime', () => {
 
   it('deduplicates unchanged settled holdings across repeated polls with empty fills within one alert session', async () => {
     jest.useFakeTimers();
-    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(() => {});
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(() => ({
+      accepted: true,
+      acceptedFillPairs: [],
+      unacceptedFillPairs: [],
+      settlementCandidates: [{ outcomeId: 101, side: 0, sufficientEvidence: true }]
+    }));
     mockAccountPublicKey = 'mid1dedupe';
     const settled101 = {
       outcomeId: 101,
       settledPxBySide: ['1', '0'] as [string, string],
       settleFractionSide0: 1,
-      winningSide: 0 as const
+      winningSide: 0 as const,
+      settledAt: 1_700_000_000
     };
     mockFetchSpot.mockResolvedValue({
       balances: [
         { coin: 'USDC', token: 0, total: '20', hold: '0' },
-        { coin: '+1010', token: 1010, total: '15', hold: '0' }
+        { coin: '+1010', token: 1010, total: '15', hold: '0', entryNtl: '15' }
       ]
     });
     mockFetchSettledOutcomes.mockResolvedValue({ 101: settled101 });
@@ -820,7 +842,7 @@ describe('usePredictionsRuntime', () => {
       mockFetchSpot.mockResolvedValue({
         balances: [
           { coin: 'USDC', token: 0, total: '20', hold: '0' },
-          { coin: '+1010', token: 1010, total: '25', hold: '0' }
+          { coin: '+1010', token: 1010, total: '25', hold: '0', entryNtl: '15' }
         ]
       });
       await act(async () => {
@@ -942,5 +964,670 @@ describe('usePredictionsRuntime', () => {
     });
     expect(usePredictionsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('77');
     expect(newerFetchSignal?.aborted).toBe(false);
+  });
+
+  it('re-ingests a settlement when only entry notional, side price, or time changes and ignores the store map', async () => {
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(() => ({
+      accepted: true,
+      acceptedFillPairs: [],
+      unacceptedFillPairs: [],
+      settlementCandidates: [{ outcomeId: 101, side: 0, sufficientEvidence: true }]
+    }));
+    mockAccountPublicKey = 'mid1fields';
+    const settled = {
+      outcomeId: 101,
+      settledPxBySide: ['1', '0'] as [string, string],
+      settleFractionSide0: 1,
+      winningSide: 0 as const,
+      settledAt: 1_700_000_000
+    };
+    const balances = (entryNtl: string) => ({
+      balances: [
+        { coin: 'USDC', token: 0, total: '20', hold: '0' },
+        { coin: '+1010', token: 1010, total: '15', hold: '0', entryNtl }
+      ]
+    });
+    mockFetchSpot.mockResolvedValue(balances('15'));
+    mockFetchSettledOutcomes.mockResolvedValue({ 101: settled });
+    mockFetchUserFillsByTime.mockResolvedValue([]);
+    act(() => {
+      usePredictionsStore.setState({
+        settledOutcomes: {
+          999: {
+            outcomeId: 999,
+            settledPxBySide: ['1', '0'],
+            settleFractionSide0: 1,
+            winningSide: 0,
+            settledAt: 1
+          }
+        }
+      });
+    });
+
+    try {
+      const hook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      expect(ingestSpy.mock.calls[0]?.[0].settledOutcomes).not.toHaveProperty('999');
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      expect(ingestSpy).toHaveBeenCalledTimes(1);
+
+      mockFetchSpot.mockResolvedValue(balances('16'));
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(2));
+
+      mockFetchSettledOutcomes.mockResolvedValue({
+        101: { ...settled, settledPxBySide: ['0.4', '0'] as [string, string] }
+      });
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(3));
+
+      mockFetchSettledOutcomes.mockResolvedValue({
+        101: { ...settled, settledPxBySide: ['0.4', '0'], settledAt: 1_700_000_050 }
+      });
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(4));
+      hook.unmount();
+    } finally {
+      ingestSpy.mockRestore();
+    }
+  });
+
+  it('recognizes a holding-local settlement when the venue map is empty', async () => {
+    const localSettled = {
+      outcomeId: 101,
+      settledPxBySide: ['1', '0'] as [string, string],
+      settleFractionSide0: 1,
+      winningSide: 0 as const,
+      settledAt: 1_700_000_000
+    };
+    mockFetchPredictionSnapshot.mockResolvedValue({
+      ok: true,
+      settledOutcomes: {},
+      snapshot: {
+        burnerIndex: 0,
+        address: '0x1111111111111111111111111111111111111111',
+        userRole: 'user',
+        activated: true,
+        spotUsdcUsd: '20',
+        spotUsdcAvailableUsd: '20',
+        perpWithdrawableUsd: '0',
+        perpAccountValueUsd: '0',
+        outcomeSharesValueUsd: '15',
+        clearinghouse: null,
+        spotBalances: [],
+        openOrders: [],
+        updatedAt: 1,
+        holdings: [
+          {
+            outcomeId: 101,
+            side: 0,
+            encoding: 1010,
+            balanceCoin: '+1010',
+            coin: '#1010',
+            assetId: 100_001_010,
+            shares: '15',
+            holdShares: '0',
+            availableShares: '15',
+            markPx: '1',
+            entryNtlUsd: '15',
+            marketValueUsd: '15',
+            settled: localSettled
+          }
+        ]
+      }
+    });
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(() => ({
+      accepted: true,
+      acceptedFillPairs: [],
+      unacceptedFillPairs: [],
+      settlementCandidates: [{ outcomeId: 101, side: 0, sufficientEvidence: true }]
+    }));
+    mockAccountPublicKey = 'mid1local';
+    act(() => {
+      usePredictionsStore.setState({
+        settledOutcomes: {
+          999: {
+            outcomeId: 999,
+            settledPxBySide: ['1', '0'],
+            settleFractionSide0: 1,
+            winningSide: 0,
+            settledAt: 1
+          }
+        }
+      });
+    });
+    try {
+      const hook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      expect(ingestSpy.mock.calls[0]?.[0].settledOutcomes).toEqual({});
+      expect(ingestSpy.mock.calls[0]?.[0].holdings?.[0]?.settled).toEqual(localSettled);
+      hook.unmount();
+    } finally {
+      ingestSpy.mockRestore();
+    }
+  });
+
+  it('replays stopped fill pages once, caps the retained book, and leaves the rewards cursor on an empty poll', async () => {
+    const address = '0x1111111111111111111111111111111111111111';
+    const at = 1_700_000_000_000;
+    const fill = (tid: number, time = at) => ({
+      coin: 'BTC',
+      px: '1',
+      sz: '1',
+      side: 'B' as const,
+      time,
+      hash: `0x${tid}`,
+      tid,
+      oid: tid,
+      fee: '0',
+      feeToken: 'USDC',
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      crossed: true
+    });
+    let accept = false;
+    const acceptedIds: string[] = [];
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(input => {
+      const pairs = input.fills.map(item => ({ tid: item.tid, oid: item.oid }));
+      if (!accept) {
+        return { accepted: false, acceptedFillPairs: [], unacceptedFillPairs: pairs, settlementCandidates: [] };
+      }
+      acceptedIds.push(...pairs.map(pair => `${pair.tid}:${pair.oid}`));
+      return {
+        accepted: true,
+        acceptedFillPairs: pairs,
+        unacceptedFillPairs: [],
+        settlementCandidates: []
+      };
+    });
+    mockAccountPublicKey = 'mid1replay';
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: 'USDC', token: 0, total: '20', hold: '0' }] });
+    const pages = [[fill(1)], [fill(2)]];
+    let page = 0;
+    mockFetchUserFillsByTime.mockImplementation(async () => pages[Math.min(page, pages.length - 1)] ?? []);
+    try {
+      const hook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      page = 1;
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(2));
+      accept = true;
+      page = 2;
+      mockFetchUserFillsByTime.mockResolvedValue([]);
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      await waitFor(() => expect(acceptedIds).toEqual(['1:1', '2:2']));
+      expect(ingestSpy.mock.calls.at(-1)?.[0].fills).toHaveLength(2);
+
+      const overflow = Array.from({ length: HYPERLIQUID_FILL_PAGE_LIMIT + 1 }, (_, index) =>
+        fill(index + 10, at + index)
+      );
+      accept = false;
+      mockFetchUserFillsByTime.mockResolvedValueOnce(overflow);
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      accept = true;
+      mockFetchUserFillsByTime.mockResolvedValue([]);
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      const capped = ingestSpy.mock.calls.at(-1)?.[0].fills ?? [];
+      expect(capped.length).toBeLessThanOrEqual(HYPERLIQUID_FILL_PAGE_LIMIT);
+
+      const startsBefore = mockFetchUserFillsByTime.mock.calls.length;
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      expect(ingestSpy.mock.calls.length).toBeGreaterThan(0);
+      const emptyStart = mockFetchUserFillsByTime.mock.calls.at(-1)?.[1];
+      expect(mockFetchUserFillsByTime.mock.calls.length).toBe(startsBefore + 1);
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      expect(mockFetchUserFillsByTime.mock.calls.at(-1)?.[1]).toBe(emptyStart);
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, emptyStart, undefined, expect.anything());
+      hook.unmount();
+    } finally {
+      ingestSpy.mockRestore();
+    }
+  });
+
+  it('looks up missing basis in a bounded window and retries when that evidence is still missing', async () => {
+    const address = '0x1111111111111111111111111111111111111111';
+    const settled = {
+      outcomeId: 101,
+      settledPxBySide: ['1', '0'] as [string, string],
+      settleFractionSide0: 1,
+      winningSide: 0 as const,
+      settledAt: Date.now() - 1_000
+    };
+    const basisFill = {
+      coin: '#1010',
+      px: '0.5',
+      sz: '15',
+      side: 'B' as const,
+      time: Date.now() - 2_000,
+      hash: '0xbasis',
+      tid: 7,
+      oid: 7,
+      fee: '0',
+      feeToken: 'USDC',
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      crossed: true
+    };
+    const laterFill = { ...basisFill, time: Date.now(), hash: '0xlater', tid: 8, oid: 8 };
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(input => {
+      const sufficientEvidence = Boolean(input.basisFills?.length);
+      return {
+        accepted: input.fills.length > 0 || sufficientEvidence,
+        acceptedFillPairs: input.fills.map(fill => ({ tid: fill.tid, oid: fill.oid })),
+        unacceptedFillPairs: [],
+        settlementCandidates: [{ outcomeId: 101, side: 0, sufficientEvidence }]
+      };
+    });
+    mockAccountPublicKey = 'mid1basis';
+    mockFetchSpot.mockResolvedValue({
+      balances: [
+        { coin: 'USDC', token: 0, total: '20', hold: '0' },
+        { coin: '+1010', token: 1010, total: '15', hold: '0' }
+      ]
+    });
+    mockFetchSettledOutcomes.mockResolvedValue({ 101: settled });
+    mockFetchUserFillsByTime.mockImplementation(async () => []).mockResolvedValueOnce([laterFill]);
+    try {
+      const hook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() =>
+        expect(mockFetchUserFillsByTime.mock.calls.some(call => typeof call[2] === 'number')).toBe(true)
+      );
+      const basisCall = mockFetchUserFillsByTime.mock.calls.find(call => typeof call[2] === 'number');
+      expect(basisCall?.[0]).toBe(address);
+      expect(basisCall?.[1]).toBeLessThan(basisCall?.[2] as number);
+      expect((basisCall?.[2] as number) - (basisCall?.[1] as number)).toBeLessThanOrEqual(24 * 60 * 60 * 1000);
+      expect(ingestSpy).toHaveBeenCalled();
+      const callsAfterMiss = ingestSpy.mock.calls.length;
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      expect(ingestSpy.mock.calls.length).toBeGreaterThan(callsAfterMiss);
+
+      mockFetchUserFillsByTime.mockImplementation(async (_user, _start, end) =>
+        typeof end === 'number' ? [basisFill] : []
+      );
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      await waitFor(() =>
+        expect(ingestSpy).toHaveBeenCalledWith(expect.objectContaining({ fills: [], basisFills: [basisFill] }))
+      );
+      const acceptedCalls = ingestSpy.mock.calls.length;
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      expect(ingestSpy).toHaveBeenCalledTimes(acceptedCalls);
+      hook.unmount();
+    } finally {
+      ingestSpy.mockRestore();
+    }
+  });
+
+  it('isolates rewards reads by venue and drops a superseded fill response', async () => {
+    const older = {
+      coin: '#1010',
+      px: '0.2',
+      sz: '4',
+      side: 'B' as const,
+      time: 10,
+      hash: '0xoldvenue',
+      tid: 1,
+      oid: 1,
+      fee: '0',
+      feeToken: 'USDC',
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      crossed: true
+    };
+    const newer = { ...older, time: 50, hash: '0xnewvenue', tid: 2, oid: 2 };
+    const releases: Array<(fills: unknown) => void> = [];
+    mockFetchUserFillsByTime.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          releases.push(resolve);
+        })
+    );
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(input => ({
+      accepted: true,
+      acceptedFillPairs: input.fills.map(fill => ({ tid: fill.tid, oid: fill.oid })),
+      unacceptedFillPairs: [],
+      settlementCandidates: input.holdings?.length ? [{ outcomeId: 101, side: 0, sufficientEvidence: true }] : []
+    }));
+    mockAccountPublicKey = 'mid1venue';
+    act(() => {
+      usePredictionsStore.setState({
+        settledOutcomes: {
+          999: {
+            outcomeId: 999,
+            settledPxBySide: ['1', '0'],
+            settleFractionSide0: 1,
+            winningSide: 0,
+            settledAt: 1
+          }
+        }
+      });
+    });
+    mockFetchSpot.mockResolvedValue({
+      balances: [
+        { coin: 'USDC', token: 0, total: '20', hold: '0' },
+        { coin: '+1010', token: 1010, total: '15', hold: '0', entryNtl: '15' }
+      ]
+    });
+    mockFetchSettledOutcomes.mockResolvedValue({
+      101: {
+        outcomeId: 101,
+        settledPxBySide: ['1', '0'],
+        settleFractionSide0: 1,
+        winningSide: 0,
+        settledAt: 1_700_000_000
+      }
+    });
+    try {
+      const hook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(releases.length).toBeGreaterThan(0));
+      const oldRelease = releases[0]!;
+      mockPredictionsApiUrl = 'https://api.other';
+      hook.rerender();
+      await waitFor(() => expect(releases.length).toBeGreaterThan(1));
+      const newStart = mockFetchUserFillsByTime.mock.calls.at(-1)?.[1];
+      expect(newStart).toBe(0);
+      const callsAtPending = mockFetchUserFillsByTime.mock.calls.length;
+      await act(async () => {
+        oldRelease([older]);
+        await Promise.resolve();
+      });
+      expect(ingestSpy.mock.calls.some(call => call[0].fills.some(fill => fill.hash === '0xoldvenue'))).toBe(false);
+      void hook.result.current.refreshSnapshot(0);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mockFetchUserFillsByTime.mock.calls.length).toBe(callsAtPending);
+      const newRelease = releases.at(-1)!;
+      mockFetchSettledOutcomes.mockResolvedValue({
+        101: {
+          outcomeId: 101,
+          settledPxBySide: ['0.2', '0'],
+          settleFractionSide0: 1,
+          winningSide: 0,
+          settledAt: 1_700_000_100
+        }
+      });
+      await act(async () => {
+        newRelease([newer]);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await waitFor(() =>
+        expect(ingestSpy.mock.calls.some(call => call[0].fills.some(fill => fill.tid === 2))).toBe(true)
+      );
+      const credited = ingestSpy.mock.calls.find(call => call[0].fills.some(fill => fill.tid === 2));
+      expect(credited?.[0].settledOutcomes).not.toHaveProperty('999');
+      expect(credited?.[0].settledOutcomes).toHaveProperty('101');
+      hook.unmount();
+    } finally {
+      ingestSpy.mockRestore();
+      mockPredictionsApiUrl = 'https://api.example';
+    }
+  });
+
+  it('starts a replacement fill read while the previous one is pending and ignores the retired response', async () => {
+    const releases: Array<(fills: unknown) => void> = [];
+    mockFetchUserFillsByTime.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          releases.push(resolve);
+        })
+    );
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(input => ({
+      accepted: true,
+      acceptedFillPairs: input.fills.map(fill => ({ tid: fill.tid, oid: fill.oid })),
+      unacceptedFillPairs: [],
+      settlementCandidates: []
+    }));
+    mockAccountPublicKey = 'mid1force';
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: 'USDC', token: 0, total: '20', hold: '0' }] });
+    try {
+      const hook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(releases).toHaveLength(1));
+      const first = hook.result.current.refreshSnapshot(0, undefined, { force: true });
+      await waitFor(() => expect(releases).toHaveLength(2));
+      const callsWhileOldPending = mockFetchUserFillsByTime.mock.calls.length;
+      const replacement = hook.result.current.refreshSnapshot(0, undefined, { force: true });
+      await waitFor(() => expect(mockFetchUserFillsByTime.mock.calls.length).toBeGreaterThan(callsWhileOldPending));
+      await act(async () => {
+        releases[1]!([
+          {
+            coin: 'BTC',
+            px: '1',
+            sz: '1',
+            side: 'B',
+            time: 5,
+            hash: '0xold',
+            tid: 1,
+            oid: 1,
+            fee: '0',
+            startPosition: '0',
+            dir: '',
+            closedPnl: '0',
+            crossed: true
+          }
+        ]);
+        await first;
+      });
+      expect(ingestSpy.mock.calls.some(call => call[0].fills.some(fill => fill.hash === '0xold'))).toBe(false);
+      const callsAfterOld = mockFetchUserFillsByTime.mock.calls.length;
+      void hook.result.current.refreshSnapshot(0);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mockFetchUserFillsByTime.mock.calls.length).toBe(callsAfterOld);
+      await act(async () => {
+        releases.at(-1)!([
+          {
+            coin: 'BTC',
+            px: '1',
+            sz: '1',
+            side: 'B',
+            time: 9,
+            hash: '0xnew',
+            tid: 9,
+            oid: 9,
+            fee: '0',
+            startPosition: '0',
+            dir: '',
+            closedPnl: '0',
+            crossed: true
+          }
+        ]);
+        await replacement;
+      });
+      await waitFor(() =>
+        expect(ingestSpy.mock.calls.some(call => call[0].fills.some(fill => fill.hash === '0xnew'))).toBe(true)
+      );
+      hook.unmount();
+    } finally {
+      ingestSpy.mockRestore();
+    }
+  });
+
+  it('credits each shared-timestamp fill once and keeps the rewards read inclusive', async () => {
+    const at = 5_000_000;
+    const fill = (tid: number) => ({
+      coin: 'BTC',
+      px: '1',
+      sz: '1',
+      side: 'B' as const,
+      time: at,
+      hash: `0x${tid}`,
+      tid,
+      oid: tid + 10,
+      fee: '0',
+      feeToken: 'USDC',
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      crossed: true
+    });
+    let phase: 'first' | 'second' | 'reject' = 'first';
+    mockFetchUserFillsByTime.mockImplementation(async () => {
+      if (phase === 'first') return [fill(1)];
+      if (phase === 'second') return [fill(1), fill(2)];
+      return [fill(1), fill(2), fill(3)];
+    });
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(input => {
+      const reject = input.fills.some(item => item.tid === 3);
+      const pairs = input.fills.filter(item => item.tid !== 3).map(item => ({ tid: item.tid, oid: item.oid }));
+      return {
+        accepted: !reject,
+        acceptedFillPairs: reject ? [] : pairs,
+        unacceptedFillPairs: reject ? [{ tid: 3, oid: 13 }] : [],
+        settlementCandidates: []
+      };
+    });
+    mockAccountPublicKey = 'mid1stamp';
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: 'USDC', token: 0, total: '20', hold: '0' }] });
+    try {
+      const hook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      phase = 'second';
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(2));
+      expect(mockFetchUserFillsByTime.mock.calls.at(-1)?.[1]).toBe(at);
+      expect(ingestSpy.mock.calls[1]?.[0].fills.map(item => item.tid)).toEqual([2]);
+      phase = 'reject';
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(3));
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      expect(mockFetchUserFillsByTime.mock.calls.at(-1)?.[1]).toBe(at);
+      const credited = ingestSpy.mock.calls.filter(call => call[0].fills.some(item => item.tid === 1));
+      expect(credited).toHaveLength(1);
+      hook.unmount();
+    } finally {
+      ingestSpy.mockRestore();
+    }
+  });
+
+  it('re-ingests in a new lifecycle and drops pending fills on account, reset, and venue changes', async () => {
+    const fill = {
+      coin: 'BTC',
+      px: '1',
+      sz: '1',
+      side: 'B' as const,
+      time: 80,
+      hash: '0xpending',
+      tid: 4,
+      oid: 4,
+      fee: '0',
+      feeToken: 'USDC',
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      crossed: true
+    };
+    let accept = false;
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(input => ({
+      accepted: accept,
+      acceptedFillPairs: accept ? input.fills.map(item => ({ tid: item.tid, oid: item.oid })) : [],
+      unacceptedFillPairs: [],
+      settlementCandidates: [{ outcomeId: 101, side: 0, sufficientEvidence: true }]
+    }));
+    mockAccountPublicKey = 'mid1life';
+    const settled = {
+      outcomeId: 101,
+      settledPxBySide: ['1', '0'] as [string, string],
+      settleFractionSide0: 1,
+      winningSide: 0 as const,
+      settledAt: 1_700_000_000
+    };
+    mockFetchSpot.mockResolvedValue({
+      balances: [
+        { coin: 'USDC', token: 0, total: '20', hold: '0' },
+        { coin: '+1010', token: 1010, total: '15', hold: '0', entryNtl: '15' }
+      ]
+    });
+    mockFetchSettledOutcomes.mockResolvedValue({ 101: settled });
+    mockFetchUserFillsByTime.mockResolvedValue([fill]);
+    try {
+      const hook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      accept = true;
+      const before = getRewardsLifecycleGeneration();
+      invalidateRewardsLifecycle();
+      expect(getRewardsLifecycleGeneration()).toBeGreaterThan(before);
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      expect(ingestSpy).toHaveBeenCalledTimes(2);
+
+      accept = false;
+      mockFetchUserFillsByTime.mockResolvedValue([]);
+      mockAccountPublicKey = 'mid1life-next';
+      hook.rerender();
+      await waitFor(() => expect(ingestSpy.mock.calls.at(-1)?.[0].accountId).toBe('mid1life-next'));
+      const switched = ingestSpy.mock.calls.at(-1)?.[0].fills ?? [];
+      expect(switched.some(item => item.hash === '0xpending')).toBe(false);
+
+      mockFetchUserFillsByTime.mockResolvedValueOnce([fill]);
+      await act(async () => {
+        await hook.result.current.refreshSnapshot(0);
+      });
+      await waitFor(() =>
+        expect(ingestSpy.mock.calls.at(-1)?.[0].fills.some(item => item.hash === '0xpending')).toBe(true)
+      );
+      act(() => {
+        usePredictionsStore.getState().resetOnLock();
+      });
+      mockFetchUserFillsByTime.mockResolvedValue([]);
+      mockAccountPublicKey = 'mid1life-reset';
+      hook.rerender();
+      await waitFor(() => expect(ingestSpy.mock.calls.at(-1)?.[0].accountId).toBe('mid1life-reset'));
+      expect(ingestSpy.mock.calls.at(-1)?.[0].fills ?? []).toEqual([]);
+
+      mockPredictionsApiUrl = 'https://api.venue-reset';
+      mockFetchUserFillsByTime.mockResolvedValueOnce([fill]);
+      await act(async () => {
+        hook.rerender();
+        await hook.result.current.refreshSnapshot(0);
+      });
+      const venueCall = mockFetchUserFillsByTime.mock.calls.at(-1);
+      expect(venueCall?.[1]).toBe(0);
+      hook.unmount();
+    } finally {
+      ingestSpy.mockRestore();
+      mockPredictionsApiUrl = 'https://api.example';
+    }
   });
 });

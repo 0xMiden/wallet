@@ -15,6 +15,7 @@ import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { buildPerpsInfoClient } from 'lib/perps/info-client';
 import type { PerpsUserFill } from 'lib/perps/types';
 import type { PredictionHoldingPosition, PredictionSettledOutcome } from 'lib/predictions/types';
+import { parseOutcomeCoin } from 'lib/predictions/venues/hyperliquid-hip4/encoding';
 import { buildHip4InfoClient } from 'lib/predictions/venues/hyperliquid-hip4/info-client';
 import type { TokenPrices } from 'lib/prices/binance';
 import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -55,8 +56,143 @@ import {
 } from './types';
 
 const SECONDARY_POLL_MIN_INTERVAL_MS = 60_000;
-const HYPERLIQUID_FILL_PAGE_LIMIT = 2_000;
-const MAX_FILL_PAGES_PER_BURNER = 5;
+export const HYPERLIQUID_FILL_PAGE_LIMIT = 2_000;
+export const MAX_FILL_PAGES_PER_BURNER = 5;
+
+export interface RewardsFillPair {
+  tid: number;
+  oid: number;
+}
+
+/** Inclusive rewards replay cursor. `acceptedPairs` are the tid/oid pairs already credited at `timeMs`. */
+export interface RewardsReplayCursor {
+  timeMs: number;
+  acceptedPairs: RewardsFillPair[];
+}
+
+export interface SettlementCandidateReport {
+  outcomeId: number;
+  side: number;
+  sufficientEvidence: boolean;
+}
+
+export interface RewardsIngestResult {
+  accepted: boolean;
+  acceptedFillPairs: RewardsFillPair[];
+  unacceptedFillPairs: RewardsFillPair[];
+  settlementCandidates: SettlementCandidateReport[];
+}
+
+type StoredFillCursor = BurnerFillCursor & {
+  venueClientId?: string;
+  acceptedPairs?: RewardsFillPair[];
+};
+
+export function rewardsFillPairKey(pair: RewardsFillPair): string {
+  return `${pair.tid}:${pair.oid}`;
+}
+
+export function rewardsCursorStorageKey(
+  venue: 'perps' | 'predictions',
+  accountId: string,
+  burnerAddress: string,
+  venueClientId: string
+): string {
+  const prefix = venue === 'predictions' ? 'pred' : 'perps';
+  return `${prefix}\n${accountId}\n${burnerAddress.trim().toLowerCase()}\n${venueClientId}`;
+}
+
+export function parseRewardsCursorStorageKey(cursorKey: string): {
+  venue: 'perps' | 'predictions';
+  address: string;
+  accountId?: string;
+  venueClientId?: string;
+} | null {
+  if (cursorKey.includes('\n')) {
+    const [prefix, accountId, address, venueClientId] = cursorKey.split('\n');
+    const venue = prefix === 'pred' ? 'predictions' : prefix === 'perps' ? 'perps' : null;
+    if (!venue || !address?.trim()) return null;
+    return {
+      venue,
+      address: address.trim(),
+      ...(accountId ? { accountId } : {}),
+      ...(venueClientId ? { venueClientId } : {})
+    };
+  }
+  const sep = cursorKey.indexOf(':');
+  if (sep <= 0) return null;
+  const prefix = cursorKey.slice(0, sep);
+  const address = cursorKey.slice(sep + 1).trim();
+  const venue = prefix === 'pred' ? 'predictions' : prefix === 'perps' ? 'perps' : null;
+  if (!venue || !address) return null;
+  return { venue, address };
+}
+
+export function fillAlreadyAccepted(cursor: RewardsReplayCursor | undefined, fill: PerpsUserFill): boolean {
+  if (!cursor || fill.time !== cursor.timeMs) return false;
+  const key = rewardsFillPairKey(fill);
+  return cursor.acceptedPairs.some(pair => rewardsFillPairKey(pair) === key);
+}
+
+/**
+ * Advances an inclusive cursor through accepted fills and parks on the oldest unaccepted timestamp.
+ * An empty batch leaves the cursor where it is. Pairs retained at the cursor timestamp are capped
+ * at `HYPERLIQUID_FILL_PAGE_LIMIT`.
+ */
+export function advanceRewardsReplayCursor(
+  cursor: RewardsReplayCursor | undefined,
+  fills: readonly PerpsUserFill[],
+  acceptedKeys: ReadonlySet<string>
+): RewardsReplayCursor | undefined {
+  if (fills.length === 0) return cursor;
+  const ordered = [...fills].sort((a, b) => a.time - b.time || a.tid - b.tid || a.oid - b.oid);
+  let timeMs = cursor?.timeMs;
+  let pairs: RewardsFillPair[] = cursor ? cursor.acceptedPairs.map(pair => ({ ...pair })) : [];
+  let changed = false;
+  for (const fill of ordered) {
+    const key = rewardsFillPairKey(fill);
+    if (cursor && fill.time === cursor.timeMs && cursor.acceptedPairs.some(pair => rewardsFillPairKey(pair) === key)) {
+      continue;
+    }
+    if (!acceptedKeys.has(key)) {
+      if (timeMs !== fill.time) {
+        timeMs = fill.time;
+        pairs = [];
+      }
+      changed = true;
+      break;
+    }
+    if (timeMs !== fill.time) {
+      timeMs = fill.time;
+      pairs = [{ tid: fill.tid, oid: fill.oid }];
+    } else if (
+      pairs.length < HYPERLIQUID_FILL_PAGE_LIMIT &&
+      !pairs.some(pair => pair.tid === fill.tid && pair.oid === fill.oid)
+    ) {
+      pairs.push({ tid: fill.tid, oid: fill.oid });
+    }
+    changed = true;
+  }
+  if (!changed || timeMs === undefined) return cursor;
+  return { timeMs, acceptedPairs: pairs.slice(0, HYPERLIQUID_FILL_PAGE_LIMIT) };
+}
+
+/** Dedupes unaccepted fills by tid/oid and caps the book at one venue page. */
+export function retainUnacceptedFills(
+  existing: readonly PerpsUserFill[],
+  incoming: readonly PerpsUserFill[],
+  limit = HYPERLIQUID_FILL_PAGE_LIMIT
+): { pending: PerpsUserFill[]; cursorFloor: number | null } {
+  const byId = new Map<string, PerpsUserFill>();
+  for (const fill of existing) byId.set(rewardsFillPairKey(fill), fill);
+  for (const fill of incoming) {
+    const key = rewardsFillPairKey(fill);
+    if (!byId.has(key)) byId.set(key, fill);
+  }
+  const ordered = [...byId.values()].sort((a, b) => a.time - b.time || a.tid - b.tid || a.oid - b.oid);
+  if (ordered.length <= limit) return { pending: ordered, cursorFloor: null };
+  return { pending: ordered.slice(0, limit), cursorFloor: ordered[0]!.time };
+}
 
 const walletStillStored = () => isStored('vault_check');
 
@@ -75,7 +211,7 @@ function randomSecondaryJitterMs(): number {
 /**
  * Reconstructs previously persisted HyperCore candidate events (`perps-fill`, `pred-fill`, `pred-outcome`)
  * from Dexie `Repo.rewardsReceipts` so lock/popup/extension restarts NEVER lose earned HyperCore receipts
- * when `REWARDS_CURSORS_STORAGE_KEY` only queries delta fills (`lastFillTimeMs + 1`).
+ * when a later poll rereads the inclusive cursor timestamp and skips pairs already accepted there.
  */
 export function reconstructHyperCoreEvents(receipts: readonly IRewardsReceipt[]): RewardsCandidateEvent[] {
   const out: RewardsCandidateEvent[] = [];
@@ -144,6 +280,7 @@ export interface PredictionsSnapshotIngestInput {
   accountId: string;
   burnerAddress: string;
   fills: readonly PerpsUserFill[];
+  basisFills?: readonly PerpsUserFill[];
   holdings?: readonly PredictionHoldingPosition[];
   settledOutcomes?: Readonly<Record<number, PredictionSettledOutcome>>;
   isTestnet: boolean;
@@ -434,6 +571,110 @@ function buildSeasonArchive(prevState: RewardsPersistedState, archivedAt: number
   };
 }
 
+function hyperCoreEventKey(venue: 'perps' | 'predictions', burnerAddress: string): string {
+  const prefix = venue === 'predictions' ? 'pred' : 'perps';
+  return `${prefix}:${burnerAddress.trim().toLowerCase()}`;
+}
+
+function hyperCoreFillId(venue: 'perps' | 'predictions', burnerLower: string, fill: PerpsUserFill): string {
+  const token = fill.hash || fill.tid;
+  return venue === 'perps'
+    ? `perps:${burnerLower}:${token}:${fill.oid}:${fill.tid}`
+    : `pred:${burnerLower}:${token}:${fill.oid}:${fill.tid}`;
+}
+
+function rejectedIngest(fills: readonly PerpsUserFill[]): RewardsIngestResult {
+  return {
+    accepted: false,
+    acceptedFillPairs: [],
+    unacceptedFillPairs: fills.map(fill => ({ tid: fill.tid, oid: fill.oid })),
+    settlementCandidates: []
+  };
+}
+
+function settlementReports(
+  burnerLower: string,
+  holdings: readonly PredictionHoldingPosition[] | undefined,
+  settledOutcomes: Readonly<Record<number, PredictionSettledOutcome>> | undefined,
+  eventIds: ReadonlySet<string>
+): SettlementCandidateReport[] {
+  if (!holdings) return [];
+  const reports: SettlementCandidateReport[] = [];
+  for (const holding of holdings) {
+    const settled = holding.settled ?? settledOutcomes?.[holding.outcomeId];
+    if (!settled) continue;
+    const shares = Number(holding.shares);
+    if (!Number.isFinite(shares) || shares <= 0) continue;
+    reports.push({
+      outcomeId: holding.outcomeId,
+      side: holding.side,
+      sufficientEvidence: eventIds.has(`pred-outcome:${burnerLower}:${holding.outcomeId}:${holding.side}`)
+    });
+  }
+  return reports;
+}
+
+function partitionAcceptedFills(
+  venue: 'perps' | 'predictions',
+  burnerLower: string,
+  fills: readonly PerpsUserFill[],
+  eventIds: ReadonlySet<string>
+): { accepted: PerpsUserFill[]; unaccepted: PerpsUserFill[] } {
+  const ordered = [...fills].sort((a, b) => a.time - b.time || a.tid - b.tid || a.oid - b.oid);
+  const accepted: PerpsUserFill[] = [];
+  const unaccepted: PerpsUserFill[] = [];
+  let blockedAt: number | null = null;
+  for (const fill of ordered) {
+    if (blockedAt !== null && fill.time > blockedAt) {
+      unaccepted.push(fill);
+      continue;
+    }
+    const outcomeCoin = parseOutcomeCoin(fill.coin) !== null;
+    const ignoredCoin = venue === 'predictions' ? !outcomeCoin : outcomeCoin || /^[#+@]/.test(fill.coin);
+    if (!ignoredCoin && !eventIds.has(hyperCoreFillId(venue, burnerLower, fill))) {
+      blockedAt = fill.time;
+      unaccepted.push(fill);
+      continue;
+    }
+    accepted.push(fill);
+  }
+  return { accepted, unaccepted };
+}
+
+function ingestResultFromEvents(
+  venue: 'perps' | 'predictions',
+  burnerLower: string,
+  fills: readonly PerpsUserFill[],
+  events: readonly RewardsCandidateEvent[],
+  holdings?: readonly PredictionHoldingPosition[],
+  settledOutcomes?: Readonly<Record<number, PredictionSettledOutcome>>
+): { result: RewardsIngestResult; eventsToMerge: RewardsCandidateEvent[] } {
+  const eventIds = new Set(events.map(event => event.id));
+  const { accepted, unaccepted } = partitionAcceptedFills(venue, burnerLower, fills, eventIds);
+  const acceptedIds = new Set(accepted.map(fill => hyperCoreFillId(venue, burnerLower, fill)));
+  const reports = venue === 'predictions' ? settlementReports(burnerLower, holdings, settledOutcomes, eventIds) : [];
+  const fillEvents = events.filter(
+    event => (event.kind === 'perps-fill' || event.kind === 'pred-fill') && acceptedIds.has(event.id)
+  );
+  const outcomeEvents = events.filter(event => {
+    if (event.kind !== 'pred-outcome') return false;
+    return reports.some(
+      report =>
+        report.sufficientEvidence && event.id === `pred-outcome:${burnerLower}:${report.outcomeId}:${report.side}`
+    );
+  });
+  const acceptedFlag = accepted.length > 0 || outcomeEvents.length > 0;
+  return {
+    result: {
+      accepted: acceptedFlag,
+      acceptedFillPairs: accepted.map(fill => ({ tid: fill.tid, oid: fill.oid })),
+      unacceptedFillPairs: unaccepted.map(fill => ({ tid: fill.tid, oid: fill.oid })),
+      settlementCandidates: reports
+    },
+    eventsToMerge: acceptedFlag ? [...fillEvents, ...outcomeEvents] : []
+  };
+}
+
 export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {}) {
   let runtimeBridge: RewardsRuntimeBridge = EMPTY_RUNTIME_BRIDGE;
   const deps: RewardsEngineDeps = { ...createDefaultDeps(() => runtimeBridge), ...customDeps };
@@ -507,33 +748,53 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     }, delayMs);
   }
 
-  function ingestPerpsSnapshot(input: PerpsSnapshotIngestInput): void {
-    if (stopped || input.isTestnet !== false || !deps.isMainnet()) return;
-    const key = `perps:${input.burnerAddress.trim().toLowerCase()}`;
+  function ingestPerpsSnapshot(input: PerpsSnapshotIngestInput): RewardsIngestResult {
+    if (stopped || input.isTestnet !== false || !deps.isMainnet()) return rejectedIngest(input.fills);
+    const burnerLower = input.burnerAddress.trim().toLowerCase();
     const events = normalizeHyperCoreFills({
       accountId: input.accountId,
       burnerAddress: input.burnerAddress,
       perpsFills: input.fills,
       perpsIsTestnet: false
     });
-    mergeEventBucket(activeIngestedEvents, key, events);
-    scheduleRefresh();
+    const { result, eventsToMerge } = ingestResultFromEvents('perps', burnerLower, input.fills, events);
+    if (eventsToMerge.length > 0) {
+      mergeEventBucket(activeIngestedEvents, hyperCoreEventKey('perps', burnerLower), eventsToMerge);
+      scheduleRefresh();
+    }
+    return result;
   }
 
-  function ingestPredictionsSnapshot(input: PredictionsSnapshotIngestInput): void {
-    if (stopped || input.isTestnet !== false || !deps.isMainnet()) return;
-    const key = `pred:${input.burnerAddress.trim().toLowerCase()}`;
+  function ingestPredictionsSnapshot(input: PredictionsSnapshotIngestInput): RewardsIngestResult {
+    if (stopped || input.isTestnet !== false || !deps.isMainnet()) return rejectedIngest(input.fills);
+    const burnerLower = input.burnerAddress.trim().toLowerCase();
+    const evidenceFills = input.basisFills?.length
+      ? [...new Map([...input.basisFills, ...input.fills].map(fill => [rewardsFillPairKey(fill), fill])).values()].sort(
+          (left, right) => left.time - right.time || left.tid - right.tid || left.oid - right.oid
+        )
+      : input.fills;
     const events = normalizeHyperCoreFills({
       accountId: input.accountId,
       burnerAddress: input.burnerAddress,
-      predictionsFills: input.fills,
+      predictionsFills: evidenceFills,
       predictionsHoldings: input.holdings,
       settledOutcomes: input.settledOutcomes,
       predictionsIsTestnet: false,
       minPredOrderNotionalUsd: input.minOrderNotionalUsd
     });
-    mergeEventBucket(activeIngestedEvents, key, events);
-    scheduleRefresh();
+    const { result, eventsToMerge } = ingestResultFromEvents(
+      'predictions',
+      burnerLower,
+      input.fills,
+      events,
+      input.holdings,
+      input.settledOutcomes
+    );
+    if (eventsToMerge.length > 0) {
+      mergeEventBucket(activeIngestedEvents, hyperCoreEventKey('predictions', burnerLower), eventsToMerge);
+      scheduleRefresh();
+    }
+    return result;
   }
 
   async function pollSecondaryBurners(
@@ -554,22 +815,17 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
     for (const [cursorKey, cursor] of Object.entries(existingCursors)) {
       if (!cursor?.accountId || knownBurners.has(cursorKey)) continue;
-      const sep = cursorKey.indexOf(':');
-      if (sep <= 0) continue;
-      const prefix = cursorKey.slice(0, sep);
-      const addrLower = cursorKey.slice(sep + 1).trim();
-      if (!addrLower) continue;
-      const venue = prefix === 'pred' ? 'predictions' : prefix === 'perps' ? 'perps' : null;
-      if (!venue) continue;
-      knownBurners.set(cursorKey, { venue, accountId: cursor.accountId, address: addrLower });
+      const parsed = parseRewardsCursorStorageKey(cursorKey);
+      if (!parsed) continue;
+      knownBurners.set(cursorKey, { venue: parsed.venue, accountId: cursor.accountId, address: parsed.address });
     }
 
     const liveDescriptors = deps.getSecondaryBurners();
     const combinedByKey = new Map<string, SecondaryBurnerDescriptor>();
     for (const b of liveDescriptors) {
       const addrLower = b.address.trim().toLowerCase();
-      if (!b.hasEvmKey || !b.activated || b.isTestnet || !addrLower) continue;
-      const k = `${b.venue === 'predictions' ? 'pred' : 'perps'}:${addrLower}`;
+      if (!b.hasEvmKey || !b.activated || b.isTestnet || !addrLower || !b.apiUrl) continue;
+      const k = rewardsCursorStorageKey(b.venue, b.accountId, addrLower, b.apiUrl);
       knownBurners.set(k, { venue: b.venue, accountId: b.accountId, address: b.address.trim() });
       combinedByKey.set(k, b);
     }
@@ -578,6 +834,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       if (combinedByKey.has(k) || !evmAccountIds.has(cached.accountId)) continue;
       const cfg = cached.venue === 'predictions' ? predCfg : perpsCfg;
       if (!cfg?.apiUrl || cfg.isTestnet === true) continue;
+      const parsed = parseRewardsCursorStorageKey(k);
+      if (parsed?.venueClientId && parsed.venueClientId !== cfg.apiUrl) continue;
       combinedByKey.set(k, {
         venue: cached.venue,
         accountId: cached.accountId,
@@ -595,8 +853,9 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     let anyUpdated = false;
 
     for (const [k, b] of combinedByKey.entries()) {
+      const eventKey = hyperCoreEventKey(b.venue, b.address);
       const existing = nextCursors[k];
-      if (!existing && b.isActiveBurner && !activeIngestedEvents.has(k)) {
+      if (!existing && b.isActiveBurner && !activeIngestedEvents.has(eventKey)) {
         // Leave missing so backfill runs below when throttled check allows.
       } else if (existing && !existing.accountId) {
         nextCursors[k] = { ...existing, accountId: b.accountId };
@@ -609,30 +868,31 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     }
     lastSecondaryPollAt = nowMs;
 
-    const descriptors = [...combinedByKey.entries()]
-      .filter(
-        ([k, b]) =>
-          !(
-            b.isActiveBurner &&
-            activeIngestedEvents.has(k) &&
-            ((activeIngestedEvents.get(k)?.length ?? 0) > 0 || existingCursors[k] !== undefined)
-          )
-      )
-      .map(([, b]) => b);
+    const descriptors = [...combinedByKey.entries()].filter(([k, b]) => {
+      const eventKey = hyperCoreEventKey(b.venue, b.address);
+      const ingested = activeIngestedEvents.get(eventKey);
+      return !(b.isActiveBurner && ingested !== undefined && (ingested.length > 0 || existingCursors[k] !== undefined));
+    });
     if (descriptors.length === 0) return { cursors: nextCursors, updated: anyUpdated };
 
     for (let i = 0; i < descriptors.length; i++) {
       if (stopped) break;
-      const b = descriptors[i]!;
+      const [cursorKey, b] = descriptors[i]!;
       const burnerLower = b.address.trim().toLowerCase();
-      const cursorKey = `${b.venue === 'predictions' ? 'pred' : 'perps'}:${burnerLower}`;
-      const existing = nextCursors[cursorKey];
-      let startTime =
-        existing && existing.lastFillTimeMs >= seasonStartsAt ? existing.lastFillTimeMs + 1 : seasonStartsAt;
+      const existing = nextCursors[cursorKey] as StoredFillCursor | undefined;
+      const storedReplay =
+        existing && existing.lastFillTimeMs >= seasonStartsAt
+          ? {
+              timeMs: existing.lastFillTimeMs,
+              acceptedPairs: Array.isArray(existing.acceptedPairs) ? existing.acceptedPairs : []
+            }
+          : undefined;
+      let startTime = storedReplay ? storedReplay.timeMs : seasonStartsAt;
+      let replay = storedReplay;
 
-      const accumulatedFills: PerpsUserFill[] = [];
+      const acceptedFills: PerpsUserFill[] = [];
       let page = 0;
-      let maxTime = existing?.lastFillTimeMs ?? 0;
+      let parkedOnUnaccepted = false;
 
       while (page < MAX_FILL_PAGES_PER_BURNER && !stopped) {
         if (i > 0 || page > 0) {
@@ -647,36 +907,75 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
           break;
         }
         if (!Array.isArray(batch) || batch.length === 0) break;
-        accumulatedFills.push(...batch);
-        for (const f of batch) {
-          if (typeof f.time === 'number' && Number.isFinite(f.time) && f.time > maxTime) {
-            maxTime = f.time;
-          }
+        const replayNow = replay;
+        const fresh = batch.filter(fill => !fillAlreadyAccepted(replayNow, fill));
+        if (fresh.length === 0) break;
+        const batchEvents = normalizeHyperCoreFills({
+          accountId: b.accountId,
+          burnerAddress: b.address,
+          ...(b.venue === 'perps' ? { perpsFills: fresh } : { predictionsFills: fresh }),
+          perpsIsTestnet: b.isTestnet,
+          predictionsIsTestnet: b.isTestnet,
+          minPredOrderNotionalUsd: b.minOrderNotionalUsd
+        });
+        const eventIds = new Set(batchEvents.map(event => event.id));
+        const { accepted, unaccepted } = partitionAcceptedFills(b.venue, burnerLower, fresh, eventIds);
+        if (accepted.length > 0) {
+          acceptedFills.push(...accepted);
+          const acceptedKeys = new Set(accepted.map(fill => rewardsFillPairKey(fill)));
+          replay = advanceRewardsReplayCursor(replay, accepted, acceptedKeys) ?? replay;
         }
-        if (batch.length < HYPERLIQUID_FILL_PAGE_LIMIT) break;
-        startTime = maxTime + 1;
+        if (unaccepted.length > 0) {
+          const oldest = unaccepted.reduce((min, fill) => Math.min(min, fill.time), Number.POSITIVE_INFINITY);
+          replay =
+            advanceRewardsReplayCursor(
+              replay,
+              unaccepted.filter(fill => fill.time === oldest),
+              new Set()
+            ) ?? replay;
+          parkedOnUnaccepted = true;
+          break;
+        }
+        if (batch.length < HYPERLIQUID_FILL_PAGE_LIMIT || !replay) break;
+        startTime = replay.timeMs;
         page += 1;
       }
 
-      if (accumulatedFills.length > 0) {
+      if (acceptedFills.length > 0 && replay) {
         const events = normalizeHyperCoreFills({
           accountId: b.accountId,
           burnerAddress: b.address,
-          ...(b.venue === 'perps' ? { perpsFills: accumulatedFills } : { predictionsFills: accumulatedFills }),
+          ...(b.venue === 'perps' ? { perpsFills: acceptedFills } : { predictionsFills: acceptedFills }),
           perpsIsTestnet: b.isTestnet,
           predictionsIsTestnet: b.isTestnet,
           minPredOrderNotionalUsd: b.minOrderNotionalUsd
         });
         mergeEventBucket(polledSecondaryEvents, cursorKey, events);
-
-        const cursor: BurnerFillCursor = { lastFillTimeMs: maxTime, updatedAt: nowMs, accountId: b.accountId };
+        const cursor: StoredFillCursor = {
+          lastFillTimeMs: replay.timeMs,
+          updatedAt: nowMs,
+          accountId: b.accountId,
+          venueClientId: b.apiUrl,
+          acceptedPairs: replay.acceptedPairs
+        };
+        nextCursors[cursorKey] = cursor;
+        anyUpdated = true;
+      } else if (parkedOnUnaccepted && replay) {
+        const cursor: StoredFillCursor = {
+          lastFillTimeMs: replay.timeMs,
+          updatedAt: nowMs,
+          accountId: b.accountId,
+          venueClientId: b.apiUrl,
+          acceptedPairs: replay.acceptedPairs
+        };
         nextCursors[cursorKey] = cursor;
         anyUpdated = true;
       } else if (!existing) {
         nextCursors[cursorKey] = {
           lastFillTimeMs: Math.max(0, seasonStartsAt - 1),
           updatedAt: nowMs,
-          accountId: b.accountId
+          accountId: b.accountId,
+          venueClientId: b.apiUrl
         };
         anyUpdated = true;
       }

@@ -4,6 +4,8 @@ import { act, render, renderHook, waitFor } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
+import { HYPERLIQUID_FILL_PAGE_LIMIT, rewardsEngine } from 'lib/rewards/engine';
+import { invalidateRewardsLifecycle } from 'lib/rewards/store';
 import { useWalletStore } from 'lib/store';
 
 import * as RuntimeModule from '../usePerpsRuntime';
@@ -1037,5 +1039,230 @@ describe('usePerpsRuntime', () => {
     releases[0]!({ ...clearinghouse('999') });
     await oldRefresh;
     expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('111');
+  });
+
+  it('replays stopped perps fills once per venue and does not advance rewards on an empty poll', async () => {
+    jest.useFakeTimers();
+    const address = '0x1111111111111111111111111111111111111111';
+    const at = Date.now() + 20_000;
+    const fill = (tid: number, time = at) => ({
+      coin: 'BTC',
+      px: '1',
+      sz: '1',
+      side: 'B' as const,
+      time,
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      hash: `0x${tid}`,
+      oid: tid,
+      crossed: true,
+      fee: '0',
+      tid
+    });
+    let accept = false;
+    const accepted: string[] = [];
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPerpsSnapshot').mockImplementation(input => {
+      const pairs = input.fills.map(item => ({ tid: item.tid, oid: item.oid }));
+      if (!accept) {
+        return { accepted: false, acceptedFillPairs: [], unacceptedFillPairs: pairs, settlementCandidates: [] };
+      }
+      accepted.push(...pairs.map(pair => `${pair.tid}:${pair.oid}`));
+      return { accepted: true, acceptedFillPairs: pairs, unacceptedFillPairs: [], settlementCandidates: [] };
+    });
+    let round = 0;
+    mockFetchUserFillsByTime.mockImplementation(async () => {
+      round += 1;
+      if (round === 1) return [fill(1)];
+      if (round === 2) return [fill(2)];
+      return [];
+    });
+    try {
+      renderHook(() => usePerpsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(2));
+      accept = true;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() => expect(accepted).toEqual(['1:1', '2:2']));
+      const callsAfterAccept = ingestSpy.mock.calls.length;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      expect(ingestSpy).toHaveBeenCalledTimes(callsAfterAccept);
+      const rewardsStarts = mockFetchUserFillsByTime.mock.calls.map(call => call[1]);
+      expect(rewardsStarts.at(-1)).toBe(at);
+
+      invalidateRewardsLifecycle();
+      accepted.length = 0;
+      mockFetchUserFillsByTime.mockImplementation(async (_address, start) => (start === 0 ? [fill(1), fill(2)] : []));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, 0);
+      expect(accepted).toEqual(['1:1', '2:2']);
+
+      const overflow = Array.from({ length: HYPERLIQUID_FILL_PAGE_LIMIT + 1 }, (_, index) =>
+        fill(index + 20, at + index)
+      );
+      accept = false;
+      mockFetchUserFillsByTime.mockResolvedValueOnce(overflow);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      accept = true;
+      mockFetchUserFillsByTime.mockResolvedValue([]);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      expect((ingestSpy.mock.calls.at(-1)?.[0].fills.length ?? 0) <= HYPERLIQUID_FILL_PAGE_LIMIT).toBe(true);
+      expect(mockFetchUserFillsByTime).toHaveBeenCalledWith(address, expect.any(Number));
+    } finally {
+      ingestSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not ingest the previous venue fills or reuse its rewards cursor after an endpoint switch', async () => {
+    jest.useFakeTimers();
+    const at = Date.now() + 30_000;
+    const oldFill = {
+      coin: 'BTC',
+      px: '1',
+      sz: '1',
+      side: 'B' as const,
+      time: at,
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      hash: '0xold',
+      oid: 1,
+      crossed: true,
+      fee: '0',
+      tid: 1
+    };
+    const older = { ...oldFill, time: 25, hash: '0xolder', tid: 8, oid: 8 };
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPerpsSnapshot').mockImplementation(input => ({
+      accepted: true,
+      acceptedFillPairs: input.fills.map(item => ({ tid: item.tid, oid: item.oid })),
+      unacceptedFillPairs: [],
+      settlementCandidates: []
+    }));
+    const releases: Array<{ start: number; resolve: (fills: unknown) => void }> = [];
+    mockFetchUserFillsByTime.mockResolvedValueOnce([oldFill]);
+    try {
+      const hook = renderHook(() => usePerpsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      mockFetchUserFillsByTime.mockImplementation(
+        (_address: string, start: number) =>
+          new Promise(resolve => {
+            releases.push({ start, resolve });
+          })
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() => expect(releases.length).toBeGreaterThan(0));
+      const callsBeforeSwitch = mockFetchUserFillsByTime.mock.calls.length;
+      const releasesBeforeSwitch = releases.length;
+      mockAvailabilityValue = {
+        ...mockAvailabilityValue,
+        snapshot: {
+          ...mockAvailabilityValue.snapshot,
+          perps: { ...mockAvailabilityValue.snapshot.perps, apiUrl: 'https://api.other' }
+        }
+      };
+      hook.rerender();
+      await waitFor(() => expect(releases.length).toBeGreaterThan(releasesBeforeSwitch));
+      expect(mockFetchUserFillsByTime.mock.calls.slice(callsBeforeSwitch).some(call => call[1] === at)).toBe(false);
+      await act(async () => {
+        releases[releasesBeforeSwitch]?.resolve([]);
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(releases.some(entry => entry.start === 0)).toBe(true));
+      const ingestsBeforeOld = ingestSpy.mock.calls.length;
+      await act(async () => {
+        releases[0]?.resolve([oldFill]);
+        await Promise.resolve();
+      });
+      expect(ingestSpy).toHaveBeenCalledTimes(ingestsBeforeOld);
+      const backfill = releases.find(entry => entry.start === 0);
+      await act(async () => {
+        backfill?.resolve([older]);
+        await Promise.resolve();
+      });
+      await waitFor(() =>
+        expect(ingestSpy.mock.calls.some(call => call[0].fills.some(fill => fill.tid === 8))).toBe(true)
+      );
+      expect(ingestSpy.mock.calls.filter(call => call[0].fills.some(fill => fill.hash === '0xold'))).toHaveLength(1);
+      hook.unmount();
+    } finally {
+      ingestSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('credits one shared timestamp per tid and oid and still advances the alert cursor', async () => {
+    jest.useFakeTimers();
+    const address = '0x1111111111111111111111111111111111111111';
+    const at = Date.now() + 40_000;
+    const fill = (tid: number) => ({
+      coin: 'BTC',
+      px: '1',
+      sz: '1',
+      side: 'B' as const,
+      time: at,
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      hash: `0x${tid}`,
+      oid: tid + 3,
+      crossed: true,
+      fee: '0',
+      tid
+    });
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPerpsSnapshot').mockImplementation(input => ({
+      accepted: !input.fills.some(item => item.tid === 3),
+      acceptedFillPairs: input.fills.filter(item => item.tid !== 3).map(item => ({ tid: item.tid, oid: item.oid })),
+      unacceptedFillPairs: input.fills.filter(item => item.tid === 3).map(item => ({ tid: item.tid, oid: item.oid })),
+      settlementCandidates: []
+    }));
+    mockFetchUserFillsByTime.mockImplementation(async (_address: string, start: number) => {
+      if (start > at) return [];
+      if (start === at) return [fill(1), fill(2)];
+      return [fill(1)];
+    });
+    try {
+      renderHook(() => usePerpsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      expect(ingestSpy.mock.calls[0]?.[0].fills.map(item => item.tid)).toEqual([1]);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() =>
+        expect(ingestSpy.mock.calls.some(call => call[0].fills.some(item => item.tid === 2))).toBe(true)
+      );
+      expect(mockFetchUserFillsByTime).toHaveBeenCalledWith(address, at + 1);
+      expect(mockFetchUserFillsByTime).toHaveBeenCalledWith(address, at);
+      const creditedTwice = ingestSpy.mock.calls.filter(call => call[0].fills.some(item => item.tid === 2));
+      expect(creditedTwice).toHaveLength(1);
+
+      mockFetchUserFillsByTime.mockImplementation(async (_address: string, start: number) =>
+        start === at ? [fill(3)] : []
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() => expect(ingestSpy.mock.calls.at(-1)?.[0].fills.some(item => item.tid === 3)).toBe(true));
+      const starts = mockFetchUserFillsByTime.mock.calls.map(call => call[1]);
+      expect(starts.at(-1)).toBe(at);
+    } finally {
+      ingestSpy.mockRestore();
+      jest.useRealTimers();
+    }
   });
 });
