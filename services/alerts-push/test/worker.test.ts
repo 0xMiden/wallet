@@ -443,10 +443,15 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       .get('device_b_ios_dead') as { push_token: string | null };
     expect(deadDev.push_token).toBeNull();
 
-    // Silent NoteTag wakeup must NOT emit visible notification on FCM/APNs
+    // Silent AND non-silent FCM pushes MUST be data-only (no android.notification) so onMessageReceived owns rendering
     const fcmMessages = fcmCalls.filter(c => c.url.includes('messages:send')).map(c => JSON.parse(c.body!));
     const silentMsg = fcmMessages.find(m => m.message.data.severity === 'silent');
     expect(silentMsg.message.android.notification).toBeUndefined();
+    const visibleFcmMsgs = fcmMessages.filter(m => m.message.data.severity !== 'silent');
+    expect(visibleFcmMsgs.length).toBeGreaterThan(0);
+    for (const msg of visibleFcmMsgs) {
+      expect(msg.message.android.notification).toBeUndefined();
+    }
 
     // Repeating perps target re-arms on 0.5% pullback (99,400)
     await evaluateActiveRules(d1, env, { perpsMids: { BTC: 99_400 } }, nowMs + 120_000, transports);

@@ -89,17 +89,7 @@ export async function sendFcmPush(
   const messagePayload: Record<string, unknown> = {
     token: msg.fcmToken,
     android: {
-      priority: msg.severity === 'urgent' ? 'HIGH' : 'NORMAL',
-      ...(isSilent
-        ? {}
-        : {
-            notification: {
-              channel_id: msg.channelId,
-              title: safeBanner.title,
-              body: safeBanner.body,
-              visibility: 'PRIVATE'
-            }
-          })
+      priority: msg.severity === 'urgent' ? 'HIGH' : 'NORMAL'
     },
     data: {
       eventId: msg.eventId,

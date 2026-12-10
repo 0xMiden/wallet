@@ -14,9 +14,9 @@ class PushAlertsFirebaseMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
         val data = message.data
-        val notification = message.notification
         val category = data["category"]
         val severity = data["severity"]
+        if (severity == "silent") return
         val route = PushAlertsLogic.sanitizeAlertRoute(data["route"])
         val primaryRoute = PushAlertsLogic.sanitizeAlertRoute(data["primaryRoute"] ?: route)
         val notifId = (data["notificationId"]?.toIntOrNull())
@@ -24,14 +24,14 @@ class PushAlertsFirebaseMessagingService : FirebaseMessagingService() {
 
         val request = PushAlertsDisplayRequest(
             notificationId = notifId,
-            title = data["title"] ?: notification?.title ?: PushAlertsLogic.REDACTED_LOCKSCREEN_TITLE,
-            body = data["body"] ?: notification?.body ?: PushAlertsLogic.REDACTED_LOCKSCREEN_BODY,
+            title = data["title"] ?: PushAlertsLogic.REDACTED_LOCKSCREEN_TITLE,
+            body = data["body"] ?: PushAlertsLogic.REDACTED_LOCKSCREEN_BODY,
             route = route,
             primaryRoute = primaryRoute,
             primaryLabel = data["primaryLabel"] ?: PushAlertsLogic.defaultPrimaryLabel(category),
             channelId = PushAlertsLogic.resolveChannelId(data["channelId"], category, severity),
             severity = severity,
-            alertId = data["alertId"],
+            alertId = data["alertId"] ?: data["eventId"],
             ruleId = data["ruleId"],
             category = category
         )
