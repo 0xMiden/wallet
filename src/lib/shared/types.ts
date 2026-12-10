@@ -2,7 +2,7 @@ import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
 import type {
   BuildClaimPacketCreateInput,
-  BuiltClaimPacketCreateWireResult,
+  BuiltClaimPacketCreateResult,
   ClaimPacketSecretBundle,
   IConsumeClaimPacketLink
 } from 'lib/miden/claim-links/types';
@@ -145,8 +145,6 @@ export enum WalletMessageType {
   PredictionsSignUserActionResponse = 'PREDICTIONS_SIGN_USER_ACTION_RESPONSE',
   PredictionsSignBurnerEvmOpRequest = 'PREDICTIONS_SIGN_BURNER_EVM_OP_REQUEST',
   PredictionsSignBurnerEvmOpResponse = 'PREDICTIONS_SIGN_BURNER_EVM_OP_RESPONSE',
-  SaveClaimPacketSecretRequest = 'SAVE_CLAIM_PACKET_SECRET_REQUEST',
-  SaveClaimPacketSecretResponse = 'SAVE_CLAIM_PACKET_SECRET_RESPONSE',
   GetClaimPacketSecretRequest = 'GET_CLAIM_PACKET_SECRET_REQUEST',
   GetClaimPacketSecretResponse = 'GET_CLAIM_PACKET_SECRET_RESPONSE',
   StageEphemeralClaimSecretRequest = 'STAGE_EPHEMERAL_CLAIM_SECRET_REQUEST',
@@ -1501,7 +1499,7 @@ export interface BuildClaimPacketCreateRequest extends WalletMessageBase {
 
 export interface BuildClaimPacketCreateResponse extends WalletMessageBase {
   type: WalletMessageType.BuildClaimPacketCreateResponse;
-  result: BuiltClaimPacketCreateWireResult;
+  result: BuiltClaimPacketCreateResult;
 }
 
 export interface GetClaimPacketSyncHeightRequest extends WalletMessageBase {
@@ -1728,15 +1726,6 @@ export interface GetAuthSecretKeyRequest extends WalletMessageBase {
 export interface GetAuthSecretKeyResponse extends WalletMessageBase {
   type: WalletMessageType.GetAuthSecretKeyResponse;
   key: string;
-}
-
-export interface SaveClaimPacketSecretRequest extends WalletMessageBase {
-  type: WalletMessageType.SaveClaimPacketSecretRequest;
-  bundle: ClaimPacketSecretBundle;
-}
-
-export interface SaveClaimPacketSecretResponse extends WalletMessageBase {
-  type: WalletMessageType.SaveClaimPacketSecretResponse;
 }
 
 export interface GetClaimPacketSecretRequest extends WalletMessageBase {
@@ -1978,7 +1967,6 @@ export type WalletRequest =
   | PredictionsSignL1ActionRequest
   | PredictionsSignUserActionRequest
   | PredictionsSignBurnerEvmOpRequest
-  | SaveClaimPacketSecretRequest
   | GetClaimPacketSecretRequest
   | StageEphemeralClaimSecretRequest
   | DeleteEphemeralClaimSecretRequest
@@ -2088,7 +2076,6 @@ export type WalletResponse =
   | PredictionsSignL1ActionResponse
   | PredictionsSignUserActionResponse
   | PredictionsSignBurnerEvmOpResponse
-  | SaveClaimPacketSecretResponse
   | GetClaimPacketSecretResponse
   | StageEphemeralClaimSecretResponse
   | DeleteEphemeralClaimSecretResponse

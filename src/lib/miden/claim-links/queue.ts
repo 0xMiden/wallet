@@ -257,12 +257,6 @@ export async function queueCreateRedPacketTransaction(params: QueueCreateRedPack
     txId: tx.id
   };
 
-  // Persist encrypted secret bundle in Vault before committing tx & non-secret metadata.
-  await getIntercom().request({
-    type: WalletMessageType.SaveClaimPacketSecretRequest,
-    bundle: built.secretBundle
-  });
-
   await Repo.db.transaction('rw', [Repo.claimPackets, Repo.transactions], async () => {
     await Repo.claimPackets.put(packetRecord);
     await Repo.transactions.add(tx);

@@ -1560,14 +1560,13 @@ describe('processRequest', () => {
     expect(Actions.stageEphemeralClaimSecret).toHaveBeenCalledWith('tx-1', Buffer.alloc(32, 1).toString('base64'), fb);
     expect(stageRes.type).toBe(WalletMessageType.StageEphemeralClaimSecretResponse);
 
-    const mockWire = {
+    const mockCreated = {
       requestBytesB64: 'AQID',
       approvedOutputNoteIds: ['0xn0'],
       packetRecord: { packId: 'p1' },
-      secretBundle: { packId: 'p1' },
       shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
     };
-    Actions.buildClaimPacketCreate.mockResolvedValueOnce(mockWire);
+    Actions.buildClaimPacketCreate.mockResolvedValueOnce(mockCreated);
     const buildRes = await dispatch({
       type: WalletMessageType.BuildClaimPacketCreateRequest,
       input: {
@@ -1583,7 +1582,7 @@ describe('processRequest', () => {
     });
     expect(buildRes).toEqual({
       type: WalletMessageType.BuildClaimPacketCreateResponse,
-      result: mockWire
+      result: mockCreated
     });
 
     Actions.getClaimPacketSyncHeight.mockResolvedValueOnce(777);

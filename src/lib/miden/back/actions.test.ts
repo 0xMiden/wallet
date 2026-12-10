@@ -184,7 +184,8 @@ const mockVault = {
   importHotKeyPair: jest.fn(),
   signRelayDigest: jest.fn(),
   retire: jest.fn(),
-  insertKeySink: jest.fn()
+  insertKeySink: jest.fn(),
+  saveClaimPacketSecret: jest.fn(async () => undefined)
 };
 
 // A spawned vault whose first read fails, so the action never publishes it.
@@ -3392,6 +3393,7 @@ describe('handleReportTelemetryEvent', () => {
 describe('Red Packets claim-link backend actions', () => {
   beforeEach(() => {
     mockAssertWasmHoldCurrent.mockClear();
+    mockVault.saveClaimPacketSecret.mockReset().mockResolvedValue(undefined);
     mockWithWasmClientLock.mockReset().mockImplementation(async operation => operation(mockHold));
     const storeMock = jest.requireMock('lib/miden/back/store') as { withUnlocked: jest.Mock };
     storeMock.withUnlocked.mockImplementation(async (fn: (arg: { vault: unknown }) => Promise<unknown>) =>
@@ -3455,7 +3457,31 @@ describe('Red Packets claim-link backend actions', () => {
       blocksUntilExpiry: 0
     });
     expect(created.requestBytesB64).toBe(Buffer.from([1, 2, 3]).toString('base64'));
+    expect('secretBundle' in created).toBe(false);
+    expect((jest.requireActual('./actions') as Record<string, unknown>).saveClaimPacketSecret).toBeUndefined();
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledWith({ packId: 'p1' });
     expect(await getClaimPacketSyncHeight()).toBe(512);
+
+    mockVault.saveClaimPacketSecret.mockRejectedValueOnce(new Error('vault write failed'));
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce({
+      requestBytes: new Uint8Array([1, 2, 3]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' } as never,
+      secretBundle: { packId: 'p1' } as never,
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    });
+    await expect(
+      buildClaimPacketCreate({
+        accountId: 'acc',
+        faucetId: '0xf1',
+        totalAmount: '100',
+        slotCount: 1,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 0
+      })
+    ).rejects.toThrow('vault write failed');
   });
 
   it('acquires withWasmClientLock for buildClaimPacketCreate and getClaimPacketSyncHeight when inline', async () => {

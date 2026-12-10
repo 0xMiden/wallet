@@ -119,18 +119,15 @@ const mockBuildClaimPacketCreate = jest.fn(async (_input: unknown) => ({
   requestBytesB64: 'AQID',
   approvedOutputNoteIds: ['0xn0'],
   packetRecord: { packId: 'pack-1' },
-  secretBundle: { packId: 'pack-1' },
   shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
 }));
-const mockSaveClaimPacketSecret = jest.fn(async (_bundle: ClaimPacketSecretBundle) => undefined);
 const mockGetClaimPacketSecret = jest.fn(async (_packId: string) => null as ClaimPacketSecretBundle | null);
 const mockStageEphemeralClaimSecret = jest.fn(async () => undefined);
-const mockDeleteEphemeralClaimSecretByTxId = jest.fn(async () => undefined);
+const mockDeleteEphemeralClaimSecretByTxId = jest.fn(async (_txId: string) => undefined);
 const mockProvideRecoverySeed = jest.fn(
   async (_transactionId: string, _mnemonic: string, _action: GuardianRecoveryAction): Promise<void> => undefined
 );
 jest.mock('lib/miden/back/actions', () => ({
-  saveClaimPacketSecret: (bundle: ClaimPacketSecretBundle) => mockSaveClaimPacketSecret(bundle),
   getClaimPacketSecret: (packId: string) => mockGetClaimPacketSecret(packId),
   stageEphemeralClaimSecret: (...args: unknown[]) =>
     (mockStageEphemeralClaimSecret as (...a: unknown[]) => unknown)(...args),
@@ -633,13 +630,9 @@ describe('processInProcessRequest', () => {
       type: WalletMessageType.BuildClaimPacketCreateResponse,
       result: expect.objectContaining({ requestBytesB64: 'AQID' })
     });
-
-    const saveRes = await processInProcessRequest(
-      { type: WalletMessageType.SaveClaimPacketSecretRequest, bundle },
-      'DesktopIntercomAdapter'
-    );
-    expect(saveRes).toEqual({ type: WalletMessageType.SaveClaimPacketSecretResponse });
-    expect(mockSaveClaimPacketSecret).toHaveBeenCalledWith(bundle);
+    expect('secretBundle' in (createRes as { result: Record<string, unknown> }).result).toBe(false);
+    expect((WalletMessageType as Record<string, unknown>).SaveClaimPacketSecretRequest).toBeUndefined();
+    expect((WalletMessageType as Record<string, unknown>).SaveClaimPacketSecretResponse).toBeUndefined();
 
     const getRes = await processInProcessRequest(
       { type: WalletMessageType.GetClaimPacketSecretRequest, packId: 'pack-ipc-1' },

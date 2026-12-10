@@ -1182,11 +1182,6 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         type: WalletMessageType.GetAuthSecretKeyResponse,
         key
       };
-    case WalletMessageType.SaveClaimPacketSecretRequest:
-      await Actions.saveClaimPacketSecret(req.bundle);
-      return {
-        type: WalletMessageType.SaveClaimPacketSecretResponse
-      };
     case WalletMessageType.GetClaimPacketSecretRequest:
       return {
         type: WalletMessageType.GetClaimPacketSecretResponse,

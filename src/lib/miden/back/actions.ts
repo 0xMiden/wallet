@@ -46,7 +46,7 @@ import {
 import { clearStagedIMessagePackets } from 'lib/miden/claim-links/share';
 import type {
   BuildClaimPacketCreateInput,
-  BuiltClaimPacketCreateWireResult,
+  BuiltClaimPacketCreateResult,
   ClaimPacketSecretBundle,
   IConsumeClaimPacketLink
 } from 'lib/miden/claim-links/types';
@@ -2065,10 +2065,6 @@ export function releaseRecoveryAuthorization(transactionId: string) {
   return clearRecoveryAuthorization(transactionId);
 }
 
-export function saveClaimPacketSecret(bundle: ClaimPacketSecretBundle): Promise<void> {
-  return withUnlocked(({ vault }) => vault.saveClaimPacketSecret(bundle));
-}
-
 export function getClaimPacketSecret(packId: string): Promise<ClaimPacketSecretBundle | null> {
   return withUnlocked(({ vault }) => vault.getClaimPacketSecret(packId));
 }
@@ -2113,15 +2109,16 @@ export async function deleteEphemeralClaimSecretByTxId(txId: string): Promise<vo
   deleteEphemeralClaimSecret(txId);
 }
 
-export function buildClaimPacketCreate(input: BuildClaimPacketCreateInput): Promise<BuiltClaimPacketCreateWireResult> {
-  return withUnlocked(async () => {
+export function buildClaimPacketCreate(input: BuildClaimPacketCreateInput): Promise<BuiltClaimPacketCreateResult> {
+  return withUnlocked(async ({ vault }) => {
     const build = (assertLive?: AssertLive) => midenClientProxy.buildClaimPacketCreateRequest(input, assertLive);
-    const { requestBytes, ...rest } = runsWasmInThisRealm()
+    const { requestBytes, secretBundle, ...rest } = runsWasmInThisRealm()
       ? await withWasmClientLock(
           hold => build(step => assertWasmHoldCurrent(hold, 'in buildClaimPacketCreate', step)),
           { label: 'claim-packet-create' }
         )
       : await build();
+    await vault.saveClaimPacketSecret(secretBundle);
     return {
       ...rest,
       requestBytesB64: u8ToB64(requestBytes)

@@ -544,12 +544,6 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
     case WalletMessageType.EstimateUsdcxBurnFeeRequest:
       return Actions.estimateUsdcxBurnFee(req);
 
-    case WalletMessageType.SaveClaimPacketSecretRequest:
-      await Actions.saveClaimPacketSecret(req.bundle);
-      return {
-        type: WalletMessageType.SaveClaimPacketSecretResponse
-      };
-
     case WalletMessageType.GetClaimPacketSecretRequest:
       return {
         type: WalletMessageType.GetClaimPacketSecretResponse,

@@ -58,18 +58,6 @@ const CREATED_WIRE_RESULT = {
       }
     ]
   },
-  secretBundle: {
-    packId: 'pack-q-1',
-    mode: 'group',
-    network: 'testnet',
-    createdAtBlock: 100,
-    reclaimHeight: 200,
-    senderAccountIdHex: '0x112233445566778899001122334455',
-    faucetIdHex: '0x998877665544332211009988776655',
-    amounts: ['100', '100'],
-    slotKeysHex: ['aa'.repeat(16)],
-    createdAt: 1
-  },
   shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
 };
 
@@ -80,7 +68,7 @@ const mockIntercomRequest = jest.fn(async (req: { type?: string }) => {
   if (req?.type === 'GET_CLAIM_PACKET_SYNC_HEIGHT_REQUEST') {
     return { type: 'GET_CLAIM_PACKET_SYNC_HEIGHT_RESPONSE', syncHeight: 100 };
   }
-  return { type: 'SAVE_CLAIM_PACKET_SECRET_RESPONSE' };
+  return { type: 'STAGE_EPHEMERAL_CLAIM_SECRET_RESPONSE' };
 });
 const mockRequestSWTransactionProcessing = jest.fn();
 const mockIsExtension = jest.fn(() => true);
@@ -178,12 +166,9 @@ describe('claim-links queue orchestration', () => {
       blocksUntilExpiry: 100
     });
 
-    expect(mockIntercomRequest).toHaveBeenCalledTimes(2);
+    expect(mockIntercomRequest).toHaveBeenCalledTimes(1);
     expect(mockIntercomRequest).toHaveBeenCalledWith(
       expect.objectContaining({ type: WalletMessageType.BuildClaimPacketCreateRequest })
-    );
-    expect(mockIntercomRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ type: WalletMessageType.SaveClaimPacketSecretRequest })
     );
     expect(mockRequestSWTransactionProcessing).toHaveBeenCalledTimes(1);
     expect(res.shareUrls).toEqual(['https://bread.miden.xyz/claim#v=1&p=test']);

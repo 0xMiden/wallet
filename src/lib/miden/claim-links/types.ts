@@ -161,3 +161,5 @@ export interface BuiltClaimPacketCreateWireResult {
   secretBundle: ClaimPacketSecretBundle;
   shareUrls: string[];
 }
+
+export type BuiltClaimPacketCreateResult = Omit<BuiltClaimPacketCreateWireResult, 'secretBundle'>;
