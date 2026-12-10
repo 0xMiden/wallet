@@ -24,11 +24,11 @@ jest.mock('lib/woozie', () => ({
 }));
 let mockPresentation: 'mobile' | 'command' = 'mobile';
 jest.mock('components/flow/FlowPresentation', () => ({
+  ...jest.requireActual<typeof import('components/flow/FlowPresentation')>('components/flow/FlowPresentation'),
   useFlowPresentation: () => mockPresentation,
   useRegisterCommandFlowBack: jest.fn(),
   useRegisterCommandFlowTitle: jest.fn(),
-  useCommandWorkbenchSlots: (footer: React.ReactNode) => footer,
-  useCommandWorkbenchHeaderSlots: () => ({ node: null, claimed: false })
+  useCommandWorkbenchSlots: (footer: React.ReactNode) => footer
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 jest.mock(
@@ -385,7 +385,7 @@ describe('PredictionsEventDetail', () => {
     const view = render(<PredictionsEventDetail eventId={103} />);
     expect(screen.queryByTestId('predictions-candlestick-chart')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('predictions-detail-watchlist-btn'));
-    expect(usePredictionsStore.getState().watchlist).toContain(103);
+    await waitFor(() => expect(useMarketsWatchlistStore.getState().isWatchlisted('predictions', '103')).toBe(true));
     expect(screen.getByTestId('predictions-detail-buy-no')).toHaveTextContent('predictionsNo');
     const price = await screen.findByRole('button', { name: '45¢ 20' });
 
@@ -400,7 +400,7 @@ describe('PredictionsEventDetail', () => {
 
     mockCloseOnly = true;
     view.rerender(<PredictionsEventDetail eventId={103} />);
-    fireEvent.click(screen.getByRole('button', { name: '45¢ 20' }));
+    expect(screen.queryByRole('button', { name: '45¢ 20' })).not.toBeInTheDocument();
     expect(navigate).toHaveBeenCalledTimes(1);
   });
 

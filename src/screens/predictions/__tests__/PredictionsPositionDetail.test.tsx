@@ -1,7 +1,9 @@
 import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { mutate } from 'swr';
 
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 
@@ -53,8 +55,9 @@ jest.mock('../usePredictionsRuntime', () => ({
 }));
 
 describe('PredictionsPositionDetail', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
     mockAccountPublicKey = 'mid1acct';
     mockRefreshSnapshot.mockResolvedValue(undefined);
     mockFetchSettledOutcome.mockImplementation(async (outcomeId: number) =>

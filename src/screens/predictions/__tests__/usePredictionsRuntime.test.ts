@@ -203,7 +203,7 @@ describe('usePredictionsRuntime', () => {
     expect(mockFetchSpot).not.toHaveBeenCalled();
     expect(mockFetchOpenOrders).not.toHaveBeenCalled();
     expect(mockListBurners).not.toHaveBeenCalled();
-    expect(result.current.venueClient).not.toBeNull();
+    expect(result.current.venueClient).toBeNull();
     expect(result.current.marketsError).toBe(false);
   });
 

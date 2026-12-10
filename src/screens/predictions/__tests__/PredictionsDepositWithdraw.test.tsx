@@ -335,7 +335,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     mockNativeAssetId = 'cctp-faucet';
     mockWalletBalances = [{ tokenId: 'cctp-faucet', balance: 80 }];
     act(() => {
-      usePredictionsStore.setState({ activeBurnerIndex: 9 });
+      usePredictionsStore.setState({ activeBurnerIndex: 9, acceptedTermsVersion: 'v1' });
     });
 
     const view = render(<PredictionsDeposit />);
