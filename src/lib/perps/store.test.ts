@@ -1135,6 +1135,58 @@ describe('usePerpsStore', () => {
     });
   });
 
+  it('restores a successful older write when the newer preference write fails', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const key = PERPS_PREFS_STORAGE_KEY;
+      let disk = { proMode: false, slippageBps: 100 };
+      let releaseWrite!: () => void;
+      let signalWriteStarted!: () => void;
+      const writeStarted = new Promise<void>(resolve => {
+        signalWriteStarted = resolve;
+      });
+      const storage = {
+        get: jest.fn(async () => ({ [key]: disk })),
+        set: jest
+          .fn(async (_items: Record<string, typeof disk>) => {
+            throw new Error('storage temporarily unavailable');
+          })
+          .mockImplementationOnce(
+            items =>
+              new Promise<void>(resolve => {
+                releaseWrite = () => {
+                  disk = items[key]!;
+                  resolve();
+                };
+                signalWriteStarted();
+              })
+          ),
+        remove: jest.fn(async () => undefined)
+      };
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-perps-confirmed' } as never });
+        await store.getState().hydratePrefs();
+
+        store.getState().setSlippageBps(150);
+        await writeStarted;
+        store.getState().setSlippageBps(425);
+        expect(store.getState().slippageBps).toBe(425);
+        storage.get.mockRejectedValue(new Error('storage temporarily unavailable'));
+
+        releaseWrite();
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(disk.slippageBps).toBe(150);
+        expect(store.getState().slippageBps).toBe(150);
+      } finally {
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
   it('drains chained writes queued during writeChain drain before issuing hydratePrefs storage.get (F77)', async () => {
     await jest.isolateModulesAsync(async () => {
       let releaseW1Set!: () => void;
