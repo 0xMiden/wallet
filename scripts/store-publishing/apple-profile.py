@@ -149,8 +149,19 @@ def validate_extension_bundle_versions(app_info, ext_info):
             raise ValueError(f'Messages extension {key} does not match main app')
 
 
+def signing_certificate_digest(codesign, bundle, prefix):
+    subprocess.run([codesign, '--display', f'--extract-certificates={prefix}', str(bundle)],
+                   capture_output=True, check=True)
+    return hashlib.sha256(prefix.with_name(prefix.name + '0').read_bytes()).hexdigest()
+
+
 def verify_ipa(ipa_dir, directory, entitlements_path, identities, extension_entitlements_path=None):
     print('Checking exported IPA structure', flush=True)
+    if extension_entitlements_path is None:
+        extension_entitlements_path = (
+            entitlements_path.parent.parent / 'BreadMessagesExtension' / 'BreadMessagesExtension.entitlements'
+        )
+    requires_extension = extension_entitlements_path.is_file()
     packages = list(ipa_dir.glob('*.ipa'))
     if len(packages) != 1 or not packages[0].is_file() or packages[0].is_symlink():
         raise ValueError('Expected one exported IPA')
@@ -167,9 +178,7 @@ def verify_ipa(ipa_dir, directory, entitlements_path, identities, extension_enti
         app_info = plistlib.loads((app / 'Info.plist').read_bytes())
         if app_info.get('CFBundleIdentifier') != BUNDLE:
             raise ValueError('Invalid exported bundle identifier')
-        subprocess.run([codesign, '--display', f'--extract-certificates={root / "cert"}', str(app)],
-                       capture_output=True, check=True)
-        certificate = (root / 'cert0').read_bytes()
+        leaf = signing_certificate_digest(codesign, app, root / 'app-cert')
         signed = plistlib.loads(subprocess.run([codesign, '--display', '--entitlements', '-', '--xml', str(app)],
                                               capture_output=True, check=True).stdout)
         print('Checking embedded App Store profile', flush=True)
@@ -183,10 +192,13 @@ def verify_ipa(ipa_dir, directory, entitlements_path, identities, extension_enti
         expected = plistlib.loads(entitlements_path.read_bytes())
         print('Checking exported signing identity and production entitlements', flush=True)
         validate_exported_signing(profile, hashlib.sha256(payload).hexdigest(), record,
-                                  hashlib.sha256(certificate).hexdigest(), identities, signed, expected)
+                                  leaf, identities, signed, expected)
         ext_dir = app / 'PlugIns' / 'BreadMessagesExtension.appex'
-        ext_record_path = directory / 'extension-profile-install.json'
-        if ext_dir.exists() or ext_dir.is_symlink():
+        has_extension = ext_dir.exists() or ext_dir.is_symlink()
+        if requires_extension and not has_extension:
+            raise ValueError('Expected an exported messages extension')
+        if has_extension:
+            ext_record_path = directory / 'extension-profile-install.json'
             if not ext_dir.is_dir() or ext_dir.is_symlink():
                 raise ValueError('Invalid exported messages extension bundle')
             if not ext_record_path.exists():
@@ -204,13 +216,10 @@ def verify_ipa(ipa_dir, directory, entitlements_path, identities, extension_enti
             ext_signed = plistlib.loads(subprocess.run([codesign, '--display', '--entitlements', '-', '--xml', str(ext_dir)],
                                                       capture_output=True, check=True).stdout)
             ext_record = json.loads(private_bytes(ext_record_path))
-            resolved_ext_entitlements = extension_entitlements_path
-            if resolved_ext_entitlements is None:
-                candidate = entitlements_path.parent.parent / 'BreadMessagesExtension' / 'BreadMessagesExtension.entitlements'
-                resolved_ext_entitlements = candidate if candidate.exists() else entitlements_path
-            ext_expected = plistlib.loads(resolved_ext_entitlements.read_bytes())
+            ext_expected = plistlib.loads(extension_entitlements_path.read_bytes())
+            ext_leaf = signing_certificate_digest(codesign, ext_dir, root / 'extension-cert')
             validate_exported_signing(ext_profile, hashlib.sha256(ext_payload).hexdigest(), ext_record,
-                                      hashlib.sha256(certificate).hexdigest(), identities, ext_signed, ext_expected,
+                                      ext_leaf, identities, ext_signed, ext_expected,
                                       bundle=MESSAGES_EXTENSION_BUNDLE)
 
 
@@ -232,6 +241,10 @@ def main():
         remove_profile(args.directory, args.profiles_directory)
         remove_profile(args.directory, args.profiles_directory, record_name='extension-profile-install.json')
         return
+    ext_profile_path = args.directory / 'store-messages.mobileprovision'
+    if (args.mode == 'install' and args.extension_entitlements is not None
+            and args.extension_entitlements.is_file() and not ext_profile_path.is_file()):
+        raise ValueError('Required messages extension provisioning profile is missing')
     identities = distribution_identities(private_bytes(args.directory / 'identities.txt').decode(),
                                            private_bytes(args.directory / 'certificate-fingerprints.txt').decode())
     if args.mode == 'verify-ipa':
@@ -243,7 +256,6 @@ def main():
     decoded = subprocess.run(['/usr/bin/security', 'cms', '-D'], input=payload, capture_output=True, check=True).stdout
     profile = plistlib.loads(decoded)
     install_profile(payload, profile, identities, args.directory, args.profiles_directory)
-    ext_profile_path = args.directory / 'store-messages.mobileprovision'
     if ext_profile_path.exists():
         ext_payload = private_bytes(ext_profile_path)
         ext_decoded = subprocess.run(['/usr/bin/security', 'cms', '-D'], input=ext_payload, capture_output=True, check=True).stdout
