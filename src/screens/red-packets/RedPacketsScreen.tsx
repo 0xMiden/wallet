@@ -98,7 +98,9 @@ export const RedPacketsScreen: FC = () => {
       }
       const urls = buildShareUrlsForSecretBundle(response.bundle);
       const slotAmounts =
-        response.bundle.mode === 'individual' ? response.bundle.amounts.map(amount => BigInt(amount)) : undefined;
+        response.bundle.mode === 'individual'
+          ? response.bundle.amounts.map((amount: string) => BigInt(amount))
+          : undefined;
       setShareModal({ open: true, urls, packet, slotAmounts });
     } catch (error) {
       setErrorState({
