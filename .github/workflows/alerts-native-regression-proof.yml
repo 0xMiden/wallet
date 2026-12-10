@@ -1,0 +1,42 @@
+name: Alerts Android regression proof
+on:
+  push:
+    branches: [ci/alerts-2592-webview-reset-red-20261210]
+permissions:
+  contents: read
+jobs:
+  android:
+    name: Alerts Android expected red
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: eaaec6000b734bdbc27121a016dd8b56eb83f5b8
+          persist-credentials: false
+      - name: Verify source
+        run: test "$(git rev-parse HEAD)" = eaaec6000b734bdbc27121a016dd8b56eb83f5b8
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1
+      - uses: ./.github/actions/yarn-install
+      - name: Prepare the Android app using the existing build
+        run: yarn test:e2e:android:build
+      - name: Run PushAlertsNotifier tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --tests com.miden.wallet.PushAlertsNotifierTest --console=plain
+      - name: Preserve notifier assertion results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: notifier-assertions
+          path: android/app/build/test-results/testDebugUnitTest/TEST-com.miden.wallet.PushAlertsNotifierTest.xml
+          if-no-files-found: error

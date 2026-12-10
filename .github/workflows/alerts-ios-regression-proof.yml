@@ -1,0 +1,52 @@
+name: Alerts iOS regression proof
+on:
+  push:
+    branches: [ci/alerts-2592-webview-reset-red-20261210]
+permissions:
+  contents: read
+jobs:
+  ios:
+    name: Alerts iOS expected red
+    runs-on: xcode-27-xlarge
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: eaaec6000b734bdbc27121a016dd8b56eb83f5b8
+          persist-credentials: false
+      - name: Verify source and Xcode
+        run: |
+          test "$(git rev-parse HEAD)" = eaaec6000b734bdbc27121a016dd8b56eb83f5b8
+          xcodebuild -version
+          xcodebuild -showsdks
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Sync Capacitor
+        run: yarn mobile:sync
+      - name: Run the exact alerts XCTest assertions
+        shell: bash
+        run: |
+          set -euo pipefail
+          simulator=$(xcrun simctl list devices available -j | python3 -c "import json,sys; devices=json.load(sys.stdin)['devices']; print(next(d['udid'] for runtime, items in devices.items() if 'iOS' in runtime for d in items if d['name'].startswith('iPhone')))")
+          xcrun simctl bootstatus "$simulator" -b
+          mkdir -p artifacts
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -destination "id=$simulator" \
+            -parallel-testing-enabled NO \
+            -only-testing:AppTests/PushAlertsLogicTests \
+            -resultBundlePath artifacts/alerts-ios.xcresult \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            test
+      - name: Preserve exact XCTest results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: alerts-ios-assertions
+          path: artifacts/alerts-ios.xcresult
+          if-no-files-found: error
