@@ -109,6 +109,7 @@ const mockIsAndroid = isAndroid as jest.MockedFunction<typeof isAndroid>;
 describe('native-notifications', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPushConsumePendingAction.mockReset().mockResolvedValue({ actions: [] });
     mockPushAlertsAvailable = false;
     resetMobileNavigationReadyForTests();
     registerPlatformNotificationSink(null);
