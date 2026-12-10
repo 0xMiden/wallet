@@ -44,6 +44,7 @@ import { isSwapEnabled } from 'lib/feature-flags';
 import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { findMetadataByFaucetId, resolveSpotTokenMetadata } from 'lib/markets/metadata-fallback';
+import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { classifyMarketDelta, EMPTY_METRIC_DASH, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import { buildSpotCatalog } from 'lib/markets/spot-catalog';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
@@ -455,8 +456,21 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const marketDeltaText = change24hPct !== null ? formatSignedDeltaPct(change24hPct, 2) : null;
   const marketPriceText = quoteVisible && quote ? formatUsdDisplay(quote.price) : EMPTY_METRIC_DASH;
   const hiddenAmountText = formatPrivateAmount('', true);
+  const watchRow = spotRows.find(row => row.canonicalTokenId === canonicalTokenId);
+  const watchVenue = t('marketsVenueSpot');
+  const watchSnapshot = watchRow
+    ? buildCanonicalWatchlistSnapshot({ kind: 'spot', row: watchRow, venueLabel: watchVenue })
+    : metadata?.symbol
+      ? { title, subtitle: watchVenue }
+      : undefined;
   const watchAction = (
-    <WatchlistStarButton kind="spot" id={tokenId} label={title} data-testid="token-detail-watchlist-btn" />
+    <WatchlistStarButton
+      kind="spot"
+      id={tokenId}
+      label={title}
+      snapshot={watchSnapshot}
+      data-testid="token-detail-watchlist-btn"
+    />
   );
   useRegisterCommandFlowBack(handleBack);
   const commandHeaderSlot = useCommandWorkbenchHeaderSlots(null, command ? watchAction : null);
