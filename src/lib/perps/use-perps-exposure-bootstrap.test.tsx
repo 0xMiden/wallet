@@ -170,6 +170,42 @@ describe('usePerpsExposureBootstrap', () => {
     expect(usePerpsStore.getState().totalExposureUsd).toBe(250);
   });
 
+  it('recovers opted-in Perps exposure after the first preferences read fails', async () => {
+    mockStorageGet.mockRejectedValueOnce(new Error('preferences temporarily unavailable')).mockResolvedValue({
+      perps_prefs_v1: { acceptedTermsVersion: '1' }
+    });
+    mockPerpsListBurners.mockResolvedValue([{ index: 0, address: B0, alias: 'Trading 1', createdAt: 1 }]);
+    mockFetchClearinghouseState.mockResolvedValue({
+      marginSummary: { accountValue: '250', totalNtlPos: '100', totalRawUsd: '250', totalMarginUsed: '25' },
+      crossMarginSummary: { accountValue: '250', totalNtlPos: '100', totalRawUsd: '250', totalMarginUsed: '25' },
+      crossMaintenanceMarginUsed: '5',
+      withdrawable: '225',
+      assetPositions: [],
+      time: 1_700_000_000_000
+    });
+    mockFetchSpotClearinghouseState.mockResolvedValue({ balances: [] });
+    mockFetchFrontendOpenOrders.mockResolvedValue([]);
+
+    jest.useFakeTimers();
+    try {
+      renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-1', readySnapshot(true)));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mockStorageGet).toHaveBeenCalledTimes(1);
+      expect(mockPerpsListBurners).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+      });
+
+      expect(usePerpsStore.getState()).toMatchObject({ exposureHydrated: true, hasAnyExposure: true });
+      expect(mockPerpsListBurners).toHaveBeenCalledWith('miden-acc-1');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('clears exposureChecking immediately when perpsConfig is absent', () => {
     renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-1', readySnapshot(false)));
     expect(usePerpsStore.getState().exposureChecking).toBe(false);
