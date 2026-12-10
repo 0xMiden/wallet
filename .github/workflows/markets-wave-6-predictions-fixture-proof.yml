@@ -1,0 +1,66 @@
+name: Predictions saved outcome fixture expected failure
+run-name: Predictions saved outcome fixture expected failure 9fcacbbc62c2b2382b66b9dbf5079c29bbaeb334
+on:
+  push:
+    branches: [ci/markets-w6-predictions-fixture-red-20261210]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  markets-visual:
+    name: markets-visual
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out frozen Markets source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 9fcacbbc62c2b2382b66b9dbf5079c29bbaeb334
+          persist-credentials: false
+      - name: Verify frozen Markets source
+        run: test "$(git rev-parse HEAD)" = "9fcacbbc62c2b2382b66b9dbf5079c29bbaeb334"
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+      - name: Drop apt repositories this repo never installs from
+        uses: ./.github/actions/apt-drop-unused-repos
+      - name: Install Playwright Browsers
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+      - name: Check the saved outcome test fails for the expected assertion
+        shell: bash
+        run: |
+          set +e
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/playwright.json" yarn playwright test --config playwright.predictions-visual.config.ts --grep 'standalone Predictions fixture retains outcome 101 in its watchlist' --reporter=json
+          status=$?
+          set -e
+          test "$status" = 1
+          node - "$RUNNER_TEMP/playwright.json" <<'NODE'
+          const assert = require('node:assert/strict');
+          const report = require(process.argv[2]);
+          assert.equal(report.stats.unexpected, 1);
+          const flatten = suite => [...(suite.specs ?? []), ...(suite.suites ?? []).flatMap(flatten)];
+          const specs = report.suites.flatMap(flatten);
+          assert.equal(specs.length, 1);
+          assert.equal(specs[0].title, 'standalone Predictions fixture retains outcome 101 in its watchlist');
+          const results = specs[0].tests.flatMap(test => test.results);
+          assert.equal(results.length, 1);
+          assert.equal(results[0].status, 'failed');
+          assert.match(results[0].errors[0].message, /fixture outcome 101 starts saved/);
+          console.log('Observed the intended saved outcome fixture assertion fail.');
+          NODE
+      - name: Retain exact assertion output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: predictions-fixture-watchlist-red
+          path: ${{ runner.temp }}/playwright.json
+          retention-days: 7
+          if-no-files-found: error
