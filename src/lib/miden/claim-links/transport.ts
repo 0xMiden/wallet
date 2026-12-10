@@ -23,6 +23,7 @@ import {
 
 import { accountRefToSdk, resolveHeldFungibleAsset, walletAccountIdToSdk } from 'lib/miden/sdk/helpers';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
+import { readWithOwnRpcClient } from 'lib/usdcx/rpc-client';
 
 import { bytes32ToLimbs, deriveSlotMaterial, limbsToBytes32, normalizeAccountHex15 } from './crypto';
 import { loadClaimPacketScript } from './script';
@@ -232,6 +233,29 @@ export async function reconstructPacketSlotForReclaim(params: {
 }
 
 /**
+ * Awaits SDK WASM initialization before allocating a fresh RPC client and frees it
+ * once `read` settles, falling back to `undefined` when mock mode is enabled or
+ * client initialization is unavailable.
+ */
+export async function withClaimRpcClient<T>(read: (rpcClient: RpcClient | undefined) => Promise<T>): Promise<T> {
+  if (process.env.MIDEN_USE_MOCK_CLIENT === 'true') {
+    return read(undefined);
+  }
+  let readStarted = false;
+  try {
+    await ensureSdkWasmReady();
+    return await readWithOwnRpcClient(rpc => {
+      readStarted = true;
+      return read(rpc);
+    });
+  } catch (error) {
+    if (readStarted) throw error;
+    console.warn('[claim-links] Proceeding without direct RpcClient:', error);
+    return read(undefined);
+  }
+}
+
+/**
  * Checks nullifier spent status and note inclusion via RPC in batch, falling
  * back gracefully when `rpcClient` is unavailable (e.g. MockClient tests).
  */
@@ -262,10 +286,8 @@ export async function checkPacketSlotStatuses(params: {
   const noteIds = slots.map(s => NoteId.fromHex(s.noteId));
   const scanFrom = Math.max(0, createdAtBlock - 1);
 
-  const [nullifierUpdates, fetchedNotes] = await Promise.all([
-    rpcClient.getNullifierCommitHeights(nullifierWords, scanFrom).catch(() => []),
-    rpcClient.getNotesById(noteIds).catch(() => [])
-  ]);
+  const nullifierUpdates = await rpcClient.getNullifierCommitHeights(nullifierWords, scanFrom).catch(() => []);
+  const fetchedNotes = await rpcClient.getNotesById(noteIds).catch(() => []);
 
   const spentByNullifier = new Map<string, number>();
   for (const update of nullifierUpdates) {

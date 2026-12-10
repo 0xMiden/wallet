@@ -1,6 +1,5 @@
 import React, { FC, useCallback, useEffect, useRef, useState } from 'react';
 
-import { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
@@ -13,8 +12,8 @@ import { redactClaimUrl } from 'lib/miden/claim-links/payload';
 import { getClaimPacketSyncHeight, queueReclaimRedPacketTransaction } from 'lib/miden/claim-links/queue';
 import { syncClaimPacketStatuses } from 'lib/miden/claim-links/recovery';
 import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
+import { withClaimRpcClient } from 'lib/miden/claim-links/transport';
 import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
-import { getRpcEndpoint } from 'lib/miden-chain/constants';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -51,16 +50,9 @@ export const RedPacketsScreen: FC = () => {
         setCurrentBlock(blockHeight);
       }
 
-      let rpcClient: RpcClient | undefined;
-      try {
-        if (process.env.MIDEN_USE_MOCK_CLIENT !== 'true') {
-          rpcClient = new RpcClient(getRpcEndpoint());
-        }
-      } catch {
-        rpcClient = undefined;
-      }
-
-      const list = await syncClaimPacketStatuses({ currentBlockHeight: blockHeight, rpcClient });
+      const list = await withClaimRpcClient(rpcClient =>
+        syncClaimPacketStatuses({ currentBlockHeight: blockHeight, rpcClient })
+      );
       setPackets(list);
 
       for (const packet of list) {

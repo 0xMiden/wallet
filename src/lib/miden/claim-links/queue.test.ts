@@ -111,14 +111,17 @@ jest.mock('lib/miden/activity', () => ({
   startBackgroundTransactionProcessing: (...args: unknown[]) => mockStartBackgroundTxProcessing(...args)
 }));
 
+const mockRpcFree = jest.fn();
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   Endpoint: jest.fn((url: string) => ({ url })),
-  RpcClient: jest.fn(() => ({}))
+  RpcClient: jest.fn(() => ({ free: (...args: unknown[]) => mockRpcFree(...args) }))
 }));
 
 const mockGetRpcEndpoint = jest.fn(() => 'https://rpc.testnet.miden.io');
+const mockEnsureSdkWasmReady = jest.fn(async () => undefined);
 jest.mock('lib/miden-chain/constants', () => ({
-  getRpcEndpoint: () => mockGetRpcEndpoint()
+  getRpcEndpoint: () => mockGetRpcEndpoint(),
+  ensureSdkWasmReady: () => mockEnsureSdkWasmReady()
 }));
 
 const SENDER = '0x112233445566778899001122334455';
@@ -135,7 +138,9 @@ jest.mock('./transport', () => ({
     amount: 100n,
     secretWord: { toU64s: () => [BigInt(i + 1), 2n, 3n, 4n] }
   })),
-  checkPacketSlotStatuses: jest.fn(async () => new Map())
+  checkPacketSlotStatuses: jest.fn(async () => new Map()),
+  withClaimRpcClient: <T>(read: (rpcClient: unknown) => Promise<T>) =>
+    jest.requireActual<typeof import('./transport')>('./transport').withClaimRpcClient(read)
 }));
 
 describe('claim-links queue orchestration', () => {
@@ -694,5 +699,88 @@ describe('claim-links queue orchestration', () => {
         blocksUntilExpiry: 0
       })
     ).rejects.toThrow(ClaimPacketPayloadError);
+  });
+
+  it('awaits ensureSdkWasmReady before constructing RpcClient and frees it across inspect, claim, and reclaim', async () => {
+    const samplePayload = {
+      version: 1 as const,
+      mode: 'group' as const,
+      network: 'testnet' as const,
+      equalSplit: true,
+      slotCount: 2,
+      slotIndex: 0,
+      createdAtBlock: 100,
+      reclaimHeight: 200,
+      senderAccountIdHex: SENDER,
+      faucetIdHex: FAUCET,
+      amounts: [100n, 100n],
+      keyBytes: new Uint8Array(16).fill(15)
+    };
+    const { RpcClient } = jest.requireMock('@miden-sdk/miden-sdk/lazy') as { RpcClient: jest.Mock };
+    const order: string[] = [];
+    mockEnsureSdkWasmReady.mockImplementation(async () => {
+      order.push('wasm-ready');
+    });
+    RpcClient.mockImplementation(() => {
+      order.push('rpc-new');
+      return {
+        free: () => {
+          order.push('rpc-free');
+          mockRpcFree();
+        }
+      };
+    });
+
+    await inspectClaimPacketAvailability(samplePayload);
+    expect(order).toEqual(['wasm-ready', 'rpc-new', 'rpc-free']);
+
+    order.length = 0;
+    const queued = await queueClaimRedPacketTransaction({
+      accountId: '0x111111111111111111111111111111',
+      payload: samplePayload,
+      rawSecretBytes: new Uint8Array(32).fill(5),
+      delegateTransaction: false
+    });
+    expect([0, 1]).toContain(queued.slotIndex);
+    expect(order).toEqual(['wasm-ready', 'rpc-new', 'rpc-free']);
+
+    const packetRecord = {
+      packId: queued.packId,
+      role: 'sent' as const,
+      mode: 'group' as const,
+      network: 'testnet' as const,
+      senderAccountId: SENDER,
+      faucetId: FAUCET,
+      totalAmount: '200',
+      slotCount: 2,
+      createdAtBlock: 10,
+      reclaimHeight: 200,
+      createdAt: 1,
+      updatedAt: 1,
+      slots: [
+        {
+          index: 0,
+          noteId: '0xnote0',
+          nullifier: '0xnull0',
+          serialHex: '0x11',
+          digestHex: '0x22',
+          tag: 1,
+          amount: '100',
+          status: 'expired' as const
+        }
+      ]
+    };
+    await Repo.claimPackets.put(packetRecord);
+    jest.mocked(checkPacketSlotStatuses).mockRejectedValueOnce(new Error('rpc transient read error'));
+
+    order.length = 0;
+    await expect(
+      queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet: packetRecord,
+        currentBlockHeight: 250
+      })
+    ).rejects.toThrow('rpc transient read error');
+    expect(order).toEqual(['wasm-ready', 'rpc-new', 'rpc-free']);
   });
 });

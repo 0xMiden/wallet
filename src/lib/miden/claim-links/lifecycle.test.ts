@@ -10,7 +10,11 @@ import {
   toClaimPacketBackupHeader
 } from './lifecycle';
 import { parseClaimLinkUrl } from './payload';
+import * as transportModule from './transport';
 import { checkPacketSlotStatuses, importReconstructedPacketNote } from './transport';
+
+const mockRpcFree = jest.fn();
+const mockRpcClientCtor = jest.fn(() => ({ free: mockRpcFree }));
 
 const SENDER = '0x112233445566778899001122334455';
 const FAUCET = '0x998877665544332211009988776655';
@@ -182,6 +186,7 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
         (arr: FakeFeltArray) => new FakeWord(BigUint64Array.from(arr.items.slice(0, 4).map(f => f.value ^ 0x5555n)))
       )
     },
+    RpcClient: jest.fn((...args: unknown[]) => mockRpcClientCtor(...args)),
     TransactionRequestBuilder: FakeTransactionRequestBuilder
   };
 });
@@ -191,7 +196,8 @@ jest.mock('./script', () => ({
 }));
 
 jest.mock('lib/miden-chain/constants', () => ({
-  ensureSdkWasmReady: jest.fn(async () => undefined)
+  ensureSdkWasmReady: jest.fn(async () => undefined),
+  getRpcEndpoint: jest.fn(() => 'https://rpc.testnet.miden.io')
 }));
 
 jest.mock('lib/miden/sdk/helpers', () => ({
@@ -620,5 +626,84 @@ describe('claim-links lifecycle & transport', () => {
     expect(mockBuilderChain.withExpirationDelta).toHaveBeenCalledWith(180);
     expect(mockBuilderChain.ignoreInvalidInputNotes).toHaveBeenCalledTimes(1);
     expect(linkReclaimBytes.length).toBeGreaterThan(0);
+  });
+
+  it('sequentializes RPC calls in checkPacketSlotStatuses and manages RpcClient lifetime in withClaimRpcClient', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const callOrder: string[] = [];
+    const sequentialRpc = {
+      getNullifierCommitHeights: jest.fn(async () => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        callOrder.push('nullifiers:start');
+        await new Promise(resolve => setTimeout(resolve, 15));
+        callOrder.push('nullifiers:end');
+        inFlight -= 1;
+        return [];
+      }),
+      getNotesById: jest.fn(async () => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        callOrder.push('notes:start');
+        await new Promise(resolve => setTimeout(resolve, 5));
+        callOrder.push('notes:end');
+        inFlight -= 1;
+        return [];
+      })
+    } as unknown as RpcClient;
+
+    await checkPacketSlotStatuses({
+      slots: [{ noteId: '0x01', nullifierHex: '0x02' }],
+      createdAtBlock: 10,
+      rpcClient: sequentialRpc
+    });
+    expect(maxInFlight).toBe(1);
+    expect(callOrder).toEqual(['nullifiers:start', 'nullifiers:end', 'notes:start', 'notes:end']);
+
+    const helper = (
+      transportModule as {
+        withClaimRpcClient?: <T>(fn: (rpcClient: RpcClient | undefined) => Promise<T>) => Promise<T>;
+      }
+    ).withClaimRpcClient;
+    expect(typeof helper).toBe('function');
+
+    const { ensureSdkWasmReady } = jest.requireMock('lib/miden-chain/constants') as {
+      ensureSdkWasmReady: jest.Mock;
+    };
+    ensureSdkWasmReady.mockClear();
+    const origMockEnv = process.env.MIDEN_USE_MOCK_CLIENT;
+    delete process.env.MIDEN_USE_MOCK_CLIENT;
+    try {
+      const value = await helper!(async rpc => {
+        expect(rpc).toBeDefined();
+        expect(ensureSdkWasmReady).toHaveBeenCalledTimes(1);
+        expect(mockRpcClientCtor).toHaveBeenCalledWith('https://rpc.testnet.miden.io');
+        return 'ok';
+      });
+      expect(value).toBe('ok');
+      expect(mockRpcFree).toHaveBeenCalledTimes(1);
+
+      await expect(
+        helper!(async () => {
+          throw new Error('read failed');
+        })
+      ).rejects.toThrow('read failed');
+      expect(mockRpcFree).toHaveBeenCalledTimes(2);
+
+      ensureSdkWasmReady.mockClear();
+      mockRpcClientCtor.mockClear();
+      process.env.MIDEN_USE_MOCK_CLIENT = 'true';
+      const mockModeValue = await helper!(async rpc => {
+        expect(rpc).toBeUndefined();
+        return 'mock-ok';
+      });
+      expect(mockModeValue).toBe('mock-ok');
+      expect(ensureSdkWasmReady).not.toHaveBeenCalled();
+      expect(mockRpcClientCtor).not.toHaveBeenCalled();
+    } finally {
+      if (origMockEnv === undefined) delete process.env.MIDEN_USE_MOCK_CLIENT;
+      else process.env.MIDEN_USE_MOCK_CLIENT = origMockEnv;
+    }
   });
 });

@@ -1,11 +1,9 @@
-import { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 import { v4 as uuid } from 'uuid';
 
 import { requestSWTransactionProcessing } from 'lib/miden/activity';
 import { ConsumeTransaction, ITransactionStatus, SendTransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { NoteTypeEnum } from 'lib/miden/types';
-import { getRpcEndpoint } from 'lib/miden-chain/constants';
 import { isExtension } from 'lib/platform';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import { WalletMessageType, WalletStatus } from 'lib/shared/types';
@@ -20,7 +18,12 @@ import {
 } from './errors';
 import { selectCandidateSlotOrder, toClaimPacketBackupHeader } from './lifecycle';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
-import { checkPacketSlotStatuses, type ReconstructedPacketSlot, reconstructPacketSlotFromPayload } from './transport';
+import {
+  checkPacketSlotStatuses,
+  type ReconstructedPacketSlot,
+  reconstructPacketSlotFromPayload,
+  withClaimRpcClient
+} from './transport';
 import type {
   ClaimPacketDistribution,
   ClaimPacketMode,
@@ -69,15 +72,6 @@ async function triggerRedPacketTransactionProcessing(): Promise<void> {
   }
 }
 
-function createSafeRpcClient(): RpcClient | undefined {
-  try {
-    if (process.env.MIDEN_USE_MOCK_CLIENT === 'true') return undefined;
-    return new RpcClient(getRpcEndpoint());
-  } catch {
-    return undefined;
-  }
-}
-
 export interface ClaimPacketAvailability {
   state: 'available' | 'already-claimed' | 'all-claimed' | 'expired';
   remainingSlots: number;
@@ -123,13 +117,16 @@ export async function inspectClaimPacketAvailability(
   }
 
   let remainingSlots = payload.slotCount;
-  const rpcClient = createSafeRpcClient();
-  if (rpcClient) {
-    const statuses = await checkPacketSlotStatuses({
-      slots: reconstructedSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifierHex })),
-      createdAtBlock: payload.createdAtBlock,
-      rpcClient
-    });
+  const statuses = await withClaimRpcClient(rpcClient =>
+    rpcClient
+      ? checkPacketSlotStatuses({
+          slots: reconstructedSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifierHex })),
+          createdAtBlock: payload.createdAtBlock,
+          rpcClient
+        })
+      : Promise.resolve(undefined)
+  );
+  if (statuses) {
     remainingSlots = reconstructedSlots.filter(s => !statuses.get(s.noteId.toLowerCase())?.isSpent).length;
     if (remainingSlots === 0) {
       return { state: 'all-claimed', remainingSlots: 0, totalSlots: payload.slotCount };
@@ -287,13 +284,13 @@ export async function queueClaimRedPacketTransaction(params: {
     throw new ClaimPacketAlreadyClaimedError();
   }
 
-  const rpcClient = createSafeRpcClient();
-
-  const statuses = await checkPacketSlotStatuses({
-    slots: reconstructedSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifierHex })),
-    createdAtBlock: params.payload.createdAtBlock,
-    rpcClient
-  });
+  const statuses = await withClaimRpcClient(rpcClient =>
+    checkPacketSlotStatuses({
+      slots: reconstructedSlots.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifierHex })),
+      createdAtBlock: params.payload.createdAtBlock,
+      rpcClient
+    })
+  );
 
   const unclaimedIndices = reconstructedSlots
     .filter(s => !statuses.get(s.noteId.toLowerCase())?.isSpent)
@@ -455,14 +452,15 @@ export async function queueReclaimRedPacketTransaction(params: {
     throw new ClaimPacketSpentError('No unclaimed Red Packet slots left to reclaim');
   }
 
-  const rpcClient = createSafeRpcClient();
-  const liveStatuses = rpcClient
-    ? await checkPacketSlotStatuses({
-        slots: candidates.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifier })),
-        createdAtBlock: packet.createdAtBlock,
-        rpcClient
-      })
-    : undefined;
+  const liveStatuses = await withClaimRpcClient(rpcClient =>
+    rpcClient
+      ? checkPacketSlotStatuses({
+          slots: candidates.map(s => ({ noteId: s.noteId, nullifierHex: s.nullifier })),
+          createdAtBlock: packet.createdAtBlock,
+          rpcClient
+        })
+      : Promise.resolve(undefined)
+  );
   const eligible = liveStatuses
     ? candidates.filter(s => !liveStatuses.get(s.noteId.toLowerCase())?.isSpent)
     : candidates;
