@@ -136,6 +136,17 @@ describe('the wallet-api define baked into the build', () => {
     ]);
   });
 
+  it('identifies the backup URL when the same bundle also has a relay override', () => {
+    const dir = extension(['']);
+    writeFileSync(
+      join(dir, 'background.js'),
+      'function backupLoopbackOverride() { const raw = "http://127.0.0.1:8787"; }\n' +
+        'function loopbackOverride() { const raw = ""; }\n'
+    );
+
+    expect(readBakedWalletApiUrls(dir)).toEqual([{ url: 'http://127.0.0.1:8787', source: 'background.js' }]);
+  });
+
   it('passes a build that carries the expected URL', () => {
     const dir = extension(['http://127.0.0.1:8787']);
     expect(() => assertExtensionWalletApiMatches(dir, 'http://127.0.0.1:8787/')).not.toThrow();
