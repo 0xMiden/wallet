@@ -665,7 +665,8 @@ export class AlertsApiClient {
     if (!isRemoteAlertsEligible({ ...context, platform })) return false;
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
     if (!baseUrl) return false;
-    await this.requestAuthed(baseUrl, 'POST', '/v1/inbox/ack', { ids });
+    const deviceId = await getOrCreateAlertsDeviceId();
+    await this.requestAuthed(baseUrl, 'POST', '/v1/inbox/ack', { ids, deviceId });
     return true;
   }
 

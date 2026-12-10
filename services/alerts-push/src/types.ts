@@ -93,7 +93,6 @@ export interface InboxEventRecord {
   e2ee_envelope: string | null;
   created_at: number;
   expires_at: number | null;
-  acked_at: number | null;
 }
 
 export interface ValidatedRuleInput {

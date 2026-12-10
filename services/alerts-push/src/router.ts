@@ -156,6 +156,9 @@ export async function routeRequest(
           'DELETE FROM rules WHERE profile_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
         ).bind(auth.profileId, auth.profileId, auth.generation),
         env.DB.prepare(
+          'DELETE FROM inbox_event_acks WHERE profile_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+        ).bind(auth.profileId, auth.profileId, auth.generation),
+        env.DB.prepare(
           'DELETE FROM inbox_events WHERE profile_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
         ).bind(auth.profileId, auth.profileId, auth.generation),
         env.DB.prepare(
@@ -166,7 +169,7 @@ export async function routeRequest(
           auth.generation
         )
       ]);
-      const profileDeleted = (batchRes[4]?.meta?.changes ?? 0) > 0;
+      const profileDeleted = (batchRes[5]?.meta?.changes ?? 0) > 0;
       if (!profileDeleted) {
         throw new HttpError(401, 'stale_generation', 'Session invalidated by profile deletion');
       }
@@ -358,10 +361,13 @@ export async function routeRequest(
       const sinceRaw = Number(url.searchParams.get('since') ?? '0');
       const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? sinceRaw : 0;
       const deviceId = url.searchParams.get('deviceId')?.trim() || null;
+      if (!deviceId) {
+        throw new HttpError(400, 'invalid_device_id', 'deviceId is required');
+      }
       const rows = await env.DB.prepare(
-        'SELECT * FROM inbox_events WHERE profile_id = ? AND created_at > ? AND acked_at IS NULL ORDER BY created_at DESC LIMIT 100'
+        'SELECT * FROM inbox_events AS e WHERE e.profile_id = ? AND e.created_at > ? AND NOT EXISTS (SELECT 1 FROM inbox_event_acks AS a WHERE a.profile_id = e.profile_id AND a.event_id = e.event_id AND a.device_id = ?) ORDER BY e.created_at DESC LIMIT 100'
       )
-        .bind(auth.profileId, since)
+        .bind(auth.profileId, since, deviceId)
         .all<InboxEventRecord>();
 
       return reply({
@@ -385,13 +391,17 @@ export async function routeRequest(
     }
 
     if (method === 'POST' && path === '/v1/inbox/ack') {
-      const body = (await readJsonBody(req)) as { ids?: unknown };
+      const body = (await readJsonBody(req)) as { ids?: unknown; deviceId?: unknown };
+      const deviceId = typeof body?.deviceId === 'string' ? body.deviceId.trim() : '';
+      if (!deviceId) {
+        throw new HttpError(400, 'invalid_device_id', 'deviceId is required');
+      }
       const ids = Array.isArray(body?.ids) ? body.ids.filter((id): id is string => typeof id === 'string') : [];
       if (ids.length > 0) {
         const stmts = ids.slice(0, 100).map(id =>
           env.DB.prepare(
-            'UPDATE inbox_events SET acked_at = ? WHERE profile_id = ? AND event_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
-          ).bind(nowMs, auth.profileId, id, auth.profileId, auth.generation)
+            'INSERT INTO inbox_event_acks (profile_id, event_id, device_id, acked_at) SELECT ?, event_id, ?, ? FROM inbox_events WHERE profile_id = ? AND event_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?) ON CONFLICT (profile_id, event_id, device_id) DO NOTHING'
+          ).bind(auth.profileId, deviceId, nowMs, auth.profileId, id, auth.profileId, auth.generation)
         );
         await env.DB.batch(stmts);
       }

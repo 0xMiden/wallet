@@ -368,6 +368,10 @@ describe('alerts API client & triple-gate zero egress', () => {
     expect(await client.snoozeRule(enabledCtx, 'r1', 3600_000)).toBe(true);
     expect(await client.fetchInbox(enabledCtx, 1234.5)).toEqual({ items: [{ id: 'ev1' }], profileId: 'p1' });
     expect(await client.ackInbox(enabledCtx, ['ev1'])).toBe(true);
+    const inboxGetCall = fetchMock.mock.calls.find(([input]) => String(input).includes('/v1/inbox?'));
+    expect(String(inboxGetCall?.[0])).toContain(`deviceId=${encodeURIComponent(d1)}`);
+    const inboxAckCall = fetchMock.mock.calls.find(([input]) => String(input).endsWith('/v1/inbox/ack'));
+    expect(JSON.parse(String(inboxAckCall?.[1]?.body))).toEqual({ ids: ['ev1'], deviceId: d1 });
     expect(await client.unregisterDevice(enabledCtx.remoteConfig, d1, 'ios', enabledCtx.envOverride)).toBe(true);
     expect(await client.decryptInboxEnvelope('bad', { profileId: 'p', deviceId: 'd', eventId: 'e' })).toBeNull();
 

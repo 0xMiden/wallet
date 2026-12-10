@@ -66,11 +66,19 @@ CREATE TABLE inbox_events (
   route           TEXT NOT NULL,
   e2ee_envelope   TEXT,
   created_at      INTEGER NOT NULL,
-  expires_at      INTEGER,
-  acked_at        INTEGER
+  expires_at      INTEGER
 );
 CREATE INDEX inbox_profile_created ON inbox_events (profile_id, created_at DESC);
 CREATE INDEX inbox_expiry ON inbox_events (expires_at);
+
+CREATE TABLE inbox_event_acks (
+  profile_id      TEXT NOT NULL,
+  event_id        TEXT NOT NULL,
+  device_id       TEXT NOT NULL,
+  acked_at        INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, event_id, device_id)
+);
+CREATE INDEX inbox_event_acks_device ON inbox_event_acks (profile_id, device_id, event_id);
 
 CREATE TABLE deliveries (
   delivery_key TEXT PRIMARY KEY,

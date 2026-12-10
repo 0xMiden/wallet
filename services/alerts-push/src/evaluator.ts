@@ -1072,6 +1072,12 @@ export async function evaluateActiveRules(
 
     // Bounded retention sweeps for inbox_events, deliveries, and rate_limits
     await db
+      .prepare(
+        'DELETE FROM inbox_event_acks WHERE (profile_id, event_id) IN (SELECT profile_id, event_id FROM inbox_events WHERE expires_at <= ? LIMIT 200)'
+      )
+      .bind(nowMs)
+      .run();
+    await db
       .prepare('DELETE FROM inbox_events WHERE event_id IN (SELECT event_id FROM inbox_events WHERE expires_at <= ? LIMIT 200)')
       .bind(nowMs)
       .run();

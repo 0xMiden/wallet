@@ -716,6 +716,30 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     });
     expect(decrypted?.route).toBe('/predictions/event/101?action=trade&side=0&alertId=r_pred_frac');
 
+    // Device A acks the event; Device B on the same profile must STILL receive and decrypt its own envelope
+    const missingGetDev = await req('GET', '/v1/inbox', undefined, auth.accessToken);
+    expect(missingGetDev.status).toBe(400);
+    const missingAckDev = await req('POST', '/v1/inbox/ack', { ids: [inbox.json.items[0].id] }, auth.accessToken);
+    expect(missingAckDev.status).toBe(400);
+
+    const ackA = await req(
+      'POST',
+      '/v1/inbox/ack',
+      { ids: [inbox.json.items[0].id], deviceId: 'priv_ios_1' },
+      auth.accessToken
+    );
+    expect(ackA.status).toBe(200);
+    const inboxAfterAckA = await req('GET', '/v1/inbox?deviceId=priv_ios_1', undefined, auth.accessToken);
+    expect(inboxAfterAckA.json.items).toHaveLength(0);
+    const inboxB = await req('GET', '/v1/inbox?deviceId=priv_and_1', undefined, auth.accessToken);
+    expect(inboxB.json.items).toHaveLength(1);
+    const decB = decryptAlertPayloadEnvelope(inboxB.json.items[0].e2eeEnvelope, devAnd.privateKeyBytes, {
+      profileId: auth.profileId,
+      deviceId: 'priv_and_1',
+      eventId: inboxB.json.items[0].id
+    });
+    expect(decB?.route).toBe('/predictions/event/101?action=trade&side=0&alertId=r_pred_frac');
+
     // Rich public market alert forwards specific primaryRoute; perps_fill maps to ALERT_FILL with redacted route
     const devRich = makeDeviceE2eeKeyPair();
     const richToken = 'c'.repeat(64);
@@ -785,5 +809,32 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const richPubApns = apnsCalls.find(c => c.url.includes(richToken) && c.body.ruleId === 'r_rich_pub');
     expect(richPubApns?.body.aps.category).toBe('ALERT_PERPS_MARGIN');
     expect(richPubApns?.body.primaryRoute).toContain('/perps/market/ETH');
+
+    // Expiry retention cleanup sweeps inbox_event_acks alongside expired inbox_events (> 30 days)
+    const expiredEval = await evaluateActiveRules(d1, env, {}, nowMs + 31 * 86_400_000, transports);
+    expect(expiredEval).toBeDefined();
+    expect(
+      (d1.db.prepare('SELECT COUNT(*) AS cnt FROM inbox_event_acks WHERE event_id = ?').get(inbox.json.items[0].id) as any)
+        .cnt
+    ).toBe(0);
+
+    // DELETE /v1/profile removes inbox_event_acks too
+    await req(
+      'POST',
+      '/v1/inbox/ack',
+      { ids: [inboxB.json.items[0].id], deviceId: 'priv_and_1' },
+      auth.accessToken
+    );
+    const inboxAll = await req('GET', '/v1/inbox?deviceId=rich_ios_fill', undefined, auth.accessToken);
+    if (inboxAll.json.items[0]) {
+      await req(
+        'POST',
+        '/v1/inbox/ack',
+        { ids: [inboxAll.json.items[0].id], deviceId: 'rich_ios_fill' },
+        auth.accessToken
+      );
+    }
+    expect((await req('DELETE', '/v1/profile', {}, auth.accessToken)).status).toBe(200);
+    expect((d1.db.prepare('SELECT COUNT(*) AS cnt FROM inbox_event_acks WHERE profile_id = ?').get(auth.profileId) as any).cnt).toBe(0);
   });
 });
