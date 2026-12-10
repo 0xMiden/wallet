@@ -657,7 +657,11 @@ describe('claim-links queue orchestration', () => {
     expect(second).toEqual(first);
     expect(await Repo.transactions.count()).toBe(1);
 
-    await Repo.transactions.update(first.txId, { status: ITransactionStatus.Unconfirmed });
+    const firstRow = await Repo.transactions.get(first.txId);
+    await Repo.transactions.update(first.txId, {
+      status: ITransactionStatus.Unconfirmed,
+      extraInputs: { claimPacketReclaimSlots: firstRow?.extraInputs?.claimPacketReclaimSlots }
+    });
     expect(await queueReclaimRedPacketTransaction(params)).toEqual(first);
     expect(await Repo.transactions.count()).toBe(1);
 
@@ -915,6 +919,7 @@ describe('claim-links queue orchestration', () => {
     });
     expect(plainClaim.txId).toBeTruthy();
 
+    await Repo.transactions.update(dustReclaim.txId, { status: ITransactionStatus.Failed });
     const noDustReclaim = await queueReclaimRedPacketTransaction({
       accountId: SENDER,
       packet: {
@@ -1024,6 +1029,7 @@ describe('claim-links queue orchestration', () => {
       });
       expect(dustClaim.packId).toBeTruthy();
 
+      await Repo.transactions.update(noDustReclaim.txId, { status: ITransactionStatus.Failed });
       const { useWalletStore } = jest.requireMock('lib/store') as { useWalletStore: { getState: jest.Mock } };
       useWalletStore.getState.mockImplementationOnce(() => {
         throw new Error('store unavailable');

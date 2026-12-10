@@ -1,7 +1,7 @@
 /* eslint-disable import/first */
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
@@ -36,7 +36,16 @@ const mockQueueReclaim = jest.fn<Promise<{ txId: string }>, [unknown]>(async () 
 const mockGetClaimPacketSyncHeight = jest.fn<Promise<number>, []>(async () => 250);
 jest.mock('lib/miden/claim-links/queue', () => ({
   getClaimPacketSyncHeight: () => mockGetClaimPacketSyncHeight(),
+  listPendingRedPacketReclaimPackIds: async () => new Set<string>(),
   queueReclaimRedPacketTransaction: (arg: unknown) => mockQueueReclaim(arg)
+}));
+
+let mockNotifyPendingReclaims: (ids: Set<string>) => void;
+jest.mock('lib/dexie-live-query', () => ({
+  subscribeToLiveQuery: (_query: unknown, observer: { next: (ids: Set<string>) => void }) => {
+    mockNotifyPendingReclaims = observer.next;
+    return () => {};
+  }
 }));
 
 const mockBuildShareUrls = jest.fn<string[], [unknown]>(() => ['https://bread.miden.xyz/claim#v=1&p=test']);
@@ -216,6 +225,20 @@ describe('RedPacketsScreen', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets/create');
     fireEvent.click(screen.getByTestId('claim-red-packet-btn'));
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets/claim');
+  });
+
+  it('keeps reclaim disabled while the packet has a pending reclaim', async () => {
+    render(<RedPacketsScreen />);
+    const button = await screen.findByTestId('reclaim-packet-pack-sent-1');
+    expect(button).toBeEnabled();
+
+    act(() => mockNotifyPendingReclaims(new Set(['pack-sent-1'])));
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(mockQueueReclaim).not.toHaveBeenCalled();
+
+    act(() => mockNotifyPendingReclaims(new Set()));
+    expect(button).toBeEnabled();
   });
 
   it('handles missing Vault secrets, offline SDK, reclaim/load errors gracefully', async () => {

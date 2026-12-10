@@ -515,6 +515,22 @@ export async function queueClaimRedPacketTransaction(params: {
   };
 }
 
+function reclaimPacketId(row: ITransaction): string | undefined {
+  const link = row.extraInputs?.claimPacketReclaimSlots?.[0] ?? row.extraInputs?.claimPacketClaim;
+  return link && 'isReclaim' in link && link.isReclaim ? link.packId : undefined;
+}
+
+const pendingRedPacketReclaims = () =>
+  Repo.transactions.where('[status+type]').anyOf([
+    [ITransactionStatus.Queued, 'consume'],
+    [ITransactionStatus.GeneratingTransaction, 'consume'],
+    [ITransactionStatus.Unconfirmed, 'consume']
+  ]);
+
+export async function listPendingRedPacketReclaimPackIds(): Promise<Set<string>> {
+  return new Set((await pendingRedPacketReclaims().toArray()).flatMap(row => reclaimPacketId(row) ?? []));
+}
+
 export async function queueReclaimRedPacketTransaction(params: {
   accountId: string;
   packet: IClaimPacketRecord;
@@ -588,7 +604,16 @@ export async function queueReclaimRedPacketTransaction(params: {
     claimPacketReclaimSlots: reclaimLinks
   };
 
-  await Repo.transactions.add(tx);
+  const existing = await Repo.db.transaction('rw', Repo.transactions, async () => {
+    const pending = await pendingRedPacketReclaims()
+      .filter(row => row.accountId === params.accountId && reclaimPacketId(row) === packet.packId)
+      .first();
+    if (pending) return pending;
+    await Repo.transactions.add(tx);
+  });
+  if (existing) {
+    return { txId: existing.id, noteIds: existing.noteIds ?? (existing.noteId ? [existing.noteId] : []) };
+  }
   await triggerRedPacketTransactionProcessing();
 
   return {

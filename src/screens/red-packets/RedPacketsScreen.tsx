@@ -9,9 +9,14 @@ import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { TokenAmount } from 'components/ui/TokenAmount';
+import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import { buildShareUrlsForSecretBundle } from 'lib/miden/claim-links/lifecycle';
 import { redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
-import { getClaimPacketSyncHeight, queueReclaimRedPacketTransaction } from 'lib/miden/claim-links/queue';
+import {
+  getClaimPacketSyncHeight,
+  listPendingRedPacketReclaimPackIds,
+  queueReclaimRedPacketTransaction
+} from 'lib/miden/claim-links/queue';
 import { syncClaimPacketStatuses } from 'lib/miden/claim-links/recovery';
 import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
 import { withClaimRpcClient } from 'lib/miden/claim-links/transport';
@@ -41,6 +46,7 @@ export const RedPacketsScreen: FC = () => {
   const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [reclaimingId, setReclaimingId] = useState<string | null>(null);
+  const [pendingReclaimIds, setPendingReclaimIds] = useState(() => new Set<string>());
   const [shareModal, setShareModal] = useState<{
     open: boolean;
     urls: string[];
@@ -83,6 +89,15 @@ export const RedPacketsScreen: FC = () => {
   useEffect(() => {
     void refreshPackets();
   }, [refreshPackets]);
+
+  useEffect(
+    () =>
+      subscribeToLiveQuery(listPendingRedPacketReclaimPackIds, {
+        next: setPendingReclaimIds,
+        error: () => console.warn('[RedPacketsScreen] Could not read pending reclaims')
+      }),
+    []
+  );
 
   const handleSharePacket = async (packet: IClaimPacketRecord) => {
     setErrorState(null);
@@ -288,7 +303,7 @@ export const RedPacketsScreen: FC = () => {
                         size="sm"
                         variant={ButtonVariant.Primary}
                         className="flex-1"
-                        disabled={reclaimingId === packet.packId}
+                        disabled={reclaimingId === packet.packId || pendingReclaimIds.has(packet.packId)}
                         data-testid={`reclaim-packet-${packet.packId}`}
                         onClick={() => void handleReclaim(packet)}
                       >
