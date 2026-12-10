@@ -8,7 +8,13 @@ import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, CardButton, Pill, SectionHeader, Sparkline } from 'components/ui';
 import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
 import { buildStarterWatchlistItems, resolveWatchlistEntries, selectPulseMovers } from 'lib/markets/selectors';
-import { formatPriceOrDash, formatSignedDeltaPct, resolveSparklineSeries, venueDotClass } from 'lib/markets/sparkline';
+import {
+  EMPTY_METRIC_DASH,
+  formatPriceOrDash,
+  formatSignedDeltaPct,
+  resolveSparklineSeries,
+  venueDotClass
+} from 'lib/markets/sparkline';
 import type { MarketLensId, SpotMarketRow, WatchlistSnapshot } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import type { PerpsMarket } from 'lib/perps/types';
@@ -96,7 +102,18 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
 
   const featuredPrediction = useMemo(() => {
     if (!predictionsAvailable) return undefined;
-    return [...predictionMarkets].filter(m => !m.settled).sort((a, b) => Number(b.dayNtlVlm) - Number(a.dayNtlVlm))[0];
+    const parseVolume = (raw: string): number => {
+      if (raw.trim() === '') return Number.NEGATIVE_INFINITY;
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+    };
+    return [...predictionMarkets]
+      .filter(m => !m.settled)
+      .sort((a, b) => {
+        const va = parseVolume(a.dayNtlVlm);
+        const vb = parseVolume(b.dayNtlVlm);
+        return va === vb ? 0 : vb > va ? 1 : -1;
+      })[0];
   }, [predictionMarkets, predictionsAvailable]);
 
   const starterItems = useMemo(
@@ -121,15 +138,32 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
     : t('marketsShowAll', { count: resolvedWatchlist.length });
   const liveLabel = t('marketsLiveStatus');
 
-  const featuredDeltaPct = featuredPrediction?.change24hPct ?? 0;
-  const featuredPillTone = featuredDeltaPct >= 0 ? 'positive' : 'negative';
+  const rawFeaturedDelta = featuredPrediction?.change24hPct;
+  const featuredDeltaPct =
+    rawFeaturedDelta === undefined
+      ? 0
+      : typeof rawFeaturedDelta === 'number' && Number.isFinite(rawFeaturedDelta)
+        ? rawFeaturedDelta
+        : undefined;
+  const featuredPillTone = featuredDeltaPct === undefined ? 'neutral' : featuredDeltaPct >= 0 ? 'positive' : 'negative';
   const featuredDeltaText = formatSignedDeltaPct(featuredDeltaPct, 1);
   const featuredYesLabel = featuredPrediction?.sideSpecs[0]?.shortLabel || t('predictionsYes');
   const featuredNoLabel = featuredPrediction?.sideSpecs[1]?.shortLabel || t('predictionsNo');
-  const featuredYesCents = featuredPrediction ? Math.round(Number(featuredPrediction.yesPx) * 100) : 50;
-  const featuredNoCents = featuredPrediction ? Math.round(Number(featuredPrediction.noPx) * 100) : 50;
-  const featuredYesText = t('predictionsYesCents', { label: featuredYesLabel, cents: featuredYesCents });
-  const featuredNoText = t('predictionsNoCents', { label: featuredNoLabel, cents: featuredNoCents });
+  const parseCents = (px: string | undefined): number | null => {
+    if (!px || px.trim() === '') return null;
+    const num = Number(px);
+    return Number.isFinite(num) ? Math.round(num * 100) : null;
+  };
+  const featuredYesCents = featuredPrediction ? parseCents(featuredPrediction.yesPx) : 50;
+  const featuredNoCents = featuredPrediction ? parseCents(featuredPrediction.noPx) : 50;
+  const featuredYesText =
+    featuredYesCents === null
+      ? `${featuredYesLabel} ${EMPTY_METRIC_DASH}`
+      : t('predictionsYesCents', { label: featuredYesLabel, cents: featuredYesCents });
+  const featuredNoText =
+    featuredNoCents === null
+      ? `${featuredNoLabel} ${EMPTY_METRIC_DASH}`
+      : t('predictionsNoCents', { label: featuredNoLabel, cents: featuredNoCents });
 
   return (
     <div data-testid="markets-pulse-view" className={cn(outerPadding, 'grid grid-cols-1 gap-4 lg:grid-cols-12')}>

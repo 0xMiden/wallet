@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
 import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
+import { subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
 import { isExtension } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { WalletStatus } from 'lib/shared/types';
@@ -229,7 +230,7 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
         onChanged.addListener((changes, areaName) => {
           if (areaName !== 'local' || isPredictionsWalletScopeDisallowed()) return;
           const currentKey = usePredictionsStore.getState().prefsScopeKey;
-          if (!currentKey || !(currentKey in changes)) return;
+          if (!currentKey || currentKey === PREDICTIONS_PREFS_STORAGE_KEY || !(currentKey in changes)) return;
           activePrefsMutationSeq += 1;
           const sync = getScopePrefSync(currentKey);
           sync.onChangedSeq += 1;
@@ -453,6 +454,7 @@ export interface PredictionsStoreState {
   hasAnyExposure: boolean;
   totalExposureUsd: number;
   markets: PredictionOutcomeMarket[];
+  marketsApiUrl: string | null;
   questionGroups: PredictionQuestionGroup[];
   settledOutcomes: Record<number, PredictionSettledOutcome>;
   orderBooks: Record<number, PredictionMergedOrderBook>;
@@ -475,7 +477,11 @@ export interface PredictionsStoreState {
   hydrateBurners: (burners: PredictionsBurnerMetadata[]) => void;
   setActiveBurner: (index: number) => void;
   applyBurnerSnapshot: (snapshot: PredictionBurnerAccountSnapshot) => void;
-  applyMarkets: (outcomes: PredictionOutcomeMarket[], groups?: PredictionQuestionGroup[]) => void;
+  applyMarkets: (
+    outcomes: PredictionOutcomeMarket[],
+    groups?: PredictionQuestionGroup[],
+    apiUrl?: string | null
+  ) => void;
   applySettledOutcomes: (settled: Record<number, PredictionSettledOutcome>) => void;
   applyOrderBook: (book: PredictionMergedOrderBook) => void;
   applyCandles: (key: string, bars: CandleBar[]) => void;
@@ -510,6 +516,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     hasAnyExposure: false,
     totalExposureUsd: 0,
     markets: [],
+    marketsApiUrl: null,
     questionGroups: [],
     settledOutcomes: {},
     orderBooks: {},
@@ -529,6 +536,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     async hydratePrefs(scope) {
       if (isPredictionsWalletScopeDisallowed()) return;
       const scopeKey = buildPredictionsPrefsStorageKey(scope?.accountPublicKey, scope?.networkScope);
+      if (scopeKey === PREDICTIONS_PREFS_STORAGE_KEY) return;
       const state = get();
       if (state.prefsHydratedScopeKey === scopeKey && prefsDiskHydratedScopeKey === scopeKey) return;
       if (state.prefsScopeKey !== null && state.prefsScopeKey !== scopeKey) {
@@ -679,12 +687,13 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       });
     },
 
-    applyMarkets(markets, questionGroups) {
+    applyMarkets(markets, questionGroups, apiUrl = null) {
       set(state => {
         const { nextSnapshots, changed } = remarkBurnerSnapshots(state.burnerSnapshots, markets, state.settledOutcomes);
         if (!changed) {
           return {
             markets,
+            marketsApiUrl: apiUrl ?? null,
             questionGroups: questionGroups ?? state.questionGroups
           };
         }
@@ -692,6 +701,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         const rollup = rollupExposure(nextSnapshots);
         return {
           markets,
+          marketsApiUrl: apiUrl ?? null,
           questionGroups: questionGroups ?? state.questionGroups,
           burnerSnapshots: nextSnapshots,
           hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
@@ -818,6 +828,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         activeBurnerIndex: 0,
         burnerSnapshots: {},
         markets: [],
+        marketsApiUrl: null,
         questionGroups: [],
         hasActiveTransfers: false,
         hasAnyExposure: false,
@@ -862,5 +873,11 @@ if (typeof useWalletStore?.subscribe === 'function') {
 onStorageCleared(() => {
   usePredictionsStore.getState().resetOnLock();
 });
+
+if (typeof subscribeEffectiveEndpoints === 'function') {
+  subscribeEffectiveEndpoints(() => {
+    usePredictionsStore.getState().resetOnLock();
+  });
+}
 
 void ensureExtensionStorageListener();

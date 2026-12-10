@@ -1,7 +1,8 @@
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
 import type { SpotMarketRow } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import type { PerpsMarket } from 'lib/perps/types';
@@ -229,5 +230,52 @@ describe('MarketsPulseView', () => {
 
     fireEvent.click(screen.getByTestId('pulse-featured-prediction-open'));
     expect(navigate).toHaveBeenCalledWith('/predictions/event/101');
+  });
+
+  it('safely sorts featured prediction with invalid volumes and avoids 0c/NaNc or negative pill on missing quotes', () => {
+    const markets: PredictionOutcomeMarket[] = [
+      {
+        ...PREDICTIONS[0]!,
+        outcomeId: 201,
+        title: 'Invalid Volume Market',
+        dayNtlVlm: 'invalid',
+        yesPx: '0.70',
+        noPx: '0.30',
+        change24hPct: 4.5,
+        settled: false
+      },
+      {
+        ...PREDICTIONS[0]!,
+        outcomeId: 202,
+        title: 'Blank Quote Market',
+        dayNtlVlm: '500000',
+        yesPx: '',
+        noPx: 'bad',
+        change24hPct: Number.NaN,
+        settled: false
+      }
+    ];
+
+    render(
+      <MarketsPulseView
+        spotRows={SPOT}
+        perpsMarkets={PERPS}
+        predictionMarkets={markets}
+        perpsAvailable
+        predictionsAvailable
+        onSelectLens={jest.fn()}
+      />
+    );
+
+    const card = screen.getByTestId('pulse-featured-prediction');
+    expect(card).toHaveTextContent('Blank Quote Market');
+    expect(screen.getByTestId('pulse-featured-quick-yes')).not.toHaveTextContent('0¢');
+    expect(screen.getByTestId('pulse-featured-quick-yes')).not.toHaveTextContent('NaN');
+    expect(screen.getByTestId('pulse-featured-quick-no')).not.toHaveTextContent('0¢');
+    expect(screen.getByTestId('pulse-featured-quick-no')).not.toHaveTextContent('NaN');
+    expect(screen.getByTestId('pulse-featured-quick-yes')).toHaveTextContent(EMPTY_METRIC_DASH);
+    expect(screen.getByTestId('pulse-featured-quick-no')).toHaveTextContent(EMPTY_METRIC_DASH);
+    const pill = within(screen.getByTestId('pulse-featured-prediction-open')).getByText(EMPTY_METRIC_DASH);
+    expect(pill.className).not.toContain('negative');
   });
 });

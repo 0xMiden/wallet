@@ -293,7 +293,7 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
       try {
         const marketSnapshot = await venueEntry.client.fetchMarkets();
         if (venueEntry.disposed) return;
-        usePredictionsStore.getState().applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups);
+        usePredictionsStore.getState().applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups, apiUrl);
         venueEntry.marketsError = false;
       } catch {
         if (!venueEntry.disposed) {
@@ -309,7 +309,7 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
     })();
     venueEntry.marketsFetchInFlight = run;
     return run;
-  }, [accountPublicKey, publicOnly, venueEntry]);
+  }, [accountPublicKey, apiUrl, publicOnly, venueEntry]);
 
   const refreshSnapshot = useCallback(
     async (burnerIndex?: number, signal?: AbortSignal, options?: { force?: boolean }) => {

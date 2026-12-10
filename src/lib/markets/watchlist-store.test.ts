@@ -1,3 +1,5 @@
+import { renderHook } from '@testing-library/react';
+
 import { rereadStorageCache } from 'lib/miden/front/storage';
 import { clearStorage } from 'lib/miden/reset';
 import {
@@ -11,6 +13,7 @@ import { PREDICTIONS_PREFS_STORAGE_KEY } from 'lib/predictions/config';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
+import { useHydrateMarketsWatchlist } from './use-hydrate-watchlist';
 import {
   buildWatchlistStorageKey,
   MARKETS_WATCHLIST_STORAGE_KEY,
@@ -439,7 +442,8 @@ describe('markets watchlist store', () => {
       )
     );
 
-    expect(mockStorageProvider.get).toHaveBeenCalledTimes(2);
+    // 1 primary read + 1 legacy read + 1 atomic in-turn merge read shared across all 20 callers.
+    expect(mockStorageProvider.get).toHaveBeenCalledTimes(3);
     expect(mockStorageProvider.set).toHaveBeenCalledTimes(1);
     expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['predictions:101']);
   });
@@ -855,6 +859,10 @@ describe('markets watchlist store', () => {
         expect(store.getState().items.map(i => i.key)).toEqual(['spot:keep-me']);
         expect((disk[failScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(false);
 
+        extStorage.local.get.mockImplementationOnce((keys: string[]) =>
+          Promise.resolve({ [keys[0]!]: disk[failScope] })
+        );
+        extStorage.local.get.mockRejectedValueOnce(new Error('legacy still down'));
         await store.getState().toggleWatchlist('perps', 'POST_FAIL');
         expect((disk[failScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(false);
 
@@ -921,6 +929,184 @@ describe('markets watchlist store', () => {
       releaseAttached();
       await abortedHydrate;
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  it('retries failed legacy prediction migration automatically on useHydrateMarketsWatchlist remount and toggleWatchlist', async () => {
+    const net = getEffectiveNetworkName();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-f59-hook' } as never });
+    const hookScope = buildWatchlistStorageKey('acct-f59-hook', net);
+    const hookLegacyKey = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f59-hook:${net}`;
+    await getStorageProvider().set({
+      [hookLegacyKey]: { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [701] }
+    });
+
+    mockStorageProvider.get.mockImplementationOnce(async () => ({}));
+    mockStorageProvider.get.mockRejectedValueOnce(new Error('legacy down'));
+
+    const hookView1 = renderHook(() => useHydrateMarketsWatchlist());
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(useMarketsWatchlistStore.getState().hydrated).toBe(true);
+    expect(useMarketsWatchlistStore.getState().legacyMigrationPending).toBe(true);
+    expect(useMarketsWatchlistStore.getState().items).toEqual([]);
+    hookView1.unmount();
+
+    // Remounting useHydrateMarketsWatchlist retries migration once legacy storage recovers.
+    const hookView2 = renderHook(() => useHydrateMarketsWatchlist());
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(useMarketsWatchlistStore.getState().legacyMigrationPending).toBe(false);
+    expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['predictions:701']);
+    const persisted = await getStorageProvider().get([hookScope]);
+    expect((persisted[hookScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(true);
+    hookView2.unmount();
+
+    // Also verifies toggleWatchlist retries pending legacy migration after a transient failure once legacy recovers.
+    useMarketsWatchlistStore.getState().resetPrefs();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-f59-mut' } as never });
+    const mutScope = buildWatchlistStorageKey('acct-f59-mut', net);
+    const mutLegacyKey = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f59-mut:${net}`;
+    await getStorageProvider().set({
+      [mutLegacyKey]: { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [709] }
+    });
+    mockStorageProvider.get.mockImplementationOnce(async () => ({}));
+    mockStorageProvider.get.mockRejectedValueOnce(new Error('legacy down before mutator'));
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-f59-mut', networkScope: net });
+    expect(useMarketsWatchlistStore.getState().legacyMigrationPending).toBe(true);
+    expect(await useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'BTC')).toBe(true);
+    expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['perps:BTC', 'predictions:709']);
+    const persistedMut = await getStorageProvider().get([mutScope]);
+    expect((persistedMut[mutScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(true);
+  });
+
+  it('guards legacy migration cross-tab resurrection/clobber, echo pending flags, and retries failed listener attach', async () => {
+    let extListener:
+      | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+      | null = null;
+    let releaseTurnLock: (() => void) | null = null;
+    let holdNextTurn = false;
+    const attachOutcomes: boolean[] = [false, true];
+    const disk: Record<string, unknown> = {};
+
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/miden/front/storage', () => ({
+        fetchFromStorage: jest.fn(async (key: string) => (key in disk ? disk[key] : null)),
+        inStorageTurn: jest.fn(async (_key: string, fn: () => Promise<void>) => {
+          if (holdNextTurn) {
+            holdNextTurn = false;
+            await new Promise<void>(resolve => {
+              releaseTurnLock = resolve;
+            });
+          }
+          await fn();
+        }),
+        onStorageChanged: jest.fn((_key: string, cb: (val: unknown) => void) => {
+          extListener = (changes, area) => {
+            if (area === 'local' && _key in changes) cb(changes[_key]!.newValue);
+          };
+          const outcome = attachOutcomes.length > 0 ? attachOutcomes.shift()! : true;
+          return Object.assign(() => undefined, { attached: Promise.resolve(outcome) });
+        }),
+        putToStorage: jest.fn(async (key: string, val: unknown) => {
+          disk[key] = val;
+        }),
+        registerStorageReread: jest.fn()
+      }));
+
+      const { useMarketsWatchlistStore: isoStore } = await import('./watchlist-store');
+      const { useWalletStore: isoWallet } = await import('lib/store');
+      const { WalletStatus: WS } = await import('lib/shared/types');
+      const frontStorage = await import('lib/miden/front/storage');
+      const fetchMock = frontStorage.fetchFromStorage as jest.Mock;
+      const onChangedMock = frontStorage.onStorageChanged as jest.Mock;
+      const net = getEffectiveNetworkName();
+
+      // 1. Failed attach allows next hydrate to re-subscribe.
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-retry-attach' } as never });
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-retry-attach', networkScope: net });
+      expect(onChangedMock).toHaveBeenCalledTimes(1);
+      isoStore.setState({ hydrated: false });
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-retry-attach', networkScope: net });
+      expect(onChangedMock).toHaveBeenCalledTimes(2);
+
+      // 2. onStorageChanged with migratedPredictions: false (or omitted / undefined) leaves legacyMigrationPending retryable.
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f59-echo-pending' } as never });
+      const pendingScope = `markets_watchlist_v1:acct-f59-echo-pending:${net}`;
+      const pendingLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f59-echo-pending:${net}`;
+      disk[pendingScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: false };
+      disk[pendingLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [702] };
+      fetchMock.mockRejectedValueOnce(new Error('initial fail'));
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f59-echo-pending', networkScope: net });
+      expect(extListener).not.toBeNull();
+      extListener!(
+        { [pendingScope]: { newValue: { version: 1, items: [], recentSearches: [], migratedPredictions: false } } },
+        'local'
+      );
+      expect(isoStore.getState().hydrated).toBe(true);
+      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f59-echo-pending', networkScope: net });
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:702']);
+      expect(isoStore.getState().legacyMigrationPending).toBe(false);
+
+      // Same retryability when storage removal (newValue === undefined) resets sync.
+      extListener!({ [pendingScope]: { newValue: undefined } }, 'local');
+      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+
+      // 3. Concurrent cross-tab confirmation while hydrate is suspended on legacy read must NOT resurrect unstarred legacy items.
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f59-no-resurrect' } as never });
+      const resScope = `markets_watchlist_v1:acct-f59-no-resurrect:${net}`;
+      const resLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f59-no-resurrect:${net}`;
+      disk[resLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [404] };
+      let releaseLegacy!: (val: unknown) => void;
+      fetchMock.mockImplementationOnce(async () => null);
+      fetchMock.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            releaseLegacy = resolve;
+          })
+      );
+      const resHydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-f59-no-resurrect', networkScope: net });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      extListener!(
+        { [resScope]: { newValue: { version: 1, items: [], recentSearches: [], migratedPredictions: true } } },
+        'local'
+      );
+      releaseLegacy(disk[resLegacy]);
+      await resHydrate;
+      expect(isoStore.getState().items).toEqual([]);
+
+      // 4. Delayed echo (migratedPredictions: false) + cross-tab disk write while hydrate's persistSnapshot waits on inStorageTurn.
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f59-turn-merge' } as never });
+      const mergeScope = `markets_watchlist_v1:acct-f59-turn-merge:${net}`;
+      const mergeLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f59-turn-merge:${net}`;
+      disk[mergeScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: false };
+      disk[mergeLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [505] };
+      holdNextTurn = true;
+      const mergeHydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-f59-turn-merge', networkScope: net });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(releaseTurnLock).not.toBeNull();
+      extListener!(
+        { [mergeScope]: { newValue: { version: 1, items: [], recentSearches: [], migratedPredictions: false } } },
+        'local'
+      );
+      disk[mergeScope] = {
+        version: 1,
+        items: [{ key: 'spot:cross', kind: 'spot', id: 'cross', addedAt: 99 }],
+        recentSearches: ['cross-search'],
+        migratedPredictions: false
+      };
+      releaseTurnLock!();
+      await mergeHydrate;
+      const persistedMerged = disk[mergeScope] as {
+        items: Array<{ key: string }>;
+        recentSearches: string[];
+        migratedPredictions?: boolean;
+      };
+      expect(persistedMerged.migratedPredictions).toBe(true);
+      expect(persistedMerged.items.map(i => i.key)).toEqual(['spot:cross', 'predictions:505']);
+      expect(persistedMerged.recentSearches).toEqual(['cross-search']);
     });
   });
 });

@@ -88,14 +88,18 @@ export function useEnsurePublicMarketQuotes({
   const walletStatus = useWalletStore(s => s.status);
   const { canOpenPerps } = usePerpsAvailability({ load: false });
   const { canOpenPredictions } = usePredictionsAvailability({ load: false });
-  const hasPerpsMarkets = usePerpsStore(s => s.markets.length > 0);
-  const hasPredictionsMarkets = usePredictionsStore(s => s.markets.length > 0);
+  const perpsCfg = selectPerpsConfig(bridgeConfig);
+  const perpsApiUrl = perpsCfg ? (perpsCfg.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL) : '';
+  const predictionsCfg = selectPredictionsConfig(bridgeConfig);
+  const predictionsApiUrl = predictionsCfg ? (predictionsCfg.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL) : '';
+  const hasPerpsMarkets = usePerpsStore(s => s.markets.length > 0 && s.marketsApiUrl === perpsApiUrl);
+  const hasPredictionsMarkets = usePredictionsStore(s => s.markets.length > 0 && s.marketsApiUrl === predictionsApiUrl);
 
   useEffect(() => {
     if (walletStatus !== WalletStatus.Ready || !needsPerps || !canOpenPerps || hasPerpsMarkets) return undefined;
-    const cfg = selectPerpsConfig(bridgeConfig);
+    const cfg = perpsCfg;
     if (!cfg) return undefined;
-    const apiUrl = cfg.apiUrl ?? PERPS_DEFAULT_MAINNET_API_URL;
+    const apiUrl = perpsApiUrl;
     if (inFlightPublicPerpsKeys.has(apiUrl)) return undefined;
     inFlightPublicPerpsKeys.add(apiUrl);
     const infoClient = buildPerpsInfoClient({ apiUrl });
@@ -120,7 +124,7 @@ export function useEnsurePublicMarketQuotes({
           apiUrlMismatch
         });
         if (stillCanOpen && currentUrl === apiUrl && markets.length > 0) {
-          usePerpsStore.getState().applyMarkets(markets);
+          usePerpsStore.getState().applyMarkets(markets, apiUrl);
         }
       })
       .catch(() => undefined)
@@ -128,16 +132,16 @@ export function useEnsurePublicMarketQuotes({
         inFlightPublicPerpsKeys.delete(apiUrl);
       });
     return undefined;
-  }, [bridgeConfig, canOpenPerps, hasPerpsMarkets, needsPerps, walletStatus]);
+  }, [bridgeConfig, canOpenPerps, hasPerpsMarkets, needsPerps, perpsApiUrl, perpsCfg, walletStatus]);
 
   useEffect(() => {
     if (walletStatus !== WalletStatus.Ready || !needsPredictions || !canOpenPredictions || hasPredictionsMarkets) {
       return undefined;
     }
-    const cfg = selectPredictionsConfig(bridgeConfig);
+    const cfg = predictionsCfg;
     if (!cfg) return undefined;
     const venueId = cfg.venue ?? 'hyperliquid-hip4';
-    const apiUrl = cfg.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL;
+    const apiUrl = predictionsApiUrl;
     const wsUrl = cfg.wsBaseUrl ?? PREDICTIONS_DEFAULT_MAINNET_WS_URL;
     const key = `${venueId}|${apiUrl}`;
     if (inFlightPublicPredictionsKeys.has(key)) return undefined;
@@ -172,7 +176,7 @@ export function useEnsurePublicMarketQuotes({
           ? `${currentCfg.venue ?? 'hyperliquid-hip4'}|${currentCfg.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL}`
           : '';
         if (stillCanOpen && currentKey === key && snap.outcomes.length > 0) {
-          usePredictionsStore.getState().applyMarkets(snap.outcomes, snap.groups);
+          usePredictionsStore.getState().applyMarkets(snap.outcomes, snap.groups, apiUrl);
         }
       })
       .catch(() => undefined)
@@ -181,7 +185,15 @@ export function useEnsurePublicMarketQuotes({
         inFlightPublicPredictionsKeys.delete(key);
       });
     return undefined;
-  }, [bridgeConfig, canOpenPredictions, hasPredictionsMarkets, needsPredictions, walletStatus]);
+  }, [
+    bridgeConfig,
+    canOpenPredictions,
+    hasPredictionsMarkets,
+    needsPredictions,
+    predictionsApiUrl,
+    predictionsCfg,
+    walletStatus
+  ]);
 }
 
 /**

@@ -415,7 +415,7 @@ export function usePredictionsExposureBootstrap(
                 latestPost.hydratedAccountPublicKey === accountPublicKey &&
                 latestPost.hydratedApiUrl === apiUrl
               ) {
-                latestPost.applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups);
+                latestPost.applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups, apiUrl);
 
                 // Re-resolve holdings whose settlement requires market-derived scalar bounds (or settled flag).
                 const marketById = new Map(marketSnapshot.outcomes.map(m => [m.outcomeId, m]));

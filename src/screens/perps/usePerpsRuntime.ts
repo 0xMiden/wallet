@@ -257,13 +257,13 @@ function usePerpsRuntimeInternal({
     try {
       const { markets } = await infoClient.fetchMetaAndAssetCtxs();
       if (isStale()) return;
-      usePerpsStore.getState().applyMarkets(markets);
+      usePerpsStore.getState().applyMarkets(markets, apiUrl);
       setMarketsError(false);
     } catch {
       if (isStale()) return;
       setMarketsError(usePerpsStore.getState().markets.length === 0);
     }
-  }, [accountPublicKey, infoClient, publicOnly]);
+  }, [accountPublicKey, apiUrl, infoClient, publicOnly]);
 
   useEffect(() => {
     if (!infoClient || (!accountPublicKey && !publicOnly)) {

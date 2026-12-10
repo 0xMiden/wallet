@@ -653,4 +653,38 @@ describe('markets privacy & public quote hooks', () => {
     expect(usePredictionsStore.getState().markets).toEqual([]);
     predMismatchView.unmount();
   });
+
+  it('re-fetches public Perps and Predictions quotes when config apiUrl changes even while hydratedApiUrl is null', async () => {
+    const { selectPerpsConfig, selectPredictionsConfig } = jest.requireMock('lib/remote-config/values') as {
+      selectPerpsConfig: jest.Mock;
+      selectPredictionsConfig: jest.Mock;
+    };
+
+    mockFetchPerpsMarkets
+      .mockResolvedValueOnce({ markets: [{ coin: 'BTC', markPx: '90000' }] })
+      .mockResolvedValueOnce({ markets: [{ coin: 'ETH', markPx: '3500' }] });
+    mockFetchPredMarkets
+      .mockResolvedValueOnce({ outcomes: [{ outcomeId: 1, title: 'Old Outcome' }], groups: [] })
+      .mockResolvedValueOnce({ outcomes: [{ outcomeId: 2, title: 'New Outcome' }], groups: [] });
+
+    const { rerender } = renderHook(() => useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true }));
+    await waitFor(() => expect(usePerpsStore.getState().markets.map(m => m.coin)).toEqual(['BTC']));
+    await waitFor(() => expect(usePredictionsStore.getState().markets.map(m => m.outcomeId)).toEqual([1]));
+    expect(usePerpsStore.getState().hydratedApiUrl).toBeNull();
+    expect(usePredictionsStore.getState().hydratedApiUrl).toBeNull();
+
+    mockBridgeSnapshot = createDefaultBridgeSnapshot();
+    selectPerpsConfig.mockReturnValue({ apiUrl: 'https://perps-b.example' });
+    selectPredictionsConfig.mockReturnValue({
+      venue: 'hyperliquid-hip4',
+      apiUrl: 'https://pred-b.example',
+      wsBaseUrl: 'wss://pred-b.example/ws'
+    });
+    rerender();
+
+    await waitFor(() => expect(usePerpsStore.getState().markets.map(m => m.coin)).toEqual(['ETH']));
+    await waitFor(() => expect(usePredictionsStore.getState().markets.map(m => m.outcomeId)).toEqual([2]));
+    expect(mockFetchPerpsMarkets).toHaveBeenCalledTimes(2);
+    expect(mockFetchPredMarkets).toHaveBeenCalledTimes(2);
+  });
 });

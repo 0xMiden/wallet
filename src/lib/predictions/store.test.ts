@@ -905,4 +905,88 @@ describe('Predictions Zustand store', () => {
       expect(deferredExtStorage.onChanged.addListener).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('rejects unscoped PREDICTIONS_PREFS_STORAGE_KEY hydration/onChanged and clears markets on endpoint switch', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const endpointListenerRef: { current: (() => void) | null } = { current: null };
+      const extListenerRef: {
+        current:
+          | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+          | null;
+      } = { current: null };
+      const disk: Record<string, unknown> = {
+        predictions_prefs_v1: {
+          proMode: true,
+          slippageBps: 333,
+          builderFeeConsentedBps: 11,
+          acceptedTermsVersion: 'v-legacy-unscoped',
+          hasRestoredBurners: true
+        }
+      };
+      const extStorage = {
+        local: {
+          get: jest.fn(async (keys: string[]) => {
+            const out: Record<string, unknown> = {};
+            for (const k of keys) if (k in disk) out[k] = disk[k];
+            return out;
+          }),
+          set: jest.fn(async () => undefined),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(
+            (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+              extListenerRef.current = fn;
+            }
+          ),
+          removeListener: jest.fn()
+        }
+      };
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => extStorage.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: extStorage,
+          runtime: { id: 'ext-pred-f61', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+      jest.doMock('lib/miden-chain/effective-endpoints', () => ({
+        ...jest.requireActual('lib/miden-chain/effective-endpoints'),
+        subscribeEffectiveEndpoints: jest.fn((fn: () => void) => {
+          endpointListenerRef.current = fn;
+          return () => {
+            endpointListenerRef.current = null;
+          };
+        })
+      }));
+
+      const { usePredictionsStore: isoPred } = await import('./store');
+      await isoPred.getState().hydratePrefs();
+      await isoPred.getState().hydratePrefs({ accountPublicKey: null });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(extStorage.local.get).not.toHaveBeenCalled();
+      expect(isoPred.getState().prefsScopeKey).toBeNull();
+      expect(isoPred.getState().prefsHydratedScopeKey).toBeNull();
+      expect(isoPred.getState().acceptedTermsVersion).toBeUndefined();
+
+      expect(extListenerRef.current).not.toBeNull();
+      extListenerRef.current!({ predictions_prefs_v1: { newValue: { acceptedTermsVersion: 'v-bad' } } }, 'local');
+      isoPred.setState({ prefsScopeKey: 'predictions_prefs_v1' });
+      extListenerRef.current!({ predictions_prefs_v1: { newValue: { acceptedTermsVersion: 'v-bad' } } }, 'local');
+      expect(isoPred.getState().acceptedTermsVersion).toBeUndefined();
+
+      isoPred.getState().applyMarkets([{ outcomeId: 101 } as never], [], 'https://pred-a.example');
+      expect(isoPred.getState().marketsApiUrl).toBe('https://pred-a.example');
+      expect(endpointListenerRef.current).not.toBeNull();
+      endpointListenerRef.current!();
+      expect(isoPred.getState().markets).toEqual([]);
+      expect(isoPred.getState().marketsApiUrl).toBeNull();
+    });
+  });
 });

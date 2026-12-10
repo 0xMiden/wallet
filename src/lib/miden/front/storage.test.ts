@@ -372,6 +372,22 @@ describe('storage utilities', () => {
 
       expect(callback).not.toHaveBeenCalled();
     });
+
+    it('resolves attached to true on success and false when extension listener attachment throws', async () => {
+      const okSub = onStorageChanged('my-key', jest.fn());
+      await expect(okSub.attached).resolves.toBe(true);
+
+      mockStorage.onChanged.addListener.mockImplementationOnce(() => {
+        throw new Error('listener attach failed');
+      });
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const failSub = onStorageChanged('my-key', jest.fn());
+        await expect(failSub.attached).resolves.toBe(false);
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
   });
 
   describe('inStorageTurn', () => {

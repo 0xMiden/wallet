@@ -4006,3 +4006,54 @@ it('clears lastQueryKeyRef when leaving /swap so returning to the same query at 
   expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
   expect(screen.getByTestId('sa-request-amount')).toBeEmptyDOMElement();
 });
+
+it('preserves saved Command swap draft when mounted off /swap even if location.search has swap query params', async () => {
+  mockRealNavigator = true;
+  mockPathname = '/markets';
+  mockSearch = '?to=faucet-C';
+  mockSwapQuoteResult = { loading: false, quote: quoteAt('2', 5n, {}, { slippageBps: 50 }) };
+  const scope = { accountId: 'pk-1', network: 'testnet', rpcUrl: 'rpc' };
+
+  function SeededOffSwapMount() {
+    const drafts = useCommandDrafts();
+    const [seeded, setSeeded] = React.useState(false);
+    if (!seeded) {
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            drafts.writeDraft('swap', {
+              engine: 'swap',
+              payTokenId: 'faucet-A',
+              receiveTokenId: 'faucet-B',
+              payAmount: '10',
+              expirySeconds: '120',
+              slippageBps: 50,
+              autoAccept: true,
+              autoReview: true
+            });
+            setSeeded(true);
+          }}
+        >
+          Seed
+        </button>
+      );
+    }
+    return <SwapFlow />;
+  }
+
+  render(
+    <CommandDraftProvider scope={scope}>
+      <FlowPresentationProvider value="command">
+        <SeededOffSwapMount />
+      </FlowPresentationProvider>
+    </CommandDraftProvider>
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Seed' }));
+  await screen.findByTestId('rs-back');
+  fireEvent.click(screen.getByTestId('rs-back'));
+  await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('BBB');
+  expect(screen.getByTestId('sa-offer-amount')).toHaveTextContent('10');
+});

@@ -15,14 +15,15 @@ export function useHydrateMarketsWatchlist(explicitAccountPublicKey?: string | n
   const accountPublicKey = explicitAccountPublicKey ?? storeAccountPublicKey;
   const networkScope = useSyncExternalStore(subscribeEffectiveEndpoints, getEffectiveNetworkName);
   const hydrated = useMarketsWatchlistStore(s => s.hydrated);
+  const legacyMigrationPending = useMarketsWatchlistStore(s => s.legacyMigrationPending);
   const storageKey = useMarketsWatchlistStore(s => s.storageKey);
   const hydrate = useMarketsWatchlistStore(s => s.hydrate);
 
   useEffect(() => {
     if (walletStatus !== WalletStatus.Ready || !accountPublicKey) return;
     const expectedKey = buildWatchlistStorageKey(accountPublicKey, networkScope);
-    if (!hydrated || storageKey !== expectedKey) {
+    if (!hydrated || legacyMigrationPending || storageKey !== expectedKey) {
       void hydrate({ accountPublicKey, networkScope });
     }
-  }, [accountPublicKey, hydrate, hydrated, networkScope, storageKey, walletStatus]);
+  }, [accountPublicKey, hydrate, hydrated, legacyMigrationPending, networkScope, storageKey, walletStatus]);
 }

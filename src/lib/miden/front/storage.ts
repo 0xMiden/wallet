@@ -81,7 +81,7 @@ export function usePassiveStorage<T = any>(key: string, fallback?: T): [T, Dispa
  * attaching has failed (logged), so a read issued after it hears every change committed after that read; off the
  * extension the key is re-read on this document's own wipes and there is no `attached`.
  */
-export type StorageChangeSubscription = (() => void) & { attached?: Promise<void> };
+export type StorageChangeSubscription = (() => void) & { attached?: Promise<boolean | void> };
 
 export function onStorageChanged<T = any>(key: string, callback: (newValue: T) => void): StorageChangeSubscription {
   // Off the extension, no storage-change event fires in this document: reset.ts announces its own
@@ -105,7 +105,7 @@ export function onStorageChanged<T = any>(key: string, callback: (newValue: T) =
 
   const attached = import('webextension-polyfill')
     .then(browserModule => {
-      if (cancelled) return;
+      if (cancelled) return false;
       const browser = browserModule.default;
       const handleChanged = (changes: Record<string, { newValue?: unknown; oldValue?: unknown }>, areaName: string) => {
         if (areaName === 'local' && key in changes) {
@@ -115,8 +115,12 @@ export function onStorageChanged<T = any>(key: string, callback: (newValue: T) =
 
       browser.storage.onChanged.addListener(handleChanged);
       unsubscribe = () => browser.storage.onChanged.removeListener(handleChanged);
+      return true;
     })
-    .catch(error => console.warn(`[storage] not listening for changes to ${key}:`, error));
+    .catch(error => {
+      console.warn(`[storage] not listening for changes to ${key}:`, error);
+      return false;
+    });
 
   const stop = () => {
     cancelled = true;

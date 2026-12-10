@@ -790,4 +790,120 @@ describe('usePerpsStore', () => {
       getSpy.mockRestore();
     }
   });
+
+  it('resets prefs and clears queued dirty writes on Ready->Idle and account->null transitions, clears runtime on storageCleared, and resets markets on endpoint change', async () => {
+    await jest.isolateModulesAsync(async () => {
+      let endpointListener: (() => void) | null = null;
+      let extListener:
+        | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+        | null = null;
+      let releaseGet: ((val: Record<string, unknown>) => void) | null = null;
+      let holdNextGet = false;
+      const disk: Record<string, unknown> = {};
+
+      const mockExt = {
+        local: {
+          get: jest.fn((keys: string[]) => {
+            if (holdNextGet) {
+              holdNextGet = false;
+              return new Promise<Record<string, unknown>>(resolve => {
+                releaseGet = resolve;
+              });
+            }
+            const out: Record<string, unknown> = {};
+            for (const k of keys) if (k in disk) out[k] = disk[k];
+            return Promise.resolve(out);
+          }),
+          set: jest.fn(async (items: Record<string, unknown>) => {
+            Object.assign(disk, items);
+          }),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(
+            (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+              extListener = fn;
+            }
+          ),
+          removeListener: jest.fn()
+        }
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => mockExt.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: mockExt,
+          runtime: { id: 'ext-perps-f60', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+      jest.doMock('lib/miden-chain/effective-endpoints', () => ({
+        ...jest.requireActual('lib/miden-chain/effective-endpoints'),
+        subscribeEffectiveEndpoints: jest.fn((fn: () => void) => {
+          endpointListener = fn;
+          return () => {
+            endpointListener = null;
+          };
+        })
+      }));
+
+      const { usePerpsStore: isoStore } = await import('./store');
+      const { useWalletStore: isoWallet } = await import('lib/store');
+      const { storageCleared: isoStorageCleared } = await import('lib/storage-cleared');
+
+      // 1. Pre-hydration write interrupted by Ready->Idle (with currentAccount kept) resets prefs & clears dirty state.
+      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-idle' } as never });
+      holdNextGet = true;
+      isoStore.getState().setProMode(true);
+      await Promise.resolve();
+      isoWallet.setState({ status: WalletStatus.Idle, currentAccount: { publicKey: 'acct-idle' } as never });
+      expect(isoStore.getState().proMode).toBe(false);
+      expect(isoStore.getState().prefsHydrated).toBe(false);
+
+      releaseGet!({});
+      await new Promise(resolve => setTimeout(resolve, 0));
+      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-idle' } as never });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(extListener).not.toBeNull();
+      extListener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: { proMode: true, slippageBps: 70 } } }, 'local');
+      expect(isoStore.getState().proMode).toBe(true);
+
+      // Next setter must not resurrect aborted dirty patch after currentAccount -> null.
+      isoStore.getState().resetPrefs();
+      holdNextGet = true;
+      isoStore.getState().setProMode(true);
+      await Promise.resolve();
+      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: null });
+      expect(isoStore.getState().proMode).toBe(false);
+      releaseGet!({});
+      await new Promise(resolve => setTimeout(resolve, 0));
+      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-restored' } as never });
+      isoStore.getState().setSlippageBps(85);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect((disk[PERPS_PREFS_STORAGE_KEY] as { proMode?: boolean }).proMode).toBe(false);
+
+      // 2. storageCleared clears markets, burners, loaded, and prefs; endpoint override resets marketsApiUrl.
+      isoStore.getState().hydrateBurners([{ index: 0, address: B0, alias: 'Main', createdAt: 1 }]);
+      isoStore.getState().applyBurnerSnapshot(makeSnapshot(0, B0, '10'));
+      isoStore.getState().applyMarkets([{ coin: 'BTC', markPx: '95000' } as never], 'https://perps-a.example');
+      expect(isoStore.getState().marketsApiUrl).toBe('https://perps-a.example');
+      isoStorageCleared();
+      expect(isoStore.getState().markets).toEqual([]);
+      expect(isoStore.getState().marketsApiUrl).toBeNull();
+      expect(isoStore.getState().burners).toEqual([]);
+      expect(isoStore.getState().loaded).toBe(false);
+
+      isoStore.getState().applyMarkets([{ coin: 'ETH', markPx: '3200' } as never], 'https://perps-b.example');
+      expect(endpointListener).not.toBeNull();
+      endpointListener!();
+      expect(isoStore.getState().markets).toEqual([]);
+      expect(isoStore.getState().marketsApiUrl).toBeNull();
+    });
+  });
 });
