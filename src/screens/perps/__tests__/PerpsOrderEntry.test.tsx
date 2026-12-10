@@ -1162,7 +1162,10 @@ describe('PerpsOrderEntry', () => {
       fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
       fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
       await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledTimes(1));
+      const refreshSignal: AbortSignal = mockRefreshSnapshot.mock.calls[0]?.[1];
+      expect(refreshSignal.aborted).toBe(false);
       vRef.unmount();
+      expect(refreshSignal.aborted).toBe(true);
       await act(async () => {
         resolveRefresh();
         await Promise.resolve();
