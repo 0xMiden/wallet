@@ -273,12 +273,23 @@ jest.mock('lib/mobile/haptics', () => ({
 }));
 
 jest.mock('components/PageHeader', () => ({
-  PageHeader: ({ title, onBack, className }: { title: string; onBack: () => void; className?: string }) => (
+  PageHeader: ({
+    title,
+    onBack,
+    className,
+    actions
+  }: {
+    title: string;
+    onBack: () => void;
+    className?: string;
+    actions?: React.ReactNode;
+  }) => (
     <div data-testid="nav-header" className={className}>
       <span data-testid="nav-title">{title}</span>
       <button data-testid="nav-back" onClick={onBack}>
         back
       </button>
+      {actions}
     </div>
   )
 }));
