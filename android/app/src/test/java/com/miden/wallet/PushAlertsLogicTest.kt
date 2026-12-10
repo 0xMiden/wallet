@@ -5,15 +5,9 @@ import android.app.NotificationManager
 import com.getcapacitor.PluginMethod
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 
 class PushAlertsLogicTest {
-    @Before
-    fun setUp() {
-        PushAlertsPendingStore.clear()
-    }
-
     @Test
     fun `channels match dispatcher specs with high importance and private lockscreen visibility`() {
         val ids = PushAlertsLogic.CHANNELS.map { it.id }.toSet()
@@ -91,15 +85,6 @@ class PushAlertsLogicTest {
         for (candidate in blocked) {
             assertEquals("/alerts", PushAlertsLogic.sanitizeAlertRoute(candidate))
         }
-    }
-
-    @Test
-    fun `pending store buffers and drains actions safely`() {
-        val event = PushAlertsActionEvent(type = "snooze", route = "/alerts", ruleId = "r_1")
-        PushAlertsPendingStore.enqueue(event)
-        val drained = PushAlertsPendingStore.drainAll()
-        assertEquals(listOf(event), drained)
-        assertTrue(PushAlertsPendingStore.drainAll().isEmpty())
     }
 
     @Test

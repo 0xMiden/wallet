@@ -36,7 +36,7 @@ class PushAlertsNotifierTest {
     @Before
     fun setUp() {
         app = RuntimeEnvironment.getApplication()
-        PushAlertsPendingStore.clear(app)
+        PushAlertsPendingStore.drainAll(app)
     }
 
     @Test
@@ -246,11 +246,19 @@ class PushAlertsNotifierTest {
             drainExecutor()
 
             for (id in 1..20) submit("live_$id")
+            var explicitlyDrained: Int? = null
+            bridge.execute {
+                plugin.consumePendingAction(object : PluginCall(handler, "PushAlerts", "drain", "consumePendingAction", JSObject()) {
+                    override fun resolve(data: JSObject) {
+                        explicitlyDrained = data.optJSONArray("actions")?.length()
+                    }
+                })
+            }
             drainExecutor()
 
             assertEquals(emptyList<String>(), first)
             assertEquals(listOf("during_reset") + (1..20).map { "live_$it" }, next)
-            assertTrue(PushAlertsPendingStore.drainAll(app).isEmpty())
+            assertEquals(0, explicitlyDrained)
 
             bridge.execute { removeListeners() }
             drainExecutor()
