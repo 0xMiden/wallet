@@ -616,6 +616,58 @@ describe('claim-links queue orchestration', () => {
     });
   });
 
+  it('does not expose uncommitted slots as claimable while waiting for the sender', async () => {
+    const payload = claimPayload();
+    const first = { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: false, isSpent: false };
+    const second = { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: false, isSpent: false };
+    const pending = new Map([
+      [first.noteId, first],
+      [second.noteId, second]
+    ]);
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(pending).mockResolvedValueOnce(pending);
+
+    expect(await inspectClaimPacketAvailability(payload)).toEqual({
+      state: 'unavailable',
+      remainingSlots: 0,
+      totalSlots: 2
+    });
+    await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload })).rejects.toThrow(
+      ClaimPacketStatusUnavailableError
+    );
+    expect(await Repo.transactions.count()).toBe(0);
+    expect(mockIntercomRequest).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: WalletMessageType.StageEphemeralClaimSecretRequest })
+    );
+
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
+      new Map([
+        [first.noteId, first],
+        [second.noteId, { ...second, isCommitted: true }]
+      ])
+    );
+    expect(await queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload })).toMatchObject({ slotIndex: 1 });
+  });
+
+  it('returns the same reclaim for overlapping requests and lets a failed reclaim be attempted again', async () => {
+    const params = { accountId: SENDER, packet: CREATED_WIRE_RESULT.packetRecord, currentBlockHeight: 200 };
+    const [first, second] = await Promise.all([
+      queueReclaimRedPacketTransaction(params),
+      queueReclaimRedPacketTransaction(params)
+    ]);
+    expect(second).toEqual(first);
+    expect(await Repo.transactions.count()).toBe(1);
+
+    await Repo.transactions.update(first.txId, { status: ITransactionStatus.Unconfirmed });
+    expect(await queueReclaimRedPacketTransaction(params)).toEqual(first);
+    expect(await Repo.transactions.count()).toBe(1);
+
+    await Repo.transactions.update(first.txId, { status: ITransactionStatus.Failed });
+    const retried = await queueReclaimRedPacketTransaction(params);
+    expect(retried.txId).not.toBe(first.txId);
+    expect(retried.noteIds).toEqual(first.noteIds);
+    expect(await Repo.transactions.count()).toBe(2);
+  });
+
   it('queues sender reclaim transaction without needing Vault secret', async () => {
     const created = await queueCreateRedPacketTransaction({
       accountId: SENDER,
