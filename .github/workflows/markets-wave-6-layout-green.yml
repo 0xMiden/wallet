@@ -1,0 +1,59 @@
+name: Verify the actual bottom-nav telemetry assertion
+run-name: Verify the actual bottom-nav telemetry assertion 7082c84c3895633dd65506042db284683d3c5c21
+on:
+  push:
+    branches: [ci/markets-w6-egress-bottom-nav-20261211]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  markets-visual:
+    name: markets-visual
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out frozen Markets source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 7082c84c3895633dd65506042db284683d3c5c21
+          persist-credentials: false
+      - name: Verify frozen Markets source
+        run: test "$(git rev-parse HEAD)" = "7082c84c3895633dd65506042db284683d3c5c21"
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+      - name: Verify the exact independent egress checker with synthetic envelopes
+        run: |
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const cp = require('node:child_process');
+          const ts = require('typescript');
+          const {expect} = require('expect');
+          const path = 'playwright/telemetry/telemetry-egress.spec.ts';
+          function loadAssertion(source) {
+            const start = source.indexOf('function assertFeatureDiscoveryProps(');
+            const end = source.indexOf('function assertNoSentinels(', start);
+            assert.ok(start >= 0 && end > start);
+            const {outputText} = ts.transpileModule(source.slice(start, end), {});
+            return new Function('expect', outputText + '\nreturn assertFeatureDiscoveryProps;')(expect);
+          }
+          const before = loadAssertion(cp.execFileSync('git', ['show', '80fbe7d22884b1324888b5e238f2dbe8d278f511:' + path], {encoding:'utf8'}));
+          const after = loadAssertion(fs.readFileSync(path, 'utf8'));
+          const envelope = {feature:'markets',entryPoint:'bottom_nav',discoveryAction:'selected',network:'testnet',surface:'full_page'};
+          for (const feature of ['overview','markets','explore','me']) assert.doesNotThrow(() => after({...envelope,feature}));
+          for (const feature of ['perps','predictions']) {
+            assert.doesNotThrow(() => before({...envelope,feature}));
+            assert.throws(() => after({...envelope,feature}), /toContain/);
+          }
+          assert.doesNotThrow(() => after({...envelope,entryPoint:'home_actions',feature:'send'}));
+          assert.doesNotThrow(() => after({...envelope,entryPoint:'receive_tile',feature:'funding'}));
+          console.log('Verified four wallet tabs, rejected two nested market features, and preserved both other entry points.');
+          JS
