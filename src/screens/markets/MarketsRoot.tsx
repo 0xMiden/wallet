@@ -118,6 +118,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
   );
 
   // Sync explicit route lenses on mount/revisit and publish active route lens override for PageRouter PerpsRuntimeProvider
+  const routeLensOverrideCleared = routeLensOverride === null;
   useLayoutEffect(() => {
     if (!tabActive || initialLens === undefined) {
       lastInitialLensRef.current = undefined;
@@ -135,7 +136,16 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       publishedLens = initialLens;
     }
     publishRouteLens(publishedLens, searchActive, tabActive);
-  }, [activeLens, availableIds, initialLens, publishRouteLens, searchActive, setStoredLens, tabActive]);
+  }, [
+    activeLens,
+    availableIds,
+    initialLens,
+    publishRouteLens,
+    routeLensOverrideCleared,
+    searchActive,
+    setStoredLens,
+    tabActive
+  ]);
 
   useEffect(() => {
     if (!routePath) return undefined;
@@ -271,9 +281,18 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
     tabActive &&
     !searchActive &&
     activeLens === 'perps' &&
-    (routeLensOverride?.pathname === routePath
+    (routeLensOverride !== null && routeLensOverride.pathname === routePath
       ? routeLensOverride.lens !== 'perps'
       : routePath !== '/markets/perps' && routePath !== '/perps');
+
+  const hasMountedPerpsPaneRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!perpsAvailable) {
+      hasMountedPerpsPaneRef.current = false;
+    } else if (activeLens === 'perps' && !searchActive && !awaitingPerpsProviderSync) {
+      hasMountedPerpsPaneRef.current = true;
+    }
+  }, [activeLens, awaitingPerpsProviderSync, perpsAvailable, searchActive]);
 
   const perpsPane = useMemo(() => <PerpsRoot />, []);
   const predictionsPane = useMemo(() => <PredictionsRoot />, []);
@@ -300,7 +319,11 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       }
     ];
     if (perpsAvailable) {
-      list.push({ id: 'perps', render: () => (awaitingPerpsProviderSync ? null : perpsPane) });
+      list.push({
+        id: 'perps',
+        active: !awaitingPerpsProviderSync,
+        render: () => (hasMountedPerpsPaneRef.current || !awaitingPerpsProviderSync ? perpsPane : null)
+      });
     }
     if (predictionsAvailable) {
       list.push({ id: 'predictions', render: () => predictionsPane });

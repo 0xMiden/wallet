@@ -88,13 +88,24 @@ jest.mock('lib/markets/selectors', () => {
 });
 
 let mockPerpsRootRenderCount = 0;
+let mockPerpsRootMountCount = 0;
+let mockPerpsRootUnmountCount = 0;
 let mockPredictionsRootRenderCount = 0;
-let mockOnPerpsRootRender: (() => void) | null = null;
+let mockOnPerpsRootRender: ((pageActive: boolean) => void) | null = null;
 
 jest.mock('screens/perps/PerpsRoot', () => ({
   PerpsRoot: () => {
+    const { useEffect } = jest.requireActual<typeof import('react')>('react');
+    const { usePageActive } = jest.requireActual<typeof import('app/layouts/page-active')>('app/layouts/page-active');
+    const active = usePageActive();
     mockPerpsRootRenderCount += 1;
-    mockOnPerpsRootRender?.();
+    mockOnPerpsRootRender?.(active);
+    useEffect(() => {
+      mockPerpsRootMountCount += 1;
+      return () => {
+        mockPerpsRootUnmountCount += 1;
+      };
+    }, []);
     return <div data-testid="mock-perps-root" />;
   }
 }));
@@ -127,6 +138,8 @@ describe('MarketsRoot', () => {
   beforeEach(() => {
     mockSearchCalls.mockClear();
     mockPerpsRootRenderCount = 0;
+    mockPerpsRootMountCount = 0;
+    mockPerpsRootUnmountCount = 0;
     mockPredictionsRootRenderCount = 0;
     mockOnPerpsRootRender = null;
     useMarketsWatchlistStore.setState({
@@ -454,5 +467,80 @@ describe('MarketsRoot', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
     cmdView.unmount();
+  });
+
+  it('re-syncs routeLensOverride after store resetOnLock/resetPrefs and avoids unmounting PerpsRoot on TabLayout revisits', () => {
+    mockCatalog.perpsAvailable = true;
+    mockCatalog.predictionsAvailable = true;
+
+    const { rerender, unmount } = render(
+      <TabActiveContext.Provider value={true}>
+        <MarketsRoot routePath="/markets" />
+      </TabActiveContext.Provider>
+    );
+
+    fireEvent.click(screen.getByTestId('markets-lens-perps'));
+    expect(mockPerpsRootMountCount).toBe(1);
+    expect(mockPerpsRootUnmountCount).toBe(0);
+    expect(screen.getByTestId('mock-perps-root')).toBeInTheDocument();
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().resetOnLock();
+    });
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
+    expect(screen.getByTestId('mock-perps-root')).toBeInTheDocument();
+    expect(mockPerpsRootUnmountCount).toBe(0);
+
+    act(() => {
+      useMarketsWatchlistStore.getState().resetPrefs();
+    });
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
+    expect(mockPerpsRootUnmountCount).toBe(0);
+
+    rerender(
+      <TabActiveContext.Provider value={false}>
+        <MarketsRoot routePath="/markets" />
+      </TabActiveContext.Provider>
+    );
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toBeNull();
+    expect(mockPerpsRootUnmountCount).toBe(0);
+
+    const seenActiveFrames: Array<{
+      active: boolean;
+      override: ReturnType<typeof useMarketsWatchlistStore.getState>['routeLensOverride'];
+    }> = [];
+    mockOnPerpsRootRender = active => {
+      seenActiveFrames.push({
+        active,
+        override: useMarketsWatchlistStore.getState().routeLensOverride
+      });
+    };
+    rerender(
+      <TabActiveContext.Provider value={true}>
+        <MarketsRoot routePath="/markets" />
+      </TabActiveContext.Provider>
+    );
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
+    expect(seenActiveFrames.at(-1)?.active).toBe(true);
+    expect(seenActiveFrames.filter(f => f.active).every(f => f.override?.lens === 'perps')).toBe(true);
+    expect(mockPerpsRootMountCount).toBe(1);
+    expect(mockPerpsRootUnmountCount).toBe(0);
+    mockOnPerpsRootRender = null;
+    unmount();
+
+    // Non-Perps lens on /markets/perps also recovers its routeLensOverride after external resetOnLock.
+    const perpsRouteView = render(
+      <TabActiveContext.Provider value={true}>
+        <MarketsRoot initialLens="perps" routePath="/markets/perps" />
+      </TabActiveContext.Provider>
+    );
+    fireEvent.click(screen.getByTestId('markets-lens-spot'));
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets/perps', lens: 'spot' });
+    act(() => {
+      useMarketsWatchlistStore.getState().resetOnLock();
+    });
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets/perps', lens: 'spot' });
+    perpsRouteView.unmount();
   });
 });

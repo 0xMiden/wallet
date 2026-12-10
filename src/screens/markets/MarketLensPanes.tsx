@@ -9,6 +9,7 @@ import { cn } from 'lib/ui/util';
 
 export interface MarketLensPaneDescriptor {
   id: MarketLensId;
+  active?: boolean;
   render: () => ReactNode;
 }
 
@@ -194,7 +195,7 @@ export const MarketLensPanes: FC<{
           <LensPane
             key={pane.id}
             id={pane.id}
-            active={Boolean(isCurrent && parentActive)}
+            active={Boolean(isCurrent && parentActive && (pane.active ?? true))}
             inert={!isCurrent}
             node={renderedRef.current[pane.id]}
           />
