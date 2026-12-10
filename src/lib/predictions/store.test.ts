@@ -2870,6 +2870,13 @@ describe('Predictions Zustand store', () => {
         expect(disk[k]).toBeUndefined();
         expect(isoPred.getState().acceptedTermsVersion).toBeUndefined();
 
+        isoPred.getState().resetOnLock();
+        const confirmedPrefs = { acceptedTermsVersion: 'v-confirmed-before-hydration', slippageBps: 555 };
+        extListener!({ [k]: { newValue: confirmedPrefs } }, 'local');
+        storageMock.local.get.mockRejectedValueOnce(new Error('storage unavailable'));
+        await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f10-echo', networkScope: 'mainnet' });
+        expect(isoPred.getState()).toMatchObject({ ...confirmedPrefs, prefsHydratedScopeKey: k });
+
         disk[k] = { acceptedTermsVersion: 'v-remote', slippageBps: 100, watchlist: [40] };
         extListener!({ [k]: { newValue: disk[k] } }, 'local');
         queueNextGetCount = 3;
