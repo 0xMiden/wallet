@@ -21,7 +21,12 @@ import { hapticError, hapticMedium, hapticSuccess } from 'lib/mobile/haptics';
 import { isDesktop } from 'lib/platform';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectRewardsConfig } from 'lib/remote-config/values';
-import { rewardsEngine } from 'lib/rewards/engine';
+import {
+  isDispatchedQuestClaimReserved,
+  readRewardsAccountIdentity,
+  rewardsEngine,
+  subscribeDispatchedQuestClaims
+} from 'lib/rewards/engine';
 import { questClaimKey } from 'lib/rewards/quests';
 import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
 import { formatRewardsTierLabel, REWARDS_TIER_BY_ID } from 'lib/rewards/tiers';
@@ -60,6 +65,15 @@ function normalizeTab(tab?: string): RewardsTab {
   return tab && VALID_TABS.has(tab as RewardsTab) ? (tab as RewardsTab) : 'overview';
 }
 
+interface QueuedQuestClaim {
+  token: number;
+  claimKey: string;
+  origin: { x: number; y: number };
+  eligibilityGeneration: number;
+  tabSession: number;
+  dispatched: boolean;
+}
+
 export interface RewardsRootProps {
   initialTab?: string;
 }
@@ -94,6 +108,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
 
   const [tab, setTab] = useState<RewardsTab>(() => normalizeTab(initialTab));
   const [claimingKeys, setClaimingKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [, setDispatchedClaimVersion] = useState(0);
   const [claimFeedback, setClaimFeedback] = useState<{ tone: 'positive' | 'negative'; text: string } | null>(null);
   const [bursts, setBursts] = useState<QuestCelebrationBurst[]>([]);
   const [recentlyClaimedKeys, setRecentlyClaimedKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -114,6 +129,13 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   const mountedRef = useRef(true);
   const seqRef = useRef(0);
   const claimQueueRef = useRef<Promise<void> | null>(null);
+  const tabRef = useRef(tab);
+  const tabSessionRef = useRef(0);
+  const eligibilityGenerationRef = useRef(0);
+  const rewardsEligibleRef = useRef(isMainnet);
+  const localClaimTokenRef = useRef(0);
+  const localClaimOwnersRef = useRef<Map<string, number>>(new Map());
+  const queuedClaimsRef = useRef<Map<number, QueuedQuestClaim>>(new Map());
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const liveAnnouncement = lastClaimAnnouncement
     ? privacyHidden
@@ -149,19 +171,99 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
     [clearTimer]
   );
 
+  const releaseLocalClaim = useCallback((claimKey: string, token: number) => {
+    if (localClaimOwnersRef.current.get(claimKey) !== token) return;
+    localClaimOwnersRef.current.delete(claimKey);
+    queuedClaimsRef.current.delete(token);
+    if (!mountedRef.current) return;
+    setClaimingKeys(prev => {
+      if (!prev.has(claimKey)) return prev;
+      const next = new Set(prev);
+      next.delete(claimKey);
+      return next;
+    });
+  }, []);
+
+  const abandonUndispatchedClaims = useCallback(() => {
+    const pending = [...queuedClaimsRef.current.entries()];
+    const released: string[] = [];
+    for (const [token, entry] of pending) {
+      if (entry.dispatched) continue;
+      if (localClaimOwnersRef.current.get(entry.claimKey) !== token) continue;
+      localClaimOwnersRef.current.delete(entry.claimKey);
+      queuedClaimsRef.current.delete(token);
+      released.push(entry.claimKey);
+    }
+    if (released.length === 0 || !mountedRef.current) return;
+    setClaimingKeys(prev => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const claimKey of released) {
+        if (next.delete(claimKey)) changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const claimCanCommit = useCallback((entry: QueuedQuestClaim) => {
+    return (
+      mountedRef.current &&
+      rewardsEligibleRef.current &&
+      eligibilityGenerationRef.current === entry.eligibilityGeneration &&
+      localClaimOwnersRef.current.get(entry.claimKey) === entry.token
+    );
+  }, []);
+
+  const clearBurstTimers = useCallback(() => {
+    for (const key of [...timersRef.current.keys()]) {
+      if (key.startsWith('burst:')) clearTimer(key);
+    }
+  }, [clearTimer]);
+
+  const syncRewardsTab = useCallback(
+    (nextTab: RewardsTab) => {
+      if (tabRef.current === nextTab) return;
+      tabRef.current = nextTab;
+      tabSessionRef.current += 1;
+      // Clear viewport-anchored bursts so particles never orphan across unrelated tab layouts.
+      clearBurstTimers();
+      setBursts([]);
+      setTab(nextTab);
+    },
+    [clearBurstTimers]
+  );
+
   useEffect(() => {
     mountedRef.current = true;
     const timers = timersRef.current;
     return () => {
       mountedRef.current = false;
+      claimQueueRef.current = null;
+      abandonUndispatchedClaims();
       for (const id of timers.values()) clearTimeout(id);
       timers.clear();
     };
-  }, []);
+  }, [abandonUndispatchedClaims]);
 
   useEffect(() => {
-    setTab(normalizeTab(initialTab));
-  }, [initialTab]);
+    if (rewardsEligibleRef.current === isMainnet) return;
+    rewardsEligibleRef.current = isMainnet;
+    eligibilityGenerationRef.current += 1;
+    claimQueueRef.current = null;
+    abandonUndispatchedClaims();
+  }, [isMainnet, abandonUndispatchedClaims]);
+
+  useEffect(() => {
+    syncRewardsTab(normalizeTab(initialTab));
+  }, [initialTab, syncRewardsTab]);
+
+  useEffect(
+    () =>
+      subscribeDispatchedQuestClaims(() => {
+        setDispatchedClaimVersion(version => version + 1);
+      }),
+    []
+  );
 
   useEffect(() => {
     if (!isHydrated) {
@@ -190,38 +292,30 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
 
   const handleTabChange = useCallback(
     (nextTab: RewardsTab) => {
-      // Clear viewport-anchored bursts so particles never orphan across unrelated tab layouts.
-      for (const key of [...timersRef.current.keys()]) {
-        if (key.startsWith('burst:')) clearTimer(key);
-      }
-      setBursts([]);
-      setTab(nextTab);
+      syncRewardsTab(nextTab);
       navigate(nextTab === 'overview' ? '/rewards' : `/rewards/${nextTab}`, HistoryAction.Replace);
     },
-    [clearTimer]
+    [syncRewardsTab]
   );
 
   const runClaimQuest = useCallback(
-    async (claimKey: string, triggerEl?: HTMLElement | null) => {
-      const origin = computeSafeBurstOrigin(triggerEl ?? null);
-      const before = useRewardsStore.getState();
-      const prevTierId = before.state?.tierId ?? 'starter';
-      const prevEffectiveFeeTierId = selectEffectiveFeeTierId(before);
-      const prevShieldsHeld = before.state?.streak.shieldsHeld ?? 0;
-      const prevTotalPoints = before.state?.totalPoints ?? 0;
-      const matchedQuest =
-        before.quests.find(q => questClaimKey(q) === claimKey) ?? quests.find(q => questClaimKey(q) === claimKey);
-
-      setClaimingKeys(prev => {
-        const next = new Set(prev);
-        next.add(claimKey);
-        return next;
-      });
-      setClaimFeedback(null);
-
+    async (entry: QueuedQuestClaim) => {
+      const { claimKey, origin, token } = entry;
       try {
+        if (!claimCanCommit(entry)) return;
+        entry.dispatched = true;
+        setClaimFeedback(null);
+
+        const before = useRewardsStore.getState();
+        const prevTierId = before.state?.tierId ?? 'starter';
+        const prevEffectiveFeeTierId = selectEffectiveFeeTierId(before);
+        const prevShieldsHeld = before.state?.streak.shieldsHeld ?? 0;
+        const prevTotalPoints = before.state?.totalPoints ?? 0;
+        const matchedQuest =
+          before.quests.find(q => questClaimKey(q) === claimKey) ?? quests.find(q => questClaimKey(q) === claimKey);
+
         const ok = await rewardsEngine.claimQuest(claimKey);
-        if (!mountedRef.current) return;
+        if (!claimCanCommit(entry)) return;
 
         if (!ok) {
           void hapticError();
@@ -256,7 +350,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         scheduleTimer(
           'hold-clear',
           () => setRecentlyClaimedKeys(new Set()),
-          tab === 'overview' ? OVERVIEW_HOLD_MS : QUESTS_SHEEN_MS
+          tabRef.current === 'overview' ? OVERVIEW_HOLD_MS : QUESTS_SHEEN_MS
         );
 
         if (pointsAwarded > 0) {
@@ -267,7 +361,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         setHeroCelebrating(true);
         scheduleTimer('hero-sheen', () => setHeroCelebrating(false), HERO_SHEEN_MS);
 
-        if (!reduceMotion) {
+        if (!reduceMotion && tabSessionRef.current === entry.tabSession) {
           const burstId = ++seqRef.current;
           const burst: QuestCelebrationBurst = {
             id: burstId,
@@ -313,38 +407,67 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         const tierLabel = formatRewardsTierLabel(nextTierId, t);
         setLastClaimAnnouncement({ pointsAwarded, tierLabel, upgradedTier });
       } catch {
-        if (!mountedRef.current) return;
+        if (!claimCanCommit(entry)) return;
         void hapticError();
         setClaimFeedback({ tone: 'negative', text: t('rewardsQuestClaimFailed') });
       } finally {
-        if (mountedRef.current) {
-          setClaimingKeys(prev => {
-            const next = new Set(prev);
-            next.delete(claimKey);
-            return next;
-          });
-        }
+        releaseLocalClaim(claimKey, token);
       }
     },
-    [clearTimer, isMainnet, quests, reduceMotion, scheduleTimer, t, tab]
+    [claimCanCommit, clearTimer, isMainnet, quests, reduceMotion, releaseLocalClaim, scheduleTimer, t]
   );
 
   const handleClaimQuest = useCallback(
-    async (claimKey: string, triggerEl?: HTMLElement | null) => {
-      const queuedClaim = claimQueueRef.current
-        ? claimQueueRef.current.then(() => runClaimQuest(claimKey, triggerEl))
-        : runClaimQuest(claimKey, triggerEl);
-      const queueEntry = queuedClaim.then(
+    (claimKey: string, triggerEl?: HTMLElement | null) => {
+      const accountIdentity = readRewardsAccountIdentity();
+      if (isDispatchedQuestClaimReserved(accountIdentity, claimKey)) return;
+      if (localClaimOwnersRef.current.has(claimKey)) return;
+      if (!rewardsEligibleRef.current) return;
+
+      const token = ++localClaimTokenRef.current;
+      const entry: QueuedQuestClaim = {
+        token,
+        claimKey,
+        origin: computeSafeBurstOrigin(triggerEl ?? null),
+        eligibilityGeneration: eligibilityGenerationRef.current,
+        tabSession: tabSessionRef.current,
+        dispatched: false
+      };
+      localClaimOwnersRef.current.set(claimKey, token);
+      queuedClaimsRef.current.set(token, entry);
+      setClaimingKeys(prev => {
+        if (prev.has(claimKey)) return prev;
+        const next = new Set(prev);
+        next.add(claimKey);
+        return next;
+      });
+
+      const previousTail = claimQueueRef.current;
+      const settled = (async () => {
+        if (previousTail) {
+          try {
+            await previousTail;
+          } catch {
+            // A rejected earlier claim must not keep this generation's tail stuck.
+          }
+        }
+        const current = queuedClaimsRef.current.get(token);
+        if (!current || localClaimOwnersRef.current.get(claimKey) !== token) return;
+        if (!claimCanCommit(current)) {
+          releaseLocalClaim(claimKey, token);
+          return;
+        }
+        await runClaimQuest(current);
+      })().then(
         () => undefined,
         () => undefined
       );
-      claimQueueRef.current = queueEntry;
-      void queueEntry.then(() => {
-        if (claimQueueRef.current === queueEntry) claimQueueRef.current = null;
+      claimQueueRef.current = settled;
+      void settled.then(() => {
+        if (claimQueueRef.current === settled) claimQueueRef.current = null;
       });
-      await queuedClaim;
     },
-    [runClaimQuest]
+    [claimCanCommit, releaseLocalClaim, runClaimQuest]
   );
 
   const handleDismissRecap = useCallback(() => {
@@ -352,6 +475,15 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
     setDismissedRecapId(unseenArchive.seasonId);
     void setPrefs({ lastSeenRecapSeasonId: unseenArchive.seasonId });
   }, [unseenArchive, setPrefs]);
+
+  const accountIdentity = readRewardsAccountIdentity();
+  const visibleClaimingKeys = new Set(claimingKeys);
+  for (const quest of quests) {
+    const claimKey = questClaimKey(quest);
+    if (isDispatchedQuestClaimReserved(accountIdentity, claimKey)) {
+      visibleClaimingKeys.add(claimKey);
+    }
+  }
 
   const claimableCount = quests.filter(q => q.completed && !q.claimed).length;
 
@@ -478,7 +610,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
               pending={pending}
               privacyHidden={privacyHidden}
               isMainnet={isMainnet}
-              claimingKeys={claimingKeys}
+              claimingKeys={visibleClaimingKeys}
               recentlyClaimedKeys={recentlyClaimedKeys}
               heroCelebrating={heroCelebrating}
               sessionDeltaPoints={sessionDeltaPoints}
@@ -493,7 +625,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
             <RewardsQuestsTab
               quests={quests}
               weekEndsInMs={state?.streak.weekEndsInMs ?? 0}
-              claimingKeys={claimingKeys}
+              claimingKeys={visibleClaimingKeys}
               recentlyClaimedKeys={recentlyClaimedKeys}
               onClaimQuest={(claimKey, el) => void handleClaimQuest(claimKey, el)}
             />

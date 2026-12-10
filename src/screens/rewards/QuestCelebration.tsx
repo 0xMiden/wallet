@@ -151,6 +151,8 @@ export const QuestCelebrationPortal: React.FC<QuestCelebrationPortalProps> = ({ 
             key={burst.id}
             data-testid={`rewards-quest-burst-${burst.questId}`}
             data-celebration-id={String(burst.id)}
+            data-origin-x={burst.origin.x}
+            data-origin-y={burst.origin.y}
             data-tier-up={burst.upgradedTier ? 'true' : 'false'}
           >
             <div className="fixed left-0 top-0" style={{ transform: `translate3d(${cx}px, ${cy}px, 0)` }}>

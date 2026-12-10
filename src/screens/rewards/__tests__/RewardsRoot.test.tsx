@@ -21,6 +21,20 @@ import { drawSeasonShareCard } from '../SeasonShareCard';
 
 const mockRefresh = jest.fn(async () => {});
 const mockClaimQuest = jest.fn(async (_k: string) => true);
+const mockQuestClaimGate = {
+  accounts: ['acct-main'] as string[],
+  entries: new Map<string, { token: number; accountIdentity: string }>(),
+  listeners: new Set<() => void>(),
+  nextToken: 0
+};
+
+function notifyMockQuestClaims(): void {
+  for (const listener of [...mockQuestClaimGate.listeners]) listener();
+}
+
+function mockRewardsAccountIdentity(accounts: readonly string[]): string {
+  return JSON.stringify([...accounts].sort());
+}
 
 let mockNetworkId = 'mainnet';
 let mockCommandMode = false;
@@ -67,9 +81,38 @@ jest.mock('app/pages/MyBadges', () => ({
 }));
 
 jest.mock('lib/rewards/engine', () => ({
+  readRewardsAccountIdentity: () => mockRewardsAccountIdentity(mockQuestClaimGate.accounts),
+  isDispatchedQuestClaimReserved: (accountIdentity: string, questKey: string) =>
+    mockQuestClaimGate.entries.has(`${accountIdentity}\n${questKey}`),
+  subscribeDispatchedQuestClaims: (listener: () => void) => {
+    mockQuestClaimGate.listeners.add(listener);
+    return () => {
+      mockQuestClaimGate.listeners.delete(listener);
+    };
+  },
   rewardsEngine: {
     refresh: () => mockRefresh(),
-    claimQuest: (k: string) => mockClaimQuest(k)
+    claimQuest: (questKey: string) => {
+      const accountIdentity = mockRewardsAccountIdentity(mockQuestClaimGate.accounts);
+      const mapKey = `${accountIdentity}\n${questKey}`;
+      if (mockQuestClaimGate.entries.has(mapKey)) return Promise.resolve(false);
+      const token = ++mockQuestClaimGate.nextToken;
+      mockQuestClaimGate.entries.set(mapKey, { token, accountIdentity });
+      notifyMockQuestClaims();
+      const release = () => {
+        const current = mockQuestClaimGate.entries.get(mapKey);
+        if (current && current.token === token) {
+          mockQuestClaimGate.entries.delete(mapKey);
+          notifyMockQuestClaims();
+        }
+      };
+      try {
+        return Promise.resolve(mockClaimQuest(questKey)).finally(release);
+      } catch (err) {
+        release();
+        return Promise.reject(err);
+      }
+    }
   }
 }));
 
@@ -265,6 +308,12 @@ function makeQuests(): RewardsQuestProgress[] {
   ];
 }
 
+function claimableQuests(): RewardsQuestProgress[] {
+  return makeQuests().map(quest =>
+    quest.id === 'wk-send-1' ? { ...quest, completed: true, claimed: false, current: 1 } : quest
+  );
+}
+
 function seedStore(
   opts: {
     hydrated?: boolean;
@@ -315,8 +364,12 @@ beforeEach(() => {
   mockPredictionsMaxBps = 0;
   mockObsidianOmitsBuilder = false;
   mockRewardsEnabled = true;
+  mockQuestClaimGate.accounts = ['acct-main'];
+  mockQuestClaimGate.entries.clear();
+  mockQuestClaimGate.listeners.clear();
   Element.prototype.scrollIntoView = jest.fn();
   jest.clearAllMocks();
+  mockClaimQuest.mockImplementation(async () => true);
 });
 
 describe('RewardsRoot & satellite components', () => {
@@ -620,9 +673,270 @@ describe('RewardsRoot & satellite components', () => {
 
     await act(async () => {
       resolveFirst(true);
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
     expect(mockClaimQuest.mock.calls.filter(([key]) => key === '2026-W42:wk-send-1')).toHaveLength(1);
+    expect(screen.queryByText('rewardsQuestClaimFailed')).not.toBeInTheDocument();
+  });
+
+  it('detaches a queued claim when eligibility changes and lets a fresh claim run first', async () => {
+    seedStore({ quests: claimableQuests() });
+    let resolveA!: (ok: boolean) => void;
+    let resolveC!: (ok: boolean) => void;
+    mockClaimQuest.mockImplementation((key: string) => {
+      if (key === 'season-1:pioneer-first-swap') {
+        return new Promise<boolean>(resolve => {
+          resolveA = resolve;
+        });
+      }
+      if (key === 'season-1:eco-arcade') {
+        return new Promise<boolean>(resolve => {
+          resolveC = resolve;
+        });
+      }
+      return Promise.resolve(true);
+    });
+
+    const { rerender } = render(<RewardsRoot />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+    const queuedClaim = screen.getByTestId('rewards-claim-quest-wk-send-1');
+    fireEvent.click(queuedClaim);
+    fireEvent.click(queuedClaim);
+
+    mockRewardsEnabled = false;
+    rerender(<RewardsRoot />);
+    mockRewardsEnabled = true;
+    rerender(<RewardsRoot />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-eco-arcade'));
+
+    expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual([
+      'season-1:pioneer-first-swap',
+      'season-1:eco-arcade'
+    ]);
+
+    await act(async () => {
+      resolveA(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual([
+      'season-1:pioneer-first-swap',
+      'season-1:eco-arcade'
+    ]);
+    expect(screen.queryByText('rewardsQuestClaimFailed')).not.toBeInTheDocument();
+    expect(screen.getByTestId('rewards-claim-quest-eco-arcade')).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-eco-arcade'));
+    expect(mockClaimQuest.mock.calls.filter(([key]) => key === 'season-1:eco-arcade')).toHaveLength(1);
+
+    await act(async () => {
+      resolveC(true);
+    });
+  });
+
+  it('does not start a second write while a dispatched claim is still reserved', async () => {
+    seedStore({ quests: claimableQuests() });
+    let resolveB!: (ok: boolean) => void;
+    mockClaimQuest.mockImplementation((key: string) => {
+      if (key === '2026-W42:wk-send-1') {
+        return new Promise<boolean>(resolve => {
+          resolveB = resolve;
+        });
+      }
+      return Promise.resolve(true);
+    });
+
+    const { rerender } = render(<RewardsRoot />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-wk-send-1'));
+    expect(mockClaimQuest).toHaveBeenCalledTimes(1);
+
+    mockRewardsEnabled = false;
+    rerender(<RewardsRoot />);
+    mockRewardsEnabled = true;
+    rerender(<RewardsRoot />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-wk-send-1'));
+
+    expect(mockClaimQuest).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('rewardsQuestClaimFailed')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveB(true);
+    });
+    expect(mockClaimQuest).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not dispatch a queued claim after Rewards unmounts', async () => {
+    seedStore({ quests: claimableQuests() });
+    let resolveA!: (ok: boolean) => void;
+    mockClaimQuest.mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          resolveA = resolve;
+        })
+    );
+
+    const { unmount } = render(<RewardsRoot />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-wk-send-1'));
+    expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual(['season-1:pioneer-first-swap']);
+
+    unmount();
+    await act(async () => {
+      resolveA(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual(['season-1:pioneer-first-swap']);
+  });
+
+  it('keeps the burst origin captured when the claim was queued', async () => {
+    seedStore({ quests: claimableQuests() });
+    let resolveA!: (ok: boolean) => void;
+    mockClaimQuest.mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          resolveA = resolve;
+        })
+    );
+    render(<RewardsRoot />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+
+    const clickRect = {
+      x: 40,
+      y: 80,
+      left: 40,
+      top: 80,
+      right: 140,
+      bottom: 120,
+      width: 100,
+      height: 40,
+      toJSON() {
+        return {};
+      }
+    } as DOMRect;
+    const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(clickRect);
+    try {
+      fireEvent.click(screen.getByTestId('rewards-claim-quest-wk-send-1'));
+      rectSpy.mockReturnValue({
+        ...clickRect,
+        x: 300,
+        y: 400,
+        left: 300,
+        top: 400,
+        right: 310,
+        bottom: 410,
+        width: 10,
+        height: 10
+      });
+      await act(async () => {
+        resolveA(true);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const burst = screen.getByTestId('rewards-quest-burst-wk-send-1');
+      expect(burst).toHaveAttribute('data-origin-x', '90');
+      expect(burst).toHaveAttribute('data-origin-y', '100');
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it('clears an active burst on tab changes without dropping a queued claim or replaying it', async () => {
+    seedStore({ quests: claimableQuests() });
+    const resolvers: Array<(ok: boolean) => void> = [];
+    mockClaimQuest.mockImplementation(
+      () =>
+        new Promise<boolean>(resolve => {
+          resolvers.push(resolve);
+        })
+    );
+
+    const first = render(<RewardsRoot />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+    await act(async () => {
+      resolvers[0]!(true);
+    });
+    expect(screen.getByTestId('rewards-celebration-portal')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-wk-send-1'));
+    fireEvent.click(screen.getByTestId('rewards-tab-quests'));
+    expect(screen.queryByTestId('rewards-celebration-portal')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolvers[1]!(true);
+    });
+    expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual([
+      'season-1:pioneer-first-swap',
+      '2026-W42:wk-send-1'
+    ]);
+    expect(screen.queryByTestId('rewards-celebration-portal')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rewards-quest-burst-wk-send-1')).not.toBeInTheDocument();
+    expect(screen.getByText('rewardsQuestClaimSuccess')).toBeInTheDocument();
+    first.unmount();
+
+    resolvers.length = 0;
+    mockClaimQuest.mockClear();
+    const second = render(<RewardsRoot initialTab="overview" />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+    await act(async () => {
+      resolvers[0]!(true);
+    });
+    expect(screen.getByTestId('rewards-celebration-portal')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-eco-arcade'));
+    second.rerender(<RewardsRoot initialTab="quests" />);
+    expect(screen.queryByTestId('rewards-celebration-portal')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolvers[1]!(true);
+    });
+    expect(mockClaimQuest).toHaveBeenCalledWith('season-1:eco-arcade');
+    expect(screen.queryByTestId('rewards-celebration-portal')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rewards-quest-burst-eco-arcade')).not.toBeInTheDocument();
+    expect(screen.getByText('rewardsQuestClaimSuccess')).toBeInTheDocument();
+  });
+
+  it('keeps an in-flight claim reserved across remount and still claims a different quest or account', async () => {
+    seedStore();
+    let resolveHeld!: (ok: boolean) => void;
+    mockClaimQuest.mockImplementation((key: string) => {
+      if (key === 'season-1:pioneer-first-swap' && mockQuestClaimGate.accounts[0] === 'acct-main') {
+        return new Promise<boolean>(resolve => {
+          resolveHeld = resolve;
+        });
+      }
+      return Promise.resolve(true);
+    });
+
+    const first = render(<RewardsRoot />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+    expect(mockClaimQuest).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    const second = render(<RewardsRoot />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+    expect(mockClaimQuest).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('rewardsQuestClaimFailed')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-eco-arcade'));
+    expect(mockClaimQuest).toHaveBeenCalledWith('season-1:eco-arcade');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const heldPioneer = `${mockRewardsAccountIdentity(['acct-main'])}\nseason-1:pioneer-first-swap`;
+    expect(mockQuestClaimGate.entries.has(heldPioneer)).toBe(true);
+
+    mockQuestClaimGate.accounts = ['acct-other'];
+    second.rerender(<RewardsRoot />);
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+    expect(mockClaimQuest.mock.calls.filter(([key]) => key === 'season-1:pioneer-first-swap')).toHaveLength(2);
+    expect(screen.queryByText('rewardsQuestClaimFailed')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveHeld(true);
+    });
   });
 
   it.each(['Testnet', 'disabled Rewards'])('does not hydrate Rewards during %s', scenario => {

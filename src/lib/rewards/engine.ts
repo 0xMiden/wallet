@@ -228,6 +228,78 @@ class RewardsLifecycleAbortedError extends Error {
   }
 }
 
+function rewardsAccountIdentity(accounts: readonly string[]): string {
+  return JSON.stringify([...accounts].sort());
+}
+
+type DispatchedQuestClaim = {
+  token: number;
+  accountIdentity: string;
+};
+
+const dispatchedQuestClaims = new Map<string, DispatchedQuestClaim>();
+const dispatchedQuestClaimListeners = new Set<() => void>();
+let dispatchedQuestClaimToken = 0;
+let readPublishedRewardAccounts: () => readonly string[] = () => [];
+
+function dispatchedQuestClaimMapKey(accountIdentity: string, questKey: string): string {
+  return `${accountIdentity}\n${questKey}`;
+}
+
+function notifyDispatchedQuestClaims(): void {
+  for (const listener of [...dispatchedQuestClaimListeners]) {
+    try {
+      listener();
+    } catch {
+      // A view update must not abandon or fail the claim that changed the reservation.
+    }
+  }
+}
+
+export function readRewardsAccountIdentity(): string {
+  return rewardsAccountIdentity(readPublishedRewardAccounts());
+}
+
+export function isDispatchedQuestClaimReserved(accountIdentity: string, questKey: string): boolean {
+  return dispatchedQuestClaims.has(dispatchedQuestClaimMapKey(accountIdentity, questKey));
+}
+
+export function subscribeDispatchedQuestClaims(listener: () => void): () => void {
+  dispatchedQuestClaimListeners.add(listener);
+  return () => {
+    dispatchedQuestClaimListeners.delete(listener);
+  };
+}
+
+function beginDispatchedQuestClaim(accountIdentity: string, questKey: string): number | null {
+  const mapKey = dispatchedQuestClaimMapKey(accountIdentity, questKey);
+  if (dispatchedQuestClaims.has(mapKey)) return null;
+  const token = ++dispatchedQuestClaimToken;
+  dispatchedQuestClaims.set(mapKey, { token, accountIdentity });
+  notifyDispatchedQuestClaims();
+  return token;
+}
+
+function noteCanonicalQuestClaim(accountIdentity: string, questKey: string, token: number): boolean {
+  const mapKey = dispatchedQuestClaimMapKey(accountIdentity, questKey);
+  const existing = dispatchedQuestClaims.get(mapKey);
+  if (existing) return existing.token === token;
+  dispatchedQuestClaims.set(mapKey, { token, accountIdentity });
+  notifyDispatchedQuestClaims();
+  return true;
+}
+
+function endDispatchedQuestClaim(accountIdentity: string, token: number): void {
+  let released = false;
+  for (const [mapKey, entry] of dispatchedQuestClaims) {
+    if (entry.token === token && entry.accountIdentity === accountIdentity) {
+      dispatchedQuestClaims.delete(mapKey);
+      released = true;
+    }
+  }
+  if (released) notifyDispatchedQuestClaims();
+}
+
 function createDefaultDeps(getBridge: () => RewardsRuntimeBridge): RewardsEngineDeps {
   return {
     now: () => Date.now(),
@@ -365,6 +437,7 @@ function buildSeasonArchive(prevState: RewardsPersistedState, archivedAt: number
 export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {}) {
   let runtimeBridge: RewardsRuntimeBridge = EMPTY_RUNTIME_BRIDGE;
   const deps: RewardsEngineDeps = { ...createDefaultDeps(() => runtimeBridge), ...customDeps };
+  readPublishedRewardAccounts = () => deps.getAccounts();
 
   let stopped = false;
   let running = false;
@@ -950,37 +1023,47 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
   }
 
   async function claimQuest(questIdOrKey: string): Promise<boolean> {
-    let storeState = useRewardsStore.getState();
-    if (storeState.quests.length === 0) {
-      await refresh();
-      storeState = useRewardsStore.getState();
+    const accountIdentity = rewardsAccountIdentity(deps.getAccounts());
+    const token = beginDispatchedQuestClaim(accountIdentity, questIdOrKey);
+    if (token === null) return false;
+    try {
+      let storeState = useRewardsStore.getState();
+      const knownQuest = storeState.quests.find(q => questClaimKey(q) === questIdOrKey || q.id === questIdOrKey);
+      if (knownQuest && !noteCanonicalQuestClaim(accountIdentity, questClaimKey(knownQuest), token)) return false;
+      if (storeState.quests.length === 0) {
+        await refresh();
+        storeState = useRewardsStore.getState();
+      }
+      const targetQuest = storeState.quests.find(q => questClaimKey(q) === questIdOrKey || q.id === questIdOrKey);
+      if (!targetQuest || !targetQuest.completed || targetQuest.claimed) return false;
+
+      const claimKey = questClaimKey(targetQuest);
+      if (!noteCanonicalQuestClaim(accountIdentity, claimKey, token)) return false;
+      let wrote = false;
+
+      await deps.inTurn(BADGE_STORAGE_KEY, async () => {
+        if (stopped || !(await deps.isWalletStored())) return;
+        const rawPrev = await deps.fetchStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null);
+        const prev = sanitizeRewardsState(rawPrev);
+        if (!prev) return;
+        if (prev.claimedQuestKeys[claimKey] !== undefined) return;
+        const nowMs = Math.max(deps.now(), prev.highWaterNowMs);
+        const nextState: RewardsPersistedState = {
+          ...prev,
+          claimedQuestKeys: { ...prev.claimedQuestKeys, [claimKey]: nowMs },
+          updatedAt: nowMs
+        };
+        await deps.putStorage(REWARDS_STATE_STORAGE_KEY, nextState);
+        wrote = true;
+      });
+
+      if (wrote) {
+        await refresh();
+      }
+      return wrote;
+    } finally {
+      endDispatchedQuestClaim(accountIdentity, token);
     }
-    const targetQuest = storeState.quests.find(q => questClaimKey(q) === questIdOrKey || q.id === questIdOrKey);
-    if (!targetQuest || !targetQuest.completed || targetQuest.claimed) return false;
-
-    const claimKey = questClaimKey(targetQuest);
-    let wrote = false;
-
-    await deps.inTurn(BADGE_STORAGE_KEY, async () => {
-      if (stopped || !(await deps.isWalletStored())) return;
-      const rawPrev = await deps.fetchStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null);
-      const prev = sanitizeRewardsState(rawPrev);
-      if (!prev) return;
-      if (prev.claimedQuestKeys[claimKey] !== undefined) return;
-      const nowMs = Math.max(deps.now(), prev.highWaterNowMs);
-      const nextState: RewardsPersistedState = {
-        ...prev,
-        claimedQuestKeys: { ...prev.claimedQuestKeys, [claimKey]: nowMs },
-        updatedAt: nowMs
-      };
-      await deps.putStorage(REWARDS_STATE_STORAGE_KEY, nextState);
-      wrote = true;
-    });
-
-    if (wrote) {
-      await refresh();
-    }
-    return wrote;
   }
 
   function resetMemory(): void {
