@@ -5,6 +5,7 @@ import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-libra
 import { PageActiveContext } from 'app/layouts/page-active';
 import { CommandFlowBackProvider, FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
+import { resolveSwapQueryPair } from 'lib/markets/swap-query';
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
 import { applyOverrideFor } from 'lib/miden/metadata/overrides';
 import { SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
@@ -16,7 +17,6 @@ import type { GeoLookup } from 'lib/remote-config/geo';
 import { type BridgeConfig } from 'lib/remote-config/schema';
 import { ROUTE_DWELL_MS } from 'lib/telemetry/use-route-dwell';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
-import { resolveSwapQueryPair } from 'lib/markets/swap-query';
 import { CommandDraftProvider, useCommandDrafts } from 'screens/command/command-drafts';
 
 // Import after the mocks are registered.
@@ -3895,7 +3895,6 @@ function createAutoReviewDraftView() {
       </FlowPresentationProvider>
     </CommandDraftProvider>
   );
-
 }
 
 it('auto-advances once to ReviewSwap when seeded with an AI autoReview swap draft, and stays on form after back', async () => {

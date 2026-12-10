@@ -97,8 +97,8 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const savedSwap = savedDraft?.engine === 'swap' ? savedDraft : undefined;
   const { navigateTo, goBack, cardStack } = useNavigator();
   const { pathname, search, historyPosition } = useLocation();
-  const [initialQueryPair] = useState(
-    () => (pathname.startsWith('/swap') ? resolveSwapQueryPair(search, getSwapTokens()) : null)
+  const [initialQueryPair] = useState(() =>
+    pathname.startsWith('/swap') ? resolveSwapQueryPair(search, getSwapTokens()) : null
   );
   const autoReviewPending = useRef(!initialQueryPair && Boolean(savedSwap?.autoReview));
   const lastQueryKeyRef = useRef<string | null>(
