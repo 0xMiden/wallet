@@ -254,26 +254,53 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     }
   );
 
-  it.each([
+  describe.each([
     ['deposit', PredictionsDeposit, mockQuoteDeposit],
     ['withdraw', PredictionsWithdraw, mockQuoteWithdraw]
-  ] as const)('leaves %s disabled without an active account or burner', async (flow, Screen, quote) => {
-    mockAccountPublicKey = '';
-    mockAdapters = [];
-    const listTransfers = jest.fn().mockResolvedValue([]);
-    mockListTransfersImpl = listTransfers;
-    act(() => {
-      usePredictionsStore.setState({ burners: [], burnerSnapshots: {} });
+  ] as const)('%s funding prerequisites', (flow, Screen, quote) => {
+    it('stays disabled without an active account even with a burner and adapter', async () => {
+      mockAccountPublicKey = '';
+      const listTransfers = jest.fn().mockResolvedValue([]);
+      mockListTransfersImpl = listTransfers;
+
+      render(<Screen />);
+      const amount = screen.getByTestId(`predictions-${flow}-amount`);
+      await act(async () => {
+        fireEvent.change(amount, { target: { value: '20' } });
+      });
+
+      expect(amount).toHaveValue('20');
+      expect(screen.getByTestId(`predictions-${flow}-submit`)).toBeDisabled();
+      expect(listTransfers).not.toHaveBeenCalled();
+      expect(quote).not.toHaveBeenCalled();
     });
 
-    render(<Screen />);
-    await act(async () => {
-      await Promise.resolve();
-    });
+    const missingBurnerTest =
+      flow === 'withdraw'
+        ? 'stays disabled with zero available to withdraw when there is no burner'
+        : 'stays disabled without a burner even with an active account and adapter';
 
-    expect(screen.getByTestId(`predictions-${flow}-submit`)).toBeDisabled();
-    expect(listTransfers).not.toHaveBeenCalled();
-    expect(quote).not.toHaveBeenCalled();
+    it(missingBurnerTest, async () => {
+      const listTransfers = jest.fn().mockResolvedValue([]);
+      mockListTransfersImpl = listTransfers;
+      act(() => {
+        usePredictionsStore.setState({ burners: [], burnerSnapshots: {} });
+      });
+
+      render(<Screen />);
+      const amount = screen.getByTestId(`predictions-${flow}-amount`);
+      await act(async () => {
+        fireEvent.change(amount, { target: { value: '20' } });
+      });
+
+      expect(amount).toHaveValue('20');
+      expect(screen.getByTestId(`predictions-${flow}-submit`)).toBeDisabled();
+      expect(listTransfers).toHaveBeenCalled();
+      expect(quote).not.toHaveBeenCalled();
+      if (flow === 'withdraw') {
+        expect(screen.getByText('predictionsInsufficientSpotTitle')).toBeInTheDocument();
+      }
+    });
   });
 
   it('uses the available CCTP deposit route and fallback burner when the default choices are absent', async () => {

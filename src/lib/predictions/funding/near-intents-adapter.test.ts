@@ -57,7 +57,7 @@ it('counts only available USDC and withdrawable margin when reading funding bala
     fetchSpotClearinghouseState: jest
       .fn()
       .mockResolvedValueOnce({ balances: [{ coin: '+50', total: '8', hold: '0' }] })
-      .mockResolvedValueOnce({ balances: [{ coin: 'usdc', total: '7.25' }] }),
+      .mockResolvedValueOnce({ balances: [{ coin: 'usdc', total: '7.25', hold: '1.25' }] }),
     fetchClearinghouseState: jest.fn().mockResolvedValueOnce({ withdrawable: '2.5' }).mockResolvedValueOnce({})
   };
 
@@ -67,9 +67,9 @@ it('counts only available USDC and withdrawable margin when reading funding bala
   expect(marginOnly.totalAvailable.toFixed()).toBe('2.5');
 
   const spotOnly = await sumAvailableFundingUsd(venueClient, BURNER);
-  expect(spotOnly.spotAvailable.toFixed()).toBe('7.25');
+  expect(spotOnly.spotAvailable.toFixed()).toBe('6');
   expect(spotOnly.perpWithdrawable.toFixed()).toBe('0');
-  expect(spotOnly.totalAvailable.toFixed()).toBe('7.25');
+  expect(spotOnly.totalAvailable.toFixed()).toBe('6');
 });
 
 describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
