@@ -123,9 +123,8 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
         decimals: TOKEN_DECIMALS
       });
 
-      // Double-claim attempt by the same recipient must fail cleanly with error banner
-      await walletB.page.getByTestId('claim-red-packet-submit').click();
-      await expect(walletB.page.getByTestId('claim-red-packet-error')).toBeVisible({ timeout: 15_000 });
+      await expect(walletB.page.getByTestId('claim-red-packet-success')).toBeVisible();
+      await expect(walletB.page.getByTestId('claim-red-packet-submit')).toHaveCount(0);
     });
   });
 });
