@@ -1,0 +1,35 @@
+name: Markets scoped static checks
+on:
+  push:
+    branches: [ci/bread-markets-upstream-test-seams-static-20261210]
+permissions:
+  contents: read
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f37415638c63e4a7f515b31ca63d6738b1a7b692
+          persist-credentials: false
+      - name: Confirm candidate source
+        run: test "$(git rev-parse HEAD)" = f37415638c63e4a7f515b31ca63d6738b1a7b692
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Format scoped Markets changes
+        run: |
+          yarn prettier --write src/screens/perps/__tests__/PerpsMarketDetail.test.tsx src/screens/perps/__tests__/PerpsRoot.test.tsx src/screens/predictions/__tests__/PredictionsDepositWithdraw.test.tsx src/screens/predictions/__tests__/PredictionsEventDetail.test.tsx src/screens/predictions/__tests__/PredictionsOrderEntry.test.tsx src/screens/predictions/__tests__/PredictionsPositionDetail.test.tsx src/screens/predictions/__tests__/PredictionsRoot.test.tsx src/screens/predictions/__tests__/usePredictionsRuntime.test.ts
+          git diff -- src/screens/perps/__tests__/PerpsMarketDetail.test.tsx src/screens/perps/__tests__/PerpsRoot.test.tsx src/screens/predictions/__tests__/PredictionsDepositWithdraw.test.tsx src/screens/predictions/__tests__/PredictionsEventDetail.test.tsx src/screens/predictions/__tests__/PredictionsOrderEntry.test.tsx src/screens/predictions/__tests__/PredictionsPositionDetail.test.tsx src/screens/predictions/__tests__/PredictionsRoot.test.tsx src/screens/predictions/__tests__/usePredictionsRuntime.test.ts > "$RUNNER_TEMP/format.patch"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: markets-format
+          path: ${{ runner.temp }}/format.patch
+      - name: Lint changed Markets files
+        run: yarn eslint src/screens/perps/__tests__/PerpsMarketDetail.test.tsx src/screens/perps/__tests__/PerpsRoot.test.tsx src/screens/predictions/__tests__/PredictionsDepositWithdraw.test.tsx src/screens/predictions/__tests__/PredictionsEventDetail.test.tsx src/screens/predictions/__tests__/PredictionsOrderEntry.test.tsx src/screens/predictions/__tests__/PredictionsPositionDetail.test.tsx src/screens/predictions/__tests__/PredictionsRoot.test.tsx src/screens/predictions/__tests__/usePredictionsRuntime.test.ts
+      - name: TypeScript
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: yarn tsc --noEmit
