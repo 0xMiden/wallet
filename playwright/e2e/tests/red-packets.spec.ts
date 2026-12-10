@@ -119,7 +119,7 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
       });
 
       // Double-claim attempt by the same recipient must fail cleanly with already-claimed protection
-      await walletB.page.getByTestId('red-packets-home-strip').click();
+      await walletB.page.getByTestId('claim-red-packet-success').getByRole('button').click();
       await expect(walletB.page.getByTestId('red-packets-screen')).toBeVisible({ timeout: 15_000 });
       await walletB.page.getByTestId('claim-red-packet-btn').click();
       await expect(walletB.page.getByTestId('claim-red-packet-screen')).toBeVisible({ timeout: 15_000 });
