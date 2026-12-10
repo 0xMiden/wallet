@@ -275,6 +275,29 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       .get(login2.profileId) as { cnt: number };
     expect(survivingDevices.cnt).toBe(1);
     expect(fromBase64Url(devA.publicKeyB64Url)).toHaveLength(32);
+
+    // IP rate limit enforcement on /v1/auth/nonce (threshold = 60/min per IP, below per-pubkey 30/min cap)
+    const rateLimitIp = { 'cf-connecting-ip': '203.0.113.77' };
+    const limitIdentities = [201, 202, 203].map(s => makeIdentity(s));
+    for (let i = 0; i < 60; i++) {
+      const res = await req(
+        'POST',
+        '/v1/auth/nonce',
+        { publicKey: limitIdentities[i % limitIdentities.length]!.pub },
+        undefined,
+        rateLimitIp
+      );
+      expect(res.status).toBe(200);
+    }
+    const blockedIp = await req(
+      'POST',
+      '/v1/auth/nonce',
+      { publicKey: makeIdentity(204).pub },
+      undefined,
+      rateLimitIp
+    );
+    expect(blockedIp.status).toBe(429);
+    expect(blockedIp.json.error).toBe('rate_limited');
   });
 
   it('enforces platform-salted push token scrubbing, server params validation, quiet hours, dead-token pruning, silent NoteTag wakeup, and E2EE round-trip', async () => {
@@ -636,6 +659,18 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     // Outbound banner guard blocks localnet prefix & numeric amounts
     expect(() => assertRedactedPushBanner({ title: 'Alert', body: 'mlcl1qxyz01234567890' })).toThrow();
     expect(() => assertRedactedPushBanner({ title: 'Alert', body: '95000 USD' })).toThrow();
+
+    // Non-override cron overlap lease: unexpired lock skips evaluation; expired lock acquires and cleans up
+    d1.db
+      .prepare(
+        "INSERT OR REPLACE INTO cron_locks (lock_name, locked_until, lease_token) VALUES ('evaluator', ?, 'held_by_other')"
+      )
+      .run(nowMs + 30_000);
+    const blockedEval = await evaluateActiveRules(d1, env, undefined, nowMs + 10_000, transports, krakenFetch);
+    expect(blockedEval).toEqual({ evaluated: 0, triggered: 0, hardDeleted: 0, skippedLock: true });
+    const afterExpiryEval = await evaluateActiveRules(d1, env, undefined, nowMs + 40_000, transports, krakenFetch);
+    expect(afterExpiryEval.skippedLock).toBeUndefined();
+    expect(d1.db.prepare("SELECT * FROM cron_locks WHERE lock_name = 'evaluator'").get()).toBeUndefined();
   });
 
   it('redacts specific routes on APNs/FCM wire in Private mode and evaluates fractional prediction odds targets accurately', async () => {
