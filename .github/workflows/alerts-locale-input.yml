@@ -1,0 +1,90 @@
+name: Alerts locale input qualification
+on:
+  push:
+    branches: [ci/alerts-2592-locale-red-20261210]
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e9913d4d367bda301e3759be7bf9e7fb4710a040
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = e9913d4d367bda301e3759be7bf9e7fb4710a040
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify synthetic rejection metadata on frozen source
+        run: |
+          cat > "$RUNNER_TEMP/alerts-locale-audit.cjs" <<'JS'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          
+          const base = '7f50edc2b095af74ed8113f6b545759f4a9e1091';
+          const original = 'e9913d4d367bda301e3759be7bf9e7fb4710a040';
+          const locales = ['de', 'es', 'fr', 'ja', 'ko', 'pl', 'pt', 'ru', 'tr', 'uk', 'zh_CN', 'zh_TW'];
+          const englishPath = 'public/_locales/en/en.json';
+          const gitJson = (commit, file) => JSON.parse(execFileSync('git', ['show', commit + ':' + file], { encoding: 'utf8' }));
+          const oldEnglish = gitJson(base, englishPath);
+          const originalEnglish = gitJson(original, englishPath);
+          const introduced = Object.keys(originalEnglish).filter(key => !Object.hasOwn(oldEnglish, key));
+          assert.equal(introduced.length, 210);
+          const mode = process.argv[2];
+          assert.ok(mode === 'check' || mode === 'apply');
+          
+          let remaining = 0;
+          let historical = 0;
+          for (const locale of [...locales, 'en_GB']) {
+            const file = 'public/_locales/' + locale + '/messages.json';
+            const frozen = gitJson(original, file);
+            const raw = fs.readFileSync(file, 'utf8');
+            const entries = JSON.parse(raw);
+            const synthetic = introduced.filter(key =>
+              frozen[key]?.englishSource === '(untranslated)' &&
+              frozen[key]?.message === originalEnglish[key] &&
+              frozen[key]?.rejectedSource === originalEnglish[key]
+            );
+            assert.equal(synthetic.length, locale === 'en_GB' ? 0 : 210);
+            const rejectedBefore = Object.entries(frozen).filter(([key, value]) =>
+              Object.hasOwn(value, 'rejectedSource') && !synthetic.includes(key)
+            );
+            for (const [key, value] of rejectedBefore) {
+              assert.deepEqual(entries[key], value, locale + '/' + key + ' historical rejection changed');
+            }
+            historical += rejectedBefore.length;
+            let localeRemaining = 0;
+            for (const key of synthetic) {
+              const { rejectedSource, ...expected } = frozen[key];
+              const { rejectedSource: current, ...other } = entries[key];
+              assert.deepEqual(other, expected, locale + '/' + key + ' fallback changed');
+              if (Object.hasOwn(entries[key], 'rejectedSource')) {
+                assert.equal(current, rejectedSource, locale + '/' + key + ' unexpected rejection');
+                localeRemaining++;
+                if (mode === 'apply') delete entries[key].rejectedSource;
+              }
+            }
+            console.log(locale + ': ' + localeRemaining + ' false rejections, ' + rejectedBefore.length + ' historical');
+            remaining += localeRemaining;
+            if (mode === 'apply' && localeRemaining) {
+              const trailing = raw.match(/\s*$/)[0];
+              assert.equal(JSON.stringify(JSON.parse(raw), null, 2) + trailing, raw, file + ' formatting would change');
+              fs.writeFileSync(file, JSON.stringify(entries, null, 2) + trailing);
+            }
+          }
+          assert.equal(historical, 46);
+          if (mode === 'check' && remaining) {
+            console.error('ALERT_LOCALE_FALSE_REJECTIONS=' + remaining);
+            process.exitCode = 42;
+          }
+          JS
+          status=0
+          node "$RUNNER_TEMP/alerts-locale-audit.cjs" check > "$RUNNER_TEMP/alerts-locale-audit.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/alerts-locale-audit.log"
+          test "$status" = 42
+          test "$(grep -c '210 false rejections' "$RUNNER_TEMP/alerts-locale-audit.log")" = 12
+          grep -Fx ALERT_LOCALE_FALSE_REJECTIONS=2520 "$RUNNER_TEMP/alerts-locale-audit.log"
