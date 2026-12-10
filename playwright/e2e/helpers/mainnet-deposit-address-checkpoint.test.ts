@@ -19,8 +19,10 @@ import {
 } from './mainnet-deposit-address-checkpoint';
 import type { DepositAddressRoute } from './mainnet-deposit-address-plan';
 
-const RELAY = '0x3333333333333333333333333333333333333333';
-const FUNDER = '0x5555555555555555555555555555555555555555';
+const RELAY = '0xabcdef3333333333333333333333333333abcdef';
+const FUNDER = '0xfedcba5555555555555555555555555555fedcba';
+/** `address` with its hex digits in upper case; the `0x` prefix stays. */
+const upperHex = (address: string) => `0x${address.slice(2).toUpperCase()}`;
 const HASH_A = `0x${'a'.repeat(64)}`;
 const HASH_B = `0x${'b'.repeat(64)}`;
 const HASH_C = `0x${'c'.repeat(64)}`;
@@ -104,8 +106,8 @@ describe('carryDepositAddressCheckpoint', () => {
     const carried = carryDepositAddressCheckpoint(restored, {
       runId: '100',
       account: ACCOUNT,
-      relayAddress: RELAY.toUpperCase().replace('0X', '0x'),
-      funder: FUNDER
+      relayAddress: upperHex(RELAY),
+      funder: upperHex(FUNDER)
     });
     expect(carried.sourceRunId).toBe('100');
     expect(carried.realizedCostUsdMicros).toBe('0');
@@ -155,10 +157,7 @@ describe('parseDepositAddressCheckpoint', () => {
     ['an unknown field', (value: Record<string, unknown>) => ({ ...value, extra: 1 })],
     ['another version', (value: Record<string, unknown>) => ({ ...value, version: 2 })],
     ['a phase that does not match the legs', (value: Record<string, unknown>) => ({ ...value, phase: 'complete' })],
-    [
-      'a mixed-case relay address',
-      (value: Record<string, unknown>) => ({ ...value, relayAddress: RELAY.toUpperCase() })
-    ]
+    ['a mixed-case relay address', (value: Record<string, unknown>) => ({ ...value, relayAddress: upperHex(RELAY) })]
   ])('refuses %s', (_name, change) => {
     expect(() => parseDepositAddressCheckpoint(change(valid()))).toThrow();
   });

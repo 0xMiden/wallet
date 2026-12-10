@@ -7,7 +7,7 @@ import {
 } from './mainnet-deposit-address-config';
 import { DEFAULT_RELAY_MAX_FEE, parseBridgeConfig } from '../../../src/lib/remote-config/schema';
 
-const EXECUTOR = '0x1111111111111111111111111111111111111111';
+const EXECUTOR = '0xabcdef1111111111111111111111111111abcdef';
 const RECIPIENT = '0x2222222222222222222222222222222222222222';
 
 /** A short copy of the published mainnet document (version 24), with the routes that the job uses. */
@@ -57,7 +57,7 @@ describe('readMainnetRelayGate', () => {
     expect(
       readMainnetRelayGate({
         E2E_MAINNET_RELAY_BASE_URL: ' https://relay.example.org/api ',
-        E2E_MAINNET_RELAY_EXECUTOR: EXECUTOR.toUpperCase().replace('0X', '0x'),
+        E2E_MAINNET_RELAY_EXECUTOR: `0x${EXECUTOR.slice(2).toUpperCase()}`,
         E2E_MAINNET_RELAY_FEE_RECIPIENT: ''
       })
     ).toEqual({ baseUrl: 'https://relay.example.org/api', executor: EXECUTOR });
