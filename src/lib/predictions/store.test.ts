@@ -1,6 +1,7 @@
 import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { inStorageTurn } from 'lib/miden/front/storage';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { WalletStatus } from 'lib/shared/types';
 import { storageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
@@ -39,6 +40,75 @@ describe('Predictions Zustand store', () => {
     } finally {
       read.mockRestore();
     }
+  });
+
+  it('does not write a preference into a scope selected by a synchronous setter subscriber', async () => {
+    const accountPublicKey = 'acct-pred-default';
+    const provider = getStorageProvider();
+    const read = jest.spyOn(provider, 'get').mockResolvedValue({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
+    await usePredictionsStore.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
+    const write = jest.spyOn(provider, 'set').mockResolvedValue(undefined);
+    let switched: Promise<void> | undefined;
+    const unsubscribe = usePredictionsStore.subscribe(state => {
+      if (state.acceptedTermsVersion === 'v-old-scope') {
+        switched = state.hydratePrefs({ accountPublicKey, networkScope: 'testnet' });
+      }
+    });
+    try {
+      usePredictionsStore.getState().acceptTerms('v-old-scope');
+      expect(switched).toBeDefined();
+      await switched;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(usePredictionsStore.getState().prefsScopeKey).toBe(buildPredictionsPrefsStorageKey(accountPublicKey, 'testnet'));
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      write.mockRestore();
+      read.mockRestore();
+    }
+  });
+
+  it('rejects an extension preference write during a wipe before any deletion notification', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const disk: Record<string, unknown> = { [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' };
+      const storage = {
+        get: async (keys: string[]) => Object.fromEntries(keys.map(key => [key, disk[key]])),
+        set: jest.fn(async (items: Record<string, unknown>) => {
+          Object.assign(disk, items);
+        })
+      };
+      jest.doMock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => true }));
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: { onChanged: { addListener: jest.fn() } },
+          runtime: { id: 'ext-pred-wipe', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+      try {
+        const { usePredictionsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        const { inStorageTurn: turn } = await import('lib/miden/front/storage');
+        const accountPublicKey = 'acct-extension-wipe';
+        const key = buildPredictionsPrefsStorageKey(accountPublicKey, 'mainnet');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: accountPublicKey } as never });
+        await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
+
+        await turn(BADGE_STORAGE_KEY, async () => {
+          delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
+          store.getState().acceptTerms('v-before-wipe');
+        });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(disk[key]).toBeUndefined();
+        expect(storage.set).not.toHaveBeenCalled();
+        expect(store.getState().acceptedTermsVersion).toBeUndefined();
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+        jest.dontMock('webextension-polyfill');
+      }
+    });
   });
 
   it('tracks non-zero share exposure, prefs, and invokes WS reset hooks on lock', () => {
