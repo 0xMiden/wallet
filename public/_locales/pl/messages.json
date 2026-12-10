@@ -14395,8 +14395,8 @@
     "englishSource": "Your positions"
   },
   "redPacketsActiveCount": {
-    "message": "$count$ active",
-    "englishSource": "(untranslated)",
+    "message": "$count$ aktywnych",
+    "englishSource": "$count$ active",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14405,79 +14405,79 @@
   },
   "redPacketsAmountPlaceholder": {
     "message": "0.00",
-    "englishSource": "(untranslated)"
+    "englishSource": "0.00"
   },
   "redPacketsAmountTooSmallError": {
-    "message": "Total amount must provide at least 1 base unit per recipient",
-    "englishSource": "(untranslated)"
+    "message": "Łączna kwota musi zapewniać co najmniej 1 jednostkę bazową na odbiorcę",
+    "englishSource": "Total amount must provide at least 1 base unit per recipient"
   },
   "redPacketsBackToList": {
-    "message": "Back to Red Packets",
-    "englishSource": "(untranslated)"
+    "message": "Powrót do Czerwonych Kopert",
+    "englishSource": "Back to Red Packets"
   },
   "redPacketsClaimCta": {
-    "message": "Claim Link",
-    "englishSource": "(untranslated)"
+    "message": "Odbierz link",
+    "englishSource": "Claim Link"
   },
   "redPacketsClaimFailed": {
-    "message": "Failed to claim Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "Nie udało się odebrać Czerwonej Koperty",
+    "englishSource": "Failed to claim Red Packet"
   },
   "redPacketsClaimPlaceholder": {
     "message": "https://bread.miden.xyz/claim#v=1&p=...",
-    "englishSource": "(untranslated)"
+    "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "Your claim proof is being generated locally on your device.",
-    "englishSource": "(untranslated)"
+    "message": "Dowód odbioru jest generowany lokalnie na Twoim urządzeniu.",
+    "englishSource": "Your claim proof is being generated locally on your device."
   },
   "redPacketsClaimQueuedTitle": {
-    "message": "Claim queued locally",
-    "englishSource": "(untranslated)"
+    "message": "Odbiór dodany lokalnie do kolejki",
+    "englishSource": "Claim queued locally"
   },
   "redPacketsClaimTitle": {
-    "message": "Claim Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "Odbierz Czerwoną Kopertę",
+    "englishSource": "Claim Red Packet"
   },
   "redPacketsCreateCta": {
-    "message": "Create",
-    "englishSource": "(untranslated)"
+    "message": "Utwórz",
+    "englishSource": "Create"
   },
   "redPacketsCreateFailed": {
-    "message": "Failed to create Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "Nie udało się utworzyć Czerwonej Koperty",
+    "englishSource": "Failed to create Red Packet"
   },
   "redPacketsCreateSubmit": {
-    "message": "Create & Share Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "Utwórz i udostępnij Czerwoną Kopertę",
+    "englishSource": "Create & Share Red Packet"
   },
   "redPacketsCreateTitle": {
-    "message": "New Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "Nowa Czerwona Koperta",
+    "englishSource": "New Red Packet"
   },
   "redPacketsEmptyReceived": {
-    "message": "No claimed Red Packets yet",
-    "englishSource": "(untranslated)"
+    "message": "Brak odebranych Czerwonych Kopert",
+    "englishSource": "No claimed Red Packets yet"
   },
   "redPacketsEmptySent": {
-    "message": "No sent Red Packets yet",
-    "englishSource": "(untranslated)"
+    "message": "Brak wysłanych Czerwonych Kopert",
+    "englishSource": "No sent Red Packets yet"
   },
   "redPacketsErrorAllClaimed": {
-    "message": "All gifts in this Red Packet have already been claimed.",
-    "englishSource": "(untranslated)"
+    "message": "Wszystkie prezenty w tej Czerwonej Kopercie zostały już odebrane.",
+    "englishSource": "All gifts in this Red Packet have already been claimed."
   },
   "redPacketsErrorAlreadyClaimed": {
-    "message": "You already claimed a gift from this Red Packet.",
-    "englishSource": "(untranslated)"
+    "message": "Odebrałeś już prezent z tej Czerwonej Koperty.",
+    "englishSource": "You already claimed a gift from this Red Packet."
   },
   "redPacketsErrorExpired": {
-    "message": "This Red Packet expired and was reclaimed by its sender.",
-    "englishSource": "(untranslated)"
+    "message": "Ta Czerwona Koperta wygasła i została odzyskana przez nadawcę.",
+    "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
   "redPacketsExpiryHours": {
-    "message": "$hours$h",
-    "englishSource": "(untranslated)",
+    "message": "$hours$ godz.",
+    "englishSource": "$hours$h",
     "placeholders": {
       "hours": {
         "content": "$1"
@@ -14485,16 +14485,16 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Auto-reclaim after",
-    "englishSource": "(untranslated)"
+    "message": "Automatyczne odzyskanie po",
+    "englishSource": "Auto-reclaim after"
   },
   "redPacketsFeeDustHint": {
-    "message": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim",
-    "englishSource": "(untranslated)"
+    "message": "Dołącz niewielką ilość natywnego MIDEN na opłatę, aby odbiorcy z zerowym saldem mogli odebrać",
+    "englishSource": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim"
   },
   "redPacketsGiftNumber": {
-    "message": "Gift #$index$",
-    "englishSource": "(untranslated)",
+    "message": "Prezent #$index$",
+    "englishSource": "Gift #$index$",
     "placeholders": {
       "index": {
         "content": "$1"
@@ -14502,8 +14502,8 @@
     }
   },
   "redPacketsGroupSlotsSummary": {
-    "message": "Group packet ($count$ gifts)",
-    "englishSource": "(untranslated)",
+    "message": "Koperta grupowa ($count$ prezentów)",
+    "englishSource": "Group packet ($count$ gifts)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14511,24 +14511,24 @@
     }
   },
   "redPacketsHomeHint": {
-    "message": "Private claimable gift links & envelopes",
-    "englishSource": "(untranslated)"
+    "message": "Prywatne linki i koperty prezentowe do odbioru",
+    "englishSource": "Private claimable gift links & envelopes"
   },
   "redPacketsIncludesFeeDust": {
-    "message": "Includes claim fee dust",
-    "englishSource": "(untranslated)"
+    "message": "Zawiera opłatę odbioru",
+    "englishSource": "Includes claim fee dust"
   },
   "redPacketsInvalidAmountError": {
-    "message": "Enter a valid amount",
-    "englishSource": "(untranslated)"
+    "message": "Wprowadź prawidłową kwotę",
+    "englishSource": "Enter a valid amount"
   },
   "redPacketsInvalidClaimLink": {
-    "message": "Enter a valid Bread Red Packet link",
-    "englishSource": "(untranslated)"
+    "message": "Wprowadź prawidłowy link Czerwonej Koperty Bread",
+    "englishSource": "Enter a valid Bread Red Packet link"
   },
   "redPacketsInvalidSlotsError": {
-    "message": "Recipients must be between 1 and $max$",
-    "englishSource": "(untranslated)",
+    "message": "Liczba odbiorców musi wynosić od 1 do $max$",
+    "englishSource": "Recipients must be between 1 and $max$",
     "placeholders": {
       "max": {
         "content": "$1"
@@ -14536,28 +14536,28 @@
     }
   },
   "redPacketsLinkCopied": {
-    "message": "Claim link copied",
-    "englishSource": "(untranslated)"
+    "message": "Skopiowano link do odbioru",
+    "englishSource": "Claim link copied"
   },
   "redPacketsLinkModeLabel": {
-    "message": "Link type",
-    "englishSource": "(untranslated)"
+    "message": "Typ linku",
+    "englishSource": "Link type"
   },
   "redPacketsLoadError": {
-    "message": "Unable to load Red Packets",
-    "englishSource": "(untranslated)"
+    "message": "Nie można załadować Czerwonych Kopert",
+    "englishSource": "Unable to load Red Packets"
   },
   "redPacketsMemoLabel": {
-    "message": "Message (optional)",
-    "englishSource": "(untranslated)"
+    "message": "Wiadomość (opcjonalna)",
+    "englishSource": "Message (optional)"
   },
   "redPacketsMemoPlaceholder": {
-    "message": "Best wishes!",
-    "englishSource": "(untranslated)"
+    "message": "Wszystkiego najlepszego!",
+    "englishSource": "Best wishes!"
   },
   "redPacketsMemoTooLongError": {
-    "message": "Message must fit within $max$ bytes",
-    "englishSource": "(untranslated)",
+    "message": "Wiadomość musi zmieścić się w $max$ bajtach",
+    "englishSource": "Message must fit within $max$ bytes",
     "placeholders": {
       "max": {
         "content": "$1"
@@ -14565,16 +14565,16 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Group Link",
-    "englishSource": "(untranslated)"
+    "message": "Link grupowy",
+    "englishSource": "Group Link"
   },
   "redPacketsModeIndividual": {
-    "message": "Individual Links Pack",
-    "englishSource": "(untranslated)"
+    "message": "Pakiet indywidualnych linków",
+    "englishSource": "Individual Links Pack"
   },
   "redPacketsNetworkMismatch": {
-    "message": "This link is for $network$. Switch networks before claiming.",
-    "englishSource": "(untranslated)",
+    "message": "Ten link dotyczy sieci $network$. Przełącz sieć przed odbiorem.",
+    "englishSource": "This link is for $network$. Switch networks before claiming.",
     "placeholders": {
       "network": {
         "content": "$1"
@@ -14582,16 +14582,16 @@
     }
   },
   "redPacketsOpenGiftButton": {
-    "message": "Open Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "Otwórz Czerwoną Kopertę",
+    "englishSource": "Open Red Packet"
   },
   "redPacketsPasteLinkLabel": {
-    "message": "Red Packet link",
-    "englishSource": "(untranslated)"
+    "message": "Link do Czerwonej Koperty",
+    "englishSource": "Red Packet link"
   },
   "redPacketsProgressSummary": {
-    "message": "$claimed$ of $total$ claimed",
-    "englishSource": "(untranslated)",
+    "message": "Odebrano $claimed$ z $total$",
+    "englishSource": "$claimed$ of $total$ claimed",
     "placeholders": {
       "claimed": {
         "content": "$1"
@@ -14602,135 +14602,135 @@
     }
   },
   "redPacketsQrHint": {
-    "message": "Scan in Bread or any camera to claim",
-    "englishSource": "(untranslated)"
+    "message": "Zeskanuj w Bread lub dowolnym aparatem, aby odebrać",
+    "englishSource": "Scan in Bread or any camera to claim"
   },
   "redPacketsReclaimButton": {
-    "message": "Reclaim unclaimed",
-    "englishSource": "(untranslated)"
+    "message": "Odzyskaj nieodebrane",
+    "englishSource": "Reclaim unclaimed"
   },
   "redPacketsReclaimFailed": {
-    "message": "Failed to reclaim unclaimed notes",
-    "englishSource": "(untranslated)"
+    "message": "Nie udało się odzyskać nieodebranych notes",
+    "englishSource": "Failed to reclaim unclaimed notes"
   },
   "redPacketsReclaimSubmitted": {
-    "message": "Reclaim transaction queued",
-    "englishSource": "(untranslated)"
+    "message": "Transakcja odzyskania w kolejce",
+    "englishSource": "Reclaim transaction queued"
   },
   "redPacketsRecipientsLabel": {
-    "message": "Recipients",
-    "englishSource": "(untranslated)"
+    "message": "Odbiorcy",
+    "englishSource": "Recipients"
   },
   "redPacketsSealedBadge": {
-    "message": "Sealed Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "Zapieczętowana Czerwona Koperta",
+    "englishSource": "Sealed Red Packet"
   },
   "redPacketsSealedEnvelopeAria": {
-    "message": "Pending Bread Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "Oczekująca Czerwona Koperta Bread",
+    "englishSource": "Pending Bread Red Packet"
   },
   "redPacketsSealedGiftFallback": {
-    "message": "Sealed Miden Gift",
-    "englishSource": "(untranslated)"
+    "message": "Zapieczętowany prezent Miden",
+    "englishSource": "Sealed Miden Gift"
   },
   "redPacketsSealedOnboardingHint": {
-    "message": "Create or import a wallet to open your gift — it stays waiting here.",
-    "englishSource": "(untranslated)"
+    "message": "Utwórz lub zaimportuj portfel, aby otworzyć prezent — czeka tutaj na Ciebie.",
+    "englishSource": "Create or import a wallet to open your gift — it stays waiting here."
   },
   "redPacketsSealedUnlockHint": {
-    "message": "Unlock your wallet to open your waiting gift.",
-    "englishSource": "(untranslated)"
+    "message": "Odblokuj portfel, aby otworzyć oczekujący prezent.",
+    "englishSource": "Unlock your wallet to open your waiting gift."
   },
   "redPacketsSecretUnavailable": {
-    "message": "Envelope secret is unavailable in this session",
-    "englishSource": "(untranslated)"
+    "message": "Sekret koperty jest niedostępny w tej sesji",
+    "englishSource": "Envelope secret is unavailable in this session"
   },
   "redPacketsSelectGiftLink": {
-    "message": "Choose a recipient link to share",
-    "englishSource": "(untranslated)"
+    "message": "Wybierz link odbiorcy do udostępnienia",
+    "englishSource": "Choose a recipient link to share"
   },
   "redPacketsSelectTokenError": {
-    "message": "Select a token first",
-    "englishSource": "(untranslated)"
+    "message": "Najpierw wybierz token",
+    "englishSource": "Select a token first"
   },
   "redPacketsShareButton": {
-    "message": "Share",
-    "englishSource": "(untranslated)"
+    "message": "Udostępnij",
+    "englishSource": "Share"
   },
   "redPacketsShareCopy": {
-    "message": "Copy Link",
-    "englishSource": "(untranslated)"
+    "message": "Kopiuj link",
+    "englishSource": "Copy Link"
   },
   "redPacketsShareFailed": {
-    "message": "Unable to open share target",
-    "englishSource": "(untranslated)"
+    "message": "Nie można otworzyć celu udostępniania",
+    "englishSource": "Unable to open share target"
   },
   "redPacketsShareIMessage": {
     "message": "iMessage",
-    "englishSource": "(untranslated)"
+    "englishSource": "iMessage"
   },
   "redPacketsShareOpened": {
-    "message": "Share sheet opened",
-    "englishSource": "(untranslated)"
+    "message": "Otwarto arkusz udostępniania",
+    "englishSource": "Share sheet opened"
   },
   "redPacketsShareQr": {
-    "message": "QR Code",
-    "englishSource": "(untranslated)"
+    "message": "Kod QR",
+    "englishSource": "QR Code"
   },
   "redPacketsShareSignal": {
     "message": "Signal",
-    "englishSource": "(untranslated)"
+    "englishSource": "Signal"
   },
   "redPacketsShareSystem": {
-    "message": "More",
-    "englishSource": "(untranslated)"
+    "message": "Więcej",
+    "englishSource": "More"
   },
   "redPacketsShareTelegram": {
     "message": "Telegram",
-    "englishSource": "(untranslated)"
+    "englishSource": "Telegram"
   },
   "redPacketsShareTitle": {
-    "message": "Share Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "Udostępnij Czerwoną Kopertę",
+    "englishSource": "Share Red Packet"
   },
   "redPacketsShareWhatsApp": {
     "message": "WhatsApp",
-    "englishSource": "(untranslated)"
+    "englishSource": "WhatsApp"
   },
   "redPacketsSingleRecipient": {
-    "message": "Single-recipient gift link",
-    "englishSource": "(untranslated)"
+    "message": "Link prezentowy dla jednego odbiorcy",
+    "englishSource": "Single-recipient gift link"
   },
   "redPacketsSplitEqual": {
-    "message": "Equal Split",
-    "englishSource": "(untranslated)"
+    "message": "Równy podział",
+    "englishSource": "Equal Split"
   },
   "redPacketsSplitLucky": {
-    "message": "Lucky Random",
-    "englishSource": "(untranslated)"
+    "message": "Losowy podział",
+    "englishSource": "Lucky Random"
   },
   "redPacketsSplitModeLabel": {
-    "message": "Amount distribution",
-    "englishSource": "(untranslated)"
+    "message": "Podział kwoty",
+    "englishSource": "Amount distribution"
   },
   "redPacketsTabReceived": {
-    "message": "Received",
-    "englishSource": "(untranslated)"
+    "message": "Odebrane",
+    "englishSource": "Received"
   },
   "redPacketsTabSent": {
-    "message": "Sent",
-    "englishSource": "(untranslated)"
+    "message": "Wysłane",
+    "englishSource": "Sent"
   },
   "redPacketsTitle": {
-    "message": "Red Packets",
-    "englishSource": "(untranslated)"
+    "message": "Czerwone Koperty",
+    "englishSource": "Red Packets"
   },
   "redPacketsTokenLabel": {
     "message": "Token",
-    "englishSource": "(untranslated)"
+    "englishSource": "Token"
   },
   "redPacketsUnknownToken": {
-    "message": "Tokens",
-    "englishSource": "(untranslated)"
+    "message": "Tokeny",
+    "englishSource": "Tokens"
   }
 }

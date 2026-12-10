@@ -14390,8 +14390,8 @@
     "englishSource": "Your positions"
   },
   "redPacketsActiveCount": {
-    "message": "$count$ active",
-    "englishSource": "(untranslated)",
+    "message": "$count$ 個有效",
+    "englishSource": "$count$ active",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14400,79 +14400,79 @@
   },
   "redPacketsAmountPlaceholder": {
     "message": "0.00",
-    "englishSource": "(untranslated)"
+    "englishSource": "0.00"
   },
   "redPacketsAmountTooSmallError": {
-    "message": "Total amount must provide at least 1 base unit per recipient",
-    "englishSource": "(untranslated)"
+    "message": "總金額必須確保每位收款人至少獲得 1 個最小單位",
+    "englishSource": "Total amount must provide at least 1 base unit per recipient"
   },
   "redPacketsBackToList": {
-    "message": "Back to Red Packets",
-    "englishSource": "(untranslated)"
+    "message": "返回紅包列表",
+    "englishSource": "Back to Red Packets"
   },
   "redPacketsClaimCta": {
-    "message": "Claim Link",
-    "englishSource": "(untranslated)"
+    "message": "領取紅包",
+    "englishSource": "Claim Link"
   },
   "redPacketsClaimFailed": {
-    "message": "Failed to claim Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "領取紅包失敗",
+    "englishSource": "Failed to claim Red Packet"
   },
   "redPacketsClaimPlaceholder": {
     "message": "https://bread.miden.xyz/claim#v=1&p=...",
-    "englishSource": "(untranslated)"
+    "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "Your claim proof is being generated locally on your device.",
-    "englishSource": "(untranslated)"
+    "message": "正在您的裝置上於本機產生領取證明。",
+    "englishSource": "Your claim proof is being generated locally on your device."
   },
   "redPacketsClaimQueuedTitle": {
-    "message": "Claim queued locally",
-    "englishSource": "(untranslated)"
+    "message": "已加入本機領取佇列",
+    "englishSource": "Claim queued locally"
   },
   "redPacketsClaimTitle": {
-    "message": "Claim Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "領取紅包",
+    "englishSource": "Claim Red Packet"
   },
   "redPacketsCreateCta": {
-    "message": "Create",
-    "englishSource": "(untranslated)"
+    "message": "建立",
+    "englishSource": "Create"
   },
   "redPacketsCreateFailed": {
-    "message": "Failed to create Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "建立紅包失敗",
+    "englishSource": "Failed to create Red Packet"
   },
   "redPacketsCreateSubmit": {
-    "message": "Create & Share Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "建立並分享紅包",
+    "englishSource": "Create & Share Red Packet"
   },
   "redPacketsCreateTitle": {
-    "message": "New Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "新增紅包",
+    "englishSource": "New Red Packet"
   },
   "redPacketsEmptyReceived": {
-    "message": "No claimed Red Packets yet",
-    "englishSource": "(untranslated)"
+    "message": "尚無已領取的紅包",
+    "englishSource": "No claimed Red Packets yet"
   },
   "redPacketsEmptySent": {
-    "message": "No sent Red Packets yet",
-    "englishSource": "(untranslated)"
+    "message": "尚無已發出的紅包",
+    "englishSource": "No sent Red Packets yet"
   },
   "redPacketsErrorAllClaimed": {
-    "message": "All gifts in this Red Packet have already been claimed.",
-    "englishSource": "(untranslated)"
+    "message": "此紅包中的所有禮物皆已被領完。",
+    "englishSource": "All gifts in this Red Packet have already been claimed."
   },
   "redPacketsErrorAlreadyClaimed": {
-    "message": "You already claimed a gift from this Red Packet.",
-    "englishSource": "(untranslated)"
+    "message": "您已經領取過此紅包中的禮物。",
+    "englishSource": "You already claimed a gift from this Red Packet."
   },
   "redPacketsErrorExpired": {
-    "message": "This Red Packet expired and was reclaimed by its sender.",
-    "englishSource": "(untranslated)"
+    "message": "此紅包已過期並由發送者收回。",
+    "englishSource": "This Red Packet expired and was reclaimed by its sender."
   },
   "redPacketsExpiryHours": {
-    "message": "$hours$h",
-    "englishSource": "(untranslated)",
+    "message": "$hours$ 小時",
+    "englishSource": "$hours$h",
     "placeholders": {
       "hours": {
         "content": "$1"
@@ -14480,16 +14480,16 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Auto-reclaim after",
-    "englishSource": "(untranslated)"
+    "message": "自動收回時間",
+    "englishSource": "Auto-reclaim after"
   },
   "redPacketsFeeDustHint": {
-    "message": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim",
-    "englishSource": "(untranslated)"
+    "message": "附帶少量原生 MIDEN 手續費，讓零餘額收款人也能順利領取",
+    "englishSource": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim"
   },
   "redPacketsGiftNumber": {
-    "message": "Gift #$index$",
-    "englishSource": "(untranslated)",
+    "message": "禮物 #$index$",
+    "englishSource": "Gift #$index$",
     "placeholders": {
       "index": {
         "content": "$1"
@@ -14497,8 +14497,8 @@
     }
   },
   "redPacketsGroupSlotsSummary": {
-    "message": "Group packet ($count$ gifts)",
-    "englishSource": "(untranslated)",
+    "message": "群組紅包（共 $count$ 份禮物）",
+    "englishSource": "Group packet ($count$ gifts)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14506,24 +14506,24 @@
     }
   },
   "redPacketsHomeHint": {
-    "message": "Private claimable gift links & envelopes",
-    "englishSource": "(untranslated)"
+    "message": "可私密領取的禮物連結與紅包",
+    "englishSource": "Private claimable gift links & envelopes"
   },
   "redPacketsIncludesFeeDust": {
-    "message": "Includes claim fee dust",
-    "englishSource": "(untranslated)"
+    "message": "內含領取手續費",
+    "englishSource": "Includes claim fee dust"
   },
   "redPacketsInvalidAmountError": {
-    "message": "Enter a valid amount",
-    "englishSource": "(untranslated)"
+    "message": "請輸入有效金額",
+    "englishSource": "Enter a valid amount"
   },
   "redPacketsInvalidClaimLink": {
-    "message": "Enter a valid Bread Red Packet link",
-    "englishSource": "(untranslated)"
+    "message": "請輸入有效的 Bread 紅包連結",
+    "englishSource": "Enter a valid Bread Red Packet link"
   },
   "redPacketsInvalidSlotsError": {
-    "message": "Recipients must be between 1 and $max$",
-    "englishSource": "(untranslated)",
+    "message": "收款人數必須介於 1 與 $max$ 之間",
+    "englishSource": "Recipients must be between 1 and $max$",
     "placeholders": {
       "max": {
         "content": "$1"
@@ -14531,28 +14531,28 @@
     }
   },
   "redPacketsLinkCopied": {
-    "message": "Claim link copied",
-    "englishSource": "(untranslated)"
+    "message": "已複製領取連結",
+    "englishSource": "Claim link copied"
   },
   "redPacketsLinkModeLabel": {
-    "message": "Link type",
-    "englishSource": "(untranslated)"
+    "message": "連結類型",
+    "englishSource": "Link type"
   },
   "redPacketsLoadError": {
-    "message": "Unable to load Red Packets",
-    "englishSource": "(untranslated)"
+    "message": "無法載入紅包",
+    "englishSource": "Unable to load Red Packets"
   },
   "redPacketsMemoLabel": {
-    "message": "Message (optional)",
-    "englishSource": "(untranslated)"
+    "message": "訊息（選填）",
+    "englishSource": "Message (optional)"
   },
   "redPacketsMemoPlaceholder": {
-    "message": "Best wishes!",
-    "englishSource": "(untranslated)"
+    "message": "萬事如意！",
+    "englishSource": "Best wishes!"
   },
   "redPacketsMemoTooLongError": {
-    "message": "Message must fit within $max$ bytes",
-    "englishSource": "(untranslated)",
+    "message": "訊息長度不得超過 $max$ 位元組",
+    "englishSource": "Message must fit within $max$ bytes",
     "placeholders": {
       "max": {
         "content": "$1"
@@ -14560,16 +14560,16 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Group Link",
-    "englishSource": "(untranslated)"
+    "message": "群組連結",
+    "englishSource": "Group Link"
   },
   "redPacketsModeIndividual": {
-    "message": "Individual Links Pack",
-    "englishSource": "(untranslated)"
+    "message": "獨立連結包",
+    "englishSource": "Individual Links Pack"
   },
   "redPacketsNetworkMismatch": {
-    "message": "This link is for $network$. Switch networks before claiming.",
-    "englishSource": "(untranslated)",
+    "message": "此連結適用於 $network$。領取前請先切換網路。",
+    "englishSource": "This link is for $network$. Switch networks before claiming.",
     "placeholders": {
       "network": {
         "content": "$1"
@@ -14577,16 +14577,16 @@
     }
   },
   "redPacketsOpenGiftButton": {
-    "message": "Open Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "開啟紅包",
+    "englishSource": "Open Red Packet"
   },
   "redPacketsPasteLinkLabel": {
-    "message": "Red Packet link",
-    "englishSource": "(untranslated)"
+    "message": "紅包連結",
+    "englishSource": "Red Packet link"
   },
   "redPacketsProgressSummary": {
-    "message": "$claimed$ of $total$ claimed",
-    "englishSource": "(untranslated)",
+    "message": "已領取 $claimed$ / $total$",
+    "englishSource": "$claimed$ of $total$ claimed",
     "placeholders": {
       "claimed": {
         "content": "$1"
@@ -14597,135 +14597,135 @@
     }
   },
   "redPacketsQrHint": {
-    "message": "Scan in Bread or any camera to claim",
-    "englishSource": "(untranslated)"
+    "message": "使用 Bread 或任何相機掃描即可領取",
+    "englishSource": "Scan in Bread or any camera to claim"
   },
   "redPacketsReclaimButton": {
-    "message": "Reclaim unclaimed",
-    "englishSource": "(untranslated)"
+    "message": "收回未領取項目",
+    "englishSource": "Reclaim unclaimed"
   },
   "redPacketsReclaimFailed": {
-    "message": "Failed to reclaim unclaimed notes",
-    "englishSource": "(untranslated)"
+    "message": "未能取回未領取的 notes",
+    "englishSource": "Failed to reclaim unclaimed notes"
   },
   "redPacketsReclaimSubmitted": {
-    "message": "Reclaim transaction queued",
-    "englishSource": "(untranslated)"
+    "message": "收回交易已加入佇列",
+    "englishSource": "Reclaim transaction queued"
   },
   "redPacketsRecipientsLabel": {
-    "message": "Recipients",
-    "englishSource": "(untranslated)"
+    "message": "收款人數",
+    "englishSource": "Recipients"
   },
   "redPacketsSealedBadge": {
-    "message": "Sealed Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "密封紅包",
+    "englishSource": "Sealed Red Packet"
   },
   "redPacketsSealedEnvelopeAria": {
-    "message": "Pending Bread Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "待領取的 Bread 紅包",
+    "englishSource": "Pending Bread Red Packet"
   },
   "redPacketsSealedGiftFallback": {
-    "message": "Sealed Miden Gift",
-    "englishSource": "(untranslated)"
+    "message": "密封 Miden 禮物",
+    "englishSource": "Sealed Miden Gift"
   },
   "redPacketsSealedOnboardingHint": {
-    "message": "Create or import a wallet to open your gift — it stays waiting here.",
-    "englishSource": "(untranslated)"
+    "message": "建立或匯入錢包即可開啟禮物 — 它會持續在此等候您。",
+    "englishSource": "Create or import a wallet to open your gift — it stays waiting here."
   },
   "redPacketsSealedUnlockHint": {
-    "message": "Unlock your wallet to open your waiting gift.",
-    "englishSource": "(untranslated)"
+    "message": "解鎖錢包即可開啟等候中的禮物。",
+    "englishSource": "Unlock your wallet to open your waiting gift."
   },
   "redPacketsSecretUnavailable": {
-    "message": "Envelope secret is unavailable in this session",
-    "englishSource": "(untranslated)"
+    "message": "此工作階段無法取得紅包密鑰",
+    "englishSource": "Envelope secret is unavailable in this session"
   },
   "redPacketsSelectGiftLink": {
-    "message": "Choose a recipient link to share",
-    "englishSource": "(untranslated)"
+    "message": "選擇要分享的收款人連結",
+    "englishSource": "Choose a recipient link to share"
   },
   "redPacketsSelectTokenError": {
-    "message": "Select a token first",
-    "englishSource": "(untranslated)"
+    "message": "請先選擇代幣",
+    "englishSource": "Select a token first"
   },
   "redPacketsShareButton": {
-    "message": "Share",
-    "englishSource": "(untranslated)"
+    "message": "分享",
+    "englishSource": "Share"
   },
   "redPacketsShareCopy": {
-    "message": "Copy Link",
-    "englishSource": "(untranslated)"
+    "message": "複製連結",
+    "englishSource": "Copy Link"
   },
   "redPacketsShareFailed": {
-    "message": "Unable to open share target",
-    "englishSource": "(untranslated)"
+    "message": "無法開啟分享目標",
+    "englishSource": "Unable to open share target"
   },
   "redPacketsShareIMessage": {
     "message": "iMessage",
-    "englishSource": "(untranslated)"
+    "englishSource": "iMessage"
   },
   "redPacketsShareOpened": {
-    "message": "Share sheet opened",
-    "englishSource": "(untranslated)"
+    "message": "已開啟分享選單",
+    "englishSource": "Share sheet opened"
   },
   "redPacketsShareQr": {
     "message": "QR Code",
-    "englishSource": "(untranslated)"
+    "englishSource": "QR Code"
   },
   "redPacketsShareSignal": {
     "message": "Signal",
-    "englishSource": "(untranslated)"
+    "englishSource": "Signal"
   },
   "redPacketsShareSystem": {
-    "message": "More",
-    "englishSource": "(untranslated)"
+    "message": "更多",
+    "englishSource": "More"
   },
   "redPacketsShareTelegram": {
     "message": "Telegram",
-    "englishSource": "(untranslated)"
+    "englishSource": "Telegram"
   },
   "redPacketsShareTitle": {
-    "message": "Share Red Packet",
-    "englishSource": "(untranslated)"
+    "message": "分享紅包",
+    "englishSource": "Share Red Packet"
   },
   "redPacketsShareWhatsApp": {
     "message": "WhatsApp",
-    "englishSource": "(untranslated)"
+    "englishSource": "WhatsApp"
   },
   "redPacketsSingleRecipient": {
-    "message": "Single-recipient gift link",
-    "englishSource": "(untranslated)"
+    "message": "單人禮物連結",
+    "englishSource": "Single-recipient gift link"
   },
   "redPacketsSplitEqual": {
-    "message": "Equal Split",
-    "englishSource": "(untranslated)"
+    "message": "平均分配",
+    "englishSource": "Equal Split"
   },
   "redPacketsSplitLucky": {
-    "message": "Lucky Random",
-    "englishSource": "(untranslated)"
+    "message": "手氣隨機",
+    "englishSource": "Lucky Random"
   },
   "redPacketsSplitModeLabel": {
-    "message": "Amount distribution",
-    "englishSource": "(untranslated)"
+    "message": "金額分配方式",
+    "englishSource": "Amount distribution"
   },
   "redPacketsTabReceived": {
-    "message": "Received",
-    "englishSource": "(untranslated)"
+    "message": "已收到",
+    "englishSource": "Received"
   },
   "redPacketsTabSent": {
-    "message": "Sent",
-    "englishSource": "(untranslated)"
+    "message": "已發出",
+    "englishSource": "Sent"
   },
   "redPacketsTitle": {
-    "message": "Red Packets",
-    "englishSource": "(untranslated)"
+    "message": "紅包",
+    "englishSource": "Red Packets"
   },
   "redPacketsTokenLabel": {
-    "message": "Token",
-    "englishSource": "(untranslated)"
+    "message": "代幣",
+    "englishSource": "Token"
   },
   "redPacketsUnknownToken": {
-    "message": "Tokens",
-    "englishSource": "(untranslated)"
+    "message": "代幣",
+    "englishSource": "Tokens"
   }
 }
