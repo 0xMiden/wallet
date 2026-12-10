@@ -150,7 +150,7 @@ const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
   return <Woozie.Redirect to="/" />;
 };
 
-export const MARKETS_DEFAULT_LENS = {
+const MARKETS_DEFAULT_LENS = {
   '/markets': 'pulse',
   '/markets/spot': 'spot',
   '/markets/perps': 'perps',
