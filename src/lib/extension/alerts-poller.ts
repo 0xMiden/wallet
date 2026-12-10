@@ -460,7 +460,7 @@ async function pollExtensionAlertsInbox(): Promise<{ fetched: number }> {
     if (!allowsInbox()) return { fetched: 0 };
     const res = await sharedAlertsApiClient.fetchInbox(context);
     if (!allowsInbox() || res.items.length === 0) return { fetched: 0 };
-    const profileId = res.profileId ?? sharedAlertsApiClient.getProfileId();
+    const { profileId } = res;
     const ackIds: string[] = [];
 
     for (const rawItem of res.items) {

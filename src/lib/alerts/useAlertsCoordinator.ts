@@ -929,7 +929,7 @@ export function useAlertsCoordinator(): void {
           const inboxRes = await sharedAlertsApiClient.fetchInbox(inboxContext);
           if (!stillFetchingForRegistration() || inboxRes.items.length === 0) return;
           const { deviceId } = registration;
-          const profileId = inboxRes.profileId ?? sharedAlertsApiClient.getProfileId();
+          const { profileId } = inboxRes;
           const ackIds: string[] = [];
           for (const rawItem of inboxRes.items) {
             let decrypted: Record<string, unknown> | null = null;
