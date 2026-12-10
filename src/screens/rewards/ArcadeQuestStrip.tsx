@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { CardButton } from 'components/ui/Card';
 import { Pill } from 'components/ui/Pill';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectRewardsConfig } from 'lib/remote-config/values';
 import { useRewardsStore } from 'lib/rewards/store';
 import { navigate } from 'lib/woozie';
 
@@ -16,8 +18,10 @@ export const ArcadeQuestStrip: React.FC = () => {
   const { t } = useTranslation();
   const isHydrated = useRewardsStore(s => s.isHydrated);
   const quests = useRewardsStore(s => s.quests);
+  const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
+  const rewardsConfig = selectRewardsConfig(bridgeSnapshot);
 
-  if (!isHydrated) return null;
+  if (!isHydrated || rewardsConfig?.enabled === false) return null;
 
   const arcadeQuest = quests.find(q => !q.claimed && (q.actionTarget === 'arcade' || q.id.includes('arcade')));
   if (!arcadeQuest) return null;

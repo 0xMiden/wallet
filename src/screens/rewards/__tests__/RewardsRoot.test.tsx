@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { SEASON_1_START_MS, SEASON_DURATION_MS } from 'lib/rewards/seasons';
 import { DEFAULT_REWARDS_PREFS, useRewardsStore } from 'lib/rewards/store';
@@ -552,8 +552,19 @@ describe('RewardsRoot & satellite components', () => {
     fireEvent.click(arcadeStrip);
     expect(navigate).toHaveBeenCalledWith('/rewards/quests');
 
-    // Empty when Arcade quest is already claimed or rewards disabled
+    // Hidden when rewards are disabled even if an unclaimed Arcade quest exists
     mockRewardsEnabled = false;
+    rerender(
+      <>
+        <RewardsHomeStrip reveal />
+        <ArcadeQuestStrip />
+      </>
+    );
+    expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+
+    // Separately hidden when rewards are enabled but every Arcade quest is already claimed
+    mockRewardsEnabled = true;
     seedStore({
       quests: makeQuests().map(q => ({ ...q, claimed: true }))
     });
@@ -563,8 +574,89 @@ describe('RewardsRoot & satellite components', () => {
         <ArcadeQuestStrip />
       </>
     );
-    expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
     expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+  });
+
+  it('serializes concurrent quest claims so overlapping claims do not double-count one tier-up or shield grant', async () => {
+    seedStore({
+      state: makeState({
+        totalPoints: 2425,
+        tierId: 'bronze',
+        feeTierId: 'bronze',
+        carryoverTierId: null,
+        streak: {
+          currentWeeks: 1,
+          longestWeeks: 1,
+          lastActiveWeek: '2026-W50',
+          shieldsHeld: 1,
+          shieldsGrantedTiers: ['bronze'],
+          activeDaysThisWeek: ['2026-12-08'],
+          multiplierBps: 10_000,
+          atRisk: false,
+          weekEndsInMs: 86_400_000
+        }
+      }),
+      quests: makeQuests().map(q => (q.id === 'wk-send-1' ? { ...q, completed: true, claimed: false, current: 1 } : q))
+    });
+
+    let resolveFirst!: (ok: boolean) => void;
+    let resolveSecond!: (ok: boolean) => void;
+    mockClaimQuest
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>(resolve => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>(resolve => {
+            resolveSecond = resolve;
+          })
+      );
+
+    render(<RewardsRoot />);
+
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+    fireEvent.click(screen.getByTestId('rewards-claim-quest-wk-send-1'));
+
+    expect(mockClaimQuest).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      useRewardsStore.setState(prev => ({
+        ...prev,
+        state: prev.state
+          ? {
+              ...prev.state,
+              totalPoints: 2525,
+              tierId: 'silver',
+              feeTierId: 'silver',
+              streak: { ...prev.state.streak, shieldsHeld: 2, shieldsGrantedTiers: ['bronze', 'silver'] }
+            }
+          : null,
+        quests: prev.quests.map(q => (q.id === 'pioneer-first-swap' ? { ...q, claimed: true } : q))
+      }));
+      resolveFirst(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(mockClaimQuest).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      useRewardsStore.setState(prev => ({
+        ...prev,
+        state: prev.state ? { ...prev.state, totalPoints: 2575 } : null,
+        quests: prev.quests.map(q => (q.id === 'wk-send-1' ? { ...q, claimed: true } : q))
+      }));
+      resolveSecond(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const banner = screen.getByTestId('rewards-tier-up-banner');
+    expect(banner).toHaveTextContent('rewardsTierUpShieldOne');
+    expect(banner.textContent).not.toContain('rewardsTierUpShieldPlural');
   });
 
   it('celebrates quest claim with hold-in-place, portal burst, tier-up banner (0 bps silent), privacy redaction, and clean unmount timers', async () => {

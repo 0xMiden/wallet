@@ -113,6 +113,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
 
   const mountedRef = useRef(true);
   const seqRef = useRef(0);
+  const claimQueueRef = useRef<Promise<void> | null>(null);
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const liveAnnouncement = lastClaimAnnouncement
     ? privacyHidden
@@ -200,7 +201,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
     [clearTimer]
   );
 
-  const handleClaimQuest = useCallback(
+  const runClaimQuest = useCallback(
     async (claimKey: string, triggerEl?: HTMLElement | null) => {
       const origin = computeSafeBurstOrigin(triggerEl ?? null);
       const before = useRewardsStore.getState();
@@ -326,6 +327,24 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
       }
     },
     [clearTimer, isMainnet, quests, reduceMotion, scheduleTimer, t, tab]
+  );
+
+  const handleClaimQuest = useCallback(
+    async (claimKey: string, triggerEl?: HTMLElement | null) => {
+      const queuedClaim = claimQueueRef.current
+        ? claimQueueRef.current.then(() => runClaimQuest(claimKey, triggerEl))
+        : runClaimQuest(claimKey, triggerEl);
+      const queueEntry = queuedClaim.then(
+        () => undefined,
+        () => undefined
+      );
+      claimQueueRef.current = queueEntry;
+      void queueEntry.then(() => {
+        if (claimQueueRef.current === queueEntry) claimQueueRef.current = null;
+      });
+      await queuedClaim;
+    },
+    [runClaimQuest]
   );
 
   const handleDismissRecap = useCallback(() => {
