@@ -204,4 +204,50 @@ describe('spot catalog', () => {
     const unkListed = unknownHeldWithListDecimals.find(r => r.tokenId === 'faucet-eth');
     expect(unkListed).toMatchObject({ scaleKnown: false, decimals: 6, balanceUsd: null });
   });
+
+  it('orders non-finite balanceUsd cleanly in buildSpotCatalog and excludes Infinity from gainers/losers', () => {
+    const infRow = {
+      kind: 'spot' as const,
+      tokenId: 'faucet-inf',
+      canonicalTokenId: 'faucet-inf',
+      symbol: 'INF',
+      title: 'Infinite Delta',
+      decimals: 6,
+      change24hPct: Number.POSITIVE_INFINITY,
+      balance: 1,
+      balanceUsd: Number.POSITIVE_INFINITY,
+      verified: true,
+      swappable: false
+    };
+    const negInfRow = {
+      ...infRow,
+      tokenId: 'faucet-ninf',
+      canonicalTokenId: 'faucet-ninf',
+      symbol: 'NINF',
+      change24hPct: Number.NEGATIVE_INFINITY
+    };
+    const finiteGain = {
+      ...infRow,
+      tokenId: 'faucet-gain',
+      canonicalTokenId: 'faucet-gain',
+      symbol: 'GAIN',
+      change24hPct: 4.5,
+      balanceUsd: 10
+    };
+    const finiteLose = {
+      ...infRow,
+      tokenId: 'faucet-lose',
+      canonicalTokenId: 'faucet-lose',
+      symbol: 'LOSE',
+      change24hPct: -2.5,
+      balanceUsd: 5
+    };
+
+    expect(
+      filterSpotCatalog([infRow, negInfRow, finiteGain, finiteLose], 'gainers', () => false).map(r => r.symbol)
+    ).toEqual(['GAIN']);
+    expect(
+      filterSpotCatalog([infRow, negInfRow, finiteGain, finiteLose], 'losers', () => false).map(r => r.symbol)
+    ).toEqual(['LOSE']);
+  });
 });

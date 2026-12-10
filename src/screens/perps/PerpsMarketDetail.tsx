@@ -23,6 +23,7 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { computePerpsOpenInterestUsd, formatPerpsFundingRate, resolvePerpsChange24hPct } from 'lib/markets/selectors';
+import { classifyMarketDelta } from 'lib/markets/sparkline';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, CandleInterval, L2BookSnapshot } from 'lib/perps/types';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
@@ -363,13 +364,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
         <div className="text-display text-ink tabular-nums" data-testid="perps-market-price">
           {priceDisplay}
         </div>
-        <Pill
-          size="sm"
-          tone={
-            change24hPct === undefined || change24hPct === 0 ? 'neutral' : change24hPct > 0 ? 'positive' : 'negative'
-          }
-          className="tabular-nums"
-        >
+        <Pill size="sm" tone={classifyMarketDelta(change24hPct) ?? 'neutral'} className="tabular-nums">
           {change24hText}
         </Pill>
       </div>

@@ -13,6 +13,7 @@ import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { peekTokenDecimals, peekTokenLogos, peekTokenSymbols, peekVerifiedFaucetIds } from 'lib/token-list/runtime';
 
 import { findMapValueByFaucetId, resolveSpotTokenMetadata } from './metadata-fallback';
+import { compareFiniteValues, parseFiniteNumber } from './sparkline';
 import type { SpotFilter, SpotMarketRow } from './types';
 
 export interface BuildSpotCatalogInput {
@@ -141,8 +142,8 @@ export function buildSpotCatalog({
   }
 
   rows.sort((a, b) => {
-    const aHeld = a.balanceUsd ?? 0;
-    const bHeld = b.balanceUsd ?? 0;
+    const aHeld = parseFiniteNumber(a.balanceUsd) ?? 0;
+    const bHeld = parseFiniteNumber(b.balanceUsd) ?? 0;
     if (bHeld !== aHeld) return bHeld - aHeld;
     if (a.verified !== b.verified) return a.verified ? -1 : 1;
     if (a.swappable !== b.swappable) return a.swappable ? -1 : 1;
@@ -158,20 +159,31 @@ export function filterSpotCatalog(
   isWatchlisted: (tokenId: string) => boolean
 ): SpotMarketRow[] {
   if (filter === 'held') {
-    return rows.filter(r => typeof r.balance === 'number' && r.balance > 0);
+    return rows.filter(r => {
+      const bal = parseFiniteNumber(r.balance);
+      return bal !== null && bal > 0;
+    });
   }
   if (filter === 'watchlist') {
     return rows.filter(r => isWatchlisted(r.tokenId) || isWatchlisted(r.canonicalTokenId));
   }
   if (filter === 'gainers') {
     return [...rows]
-      .filter(r => typeof r.change24hPct === 'number' && r.change24hPct > 0)
-      .sort((a, b) => (b.change24hPct ?? 0) - (a.change24hPct ?? 0));
+      .filter(r => {
+        const change = parseFiniteNumber(r.change24hPct);
+        return change !== null && change > 0;
+      })
+      .sort((a, b) =>
+        compareFiniteValues(parseFiniteNumber(a.change24hPct), parseFiniteNumber(b.change24hPct), 'desc')
+      );
   }
   if (filter === 'losers') {
     return [...rows]
-      .filter(r => typeof r.change24hPct === 'number' && r.change24hPct < 0)
-      .sort((a, b) => (a.change24hPct ?? 0) - (b.change24hPct ?? 0));
+      .filter(r => {
+        const change = parseFiniteNumber(r.change24hPct);
+        return change !== null && change < 0;
+      })
+      .sort((a, b) => compareFiniteValues(parseFiniteNumber(a.change24hPct), parseFiniteNumber(b.change24hPct), 'asc'));
   }
   return [...rows];
 }

@@ -333,7 +333,7 @@ describe('usePerpsStore', () => {
           })
       );
       const pendingHydrate = usePerpsStore.getState().hydratePrefs();
-      await Promise.resolve();
+      await new Promise(resolve => setTimeout(resolve, 0));
       store.acceptTerms('v3');
       store.setHasRestoredBurners(true);
       releaseRead({
@@ -362,7 +362,7 @@ describe('usePerpsStore', () => {
           })
       );
       const staleHydrate = usePerpsStore.getState().hydratePrefs();
-      await Promise.resolve();
+      await new Promise(resolve => setTimeout(resolve, 0));
       storageCleared();
       backing.delete(PERPS_PREFS_STORAGE_KEY);
       releaseRead({
@@ -385,6 +385,35 @@ describe('usePerpsStore', () => {
     } finally {
       getSpy.mockRestore();
       setSpy.mockRestore();
+    }
+  });
+
+  it('settles prefsHydrated when storage read rejects without clobbering concurrent resetPrefs', async () => {
+    const provider = getStorageProvider();
+    const getSpy = jest.spyOn(provider, 'get');
+    try {
+      usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
+      getSpy.mockRejectedValueOnce(new Error('storage offline'));
+      await usePerpsStore.getState().hydratePrefs();
+      expect(usePerpsStore.getState().prefsHydrated).toBe(true);
+
+      let rejectRead!: (err: Error) => void;
+      usePerpsStore.setState({ prefsHydrated: false });
+      getSpy.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectRead = reject;
+          })
+      );
+      const pending = usePerpsStore.getState().hydratePrefs();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      usePerpsStore.getState().resetPrefs();
+      expect(usePerpsStore.getState().prefsHydrated).toBe(false);
+      rejectRead(new Error('stale rejection'));
+      await pending;
+      expect(usePerpsStore.getState().prefsHydrated).toBe(false);
+    } finally {
+      getSpy.mockRestore();
     }
   });
 
@@ -427,279 +456,284 @@ describe('usePerpsStore', () => {
         }
       }));
 
-      const { usePerpsStore: isolatedStore } = await import('./store');
-      const { useWalletStore: isoWallet } = await import('lib/store');
-      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-c67-ext' } as never });
-      const s = isolatedStore.getState();
-      s.setProMode(true);
-      s.acceptTerms('v4');
-      s.setHasRestoredBurners(true);
-      await isolatedStore.getState().hydratePrefs();
+      try {
+        const { usePerpsStore: isolatedStore } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-c67-ext' } as never });
+        const s = isolatedStore.getState();
+        s.setProMode(true);
+        s.acceptTerms('v4');
+        s.setHasRestoredBurners(true);
+        await isolatedStore.getState().hydratePrefs();
 
-      expect(mockStorage.onChanged.addListener).toHaveBeenCalled();
-      expect(listener).not.toBeNull();
+        expect(mockStorage.onChanged.addListener).toHaveBeenCalled();
+        expect(listener).not.toBeNull();
 
-      // Non-local area does not mutate prefs.
-      listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: undefined } }, 'sync');
-      expect(isolatedStore.getState().acceptedTermsVersion).toBe('v4');
+        // Non-local area does not mutate prefs.
+        listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: undefined } }, 'sync');
+        expect(isolatedStore.getState().acceptedTermsVersion).toBe('v4');
 
-      // Non-dirty fields update directly from newValue while dirty local fields stay protected.
-      isolatedStore.getState().setSlippageBps(222);
-      listener!(
-        {
-          [PERPS_PREFS_STORAGE_KEY]: {
-            oldValue: {},
-            newValue: { proMode: true, slippageBps: 55, acceptedTermsVersion: 'v9' }
-          }
-        },
-        'local'
-      );
-      expect(isolatedStore.getState()).toMatchObject({
-        prefsHydrated: true,
-        proMode: true,
-        slippageBps: 222,
-        acceptedTermsVersion: 'v9'
-      });
-
-      // Local removal (newValue === undefined) resets all 5 persisted prefs and preserves prefsHydrated: true.
-      listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: { proMode: true }, newValue: undefined } }, 'local');
-      expect(isolatedStore.getState()).toMatchObject({
-        prefsHydrated: true,
-        proMode: false,
-        slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
-        builderFeeConsentedBps: 0,
-        acceptedTermsVersion: undefined,
-        hasRestoredBurners: false
-      });
-
-      // Transient write failure does not permanently block subsequent onChanged updates.
-      mockStorage.local.set.mockRejectedValueOnce(new Error('quota transient'));
-      isolatedStore.getState().setSlippageBps(321);
-      await new Promise(resolve => setTimeout(resolve, 0));
-      listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: { slippageBps: 175 } } }, 'local');
-      expect(isolatedStore.getState().slippageBps).toBe(175);
-
-      // 1. Pre-hydration mutation whose write runs AFTER hydratePrefs settles uses live hydrated state instead of callSnapshot.
-      isolatedStore.getState().resetPrefs();
-      mockStorage.local.get.mockResolvedValueOnce({
-        [PERPS_PREFS_STORAGE_KEY]: {
-          proMode: true,
-          slippageBps: 200,
-          builderFeeConsentedBps: 8,
-          acceptedTermsVersion: 'v-disk-live',
-          hasRestoredBurners: true
-        }
-      });
-      await isolatedStore.getState().hydratePrefs();
-      expect(isolatedStore.getState().acceptedTermsVersion).toBe('v-disk-live');
-
-      isolatedStore.getState().resetPrefs();
-      let resolveHydrate!: (val: Record<string, unknown>) => void;
-      mockStorage.local.get.mockImplementationOnce(
-        () =>
-          new Promise<Record<string, unknown>>(resolve => {
-            resolveHydrate = resolve;
-          })
-      );
-      const pendingHydrate = isolatedStore.getState().hydratePrefs();
-      await Promise.resolve();
-      let releaseQueuedWrite!: () => void;
-      mockStorage.local.set.mockImplementationOnce(
-        () =>
-          new Promise<void>(resolve => {
-            releaseQueuedWrite = resolve;
-          })
-      );
-      mockStorage.local.get.mockResolvedValueOnce({
-        [PERPS_PREFS_STORAGE_KEY]: {
-          proMode: false,
-          slippageBps: 100,
-          builderFeeConsentedBps: 9,
-          acceptedTermsVersion: 'v-hydrated',
-          hasRestoredBurners: true
-        }
-      });
-      isolatedStore.getState().setSlippageBps(300);
-      await new Promise(resolve => setTimeout(resolve, 0));
-      // Queue second write BEFORE hydratePrefs/onChanged flips proMode & hydrated state.
-      isolatedStore.getState().setSlippageBps(350);
-      resolveHydrate({
-        [PERPS_PREFS_STORAGE_KEY]: {
-          proMode: false,
-          slippageBps: 100,
-          builderFeeConsentedBps: 9,
-          acceptedTermsVersion: 'v-hydrated',
-          hasRestoredBurners: true
-        }
-      });
-      await Promise.resolve();
-      listener!(
-        {
-          [PERPS_PREFS_STORAGE_KEY]: {
-            newValue: {
-              proMode: true,
-              slippageBps: 100,
-              builderFeeConsentedBps: 9,
-              acceptedTermsVersion: 'v-hydrated',
-              hasRestoredBurners: true
+        // Non-dirty fields update directly from newValue while dirty local fields stay protected.
+        isolatedStore.getState().setSlippageBps(222);
+        listener!(
+          {
+            [PERPS_PREFS_STORAGE_KEY]: {
+              oldValue: {},
+              newValue: { proMode: true, slippageBps: 55, acceptedTermsVersion: 'v9' }
             }
-          }
-        },
-        'local'
-      );
-      releaseQueuedWrite();
-      await pendingHydrate;
-      await new Promise(resolve => setTimeout(resolve, 0));
-      const lastPersisted = mockStorage.local.set.mock.calls.at(-1)?.[0]?.[PERPS_PREFS_STORAGE_KEY] as
-        | Record<string, unknown>
-        | undefined;
-      expect(lastPersisted).toMatchObject({
-        proMode: true,
-        slippageBps: 350,
-        acceptedTermsVersion: 'v-hydrated',
-        hasRestoredBurners: true
-      });
+          },
+          'local'
+        );
+        expect(isolatedStore.getState()).toMatchObject({
+          prefsHydrated: true,
+          proMode: true,
+          slippageBps: 222,
+          acceptedTermsVersion: 'v9'
+        });
 
-      // 2. Cross-tab onChanged arriving while hydratePrefs() is awaiting stale disk read is preserved.
-      isolatedStore.getState().resetPrefs();
-      let releaseStaleHydrate!: (val: Record<string, unknown>) => void;
-      mockStorage.local.get.mockImplementationOnce(
-        () =>
-          new Promise<Record<string, unknown>>(resolve => {
-            releaseStaleHydrate = resolve;
-          })
-      );
-      const staleHydratePromise = isolatedStore.getState().hydratePrefs();
-      await Promise.resolve();
-      listener!(
-        {
+        // Local removal (newValue === undefined) resets all 5 persisted prefs and preserves prefsHydrated: true.
+        listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: { proMode: true }, newValue: undefined } }, 'local');
+        expect(isolatedStore.getState()).toMatchObject({
+          prefsHydrated: true,
+          proMode: false,
+          slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
+          builderFeeConsentedBps: 0,
+          acceptedTermsVersion: undefined,
+          hasRestoredBurners: false
+        });
+
+        // Transient write failure does not permanently block subsequent onChanged updates.
+        mockStorage.local.set.mockRejectedValueOnce(new Error('quota transient'));
+        isolatedStore.getState().setSlippageBps(321);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: { slippageBps: 175 } } }, 'local');
+        expect(isolatedStore.getState().slippageBps).toBe(175);
+
+        // 1. Pre-hydration mutation whose write runs AFTER hydratePrefs settles uses live hydrated state instead of callSnapshot.
+        isolatedStore.getState().resetPrefs();
+        mockStorage.local.get.mockResolvedValueOnce({
           [PERPS_PREFS_STORAGE_KEY]: {
-            newValue: { proMode: true, acceptedTermsVersion: 'v-remote' }
+            proMode: true,
+            slippageBps: 200,
+            builderFeeConsentedBps: 8,
+            acceptedTermsVersion: 'v-disk-live',
+            hasRestoredBurners: true
           }
-        },
-        'local'
-      );
-      releaseStaleHydrate({ [PERPS_PREFS_STORAGE_KEY]: { proMode: false, acceptedTermsVersion: 'v-stale' } });
-      await staleHydratePromise;
-      expect(isolatedStore.getState()).toMatchObject({
-        prefsHydrated: true,
-        proMode: true,
-        acceptedTermsVersion: 'v-remote'
-      });
+        });
+        await isolatedStore.getState().hydratePrefs();
+        expect(isolatedStore.getState().acceptedTermsVersion).toBe('v-disk-live');
 
-      // 3. Pre-hydration storage.get rejection inside mutateAndPersistPref aborts instead of overwriting disk with DEFAULT_PERPS_PREFS.
-      isolatedStore.getState().resetPrefs();
-      const setCountBeforeGetErr = mockStorage.local.set.mock.calls.length;
-      mockStorage.local.get.mockRejectedValueOnce(new Error('disk offline'));
-      isolatedStore.getState().setSlippageBps(222);
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect(mockStorage.local.set.mock.calls.length).toBe(setCountBeforeGetErr);
+        isolatedStore.getState().resetPrefs();
+        let resolveHydrate!: (val: Record<string, unknown>) => void;
+        mockStorage.local.get.mockImplementationOnce(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              resolveHydrate = resolve;
+            })
+        );
+        const pendingHydrate = isolatedStore.getState().hydratePrefs();
+        await Promise.resolve();
+        let releaseQueuedWrite!: () => void;
+        mockStorage.local.set.mockImplementationOnce(
+          () =>
+            new Promise<void>(resolve => {
+              releaseQueuedWrite = resolve;
+            })
+        );
+        mockStorage.local.get.mockResolvedValueOnce({
+          [PERPS_PREFS_STORAGE_KEY]: {
+            proMode: false,
+            slippageBps: 100,
+            builderFeeConsentedBps: 9,
+            acceptedTermsVersion: 'v-hydrated',
+            hasRestoredBurners: true
+          }
+        });
+        isolatedStore.getState().setSlippageBps(300);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        // Queue second write BEFORE hydratePrefs/onChanged flips proMode & hydrated state.
+        isolatedStore.getState().setSlippageBps(350);
+        resolveHydrate({
+          [PERPS_PREFS_STORAGE_KEY]: {
+            proMode: false,
+            slippageBps: 100,
+            builderFeeConsentedBps: 9,
+            acceptedTermsVersion: 'v-hydrated',
+            hasRestoredBurners: true
+          }
+        });
+        await Promise.resolve();
+        listener!(
+          {
+            [PERPS_PREFS_STORAGE_KEY]: {
+              newValue: {
+                proMode: true,
+                slippageBps: 100,
+                builderFeeConsentedBps: 9,
+                acceptedTermsVersion: 'v-hydrated',
+                hasRestoredBurners: true
+              }
+            }
+          },
+          'local'
+        );
+        releaseQueuedWrite();
+        await pendingHydrate;
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const lastPersisted = mockStorage.local.set.mock.calls.at(-1)?.[0]?.[PERPS_PREFS_STORAGE_KEY] as
+          | Record<string, unknown>
+          | undefined;
+        expect(lastPersisted).toMatchObject({
+          proMode: true,
+          slippageBps: 350,
+          acceptedTermsVersion: 'v-hydrated',
+          hasRestoredBurners: true
+        });
 
-      // 4. Failed hydratePrefs() read settles prefsHydrated for UI without trusting defaults on subsequent mutations or blocking retries.
-      const { useWalletStore: isolatedWalletStore } = await import('lib/store');
-      isolatedWalletStore.setState({
-        status: WalletStatus.Ready,
-        currentAccount: { publicKey: 'acct-perps-disk' } as never
-      });
-      const seededDisk = {
-        proMode: false,
-        slippageBps: 75,
-        builderFeeConsentedBps: 10,
-        acceptedTermsVersion: 'v-keep-me',
-        hasRestoredBurners: true
-      };
-      isolatedStore.getState().resetPrefs();
-      mockStorage.local.get.mockRejectedValueOnce(new Error('initial read failed'));
-      await isolatedStore.getState().hydratePrefs();
-      expect(isolatedStore.getState().prefsHydrated).toBe(true);
+        // 2. Cross-tab onChanged arriving while hydratePrefs() is awaiting stale disk read is preserved.
+        isolatedStore.getState().resetPrefs();
+        let releaseStaleHydrate!: (val: Record<string, unknown>) => void;
+        mockStorage.local.get.mockImplementationOnce(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              releaseStaleHydrate = resolve;
+            })
+        );
+        const staleHydratePromise = isolatedStore.getState().hydratePrefs();
+        await Promise.resolve();
+        listener!(
+          {
+            [PERPS_PREFS_STORAGE_KEY]: {
+              newValue: { proMode: true, acceptedTermsVersion: 'v-remote' }
+            }
+          },
+          'local'
+        );
+        releaseStaleHydrate({ [PERPS_PREFS_STORAGE_KEY]: { proMode: false, acceptedTermsVersion: 'v-stale' } });
+        await staleHydratePromise;
+        expect(isolatedStore.getState()).toMatchObject({
+          prefsHydrated: true,
+          proMode: true,
+          acceptedTermsVersion: 'v-remote'
+        });
 
-      // Subsequent setter while storage still fails aborts instead of clobbering seededDisk.
-      mockStorage.local.get.mockRejectedValueOnce(new Error('follow-up read failed'));
-      const setCountBeforeFollowupFail = mockStorage.local.set.mock.calls.length;
-      isolatedStore.getState().setProMode(true);
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect(mockStorage.local.set.mock.calls.length).toBe(setCountBeforeFollowupFail);
+        // 3. Pre-hydration storage.get rejection inside mutateAndPersistPref aborts instead of overwriting disk with DEFAULT_PERPS_PREFS.
+        isolatedStore.getState().resetPrefs();
+        const setCountBeforeGetErr = mockStorage.local.set.mock.calls.length;
+        mockStorage.local.get.mockRejectedValueOnce(new Error('disk offline'));
+        isolatedStore.getState().setSlippageBps(222);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(mockStorage.local.set.mock.calls.length).toBe(setCountBeforeGetErr);
 
-      // Subsequent setter after storage recovers merges seededDisk fields instead of wiping them with defaults.
-      mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
-      isolatedStore.getState().setProMode(true);
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect(mockStorage.local.set.mock.calls.at(-1)?.[0]?.[PERPS_PREFS_STORAGE_KEY]).toMatchObject({
-        proMode: true,
-        slippageBps: 75,
-        builderFeeConsentedBps: 10,
-        acceptedTermsVersion: 'v-keep-me',
-        hasRestoredBurners: true
-      });
+        // 4. Failed hydratePrefs() read settles prefsHydrated for UI without trusting defaults on subsequent mutations or blocking retries.
+        const { useWalletStore: isolatedWalletStore } = await import('lib/store');
+        isolatedWalletStore.setState({
+          status: WalletStatus.Ready,
+          currentAccount: { publicKey: 'acct-perps-disk' } as never
+        });
+        const seededDisk = {
+          proMode: false,
+          slippageBps: 75,
+          builderFeeConsentedBps: 10,
+          acceptedTermsVersion: 'v-keep-me',
+          hasRestoredBurners: true
+        };
+        isolatedStore.getState().resetPrefs();
+        mockStorage.local.get.mockRejectedValueOnce(new Error('initial read failed'));
+        await isolatedStore.getState().hydratePrefs();
+        expect(isolatedStore.getState().prefsHydrated).toBe(true);
 
-      // Retry hydratePrefs() after initial read failure loads stored prefs.
-      isolatedStore.getState().resetPrefs();
-      mockStorage.local.get.mockRejectedValueOnce(new Error('transient read error'));
-      await isolatedStore.getState().hydratePrefs();
-      mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
-      await isolatedStore.getState().hydratePrefs();
-      expect(isolatedStore.getState()).toMatchObject({
-        prefsHydrated: true,
-        acceptedTermsVersion: 'v-keep-me',
-        hasRestoredBurners: true,
-        slippageBps: 75
-      });
+        // Subsequent setter while storage still fails aborts instead of clobbering seededDisk.
+        mockStorage.local.get.mockRejectedValueOnce(new Error('follow-up read failed'));
+        const setCountBeforeFollowupFail = mockStorage.local.set.mock.calls.length;
+        isolatedStore.getState().setProMode(true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(mockStorage.local.set.mock.calls.length).toBe(setCountBeforeFollowupFail);
 
-      // 5. Disallowed/locked wallet blocks hydratePrefs, mutations, and onChanged listener updates; locking resets prefs & storage clear stays un-trusted while locked.
-      isolatedStore.getState().resetPrefs();
-      isolatedWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
-      const getCountWhileLocked = mockStorage.local.get.mock.calls.length;
-      const setCountWhileLocked = mockStorage.local.set.mock.calls.length;
-      mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
-      await isolatedStore.getState().hydratePrefs();
-      isolatedStore.getState().setProMode(true);
-      await new Promise(resolve => setTimeout(resolve, 0));
-      listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: seededDisk } }, 'local');
-      expect(mockStorage.local.get.mock.calls.length).toBe(getCountWhileLocked);
-      expect(mockStorage.local.set.mock.calls.length).toBe(setCountWhileLocked);
-      expect(isolatedStore.getState().acceptedTermsVersion).toBeUndefined();
-      expect(isolatedStore.getState().prefsHydrated).toBe(false);
+        // Subsequent setter after storage recovers merges seededDisk fields instead of wiping them with defaults.
+        mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
+        isolatedStore.getState().setProMode(true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(mockStorage.local.set.mock.calls.at(-1)?.[0]?.[PERPS_PREFS_STORAGE_KEY]).toMatchObject({
+          proMode: true,
+          slippageBps: 75,
+          builderFeeConsentedBps: 10,
+          acceptedTermsVersion: 'v-keep-me',
+          hasRestoredBurners: true
+        });
 
-      // 6. resetOnLock clears markets; locking wallet clears prefs; storageCleared while locked does NOT trust prefsHydrated.
-      const { storageCleared } = await import('lib/storage-cleared');
-      isolatedWalletStore.setState({
-        status: WalletStatus.Ready,
-        currentAccount: { publicKey: 'acct-lock-clean' } as never
-      });
-      isolatedStore.getState().applyMarkets([{ coin: 'BTC', markPx: '90000' } as never]);
-      isolatedStore.getState().acceptTerms('v-prelock');
-      expect(isolatedStore.getState().markets).toHaveLength(1);
-      isolatedWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
-      expect(isolatedStore.getState().markets).toEqual([]);
-      expect(isolatedStore.getState().acceptedTermsVersion).toBeUndefined();
-      expect(isolatedStore.getState().prefsHydrated).toBe(false);
+        // Retry hydratePrefs() after initial read failure loads stored prefs.
+        isolatedStore.getState().resetPrefs();
+        mockStorage.local.get.mockRejectedValueOnce(new Error('transient read error'));
+        await isolatedStore.getState().hydratePrefs();
+        mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
+        await isolatedStore.getState().hydratePrefs();
+        expect(isolatedStore.getState()).toMatchObject({
+          prefsHydrated: true,
+          acceptedTermsVersion: 'v-keep-me',
+          hasRestoredBurners: true,
+          slippageBps: 75
+        });
 
-      storageCleared();
-      expect(isolatedStore.getState().prefsHydrated).toBe(false);
+        // 5. Disallowed/locked wallet blocks hydratePrefs, mutations, and onChanged listener updates; locking resets prefs & storage clear stays un-trusted while locked.
+        isolatedStore.getState().resetPrefs();
+        isolatedWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
+        const getCountWhileLocked = mockStorage.local.get.mock.calls.length;
+        const setCountWhileLocked = mockStorage.local.set.mock.calls.length;
+        mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
+        await isolatedStore.getState().hydratePrefs();
+        isolatedStore.getState().setProMode(true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: seededDisk } }, 'local');
+        expect(mockStorage.local.get.mock.calls.length).toBe(getCountWhileLocked);
+        expect(mockStorage.local.set.mock.calls.length).toBe(setCountWhileLocked);
+        expect(isolatedStore.getState().acceptedTermsVersion).toBeUndefined();
+        expect(isolatedStore.getState().prefsHydrated).toBe(false);
 
-      // Unlocking without hydratePrefs must still read disk instead of trusting defaults after a locked clear.
-      mockStorage.local.get.mockReset();
-      mockStorage.local.get.mockImplementation(async () => ({}));
-      isolatedWalletStore.setState({
-        status: WalletStatus.Ready,
-        currentAccount: { publicKey: 'acct-after-locked-clear' } as never
-      });
-      const getCountBeforeUnlockWrite = mockStorage.local.get.mock.calls.length;
-      mockStorage.local.get.mockResolvedValueOnce({
-        [PERPS_PREFS_STORAGE_KEY]: { acceptedTermsVersion: 'v-survived-clear' }
-      });
-      isolatedStore.getState().setProMode(true);
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect(mockStorage.local.get.mock.calls.length).toBeGreaterThan(getCountBeforeUnlockWrite);
-      expect(mockStorage.local.set.mock.calls.at(-1)?.[0]?.[PERPS_PREFS_STORAGE_KEY]).toMatchObject({
-        proMode: true,
-        acceptedTermsVersion: 'v-survived-clear'
-      });
+        // 6. resetOnLock clears markets; locking wallet clears prefs; storageCleared while locked does NOT trust prefsHydrated.
+        const { storageCleared } = await import('lib/storage-cleared');
+        isolatedWalletStore.setState({
+          status: WalletStatus.Ready,
+          currentAccount: { publicKey: 'acct-lock-clean' } as never
+        });
+        isolatedStore.getState().applyMarkets([{ coin: 'BTC', markPx: '90000' } as never]);
+        isolatedStore.getState().acceptTerms('v-prelock');
+        expect(isolatedStore.getState().markets).toHaveLength(1);
+        isolatedWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
+        expect(isolatedStore.getState().markets).toEqual([]);
+        expect(isolatedStore.getState().acceptedTermsVersion).toBeUndefined();
+        expect(isolatedStore.getState().prefsHydrated).toBe(false);
 
-      // Clearing while Ready & unlocked marks prefsHydrated as ready.
-      isolatedStore.setState({ prefsHydrated: false });
-      storageCleared();
-      expect(isolatedStore.getState().prefsHydrated).toBe(true);
+        storageCleared();
+        expect(isolatedStore.getState().prefsHydrated).toBe(false);
+
+        // Unlocking without hydratePrefs must still read disk instead of trusting defaults after a locked clear.
+        mockStorage.local.get.mockReset();
+        mockStorage.local.get.mockImplementation(async () => ({}));
+        isolatedWalletStore.setState({
+          status: WalletStatus.Ready,
+          currentAccount: { publicKey: 'acct-after-locked-clear' } as never
+        });
+        const getCountBeforeUnlockWrite = mockStorage.local.get.mock.calls.length;
+        mockStorage.local.get.mockResolvedValueOnce({
+          [PERPS_PREFS_STORAGE_KEY]: { acceptedTermsVersion: 'v-survived-clear' }
+        });
+        isolatedStore.getState().setProMode(true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(mockStorage.local.get.mock.calls.length).toBeGreaterThan(getCountBeforeUnlockWrite);
+        expect(mockStorage.local.set.mock.calls.at(-1)?.[0]?.[PERPS_PREFS_STORAGE_KEY]).toMatchObject({
+          proMode: true,
+          acceptedTermsVersion: 'v-survived-clear'
+        });
+
+        // Clearing while Ready & unlocked marks prefsHydrated as ready.
+        isolatedStore.setState({ prefsHydrated: false });
+        storageCleared();
+        expect(isolatedStore.getState().prefsHydrated).toBe(true);
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
     });
 
     // 7. hydratePrefs() awaits extension storage.onChanged listener attachment BEFORE calling storage.get().
@@ -746,57 +780,36 @@ describe('usePerpsStore', () => {
         }
       }));
 
-      const { usePerpsStore: deferredStore } = await import('./store');
-      const { useWalletStore: isoWallet } = await import('lib/store');
-      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-deferred-perps' } as never });
-      deferredStore.getState().resetPrefs();
-      isExt = true;
-      const hydratePending = deferredStore.getState().hydratePrefs();
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect(events).toEqual(['addListener', 'get']);
-      expect(attachedListener).not.toBeNull();
+      try {
+        const { usePerpsStore: deferredStore } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        isoWallet.setState({
+          status: WalletStatus.Ready,
+          currentAccount: { publicKey: 'acct-deferred-perps' } as never
+        });
+        deferredStore.getState().resetPrefs();
+        isExt = true;
+        const hydratePending = deferredStore.getState().hydratePrefs();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(events).toEqual(['addListener', 'get']);
+        expect(attachedListener).not.toBeNull();
 
-      attachedListener!(
-        { [PERPS_PREFS_STORAGE_KEY]: { newValue: { proMode: true, acceptedTermsVersion: 'v-cross-tab' } } },
-        'local'
-      );
-      releaseGet({ [PERPS_PREFS_STORAGE_KEY]: { proMode: false, acceptedTermsVersion: 'v-stale' } });
-      await hydratePending;
-      expect(deferredStore.getState()).toMatchObject({
-        prefsHydrated: true,
-        proMode: true,
-        acceptedTermsVersion: 'v-cross-tab'
-      });
+        attachedListener!(
+          { [PERPS_PREFS_STORAGE_KEY]: { newValue: { proMode: true, acceptedTermsVersion: 'v-cross-tab' } } },
+          'local'
+        );
+        releaseGet({ [PERPS_PREFS_STORAGE_KEY]: { proMode: false, acceptedTermsVersion: 'v-stale' } });
+        await hydratePending;
+        expect(deferredStore.getState()).toMatchObject({
+          prefsHydrated: true,
+          proMode: true,
+          acceptedTermsVersion: 'v-cross-tab'
+        });
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
     });
-  });
-
-  it('settles prefsHydrated when storage read rejects without clobbering concurrent resetPrefs', async () => {
-    const provider = getStorageProvider();
-    const getSpy = jest.spyOn(provider, 'get');
-    try {
-      usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
-      getSpy.mockRejectedValueOnce(new Error('storage offline'));
-      await usePerpsStore.getState().hydratePrefs();
-      expect(usePerpsStore.getState().prefsHydrated).toBe(true);
-
-      let rejectRead!: (err: Error) => void;
-      usePerpsStore.setState({ prefsHydrated: false });
-      getSpy.mockImplementationOnce(
-        () =>
-          new Promise((_resolve, reject) => {
-            rejectRead = reject;
-          })
-      );
-      const pending = usePerpsStore.getState().hydratePrefs();
-      await Promise.resolve();
-      usePerpsStore.getState().resetPrefs();
-      expect(usePerpsStore.getState().prefsHydrated).toBe(false);
-      rejectRead(new Error('stale rejection'));
-      await pending;
-      expect(usePerpsStore.getState().prefsHydrated).toBe(false);
-    } finally {
-      getSpy.mockRestore();
-    }
   });
 
   it('resets prefs and clears queued dirty writes on Ready->Idle and account->null transitions, clears runtime on storageCleared, and resets markets on endpoint change', async () => {
@@ -861,82 +874,136 @@ describe('usePerpsStore', () => {
         })
       }));
 
-      const { usePerpsStore: isoStore } = await import('./store');
-      const { useWalletStore: isoWallet } = await import('lib/store');
-      const { storageCleared: isoStorageCleared } = await import('lib/storage-cleared');
+      try {
+        const { usePerpsStore: isoStore } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        const { storageCleared: isoStorageCleared } = await import('lib/storage-cleared');
 
-      // 1. Pre-hydration write interrupted by Ready->Idle (with currentAccount kept) resets prefs & clears dirty state.
-      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-idle' } as never });
-      holdNextGet = true;
-      isoStore.getState().setProMode(true);
-      await Promise.resolve();
-      isoWallet.setState({ status: WalletStatus.Idle, currentAccount: { publicKey: 'acct-idle' } as never });
-      expect(isoStore.getState().proMode).toBe(false);
-      expect(isoStore.getState().prefsHydrated).toBe(false);
+        // 1. Pre-hydration write interrupted by Ready->Idle (with currentAccount kept) resets prefs & clears dirty state.
+        isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-idle' } as never });
+        holdNextGet = true;
+        isoStore.getState().setProMode(true);
+        await Promise.resolve();
+        isoWallet.setState({ status: WalletStatus.Idle, currentAccount: { publicKey: 'acct-idle' } as never });
+        expect(isoStore.getState().proMode).toBe(false);
+        expect(isoStore.getState().prefsHydrated).toBe(false);
 
-      releaseGet!({});
-      await new Promise(resolve => setTimeout(resolve, 0));
-      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-idle' } as never });
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect(extListener).not.toBeNull();
-      extListener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: { proMode: true, slippageBps: 70 } } }, 'local');
-      expect(isoStore.getState().proMode).toBe(true);
+        releaseGet!({});
+        await new Promise(resolve => setTimeout(resolve, 0));
+        isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-idle' } as never });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(extListener).not.toBeNull();
+        extListener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: { proMode: true, slippageBps: 70 } } }, 'local');
+        expect(isoStore.getState().proMode).toBe(true);
 
-      // Next setter must not resurrect aborted dirty patch after currentAccount -> null.
-      isoStore.getState().resetPrefs();
-      holdNextGet = true;
-      isoStore.getState().setProMode(true);
-      await Promise.resolve();
-      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: null });
-      expect(isoStore.getState().proMode).toBe(false);
-      releaseGet!({});
-      await new Promise(resolve => setTimeout(resolve, 0));
-      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-restored' } as never });
-      isoStore.getState().setSlippageBps(85);
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect((disk[PERPS_PREFS_STORAGE_KEY] as { proMode?: boolean }).proMode).toBe(false);
+        // Next setter must not resurrect aborted dirty patch after currentAccount -> null.
+        isoStore.getState().resetPrefs();
+        holdNextGet = true;
+        isoStore.getState().setProMode(true);
+        await Promise.resolve();
+        isoWallet.setState({ status: WalletStatus.Ready, currentAccount: null });
+        expect(isoStore.getState().proMode).toBe(false);
+        releaseGet!({});
+        await new Promise(resolve => setTimeout(resolve, 0));
+        isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-restored' } as never });
+        isoStore.getState().setSlippageBps(85);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect((disk[PERPS_PREFS_STORAGE_KEY] as { proMode?: boolean }).proMode).toBe(false);
 
-      // 2. storageCleared clears markets, burners, loaded, and prefs; endpoint override resets marketsApiUrl.
-      isoStore.getState().hydrateBurners([{ index: 0, address: B0, alias: 'Main', createdAt: 1 }]);
-      isoStore.getState().applyBurnerSnapshot(makeSnapshot(0, B0, '10'));
-      isoStore.getState().applyMarkets([{ coin: 'BTC', markPx: '95000' } as never], 'https://perps-a.example');
-      expect(isoStore.getState().marketsApiUrl).toBe('https://perps-a.example');
-      isoStorageCleared();
-      expect(isoStore.getState().markets).toEqual([]);
-      expect(isoStore.getState().marketsApiUrl).toBeNull();
-      expect(isoStore.getState().burners).toEqual([]);
-      expect(isoStore.getState().loaded).toBe(false);
+        // 2. storageCleared clears markets, burners, loaded, and prefs; endpoint override resets marketsApiUrl.
+        isoStore.getState().hydrateBurners([{ index: 0, address: B0, alias: 'Main', createdAt: 1 }]);
+        isoStore.getState().applyBurnerSnapshot(makeSnapshot(0, B0, '10'));
+        isoStore.getState().applyMarkets([{ coin: 'BTC', markPx: '95000' } as never], 'https://perps-a.example');
+        expect(isoStore.getState().marketsApiUrl).toBe('https://perps-a.example');
+        isoStorageCleared();
+        expect(isoStore.getState().markets).toEqual([]);
+        expect(isoStore.getState().marketsApiUrl).toBeNull();
+        expect(isoStore.getState().burners).toEqual([]);
+        expect(isoStore.getState().loaded).toBe(false);
 
-      isoStore.getState().applyMarkets([{ coin: 'ETH', markPx: '3200' } as never], 'https://perps-b.example');
-      expect(endpointListener).not.toBeNull();
-      endpointListener!();
-      expect(isoStore.getState().markets).toEqual([]);
-      expect(isoStore.getState().marketsApiUrl).toBeNull();
+        isoStore.getState().applyMarkets([{ coin: 'ETH', markPx: '3200' } as never], 'https://perps-b.example');
+        expect(endpointListener).not.toBeNull();
+        endpointListener!();
+        expect(isoStore.getState().markets).toEqual([]);
+        expect(isoStore.getState().marketsApiUrl).toBeNull();
 
-      // 3. Single Ready(acctA)->Idle(null) transition resets prefs unconditionally and fails closed while Idle+null.
-      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-f67' } as never });
-      await isoStore.getState().hydratePrefs();
-      isoStore.getState().setProMode(true);
-      isoStore.getState().acceptTerms('v-f67');
-      expect(isoStore.getState().proMode).toBe(true);
-      expect(isoStore.getState().acceptedTermsVersion).toBe('v-f67');
-      expect(isoStore.getState().prefsHydrated).toBe(true);
+        // 3. Single Ready(acctA)->Idle(null) transition resets prefs unconditionally and fails closed while Idle+null.
+        isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-f67' } as never });
+        await isoStore.getState().hydratePrefs();
+        isoStore.getState().setProMode(true);
+        isoStore.getState().acceptTerms('v-f67');
+        expect(isoStore.getState().proMode).toBe(true);
+        expect(isoStore.getState().acceptedTermsVersion).toBe('v-f67');
+        expect(isoStore.getState().prefsHydrated).toBe(true);
 
-      isoWallet.setState({ status: WalletStatus.Idle, currentAccount: null });
-      expect(isoStore.getState().proMode).toBe(false);
-      expect(isoStore.getState().acceptedTermsVersion).toBeUndefined();
-      expect(isoStore.getState().prefsHydrated).toBe(false);
+        isoWallet.setState({ status: WalletStatus.Idle, currentAccount: null });
+        expect(isoStore.getState().proMode).toBe(false);
+        expect(isoStore.getState().acceptedTermsVersion).toBeUndefined();
+        expect(isoStore.getState().prefsHydrated).toBe(false);
 
-      mockExt.local.get.mockClear();
-      await isoStore.getState().hydratePrefs();
-      isoStore.getState().setProMode(true);
-      expect(mockExt.local.get).not.toHaveBeenCalled();
-      expect(isoStore.getState().proMode).toBe(false);
-      expect(isoStore.getState().prefsHydrated).toBe(false);
-      extListener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: { proMode: true, slippageBps: 70 } } }, 'local');
-      expect(isoStore.getState().proMode).toBe(false);
-      isoStorageCleared();
-      expect(isoStore.getState().prefsHydrated).toBe(false);
+        mockExt.local.get.mockClear();
+        await isoStore.getState().hydratePrefs();
+        isoStore.getState().setProMode(true);
+        expect(mockExt.local.get).not.toHaveBeenCalled();
+        expect(isoStore.getState().proMode).toBe(false);
+        expect(isoStore.getState().prefsHydrated).toBe(false);
+        extListener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: { proMode: true, slippageBps: 70 } } }, 'local');
+        expect(isoStore.getState().proMode).toBe(false);
+        isoStorageCleared();
+        expect(isoStore.getState().prefsHydrated).toBe(false);
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+        jest.dontMock('lib/miden-chain/effective-endpoints');
+      }
+    });
+  });
+
+  it('retries extension listener attach when initial browser.storage lacks onChanged', async () => {
+    await jest.isolateModulesAsync(async () => {
+      let hasOnChanged = false;
+      const addListenerSpy = jest.fn();
+      const storageMock = {
+        local: {
+          get: jest.fn(async () => ({})),
+          set: jest.fn(async () => undefined),
+          remove: jest.fn(async () => undefined)
+        },
+        get onChanged() {
+          return hasOnChanged ? { addListener: addListenerSpy, removeListener: jest.fn() } : undefined;
+        }
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          storage: storageMock,
+          runtime: { id: 'ext-perps-f71', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      try {
+        const { usePerpsStore: isoStore } = await import('./store');
+        const { useWalletStore: isoWallet } = await import('lib/store');
+        isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-f71' } as never });
+
+        await isoStore.getState().hydratePrefs();
+        expect(addListenerSpy).not.toHaveBeenCalled();
+
+        hasOnChanged = true;
+        await isoStore.getState().hydratePrefs();
+        expect(addListenerSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.dontMock('lib/platform');
+        jest.dontMock('lib/platform/storage-adapter');
+      }
     });
   });
 });

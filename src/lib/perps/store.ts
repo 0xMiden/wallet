@@ -148,8 +148,6 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
             }
           }
         });
-      }
-      if (browser?.storage) {
         extensionStorageListenerAttached = true;
       }
     })

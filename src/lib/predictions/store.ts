@@ -202,11 +202,22 @@ function getScopePrefSync(storageKey: string): ScopePrefSyncState {
   return sync;
 }
 
-function isPredictionsWalletScopeDisallowed(): boolean {
+function normalizePredictionsAccountKey(key?: string | null): string | null {
+  const trimmed = key?.trim();
+  return trimmed ? trimmed.toLowerCase() : null;
+}
+
+function isPredictionsWalletScopeDisallowed(expectedAccountPublicKey?: string | null): boolean {
   if (typeof useWalletStore?.getState !== 'function') return false;
   const wallet = useWalletStore.getState();
   const acct = wallet.currentAccount?.publicKey ?? null;
-  return wallet.status !== WalletStatus.Ready || !acct;
+  if (wallet.status !== WalletStatus.Ready || !acct) return true;
+  if (expectedAccountPublicKey !== undefined) {
+    const normalizedExpected = normalizePredictionsAccountKey(expectedAccountPublicKey);
+    const normalizedActive = normalizePredictionsAccountKey(acct);
+    if (!normalizedExpected || normalizedExpected !== normalizedActive) return true;
+  }
+  return false;
 }
 
 let activePrefsEpoch = 0;
@@ -257,8 +268,6 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
             ...patch
           });
         });
-      }
-      if (browser?.storage) {
         extensionStorageListenerAttached = true;
       }
     })
@@ -531,11 +540,18 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     exposureChecking: true,
 
     async hydratePrefs(scope) {
-      if (isPredictionsWalletScopeDisallowed()) return;
+      const expectedAccountPublicKey = scope?.accountPublicKey;
+      if (isPredictionsWalletScopeDisallowed(expectedAccountPublicKey)) return;
       const scopeKey = buildPredictionsPrefsStorageKey(scope?.accountPublicKey, scope?.networkScope);
       if (scopeKey === PREDICTIONS_PREFS_STORAGE_KEY) return;
       const state = get();
-      if (state.prefsHydratedScopeKey === scopeKey && prefsDiskHydratedScopeKey === scopeKey) return;
+      if (
+        state.prefsHydratedScopeKey === scopeKey &&
+        prefsDiskHydratedScopeKey === scopeKey &&
+        (!isExtension() || extensionStorageListenerAttached)
+      ) {
+        return;
+      }
       if (state.prefsScopeKey !== null && state.prefsScopeKey !== scopeKey) {
         activePrefsEpoch += 1;
         prefsDiskHydratedScopeKey = null;
@@ -554,7 +570,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         if (
           activePrefsEpoch !== startEpoch ||
           get().prefsScopeKey !== scopeKey ||
-          isPredictionsWalletScopeDisallowed()
+          isPredictionsWalletScopeDisallowed(expectedAccountPublicKey)
         ) {
           return;
         }
@@ -565,7 +581,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         if (
           activePrefsEpoch !== startEpoch ||
           get().prefsScopeKey !== scopeKey ||
-          isPredictionsWalletScopeDisallowed()
+          isPredictionsWalletScopeDisallowed(expectedAccountPublicKey)
         ) {
           return;
         }
@@ -577,7 +593,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         if (
           activePrefsEpoch !== startEpoch ||
           get().prefsScopeKey !== scopeKey ||
-          isPredictionsWalletScopeDisallowed()
+          isPredictionsWalletScopeDisallowed(expectedAccountPublicKey)
         ) {
           return;
         }
@@ -606,7 +622,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         if (
           activePrefsEpoch === startEpoch &&
           get().prefsScopeKey === scopeKey &&
-          !isPredictionsWalletScopeDisallowed()
+          !isPredictionsWalletScopeDisallowed(expectedAccountPublicKey)
         ) {
           set({ prefsHydratedScopeKey: scopeKey });
         }

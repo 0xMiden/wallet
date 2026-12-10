@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 
 import { rereadStorageCache } from 'lib/miden/front/storage';
 import { clearStorage } from 'lib/miden/reset';
@@ -171,10 +171,12 @@ describe('markets watchlist store', () => {
       }
     });
 
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-alpha' } as never });
     await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-alpha', networkScope: 'testnet' });
     expect(useMarketsWatchlistStore.getState().storageKey).toBe('markets_watchlist_v1:acct-alpha:testnet');
     expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['predictions:101']);
 
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-beta' } as never });
     await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-beta', networkScope: 'testnet' });
     expect(useMarketsWatchlistStore.getState().storageKey).toBe('markets_watchlist_v1:acct-beta:testnet');
     expect(useMarketsWatchlistStore.getState().items).toEqual([]);
@@ -228,6 +230,7 @@ describe('markets watchlist store', () => {
           releaseRead = resolve;
         })
     );
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-race' } as never });
     const raceHydrate = useMarketsWatchlistStore
       .getState()
       .hydrate({ accountPublicKey: 'acct-race', networkScope: 'testnet' });
@@ -989,6 +992,45 @@ describe('markets watchlist store', () => {
     expect((persistedMut[mutScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(true);
   });
 
+  it('retries failed listener attach on useHydrateMarketsWatchlist remount for the same scope (F71)', async () => {
+    const polyfill = (await import('webextension-polyfill')).default;
+    const origOnChanged = polyfill.storage.onChanged;
+    const addListenerSpy = jest.fn();
+    try {
+      (globalThis as Record<string, unknown>).__wlMockExt = true;
+      (polyfill.storage as { onChanged?: unknown }).onChanged = undefined;
+      useMarketsWatchlistStore.getState().resetPrefs();
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-f71-hook' } as never });
+
+      const h1 = renderHook(() => useHydrateMarketsWatchlist());
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      expect(useMarketsWatchlistStore.getState().hydrated).toBe(true);
+      expect(useMarketsWatchlistStore.getState().storageListenerPending).toBe(true);
+      expect(addListenerSpy).not.toHaveBeenCalled();
+      h1.unmount();
+
+      (polyfill.storage as { onChanged?: unknown }).onChanged = {
+        addListener: addListenerSpy,
+        removeListener: jest.fn(),
+        hasListener: jest.fn(() => false),
+        hasListeners: jest.fn(() => false)
+      };
+      const h2 = renderHook(() => useHydrateMarketsWatchlist());
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      expect(addListenerSpy).toHaveBeenCalledTimes(1);
+      expect(useMarketsWatchlistStore.getState().storageListenerPending).toBe(false);
+      h2.unmount();
+    } finally {
+      polyfill.storage.onChanged = origOnChanged;
+      (globalThis as Record<string, unknown>).__wlMockExt = false;
+      useMarketsWatchlistStore.getState().resetPrefs();
+    }
+  });
+
   it('guards legacy migration cross-tab resurrection/clobber, echo pending flags, and retries failed listener attach', async () => {
     let extListener:
       | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
@@ -1165,26 +1207,54 @@ describe('markets watchlist store', () => {
       expect((disk[mergeFailScope] as { migratedPredictions?: boolean }).migratedPredictions).toBe(true);
       expect(isoStore.getState().items.map(i => i.key)).toEqual(['spot:keep2', 'predictions:702']);
 
-      // 5c. User unstar overlapping hydrate's queued persistSnapshot must not resurrect the unstarred migrated item.
+      // 5c. Double putToStorage failure during migration still lets toggleWatchlist unstar cleanly without resurrecting on follow-up hydrate.
       isoStore.getState().resetPrefs();
       isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f65-unstar' } as never });
       const unstarScope = `markets_watchlist_v1:acct-f65-unstar:${net}`;
       const unstarLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f65-unstar:${net}`;
       disk[unstarScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: false };
       disk[unstarLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [703] };
-      holdNextTurn = true;
-      putMock.mockClear();
-      const unstarHydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-f65-unstar', networkScope: net });
-      await new Promise(resolve => setTimeout(resolve, 0));
+      putMock.mockRejectedValueOnce(new Error('quota 1'));
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f65-unstar', networkScope: net });
       expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:703']);
-      const unstarWrite = isoStore.getState().toggleWatchlist('predictions', '703');
-      releaseTurnLock!();
-      await Promise.all([unstarHydrate, unstarWrite]);
+      expect(isoStore.getState().legacyMigrationPending).toBe(true);
+      putMock.mockRejectedValueOnce(new Error('quota 2 on retry hydrate'));
+      await isoStore.getState().toggleWatchlist('predictions', '703');
       expect(isoStore.getState().items).toEqual([]);
+      expect(isoStore.getState().legacyMigrationPending).toBe(false);
       expect(disk[unstarScope] as { items: unknown[]; migratedPredictions?: boolean }).toMatchObject({
         items: [],
         migratedPredictions: true
       });
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f65-unstar', networkScope: net });
+      expect(isoStore.getState().items).toEqual([]);
+
+      // 5d. Genuine overlapping toggleWatchlist during in-turn migration persist never resurrects the unstarred item.
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f74-overlap' } as never });
+      const ovlScope = `markets_watchlist_v1:acct-f74-overlap:${net}`;
+      const ovlLegacy = `${PREDICTIONS_PREFS_STORAGE_KEY}:acct-f74-overlap:${net}`;
+      disk[ovlScope] = { version: 1, items: [], recentSearches: [], migratedPredictions: false };
+      disk[ovlLegacy] = { proMode: false, slippageBps: 100, builderFeeConsentedBps: 0, watchlist: [704] };
+      attachOutcomes.push(false, false, true);
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f74-overlap', networkScope: net });
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['predictions:704']);
+      disk[ovlScope] = {
+        version: 1,
+        items: [{ key: 'predictions:704', kind: 'predictions', id: '704', addedAt: 1 }],
+        recentSearches: [],
+        migratedPredictions: false
+      };
+      holdNextTurn = true;
+      fetchMock.mockClear();
+      const ovlWrite = isoStore.getState().toggleWatchlist('predictions', '704');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const ovlReHydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-f74-overlap', networkScope: net });
+      releaseTurnLock!();
+      await Promise.all([ovlWrite, ovlReHydrate]);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(isoStore.getState().items).toEqual([]);
+      expect((disk[ovlScope] as { items: unknown[] }).items).toEqual([]);
 
       // 6. WalletStatus.Idle with null account fails closed for hydrate, mutators, and storage events.
       isoStore.getState().resetPrefs();
@@ -1199,6 +1269,71 @@ describe('markets watchlist store', () => {
       expect(isoStore.getState().items).toEqual([]);
       expect(isoStore.getState().recentSearches).toEqual([]);
       expect(putMock).not.toHaveBeenCalled();
+
+      // 8. Aborted hydrate #1 attachedOk=false must NOT clobber hydrate #2's listener handle (F72).
+      isoStore.getState().resetPrefs();
+      let releaseSub1!: (ok: boolean) => void;
+      const unsub2Spy = jest.fn();
+      onChangedMock
+        .mockImplementationOnce((_key: string, cb: (val: unknown) => void) => {
+          extListener = (changes, area) => {
+            if (area === 'local' && _key in changes) cb(changes[_key]!.newValue);
+          };
+          return Object.assign(() => undefined, {
+            attached: new Promise<boolean>(resolve => {
+              releaseSub1 = resolve;
+            })
+          });
+        })
+        .mockImplementationOnce((_key: string, cb: (val: unknown) => void) => {
+          extListener = (changes, area) => {
+            if (area === 'local' && _key in changes) cb(changes[_key]!.newValue);
+          };
+          return Object.assign(unsub2Spy, { attached: Promise.resolve(true) });
+        });
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f72' } as never });
+      const abortedH = isoStore.getState().hydrate({ accountPublicKey: 'acct-f72', networkScope: net });
+      await Promise.resolve();
+      isoStore.getState().resetOnLock();
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f72', networkScope: net });
+      releaseSub1(false);
+      await abortedH;
+      isoStore.getState().resetOnLock();
+      expect(unsub2Spy).toHaveBeenCalledTimes(1);
+
+      // 9. Re-entrant hydrate while toggleWatchlist write is in-flight must preserve optimistic BTC and skip resurrecting unstarred legacy item (F73).
+      isoStore.getState().resetPrefs();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f73-write' } as never });
+      const f73Scope = `markets_watchlist_v1:acct-f73-write:${net}`;
+      disk[f73Scope] = { version: 1, items: [], recentSearches: [], migratedPredictions: true };
+      attachOutcomes.push(false, false, true);
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f73-write', networkScope: net });
+      holdNextTurn = true;
+      fetchMock.mockClear();
+      const f73Toggle = isoStore.getState().toggleWatchlist('perps', 'BTC');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const f73ReHydrate = isoStore.getState().hydrate({ accountPublicKey: 'acct-f73-write', networkScope: net });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['perps:BTC']);
+      releaseTurnLock!();
+      await Promise.all([f73Toggle, f73ReHydrate]);
+      expect(fetchMock).toHaveBeenCalled();
+      expect(isoStore.getState().items.map(i => i.key)).toEqual(['perps:BTC']);
+      expect((disk[f73Scope] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual(['perps:BTC']);
+
+      // 10. Mismatched account scope passed to hydrate() while wallet active account is another Ready account is rejected (F75).
+      isoStore.getState().resetPrefs();
+      const f75ScopeA = `markets_watchlist_v1:acct-f75-a:${net}`;
+      disk[f75ScopeA] = {
+        version: 1,
+        items: [{ key: 'spot:secret', kind: 'spot', id: 'secret', addedAt: 1 }],
+        recentSearches: ['secret'],
+        migratedPredictions: true
+      };
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f75-b' } as never });
+      await isoStore.getState().hydrate({ accountPublicKey: 'acct-f75-a', networkScope: net });
+      expect(isoStore.getState().items).toEqual([]);
+      expect(isoStore.getState().storageKey).toBe(MARKETS_WATCHLIST_STORAGE_KEY);
     });
   });
 });

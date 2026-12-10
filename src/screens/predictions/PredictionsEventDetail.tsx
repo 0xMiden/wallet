@@ -20,6 +20,7 @@ import {
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
+import { classifyMarketDelta } from 'lib/markets/sparkline';
 import { computeImpliedScalarValue } from 'lib/predictions/math';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { CandleInterval, L2BookSnapshot, PredictionSideIndex } from 'lib/predictions/types';
@@ -375,7 +376,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
               </span>
             </div>
           )}
-          <Pill size="sm" tone={displayedChange24h >= 0 ? 'positive' : 'negative'} className="tabular-nums">
+          <Pill size="sm" tone={classifyMarketDelta(displayedChange24h) ?? 'neutral'} className="tabular-nums">
             {formatSignedPct(displayedChange24h)}
           </Pill>
         </div>

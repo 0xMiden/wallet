@@ -260,4 +260,24 @@ describe('PerpsMarketDetail', () => {
     expect(navigate).toHaveBeenCalledWith('/markets/perps', HistoryAction.Replace);
     expect(goBack).not.toHaveBeenCalled();
   });
+
+  it('renders neutral pill tone for sub-threshold and NaN 24h deltas', () => {
+    usePerpsStore.setState({
+      markets: [{ ...BTC_MARKET, prevDayPx: '0', change24hPct: 0.05 }]
+    });
+    const { rerender } = render(<PerpsMarketDetail coin="BTC" />);
+    const smallPill = screen.getByText('+0.05%').parentElement!;
+    expect(smallPill.className).toContain('bg-fill');
+    expect(smallPill.className).not.toContain('bg-positive-tint');
+
+    usePerpsStore.setState({
+      markets: [{ ...BTC_MARKET, prevDayPx: '0', change24hPct: Number.NaN }]
+    });
+    rerender(<PerpsMarketDetail coin="BTC" />);
+    const pills = Array.from(document.querySelectorAll('[data-slot="pill-label"]')).map(
+      el => el.parentElement!.className
+    );
+    expect(pills.some(cls => cls.includes('bg-negative-tint'))).toBe(false);
+    expect(pills.some(cls => cls.includes('bg-fill'))).toBe(true);
+  });
 });

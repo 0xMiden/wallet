@@ -12,8 +12,10 @@ import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import {
   EMPTY_METRIC_DASH,
+  compareFiniteValues,
   formatPriceOrDash,
   formatSignedDeltaPct,
+  parseFiniteNumber,
   resolveSparklineSeries
 } from 'lib/markets/sparkline';
 import { filterSpotCatalog } from 'lib/markets/spot-catalog';
@@ -33,6 +35,23 @@ export interface MarketsSpotViewProps {
 }
 
 type SpotSortColumn = 'default' | 'asset' | 'price' | 'change24h' | 'balance';
+
+function getSpotBalanceSortEntry(row: SpotMarketRow): { tier: 0 | 1 | 2; value: number | null } {
+  if (row.scaleKnown === false) return { tier: 2, value: null };
+  const usd = parseFiniteNumber(row.balanceUsd);
+  if (usd !== null) return { tier: 0, value: usd };
+  const raw = parseFiniteNumber(row.balance);
+  if (raw !== null) return { tier: 1, value: raw };
+  return { tier: 2, value: null };
+}
+
+function compareSpotBalances(a: SpotMarketRow, b: SpotMarketRow, direction: 'asc' | 'desc'): number {
+  const entryA = getSpotBalanceSortEntry(a);
+  const entryB = getSpotBalanceSortEntry(b);
+  if (entryA.tier !== entryB.tier) return entryA.tier - entryB.tier;
+  if (entryA.tier === 2) return 0;
+  return compareFiniteValues(entryA.value, entryB.value, direction);
+}
 
 const COMPACT_HELD_FORMATTER = new Intl.NumberFormat('en-US', {
   notation: 'compact',
@@ -80,21 +99,20 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
       id => watchlistedIds.has(id) || watchlistedIds.has(normalizedFaucetId(id))
     );
     if (sortColumn === 'default') return base;
+    const direction = sortAsc ? 'asc' : 'desc';
     const sorted = [...base].sort((a, b) => {
       if (sortColumn === 'asset') {
-        return a.title.localeCompare(b.title);
+        return sortAsc ? a.title.localeCompare(b.title) : b.title.localeCompare(a.title);
       }
       if (sortColumn === 'price') {
-        return (a.priceUsd ?? -1) - (b.priceUsd ?? -1);
+        return compareFiniteValues(parseFiniteNumber(a.priceUsd), parseFiniteNumber(b.priceUsd), direction);
       }
       if (sortColumn === 'change24h') {
-        return (a.change24hPct ?? -Infinity) - (b.change24hPct ?? -Infinity);
+        return compareFiniteValues(parseFiniteNumber(a.change24hPct), parseFiniteNumber(b.change24hPct), direction);
       }
-      const aVal = a.scaleKnown === false ? -1 : (a.balanceUsd ?? a.balance ?? -1);
-      const bVal = b.scaleKnown === false ? -1 : (b.balanceUsd ?? b.balance ?? -1);
-      return aVal - bVal;
+      return compareSpotBalances(a, b, direction);
     });
-    return sortAsc ? sorted : sorted.reverse();
+    return sorted;
   }, [filter, rows, sortAsc, sortColumn, watchlistedIds]);
 
   const toggleSort = (col: Exclude<SpotSortColumn, 'default'>) => {

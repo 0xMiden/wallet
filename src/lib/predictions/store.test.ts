@@ -229,6 +229,7 @@ describe('Predictions Zustand store', () => {
     expect(buildPredictionsPrefsStorageKey('AcctA', 'testnet')).toBe('predictions_prefs_v1:accta:testnet');
     expect(buildPredictionsPrefsStorageKey(null)).toBe('predictions_prefs_v1');
 
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'AcctA' } as never });
     await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctA', networkScope: 'testnet' });
     usePredictionsStore.getState().acceptTerms('v1');
     usePredictionsStore.getState().setProMode(true);
@@ -236,13 +237,16 @@ describe('Predictions Zustand store', () => {
     usePredictionsStore.getState().setBuilderFeeConsent(10, '0x1111111111111111111111111111111111111111');
     usePredictionsStore.getState().setHasRestoredBurners(true);
     usePredictionsStore.getState().setHasActiveTransfers(true);
+    await new Promise(resolve => setTimeout(resolve, 0));
 
     // Switching to Account B resets Account A prefs in memory
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'AcctB' } as never });
     await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctB', networkScope: 'testnet' });
     expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
     expect(usePredictionsStore.getState().proMode).toBe(false);
 
     // Switching back to Account A restores saved Account A prefs
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'AcctA' } as never });
     await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'AcctA', networkScope: 'testnet' });
     expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('v1');
 
@@ -362,10 +366,11 @@ describe('Predictions Zustand store', () => {
 
     try {
       // 1. resetOnLock during in-flight hydratePrefs discards the stale read
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'AcctRace' } as never });
       const racePromise = usePredictionsStore
         .getState()
         .hydratePrefs({ accountPublicKey: 'AcctRace', networkScope: 'testnet' });
-      await Promise.resolve();
+      await new Promise(resolve => setTimeout(resolve, 0));
       usePredictionsStore.getState().resetOnLock();
       releaseRead({ [scopeKey]: { acceptedTermsVersion: 'leaked', proMode: true } });
       await racePromise;
@@ -375,7 +380,7 @@ describe('Predictions Zustand store', () => {
       const mutPromise = usePredictionsStore
         .getState()
         .hydratePrefs({ accountPublicKey: 'AcctRace', networkScope: 'testnet' });
-      await Promise.resolve();
+      await new Promise(resolve => setTimeout(resolve, 0));
       usePredictionsStore.getState().acceptTerms('v-local');
       releaseRead({ [scopeKey]: { acceptedTermsVersion: 'v-disk', proMode: true } });
       await mutPromise;
@@ -760,6 +765,7 @@ describe('Predictions Zustand store', () => {
 
       // 6. Switching network scope A -> B -> A bumps activePrefsEpoch so slow stale scope-A read V1 cannot overwrite V2.
       store.getState().resetOnLock();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'AcctRoundTrip' } as never });
       const scopeA = buildKey('AcctRoundTrip', 'testnet');
       const scopeB = buildKey('AcctRoundTrip', 'mainnet');
       disk[scopeA] = { proMode: false, acceptedTermsVersion: 'v1-stale', slippageBps: 100 };
@@ -790,6 +796,7 @@ describe('Predictions Zustand store', () => {
 
       // 7. Failed hydratePrefs() settles UI prefsHydratedScopeKey without trusting defaults or blocking retries.
       store.getState().resetOnLock();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'AcctRetry' } as never });
       const retryScope = buildKey('AcctRetry', 'mainnet');
       const persistedRetryPrefs = {
         proMode: false,
@@ -1026,6 +1033,88 @@ describe('Predictions Zustand store', () => {
       endpointListenerRef.current!();
       expect(isoPred.getState().markets).toEqual([]);
       expect(isoPred.getState().marketsApiUrl).toBeNull();
+    });
+  });
+
+  it('retries failed extension listener attach on same-scope hydratePrefs and rejects mismatched account scopes (F71 / F75)', async () => {
+    await jest.isolateModulesAsync(async () => {
+      let mode: 'throw' | 'no-onchanged' | 'ok' = 'throw';
+      let capturedListener:
+        | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
+        | null = null;
+      const disk: Record<string, unknown> = {
+        'predictions_prefs_v1:acct-f71:mainnet': { acceptedTermsVersion: 'v-init', proMode: false },
+        'predictions_prefs_v1:acct-other:testnet': { acceptedTermsVersion: 'v-secret', proMode: true }
+      };
+      const storageMock = {
+        local: {
+          get: jest.fn(async (keys: string[]) => {
+            const out: Record<string, unknown> = {};
+            for (const k of keys) if (k in disk) out[k] = disk[k];
+            return out;
+          }),
+          set: jest.fn(async () => undefined),
+          remove: jest.fn(async () => undefined)
+        },
+        onChanged: {
+          addListener: jest.fn(
+            (fn: (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void) => {
+              capturedListener = fn;
+            }
+          ),
+          removeListener: jest.fn()
+        }
+      };
+
+      jest.doMock('lib/platform', () => ({
+        ...jest.requireActual('lib/platform'),
+        isExtension: () => true
+      }));
+      jest.doMock('lib/platform/storage-adapter', () => ({
+        getStorageProvider: () => storageMock.local
+      }));
+      jest.doMock('webextension-polyfill', () => ({
+        __esModule: true,
+        default: {
+          get storage() {
+            if (mode === 'throw') throw new Error('polyfill transiently unavailable');
+            if (mode === 'no-onchanged') return { local: storageMock.local };
+            return storageMock;
+          },
+          runtime: { id: 'ext-pred-f71', onMessage: { addListener: jest.fn(), removeListener: jest.fn() } }
+        }
+      }));
+
+      const { usePredictionsStore: isoPred, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+      const { useWalletStore: isoWallet } = await import('lib/store');
+      const { WalletStatus: WS } = await import('lib/shared/types');
+
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'acct-f71' } as never });
+      await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f71', networkScope: 'mainnet' });
+      expect(isoPred.getState().prefsHydratedScopeKey).toBe(buildKey('acct-f71', 'mainnet'));
+      expect(storageMock.onChanged.addListener).not.toHaveBeenCalled();
+
+      // Calling hydratePrefs again with browser.storage lacking onChanged keeps attached=false cleanly.
+      mode = 'no-onchanged';
+      await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f71', networkScope: 'mainnet' });
+      expect(storageMock.onChanged.addListener).not.toHaveBeenCalled();
+
+      // Once onChanged becomes available, calling hydratePrefs for the SAME scope attaches without resetOnLock.
+      mode = 'ok';
+      await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f71', networkScope: 'mainnet' });
+      expect(storageMock.onChanged.addListener).toHaveBeenCalledTimes(1);
+      expect(capturedListener).not.toBeNull();
+      capturedListener!(
+        { [buildKey('acct-f71', 'mainnet')]: { newValue: { acceptedTermsVersion: 'v-cross', proMode: true } } },
+        'local'
+      );
+      expect(isoPred.getState().proMode).toBe(true);
+      expect(isoPred.getState().acceptedTermsVersion).toBe('v-cross');
+
+      // Mismatched account scope (acct-other while wallet active account is acct-f71) is rejected cleanly.
+      await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-other', networkScope: 'testnet' });
+      expect(isoPred.getState().prefsScopeKey).toBe(buildKey('acct-f71', 'mainnet'));
+      expect(isoPred.getState().acceptedTermsVersion).toBe('v-cross');
     });
   });
 });

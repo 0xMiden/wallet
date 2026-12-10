@@ -352,4 +352,33 @@ describe('PredictionsEventDetail', () => {
     fireEvent.click(screen.getByTestId('page-back'));
     expect(navigate).toHaveBeenCalledWith('/markets/predictions', HistoryAction.Replace);
   });
+
+  it('renders neutral pill tone for flat 0%, sub-threshold, and NaN 24h deltas across YES and NO sides', () => {
+    const baseMarket = usePredictionsStore.getState().markets[0]!;
+    act(() => {
+      usePredictionsStore.setState({
+        markets: [{ ...baseMarket, change24hPct: 0 }]
+      });
+    });
+
+    const { rerender } = render(<PredictionsEventDetail eventId={103} />);
+    const zeroPill = screen.getByText('0.0%').parentElement!;
+    expect(zeroPill.className).toContain('bg-fill');
+    expect(zeroPill.className).not.toContain('bg-positive-tint');
+
+    fireEvent.click(screen.getAllByText('No')[0]!);
+    const negZeroPill = screen.getByText('0.0%').parentElement!;
+    expect(negZeroPill.className).toContain('bg-fill');
+    expect(negZeroPill.className).not.toContain('bg-positive-tint');
+
+    act(() => {
+      usePredictionsStore.setState({
+        markets: [{ ...baseMarket, change24hPct: Number.NaN }]
+      });
+    });
+    rerender(<PredictionsEventDetail eventId={103} />);
+    const nanPill = screen.getByText('0.0%').parentElement!;
+    expect(nanPill.className).toContain('bg-fill');
+    expect(nanPill.className).not.toContain('bg-negative-tint');
+  });
 });

@@ -69,6 +69,7 @@ jest.mock('lib/miden/swap/tokens', () => ({
     id === 'priced' || id === 'beta' ? { price: id === 'priced' ? 3 : 2, observedAt: Date.now() } : undefined
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  ...jest.requireActual('lib/miden-chain/effective-endpoints'),
   getEffectiveNetworkName: () => 'testnet',
   getEffectiveRpcUrl: () => 'https://node-a'
 }));
