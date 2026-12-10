@@ -299,6 +299,10 @@ describe('MidenProvider', () => {
       // Everything but the preload has had its chance; the budget is one millisecond away.
       await act(() => jest.advanceTimersByTimeAsync(STORAGE_PRELOAD_BUDGET_MS - 1));
       expect(ensureSdkWasmReady).toHaveBeenCalledTimes(1);
+      expect(mockPreloadStorage).toHaveBeenCalledWith(
+        expect.arrayContaining(['command_hide_balances']),
+        expect.any(Object)
+      );
       expect(queryByText('x')).toBeNull();
       await act(async () => settle());
       expect(getByText('x')).toBeDefined();
@@ -408,18 +412,5 @@ describe('MidenProvider', () => {
       </MidenProvider>
     );
     expect(await findByTestId('price-provider')).toBeDefined();
-  });
-
-  it('preloads command_hide_balances before rendering wallet children', async () => {
-    const { findByText } = render(
-      <MidenProvider>
-        <div>preloaded-child</div>
-      </MidenProvider>
-    );
-    expect(await findByText('preloaded-child')).toBeDefined();
-    expect(mockPreloadStorage).toHaveBeenCalledWith(
-      expect.arrayContaining(['command_hide_balances']),
-      expect.any(Object)
-    );
   });
 });

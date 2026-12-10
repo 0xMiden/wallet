@@ -1,8 +1,18 @@
-import { Dispatch, SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Dispatch,
+  SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react';
 
 import isEqual from 'fast-deep-equal';
 import { mutate as mutateCache, useSWRConfig } from 'swr';
 
+import { createListenerSet } from 'lib/listener-set';
 import { isExtension } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { onStorageCleared } from 'lib/storage-cleared';
@@ -36,13 +46,14 @@ export function useStorage<T = any>(key: string, fallback?: T): [T, (val: SetSta
  * as `useStorage`, safe for surfaces without a Suspense boundary or where suspending would hide UI.
  */
 export function useNonSuspendingStorage<T = any>(key: string, fallback: T, unresolvedFallback?: T): T {
+  const snapshot = () => readFailed(key);
+  const newestReadFailed = useSyncExternalStore(subscribeReadFailures, snapshot, snapshot);
   const { data } = useRetryableSWR<T | null>(key, readThrough<T>, {
     suspense: false,
     revalidateOnFocus: false,
-    revalidateOnReconnect: false,
-    shouldRetryOnError: false
+    revalidateOnReconnect: false
   });
-  if (data === undefined) {
+  if (newestReadFailed || data === undefined) {
     return unresolvedFallback ?? fallback;
   }
   return data ?? fallback;
@@ -77,9 +88,10 @@ export function usePassiveStorage<T = any>(key: string, fallback?: T): [T, Dispa
 }
 
 /**
- * Ends an `onStorageChanged` subscription. On the extension `attached` settles once the listener is attached, or once
- * attaching has failed (logged), so a read issued after it hears every change committed after that read; off the
- * extension the key is re-read on this document's own wipes and there is no `attached`.
+ * Ends an `onStorageChanged` subscription. On the extension `attached` settles `true` when the listener is attached,
+ * and a read issued after that `true` result hears every change committed after that read. `false` means attaching
+ * failed and was logged, or the subscription was cancelled before the listener was added, and the listener is not
+ * attached. Off the extension the key is re-read on this document's own wipes and there is no `attached`.
  */
 export type StorageChangeSubscription = (() => void) & { attached?: Promise<boolean | void> };
 
@@ -142,11 +154,25 @@ export async function fetchFromStorage<T = unknown>(key: string): Promise<T | nu
 
 // Every storage operation on a key takes a number when this page issues or receives it (a read, a wipe's re-read
 // included, a putToStorage write, a change event), and the cache keeps the value of the highest-numbered one that
-// succeeded: an action gives way only to a newer one that landed, so a failure never blocks an older success. Issue
-// order is storage order, since each backend runs a page's calls in call order.
+// succeeded. A failed read does not erase the cached value, and an older success still settles.
+// `useNonSuspendingStorage` withholds that value until a newer success settles. Issue order is storage order, since
+// each backend runs a page's calls in call order.
 let lastSeq = 0;
 // Per key, the number of the operation whose value the cache entry holds.
 const appliedSeq = new Map<string, number>();
+// Per key, the number of the newest read that failed. A newer success deletes it.
+const failedSeq = new Map<string, number>();
+const { subscribe: subscribeReadFailures, notify: notifyReadFailures } = createListenerSet();
+
+const readFailed = (key: string): boolean => (failedSeq.get(key) ?? 0) > (appliedSeq.get(key) ?? 0);
+
+// Recorded only when this read is newer than the cached value and any failure already recorded.
+function recordReadFailure(key: string, seq: number) {
+  if (seq <= (appliedSeq.get(key) ?? 0) || seq <= (failedSeq.get(key) ?? 0)) return;
+  failedSeq.set(key, seq);
+  notifyReadFailures();
+}
+
 // The keys a storage hook or a preload has read, each marked when its read is issued. The cache holds only these: an
 // operation on any other key takes a number and settles nothing, so a realm with no reader never touches SWR.
 const cachedKeys = new Set<string>();
@@ -161,6 +187,11 @@ function settle(key: string, seq: number, value: unknown) {
   appliedSeq.set(key, seq);
   const next = value ?? null;
   void mutateCache(key, (cached: unknown) => (isEqual(cached, next) ? cached : next), { revalidate: false });
+  const recorded = failedSeq.get(key);
+  if (recorded !== undefined && seq > recorded) {
+    failedSeq.delete(key);
+    notifyReadFailures();
+  }
 }
 
 const ignoreFailedWrite = () => {};
@@ -200,9 +231,14 @@ async function readThrough<T>(key: string): Promise<T | null> {
   const attaching = listenForChanges();
   if (attaching) await attaching;
   const seq = begin();
-  const value = await fetchFromStorage<T>(key);
-  settle(key, seq, value);
-  return value;
+  try {
+    const value = await fetchFromStorage<T>(key);
+    settle(key, seq, value);
+    return value;
+  } catch (error) {
+    recordReadFailure(key, seq);
+    throw error;
+  }
 }
 
 /**
@@ -247,7 +283,8 @@ export function registerStorageReread(reread: () => Promise<void>): void {
 /**
  * After a wipe of the key-value store: re-reads every key a storage hook or a preload has read, through the numbered
  * read path, so each reader mounted afterwards renders what storage holds now, and awaits every registered re-read.
- * Never rejects; a key whose read fails keeps its cached value, and each failure is logged.
+ * A failed re-read keeps the cached value, logs, and never rejects, and `useNonSuspendingStorage` withholds it for a
+ * reader already mounted or mounted afterward until a newer success.
  */
 export async function rereadStorageCache(): Promise<void> {
   const logFailure = (error: unknown) => console.warn('[storage] re-read after a wipe failed:', error);
