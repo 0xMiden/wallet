@@ -605,8 +605,27 @@ describe('PredictionsOrderEntry', () => {
         ...mockRuntime,
         predictionsConfig: { ...BASE_RUNTIME_CONFIG, maxBuilderFeeBps: 5, builderAddress: undefined }
       };
+      act(() => {
+        usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      });
+      mockApproveBuilderFee.mockClear();
+      mockPlaceOrder.mockClear();
+      (navigate as jest.Mock).mockClear();
+
       const vNoAddr = render(<PredictionsOrderEntry outcomeId={101} />);
       expect(screen.queryByTestId('predictions-fee-tier-pill')).not.toBeInTheDocument();
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+      });
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isBuy: true,
+          builder: null
+        })
+      );
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
       vNoAddr.unmount();
 
       // 2. maxBuilderFeeBps = 10 + Gold (-60%) -> approves ceiling 10 bps, submits effective 4 bps, shows pill
@@ -645,8 +664,28 @@ describe('PredictionsOrderEntry', () => {
 
       // 3. action === 'sell' hides fee pill and omits builder cleanly
       mockOrderSearch = '?side=0&action=sell&px=0.60';
+      act(() => {
+        usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      });
+      mockApproveBuilderFee.mockClear();
+      mockPlaceOrder.mockClear();
+      (navigate as jest.Mock).mockClear();
+
       const vSell = render(<PredictionsOrderEntry outcomeId={101} />);
       expect(screen.queryByTestId('predictions-fee-tier-pill')).not.toBeInTheDocument();
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+      });
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isBuy: false,
+          closeOnly: false,
+          builder: null
+        })
+      );
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
       vSell.unmount();
 
       // 4. Obsidian with obsidianOmitsBuilder omits builder AND skips approveBuilderFee on unconsented burner
