@@ -200,4 +200,62 @@ describe('PerpsRoot', () => {
     expect(screen.getByTestId('perps-open-orders-trigger')).toBeEnabled();
     expect(screen.getByTestId('perps-market-row-ETH')).toBeDisabled();
   });
+
+  it('filters markets by search, volume, and absolute funding rate', () => {
+    const [btc, eth] = usePerpsStore.getState().markets;
+    usePerpsStore.setState({ markets: [btc!, { ...eth!, fundingRate: '-0.0002' }] });
+    render(<PerpsRoot />);
+
+    fireEvent.click(screen.getByText('perpsMarketFilterVolume'));
+    expect(screen.getAllByTestId(/^perps-market-row-/)[0]).toHaveAttribute('data-testid', 'perps-market-row-BTC');
+
+    fireEvent.click(screen.getByText('perpsMarketFilterFunding'));
+    expect(screen.getAllByTestId(/^perps-market-row-/)[0]).toHaveAttribute('data-testid', 'perps-market-row-ETH');
+
+    const search = screen.getByTestId('perps-market-search');
+    fireEvent.change(search, { target: { value: ' bTc ' } });
+    expect(screen.getByTestId('perps-market-row-BTC')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-market-row-ETH')).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: 'unknown' } });
+    expect(screen.getByText('perpsNoMarketsMatch')).toBeInTheDocument();
+  });
+
+  it('shows stale feed and distinguishes a losing short from closed positions', () => {
+    const snapshot = usePerpsStore.getState().burnerSnapshots[0]!;
+    const clearinghouse = snapshot.clearinghouse!;
+    const [position] = clearinghouse.assetPositions;
+    usePerpsStore.setState({
+      feedStale: true,
+      activeBurnerIndex: 99,
+      burnerSnapshots: {
+        0: {
+          ...snapshot,
+          clearinghouse: {
+            ...clearinghouse,
+            assetPositions: [
+              { ...position!, position: { ...position!.position, szi: '-0.01', unrealizedPnl: '-25.5' } },
+              { ...position!, position: { ...position!.position, coin: 'ETH', szi: '0' } }
+            ]
+          }
+        }
+      }
+    });
+    render(<PerpsRoot />);
+
+    expect(screen.getByTestId('perps-stale-feed-banner')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-position-row-BTC')).toHaveTextContent('perpsShort 10x');
+    expect(screen.getByTestId('perps-position-row-BTC')).toHaveTextContent('-$25.50');
+    expect(screen.queryByTestId('perps-position-row-ETH')).not.toBeInTheDocument();
+  });
+
+  it('has an empty portfolio before any burner snapshot is available', () => {
+    usePerpsStore.setState({ burners: [], burnerSnapshots: {} });
+    render(<PerpsRoot />);
+
+    expect(screen.getByTestId('perps-equity-value')).toHaveTextContent('$0.00');
+    expect(screen.getByText('perpsDefaultAddressName:{"num":1}')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-open-orders-trigger')).not.toBeInTheDocument();
+    expect(screen.queryByTestId(/^perps-position-row-/)).not.toBeInTheDocument();
+  });
 });

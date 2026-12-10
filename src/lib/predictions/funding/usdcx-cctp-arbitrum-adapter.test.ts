@@ -207,18 +207,24 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
     expect(usdClassTransfer).not.toHaveBeenCalled();
 
     // Hop 3 when perpWithdrawable <= DUST & ledger shows completed sweep -> completed!
-    fetchClearinghouseState.mockResolvedValue({
+    const emptyClearinghouse = {
       marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
       crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
       crossMaintenanceMarginUsed: '0',
       withdrawable: '0',
       assetPositions: [],
       time: 1
-    });
+    };
+    Reflect.deleteProperty(emptyClearinghouse, 'withdrawable');
+    fetchClearinghouseState.mockResolvedValue(emptyClearinghouse);
     fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
-      { time: 2_001_000, hash: '0x1', delta: { type: 'usdClassTransfer', usdc: '49', toPerp: false } }
+      { time: 2_001_000, hash: '0x1', delta: { type: 'usdClassTransfer', toPerp: false } }
     ] as never);
-    expect(await adapter.pollTransferStatus(hop3Row, SNAPSHOT)).toEqual({ status: 'completed', clearSubstage: true });
+    expect(await adapter.pollTransferStatus({ ...hop3Row, sweepPendingSince: undefined }, SNAPSHOT)).toEqual({
+      status: 'completed',
+      clearSubstage: true
+    });
+    expect(usdClassTransfer).not.toHaveBeenCalled();
 
     // Hop 3 when perpWithdrawable <= DUST & > 30m with no ledger update -> fails terminally!
     now = 2_000_000 + 30 * 60_000 + 1;
@@ -755,6 +761,78 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
       ?.predictions_cctp_moved_perp_deficit_v1 as Record<string, string> | undefined;
     expect(persistedDeficits?.[submittedSpotFirst.transfer.id]).toBeUndefined();
     expect(persistedDeficits?.[closeOnlyRow.id]).toBe('5');
+  });
+
+  it('rolls back the cached Spot deficit once when durable storage is unavailable', async () => {
+    let now = 2_000_000;
+    const transferStore = {
+      add: jest.fn<Promise<void>, [IPredictionsTransfer]>(),
+      update: jest.fn(),
+      listNonTerminalByBurner: jest.fn(async () => [])
+    };
+    const storage = {
+      get: jest.fn().mockRejectedValue(new Error('Storage unavailable')),
+      set: jest.fn().mockRejectedValue(new Error('Storage unavailable')),
+      remove: jest.fn()
+    };
+    const usdClassTransfer = jest.fn();
+    const withdraw3 = jest.fn().mockRejectedValueOnce(new Error('HTTP 429 rate limited'));
+    const adapter = buildUsdcxCctpPredictionsArbitrumAdapter({
+      venueClient: {
+        fetchSpotClearinghouseState: jest.fn(async () => ({
+          balances: [{ coin: 'USDC', token: 0, total: '10', hold: '0' }]
+        })),
+        fetchClearinghouseState: jest.fn(async () => ({
+          marginSummary: { accountValue: '25', totalNtlPos: '0', totalRawUsd: '25', totalMarginUsed: '0' },
+          crossMarginSummary: { accountValue: '25', totalNtlPos: '0', totalRawUsd: '25', totalMarginUsed: '0' },
+          crossMaintenanceMarginUsed: '0',
+          withdrawable: '25',
+          assetPositions: [],
+          time: 1
+        })),
+        fetchUserNonFundingLedgerUpdates: jest.fn(async () => []),
+        usdClassTransfer,
+        withdraw3
+      },
+      signer: {} as PredictionsSignerPort,
+      storage,
+      transferStore,
+      fetchCctpQuote: mockFetchCctpQuote(),
+      fetchRelayAccount: mockFetchRelayAccount(),
+      fetchRelayQuote: mockFetchRelayQuote(),
+      getRemoteRecipientHex: mockGetRemoteRecipientHex,
+      getNow: () => now
+    });
+
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: SNAPSHOT,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '30',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('HTTP 429 rate limited');
+    expect(storage.set).toHaveBeenCalledTimes(1);
+    expect(transferStore.add).toHaveBeenCalledTimes(1);
+    const pending = transferStore.add.mock.calls[0]![0];
+    expect(pending).toMatchObject({ status: 'pending', direction: 'withdraw' });
+
+    now += 125_000;
+    await expect(adapter.pollTransferStatus(pending, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
+    expect(usdClassTransfer).toHaveBeenNthCalledWith(
+      2,
+      'mainnet',
+      'acc1',
+      0,
+      BURNER,
+      '5',
+      false,
+      expect.any(AbortSignal)
+    );
+    await expect(adapter.pollTransferStatus(pending, SNAPSHOT)).resolves.toMatchObject({ status: 'failed' });
+    expect(usdClassTransfer).toHaveBeenCalledTimes(2);
   });
 
   it('fails closed on missing withdraw executor config and wakes Miden transaction processor after deposit submission', async () => {
