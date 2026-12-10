@@ -99,8 +99,8 @@ async function expectPrivatePush(
 async function expectPrivateWire(secrets: string[]): Promise<void> {
   const apnsPushes = fakeAlerts.getCapturedApns();
   const fcmPushes = fakeAlerts.getCapturedFcm();
-  expect(apnsPushes.length).toBeGreaterThan(0);
-  expect(fcmPushes.length).toBeGreaterThan(0);
+  expect(apnsPushes).toHaveLength(1);
+  expect(fcmPushes).toHaveLength(1);
   for (const { rawBody } of apnsPushes) {
     const { e2eeEnvelope, ...plaintext } = JSON.parse(rawBody);
     await expectPrivatePush(plaintext.eventId, 'e2e_ios_device', e2eeEnvelope, plaintext, secrets);
@@ -444,6 +444,7 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
 
   await page.getByTestId('alerts-send-test-btn').click();
   await expect(page.getByTestId('alerts-test-feedback-sent')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('alerts-test-push-failed')).toBeVisible({ timeout: 10_000 });
 
   await expect
     .poll(
