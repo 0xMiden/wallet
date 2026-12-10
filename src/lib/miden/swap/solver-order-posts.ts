@@ -195,8 +195,8 @@ async function postOne(txId: string, nowSeconds: number): Promise<void> {
 /**
  * One tick of the post state machine over `rows` (the settlement tick's swap orders). Posts the due orders,
  * at most `SOLVER_POSTS_PER_TICK`, the most overdue first. Cancels a rejected order that this realm did not cancel
- * yet, for a refusal whose cancel did not run (the realm stopped between the two writes). Does nothing while
- * `features.privateSwapOrders` is off or the document names no solver.
+ * yet, for a refusal whose cancel did not run (the realm stopped between the two writes). Does nothing while the
+ * document names no solver.
  */
 export async function postSolverOrders(
   rows: readonly ITransaction[],

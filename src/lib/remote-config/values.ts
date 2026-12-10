@@ -234,11 +234,11 @@ export function selectBackupBaseUrl(s: BridgeConfigSnapshot): string | null {
 }
 
 /**
- * True only while the accepted document sets `features.privateSwapOrders` to exactly true AND names the solver
- * (`swap.etaUrl`), because the solver's Wallet Orders API is on the origin of that URL. False with no document.
+ * True while the accepted document names the solver (`swap.etaUrl`), because the solver's Wallet Orders API is on the
+ * origin of that URL. Private orders are the default wherever this is true. False with no document.
  */
 export function selectPrivateSwapOrdersEnabled(s: BridgeConfigSnapshot): boolean {
-  return s.config?.features.privateSwapOrders === true && s.config.swap?.etaUrl !== undefined;
+  return s.config?.swap?.etaUrl !== undefined;
 }
 
 /**

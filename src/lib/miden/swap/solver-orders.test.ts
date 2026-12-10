@@ -22,14 +22,13 @@ const ETA_URL = 'https://api.forkchoice.xyz/some/path';
 const ORDERS_URL = 'https://api.forkchoice.xyz/v1/orders';
 const NOTE = new Uint8Array([1, 2, 3, 4]);
 
-function snapshotWith(etaUrl: string | undefined, privateSwapOrders = true): BridgeConfigSnapshot {
+function snapshotWith(etaUrl: string | undefined): BridgeConfigSnapshot {
   const base = testBridgeSnapshot();
   if (!base.config) throw new Error('The test configuration is invalid');
   return {
     ...base,
     config: {
       ...base.config,
-      features: { ...base.config.features, privateSwapOrders },
       swap: etaUrl === undefined ? {} : { etaUrl }
     }
   };
@@ -110,9 +109,7 @@ describe('fetchOrdersOpen', () => {
     await expect(fetchOrdersOpen()).resolves.toEqual({ open: false, reason: 'unreachable' });
   });
 
-  it('reads disabled with no request while the switch is off or the solver is not named', async () => {
-    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(snapshotWith(ETA_URL, false));
-    await expect(fetchOrdersOpen()).resolves.toEqual({ open: false, reason: 'disabled' });
+  it('reads disabled with no request while the solver is not named', async () => {
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue(snapshotWith(undefined));
     await expect(fetchOrdersOpen()).resolves.toEqual({ open: false, reason: 'disabled' });
     expect(fetchMock).not.toHaveBeenCalled();
