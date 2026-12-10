@@ -45,9 +45,10 @@ interface SharedVenueClientEntry {
   client: PredictionVenueClient;
   refCount: number;
   pollerRefCount: number;
+  privatePollerRefCount: number;
   pollerAccountKey: string | null;
   pollerTimer: ReturnType<typeof setInterval> | null;
-  pollerCallbacks: Map<symbol, () => void>;
+  pollerCallbacks: Map<symbol, { run: () => void; publicOnly: boolean }>;
   marketsLoading: boolean;
   marketsError: boolean;
   marketsFetchInFlight: Promise<void> | null;
@@ -88,6 +89,8 @@ function disposeSharedVenueEntry(entry: SharedVenueClientEntry): void {
     entry.pollerTimer = null;
   }
   entry.pollerCallbacks.clear();
+  entry.pollerRefCount = 0;
+  entry.privatePollerRefCount = 0;
   entry.pollerAccountKey = null;
   entry.marketsFetchInFlight = null;
   entry.marketsLoading = false;
@@ -219,7 +222,12 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
     };
   }, []);
 
-  const venueKey = hasPredictionsConfig ? `${venueId}|${apiUrl}|${wsUrl}` : null;
+  const canUseVenue =
+    hasPredictionsConfig &&
+    pageActive &&
+    (Boolean(accountPublicKey) || publicOnly) &&
+    (!publicOnly || canOpenPredictions);
+  const venueKey = canUseVenue ? `${venueId}|${apiUrl}|${wsUrl}` : null;
   const venueEntry = useMemo(() => {
     if (!venueKey) return null;
     const existing = sharedVenueClients.get(venueKey);
@@ -235,6 +243,7 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
       }),
       refCount: 0,
       pollerRefCount: 0,
+      privatePollerRefCount: 0,
       pollerAccountKey: null,
       pollerTimer: null,
       pollerCallbacks: new Map(),
@@ -272,8 +281,10 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
   );
 
   useEffect(() => {
-    usePredictionsStore.getState().setCloseOnly(closeOnly);
-  }, [closeOnly]);
+    if (!publicOnly && pageActive) {
+      usePredictionsStore.getState().setCloseOnly(closeOnly);
+    }
+  }, [closeOnly, pageActive, publicOnly]);
 
   const refreshMarkets = useCallback(async () => {
     if (!venueEntry || venueEntry.disposed || (!accountPublicKey && !publicOnly)) return;
@@ -474,16 +485,16 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
 
   // Hydrate persisted prefs scoped by account and network
   useEffect(() => {
-    if (accountPublicKey) {
-      void usePredictionsStore.getState().hydratePrefs({
-        accountPublicKey,
-        networkScope: snapshot.network ?? apiUrl
-      });
-    }
-  }, [accountPublicKey, apiUrl, entryRevision, snapshot.network]);
+    if (publicOnly || !pageActive || !accountPublicKey) return;
+    void usePredictionsStore.getState().hydratePrefs({
+      accountPublicKey,
+      networkScope: snapshot.network ?? apiUrl
+    });
+  }, [accountPublicKey, apiUrl, entryRevision, pageActive, publicOnly, snapshot.network]);
 
   // Hydrate burner metadata cleanly, resetting prior account burners on account switch
   useEffect(() => {
+    if (!shouldListBurners || !pageActive) return undefined;
     let cancelled = false;
     const store = usePredictionsStore.getState();
     const accountSwitched = prevAccountRef.current !== accountPublicKey;
@@ -499,7 +510,7 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
         burnerLoadError: null
       });
     }
-    if (!accountPublicKey || !pageActive || !shouldListBurners) return undefined;
+    if (!accountPublicKey) return undefined;
 
     const signer = buildWalletPredictionsSigner();
     void signer
@@ -551,35 +562,46 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
     const pollerToken = pollerTokenRef.current;
     const controller = new AbortController();
     const wasIdle = venueEntry.pollerRefCount === 0;
+    const wasPrivateIdle = !publicOnly && venueEntry.privatePollerRefCount === 0;
     const needsInitialLoad =
       wasIdle ||
       venueEntry.pollerAccountKey !== accountPublicKey ||
       (usePredictionsStore.getState().markets.length === 0 && !venueEntry.marketsFetchInFlight);
     venueEntry.pollerRefCount += 1;
+    if (!publicOnly) {
+      venueEntry.privatePollerRefCount += 1;
+    }
     venueEntry.pollerAccountKey = accountPublicKey;
-    venueEntry.pollerCallbacks.set(pollerToken, () => {
-      if (!publicOnly && accountPublicKey && burnersReadyRef.current) {
-        void refreshSnapshot(usePredictionsStore.getState().activeBurnerIndex, controller.signal);
+    venueEntry.pollerCallbacks.set(pollerToken, {
+      publicOnly,
+      run: () => {
+        if (!publicOnly && accountPublicKey && burnersReadyRef.current) {
+          void refreshSnapshot(usePredictionsStore.getState().activeBurnerIndex, controller.signal);
+        }
+        void refreshMarkets();
       }
-      void refreshMarkets();
     });
     if (needsInitialLoad) {
       void refreshMarkets();
     }
-    if (wasIdle && !publicOnly && accountPublicKey && burnersReadyRef.current) {
+    if ((wasIdle || wasPrivateIdle) && !publicOnly && accountPublicKey && burnersReadyRef.current) {
       void refreshSnapshot(usePredictionsStore.getState().activeBurnerIndex, controller.signal);
     }
     if (venueEntry.pollerTimer === null) {
       venueEntry.pollerTimer = setInterval(() => {
         const callbacks = Array.from(venueEntry.pollerCallbacks.values());
-        const latest = callbacks[callbacks.length - 1];
-        latest?.();
+        const latestPrivate = [...callbacks].reverse().find(c => !c.publicOnly);
+        const latest = latestPrivate ?? callbacks[callbacks.length - 1];
+        latest?.run();
       }, PREDICTIONS_POLL_INTERVAL_MS);
     }
     return () => {
       controller.abort();
       venueEntry.pollerCallbacks.delete(pollerToken);
       venueEntry.pollerRefCount = Math.max(0, venueEntry.pollerRefCount - 1);
+      if (!publicOnly) {
+        venueEntry.privatePollerRefCount = Math.max(0, venueEntry.privatePollerRefCount - 1);
+      }
       if (venueEntry.pollerRefCount === 0) {
         if (venueEntry.pollerTimer !== null) {
           clearInterval(venueEntry.pollerTimer);

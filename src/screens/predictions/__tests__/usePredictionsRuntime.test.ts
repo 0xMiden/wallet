@@ -9,6 +9,7 @@ import { usePredictionsRuntime } from '../usePredictionsRuntime';
 
 const mockShowNotification = jest.fn();
 let mockAccountPublicKey = 'mid1acct';
+let mockCanOpenPredictions = true;
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: mockAccountPublicKey })
 }));
@@ -18,8 +19,8 @@ jest.mock('lib/mobile/native-notifications', () => ({
 jest.mock('lib/predictions/use-predictions-availability', () => ({
   usePredictionsAvailability: () => ({
     closeOnly: false,
-    tradeAvailable: true,
-    canOpenPredictions: true,
+    tradeAvailable: mockCanOpenPredictions,
+    canOpenPredictions: mockCanOpenPredictions,
     snapshot: {
       status: 'ready',
       network: 'testnet',
@@ -134,6 +135,7 @@ describe('usePredictionsRuntime', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockAccountPublicKey = 'mid1acct';
+    mockCanOpenPredictions = true;
     mockListBurners.mockResolvedValue([{ index: 0, address: '0x1111111111111111111111111111111111111111' }]);
     mockFetchSpot.mockResolvedValue({ balances: [{ coin: 'USDC', total: '20', hold: '0' }] });
     mockFetchCh.mockResolvedValue({
@@ -716,5 +718,131 @@ describe('usePredictionsRuntime', () => {
     hook.rerender();
     await waitFor(() => expect(mockListBurners).toHaveBeenCalledWith('mid1other'));
     hook.unmount();
+  });
+
+  it('skips venueClient and hydratePrefs when inactive or geo-blocked publicOnly and disposes shared client on deactivation', async () => {
+    mockDispose = jest.fn();
+    const hydratePrefsSpy = jest.spyOn(usePredictionsStore.getState(), 'hydratePrefs');
+    try {
+      // 1. Inactive publicOnly runtime (e.g. hidden tab or non-Pulse lens) allocates zero client & runs zero hydratePrefs / setCloseOnly
+      act(() => usePredictionsStore.getState().setCloseOnly(true));
+      const inactiveHook = renderHook(() =>
+        usePredictionsRuntime({ active: false, publicOnly: true, skipAlerts: true })
+      );
+      expect(inactiveHook.result.current.venueClient).toBeNull();
+      expect(mockCreateVenueClient).not.toHaveBeenCalled();
+      expect(hydratePrefsSpy).not.toHaveBeenCalled();
+      expect(usePredictionsStore.getState().closeOnly).toBe(true);
+      inactiveHook.unmount();
+      act(() => usePredictionsStore.getState().setCloseOnly(false));
+
+      // 2. Geo-blocked publicOnly runtime allocates zero client & runs zero hydratePrefs even with active=true
+      mockCanOpenPredictions = false;
+      const geoBlockedPublicHook = renderHook(() =>
+        usePredictionsRuntime({ active: true, publicOnly: true, skipAlerts: true })
+      );
+      expect(geoBlockedPublicHook.result.current.venueClient).toBeNull();
+      expect(mockCreateVenueClient).not.toHaveBeenCalled();
+      expect(hydratePrefsSpy).not.toHaveBeenCalled();
+      geoBlockedPublicHook.unmount();
+
+      // 3. Recovery private runtime (publicOnly=false) keeps venueClient working even when canOpenPredictions is false
+      const recoveryHook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(mockCreateVenueClient).toHaveBeenCalledTimes(1));
+      expect(recoveryHook.result.current.venueClient).not.toBeNull();
+      recoveryHook.unmount();
+      expect(mockDispose).toHaveBeenCalledTimes(1);
+
+      // 4. Active -> inactive transition disposes the shared client cleanly instead of pinning it forever
+      mockCreateVenueClient.mockClear();
+      mockFetchMarkets.mockClear();
+      mockDispose.mockClear();
+      hydratePrefsSpy.mockClear();
+      mockCanOpenPredictions = true;
+      let isActive = true;
+      const toggleHook = renderHook(() =>
+        usePredictionsRuntime({ active: isActive, publicOnly: true, skipAlerts: true })
+      );
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+      expect(hydratePrefsSpy).not.toHaveBeenCalled();
+      expect(mockCreateVenueClient).toHaveBeenCalledTimes(1);
+
+      isActive = false;
+      toggleHook.rerender();
+      expect(toggleHook.result.current.venueClient).toBeNull();
+      expect(mockDispose).toHaveBeenCalledTimes(1);
+      toggleHook.unmount();
+    } finally {
+      hydratePrefsSpy.mockRestore();
+    }
+  });
+
+  it('does not wipe populated private burner state on account transitions from publicOnly or inactive runtimes', () => {
+    act(() => {
+      usePredictionsStore.setState({
+        loaded: true,
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+        activeBurnerIndex: 0
+      });
+    });
+
+    mockAccountPublicKey = '';
+    const publicHook = renderHook(() => usePredictionsRuntime({ active: true, publicOnly: true, skipAlerts: true }));
+    mockAccountPublicKey = 'mid1acct';
+    publicHook.rerender();
+    expect(usePredictionsStore.getState().loaded).toBe(true);
+    expect(usePredictionsStore.getState().burners).toHaveLength(1);
+    publicHook.unmount();
+
+    const Wrapper = ({ active, children }: { active: boolean; children: React.ReactNode }) =>
+      React.createElement(PageActiveContext.Provider, { value: active }, children);
+    const inactiveHook = renderHook(() => usePredictionsRuntime(), {
+      wrapper: ({ children }) => React.createElement(Wrapper, { active: false, children })
+    });
+    mockAccountPublicKey = 'mid1other';
+    inactiveHook.rerender();
+    expect(usePredictionsStore.getState().loaded).toBe(true);
+    expect(usePredictionsStore.getState().burners).toHaveLength(1);
+    inactiveHook.unmount();
+  });
+
+  it('runs full-runtime initial refreshSnapshot and interval polling even when a publicOnly poller is already active or mounts second', async () => {
+    jest.useFakeTimers();
+    try {
+      act(() => {
+        usePredictionsStore.setState({
+          loaded: true,
+          burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+          activeBurnerIndex: 0,
+          burnerSnapshots: {}
+        });
+      });
+
+      const publicFirst = renderHook(() => usePredictionsRuntime({ active: true, publicOnly: true, skipAlerts: true }));
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+      expect(mockFetchCh).not.toHaveBeenCalled();
+
+      const fullRuntime = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(mockFetchCh).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(usePredictionsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('20'));
+
+      // Mount another publicOnly hook AFTER fullRuntime so callbacks tail is publicOnly; 15s tick must still poll snapshot!
+      const publicSecond = renderHook(() =>
+        usePredictionsRuntime({ active: true, publicOnly: true, skipAlerts: true })
+      );
+      mockFetchCh.mockClear();
+
+      await act(async () => {
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+      });
+      expect(mockFetchCh).toHaveBeenCalledTimes(1);
+
+      publicSecond.unmount();
+      fullRuntime.unmount();
+      publicFirst.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
