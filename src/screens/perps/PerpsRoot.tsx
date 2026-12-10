@@ -275,6 +275,11 @@ export const PerpsRoot: FC = () => {
   const requiredTerms = perpsConfig?.termsVersion || 'v1';
   const needsOnboarding = prefsHydrated && !closeOnly && acceptedTermsVersion !== requiredTerms;
 
+  const closeOnboarding = () => {
+    pendingRouteRef.current = null;
+    setOnboardingOpen(false);
+  };
+
   const openGatedRoute = (route: string) => {
     if (needsOnboarding) {
       pendingRouteRef.current = route;
@@ -457,7 +462,10 @@ export const PerpsRoot: FC = () => {
                     title={t('perpsEnableCta')}
                     data-testid="perps-enable-trigger"
                     className="min-h-11 w-full sm:w-auto sm:px-4 lg:w-full"
-                    onClick={() => setOnboardingOpen(true)}
+                    onClick={() => {
+                      pendingRouteRef.current = null;
+                      setOnboardingOpen(true);
+                    }}
                   />
                 </div>
               </Card>
@@ -761,7 +769,13 @@ export const PerpsRoot: FC = () => {
         }}
       />
 
-      <Drawer open={onboardingOpen} onOpenChange={setOnboardingOpen} screenKey="perps-onboarding">
+      <Drawer
+        open={onboardingOpen}
+        onOpenChange={open => {
+          if (!open) closeOnboarding();
+        }}
+        screenKey="perps-onboarding"
+      >
         <DrawerContent data-testid="perps-onboarding-drawer">
           <DrawerHeader>
             <DrawerTitle>{t('perpsOnboardingTitle')}</DrawerTitle>
@@ -771,9 +785,8 @@ export const PerpsRoot: FC = () => {
             termsVersion={requiredTerms}
             maxLeverage={perpsConfig?.maxLeverage ?? 40}
             onAccepted={() => {
-              setOnboardingOpen(false);
               const route = pendingRouteRef.current;
-              pendingRouteRef.current = null;
+              closeOnboarding();
               if (route) navigate(route);
             }}
           />
