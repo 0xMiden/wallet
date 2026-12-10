@@ -112,8 +112,7 @@ export const PredictionsRoot: FC = () => {
   useEffect(() => {
     setCancelOrderError(null);
   }, [accountPublicKey, activeBurnerIndex]);
-  const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const pendingActionRouteRef = useRef<string | null>(null);
+  const [pendingOnboardingRoute, setPendingOnboardingRoute] = useState<string | null>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const flowRef = useRef<FlowHandle | null>(null);
 
@@ -154,8 +153,7 @@ export const PredictionsRoot: FC = () => {
 
   const openGatedRoute = (path: string) => {
     if (needsOnboarding && termsVersion) {
-      pendingActionRouteRef.current = path;
-      setOnboardingOpen(true);
+      setPendingOnboardingRoute(path);
       return;
     }
     navigate(path);
@@ -567,7 +565,7 @@ export const PredictionsRoot: FC = () => {
                   title={t('predictionsOnboardingTitle')}
                   data-testid="predictions-enable-trigger"
                   className="min-h-11 w-full sm:w-auto sm:px-4 lg:w-full"
-                  onClick={() => setOnboardingOpen(true)}
+                  onClick={() => setPendingOnboardingRoute(null)}
                 />
               </div>
             </Card>
@@ -854,13 +852,13 @@ export const PredictionsRoot: FC = () => {
 
       {termsVersion && (
         <PredictionsOnboarding
-          open={onboardingOpen}
-          onOpenChange={setOnboardingOpen}
+          open={pendingOnboardingRoute !== undefined}
+          onOpenChange={open => {
+            if (!open) setPendingOnboardingRoute(undefined);
+          }}
           termsVersion={termsVersion}
           onAccepted={() => {
-            const nextRoute = pendingActionRouteRef.current;
-            pendingActionRouteRef.current = null;
-            if (nextRoute) navigate(nextRoute);
+            if (pendingOnboardingRoute) navigate(pendingOnboardingRoute);
           }}
         />
       )}

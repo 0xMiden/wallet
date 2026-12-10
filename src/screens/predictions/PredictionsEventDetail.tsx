@@ -94,8 +94,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   const [activeSide, setActiveSide] = useState<PredictionSideIndex>(0);
   const [interval, setInterval] = useState<'1h' | '4h' | '1d'>('1h');
   const [detailTab, setDetailTab] = useState<DetailTab>('book');
-  const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const pendingTradeRouteRef = useRef<string | null>(null);
+  const [pendingTradeRoute, setPendingTradeRoute] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectedOutcomeId(eventId);
@@ -207,8 +206,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
     if (pricePx) query.set('px', pricePx);
     const route = `/predictions/trade/${outcome.outcomeId}?${query.toString()}`;
     if (needsOnboarding) {
-      pendingTradeRouteRef.current = route;
-      setOnboardingOpen(true);
+      setPendingTradeRoute(route);
       return;
     }
     navigate(route);
@@ -590,13 +588,13 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
 
       {termsVersion && (
         <PredictionsOnboarding
-          open={onboardingOpen}
-          onOpenChange={setOnboardingOpen}
+          open={pendingTradeRoute !== null}
+          onOpenChange={open => {
+            if (!open) setPendingTradeRoute(null);
+          }}
           termsVersion={termsVersion}
           onAccepted={() => {
-            const route = pendingTradeRouteRef.current;
-            pendingTradeRouteRef.current = null;
-            if (route) navigate(route);
+            if (pendingTradeRoute) navigate(pendingTradeRoute);
           }}
         />
       )}
