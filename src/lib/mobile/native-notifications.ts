@@ -94,8 +94,11 @@ function getAvailablePushAlerts(): PushAlertsPluginContract | null {
 let incomingNoteTapHandler: (() => boolean) | undefined;
 let mobileNavigationReady = false;
 let readyWaiters: Array<() => void> = [];
+let listenerSetupInFlight: Promise<void> | null = null;
+let localTapListenerRegistered = false;
 let pushActionListenerHandle: PluginListenerHandle | null = null;
 let pushTokenListenerHandle: PluginListenerHandle | null = null;
+let pendingActionsDrained = false;
 let latestMobilePushToken: string | null = null;
 const pushTokenRefreshListeners = new Set<(token: string) => void>();
 let bridgeRegistered = false;
@@ -150,8 +153,11 @@ export function resetMobileNavigationReadyForTests(): void {
   mobileNavigationReady = false;
   readyWaiters = [];
   bridgeRegistered = false;
+  listenerSetupInFlight = null;
+  localTapListenerRegistered = false;
   pushActionListenerHandle = null;
   pushTokenListenerHandle = null;
+  pendingActionsDrained = false;
   latestMobilePushToken = null;
   pushTokenRefreshListeners.clear();
 }
@@ -537,49 +543,69 @@ export async function handlePushAlertsActionEvent(event: PushAlertsNativeAction)
 /**
  * Set up listeners for notification taps and native PushAlerts actions.
  */
-export async function setupNotificationTapListener(): Promise<void> {
-  if (!isMobile()) return;
+export function setupNotificationTapListener(): Promise<void> {
+  if (!isMobile()) return Promise.resolve();
 
-  try {
-    await LocalNotifications.addListener('localNotificationActionPerformed', async action => {
-      console.log('[NativeNotifications] Notification tapped:', action);
-
-      const extra = action.notification.extra as { type?: string; navigateTo?: string; alertId?: string } | undefined;
-      if (extra?.type === 'note_received' && incomingNoteTapHandler?.() === true) return;
-      if (extra?.navigateTo) {
-        await closeDappBrowserIfOpen();
-
-        const rawTarget = extra.type === 'note_received' ? ACTIVITY_PENDING_PATH : extra.navigateTo;
-        const safeTarget = sanitizeAlertRoute(rawTarget);
-
-        runWhenMobileNavigationReady(() => {
-          navigate(safeTarget);
-        });
-      }
+  listenerSetupInFlight ??= Promise.resolve()
+    .then(attachNotificationListeners)
+    .finally(() => {
+      listenerSetupInFlight = null;
     });
-  } catch (error) {
-    console.error('[NativeNotifications] Error setting up tap listener:', error);
+  return listenerSetupInFlight;
+}
+
+async function attachNotificationListeners(): Promise<void> {
+  if (!localTapListenerRegistered) {
+    try {
+      await LocalNotifications.addListener('localNotificationActionPerformed', async action => {
+        console.log('[NativeNotifications] Notification tapped:', action);
+
+        const extra = action.notification.extra as { type?: string; navigateTo?: string; alertId?: string } | undefined;
+        if (extra?.type === 'note_received' && incomingNoteTapHandler?.() === true) return;
+        if (extra?.navigateTo) {
+          await closeDappBrowserIfOpen();
+
+          const rawTarget = extra.type === 'note_received' ? ACTIVITY_PENDING_PATH : extra.navigateTo;
+          const safeTarget = sanitizeAlertRoute(rawTarget);
+
+          runWhenMobileNavigationReady(() => {
+            navigate(safeTarget);
+          });
+        }
+      });
+      localTapListenerRegistered = true;
+    } catch (error) {
+      console.error('[NativeNotifications] Error setting up tap listener:', error);
+    }
   }
 
   const pushAlerts = getAvailablePushAlerts();
-  if (pushAlerts) {
+  if (!pushAlerts) return;
+
+  try {
+    if (!pushActionListenerHandle) {
+      pushActionListenerHandle = await pushAlerts.addListener('alertAction', event => {
+        void handlePushAlertsActionEvent(event);
+      });
+    }
+    if (!pendingActionsDrained) {
+      const pending = await pushAlerts.consumePendingAction();
+      pendingActionsDrained = true;
+      for (const action of pending.actions ?? []) {
+        await handlePushAlertsActionEvent(action);
+      }
+    }
+  } catch (error) {
+    console.warn('[NativeNotifications] Error setting up PushAlerts action listener:', error);
+  }
+
+  if (!pushTokenListenerHandle) {
     try {
-      if (!pushActionListenerHandle) {
-        pushActionListenerHandle = await pushAlerts.addListener('alertAction', event => {
-          void handlePushAlertsActionEvent(event);
-        });
-        const pending = await pushAlerts.consumePendingAction();
-        for (const action of pending.actions ?? []) {
-          await handlePushAlertsActionEvent(action);
-        }
-      }
-      if (!pushTokenListenerHandle) {
-        pushTokenListenerHandle = await pushAlerts.addListener('pushTokenRefresh', event => {
-          recordMobilePushToken(event?.token);
-        });
-      }
+      pushTokenListenerHandle = await pushAlerts.addListener('pushTokenRefresh', event => {
+        recordMobilePushToken(event?.token);
+      });
     } catch (error) {
-      console.warn('[NativeNotifications] Error setting up PushAlerts listener:', error);
+      console.warn('[NativeNotifications] Error setting up PushAlerts token listener:', error);
     }
   }
 }
