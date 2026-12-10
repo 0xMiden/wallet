@@ -259,6 +259,30 @@ describe('Predictions Zustand store', () => {
         wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: accountPublicKey } as never });
         await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
 
+        const showExposure = () => {
+          store.getState().applyBurnerSnapshot({
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            spotUsdcUsd: '0',
+            perpWithdrawableUsd: '12',
+            perpAccountValueUsd: '12',
+            outcomeSharesValueUsd: '0',
+            clearinghouse: null,
+            spotBalances: [],
+            holdings: [],
+            openOrders: [],
+            updatedAt: 100
+          });
+          expect(store.getState().hasAnyExposure).toBe(true);
+        };
+        const expectExposureCleared = () => {
+          expect(store.getState().burnerSnapshots).toEqual({});
+          expect(store.getState().hasAnyExposure).toBe(false);
+        };
+
+        showExposure();
         await turn(BADGE_STORAGE_KEY, async () => {
           delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
           store.getState().acceptTerms('v-before-wipe');
@@ -267,17 +291,27 @@ describe('Predictions Zustand store', () => {
         expect(disk[key]).toBeUndefined();
         expect(storage.set).not.toHaveBeenCalled();
         expect(store.getState().acceptedTermsVersion).toBeUndefined();
+        expectExposureCleared();
 
         disk[VAULT_KEY_PASSWORD_STORAGE_KEY] = 'vault-b';
+        await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
+        showExposure();
+        delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
+        await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'testnet' });
+        expectExposureCleared();
+
+        disk[VAULT_KEY_PASSWORD_STORAGE_KEY] = 'vault-c';
         disk[key] = { acceptedTermsVersion: 'v-current-wallet' };
         await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
         expect(store.getState().acceptedTermsVersion).toBe('v-current-wallet');
         expect(addListener).toHaveBeenCalledTimes(1);
+        showExposure();
         delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
         const [notify] = addListener.mock.calls[0]!;
-        notify({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: { oldValue: 'vault-b' } }, 'local');
+        notify({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: { oldValue: 'vault-c' } }, 'local');
         expect(store.getState().acceptedTermsVersion).toBeUndefined();
         expect(store.getState().prefsScopeKey).toBeNull();
+        expectExposureCleared();
       } finally {
         jest.dontMock('lib/platform');
         jest.dontMock('lib/platform/storage-adapter');
