@@ -220,6 +220,19 @@ describe('PerpsMarketDetail', () => {
     expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=long&orderType=limit&price=94990');
   });
 
+  it('can exit Pro Mode directly from the narrow order book', async () => {
+    usePerpsStore.setState({ proMode: true });
+    render(<PerpsMarketDetail coin="BTC" />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('perpsOrderBookTab'));
+    });
+    expect(screen.queryByTestId('perps-market-pro-toggle')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('perps-market-pro-toggle'));
+
+    expect(screen.getByTestId('perps-simple-chart')).toBeInTheDocument();
+  });
+
   it('renders 62/38 split layout in Pro Mode at >= 560px', async () => {
     setWideViewport(true);
     usePerpsStore.setState({ proMode: true });
