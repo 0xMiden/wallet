@@ -1261,6 +1261,64 @@ describe('usePerpsRuntime', () => {
     unmount();
   });
 
+  const makeMarket = (coin: string, markPx: string) => ({
+    assetIndex: 0,
+    coin,
+    szDecimals: 4,
+    maxLeverage: 50,
+    onlyIsolated: false,
+    markPx,
+    oraclePx: markPx,
+    midPx: markPx,
+    prevDayPx: markPx,
+    change24hPct: 0,
+    dayNtlVlm: '100',
+    openInterest: '10',
+    fundingRate: '0',
+    nextFundingTime: 0
+  });
+
+  it('ignores overlapping market failures and successes from older requests in the same runtime', async () => {
+    const marketRequests: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+    mockFetchMetaAndAssetCtxs.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          marketRequests.push({ resolve, reject });
+        })
+    );
+    const { result } = renderHook(() => usePerpsRuntime());
+    await waitFor(() => expect(marketRequests).toHaveLength(1));
+    act(() => {
+      void result.current.refreshMarkets();
+    });
+    await waitFor(() => expect(marketRequests).toHaveLength(2));
+
+    await act(async () => {
+      marketRequests[0]!.reject(new Error('older request timed out'));
+    });
+    expect(result.current.marketsError).toBe(false);
+    expect(usePerpsStore.getState().markets).toEqual([]);
+
+    await act(async () => {
+      marketRequests[1]!.resolve({ markets: [makeMarket('BTC', '99000')] });
+    });
+    expect(usePerpsStore.getState().markets[0]?.markPx).toBe('99000');
+
+    act(() => {
+      void result.current.refreshMarkets();
+      void result.current.refreshMarkets();
+    });
+    await waitFor(() => expect(marketRequests).toHaveLength(4));
+    await act(async () => {
+      marketRequests[3]!.resolve({ markets: [makeMarket('BTC', '101000')] });
+    });
+    await act(async () => {
+      marketRequests[2]!.resolve({ markets: [makeMarket('BTC', '50000')] });
+    });
+    expect(usePerpsStore.getState().markets[0]?.markPx).toBe('101000');
+    expect(result.current.marketsError).toBe(false);
+  });
+
   it('drops stale in-flight refreshMarkets and initial fetchMetaAndAssetCtxs writes across retries, endpoint switch, and publicOnly unmount', async () => {
     const marketRequests: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
     mockFetchMetaAndAssetCtxs.mockImplementation(
@@ -1269,22 +1327,6 @@ describe('usePerpsRuntime', () => {
           marketRequests.push({ resolve, reject });
         })
     );
-    const makeMarket = (coin: string, markPx: string) => ({
-      assetIndex: 0,
-      coin,
-      szDecimals: 4,
-      maxLeverage: 50,
-      onlyIsolated: false,
-      markPx,
-      oraclePx: markPx,
-      midPx: markPx,
-      prevDayPx: markPx,
-      change24hPct: 0,
-      dayNtlVlm: '100',
-      openInterest: '10',
-      fundingRate: '0',
-      nextFundingTime: 0
-    });
 
     // 1. Overlapping retry wins over older initial failure/success and clears stale marketsError.
     const { result, rerender, unmount } = renderHook(() => usePerpsRuntime());
