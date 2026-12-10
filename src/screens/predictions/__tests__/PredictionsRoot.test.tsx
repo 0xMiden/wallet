@@ -185,7 +185,14 @@ describe('PredictionsRoot', () => {
     jest.clearAllMocks();
     await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
     mockPresentation = 'mobile';
-    mockRuntime = { ...mockRuntime, closeOnly: false, accountPublicKey: 'mid1acct' };
+    mockRuntime = {
+      ...mockRuntime,
+      closeOnly: false,
+      accountPublicKey: 'mid1acct',
+      venueClient: null,
+      marketsLoading: false,
+      marketsError: false
+    };
     act(() => {
       usePredictionsStore.setState({
         loaded: true,
@@ -715,5 +722,61 @@ describe('PredictionsRoot', () => {
     });
     expect(usePredictionsStore.getState().burners).toHaveLength(2);
     expect(usePredictionsStore.getState().activeBurnerIndex).toBe(0);
+  });
+
+  it('orders groups by finite totalDayNtlVlm and outcomes by finite yesPx ahead of invalid and Infinity values', () => {
+    const baseMarket = SAMPLE_MARKETS[0]!;
+    act(() => {
+      usePredictionsStore.setState({
+        questionGroups: [
+          {
+            groupKey: 'g-bad-vol',
+            title: 'Bad Vol Group',
+            category: 'crypto',
+            totalDayNtlVlm: Number.NaN,
+            settled: false,
+            outcomes: [{ ...baseMarket, outcomeId: 501, shortLabel: 'BadVol', yesPx: '0.50' }]
+          },
+          {
+            groupKey: 'g-inf-vol',
+            title: 'Inf Vol Group',
+            category: 'crypto',
+            totalDayNtlVlm: Number.POSITIVE_INFINITY,
+            settled: false,
+            outcomes: [{ ...baseMarket, outcomeId: 502, shortLabel: 'InfVol', yesPx: '0.50' }]
+          },
+          {
+            groupKey: 'g-fin-vol',
+            title: 'Finite Vol Group',
+            category: 'crypto',
+            totalDayNtlVlm: 5000,
+            settled: false,
+            outcomes: [
+              { ...baseMarket, outcomeId: 503, shortLabel: 'BadPx', yesPx: 'bad' },
+              { ...baseMarket, outcomeId: 504, shortLabel: 'InfPx', yesPx: 'Infinity' },
+              { ...baseMarket, outcomeId: 505, shortLabel: 'Px25', yesPx: '0.25' },
+              { ...baseMarket, outcomeId: 506, shortLabel: 'Px75', yesPx: '0.75' }
+            ]
+          }
+        ]
+      });
+    });
+
+    render(<PredictionsRoot />);
+
+    const cardIds = screen
+      .getAllByTestId(/^predictions-(?:market|group)-card-/)
+      .map(el => el.getAttribute('data-testid'));
+    expect(cardIds).toEqual([
+      'predictions-group-card-503',
+      'predictions-market-card-501',
+      'predictions-market-card-502'
+    ]);
+
+    const groupCard = screen.getByTestId('predictions-group-card-503');
+    const outcomeLabels = Array.from(groupCard.querySelectorAll('button .text-body-sm')).map(el =>
+      el.textContent?.trim()
+    );
+    expect(outcomeLabels).toEqual(['Px75', 'Px25', 'BadPx']);
   });
 });

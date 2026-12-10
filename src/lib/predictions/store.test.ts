@@ -1,4 +1,6 @@
 import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import {
   buildPredictionsPrefsStorageKey,
@@ -9,6 +11,10 @@ import {
 
 describe('Predictions Zustand store', () => {
   beforeEach(() => {
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'acct-pred-default' } as never
+    });
     usePredictionsStore.getState().resetOnLock();
   });
 
@@ -422,6 +428,9 @@ describe('Predictions Zustand store', () => {
         }
       }));
       const { usePredictionsStore: isolated, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+      const { useWalletStore: isoWallet } = await import('lib/store');
+      const { WalletStatus: WS } = await import('lib/shared/types');
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'AcctExt' } as never });
       const k = buildKey('AcctExt', 'mainnet');
       await isolated.getState().hydratePrefs({ accountPublicKey: 'AcctExt', networkScope: 'mainnet' });
       expect(listener).not.toBeNull();
@@ -507,6 +516,9 @@ describe('Predictions Zustand store', () => {
       }));
 
       const { usePredictionsStore: isolatedRace, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+      const { useWalletStore: isoWallet } = await import('lib/store');
+      const { WalletStatus: WS } = await import('lib/shared/types');
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'AcctExtRace' } as never });
       const k = buildKey('AcctExtRace', 'testnet');
       const hydratePromise = isolatedRace
         .getState()
@@ -659,6 +671,9 @@ describe('Predictions Zustand store', () => {
       }));
 
       const { usePredictionsStore: store, buildPredictionsPrefsStorageKey: buildKey } = await import('./store');
+      const { useWalletStore: isoWallet } = await import('lib/store');
+      const { WalletStatus: WS } = await import('lib/shared/types');
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'AcctParity' } as never });
       const k = buildKey('AcctParity', 'mainnet');
       disk[k] = {
         proMode: false,
@@ -878,6 +893,9 @@ describe('Predictions Zustand store', () => {
 
       const { usePredictionsStore: deferredPred, buildPredictionsPrefsStorageKey: buildWaitKey } =
         await import('./store');
+      const { useWalletStore: isoWallet } = await import('lib/store');
+      const { WalletStatus: WS } = await import('lib/shared/types');
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'AcctExtFail' } as never });
       isExt = true;
       await deferredPred.getState().hydratePrefs({ accountPublicKey: 'AcctExtFail', networkScope: 'mainnet' });
       expect(events).toEqual(['get']);
@@ -885,6 +903,7 @@ describe('Predictions Zustand store', () => {
 
       events.length = 0;
       deferredPred.getState().resetOnLock();
+      isoWallet.setState({ status: WS.Ready, currentAccount: { publicKey: 'AcctExtWait' } as never });
       holdSecondGet = true;
       const scopeKey = buildWaitKey('AcctExtWait', 'mainnet');
       const hydratePending = deferredPred
@@ -967,6 +986,26 @@ describe('Predictions Zustand store', () => {
       }));
 
       const { usePredictionsStore: isoPred } = await import('./store');
+      const { useWalletStore: isoPredWallet } = await import('lib/store');
+      const { WalletStatus: PredWalletStatus } = await import('lib/shared/types');
+
+      // Verify Idle+null fails closed before testing Ready+account rejection of unscoped key.
+      extStorage.local.get.mockClear();
+      await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-idle-fail', networkScope: 'testnet' });
+      isoPred.getState().setProMode(true);
+      expect(extStorage.local.get).not.toHaveBeenCalled();
+      expect(isoPred.getState().proMode).toBe(false);
+      expect(isoPred.getState().prefsScopeKey).toBeNull();
+      extListenerRef.current!(
+        { 'predictions_prefs_v1:acct-idle-fail:testnet': { newValue: { proMode: true, acceptedTermsVersion: 'v1' } } },
+        'local'
+      );
+      expect(isoPred.getState().proMode).toBe(false);
+
+      isoPredWallet.setState({
+        status: PredWalletStatus.Ready,
+        currentAccount: { publicKey: 'acct-pred-unscoped-check' } as never
+      });
       await isoPred.getState().hydratePrefs();
       await isoPred.getState().hydratePrefs({ accountPublicKey: null });
       await new Promise(resolve => setTimeout(resolve, 0));

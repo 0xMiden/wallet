@@ -430,4 +430,80 @@ describe('PerpsRoot', () => {
     expect(rowCoins()).toEqual(['BTC', 'ETH', 'SOL']);
     expect(headerSort('perps-sort-change')).toHaveAttribute('aria-sort', 'none');
   });
+
+  it('keeps non-finite and missing values behind finite rows across filters and ascending/descending sorts', () => {
+    const template = usePerpsStore.getState().markets[0]!;
+    usePerpsStore.setState({
+      markets: [
+        {
+          ...template,
+          assetIndex: 10,
+          coin: 'CCC',
+          markPx: 'Infinity',
+          oraclePx: '100',
+          midPx: '100',
+          prevDayPx: '0',
+          change24hPct: undefined as unknown as number,
+          dayNtlVlm: 'invalid',
+          openInterest: 'bad',
+          fundingRate: 'bad'
+        },
+        {
+          ...template,
+          assetIndex: 11,
+          coin: 'BBB',
+          markPx: '100',
+          oraclePx: '100',
+          midPx: '100',
+          prevDayPx: '0',
+          change24hPct: undefined as unknown as number,
+          dayNtlVlm: '1000000',
+          openInterest: '5',
+          fundingRate: '-0.0001'
+        },
+        {
+          ...template,
+          assetIndex: 12,
+          coin: 'AAA',
+          markPx: '200',
+          oraclePx: '200',
+          midPx: '200',
+          prevDayPx: '100',
+          change24hPct: undefined as unknown as number,
+          dayNtlVlm: '2000000',
+          openInterest: '10',
+          fundingRate: '0.0002'
+        }
+      ]
+    });
+
+    render(<PerpsRoot />);
+
+    const rowCoins = () =>
+      screen
+        .getAllByTestId(/^perps-market-row-/)
+        .map(el => el.getAttribute('data-testid')?.replace('perps-market-row-', ''));
+
+    fireEvent.click(screen.getByTestId('perps-filter-volume'));
+    expect(rowCoins()).toEqual(['AAA', 'BBB', 'CCC']);
+
+    fireEvent.click(screen.getByTestId('perps-filter-funding'));
+    expect(rowCoins()).toEqual(['AAA', 'BBB', 'CCC']);
+
+    fireEvent.click(screen.getByTestId('perps-filter-all'));
+    fireEvent.click(screen.getByTestId('perps-sort-price'));
+    expect(rowCoins()).toEqual(['AAA', 'BBB', 'CCC']);
+    fireEvent.click(screen.getByTestId('perps-sort-price'));
+    expect(rowCoins()).toEqual(['BBB', 'AAA', 'CCC']);
+
+    fireEvent.click(screen.getByTestId('perps-sort-change'));
+    expect(rowCoins()[0]).toBe('AAA');
+    fireEvent.click(screen.getByTestId('perps-sort-change'));
+    expect(rowCoins()[0]).toBe('AAA');
+
+    fireEvent.click(screen.getByTestId('perps-sort-oi'));
+    expect(rowCoins()).toEqual(['AAA', 'BBB', 'CCC']);
+    fireEvent.click(screen.getByTestId('perps-sort-oi'));
+    expect(rowCoins()).toEqual(['BBB', 'AAA', 'CCC']);
+  });
 });

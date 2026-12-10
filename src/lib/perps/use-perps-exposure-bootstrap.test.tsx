@@ -83,7 +83,14 @@ describe('usePerpsExposureBootstrap', () => {
     mockDexieTransfers = [];
     dexieToArrayDelay = null;
     resetFetchUserRoleRateLimiterForTests();
-    useWalletStore.setState({ status: WalletStatus.Idle, currentAccount: null });
+    mockPerpsListBurners.mockReset();
+    mockFetchClearinghouseState.mockReset();
+    mockFetchSpotClearinghouseState.mockReset();
+    mockFetchFrontendOpenOrders.mockReset();
+    mockFetchUserRole.mockReset();
+    mockStorageGet.mockReset();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-1' } as never });
+    usePerpsStore.getState().resetPrefs();
     usePerpsStore.getState().resetOnLock();
     usePerpsStore.setState({
       loaded: false,
@@ -188,6 +195,7 @@ describe('usePerpsExposureBootstrap', () => {
       expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
     });
 
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-2' } as never });
     rerender({ acc: 'miden-acc-2' });
 
     // Previous account state resets immediately before Account B finishes loading.
@@ -248,6 +256,7 @@ describe('usePerpsExposureBootstrap', () => {
       expect(typeof resolveAcc1Clearinghouse).toBe('function');
     });
 
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-2' } as never });
     rerender({ acc: 'miden-acc-2' });
 
     await waitFor(() => {
@@ -287,6 +296,7 @@ describe('usePerpsExposureBootstrap', () => {
         })
     );
 
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-3' } as never });
     rerender({ acc: 'miden-acc-3' });
     await waitFor(() => {
       expect(typeof resolveDelayedCh).toBe('function');
@@ -446,6 +456,7 @@ describe('usePerpsExposureBootstrap', () => {
 
       // Unmount cancels pending retry timer cleanly.
       mockPerpsListBurners.mockClear();
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-2' } as never });
       rerender({ acc: 'miden-acc-2' });
       await waitFor(() => {
         expect(mockPerpsListBurners).toHaveBeenCalledTimes(1);
@@ -460,6 +471,7 @@ describe('usePerpsExposureBootstrap', () => {
 
       // Early return when exposureHydrated matches (accountPublicKey, apiUrl).
       mockPerpsListBurners.mockClear();
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-3' } as never });
       usePerpsStore.getState().setHydratedAccountPublicKey('miden-acc-3', 'https://api.hyperliquid-testnet.xyz');
       usePerpsStore.getState().setExposureHydrated(true);
       renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-3', readySnapshot(true)));
@@ -675,6 +687,7 @@ describe('usePerpsExposureBootstrap', () => {
       // 'EVM key not found' also bypasses backoff retries immediately.
       mockPerpsListBurners.mockClear();
       mockPerpsListBurners.mockRejectedValueOnce(new Error('EVM key not found'));
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-2' } as never });
       rerender({ acc: 'miden-acc-2' });
 
       await waitFor(() => {
@@ -763,6 +776,7 @@ describe('usePerpsExposureBootstrap', () => {
 
     // Unlocked account skipping bootstrap records (accountPublicKey, apiUrl) while leaving exposureHydrated false.
     mockStorageGet.mockResolvedValue({});
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-skip' } as never });
     usePerpsStore.setState({ acceptedTermsVersion: undefined, hasRestoredBurners: false });
     rerender({ ready: true, acc: 'miden-acc-skip' });
     await waitFor(() => {
@@ -862,6 +876,7 @@ describe('usePerpsExposureBootstrap', () => {
       status: WalletStatus.Ready,
       currentAccount: { publicKey: 'miden-acc-2' } as never
     });
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-2' } as never });
     rerender({ acc: 'miden-acc-2' });
     await waitFor(() => {
       expect(usePerpsStore.getState().burnerLoadError).toBe('no-evm-key');

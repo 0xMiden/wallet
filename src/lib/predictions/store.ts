@@ -206,10 +206,7 @@ function isPredictionsWalletScopeDisallowed(): boolean {
   if (typeof useWalletStore?.getState !== 'function') return false;
   const wallet = useWalletStore.getState();
   const acct = wallet.currentAccount?.publicKey ?? null;
-  if (wallet.status === WalletStatus.Locked) return true;
-  if (wallet.status === WalletStatus.Ready && !acct) return true;
-  if (acct && wallet.status !== WalletStatus.Ready) return true;
-  return false;
+  return wallet.status !== WalletStatus.Ready || !acct;
 }
 
 let activePrefsEpoch = 0;

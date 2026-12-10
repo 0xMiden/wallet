@@ -5,6 +5,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { PageActiveContext } from 'app/layouts/page-active';
 import { computeMaxBuyShares, computeOrderReservationUsd, computeOutcomeMarketLimitCap } from 'lib/predictions/math';
 import { usePredictionsStore } from 'lib/predictions/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import { PredictionsOrderEntry } from '../PredictionsOrderEntry';
@@ -95,6 +97,7 @@ describe('PredictionsOrderEntry', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockOrderSearch = '?side=0&action=buy';
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     mockRuntime = {
       closeOnly: false,
       predictionsConfig: BASE_RUNTIME_CONFIG,

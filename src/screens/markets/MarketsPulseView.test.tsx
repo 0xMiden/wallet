@@ -4,9 +4,12 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 
 import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
 import type { SpotMarketRow } from 'lib/markets/types';
-import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import type { PerpsMarket } from 'lib/perps/types';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import { MarketsPulseView } from './MarketsPulseView';
@@ -157,6 +160,7 @@ const PREDICTIONS: PredictionOutcomeMarket[] = [
 
 describe('MarketsPulseView', () => {
   beforeEach(() => {
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-pulse-test' } as never });
     useMarketsWatchlistStore.getState().resetPrefs();
   });
 
@@ -183,6 +187,7 @@ describe('MarketsPulseView', () => {
   it('expands watchlist Show all/Show less, dedupes Top Movers, truncates 4-char chips, renders telemetry, and routes quick Yes/No', () => {
     useMarketsWatchlistStore.setState({
       hydrated: true,
+      storageKey: buildWatchlistStorageKey('acct-pulse-test', getEffectiveNetworkName()),
       items: [
         { key: 'spot:faucet-eth', kind: 'spot', id: 'faucet-eth', addedAt: 1 },
         { key: 'spot:faucet-miden', kind: 'spot', id: 'faucet-miden', addedAt: 2 },
@@ -277,5 +282,48 @@ describe('MarketsPulseView', () => {
     expect(screen.getByTestId('pulse-featured-quick-no')).toHaveTextContent(EMPTY_METRIC_DASH);
     const pill = within(screen.getByTestId('pulse-featured-prediction-open')).getByText(EMPTY_METRIC_DASH);
     expect(pill.className).not.toContain('negative');
+  });
+
+  it('renders neutral dash for undefined featured delta and neutral pill for flat 0% delta', () => {
+    const undefinedDeltaMarket: PredictionOutcomeMarket = {
+      ...PREDICTIONS[0]!,
+      outcomeId: 203,
+      title: 'Undefined Delta Market',
+      dayNtlVlm: '900000',
+      change24hPct: undefined as unknown as number,
+      settled: false
+    };
+
+    const { rerender } = render(
+      <MarketsPulseView
+        spotRows={SPOT}
+        perpsMarkets={PERPS}
+        predictionMarkets={[undefinedDeltaMarket]}
+        perpsAvailable
+        predictionsAvailable
+        onSelectLens={jest.fn()}
+      />
+    );
+
+    const openBtn = screen.getByTestId('pulse-featured-prediction-open');
+    const undefPill = within(openBtn).getByText(EMPTY_METRIC_DASH).parentElement!;
+    expect(undefPill.className).toContain('bg-fill');
+    expect(undefPill.className).not.toContain('positive');
+    expect(openBtn).not.toHaveTextContent('0.0%');
+
+    rerender(
+      <MarketsPulseView
+        spotRows={SPOT}
+        perpsMarkets={PERPS}
+        predictionMarkets={[{ ...undefinedDeltaMarket, change24hPct: 0 }]}
+        perpsAvailable
+        predictionsAvailable
+        onSelectLens={jest.fn()}
+      />
+    );
+
+    const zeroPill = within(screen.getByTestId('pulse-featured-prediction-open')).getByText('0.0%').parentElement!;
+    expect(zeroPill.className).toContain('bg-fill');
+    expect(zeroPill.className).not.toContain('positive');
   });
 });

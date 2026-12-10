@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
 import type { SpotMarketRow } from 'lib/markets/types';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import { MarketsSpotView } from './MarketsSpotView';
@@ -52,6 +54,7 @@ const ROWS: SpotMarketRow[] = [
 describe('MarketsSpotView', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-spot-test' } as never });
   });
 
   it('filters held, gainers, losers and navigates to token detail on click', () => {

@@ -270,5 +270,18 @@ describe('markets selectors', () => {
     expect(homeEntries).toHaveLength(2);
     expect(homeEntries[0]).toMatchObject({ title: 'MIDEN', subtitle: '$125' });
     expect(homeEntries[1]?.subtitle).toBe('50x Perp');
+
+    const starterWithBadVol = buildStarterWatchlistItems({
+      spot: [],
+      perps: [],
+      predictions: [
+        { ...PREDICTIONS[0]!, outcomeId: 801, dayNtlVlm: 'Infinity', settled: false },
+        { ...PREDICTIONS[0]!, outcomeId: 802, dayNtlVlm: 'bad', settled: false },
+        { ...PREDICTIONS[0]!, outcomeId: 803, dayNtlVlm: '2500', settled: false }
+      ],
+      perpsAvailable: false,
+      predictionsAvailable: true
+    });
+    expect(starterWithBadVol).toEqual([{ kind: 'predictions', id: '803' }]);
   });
 });

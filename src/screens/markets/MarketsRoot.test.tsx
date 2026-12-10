@@ -5,6 +5,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { PageActiveContext, TabActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import { MarketsRoot } from './MarketsRoot';
 
@@ -142,6 +144,7 @@ describe('MarketsRoot', () => {
     mockPerpsRootUnmountCount = 0;
     mockPredictionsRootRenderCount = 0;
     mockOnPerpsRootRender = null;
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-1' } as never });
     useMarketsWatchlistStore.setState({
       hydrated: true,
       items: [],

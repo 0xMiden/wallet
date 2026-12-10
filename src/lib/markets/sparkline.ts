@@ -48,6 +48,30 @@ export function formatCentsOrDash(px: string | number | undefined): string {
   return Number.isFinite(cents) ? `${cents}¢` : EMPTY_METRIC_DASH;
 }
 
+/** Parse a numeric input into a finite number, or null when missing, blank, or non-finite. */
+export function parseFiniteNumber(raw: number | string | undefined | null): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  if (typeof raw === 'string') {
+    if (raw.trim() === '') return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * Total-order comparator over nullable finite numbers.
+ * Non-finite and missing (`null`) values always sort after finite values in both directions.
+ */
+export function compareFiniteValues(a: number | null, b: number | null, direction: 'asc' | 'desc' = 'desc'): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  if (a === b) return 0;
+  return direction === 'asc' ? (a < b ? -1 : 1) : a > b ? -1 : 1;
+}
+
 export function downsampleSparkline(values: readonly number[], buckets = SPARKLINE_BUCKETS): number[] {
   if (values.length <= buckets) return [...values];
   const size = values.length / buckets;

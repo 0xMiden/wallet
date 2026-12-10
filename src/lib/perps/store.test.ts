@@ -69,6 +69,10 @@ function makeSnapshot(
 
 describe('usePerpsStore', () => {
   beforeEach(() => {
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'acct-perps-default' } as never
+    });
     usePerpsStore.getState().resetOnLock();
   });
 
@@ -424,6 +428,8 @@ describe('usePerpsStore', () => {
       }));
 
       const { usePerpsStore: isolatedStore } = await import('./store');
+      const { useWalletStore: isoWallet } = await import('lib/store');
+      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-c67-ext' } as never });
       const s = isolatedStore.getState();
       s.setProMode(true);
       s.acceptTerms('v4');
@@ -741,6 +747,8 @@ describe('usePerpsStore', () => {
       }));
 
       const { usePerpsStore: deferredStore } = await import('./store');
+      const { useWalletStore: isoWallet } = await import('lib/store');
+      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-deferred-perps' } as never });
       deferredStore.getState().resetPrefs();
       isExt = true;
       const hydratePending = deferredStore.getState().hydratePrefs();
@@ -904,6 +912,31 @@ describe('usePerpsStore', () => {
       endpointListener!();
       expect(isoStore.getState().markets).toEqual([]);
       expect(isoStore.getState().marketsApiUrl).toBeNull();
+
+      // 3. Single Ready(acctA)->Idle(null) transition resets prefs unconditionally and fails closed while Idle+null.
+      isoWallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-f67' } as never });
+      await isoStore.getState().hydratePrefs();
+      isoStore.getState().setProMode(true);
+      isoStore.getState().acceptTerms('v-f67');
+      expect(isoStore.getState().proMode).toBe(true);
+      expect(isoStore.getState().acceptedTermsVersion).toBe('v-f67');
+      expect(isoStore.getState().prefsHydrated).toBe(true);
+
+      isoWallet.setState({ status: WalletStatus.Idle, currentAccount: null });
+      expect(isoStore.getState().proMode).toBe(false);
+      expect(isoStore.getState().acceptedTermsVersion).toBeUndefined();
+      expect(isoStore.getState().prefsHydrated).toBe(false);
+
+      mockExt.local.get.mockClear();
+      await isoStore.getState().hydratePrefs();
+      isoStore.getState().setProMode(true);
+      expect(mockExt.local.get).not.toHaveBeenCalled();
+      expect(isoStore.getState().proMode).toBe(false);
+      expect(isoStore.getState().prefsHydrated).toBe(false);
+      extListener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: { proMode: true, slippageBps: 70 } } }, 'local');
+      expect(isoStore.getState().proMode).toBe(false);
+      isoStorageCleared();
+      expect(isoStore.getState().prefsHydrated).toBe(false);
     });
   });
 });

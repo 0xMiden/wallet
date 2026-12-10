@@ -8,7 +8,14 @@ import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, SectionHeader } from 'components/ui';
 import { buildCanonicalWatchlistSnapshot, resolvePerpsChange24hPct } from 'lib/markets/selectors';
-import { deltaTextToneClass, formatCentsOrDash, formatPriceOrDash, formatSignedDeltaPct } from 'lib/markets/sparkline';
+import {
+  compareFiniteValues,
+  deltaTextToneClass,
+  formatCentsOrDash,
+  formatPriceOrDash,
+  formatSignedDeltaPct,
+  parseFiniteNumber
+} from 'lib/markets/sparkline';
 import type { MarketSearchResult, MarketLensId } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { cn } from 'lib/ui/util';
@@ -49,7 +56,9 @@ function deriveTrendingTerms(results: readonly MarketSearchResult[]): string[] {
   }
   const perpsSorted = results
     .filter((r): r is Extract<MarketSearchResult, { kind: 'perps' }> => r.kind === 'perps')
-    .sort((a, b) => Number(b.perp.dayNtlVlm) - Number(a.perp.dayNtlVlm));
+    .sort((a, b) =>
+      compareFiniteValues(parseFiniteNumber(a.perp.dayNtlVlm), parseFiniteNumber(b.perp.dayNtlVlm), 'desc')
+    );
   for (const r of perpsSorted) {
     add(r.perp.coin);
     if (picks.length >= 4) return picks;

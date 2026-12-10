@@ -3,6 +3,8 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { usePredictionsStore } from 'lib/predictions/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import { PredictionsOnboarding } from '../PredictionsOnboarding';
 
@@ -19,6 +21,7 @@ jest.mock('lib/ui/drawer', () => ({
 
 describe('PredictionsOnboarding', () => {
   beforeEach(() => {
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     act(() => {
       usePredictionsStore.setState({ acceptedTermsVersion: undefined });
     });

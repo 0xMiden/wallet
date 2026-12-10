@@ -8,6 +8,7 @@ import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, Skeleton } from '
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
+import { compareFiniteValues, parseFiniteNumber } from 'lib/markets/sparkline';
 import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { classifyPredictionsError } from 'lib/predictions/errors';
@@ -205,13 +206,21 @@ export const PredictionsRoot: FC = () => {
 
     const sorted = [...list];
     if (sortBy === 'ending') {
-      sorted.sort((a, b) => {
-        const aClose = Math.min(...a.outcomes.map(o => o.closeTime ?? Number.MAX_SAFE_INTEGER));
-        const bClose = Math.min(...b.outcomes.map(o => o.closeTime ?? Number.MAX_SAFE_INTEGER));
-        return aClose - bClose;
-      });
+      const resolveEarliestClose = (group: PredictionQuestionGroup): number | null => {
+        let minClose: number | null = null;
+        for (const o of group.outcomes) {
+          const parsed = parseFiniteNumber(o.closeTime);
+          if (parsed !== null && (minClose === null || parsed < minClose)) {
+            minClose = parsed;
+          }
+        }
+        return minClose;
+      };
+      sorted.sort((a, b) => compareFiniteValues(resolveEarliestClose(a), resolveEarliestClose(b), 'asc'));
     } else {
-      sorted.sort((a, b) => b.totalDayNtlVlm - a.totalDayNtlVlm);
+      sorted.sort((a, b) =>
+        compareFiniteValues(parseFiniteNumber(a.totalDayNtlVlm), parseFiniteNumber(b.totalDayNtlVlm), 'desc')
+      );
     }
     return sorted;
   }, [category, displayGroups, sortBy, watchlist]);
@@ -389,7 +398,9 @@ export const PredictionsRoot: FC = () => {
     if (group.outcomes.length === 1) {
       return renderBinaryCard(primary);
     }
-    const topOutcomes = [...group.outcomes].sort((a, b) => Number(b.yesPx) - Number(a.yesPx)).slice(0, 3);
+    const topOutcomes = [...group.outcomes]
+      .sort((a, b) => compareFiniteValues(parseFiniteNumber(a.yesPx), parseFiniteNumber(b.yesPx), 'desc'))
+      .slice(0, 3);
     const remainingCount = group.outcomes.length - topOutcomes.length;
 
     return (

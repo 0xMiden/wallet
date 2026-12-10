@@ -9,6 +9,8 @@ import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
 import { createPredictionVenueClient } from 'lib/predictions/venues/hyperliquid-hip4/venue-client';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import {
   fetchPredictionBurnerAccountSnapshot,
@@ -307,6 +309,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     });
     (createPredictionVenueClient as jest.Mock).mockReturnValue(mockClient);
 
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-scalar' } as never });
     await usePredictionsStore.getState().hydratePrefs({ accountPublicKey: 'acc-scalar', networkScope: 'mainnet' });
     usePredictionsStore.getState().acceptTerms('2026-12-01');
 

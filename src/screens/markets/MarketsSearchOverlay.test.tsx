@@ -6,7 +6,10 @@ import { I18nextProvider, initReactI18next } from 'react-i18next';
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import type { MarketSearchResult } from 'lib/markets/types';
-import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import { MarketsSearchOverlay } from './MarketsSearchOverlay';
@@ -88,8 +91,10 @@ const RESULTS: MarketSearchResult[] = [
 describe('MarketsSearchOverlay', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-search-test' } as never });
     useMarketsWatchlistStore.setState({
       hydrated: true,
+      storageKey: buildWatchlistStorageKey('acct-search-test', getEffectiveNetworkName()),
       items: [],
       recentSearches: ['SOL'],
       activeLens: 'pulse'
@@ -261,5 +266,31 @@ describe('MarketsSearchOverlay', () => {
     );
 
     expect(screen.getByTestId('markets-search-all-venues')).toHaveTextContent('Alle Märkte durchsuchen (1)');
+  });
+
+  it('orders trending perps by finite dayNtlVlm ahead of invalid and Infinity entries', () => {
+    const onPickRecent = jest.fn();
+    const basePerp = (RESULTS[1] as Extract<MarketSearchResult, { kind: 'perps' }>).perp;
+    const perpsOnly: MarketSearchResult[] = [
+      { kind: 'perps', key: 'perps:BAD', score: 4, perp: { ...basePerp, coin: 'BAD', dayNtlVlm: 'invalid' } },
+      { kind: 'perps', key: 'perps:INF', score: 3, perp: { ...basePerp, coin: 'INF', dayNtlVlm: 'Infinity' } },
+      { kind: 'perps', key: 'perps:FIN100K', score: 2, perp: { ...basePerp, coin: 'FIN100K', dayNtlVlm: '100000' } },
+      { kind: 'perps', key: 'perps:FIN2M', score: 1, perp: { ...basePerp, coin: 'FIN2M', dayNtlVlm: '2000000' } }
+    ];
+
+    render(
+      <MarketsSearchOverlay
+        query=""
+        activeLens="pulse"
+        results={perpsOnly}
+        onPickRecent={onPickRecent}
+        onClearSearch={jest.fn()}
+      />
+    );
+
+    const chips = screen
+      .getAllByRole('button')
+      .filter(btn => ['FIN2M', 'FIN100K', 'INF', 'BAD'].includes(btn.textContent?.trim() ?? ''));
+    expect(chips.map(c => c.textContent?.trim())).toEqual(['FIN2M', 'FIN100K', 'BAD', 'INF']);
   });
 });

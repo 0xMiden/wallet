@@ -4,7 +4,13 @@ import type { PerpsMarket } from 'lib/perps/types';
 import { formatOutcomePrice } from 'lib/predictions/precision';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 
-import { EMPTY_METRIC_DASH, formatCentsOrDash, formatPriceOrDash } from './sparkline';
+import {
+  compareFiniteValues,
+  EMPTY_METRIC_DASH,
+  formatCentsOrDash,
+  formatPriceOrDash,
+  parseFiniteNumber
+} from './sparkline';
 import {
   type MarketKind,
   type MarketSearchResult,
@@ -412,7 +418,7 @@ export function buildStarterWatchlistItems({
   if (predictionsAvailable) {
     const topPred = [...predictions]
       .filter(p => !p.settled)
-      .sort((a, b) => (Number(b.dayNtlVlm) || 0) - (Number(a.dayNtlVlm) || 0))[0];
+      .sort((a, b) => compareFiniteValues(parseFiniteNumber(a.dayNtlVlm), parseFiniteNumber(b.dayNtlVlm), 'desc'))[0];
     if (topPred) {
       picks.push({ kind: 'predictions', id: String(topPred.outcomeId) });
     }

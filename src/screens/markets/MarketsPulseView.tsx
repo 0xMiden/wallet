@@ -9,9 +9,12 @@ import { Button, ButtonVariant, Card, CardButton, Pill, SectionHeader, Sparkline
 import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
 import { buildStarterWatchlistItems, resolveWatchlistEntries, selectPulseMovers } from 'lib/markets/selectors';
 import {
+  classifyMarketDelta,
+  compareFiniteValues,
   EMPTY_METRIC_DASH,
   formatPriceOrDash,
   formatSignedDeltaPct,
+  parseFiniteNumber,
   resolveSparklineSeries,
   venueDotClass
 } from 'lib/markets/sparkline';
@@ -102,18 +105,9 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
 
   const featuredPrediction = useMemo(() => {
     if (!predictionsAvailable) return undefined;
-    const parseVolume = (raw: string): number => {
-      if (raw.trim() === '') return Number.NEGATIVE_INFINITY;
-      const parsed = Number(raw);
-      return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
-    };
     return [...predictionMarkets]
       .filter(m => !m.settled)
-      .sort((a, b) => {
-        const va = parseVolume(a.dayNtlVlm);
-        const vb = parseVolume(b.dayNtlVlm);
-        return va === vb ? 0 : vb > va ? 1 : -1;
-      })[0];
+      .sort((a, b) => compareFiniteValues(parseFiniteNumber(a.dayNtlVlm), parseFiniteNumber(b.dayNtlVlm), 'desc'))[0];
   }, [predictionMarkets, predictionsAvailable]);
 
   const starterItems = useMemo(
@@ -138,14 +132,8 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
     : t('marketsShowAll', { count: resolvedWatchlist.length });
   const liveLabel = t('marketsLiveStatus');
 
-  const rawFeaturedDelta = featuredPrediction?.change24hPct;
-  const featuredDeltaPct =
-    rawFeaturedDelta === undefined
-      ? 0
-      : typeof rawFeaturedDelta === 'number' && Number.isFinite(rawFeaturedDelta)
-        ? rawFeaturedDelta
-        : undefined;
-  const featuredPillTone = featuredDeltaPct === undefined ? 'neutral' : featuredDeltaPct >= 0 ? 'positive' : 'negative';
+  const featuredDeltaPct = parseFiniteNumber(featuredPrediction?.change24hPct) ?? undefined;
+  const featuredPillTone = classifyMarketDelta(featuredDeltaPct) ?? 'neutral';
   const featuredDeltaText = formatSignedDeltaPct(featuredDeltaPct, 1);
   const featuredYesLabel = featuredPrediction?.sideSpecs[0]?.shortLabel || t('predictionsYes');
   const featuredNoLabel = featuredPrediction?.sideSpecs[1]?.shortLabel || t('predictionsNo');

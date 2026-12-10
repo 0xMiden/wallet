@@ -3,9 +3,12 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
-import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PredictionsEventDetail } from '../PredictionsEventDetail';
@@ -97,6 +100,7 @@ describe('PredictionsEventDetail', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockCloseOnly = false;
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     act(() => {
       usePredictionsStore.setState({
         prefsScopeKey: 'mid1acct:testnet',
@@ -146,7 +150,12 @@ describe('PredictionsEventDetail', () => {
         candles: {},
         burnerSnapshots: {}
       });
-      useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
+      useMarketsWatchlistStore.setState({
+        items: [],
+        recentSearches: [],
+        hydrated: true,
+        storageKey: buildWatchlistStorageKey('mid1acct', getEffectiveNetworkName())
+      });
     });
   });
 

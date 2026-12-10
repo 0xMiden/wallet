@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { scanNextPerpsBurnerBatch, scanPerpsBurners } from 'lib/perps/recovery/scanner';
 import { usePerpsStore } from 'lib/perps/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsRecovery } from '../PerpsRecovery';
@@ -58,6 +60,7 @@ describe('PerpsRecovery', () => {
     jest.clearAllMocks();
     mockHistoryPosition = 1;
     mockAccountPublicKey = 'mid1acct';
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     usePerpsStore.setState({ burners: [], hasRestoredBurners: false });
     mockPerpsPreviewBurnerAddresses.mockResolvedValue([
       { index: 0, address: '0x1111111111111111111111111111111111111111' }

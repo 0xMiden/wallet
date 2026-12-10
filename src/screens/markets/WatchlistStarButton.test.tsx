@@ -58,9 +58,10 @@ describe('WatchlistStarButton', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
-    useWalletStore.setState({ status: WalletStatus.Idle, currentAccount: null });
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-star-test' } as never });
     useMarketsWatchlistStore.setState({
       hydrated: true,
+      storageKey: buildWatchlistStorageKey('acct-star-test', getEffectiveNetworkName()),
       items: [],
       recentSearches: [],
       activeLens: 'pulse'
@@ -92,6 +93,7 @@ describe('WatchlistStarButton', () => {
   it('supports grouped alias ids and removes all matching aliases when starred', () => {
     useMarketsWatchlistStore.setState({
       hydrated: true,
+      storageKey: buildWatchlistStorageKey('acct-star-test', getEffectiveNetworkName()),
       items: [
         { key: 'predictions:101', kind: 'predictions', id: '101', addedAt: 1 },
         { key: 'predictions:102', kind: 'predictions', id: '102', addedAt: 2 }

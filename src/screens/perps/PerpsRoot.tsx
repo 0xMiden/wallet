@@ -14,7 +14,13 @@ import {
   formatPerpsFundingRate,
   resolvePerpsChange24hPct
 } from 'lib/markets/selectors';
-import { deltaTextToneClass, EMPTY_METRIC_DASH, formatSignedDeltaPct } from 'lib/markets/sparkline';
+import {
+  compareFiniteValues,
+  deltaTextToneClass,
+  EMPTY_METRIC_DASH,
+  formatSignedDeltaPct,
+  parseFiniteNumber
+} from 'lib/markets/sparkline';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { classifyPositionHealth, computeDistanceToLiqPct } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
@@ -323,23 +329,49 @@ export const PerpsRoot: FC = () => {
     if (filter === 'watchlist') {
       matched = matched.filter(m => watchlistedCoins.has(m.coin));
     } else if (filter === 'volume') {
-      matched.sort((a, b) => Number(b.dayNtlVlm) - Number(a.dayNtlVlm));
+      matched.sort((a, b) =>
+        compareFiniteValues(parseFiniteNumber(a.dayNtlVlm), parseFiniteNumber(b.dayNtlVlm), 'desc')
+      );
     } else if (filter === 'funding') {
-      matched.sort((a, b) => Math.abs(Number(b.fundingRate)) - Math.abs(Number(a.fundingRate)));
+      matched.sort((a, b) => {
+        const fa = parseFiniteNumber(a.fundingRate);
+        const fb = parseFiniteNumber(b.fundingRate);
+        return compareFiniteValues(fa === null ? null : Math.abs(fa), fb === null ? null : Math.abs(fb), 'desc');
+      });
     }
     if (sortColumn !== 'default') {
+      const dir = sortAsc ? 'asc' : 'desc';
       matched.sort((a, b) => {
-        if (sortColumn === 'coin') return a.coin.localeCompare(b.coin);
-        if (sortColumn === 'price') return Number(a.markPx) - Number(b.markPx);
-        if (sortColumn === 'change24h') {
-          return (resolvePerpsChange24hPct(a) ?? -Infinity) - (resolvePerpsChange24hPct(b) ?? -Infinity);
+        if (sortColumn === 'coin') {
+          return dir === 'asc' ? a.coin.localeCompare(b.coin) : b.coin.localeCompare(a.coin);
         }
-        if (sortColumn === 'funding') return Number(a.fundingRate) - Number(b.fundingRate);
-        return (
-          computePerpsOpenInterestUsd(a.openInterest, a.markPx) - computePerpsOpenInterestUsd(b.openInterest, b.markPx)
+        if (sortColumn === 'price') {
+          return compareFiniteValues(parseFiniteNumber(a.markPx), parseFiniteNumber(b.markPx), dir);
+        }
+        if (sortColumn === 'change24h') {
+          return compareFiniteValues(
+            parseFiniteNumber(resolvePerpsChange24hPct(a)),
+            parseFiniteNumber(resolvePerpsChange24hPct(b)),
+            dir
+          );
+        }
+        if (sortColumn === 'funding') {
+          return compareFiniteValues(parseFiniteNumber(a.fundingRate), parseFiniteNumber(b.fundingRate), dir);
+        }
+        return compareFiniteValues(
+          (() => {
+            const oi = parseFiniteNumber(a.openInterest);
+            const px = parseFiniteNumber(a.markPx);
+            return oi !== null && px !== null && oi >= 0 && px > 0 ? oi * px : null;
+          })(),
+          (() => {
+            const oi = parseFiniteNumber(b.openInterest);
+            const px = parseFiniteNumber(b.markPx);
+            return oi !== null && px !== null && oi >= 0 && px > 0 ? oi * px : null;
+          })(),
+          dir
         );
       });
-      if (!sortAsc) matched.reverse();
     }
     return matched;
   }, [filter, markets, sortAsc, sortColumn, watchlistedCoins]);

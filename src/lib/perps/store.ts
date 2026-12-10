@@ -99,10 +99,7 @@ function isPerpsWalletScopeDisallowed(): boolean {
   if (typeof useWalletStore?.getState !== 'function') return false;
   const wallet = useWalletStore.getState();
   const acct = wallet.currentAccount?.publicKey ?? null;
-  if (wallet.status === WalletStatus.Locked) return true;
-  if (wallet.status === WalletStatus.Ready && !acct) return true;
-  if (acct && wallet.status !== WalletStatus.Ready) return true;
-  return false;
+  return wallet.status !== WalletStatus.Ready || !acct;
 }
 let prefsMutationSeq = 0;
 let prefsOnChangedSeq = 0;
@@ -620,17 +617,15 @@ if (typeof useWalletStore?.subscribe === 'function') {
     status => {
       if (status !== WalletStatus.Ready) {
         usePerpsStore.getState().resetOnLock();
-        if (isPerpsWalletScopeDisallowed()) {
-          usePerpsStore.getState().resetPrefs();
-        }
+        usePerpsStore.getState().resetPrefs();
       }
     }
   );
   useWalletStore.subscribe(
     state => state.currentAccount?.publicKey ?? null,
-    () => {
+    acct => {
       usePerpsStore.getState().resetOnLock();
-      if (isPerpsWalletScopeDisallowed()) {
+      if (!acct || useWalletStore.getState().status !== WalletStatus.Ready) {
         usePerpsStore.getState().resetPrefs();
       }
     }

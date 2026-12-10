@@ -1,5 +1,6 @@
 import {
   classifyMarketDelta,
+  compareFiniteValues,
   deltaTextToneClass,
   downsampleSparkline,
   EMPTY_METRIC_DASH,
@@ -8,6 +9,7 @@ import {
   formatCentsOrDash,
   formatPriceOrDash,
   formatSignedDeltaPct,
+  parseFiniteNumber,
   resolveSparklineSeries,
   SPARKLINE_BUCKETS,
   SPARKLINE_MIN_RANGE_SHARE,
@@ -103,5 +105,19 @@ describe('markets sparkline helpers', () => {
     expect(negativeSeries.direction).toBe('negative');
     expect(negativeSeries.color).toBe('var(--ds-negative-ink)');
     expect(negativeSeries.deltaTone).toBe('text-negative-ink');
+  });
+
+  it('parses finite numbers and orders nulls last in both directions', () => {
+    expect(parseFiniteNumber('')).toBeNull();
+    expect(parseFiniteNumber('   ')).toBeNull();
+    expect(parseFiniteNumber('Infinity')).toBeNull();
+    expect(parseFiniteNumber('invalid')).toBeNull();
+    expect(parseFiniteNumber(Number.NaN)).toBeNull();
+    expect(parseFiniteNumber('42.5')).toBe(42.5);
+    expect(parseFiniteNumber(0)).toBe(0);
+
+    const nums = ['invalid', 'Infinity', '10', '25', '0'].map(v => parseFiniteNumber(v));
+    expect([...nums].sort((a, b) => compareFiniteValues(a, b, 'desc'))).toEqual([25, 10, 0, null, null]);
+    expect([...nums].sort((a, b) => compareFiniteValues(a, b, 'asc'))).toEqual([0, 10, 25, null, null]);
   });
 });
