@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 
+import { Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import type { RewardsPersistedState } from 'lib/rewards/types';
@@ -251,11 +253,17 @@ describe('SeasonShareDrawer', () => {
     } as unknown as CanvasRenderingContext2D;
     jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fallbackCtx);
     const toDataUrlSpy = jest.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,');
+    (Filesystem.writeFile as jest.Mock).mockClear();
+    (Share.share as jest.Mock).mockClear();
 
+    let resolveFonts!: () => void;
+    const fontsReady = new Promise<void>(resolve => {
+      resolveFonts = resolve;
+    });
     const prevFonts = (document as any).fonts;
     Object.defineProperty(document, 'fonts', {
       configurable: true,
-      value: { ready: Promise.resolve() }
+      value: { ready: fontsReady }
     });
     const prevClipboard = navigator.clipboard;
     Object.assign(navigator, {
@@ -264,20 +272,40 @@ describe('SeasonShareDrawer', () => {
 
     mockMobilePlatform = true;
     try {
-      render(<SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={null} />);
-      await act(async () => {
+      const { rerender } = render(
+        <SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={null} />
+      );
+      act(() => {
         jest.runAllTimers();
-        await Promise.resolve();
       });
-      expect(rect).toHaveBeenCalled();
+      const initialRectCalls = rect.mock.calls.length;
+      expect(initialRectCalls).toBeGreaterThan(0);
+
+      await act(async () => {
+        resolveFonts();
+        await fontsReady;
+      });
+      expect(rect.mock.calls.length).toBeGreaterThan(initialRectCalls);
+
+      // Isolate empty-base64 mobile download failure before clipboard failure sets error status
+      expect(screen.queryByTestId('rewards-share-status')).not.toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-share-download-btn'));
+      });
+      expect(screen.getByTestId('rewards-share-status')).toHaveTextContent('rewardsShareActionFailed');
+      expect(Filesystem.writeFile).not.toHaveBeenCalled();
+      expect(Share.share).not.toHaveBeenCalled();
+
+      // Reopen drawer so status clears before asserting clipboard failure independently
+      rerender(<SeasonShareDrawer open={false} onOpenChange={jest.fn()} privacyHidden={false} state={null} />);
+      rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={null} />);
+      act(() => {
+        jest.runAllTimers();
+      });
+      expect(screen.queryByTestId('rewards-share-status')).not.toBeInTheDocument();
 
       await act(async () => {
         fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
-      });
-      expect(screen.getByTestId('rewards-share-status')).toHaveTextContent('rewardsShareActionFailed');
-
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('rewards-share-download-btn'));
       });
       expect(screen.getByTestId('rewards-share-status')).toHaveTextContent('rewardsShareActionFailed');
     } finally {
