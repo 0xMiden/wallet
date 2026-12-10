@@ -46,6 +46,7 @@ import {
   platformUnlock,
   provideRecoverySeed,
   registerNewWallet,
+  registerPerpsLockListener,
   registerWalletFromHotKey,
   removeSeedPhrase,
   registerImportedWallet,
@@ -227,6 +228,17 @@ const mockHold = {};
 const mockExportAccountFile = jest.fn();
 const mockGetMidenClient = jest.fn();
 const mockAssertWasmHoldCurrent = jest.fn();
+let mockRunsWasmInThisRealm = true;
+jest.mock('./miden-client-proxy', () =>
+  Object.defineProperties(
+    {},
+    {
+      ...Object.getOwnPropertyDescriptors(jest.requireActual('./miden-client-proxy')),
+      runsWasmInThisRealm: { value: () => mockRunsWasmInThisRealm }
+    }
+  )
+);
+
 const mockWithWasmClientLock = jest.fn();
 const mockClearStagedIMessagePackets = jest.fn<Promise<void>, []>().mockResolvedValue(undefined);
 jest.mock('lib/miden/claim-links/share', () => ({
@@ -493,6 +505,19 @@ describe('actions', () => {
       expect(mockInited).toHaveBeenCalledWith(true);
     });
 
+    it('preserves an existing vault when its pending admission marker cannot be read', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      const { get } = jest.requireMock('webextension-polyfill').default.storage.local;
+      Vault.isExist.mockResolvedValueOnce(true);
+      get.mockRejectedValueOnce(new Error('storage temporarily unavailable'));
+
+      await init();
+
+      expect(mockInited).toHaveBeenCalledWith(true);
+      expect(mockAdmitted).not.toHaveBeenCalled();
+      expect(mockStorageRemove).not.toHaveBeenCalled();
+    });
+
     it('passes false to inited when vault does not exist', async () => {
       const { Vault } = jest.requireMock('lib/miden/back/vault');
       Vault.isExist.mockResolvedValueOnce(false);
@@ -650,6 +675,27 @@ describe('actions', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
 
       expect(mockDiscardRevealApproval.mock.calls).toEqual([[]]);
+    });
+
+    it('continues locking and notifies the remaining Perps listener after a listener fails', async () => {
+      const error = new Error('listener teardown failed');
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const next = jest.fn();
+      const unsubscribeBad = registerPerpsLockListener(() => {
+        throw error;
+      });
+      const unsubscribeNext = registerPerpsLockListener(next);
+      try {
+        await lock();
+
+        expect(warn).toHaveBeenCalledWith('[lock] Perps lock listener failed:', error);
+        expect(next).toHaveBeenCalledTimes(1);
+        expect(mockLocked).toHaveBeenCalledTimes(1);
+      } finally {
+        unsubscribeBad();
+        unsubscribeNext();
+        warn.mockRestore();
+      }
     });
 
     it('calls locked', async () => {
@@ -978,6 +1024,23 @@ describe('actions', () => {
       }
     });
 
+    it('leaves the recovery phrase untouched when the writer lock is busy after authentication', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      const remove = jest.fn();
+      Vault.setup.mockResolvedValueOnce({ removeSeedPhrase: remove });
+      Object.assign(mockStoreState, { vault: mockVault });
+      installNavigatorLocksMock(null);
+      try {
+        await expect(removeSeedPhrase('fixture')).rejects.toThrow(PublicError);
+
+        expect(Vault.setup).toHaveBeenCalledWith('fixture');
+        expect(remove).not.toHaveBeenCalled();
+        expect(mockInstallRealmKeystore).toHaveBeenLastCalledWith({ insertKey: mockVault.insertKeySink });
+      } finally {
+        installNavigatorLocksMock();
+      }
+    });
+
     it('installs the imported wallet callback after key import', async () => {
       const { Vault } = jest.requireMock('lib/miden/back/vault');
       const imported = { ...mockVault, insertKeySink: jest.fn() };
@@ -1162,6 +1225,39 @@ describe('actions', () => {
 
       afterEach(() => {
         mockRedeemAccess.mockReset();
+      });
+
+      it.each([
+        ['seed import', 'spawn', () => registerNewWallet(WalletType.Guardian, 'pw', 'words', true)],
+        ['hot-key import', 'spawnFromHotKey', () => registerWalletFromHotKey('pw', 'hot:evm')]
+      ] as const)('checks only newly found accounts after %s preflight', async (_name, spawnMethod, invoke) => {
+        const { Vault } = jest.requireMock('lib/miden/back/vault');
+        const checked = 'prechecked-account';
+        const discovered = 'subsequent-account';
+        Vault[spawnMethod].mockImplementationOnce(async (...args: unknown[]) => {
+          const hooks = args[args.length - 1] as {
+            checkAccountsAdmitted(accountIds: string[]): Promise<void>;
+          };
+          await hooks.checkAccountsAdmitted([checked]);
+          return spawnedFor(checked, discovered);
+        });
+
+        await invoke();
+
+        expect(mockAdmitted.mock.calls).toEqual([[checked], [discovered]]);
+        expect(mockUnlocked).toHaveBeenCalledTimes(1);
+      });
+
+      it('retires a spawned vault without publishing when its admission marker cannot be written', async () => {
+        const { Vault } = jest.requireMock('lib/miden/back/vault');
+        const candidate = spawnedFor('provisional-account');
+        Vault.spawnFromHotKey.mockResolvedValueOnce(candidate);
+        mockStorageSet.mockRejectedValueOnce(new Error('marker write failed'));
+
+        await expect(registerWalletFromHotKey('pw', 'hot:evm')).rejects.toThrow('marker write failed');
+
+        expect(candidate.retire).toHaveBeenCalledTimes(1);
+        expect(mockUnlocked).not.toHaveBeenCalled();
       });
 
       it('undoes a create at once when the node refuses its code, so a new code spawns afresh', async () => {
@@ -1670,6 +1766,15 @@ describe('actions', () => {
   );
 
   describe('registerWalletFromHotKey', () => {
+    it('rejects a missing hot-key import payload without spawning a vault', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+
+      await expect(registerWalletFromHotKey('pw')).rejects.toThrow(PublicError);
+
+      expect(Vault.spawnFromHotKey).not.toHaveBeenCalled();
+      expect(mockStorageRemove).not.toHaveBeenCalled();
+    });
+
     it('undoes an imported wallet when its setup fails after the spawn resolved (#946)', async () => {
       const { Vault } = jest.requireMock('lib/miden/back/vault');
       const provisionalVault = unpublishableVault();
@@ -3423,6 +3528,7 @@ describe('handleReportTelemetryEvent', () => {
 
 describe('Red Packets claim-link backend actions', () => {
   beforeEach(() => {
+    mockRunsWasmInThisRealm = true;
     mockAssertWasmHoldCurrent.mockClear();
     mockVault.saveClaimPacketSecret.mockReset().mockResolvedValue(undefined);
     mockWithWasmClientLock.mockReset().mockImplementation(async operation => operation(mockHold));
@@ -3467,7 +3573,8 @@ describe('Red Packets claim-link backend actions', () => {
     expect(peekEphemeralClaimSecret('tx-ok')).toEqual(new Uint8Array(32).fill(0x22));
   });
 
-  it('forwards buildClaimPacketCreate and getClaimPacketSyncHeight via midenClientProxy', async () => {
+  it('forwards offscreen Red Packet requests without taking the local WASM lock', async () => {
+    mockRunsWasmInThisRealm = false;
     jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce({
       requestBytes: new Uint8Array([1, 2, 3]),
       approvedOutputNoteIds: ['0xn0'],
@@ -3492,6 +3599,7 @@ describe('Red Packets claim-link backend actions', () => {
     expect((jest.requireActual('./actions') as Record<string, unknown>).saveClaimPacketSecret).toBeUndefined();
     expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledWith({ packId: 'p1' });
     expect(await getClaimPacketSyncHeight()).toBe(512);
+    expect(mockWithWasmClientLock).not.toHaveBeenCalled();
 
     mockVault.saveClaimPacketSecret.mockRejectedValueOnce(new Error('vault write failed'));
     jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce({
@@ -3556,8 +3664,9 @@ describe('Red Packets claim-link backend actions', () => {
     });
     const proxyBuildSpy = jest
       .spyOn(midenClientProxy, 'buildClaimPacketCreateRequest')
-      .mockImplementationOnce(async () => {
+      .mockImplementationOnce(async (_input, assertLive) => {
         expect(lockHeld).toBe(false);
+        assertLive?.('after building the fixture packet');
         return {
           requestBytes: new Uint8Array([1, 2, 3]),
           approvedOutputNoteIds: ['0xn0'],
@@ -3581,5 +3690,10 @@ describe('Red Packets claim-link backend actions', () => {
     releaseLock();
     await pendingCreate;
     expect(proxyBuildSpy).toHaveBeenCalledTimes(1);
+    expect(mockAssertWasmHoldCurrent).toHaveBeenCalledWith(
+      mockHold,
+      'in buildClaimPacketCreate',
+      'after building the fixture packet'
+    );
   });
 });

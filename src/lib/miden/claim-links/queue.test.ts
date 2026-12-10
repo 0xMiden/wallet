@@ -1,13 +1,15 @@
-import { ITransactionStatus } from 'lib/miden/db/types';
+import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { SpendingLimitAuthorizationRequiredError } from 'lib/miden/spending-limits/types';
 import { resolveSpendsUsd } from 'lib/miden/spending-limits/valuation';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
+import { computePackId } from './crypto';
 import { clearEphemeralClaimSecrets } from './ephemeral-secrets';
 import {
   ClaimPacketAlreadyClaimedError,
+  ClaimPacketExpiredError,
   ClaimPacketPayloadError,
   ClaimPacketSpentError,
   ClaimPacketStatusUnavailableError
@@ -142,7 +144,7 @@ const claimPayload = (): ParsedClaimLinkPayload => ({
 });
 
 jest.mock('./transport', () => ({
-  reconstructPacketSlotFromPayload: jest.fn(async (_payload: unknown, i: number) => ({
+  reconstructPacketSlotFromPayload: jest.fn(async (payload: ParsedClaimLinkPayload, i: number) => ({
     slotIndex: i,
     noteId: `0xnote${i}`,
     nullifierHex: `0xnull${i}`,
@@ -150,6 +152,7 @@ jest.mock('./transport', () => ({
     digestHex: '0x'.padEnd(66, String(i + 2)),
     tag: i + 1,
     amount: 100n,
+    feeDustAmount: payload.feeDustPerSlot,
     secretWord: { toU64s: () => [BigInt(i + 1), 2n, 3n, 4n] }
   })),
   checkPacketSlotStatuses: jest.fn(
@@ -179,6 +182,40 @@ describe('claim-links queue orchestration', () => {
     clearEphemeralClaimSecrets();
     mockIsExtension.mockReturnValue(true);
     jest.clearAllMocks();
+  });
+
+  it('admits same-faucet gift and fee dust as one spend', async () => {
+    await Repo.spendingLimits.put({
+      accountId: SENDER,
+      limit: '300',
+      revision: 'combined',
+      createdAt: 1,
+      updatedAt: 1
+    });
+    mockIntercomRequest.mockResolvedValueOnce({
+      type: WalletMessageType.BuildClaimPacketCreateResponse,
+      result: {
+        ...CREATED_WIRE_RESULT,
+        packetRecord: { ...CREATED_WIRE_RESULT.packetRecord, feeDustFaucetId: FAUCET, feeDustPerSlot: '20' }
+      }
+    });
+    jest.mocked(resolveSpendsUsd).mockResolvedValueOnce(240n);
+
+    const created = await queueCreateRedPacketTransaction({
+      accountId: SENDER,
+      faucetId: FAUCET,
+      totalAmount: 200n,
+      feeDustFaucetId: FAUCET,
+      feeDustPerSlot: 20n,
+      slotCount: 2,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 100
+    });
+
+    expect(resolveSpendsUsd).toHaveBeenCalledWith([{ faucetId: FAUCET, amount: 240n }], expect.any(Number));
+    expect(await Repo.transactions.get(created.txId)).toMatchObject({ spentUsd: 240n, amount: 200n });
   });
 
   it('admits the gift and bundled fee dust together before queueing a Red Packet', async () => {
@@ -394,6 +431,97 @@ describe('claim-links queue orchestration', () => {
     expect(mockIntercomRequest).not.toHaveBeenCalled();
   });
 
+  it('uses only matching, confirmed receipt inputs to rule out a new claim', async () => {
+    const payload = claimPayload();
+    const packId = await computePackId(['0xnote0', '0xnote1']);
+    const slot = CREATED_WIRE_RESULT.packetRecord.slots[0]!;
+    const claimPacketClaim = {
+      packId,
+      slotIndex: slot.index,
+      noteId: slot.noteId,
+      faucetId: FAUCET,
+      amount: slot.amount,
+      senderAccountId: SENDER,
+      serialHex: slot.serialHex,
+      digestHex: slot.digestHex,
+      tag: slot.tag,
+      createdAtBlock: payload.createdAtBlock,
+      reclaimHeight: payload.reclaimHeight,
+      isReclaim: false
+    };
+    const receipt: ITransaction = {
+      id: 'wallet-history-receipt',
+      type: 'consume',
+      accountId: '0xclaimer',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      displayIcon: 'RECEIVE',
+      noteIds: ['0xNOTE0']
+    };
+    for (const variant of [
+      { displayMessage: 'Received token' },
+      { displayMessage: 'Red Packet claimed', restoredOutcomeUnconfirmed: true },
+      { extraInputs: { claimPacketClaim: { ...claimPacketClaim, packId: 'distinct-packet' } } },
+      { extraInputs: { claimPacketClaim }, inputNoteIds: ['0xother-note'] }
+    ]) {
+      await Repo.transactions.put({ ...receipt, ...variant });
+      expect((await inspectClaimPacketAvailability(payload)).state).toBe('available');
+    }
+
+    await Repo.transactions.put({ ...receipt, extraInputs: { claimPacketClaim } });
+    expect((await inspectClaimPacketAvailability(payload)).state).toBe('already-claimed');
+  });
+
+  it('reports expiration only after matching local sender reclaim evidence and spent nullifiers', async () => {
+    const { packetRecord } = CREATED_WIRE_RESULT;
+    const packId = await computePackId(['0xnote0', '0xnote1']);
+    await Repo.claimPackets.put({
+      ...packetRecord,
+      packId,
+      slots: packetRecord.slots.map(slot => ({ ...slot, status: 'reclaimed' as const }))
+    });
+    const spent = new Map(
+      packetRecord.slots.map(slot => [
+        slot.noteId,
+        { noteId: slot.noteId, nullifierHex: slot.nullifier, isCommitted: true, isSpent: true }
+      ])
+    );
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(spent).mockResolvedValueOnce(spent);
+    const payload = claimPayload();
+
+    expect(await inspectClaimPacketAvailability(payload)).toEqual({
+      state: 'expired',
+      remainingSlots: 0,
+      totalSlots: 2
+    });
+    await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload })).rejects.toThrow(
+      ClaimPacketExpiredError
+    );
+    expect(await Repo.transactions.count()).toBe(0);
+  });
+
+  it('records bundled fee dust with a reconstructed individual gift', async () => {
+    const feeDustFaucetId = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const payload: ParsedClaimLinkPayload = {
+      ...claimPayload(),
+      mode: 'individual',
+      slotCount: 1,
+      amounts: [100n],
+      feeDustFaucetIdHex: feeDustFaucetId,
+      feeDustPerSlot: 20n
+    };
+    const claim = await queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload });
+    expect(await Repo.claimPackets.get(claim.packId)).toMatchObject({
+      feeDustPerSlot: '20',
+      feeDustFaucetId,
+      slots: [expect.objectContaining({ feeDustAmount: '20', status: 'pending' })]
+    });
+    expect((await Repo.transactions.get(claim.txId))?.extraInputs?.claimPacketClaim).toMatchObject({
+      feeDustAmount: '20',
+      feeDustFaucetId
+    });
+  });
+
   it('queues secret claim with zero secret/requestBytes in Dexie, stages secret over Intercom, enforces local prove and 1-claim guard', async () => {
     const payload = {
       version: 1 as const,
@@ -460,11 +588,17 @@ describe('claim-links queue orchestration', () => {
         ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: false }]
       ])
     );
-    const retriedClaim = await queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload });
+    const retriedClaim = await queueClaimRedPacketTransaction({
+      accountId: '0xclaimer',
+      payload,
+      displaySymbol: ' TOK ',
+      displayDecimals: 0
+    });
     expect(retriedClaim.slotIndex).toBe(1);
     const packAfterRetry = await Repo.claimPackets.get(claim.packId);
     expect(packAfterRetry?.claimedSlotIndex).toBe(1);
     expect(packAfterRetry?.slots.map(s => s.index)).toEqual([0, 1]);
+    expect(packAfterRetry).toMatchObject({ displaySymbol: 'TOK', displayDecimals: 0 });
 
     // Mark claimed and verify 1-claim-per-wallet guard and inspectClaimPacketAvailability
     await Repo.claimPackets.put({
@@ -906,6 +1040,8 @@ describe('claim-links queue orchestration', () => {
       totalSlots: 2
     });
 
+    mockIntercomRequest.mockResolvedValueOnce({ type: WalletMessageType.StageEphemeralClaimSecretResponse });
+    expect(await getClaimPacketSyncHeight()).toBe(0);
     mockIntercomRequest.mockRejectedValueOnce(new Error('ipc offline'));
     expect(await getClaimPacketSyncHeight()).toBe(0);
 

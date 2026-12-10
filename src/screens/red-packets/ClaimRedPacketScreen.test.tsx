@@ -7,13 +7,15 @@ const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
 
 let mockNetworkId = 'testnet';
+let mockTokenMetadata: Record<string, { decimals: number; symbol: string; name: string }> = {};
+let mockNativeFeeFaucetId: string | null = '0xmiden';
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: '0xclaimer' }),
   useNetwork: () => ({ id: mockNetworkId, name: mockNetworkId }),
-  useAllTokensBaseMetadata: () => ({})
+  useAllTokensBaseMetadata: () => mockTokenMetadata
 }));
 
-jest.mock('app/hooks/useNativeFeeFaucetId', () => () => '0xmiden');
+jest.mock('app/hooks/useNativeFeeFaucetId', () => () => mockNativeFeeFaucetId);
 
 const mockQueueClaim = jest.fn();
 const mockInspectAvailability = jest.fn(async (..._args: unknown[]) => ({
@@ -59,7 +61,8 @@ jest.mock('react-i18next', () => ({
 import {
   ClaimPacketAlreadyClaimedError,
   ClaimPacketExpiredError,
-  ClaimPacketSpentError
+  ClaimPacketSpentError,
+  ClaimPacketStatusUnavailableError
 } from 'lib/miden/claim-links/errors';
 import { encodeClaimLinkUrl } from 'lib/miden/claim-links/payload';
 import {
@@ -94,6 +97,8 @@ describe('ClaimRedPacketScreen', () => {
     sessionStorage.clear();
     __resetPendingClaimLinksForTest();
     mockNetworkId = 'testnet';
+    mockTokenMetadata = {};
+    mockNativeFeeFaucetId = '0xmiden';
     jest.clearAllMocks();
   });
 
@@ -193,6 +198,43 @@ describe('ClaimRedPacketScreen', () => {
 
     expect(screen.getByTestId('claim-red-packet-success')).toBeInTheDocument();
     expect(getPendingClaimLink() === nextPending).toBe(true);
+  });
+
+  it('uses verified faucet metadata when pasting a different link and preserves the pending link', async () => {
+    mockNativeFeeFaucetId = null;
+    mockTokenMetadata = { [PACKET.faucetIdHex]: { decimals: 5, symbol: 'TST', name: 'Test asset' } };
+    mockQueueClaim.mockResolvedValueOnce({ txId: 'claim-tx-1', packId: 'pack-1' });
+    acceptClaimLink(LINK);
+    const pending = getPendingClaimLink();
+    render(<ClaimRedPacketScreen />);
+
+    const pastedUrl = encodeClaimLinkUrl({ ...PACKET, keyBytes: new Uint8Array(16).fill(0xce) });
+    fireEvent.change(screen.getByTestId('claim-link-input'), { target: { value: pastedUrl } });
+    const preview = screen.getByTestId('claim-envelope-preview');
+    expect(preview).toHaveTextContent('30 TST');
+    expect(preview).not.toHaveTextContent('unverifiedToken');
+
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    await screen.findByTestId('claim-red-packet-success');
+    expect(mockQueueClaim).toHaveBeenCalledWith(expect.objectContaining({ displaySymbol: 'TST', displayDecimals: 5 }));
+    expect(getPendingClaimLink()).toBe(pending);
+  });
+
+  it('keeps the gift available for retry when submission loses live status', async () => {
+    acceptClaimLink(LINK);
+    mockQueueClaim.mockRejectedValueOnce(new ClaimPacketStatusUnavailableError());
+    render(<ClaimRedPacketScreen />);
+
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    expect(await screen.findByTestId('claim-status-banner')).toHaveTextContent('tryAgain');
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeEnabled();
+    expect(screen.queryByTestId('claim-red-packet-error')).not.toBeInTheDocument();
+    expect(getPendingClaimLink()?.url).toBe(LINK);
+
+    mockQueueClaim.mockResolvedValueOnce({ txId: 'retry-tx', packId: 'pack-1' });
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    await screen.findByTestId('claim-red-packet-success');
+    expect(getPendingClaimLink()).toBeNull();
   });
 
   it('shows retryable availability when the live slot check is inconclusive', async () => {

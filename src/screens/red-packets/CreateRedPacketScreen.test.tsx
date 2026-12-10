@@ -267,6 +267,52 @@ describe('CreateRedPacketScreen', () => {
     expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsSelectTokenError');
   });
 
+  it('uses wallet token metadata and refuses fractional slots or insufficient raw fee dust', () => {
+    mockBalances = [
+      { ...mockBalances[0]!, metadata: undefined, balanceBaseUnits: '50000000' },
+      { ...mockBalances[1]!, metadata: undefined, balance: 0, balanceBaseUnits: '0' }
+    ];
+    render(<CreateRedPacketScreen />);
+
+    expect(screen.getByRole('option', { name: /USDCx.*50/i })).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '3' } });
+    fireEvent.change(screen.getByTestId('red-packet-slots-input'), { target: { value: '1.5' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsInvalidSlotsError');
+
+    fireEvent.change(screen.getByTestId('red-packet-slots-input'), { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsInsufficientBalanceError');
+    expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('MIDEN');
+    expect(mockQueueCreate).not.toHaveBeenCalled();
+  });
+
+  it('ignores another form submission while the first packet is being prepared', async () => {
+    let finish = () => {};
+    mockQueueCreate.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = () =>
+            resolve({
+              txId: 'tx-1',
+              packetRecord: { packId: 'pack-1', slots: [{ index: 0, amount: '1000000' }] },
+              shareUrls: ['https://example.invalid/claim#synthetic']
+            });
+        })
+    );
+    render(<CreateRedPacketScreen />);
+    const amount = screen.getByTestId('red-packet-amount-input');
+    fireEvent.change(amount, { target: { value: '3' } });
+    fireEvent.change(screen.getByTestId('red-packet-slots-input'), { target: { value: '1' } });
+    const form = amount.closest('form')!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(mockQueueCreate).toHaveBeenCalledTimes(1);
+
+    finish();
+    expect(await screen.findByTestId('create-share-sheet')).toBeVisible();
+  });
+
   it('resubmits the same gift with spending-limit authorization after a breach', async () => {
     const assessment = {
       accountId: '0x112233445566778899001122334455',

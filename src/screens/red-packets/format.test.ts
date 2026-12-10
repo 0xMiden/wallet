@@ -212,6 +212,43 @@ describe('red-packets format helpers', () => {
     });
   });
 
+  it('finds verified metadata under the lowercase hex identity when the Bech32 alias is uncached', () => {
+    const hex = '0x334455667788990011223344556677aa';
+    mockAccountRefToSdk.mockReturnValueOnce({ toString: () => hex } as never);
+
+    expect(
+      resolvePacketRecordAmountDisplay(
+        { faucetId: hex.toUpperCase(), totalAmount: '5000000', displaySymbol: 'Preview', displayDecimals: 8 },
+        { [hex]: { decimals: 6, symbol: 'TST', name: 'Test' } }
+      )
+    ).toEqual({ amount: 5_000_000n, decimals: 6, symbol: 'TST' });
+  });
+
+  it('keeps historical display hints when an uppercase hex faucet has no verified metadata', () => {
+    const hex = '0x334455667788990011223344556677aa';
+    mockAccountRefToSdk.mockReturnValueOnce({ toString: () => hex } as never);
+
+    expect(
+      resolvePacketRecordAmountDisplay(
+        { faucetId: hex.toUpperCase(), totalAmount: '5000000', displaySymbol: 'Preview', displayDecimals: 8 },
+        {}
+      )
+    ).toEqual({ amount: 5_000_000n, decimals: 8, symbol: 'Preview' });
+  });
+
+  it('does not substitute stale hex metadata for the canonical native Bech32 faucet', () => {
+    const hex = '0x334455667788990011223344556677aa';
+    mockAccountRefToSdk.mockReturnValueOnce({ toString: () => hex } as never);
+
+    expect(
+      resolvePacketRecordAmountDisplay(
+        { faucetId: hex.toUpperCase(), totalAmount: '5000000' },
+        { [hex]: { decimals: 8, symbol: 'Stale', name: 'Old metadata' } },
+        'mtst1faucetcanonical'
+      )
+    ).toEqual({ amount: 5_000_000n, decimals: undefined, symbol: undefined });
+  });
+
   it('prefers known token metadata to historical packet display hints', () => {
     expect(
       resolvePacketRecordAmountDisplay(

@@ -119,6 +119,12 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     const parsedFallback = buildRedPacketShareMessage({ url: LINK });
     expect(parsedFallback).toContain('USDCx');
+
+    const individual = { url: LINK, mode: 'individual', symbol: 'USDCx' } as const;
+    expect(buildRedPacketShareMessage(individual)).toMatch(/^Sent you a Bread Red Packet/);
+    expect(buildRedPacketShareMessage({ ...individual, amountDisplay: '1' })).toMatch(
+      /^Sent you a 1 USDCx Bread Red Packet/
+    );
   });
 
   it('detects channels synchronously across desktop, iOS, and Android', () => {
@@ -251,6 +257,55 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     await expect(share).resolves.toEqual({ shared: false, method: 'imessage' });
     expect(mockShareToMessenger).not.toHaveBeenCalled();
+  });
+
+  it('blocks Messages shares during a coalesced shelf clear and lets a failed clear be retried', async () => {
+    mockIsMobile.mockReturnValue(true);
+    mockIsIOS.mockReturnValue(true);
+    let finishClear!: (result: { cleared: boolean }) => void;
+    mockClearStagedPackets.mockReturnValueOnce(
+      new Promise(resolve => {
+        finishClear = resolve;
+      })
+    );
+
+    const firstClear = clearStagedIMessagePackets();
+    const secondClear = clearStagedIMessagePackets();
+    const clearResults = Promise.allSettled([firstClear, secondClear]);
+    await expect(shareRedPacket('imessage', { url: LINK })).resolves.toEqual({ shared: false, method: 'imessage' });
+    expect(mockStagePacket).not.toHaveBeenCalled();
+    expect(mockShareToMessenger).not.toHaveBeenCalled();
+    expect(mockClearStagedPackets).toHaveBeenCalledTimes(1);
+
+    finishClear({ cleared: false });
+    expect((await clearResults).map(result => result.status)).toEqual(['rejected', 'rejected']);
+    await expect(clearStagedIMessagePackets()).resolves.toBeUndefined();
+    expect(mockClearStagedPackets).toHaveBeenCalledTimes(2);
+  });
+
+  it('honors Web Share cancellation and copies locally only when sharing is unavailable', async () => {
+    const webShare = jest
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce({ code: 'ERR_CANCELED' })
+      .mockRejectedValueOnce({ code: 'ERR_UNAVAILABLE' })
+      .mockRejectedValueOnce('not available');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    Object.defineProperty(navigator, 'share', { configurable: true, value: webShare });
+
+    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'system' });
+    expect(webShare).toHaveBeenCalledWith(expect.objectContaining({ url: LINK }));
+    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: false, method: 'system' });
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+
+    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
+    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
+    expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(2);
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(LINK);
+    expect(warn.mock.calls).toEqual([
+      ['[claim-links] navigator.share failed'],
+      ['[claim-links] navigator.share failed']
+    ]);
   });
 
   it('stages and clears App Group packets only on iOS and logs fixed diagnostics on failure', async () => {

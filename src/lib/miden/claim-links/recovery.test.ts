@@ -5,7 +5,7 @@ import * as Repo from 'lib/miden/repo';
 
 import { restoreClaimPacketsFromHistoryTransactions, syncClaimPacketStatuses } from './recovery';
 import { checkPacketSlotStatuses } from './transport';
-import type { IClaimPacketRecord } from './types';
+import type { IClaimPacketRecord, IClaimPacketSlotRecord } from './types';
 
 const reclaimSettlement = (packId: string, noteId: string) => ({
   claimPacketReclaimSettlement: { packId, noteIds: [noteId] }
@@ -95,32 +95,36 @@ describe('claim-links recovery reconciliation', () => {
       claimPacketReclaimSlots,
       ...reclaimSettlement(packet.packId, '0xnote1')
     };
-    await Repo.transactions.add({
-      id: 'tx-partial-reclaim',
+    const receipt = {
       type: 'consume',
       accountId: packet.senderAccountId,
       status: ITransactionStatus.Completed,
       initiatedAt: 1,
-      displayIcon: 'RECEIVE',
-      extraInputs
-    });
-    jest
-      .mocked(checkPacketSlotStatuses)
-      .mockResolvedValueOnce(
-        new Map(
-          packet.slots.map(slot => [
-            slot.noteId,
-            { noteId: slot.noteId, nullifierHex: slot.nullifier, isCommitted: true, isSpent: true }
-          ])
-        )
+      completedAt: 2,
+      displayIcon: 'RECEIVE'
+    } as const;
+    await Repo.transactions.bulkAdd([
+      { ...receipt, id: 'tx-partial-reclaim', transactionId: 'chain-partial-reclaim', extraInputs },
+      { ...receipt, id: 'tx-other-packet', extraInputs: reclaimSettlement('other-packet', '0xnote0') }
+    ]);
+    jest.mocked(checkPacketSlotStatuses).mockImplementationOnce(async () => {
+      await Repo.claimPackets.update(packet.packId, {
+        slots: packet.slots.map(slot => (slot.index === 1 ? { ...slot, status: 'claimed', claimedAt: 1700 } : slot))
+      });
+      return new Map(
+        packet.slots.map(slot => [
+          slot.noteId,
+          { noteId: slot.noteId, nullifierHex: slot.nullifier, isCommitted: true, isSpent: true }
+        ])
       );
+    });
     const rpcClient: RpcClient = Object.create(null);
 
     await syncClaimPacketStatuses({ rpcClient, currentBlockHeight: 60 });
 
-    expect((await Repo.claimPackets.get(packet.packId))?.slots.map(slot => slot.status)).toEqual([
-      'claimed',
-      'reclaimed'
+    expect((await Repo.claimPackets.get(packet.packId))?.slots).toEqual([
+      expect.objectContaining({ status: 'claimed' }),
+      expect.objectContaining({ status: 'reclaimed', txId: 'chain-partial-reclaim', claimedAt: 2000 })
     ]);
   });
 
@@ -168,6 +172,36 @@ describe('claim-links recovery reconciliation', () => {
     expect((await Repo.claimPackets.get(packet.packId))?.slots).toEqual(slots);
     expect(refreshed?.slots).toEqual(slots);
   });
+
+  it.each(['a replacement packet', 'newer settlements'] as const)(
+    'keeps %s untouched when an RPC refresh finishes late',
+    async newerData => {
+      const packet = makePacket('replaced-during-refresh', { txId: undefined });
+      packet.slots = packet.slots.map(slot => ({ ...slot, status: 'unclaimed' }));
+      await Repo.claimPackets.put(packet);
+      const replacement: IClaimPacketRecord =
+        newerData === 'a replacement packet'
+          ? { ...packet, network: 'devnet' }
+          : {
+              ...packet,
+              slots: packet.slots.map(slot => ({
+                ...slot,
+                status: 'reclaimed',
+                claimedAt: 2200,
+                txId: 'newer-reclaim'
+              }))
+            };
+      jest.mocked(checkPacketSlotStatuses).mockImplementationOnce(async () => {
+        await Repo.claimPackets.put(replacement);
+        return new Map();
+      });
+
+      expect(await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 60 })).toEqual([
+        replacement
+      ]);
+      expect(await Repo.claimPackets.get(packet.packId)).toEqual(replacement);
+    }
+  );
 
   it('transitions pending sent slots on Completed tx and reconciles RPC nullifiers and expiry', async () => {
     await Repo.transactions.add({
@@ -487,6 +521,7 @@ describe('claim-links recovery reconciliation', () => {
     await Repo.claimPackets.clear();
     await Repo.transactions.clear();
 
+    const slotStatuses = [undefined, 'pending', 'unclaimed', 'reclaimed'] as const;
     const makeRestorableSend = (id: string, packId: string, status: ITransactionStatus) => ({
       id,
       accountId: '0x111111111111111111111111111111',
@@ -499,34 +534,50 @@ describe('claim-links recovery reconciliation', () => {
           packId,
           mode: 'group' as const,
           faucetId: '0x222222222222222222222222222222',
-          totalAmount: '100',
-          slotCount: 1,
+          totalAmount: '400',
+          slotCount: slotStatuses.length,
           reclaimHeight: 900
         },
-        claimPacketReclaimSlots: [
-          {
-            packId,
-            slotIndex: 0,
-            index: 0,
-            noteId: `0x${packId}-n0`,
-            nullifier: `0x${packId}-null0`,
-            serialHex: '0x01',
-            digestHex: '0x02',
-            tag: 1,
-            amount: '100',
-            status: 'pending' as const
-          }
-        ]
+        claimPacketReclaimSlots: slotStatuses.map((slotStatus, index) => ({
+          packId,
+          slotIndex: index,
+          index,
+          noteId: `0x${packId}-n${index}`,
+          nullifier: `0x${packId}-null${index}`,
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          amount: '100',
+          // Some legacy history slots predate the stored status.
+          status: slotStatus as IClaimPacketSlotRecord['status']
+        }))
       }
     });
 
     await Repo.transactions.bulkAdd([
       makeRestorableSend('tx-send-failed-restore', 'pack-rest-failed', ITransactionStatus.Failed),
-      makeRestorableSend('tx-send-queued-restore', 'pack-rest-queued', ITransactionStatus.Queued)
+      makeRestorableSend('tx-send-queued-restore', 'pack-rest-queued', ITransactionStatus.Queued),
+      makeRestorableSend('tx-send-completed-restore', 'pack-rest-completed', ITransactionStatus.Completed)
     ]);
     await restoreClaimPacketsFromHistoryTransactions();
-    expect((await Repo.claimPackets.get('pack-rest-failed'))?.slots[0]?.status).toBe('expired');
-    expect((await Repo.claimPackets.get('pack-rest-queued'))?.slots[0]?.status).toBe('pending');
+    expect((await Repo.claimPackets.get('pack-rest-failed'))?.slots.map(slot => slot.status)).toEqual([
+      'expired',
+      'expired',
+      'expired',
+      'reclaimed'
+    ]);
+    expect((await Repo.claimPackets.get('pack-rest-queued'))?.slots.map(slot => slot.status)).toEqual([
+      'pending',
+      'pending',
+      'pending',
+      'reclaimed'
+    ]);
+    expect((await Repo.claimPackets.get('pack-rest-completed'))?.slots.map(slot => slot.status)).toEqual([
+      'unclaimed',
+      'unclaimed',
+      'unclaimed',
+      'reclaimed'
+    ]);
 
     // Step 1: failed creation send transitions prematurely-unclaimed slots to expired
     await Repo.claimPackets.clear();

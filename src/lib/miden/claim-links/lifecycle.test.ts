@@ -239,6 +239,7 @@ describe('claim-links lifecycle & transport', () => {
   });
 
   it('creates Individual Links Pack with independent per-slot CSPRNG keys preventing cross-slot derivation', async () => {
+    const assertLive = jest.fn();
     const res = await buildCreateRedPacketRequest({
       client: fakeClient,
       senderAccountId: SENDER,
@@ -254,9 +255,14 @@ describe('claim-links lifecycle & transport', () => {
       feeDustPerSlot: 300n,
       memo: 'VIP',
       displaySymbol: 'USDCx',
-      displayDecimals: 6
+      displayDecimals: 6,
+      assertLive
     });
 
+    expect(assertLive).toHaveBeenCalledWith('before fee-aware create request builder');
+    expect(assertLive).toHaveBeenLastCalledWith('after fee-aware create request builder');
+    expect(buildShareUrlsForSecretBundle(res.secretBundle)).toEqual(res.shareUrls);
+    expect(parseClaimLinkUrl(res.shareUrls[0]!)?.feeDustPerSlot).toBe(300n);
     expect(res.approvedOutputNoteIds).toHaveLength(3);
     expect(res.secretBundle.slotKeysHex).toHaveLength(3);
     expect(new Set(res.secretBundle.slotKeysHex).size).toBe(3);
@@ -329,6 +335,8 @@ describe('claim-links lifecycle & transport', () => {
     expect([...order].sort()).toEqual([0, 1, 2]);
 
     const slot0 = created.packetRecord.slots[0]!;
+    const assertLive = jest.fn();
+    mockFeeAwareRequestBuilder.mockClear();
     const inMemBytes = await buildConsumeClaimRequestFromLink({
       client: fakeClient,
       accountId: SENDER,
@@ -347,9 +355,13 @@ describe('claim-links lifecycle & transport', () => {
           reclaimHeight: 50
         }
       ],
-      secretWordBytes32: new Uint8Array(32).fill(7)
+      secretWordBytes32: new Uint8Array(32).fill(7),
+      assertLive
     });
-    expect(mockFeeAwareRequestBuilder).toHaveBeenCalled();
+    expect(assertLive).toHaveBeenCalledWith('before constructing claim packet input');
+    expect(assertLive).toHaveBeenCalledWith('after reconstructing claim packet input');
+    expect(assertLive).toHaveBeenLastCalledWith('after fee-aware consume request builder');
+    expect(mockFeeAwareRequestBuilder).toHaveBeenCalledWith(fakeClient, SENDER, { fakeSalt: true });
     expect(mockBuilderChain.withExpirationDelta).toHaveBeenCalledWith(180);
     expect(mockBuilderChain.ignoreInvalidInputNotes).not.toHaveBeenCalled();
     expect(inMemBytes).toEqual(Uint8Array.of(9, 8, 7, 6));

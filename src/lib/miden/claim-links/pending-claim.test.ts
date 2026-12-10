@@ -15,6 +15,7 @@ import {
   CLAIM_LINK_HOST,
   clearPendingClaimLink,
   clearPendingCreateRedPacketRoute,
+  discardPendingClaimLinksForWalletReplacement,
   getPendingClaimLink,
   getPendingCreateRedPacketRoute,
   isRedPacketsCreateDeepLink,
@@ -172,6 +173,38 @@ describe('pending-claim link store & capture', () => {
 
     stopDup();
     stop();
+  });
+
+  it('discards a delayed launch URL when the wallet has changed before it arrives', async () => {
+    let settleLaunch: (result: { url: string }) => void = () => {};
+    mockGetLaunchUrl.mockReturnValueOnce(
+      new Promise(resolve => {
+        settleLaunch = resolve;
+      })
+    );
+    const stop = startClaimLinkCapture();
+    try {
+      discardPendingClaimLinksForWalletReplacement();
+      settleLaunch({ url: LINK });
+      await flushPromises();
+      expect(getPendingClaimLink()).toBeNull();
+      expect(acceptClaimLink(LINK, 1_000, { fromLaunch: true })).toBe(false);
+      expect(sessionStorage.getItem(PENDING_CLAIM_TAKEN_KEY)).not.toContain(LINK);
+    } finally {
+      stop();
+    }
+  });
+
+  it('accepts and clears an in-memory link without browser storage', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'sessionStorage')!;
+    Object.defineProperty(window, 'sessionStorage', { configurable: true, value: undefined });
+    try {
+      expect(acceptClaimLink(LINK, 1_000)).toBe(true);
+      expect(takePendingClaimLink()?.url).toBe(LINK);
+      expect(getPendingClaimLink()).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'sessionStorage', descriptor);
+    }
   });
 
   it('keeps replaced, taken, and dismissed bearer URLs out of stored dedupe history', () => {
