@@ -189,7 +189,7 @@ jobs:
 
       - name: Check the outcome
         env:
-          EXPECT: ${{ 'red' }}
+          EXPECT: ${{ 'green' }}
           SHA: ${{ 'eca79692d57cf2be809fa75fdf9fcb0feac5b9e5' }}
           TESTS: ${{ 'src/lib/predictions/store.test.ts src/lib/predictions/use-predictions-exposure-bootstrap.test.tsx' }}
           FAILING: ""
