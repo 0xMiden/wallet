@@ -148,7 +148,7 @@ function buildPacketNote(params: {
 export async function reconstructPacketSlotFromPayload(
   payload: ParsedClaimLinkPayload,
   slotIndex: number,
-  options?: { script?: NoteScript; senderAccount?: Account }
+  options?: { script?: NoteScript; senderAccount?: Account; assertLive?: (step?: string) => void }
 ): Promise<ReconstructedPacketSlot> {
   await ensureSdkWasmReady();
   const material = await deriveSlotMaterial(payload.keyBytes, slotIndex);
@@ -157,10 +157,11 @@ export async function reconstructPacketSlotFromPayload(
     throw new Error(`Missing amount for slot ${slotIndex}`);
   }
 
+  const script = options?.script ?? (await loadClaimPacketScript());
+  options?.assertLive?.('before constructing claim packet output');
   const secretWord = buildWordFromLimbs(material.secretLimbs);
   const serialWord = buildWordFromLimbs(material.serialLimbs);
   const digestWord = Poseidon2.hashElements(new FeltArray(secretWord.toFelts()));
-  const script = options?.script ?? (await loadClaimPacketScript());
 
   return buildPacketNote({
     slotIndex,
@@ -190,9 +191,11 @@ export async function reconstructPacketSlotForReclaim(params: {
   feeDustFaucetId?: string;
   reclaimHeight: number;
   script?: NoteScript;
+  assertLive?: (step?: string) => void;
 }): Promise<ReconstructedPacketSlot> {
   await ensureSdkWasmReady();
   const script = params.script ?? (await loadClaimPacketScript());
+  params.assertLive?.('before constructing claim packet input');
   const serialWord = Word.fromHex(params.slot.serialHex);
   const digestWord = Word.fromHex(params.slot.digestHex);
   const amount = BigInt(params.slot.amount);

@@ -2387,7 +2387,8 @@ export class MidenClientInterface {
           senderAccountId: link.senderAccountId,
           faucetId: link.faucetId,
           feeDustFaucetId: link.feeDustFaucetId,
-          reclaimHeight: link.reclaimHeight
+          reclaimHeight: link.reclaimHeight,
+          assertLive
         });
         assertLive('after reconstructing claim packet note');
         await importReconstructedPacketNote({

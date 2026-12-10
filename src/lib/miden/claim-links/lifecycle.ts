@@ -174,7 +174,8 @@ export async function buildCreateRedPacketRequest(
 
     const reconstructed = await reconstructPacketSlotFromPayload(slotPayload, mode === 'individual' ? 0 : i, {
       script: slotScript,
-      senderAccount: senderAccount ?? undefined
+      senderAccount: senderAccount ?? undefined,
+      assertLive
     });
     slots.push({ ...reconstructed, slotIndex: i });
   }
@@ -360,7 +361,8 @@ export async function buildConsumeClaimRequestFromLink(params: {
       senderAccountId: link.senderAccountId,
       faucetId: link.faucetId,
       feeDustFaucetId: link.feeDustFaucetId,
-      reclaimHeight: link.reclaimHeight
+      reclaimHeight: link.reclaimHeight,
+      assertLive: params.assertLive
     });
     params.assertLive?.('after reconstructing claim packet input');
     // Construct a fresh `Word` per slot because `new NoteAndArgs(...)` moves WASM ownership.
