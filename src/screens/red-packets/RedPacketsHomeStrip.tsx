@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import * as Repo from 'lib/miden/repo';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectRedPacketsEnabled } from 'lib/remote-config/values';
 import { navigate } from 'lib/woozie';
 
 export interface RedPacketsHomeStripProps {
@@ -16,9 +18,11 @@ export interface RedPacketsHomeStripProps {
  */
 export const RedPacketsHomeStrip: FC<RedPacketsHomeStripProps> = ({ reveal }) => {
   const { t } = useTranslation();
+  const redPacketsEnabled = selectRedPacketsEnabled(useBridgeConfigSnapshot({ load: false }));
   const [activeCount, setActiveCount] = useState(0);
 
   useEffect(() => {
+    if (!redPacketsEnabled) return;
     let cancelled = false;
     Repo.claimPackets
       .toArray()
@@ -33,7 +37,9 @@ export const RedPacketsHomeStrip: FC<RedPacketsHomeStripProps> = ({ reveal }) =>
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [redPacketsEnabled]);
+
+  if (!redPacketsEnabled) return null;
 
   return (
     <div data-home-reveal={reveal ? '' : undefined}>

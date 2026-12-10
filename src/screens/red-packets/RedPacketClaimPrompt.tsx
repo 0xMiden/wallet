@@ -17,6 +17,8 @@ import {
   subscribePendingClaimLink
 } from 'lib/miden/claim-links/pending-claim';
 import { useMidenContext } from 'lib/miden/front';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectRedPacketsEnabled } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
 import { navigate, useLocation } from 'lib/woozie';
 
@@ -46,12 +48,13 @@ export const RedPacketClaimPrompt: FC = () => {
   // Synchronously capture incoming `#v=1&p=` before `<PageRouter />`'s fallback `<Redirect to="/" />` replaces the hash.
   useLayoutEffect(() => startClaimLinkCapture(), []);
 
+  const redPacketsEnabled = selectRedPacketsEnabled(useBridgeConfigSnapshot({ load: false }));
   const rootView = resolveRootView({ locked, ready, hydrated, finishingOnboarding });
   const walletOpen = rootView === 'app' && !rotationGated && !OUTSIDE_WALLET_SHELL_ROUTES.has(pathname);
-  const showSealedEnvelope = pending !== null && (rootView === 'welcome' || rootView === 'unlock');
+  const showSealedEnvelope = redPacketsEnabled && pending !== null && (rootView === 'welcome' || rootView === 'unlock');
 
   useEffect(() => {
-    if (!walletOpen) {
+    if (!redPacketsEnabled || !walletOpen) {
       lastAutoRoutedUrlRef.current = null;
       return;
     }
@@ -74,7 +77,7 @@ export const RedPacketClaimPrompt: FC = () => {
         navigate('/red-packets/create');
       }
     }
-  }, [pending, pendingCreateRoute, walletOpen, pathname, dappBrowser]);
+  }, [redPacketsEnabled, pending, pendingCreateRoute, walletOpen, pathname, dappBrowser]);
 
   useHideForegroundDappWhileOpen(showSealedEnvelope);
 

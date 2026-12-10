@@ -1,7 +1,7 @@
 /* eslint-disable import/first */
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockPark = jest.fn(async () => undefined);
 let mockDappSession: { id: string } | null = null;
@@ -45,6 +45,15 @@ jest.mock('app/icons/v2', () => ({
   IconName: { Send: 'send', Close: 'close' }
 }));
 
+jest.mock('lib/remote-config/use-feature-availability', () => {
+  const actual = jest.requireActual('lib/remote-config/use-feature-availability');
+  return {
+    __esModule: true,
+    ...actual,
+    useBridgeConfigSnapshot: jest.fn(actual.useBridgeConfigSnapshot)
+  };
+});
+
 import { encodeClaimLinkUrl } from 'lib/miden/claim-links/payload';
 import {
   __resetPendingClaimLinksForTest,
@@ -52,6 +61,7 @@ import {
   clearPendingClaimLink,
   getPendingClaimLink
 } from 'lib/miden/claim-links/pending-claim';
+import * as FeatureAvailability from 'lib/remote-config/use-feature-availability';
 
 import { RedPacketClaimPrompt } from './RedPacketClaimPrompt';
 
@@ -200,5 +210,34 @@ describe('RedPacketClaimPrompt & Pre-Onboarding Sealed Envelope', () => {
     acceptClaimLink(secondLink);
     rerender(<RedPacketClaimPrompt />);
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/red-packets/claim'));
+  });
+
+  it('suppresses sealed envelope banner and auto-navigation when features.redPackets kill-switch is false', () => {
+    const snapshotMock = jest.mocked(FeatureAvailability.useBridgeConfigSnapshot);
+    snapshotMock.mockReturnValue({
+      network: 'testnet',
+      status: 'ready',
+      config: { features: { redPackets: false } } as never,
+      derived: null,
+      lastFetch: null
+    });
+    try {
+      mockWallet = { locked: false, ready: false, hydrated: true };
+      act(() => {
+        acceptClaimLink(LINK);
+      });
+      const { rerender } = render(<RedPacketClaimPrompt />);
+      expect(screen.queryByTestId('sealed-envelope-banner')).not.toBeInTheDocument();
+
+      mockWallet = { locked: false, ready: true, hydrated: true };
+      mockPathname = '/';
+      rerender(<RedPacketClaimPrompt />);
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      snapshotMock.mockImplementation(
+        jest.requireActual<typeof FeatureAvailability>('lib/remote-config/use-feature-availability')
+          .useBridgeConfigSnapshot
+      );
+    }
   });
 });

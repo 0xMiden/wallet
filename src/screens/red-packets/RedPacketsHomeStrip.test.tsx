@@ -3,6 +3,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import * as Repo from 'lib/miden/repo';
+import * as FeatureAvailability from 'lib/remote-config/use-feature-availability';
 import { navigate } from 'lib/woozie';
 
 import { RedPacketsHomeStrip } from './RedPacketsHomeStrip';
@@ -15,6 +16,14 @@ jest.mock('app/icons/v2', () => ({
   Icon: ({ name }: { name: string }) => <span data-icon={name} />,
   IconName: { Send: 'send', ChevronRightLucide: 'chevron-right-lucide' }
 }));
+jest.mock('lib/remote-config/use-feature-availability', () => {
+  const actual = jest.requireActual('lib/remote-config/use-feature-availability');
+  return {
+    __esModule: true,
+    ...actual,
+    useBridgeConfigSnapshot: jest.fn(actual.useBridgeConfigSnapshot)
+  };
+});
 
 describe('RedPacketsHomeStrip', () => {
   beforeEach(async () => {
@@ -82,5 +91,29 @@ describe('RedPacketsHomeStrip', () => {
     resolveLate([]);
     await Promise.resolve();
     lateSpy.mockRestore();
+  });
+
+  it('renders null when features.redPackets kill-switch is false', () => {
+    const snapshotMock = jest.mocked(FeatureAvailability.useBridgeConfigSnapshot);
+    snapshotMock.mockReturnValue({
+      network: 'testnet',
+      status: 'ready',
+      config: { features: { redPackets: false } } as never,
+      derived: null,
+      lastFetch: null
+    });
+    const toArraySpy = jest.spyOn(Repo.claimPackets, 'toArray');
+    try {
+      const { container } = render(<RedPacketsHomeStrip />);
+      expect(container).toBeEmptyDOMElement();
+      expect(screen.queryByTestId('red-packets-home-strip')).not.toBeInTheDocument();
+      expect(toArraySpy).not.toHaveBeenCalled();
+    } finally {
+      toArraySpy.mockRestore();
+      snapshotMock.mockImplementation(
+        jest.requireActual<typeof FeatureAvailability>('lib/remote-config/use-feature-availability')
+          .useBridgeConfigSnapshot
+      );
+    }
   });
 });

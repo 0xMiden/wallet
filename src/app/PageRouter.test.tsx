@@ -33,6 +33,7 @@ import { backgroundLockPending } from 'lib/lock-up/background-lock';
 import { setMidenNameDeployment } from 'lib/miden/name/deployment';
 import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import * as FeatureAvailability from 'lib/remote-config/use-feature-availability';
 import * as Woozie from 'lib/woozie';
 
 import { ONBOARDING_FINISH_BUDGET_MS, markOnboardingFinishing } from './onboarding-finish';
@@ -109,6 +110,14 @@ jest.mock('./root-view', () => {
     __esModule: true,
     ...actual,
     resolveRootView: jest.fn(actual.resolveRootView)
+  };
+});
+jest.mock('lib/remote-config/use-feature-availability', () => {
+  const actual = jest.requireActual('lib/remote-config/use-feature-availability');
+  return {
+    __esModule: true,
+    ...actual,
+    useBridgeConfigSnapshot: jest.fn(actual.useBridgeConfigSnapshot)
   };
 });
 
@@ -1345,6 +1354,32 @@ describe('app/PageRouter — Red Packet routes', () => {
   it('renders /red-packets/claim when ready', () => {
     renderAt('/red-packets/claim', ready);
     expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('claim-red-packet-screen'));
+  });
+
+  it('redirects /red-packets routes to / when features.redPackets kill-switch is false', () => {
+    const snapshotMock = jest.mocked(FeatureAvailability.useBridgeConfigSnapshot);
+    snapshotMock.mockReturnValue({
+      network: 'testnet',
+      status: 'ready',
+      config: { features: { redPackets: false } } as never,
+      derived: null,
+      lastFetch: null
+    });
+    try {
+      for (const route of ['/red-packets', '/red-packets/create', '/red-packets/claim']) {
+        const { unmount } = renderAt(route, ready);
+        expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/');
+        expect(screen.queryByTestId('red-packets-screen')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('create-red-packet-screen')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('claim-red-packet-screen')).not.toBeInTheDocument();
+        unmount();
+      }
+    } finally {
+      snapshotMock.mockImplementation(
+        jest.requireActual<typeof FeatureAvailability>('lib/remote-config/use-feature-availability')
+          .useBridgeConfigSnapshot
+      );
+    }
   });
 });
 

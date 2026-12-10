@@ -43,6 +43,17 @@ jest.mock('app/icons/v2', () => ({
   }
 }));
 
+jest.mock('lib/remote-config/use-feature-availability', () => {
+  const actual = jest.requireActual('lib/remote-config/use-feature-availability');
+  return {
+    __esModule: true,
+    ...actual,
+    useBridgeConfigSnapshot: jest.fn(actual.useBridgeConfigSnapshot)
+  };
+});
+
+import * as FeatureAvailability from 'lib/remote-config/use-feature-availability';
+
 import { CommandPalette } from './CommandPalette';
 
 describe('CommandPalette', () => {
@@ -68,5 +79,29 @@ describe('CommandPalette', () => {
 
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
+  });
+
+  it('hides Red Packets option when features.redPackets kill-switch is false', () => {
+    const snapshotMock = jest.mocked(FeatureAvailability.useBridgeConfigSnapshot);
+    snapshotMock.mockReturnValue({
+      network: 'testnet',
+      status: 'ready',
+      config: { features: { redPackets: false } } as never,
+      derived: null,
+      lastFetch: null
+    });
+    try {
+      render(
+        <Dialog.Root open onOpenChange={jest.fn()}>
+          <CommandPalette open onOpenChange={jest.fn()} container={document.body} />
+        </Dialog.Root>
+      );
+      expect(document.getElementById('command-palette-redPackets')).not.toBeInTheDocument();
+    } finally {
+      snapshotMock.mockImplementation(
+        jest.requireActual<typeof FeatureAvailability>('lib/remote-config/use-feature-availability')
+          .useBridgeConfigSnapshot
+      );
+    }
   });
 });
