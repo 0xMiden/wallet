@@ -1,0 +1,47 @@
+name: Alerts browser qualification
+on:
+  push:
+    branches: [ci/alerts-2592-browser-20261210]
+permissions:
+  contents: read
+jobs:
+  alerts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: db377b29a25d57c70e44abac2ea0212aac2d1e01
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = db377b29a25d57c70e44abac2ea0212aac2d1e01
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/inject-linked-web-sdk-pr
+        with:
+          build-node-module: 'true'
+      - uses: ./.github/actions/inject-linked-guardian-pr
+      - uses: ./.github/actions/yarn-install
+      - uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce
+      - uses: ./.github/actions/start-eligibility-fixture
+        env:
+          E2E_FIXTURE_PRELAUNCH_TESTNET: 'true'
+      - name: Build mock extension
+        run: yarn build:chrome
+        env:
+          MIDEN_USE_MOCK_CLIENT: 'true'
+          MIDEN_E2E_DISABLE_SIDEPANEL: 'false'
+      - name: Verify extension manifest
+        run: node -e "const fs = require('node:fs'); const path = 'dist/chrome_unpacked/manifest.json'; if (!fs.statSync(path).isFile()) process.exit(1); JSON.parse(fs.readFileSync(path, 'utf8'));"
+      - uses: ./.github/actions/apt-drop-unused-repos
+      - run: npx playwright install --with-deps chromium
+        timeout-minutes: 12
+      - name: Check alerts browser behavior
+        run: xvfb-run -a yarn test:e2e playwright/tests/alerts-notifications.spec.ts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: alerts-browser-results
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 7
