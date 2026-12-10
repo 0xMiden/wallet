@@ -199,50 +199,41 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   // 02: 375x812 Mobile Dark Pulse + measure lens rail geometry & HeaderRule Y invariance
   await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&dark=1&unread=1');
   await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
-  const baseHeaderRuleY = await page.evaluate(() => {
-    const r = document.querySelector('[data-testid="header-rule"]');
-    return r ? r.getBoundingClientRect().y : -1;
-  });
-  const basePillBounds = await page.evaluate(() =>
-    Array.from(document.querySelectorAll('[data-testid="markets-lens-rail"] [role="radio"]')).map(el => ({
-      testId: el.getAttribute('data-testid') ?? '',
-      left: el.getBoundingClientRect().left,
-      width: el.getBoundingClientRect().width,
-      height: el.getBoundingClientRect().height
-    }))
-  );
+  const readRailGeometry = async () => {
+    const headerRule = page.getByTestId('header-rule');
+    await expect(headerRule).toBeVisible();
+    const rule = await headerRule.boundingBox();
+    expect(rule).not.toBeNull();
+    const pills = await page.getByTestId('markets-lens-rail').getByRole('radio').evaluateAll(elements =>
+      elements.map(element => {
+        const { left, width, height } = element.getBoundingClientRect();
+        return { id: element.getAttribute('data-testid'), left, width, height };
+      })
+    );
+    expect(pills.map(({ id }) => id), 'lens radio identities').toEqual([
+      'markets-lens-pulse',
+      'markets-lens-spot',
+      'markets-lens-perps',
+      'markets-lens-predictions'
+    ]);
+    return { ruleY: rule!.y, pills };
+  };
+  const baseRailGeometry = await readRailGeometry();
   await captureWithRail('02-markets-pulse-375-dark.png', {
     screen: 'markets-pulse-375-dark',
     viewport: { width: 375, height: 812 },
     theme: 'dark'
   });
 
-  const measureRailShift = (
-    origRuleY: number,
-    origBounds: Array<{ testId: string; left: number; width: number; height: number }>
-  ) =>
-    page.evaluate(
-      ([baseY, bounds]) => {
-        const rule = document.querySelector('[data-testid="header-rule"]');
-        const nextRuleY = rule ? rule.getBoundingClientRect().y : -1;
-        let maxDelta = baseY >= 0 && nextRuleY >= 0 ? Math.abs(nextRuleY - baseY) : 0;
-        const nextTabs = Array.from(document.querySelectorAll('[data-testid="markets-lens-rail"] [role="radio"]'));
-        nextTabs.forEach((el, idx) => {
-          const b = el.getBoundingClientRect();
-          const o = bounds[idx];
-          if (o) {
-            maxDelta = Math.max(
-              maxDelta,
-              Math.abs(b.left - o.left),
-              Math.abs(b.width - o.width),
-              Math.abs(b.height - o.height)
-            );
-          }
-        });
-        return Math.round(maxDelta * 100) / 100;
-      },
-      [origRuleY, origBounds] as const
-    );
+  const measureRailShift = async () => {
+    const current = await readRailGeometry();
+    const deltas = current.pills.flatMap(({ left, width, height }, index) => {
+      const base = baseRailGeometry.pills[index]!;
+      return [Math.abs(left - base.left), Math.abs(width - base.width), Math.abs(height - base.height)];
+    });
+    const maxDelta = Math.max(Math.abs(current.ruleY - baseRailGeometry.ruleY), ...deltas);
+    return Math.round(maxDelta * 100) / 100;
+  };
 
   // Switch Pulse -> Spot and verify <= 0.5px shift across ALL 4 lenses (Pulse -> Spot -> Perps -> Predict)
   const interactionStart = await markClsPhase(page);
@@ -250,19 +241,19 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await expect(page.getByTestId('markets-spot-view')).toBeVisible();
   await page.waitForTimeout(220);
 
-  const spotShift = await measureRailShift(baseHeaderRuleY, basePillBounds);
+  const spotShift = await measureRailShift();
   expect(spotShift, 'lens rail pill shift Pulse->Spot').toBeLessThanOrEqual(0.5);
 
   await page.getByTestId('markets-lens-perps').click();
   await expect(page.getByTestId('perps-root')).toBeVisible();
   await page.waitForTimeout(220);
-  const perpsShift = await measureRailShift(baseHeaderRuleY, basePillBounds);
+  const perpsShift = await measureRailShift();
   expect(perpsShift, 'lens rail pill shift Spot->Perps').toBeLessThanOrEqual(0.5);
 
   await page.getByTestId('markets-lens-predictions').click();
   await expect(page.getByTestId('predictions-root')).toBeVisible();
   await page.waitForTimeout(220);
-  const predShift = await measureRailShift(baseHeaderRuleY, basePillBounds);
+  const predShift = await measureRailShift();
   expect(predShift, 'lens rail pill shift Perps->Predictions').toBeLessThanOrEqual(0.5);
 
   await page.getByTestId('markets-lens-spot').click();
