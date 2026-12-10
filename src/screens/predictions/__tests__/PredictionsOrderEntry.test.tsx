@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import { computeMaxBuyShares, computeOrderReservationUsd, computeOutcomeMarketLimitCap } from 'lib/predictions/math';
-import { usePredictionsStore } from 'lib/predictions/store';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
@@ -93,6 +93,8 @@ jest.mock('../usePredictionsRuntime', () => ({
   usePredictionsRuntime: () => mockRuntime
 }));
 
+const TEST_PREFS_SCOPE_KEY = buildPredictionsPrefsStorageKey('mid1acct', 'testnet');
+
 describe('PredictionsOrderEntry', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -117,8 +119,8 @@ describe('PredictionsOrderEntry', () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: '1',
-        prefsScopeKey: 'mid1acct:testnet',
-        prefsHydratedScopeKey: 'mid1acct:testnet',
+        prefsScopeKey: TEST_PREFS_SCOPE_KEY,
+        prefsHydratedScopeKey: TEST_PREFS_SCOPE_KEY,
         slippageBps: 500,
         builderFeeConsentedBps: 10,
         burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
@@ -455,7 +457,7 @@ describe('PredictionsOrderEntry', () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: undefined,
-        prefsScopeKey: 'mid1acct:testnet',
+        prefsScopeKey: TEST_PREFS_SCOPE_KEY,
         prefsHydratedScopeKey: null
       });
     });
@@ -467,7 +469,7 @@ describe('PredictionsOrderEntry', () => {
 
     act(() => {
       usePredictionsStore.setState({
-        prefsHydratedScopeKey: 'mid1acct:testnet'
+        prefsHydratedScopeKey: TEST_PREFS_SCOPE_KEY
       });
     });
     rerender(<PredictionsOrderEntry outcomeId={101} />);

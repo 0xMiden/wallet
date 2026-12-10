@@ -1141,8 +1141,8 @@ describe('Predictions Zustand store', () => {
         let releaseBarrier!: () => void;
         storageMock.local.set.mockImplementationOnce(
           () =>
-            new Promise<void>(resolve => {
-              releaseBarrier = resolve;
+            new Promise<undefined>(resolve => {
+              releaseBarrier = () => resolve(undefined);
             })
         );
         isoPred.setState({ prefsScopeKey: keyF71, prefsHydratedScopeKey: keyF71, slippageBps: 100 });

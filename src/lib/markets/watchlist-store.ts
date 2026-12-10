@@ -580,10 +580,14 @@ async function persistSnapshot(
         diskParsed.recentSearches.length === searchesToPersist.length &&
         diskParsed.recentSearches.every((s, idx) => s === searchesToPersist[idx]) &&
         diskParsed.items.length === itemsToPersist.length &&
-        diskParsed.items.every(
-          (diskItem, idx) =>
-            diskItem.key === itemsToPersist[idx].key && snapshotsEqual(diskItem.snapshot, itemsToPersist[idx].snapshot)
-        )
+        diskParsed.items.every((diskItem, idx) => {
+          const persistedItem = itemsToPersist[idx];
+          return (
+            persistedItem !== undefined &&
+            diskItem.key === persistedItem.key &&
+            snapshotsEqual(diskItem.snapshot, persistedItem.snapshot)
+          );
+        })
       );
 
       const preWriteItemsSeq = itemsMutationSeq;
@@ -658,12 +662,15 @@ async function persistSnapshot(
       ) {
         const differsFromLive =
           itemsToPersist.length !== currentLive.items.length ||
-          itemsToPersist.some(
-            (item, idx) =>
-              item.key !== currentLive.items[idx].key ||
-              item.addedAt !== currentLive.items[idx].addedAt ||
-              !snapshotsEqual(item.snapshot, currentLive.items[idx].snapshot)
-          );
+          itemsToPersist.some((item, idx) => {
+            const liveItem = currentLive.items[idx];
+            return (
+              !liveItem ||
+              item.key !== liveItem.key ||
+              item.addedAt !== liveItem.addedAt ||
+              !snapshotsEqual(item.snapshot, liveItem.snapshot)
+            );
+          });
         if (differsFromLive) {
           itemsMutationSeq += 1;
           postPatch.items = itemsToPersist;

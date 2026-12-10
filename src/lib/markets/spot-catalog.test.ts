@@ -213,28 +213,32 @@ describe('spot catalog', () => {
           tokenSlug: 'infb',
           metadata: { symbol: 'INFB', name: 'Inf Bal', decimals: 6 },
           balance: Number.POSITIVE_INFINITY,
-          fiatPrice: 10
+          fiatPrice: 10,
+          change24h: 0
         },
         {
           tokenId: 'faucet-nan-bal',
           tokenSlug: 'nanb',
           metadata: { symbol: 'NANB', name: 'NaN Bal', decimals: 6 },
           balance: Number.NaN,
-          fiatPrice: 10
+          fiatPrice: 10,
+          change24h: 0
         },
         {
           tokenId: 'faucet-zero',
           tokenSlug: 'zero',
           metadata: { symbol: 'ZERO', name: 'Zero Bal', decimals: 6 },
           balance: 0,
-          fiatPrice: 10
+          fiatPrice: 10,
+          change24h: 0
         },
         {
           tokenId: 'faucet-finite',
           tokenSlug: 'fin',
           metadata: { symbol: 'FIN', name: 'Finite Bal', decimals: 6 },
           balance: 4,
-          fiatPrice: 5
+          fiatPrice: 5,
+          change24h: 0
         }
       ],
       swapTokens: [],

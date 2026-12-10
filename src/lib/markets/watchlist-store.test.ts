@@ -1781,14 +1781,14 @@ describe('markets watchlist store', () => {
       await isoStore.getState().hydrate({ accountPublicKey: 'acct-f92', networkScope: net });
       putMock.mockClear();
       const s1 = isoStore.getState().updateSnapshots({ 'spot:btc': { title: 'BTC', priceText: '$10' } });
-      expect(isoStore.getState().items[0].snapshot?.priceText).toBe('$10');
+      expect(isoStore.getState().items[0]?.snapshot?.priceText).toBe('$10');
       const s2 = isoStore.getState().updateSnapshots({ 'spot:btc': { title: 'BTC', priceText: '$20' } });
       const s3 = isoStore.getState().updateSnapshots({ 'spot:btc': { title: 'BTC', priceText: '$30' } });
-      expect(isoStore.getState().items[0].snapshot?.priceText).toBe('$30');
+      expect(isoStore.getState().items[0]?.snapshot?.priceText).toBe('$30');
       await Promise.all([s1, s2, s3]);
       expect(putMock).toHaveBeenCalledTimes(1);
       expect(
-        (disk[f92Scope] as { items: Array<{ snapshot?: { priceText?: string } }> }).items[0].snapshot?.priceText
+        (disk[f92Scope] as { items: Array<{ snapshot?: { priceText?: string } }> }).items[0]?.snapshot?.priceText
       ).toBe('$30');
 
       // Cross-tab membership edit arriving while updateSnapshots fetchFromStorage is suspended must survive stale pre-event fetch (F96)
