@@ -14398,32 +14398,32 @@
     "englishSource": "Your positions"
   },
   "alertsActionAddMargin": {
-    "message": "Add Margin",
-    "englishSource": "(untranslated)"
+    "message": "Adicionar margem",
+    "englishSource": "Add Margin"
   },
   "alertsActionReview": {
-    "message": "Review",
-    "englishSource": "(untranslated)"
+    "message": "Resenha",
+    "englishSource": "Review"
   },
   "alertsActionTrade": {
-    "message": "Trade",
-    "englishSource": "(untranslated)"
+    "message": "Negociar",
+    "englishSource": "Trade"
   },
   "alertsActionViewMarket": {
-    "message": "View Market",
-    "englishSource": "(untranslated)"
+    "message": "Ver mercado",
+    "englishSource": "View Market"
   },
   "alertsAddRuleCta": {
-    "message": "Add Alert",
-    "englishSource": "(untranslated)"
+    "message": "Adicionar alerta",
+    "englishSource": "Add Alert"
   },
   "alertsBellMutedAria": {
-    "message": "Alerts (Muted)",
-    "englishSource": "(untranslated)"
+    "message": "Alertas (silenciados)",
+    "englishSource": "Alerts (Muted)"
   },
   "alertsBellUnreadAria": {
-    "message": "Alerts ($count$ unread)",
-    "englishSource": "(untranslated)",
+    "message": "Alertas ($count$ não lidos)",
+    "englishSource": "Alerts ($count$ unread)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14431,64 +14431,64 @@
     }
   },
   "alertsBridgeSettlementRuleTitle": {
-    "message": "Bridge Settlement Update",
-    "englishSource": "(untranslated)"
+    "message": "Atualização da liquidação da ponte",
+    "englishSource": "Bridge Settlement Update"
   },
   "alertsBurnerWatchDesc": {
-    "message": "Monitor open perps and prediction positions when the app is closed.",
-    "englishSource": "(untranslated)"
+    "message": "Monitore posições abertas em Perps e Previsões mesmo com o aplicativo fechado.",
+    "englishSource": "Monitor open perps and prediction positions when the app is closed."
   },
   "alertsBurnerWatchTitle": {
-    "message": "Watch Trading Accounts",
-    "englishSource": "(untranslated)"
+    "message": "Monitorar contas de negociação",
+    "englishSource": "Watch Trading Accounts"
   },
   "alertsCategoriesSectionTitle": {
-    "message": "Alert Categories",
-    "englishSource": "(untranslated)"
+    "message": "Categorias de alertas",
+    "englishSource": "Alert Categories"
   },
   "alertsCategoryPerps": {
     "message": "Perps",
-    "englishSource": "(untranslated)"
+    "englishSource": "Perps"
   },
   "alertsCategoryPredictions": {
-    "message": "Predictions",
-    "englishSource": "(untranslated)"
+    "message": "Previsões",
+    "englishSource": "Predictions"
   },
   "alertsCategoryPrices": {
-    "message": "Prices",
-    "englishSource": "(untranslated)"
+    "message": "Preços",
+    "englishSource": "Prices"
   },
   "alertsCategoryWallet": {
-    "message": "Wallet",
-    "englishSource": "(untranslated)"
+    "message": "Carteira",
+    "englishSource": "Wallet"
   },
   "alertsChartTargetTag": {
-    "message": "Alert",
-    "englishSource": "(untranslated)"
+    "message": "Alerta",
+    "englishSource": "Alert"
   },
   "alertsClearInbox": {
-    "message": "Clear all",
-    "englishSource": "(untranslated)"
+    "message": "Apagar todos",
+    "englishSource": "Clear all"
   },
   "alertsCreateCta": {
-    "message": "Create Alert",
-    "englishSource": "(untranslated)"
+    "message": "Criar alerta",
+    "englishSource": "Create Alert"
   },
   "alertsCreateRuleCta": {
-    "message": "Create Alert",
-    "englishSource": "(untranslated)"
+    "message": "Criar alerta",
+    "englishSource": "Create Alert"
   },
   "alertsCrossMarginCloseCta": {
-    "message": "Reduce or Close Position",
-    "englishSource": "(untranslated)"
+    "message": "Reduzir ou encerrar posição",
+    "englishSource": "Reduce or Close Position"
   },
   "alertsCrossMarginDepositCta": {
-    "message": "Deposit Collateral",
-    "englishSource": "(untranslated)"
+    "message": "Depositar garantia",
+    "englishSource": "Deposit Collateral"
   },
   "alertsCrossMarginRescueBody": {
-    "message": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
-    "englishSource": "(untranslated)",
+    "message": "Sua posição em $coin$-USD usa margem cruzada e compartilha a garantia da conta. Deposite mais garantia ou reduza sua exposição.",
+    "englishSource": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -14496,12 +14496,12 @@
     }
   },
   "alertsCrossMarginRescueNoticeTitle": {
-    "message": "Cross-Margin Protection",
-    "englishSource": "(untranslated)"
+    "message": "Proteção de margem cruzada",
+    "englishSource": "Cross-Margin Protection"
   },
   "alertsCrossMarginRescueTitle": {
-    "message": "$coin$-USD Margin Rescue",
-    "englishSource": "(untranslated)",
+    "message": "Reforçar a margem de $coin$-USD",
+    "englishSource": "$coin$-USD Margin Rescue",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -14509,12 +14509,12 @@
     }
   },
   "alertsCrossMarginTpSlCta": {
-    "message": "Edit Take Profit / Stop Loss",
-    "englishSource": "(untranslated)"
+    "message": "Editar Take Profit / Stop Loss",
+    "englishSource": "Edit Take Profit / Stop Loss"
   },
   "alertsCurrentOddsLabel": {
-    "message": "Current $side$ probability",
-    "englishSource": "(untranslated)",
+    "message": "Probabilidade atual de $side$",
+    "englishSource": "Current $side$ probability",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -14522,20 +14522,20 @@
     }
   },
   "alertsCurrentPriceLabel": {
-    "message": "Current price",
-    "englishSource": "(untranslated)"
+    "message": "Preço atual",
+    "englishSource": "Current price"
   },
   "alertsDelete": {
-    "message": "Delete",
-    "englishSource": "(untranslated)"
+    "message": "Excluir",
+    "englishSource": "Delete"
   },
   "alertsDeleteRuleAria": {
-    "message": "Delete alert rule",
-    "englishSource": "(untranslated)"
+    "message": "Excluir regra de alerta",
+    "englishSource": "Delete alert rule"
   },
   "alertsDetailBellActiveAria": {
-    "message": "Manage alerts ($count$ active)",
-    "englishSource": "(untranslated)",
+    "message": "Gerenciar alertas ($count$ ativos)",
+    "englishSource": "Manage alerts ($count$ active)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14543,96 +14543,96 @@
     }
   },
   "alertsDetailBellAria": {
-    "message": "Set alert",
-    "englishSource": "(untranslated)"
+    "message": "Configurar alerta",
+    "englishSource": "Set alert"
   },
   "alertsDirectionAbove": {
-    "message": "Crosses above",
-    "englishSource": "(untranslated)"
+    "message": "Ultrapassa",
+    "englishSource": "Crosses above"
   },
   "alertsDirectionAboveShort": {
-    "message": "above",
-    "englishSource": "(untranslated)"
+    "message": "acima de",
+    "englishSource": "above"
   },
   "alertsDirectionAria": {
-    "message": "Trigger direction",
-    "englishSource": "(untranslated)"
+    "message": "Direção do disparo",
+    "englishSource": "Trigger direction"
   },
   "alertsDirectionBelow": {
-    "message": "Crosses below",
-    "englishSource": "(untranslated)"
+    "message": "Cai abaixo de",
+    "englishSource": "Crosses below"
   },
   "alertsDirectionBelowShort": {
-    "message": "below",
-    "englishSource": "(untranslated)"
+    "message": "abaixo de",
+    "englishSource": "below"
   },
   "alertsDismiss": {
-    "message": "Dismiss",
-    "englishSource": "(untranslated)"
+    "message": "Ignorar",
+    "englishSource": "Dismiss"
   },
   "alertsDone": {
-    "message": "Done",
-    "englishSource": "(untranslated)"
+    "message": "Concluído",
+    "englishSource": "Done"
   },
   "alertsEnableOsNotifications": {
-    "message": "Enable Notifications",
-    "englishSource": "(untranslated)"
+    "message": "Ativar notificações",
+    "englishSource": "Enable Notifications"
   },
   "alertsExistingForTarget": {
-    "message": "Alerts on this asset",
-    "englishSource": "(untranslated)"
+    "message": "Alertas deste ativo",
+    "englishSource": "Alerts on this asset"
   },
   "alertsFilterAll": {
-    "message": "All",
-    "englishSource": "(untranslated)"
+    "message": "Todos",
+    "englishSource": "All"
   },
   "alertsFocus1h": {
     "message": "1h",
-    "englishSource": "(untranslated)"
+    "englishSource": "1h"
   },
   "alertsFocus24h": {
-    "message": "24h",
-    "englishSource": "(untranslated)"
+    "message": "24 h",
+    "englishSource": "24h"
   },
   "alertsFocus4h": {
     "message": "4h",
-    "englishSource": "(untranslated)"
+    "englishSource": "4h"
   },
   "alertsFocus8h": {
-    "message": "8h",
-    "englishSource": "(untranslated)"
+    "message": "8 h",
+    "englishSource": "8h"
   },
   "alertsFocusMuteLabel": {
-    "message": "Focus Mute",
-    "englishSource": "(untranslated)"
+    "message": "Silêncio de foco",
+    "englishSource": "Focus Mute"
   },
   "alertsFocusMutedBannerBody": {
-    "message": "Alert sound and banner notifications are paused.",
-    "englishSource": "(untranslated)"
+    "message": "Os sons e banners de alerta estão em pausa.",
+    "englishSource": "Alert sound and banner notifications are paused."
   },
   "alertsFocusMutedBannerTitle": {
-    "message": "Focus Mute active",
-    "englishSource": "(untranslated)"
+    "message": "Silêncio de foco ativo",
+    "englishSource": "Focus Mute active"
   },
   "alertsFocusOff": {
-    "message": "Off",
-    "englishSource": "(untranslated)"
+    "message": "Desligado",
+    "englishSource": "Off"
   },
   "alertsInboxAllRead": {
-    "message": "All caught up",
-    "englishSource": "(untranslated)"
+    "message": "Tudo em dia",
+    "englishSource": "All caught up"
   },
   "alertsInboxEmptyDesc": {
-    "message": "Price targets, margin warnings, and wallet updates will appear here.",
-    "englishSource": "(untranslated)"
+    "message": "Alvos de preço, avisos de margem e atualizações da carteira aparecem aqui.",
+    "englishSource": "Price targets, margin warnings, and wallet updates will appear here."
   },
   "alertsInboxEmptyTitle": {
-    "message": "No alerts yet",
-    "englishSource": "(untranslated)"
+    "message": "Nenhum alerta por enquanto",
+    "englishSource": "No alerts yet"
   },
   "alertsInboxUnreadCount": {
-    "message": "$count$ unread",
-    "englishSource": "(untranslated)",
+    "message": "$count$ não lidos",
+    "englishSource": "$count$ unread",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14640,8 +14640,8 @@
     }
   },
   "alertsMarginGuardrailTitle": {
-    "message": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
-    "englishSource": "(untranslated)",
+    "message": "Limites de margem (< $caution$ % atenção, < $urgent$ % urgente)",
+    "englishSource": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
     "placeholders": {
       "caution": {
         "content": "$1"
@@ -14652,20 +14652,20 @@
     }
   },
   "alertsMarkAllRead": {
-    "message": "Mark all read",
-    "englishSource": "(untranslated)"
+    "message": "Marcar todos como lidos",
+    "englishSource": "Mark all read"
   },
   "alertsMasterToggleDesc": {
-    "message": "Evaluate price, position, and wallet rules.",
-    "englishSource": "(untranslated)"
+    "message": "Avalia regras de preço, posições e carteira.",
+    "englishSource": "Evaluate price, position, and wallet rules."
   },
   "alertsMasterToggleTitle": {
-    "message": "Enable Alerts",
-    "englishSource": "(untranslated)"
+    "message": "Ativar alertas",
+    "englishSource": "Enable Alerts"
   },
   "alertsMismatchBody": {
-    "message": "This notification was triggered for $account$. Switch accounts to view its full details.",
-    "englishSource": "(untranslated)",
+    "message": "Esta notificação é da conta $account$. Troque de conta para ver todos os detalhes.",
+    "englishSource": "This notification was triggered for $account$. Switch accounts to view its full details.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -14673,8 +14673,8 @@
     }
   },
   "alertsMismatchTitle": {
-    "message": "Alert belongs to $account$",
-    "englishSource": "(untranslated)",
+    "message": "Alerta da conta $account$",
+    "englishSource": "Alert belongs to $account$",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -14682,44 +14682,44 @@
     }
   },
   "alertsModePctMove": {
-    "message": "24h % Move",
-    "englishSource": "(untranslated)"
+    "message": "Variação em 24 h (%)",
+    "englishSource": "24h % Move"
   },
   "alertsModePriceTarget": {
-    "message": "Price Target",
-    "englishSource": "(untranslated)"
+    "message": "Alvo de preço",
+    "englishSource": "Price Target"
   },
   "alertsNoteTagWakeupDesc": {
-    "message": "Privacy-preserving incoming note wakeups (14-bit prefix).",
-    "englishSource": "(untranslated)"
+    "message": "Ativação ao receber Notes, com proteção de privacidade (prefixo de 14 bits).",
+    "englishSource": "Privacy-preserving incoming note wakeups (14-bit prefix)."
   },
   "alertsNoteTagWakeupTitle": {
-    "message": "Note Wakeup Push",
-    "englishSource": "(untranslated)"
+    "message": "Notificação push ao receber Notes",
+    "englishSource": "Note Wakeup Push"
   },
   "alertsNoteWakeupRuleTitle": {
-    "message": "Incoming Note Wakeup",
-    "englishSource": "(untranslated)"
+    "message": "Ativação ao receber uma Note",
+    "englishSource": "Incoming Note Wakeup"
   },
   "alertsOsPermissionLabel": {
-    "message": "System permission",
-    "englishSource": "(untranslated)"
+    "message": "Permissão do sistema",
+    "englishSource": "System permission"
   },
   "alertsPctDirectionDown": {
-    "message": "Drop",
-    "englishSource": "(untranslated)"
+    "message": "Queda",
+    "englishSource": "Drop"
   },
   "alertsPctDirectionEither": {
-    "message": "Either way",
-    "englishSource": "(untranslated)"
+    "message": "Em qualquer direção",
+    "englishSource": "Either way"
   },
   "alertsPctDirectionUp": {
-    "message": "Surge",
-    "englishSource": "(untranslated)"
+    "message": "Alta",
+    "englishSource": "Surge"
   },
   "alertsPctDownLabel": {
-    "message": "down $pct$% (24h)",
-    "englishSource": "(untranslated)",
+    "message": "cai $pct$% (24 h)",
+    "englishSource": "down $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14727,8 +14727,8 @@
     }
   },
   "alertsPctEitherLabel": {
-    "message": "moves $pct$% (24h)",
-    "englishSource": "(untranslated)",
+    "message": "varia $pct$% (24 h)",
+    "englishSource": "moves $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14736,16 +14736,16 @@
     }
   },
   "alertsPctThresholdLabel": {
-    "message": "24h change threshold (%)",
-    "englishSource": "(untranslated)"
+    "message": "Limite de variação em 24 h (%)",
+    "englishSource": "24h change threshold (%)"
   },
   "alertsPctThresholdPlaceholder": {
-    "message": "e.g. 5",
-    "englishSource": "(untranslated)"
+    "message": "ex.: 5",
+    "englishSource": "e.g. 5"
   },
   "alertsPctUpLabel": {
-    "message": "up $pct$% (24h)",
-    "englishSource": "(untranslated)",
+    "message": "sobe $pct$% (24 h)",
+    "englishSource": "up $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14753,112 +14753,112 @@
     }
   },
   "alertsPermDenied": {
-    "message": "Blocked",
-    "englishSource": "(untranslated)"
+    "message": "Bloqueadas",
+    "englishSource": "Blocked"
   },
   "alertsPermGranted": {
-    "message": "Allowed",
-    "englishSource": "(untranslated)"
+    "message": "Permitidas",
+    "englishSource": "Allowed"
   },
   "alertsPermissionDeniedInlineBody": {
-    "message": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox.",
-    "englishSource": "(untranslated)"
+    "message": "As notificações do sistema estão bloqueadas. Sua regra ainda vai disparar alertas na caixa de entrada do aplicativo.",
+    "englishSource": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox."
   },
   "alertsPermissionDeniedSettingsBody": {
-    "message": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts.",
-    "englishSource": "(untranslated)"
+    "message": "Ative as notificações do Bread nas configurações do dispositivo ou navegador para receber alertas na tela de bloqueio.",
+    "englishSource": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts."
   },
   "alertsPermissionDeniedTitle": {
-    "message": "OS Notifications Blocked",
-    "englishSource": "(untranslated)"
+    "message": "Notificações do sistema bloqueadas",
+    "englishSource": "OS Notifications Blocked"
   },
   "alertsPermissionPrimerBody": {
-    "message": "Allow system notifications so Bread can alert you even when minimized or locked.",
-    "englishSource": "(untranslated)"
+    "message": "Permita notificações do sistema para o Bread avisar você mesmo com o aplicativo minimizado ou o dispositivo bloqueado.",
+    "englishSource": "Allow system notifications so Bread can alert you even when minimized or locked."
   },
   "alertsPermPrompt": {
-    "message": "Not asked",
-    "englishSource": "(untranslated)"
+    "message": "Não solicitada",
+    "englishSource": "Not asked"
   },
   "alertsPermUnsupported": {
-    "message": "In-app only",
-    "englishSource": "(untranslated)"
+    "message": "Só no aplicativo",
+    "englishSource": "In-app only"
   },
   "alertsPerpsFillsRuleTitle": {
-    "message": "Perps Order Fills",
-    "englishSource": "(untranslated)"
+    "message": "Ordens de Perps executadas",
+    "englishSource": "Perps Order Fills"
   },
   "alertsPickAssetEmpty": {
-    "message": "No matching tokens or markets found.",
-    "englishSource": "(untranslated)"
+    "message": "Nenhum token ou mercado correspondente foi encontrado.",
+    "englishSource": "No matching tokens or markets found."
   },
   "alertsPickAssetSearchPlaceholder": {
-    "message": "Search tokens, perps, or predictions",
-    "englishSource": "(untranslated)"
+    "message": "Buscar tokens, Perps ou Previsões",
+    "englishSource": "Search tokens, perps, or predictions"
   },
   "alertsPickAssetTitle": {
-    "message": "Choose Asset",
-    "englishSource": "(untranslated)"
+    "message": "Escolher ativo",
+    "englishSource": "Choose Asset"
   },
   "alertsPredictionFillsRuleTitle": {
-    "message": "Prediction Order Fills",
-    "englishSource": "(untranslated)"
+    "message": "Ordens de Previsões executadas",
+    "englishSource": "Prediction Order Fills"
   },
   "alertsPredictionSettlementRuleTitle": {
-    "message": "Prediction Settlements",
-    "englishSource": "(untranslated)"
+    "message": "Liquidações de previsões",
+    "englishSource": "Prediction Settlements"
   },
   "alertsPreviewLockscreenBadge": {
-    "message": "Lockscreen Preview",
-    "englishSource": "(untranslated)"
+    "message": "Prévia na tela de bloqueio",
+    "englishSource": "Lockscreen Preview"
   },
   "alertsPreviewRedactedBody": {
-    "message": "Open Bread to review details privately.",
-    "englishSource": "(untranslated)"
+    "message": "Abra o Bread para conferir os detalhes com privacidade.",
+    "englishSource": "Open Bread to review details privately."
   },
   "alertsPreviewRedactedTitle": {
-    "message": "Bread Wallet Alert",
-    "englishSource": "(untranslated)"
+    "message": "Alerta da carteira Bread",
+    "englishSource": "Bread Wallet Alert"
   },
   "alertsPreviewRichBody": {
-    "message": "Public price alert — balances and positions stay end-to-end encrypted.",
-    "englishSource": "(untranslated)"
+    "message": "Alerta público de preço. Saldos e posições continuam criptografados de ponta a ponta.",
+    "englishSource": "Public price alert — balances and positions stay end-to-end encrypted."
   },
   "alertsPreviewRichTitle": {
-    "message": "BTC crossed target price",
-    "englishSource": "(untranslated)"
+    "message": "BTC cruzou o preço-alvo",
+    "englishSource": "BTC crossed target price"
   },
   "alertsPreviewTimestampNow": {
-    "message": "now",
-    "englishSource": "(untranslated)"
+    "message": "agora",
+    "englishSource": "now"
   },
   "alertsPrivacyPrivateDesc": {
-    "message": "Hide amounts, positions, and market names on the lock screen.",
-    "englishSource": "(untranslated)"
+    "message": "Oculte valores, posições e nomes de mercados na tela de bloqueio.",
+    "englishSource": "Hide amounts, positions, and market names on the lock screen."
   },
   "alertsPrivacyPrivateTitle": {
-    "message": "Private",
-    "englishSource": "(untranslated)"
+    "message": "Particular",
+    "englishSource": "Private"
   },
   "alertsPrivacyRichDesc": {
-    "message": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE.",
-    "englishSource": "(untranslated)"
+    "message": "Exiba cotações públicas na tela de bloqueio. Saldos, posições e Notes continuam privados e criptografados de ponta a ponta.",
+    "englishSource": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE."
   },
   "alertsPrivacyRichTitle": {
-    "message": "Rich Preview",
-    "englishSource": "(untranslated)"
+    "message": "Prévia detalhada",
+    "englishSource": "Rich Preview"
   },
   "alertsPrivacySectionSubtitle": {
-    "message": "Control how alerts appear while your device is locked",
-    "englishSource": "(untranslated)"
+    "message": "Escolha como os alertas aparecem com o dispositivo bloqueado.",
+    "englishSource": "Control how alerts appear while your device is locked"
   },
   "alertsPrivacySectionTitle": {
-    "message": "Lockscreen Privacy",
-    "englishSource": "(untranslated)"
+    "message": "Privacidade na tela de bloqueio",
+    "englishSource": "Lockscreen Privacy"
   },
   "alertsQuickTitleOdds": {
-    "message": "Alert when $side$ hits",
-    "englishSource": "(untranslated)",
+    "message": "Alertar quando $side$ atingir o alvo",
+    "englishSource": "Alert when $side$ hits",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -14866,8 +14866,8 @@
     }
   },
   "alertsQuickTitlePrice": {
-    "message": "$asset$ Price Alert",
-    "englishSource": "(untranslated)",
+    "message": "Alerta de preço de $asset$",
+    "englishSource": "$asset$ Price Alert",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -14875,72 +14875,72 @@
     }
   },
   "alertsQuietAllowUrgentDesc": {
-    "message": "Liquidation risk alerts still break through during quiet hours.",
-    "englishSource": "(untranslated)"
+    "message": "Alertas de risco de liquidação continuam aparecendo durante o horário silencioso.",
+    "englishSource": "Liquidation risk alerts still break through during quiet hours."
   },
   "alertsQuietAllowUrgentTitle": {
-    "message": "Allow Urgent Alerts",
-    "englishSource": "(untranslated)"
+    "message": "Permitir alertas urgentes",
+    "englishSource": "Allow Urgent Alerts"
   },
   "alertsQuietEndLabel": {
-    "message": "End",
-    "englishSource": "(untranslated)"
+    "message": "Fim",
+    "englishSource": "End"
   },
   "alertsQuietHoursSectionTitle": {
-    "message": "Quiet Hours",
-    "englishSource": "(untranslated)"
+    "message": "Horário silencioso",
+    "englishSource": "Quiet Hours"
   },
   "alertsQuietHoursToggleDesc": {
-    "message": "Silence non-urgent alerts during scheduled hours.",
-    "englishSource": "(untranslated)"
+    "message": "Silencie alertas não urgentes nos horários programados.",
+    "englishSource": "Silence non-urgent alerts during scheduled hours."
   },
   "alertsQuietHoursToggleTitle": {
-    "message": "Enable Quiet Hours",
-    "englishSource": "(untranslated)"
+    "message": "Ativar horário silencioso",
+    "englishSource": "Enable Quiet Hours"
   },
   "alertsQuietStartLabel": {
-    "message": "Start",
-    "englishSource": "(untranslated)"
+    "message": "Início",
+    "englishSource": "Start"
   },
   "alertsRemoteBadge": {
     "message": "Push",
-    "englishSource": "(untranslated)"
+    "englishSource": "Push"
   },
   "alertsRemotePushSectionSubtitle": {
-    "message": "Zero-egress unless explicitly opted in",
-    "englishSource": "(untranslated)"
+    "message": "Nenhum dado é enviado sem seu consentimento explícito.",
+    "englishSource": "Zero-egress unless explicitly opted in"
   },
   "alertsRemotePushSectionTitle": {
-    "message": "Background Push Relay",
-    "englishSource": "(untranslated)"
+    "message": "Serviço de push em segundo plano",
+    "englishSource": "Background Push Relay"
   },
   "alertsRemotePushToggleDesc": {
-    "message": "Sync price rules and receive end-to-end encrypted wakeup pushes.",
-    "englishSource": "(untranslated)"
+    "message": "Sincronize as regras de preço e receba sinais push de ativação criptografados de ponta a ponta.",
+    "englishSource": "Sync price rules and receive end-to-end encrypted wakeup pushes."
   },
   "alertsRemotePushToggleTitle": {
-    "message": "Enable E2EE Push Notifications",
-    "englishSource": "(untranslated)"
+    "message": "Ativar notificações push criptografadas de ponta a ponta",
+    "englishSource": "Enable E2EE Push Notifications"
   },
   "alertsRemotePushUnavailableDesc": {
-    "message": "Push relay service is not configured for this build. Local alerts remain active.",
-    "englishSource": "(untranslated)"
+    "message": "O serviço de push não está configurado nesta versão. Os alertas locais continuam ativos.",
+    "englishSource": "Push relay service is not configured for this build. Local alerts remain active."
   },
   "alertsRepeatHint": {
-    "message": "Re-arm automatically after a 0.5% move back across target.",
-    "englishSource": "(untranslated)"
+    "message": "Reativa automaticamente quando o valor cruza o alvo no sentido oposto em 0,5%.",
+    "englishSource": "Re-arm automatically after a 0.5% move back across target."
   },
   "alertsRepeatLabel": {
-    "message": "Repeat Alert",
-    "englishSource": "(untranslated)"
+    "message": "Repetir alerta",
+    "englishSource": "Repeat Alert"
   },
   "alertsResumeAlerts": {
-    "message": "Resume",
-    "englishSource": "(untranslated)"
+    "message": "Retomar",
+    "englishSource": "Resume"
   },
   "alertsRulesActiveSummary": {
-    "message": "$active$ active of $total$",
-    "englishSource": "(untranslated)",
+    "message": "$active$ de $total$ ativos",
+    "englishSource": "$active$ active of $total$",
     "placeholders": {
       "active": {
         "content": "$1"
@@ -14951,124 +14951,124 @@
     }
   },
   "alertsRuleSavedTitle": {
-    "message": "Alert Created",
-    "englishSource": "(untranslated)"
+    "message": "Alerta criado",
+    "englishSource": "Alert Created"
   },
   "alertsRulesEmptyDesc": {
-    "message": "Set targets on any token, perp market, or prediction outcome.",
-    "englishSource": "(untranslated)"
+    "message": "Defina alvos para qualquer token, mercado de Perps ou resultado de uma previsão.",
+    "englishSource": "Set targets on any token, perp market, or prediction outcome."
   },
   "alertsRulesEmptyTitle": {
-    "message": "No active rules",
-    "englishSource": "(untranslated)"
+    "message": "Nenhuma regra ativa",
+    "englishSource": "No active rules"
   },
   "alertsRuleTypeAria": {
-    "message": "Alert rule type",
-    "englishSource": "(untranslated)"
+    "message": "Tipo de regra de alerta",
+    "englishSource": "Alert rule type"
   },
   "alertsSendTestCta": {
-    "message": "Send Test Notification",
-    "englishSource": "(untranslated)"
+    "message": "Enviar notificação de teste",
+    "englishSource": "Send Test Notification"
   },
   "alertsSettingsTitle": {
-    "message": "Notifications",
-    "englishSource": "(untranslated)"
+    "message": "Notificações",
+    "englishSource": "Notifications"
   },
   "alertsSeverityCaution": {
-    "message": "Caution",
-    "englishSource": "(untranslated)"
+    "message": "Atenção",
+    "englishSource": "Caution"
   },
   "alertsSeverityUrgent": {
-    "message": "Urgent",
-    "englishSource": "(untranslated)"
+    "message": "Urgente",
+    "englishSource": "Urgent"
   },
   "alertsSnooze24h": {
-    "message": "Snooze 24h",
-    "englishSource": "(untranslated)"
+    "message": "Adiar por 24 h",
+    "englishSource": "Snooze 24h"
   },
   "alertsStatusActive": {
-    "message": "Active",
-    "englishSource": "(untranslated)"
+    "message": "Ativo",
+    "englishSource": "Active"
   },
   "alertsStatusExpired": {
-    "message": "Expired",
-    "englishSource": "(untranslated)"
+    "message": "Expirado",
+    "englishSource": "Expired"
   },
   "alertsStatusPaused": {
-    "message": "Paused",
-    "englishSource": "(untranslated)"
+    "message": "Em pausa",
+    "englishSource": "Paused"
   },
   "alertsStatusSnoozed": {
-    "message": "Snoozed",
-    "englishSource": "(untranslated)"
+    "message": "Adiado",
+    "englishSource": "Snoozed"
   },
   "alertsStatusTriggered": {
-    "message": "Triggered",
-    "englishSource": "(untranslated)"
+    "message": "Acionada",
+    "englishSource": "Triggered"
   },
   "alertsSwitchAccount": {
-    "message": "Switch Account",
-    "englishSource": "(untranslated)"
+    "message": "Trocar de conta",
+    "englishSource": "Switch Account"
   },
   "alertsTabInbox": {
-    "message": "Inbox",
-    "englishSource": "(untranslated)"
+    "message": "Caixa de entrada",
+    "englishSource": "Inbox"
   },
   "alertsTabRules": {
-    "message": "Rules",
-    "englishSource": "(untranslated)"
+    "message": "Regras",
+    "englishSource": "Rules"
   },
   "alertsTabsAria": {
-    "message": "Alerts sections",
-    "englishSource": "(untranslated)"
+    "message": "Seções de alertas",
+    "englishSource": "Alerts sections"
   },
   "alertsTabSettings": {
-    "message": "Settings",
-    "englishSource": "(untranslated)"
+    "message": "Configurações",
+    "englishSource": "Settings"
   },
   "alertsTargetPriceLabel": {
-    "message": "Target price (USD)",
-    "englishSource": "(untranslated)"
+    "message": "Preço-alvo (USD)",
+    "englishSource": "Target price (USD)"
   },
   "alertsTargetPricePlaceholder": {
-    "message": "e.g. 100000",
-    "englishSource": "(untranslated)"
+    "message": "ex.: 100000",
+    "englishSource": "e.g. 100000"
   },
   "alertsTargetProbabilityLabel": {
-    "message": "Target probability (%)",
-    "englishSource": "(untranslated)"
+    "message": "Probabilidade-alvo (%)",
+    "englishSource": "Target probability (%)"
   },
   "alertsTargetProbabilityPlaceholder": {
-    "message": "e.g. 65",
-    "englishSource": "(untranslated)"
+    "message": "ex.: 65",
+    "englishSource": "e.g. 65"
   },
   "alertsTestDetailedBody": {
-    "message": "Your local and push notification pipeline is active.",
-    "englishSource": "(untranslated)"
+    "message": "Este é um alerta de teste local.",
+    "englishSource": "This is a local test alert."
   },
   "alertsTestDetailedTitle": {
-    "message": "Bread Test Notification",
-    "englishSource": "(untranslated)"
+    "message": "Notificação de teste do Bread",
+    "englishSource": "Bread Test Notification"
   },
   "alertsTestFeedbackSent": {
-    "message": "Test notification dispatched.",
-    "englishSource": "(untranslated)"
+    "message": "Um alerta de teste foi adicionado à sua caixa de entrada.",
+    "englishSource": "Test alert added to your inbox."
   },
   "alertsTestFeedbackSuppressed": {
-    "message": "Alerts are currently paused or muted.",
-    "englishSource": "(untranslated)"
+    "message": "Os alertas estão em pausa ou silenciados.",
+    "englishSource": "Alerts are currently paused or muted."
   },
   "alertsTestRedactedBody": {
-    "message": "Open Bread to verify notification settings.",
-    "englishSource": "(untranslated)"
+    "message": "Abra o Bread para verificar as configurações de notificação.",
+    "englishSource": "Open Bread to verify notification settings."
   },
   "alertsTestRedactedTitle": {
-    "message": "Bread Wallet Alert",
-    "englishSource": "(untranslated)"
+    "message": "Alerta da carteira Bread",
+    "englishSource": "Bread Wallet Alert"
   },
   "alertsTimeDaysAgo": {
-    "message": "$count$d ago",
-    "englishSource": "(untranslated)",
+    "message": "há $count$ d",
+    "englishSource": "$count$d ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15076,8 +15076,8 @@
     }
   },
   "alertsTimeHoursAgo": {
-    "message": "$count$h ago",
-    "englishSource": "(untranslated)",
+    "message": "há $count$ h",
+    "englishSource": "$count$h ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15085,12 +15085,12 @@
     }
   },
   "alertsTimeJustNow": {
-    "message": "now",
-    "englishSource": "(untranslated)"
+    "message": "agora",
+    "englishSource": "now"
   },
   "alertsTimeMinutesAgo": {
-    "message": "$count$m ago",
-    "englishSource": "(untranslated)",
+    "message": "há $count$ min",
+    "englishSource": "$count$m ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15098,20 +15098,20 @@
     }
   },
   "alertsTitle": {
-    "message": "Alerts",
-    "englishSource": "(untranslated)"
+    "message": "Alertas",
+    "englishSource": "Alerts"
   },
   "alertsToggleRuleAria": {
-    "message": "Toggle alert rule",
-    "englishSource": "(untranslated)"
+    "message": "Ativar ou desativar a regra de alerta",
+    "englishSource": "Toggle alert rule"
   },
   "alertsUnreadDotAria": {
-    "message": "Unread alert",
-    "englishSource": "(untranslated)"
+    "message": "Alerta não lido",
+    "englishSource": "Unread alert"
   },
   "alertsUnreadLabel": {
-    "message": "$count$ unread alerts",
-    "englishSource": "(untranslated)",
+    "message": "$count$ alertas não lidos",
+    "englishSource": "$count$ unread alerts",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15119,40 +15119,40 @@
     }
   },
   "alertsValidationInvalidOdds": {
-    "message": "Enter a probability between 1% and 99%.",
-    "englishSource": "(untranslated)"
+    "message": "Insira uma probabilidade entre 1% e 99%.",
+    "englishSource": "Enter a probability between 1% and 99%."
   },
   "alertsValidationInvalidPct": {
-    "message": "Enter a percentage between 0.5% and 500%.",
-    "englishSource": "(untranslated)"
+    "message": "Insira uma porcentagem entre 0,5% e 500%.",
+    "englishSource": "Enter a percentage between 0.5% and 500%."
   },
   "alertsValidationInvalidPrice": {
-    "message": "Enter a valid positive price.",
-    "englishSource": "(untranslated)"
+    "message": "Insira um preço positivo válido.",
+    "englishSource": "Enter a valid positive price."
   },
   "alertsCancel": {
-    "message": "Cancel",
-    "englishSource": "(untranslated)"
+    "message": "Cancelar",
+    "englishSource": "Cancel"
   },
   "alertsCategoriesPausedByMaster": {
-    "message": "Paused while Alerts are turned off.",
-    "englishSource": "(untranslated)"
+    "message": "Em pausa enquanto os alertas estiverem desativados.",
+    "englishSource": "Paused while Alerts are turned off."
   },
   "alertsClearConfirmBody": {
-    "message": "This removes every alert from your inbox history.",
-    "englishSource": "(untranslated)"
+    "message": "Isso remove todos os alertas do histórico da sua caixa de entrada.",
+    "englishSource": "This removes every alert from your inbox history."
   },
   "alertsClearConfirmCta": {
-    "message": "Clear Inbox",
-    "englishSource": "(untranslated)"
+    "message": "Esvaziar caixa de entrada",
+    "englishSource": "Clear Inbox"
   },
   "alertsClearConfirmTitle": {
-    "message": "Clear all alerts?",
-    "englishSource": "(untranslated)"
+    "message": "Apagar todos os alertas?",
+    "englishSource": "Clear all alerts?"
   },
   "alertsDeltaPctHint": {
-    "message": "$pct$ from current price",
-    "englishSource": "(untranslated)",
+    "message": "A $pct$ do preço atual",
+    "englishSource": "$pct$ from current price",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -15160,8 +15160,8 @@
     }
   },
   "alertsDeltaPtsHint": {
-    "message": "$pts$ pts from current probability",
-    "englishSource": "(untranslated)",
+    "message": "A $pts$ pontos da probabilidade atual",
+    "englishSource": "$pts$ pts from current probability",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15169,12 +15169,12 @@
     }
   },
   "alertsEditRule": {
-    "message": "Edit",
-    "englishSource": "(untranslated)"
+    "message": "Editar",
+    "englishSource": "Edit"
   },
   "alertsEngineCautionPositionDetailedBody": {
-    "message": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
-    "englishSource": "(untranslated)",
+    "message": "O preço de marca de $coin$ ficou a menos de $threshold$ % da liquidação (distância de $distance$ %).",
+    "englishSource": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15188,8 +15188,8 @@
     }
   },
   "alertsEngineCautionPositionDetailedTitle": {
-    "message": "$coin$ position margin caution ($distance$% away)",
-    "englishSource": "(untranslated)",
+    "message": "Atenção à margem da posição em $coin$ (distância de $distance$ %)",
+    "englishSource": "$coin$ position margin caution ($distance$% away)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15200,24 +15200,24 @@
     }
   },
   "alertsEngineCautionPositionRedactedBody": {
-    "message": "A leveraged position is approaching its margin threshold.",
-    "englishSource": "(untranslated)"
+    "message": "Uma posição alavancada está se aproximando do limite de margem.",
+    "englishSource": "A leveraged position is approaching its margin threshold."
   },
   "alertsEngineCautionPositionTitle": {
-    "message": "Position health alert",
-    "englishSource": "(untranslated)"
+    "message": "Alerta de risco da posição",
+    "englishSource": "Position health alert"
   },
   "alertsEngineFillBatchRedactedBody": {
-    "message": "Multiple orders filled.",
-    "englishSource": "(untranslated)"
+    "message": "Várias ordens foram executadas.",
+    "englishSource": "Multiple orders filled."
   },
   "alertsEngineFillRedactedTitle": {
     "message": "Bread",
-    "englishSource": "(untranslated)"
+    "englishSource": "Bread"
   },
   "alertsEngineFillSingleDetailedTitle": {
-    "message": "$asset$ order filled",
-    "englishSource": "(untranslated)",
+    "message": "Ordem de $asset$ executada",
+    "englishSource": "$asset$ order filled",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -15225,12 +15225,12 @@
     }
   },
   "alertsEngineFillSingleRedactedBody": {
-    "message": "An order was filled.",
-    "englishSource": "(untranslated)"
+    "message": "Uma ordem foi executada.",
+    "englishSource": "An order was filled."
   },
   "alertsEnginePctMoveBody": {
-    "message": "$symbol$ is at $current$ USD ($pct$ 24h).",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$ está a $current$ USD ($pct$ em 24 h).",
+    "englishSource": "$symbol$ is at $current$ USD ($pct$ 24h).",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15244,8 +15244,8 @@
     }
   },
   "alertsEnginePctMoveTitle": {
-    "message": "$symbol$ moved $pct$ in 24h",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$ variou $pct$ em 24 h",
+    "englishSource": "$symbol$ moved $pct$ in 24h",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15256,8 +15256,8 @@
     }
   },
   "alertsEnginePerpsAboveTitle": {
-    "message": "$coin$-PERP crossed above $target$",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERP ultrapassou $target$",
+    "englishSource": "$coin$-PERP crossed above $target$",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15268,8 +15268,8 @@
     }
   },
   "alertsEnginePerpsBatchFillTitle": {
-    "message": "$count$ Perps orders filled",
-    "englishSource": "(untranslated)",
+    "message": "$count$ ordens de Perps executadas",
+    "englishSource": "$count$ Perps orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15277,8 +15277,8 @@
     }
   },
   "alertsEnginePerpsBelowTitle": {
-    "message": "$coin$-PERP dropped below $target$",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERP caiu abaixo de $target$",
+    "englishSource": "$coin$-PERP dropped below $target$",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15289,8 +15289,8 @@
     }
   },
   "alertsEnginePerpsPctBody": {
-    "message": "$coin$-PERP is trading around $price$ USD ($pct$).",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERP está sendo negociado perto de $price$ USD ($pct$).",
+    "englishSource": "$coin$-PERP is trading around $price$ USD ($pct$).",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15304,8 +15304,8 @@
     }
   },
   "alertsEnginePerpsPctTitle": {
-    "message": "$coin$-PERP moved $pct$ in 24h",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERP variou $pct$ em 24 h",
+    "englishSource": "$coin$-PERP moved $pct$ in 24h",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15316,8 +15316,8 @@
     }
   },
   "alertsEnginePerpsPriceBody": {
-    "message": "$coin$-PERP mark price is $price$ USD.",
-    "englishSource": "(untranslated)",
+    "message": "O preço de marca de $coin$-PERP é de $price$ USD.",
+    "englishSource": "$coin$-PERP mark price is $price$ USD.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15328,8 +15328,8 @@
     }
   },
   "alertsEnginePredictionBody": {
-    "message": "$label$: $side$ is now $pct$%.",
-    "englishSource": "(untranslated)",
+    "message": "$label$: $side$ agora está em $pct$%.",
+    "englishSource": "$label$: $side$ is now $pct$%.",
     "placeholders": {
       "label": {
         "content": "$1"
@@ -15343,8 +15343,8 @@
     }
   },
   "alertsEnginePredictionTitle": {
-    "message": "$side$ odds crossed $pct$%",
-    "englishSource": "(untranslated)",
+    "message": "A probabilidade de $side$ cruzou o limite de $pct$%",
+    "englishSource": "$side$ odds crossed $pct$%",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -15355,8 +15355,8 @@
     }
   },
   "alertsEnginePredictionsBatchFillTitle": {
-    "message": "$count$ Prediction orders filled",
-    "englishSource": "(untranslated)",
+    "message": "$count$ ordens de Previsões executadas",
+    "englishSource": "$count$ Prediction orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15364,8 +15364,8 @@
     }
   },
   "alertsEnginePriceAboveTitle": {
-    "message": "$symbol$ crossed above $target$",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$ ultrapassou $target$",
+    "englishSource": "$symbol$ crossed above $target$",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15376,8 +15376,8 @@
     }
   },
   "alertsEnginePriceBelowTitle": {
-    "message": "$symbol$ dropped below $target$",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$ caiu abaixo de $target$",
+    "englishSource": "$symbol$ dropped below $target$",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15388,8 +15388,8 @@
     }
   },
   "alertsEnginePriceBody": {
-    "message": "$symbol$ is now $current$ (target $target$ USD).",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$ está agora a $current$ (alvo: $target$ USD).",
+    "englishSource": "$symbol$ is now $current$ (target $target$ USD).",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15403,36 +15403,36 @@
     }
   },
   "alertsEngineRedactedMarketBody": {
-    "message": "A market price alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "Um alerta de preço de mercado foi disparado.",
+    "englishSource": "A market price alert triggered."
   },
   "alertsEngineRedactedMoveBody": {
-    "message": "A 24h market move alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "Um alerta de variação do mercado em 24 h foi disparado.",
+    "englishSource": "A 24h market move alert triggered."
   },
   "alertsEngineRedactedPredictionBody": {
-    "message": "A prediction market odds alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "Um alerta de probabilidade de um mercado de previsões foi disparado.",
+    "englishSource": "A prediction market odds alert triggered."
   },
   "alertsEngineRedactedPriceBody": {
-    "message": "A price alert you set just triggered.",
-    "englishSource": "(untranslated)"
+    "message": "Um alerta de preço que você configurou acaba de disparar.",
+    "englishSource": "A price alert you set just triggered."
   },
   "alertsEngineRedactedTitle": {
-    "message": "Bread Alert",
-    "englishSource": "(untranslated)"
+    "message": "Alerta do Bread",
+    "englishSource": "Bread Alert"
   },
   "alertsEngineRedactedVolBody": {
-    "message": "A market volatility alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "Um alerta de volatilidade do mercado foi disparado.",
+    "englishSource": "A market volatility alert triggered."
   },
   "alertsEngineSettledDetailedBody": {
-    "message": "Tap to review settlement status.",
-    "englishSource": "(untranslated)"
+    "message": "Toque para conferir o status da liquidação.",
+    "englishSource": "Tap to review settlement status."
   },
   "alertsEngineSettledDetailedTitle": {
-    "message": "Outcome #$id$ settled",
-    "englishSource": "(untranslated)",
+    "message": "Resultado nº $id$ liquidado",
+    "englishSource": "Outcome #$id$ settled",
     "placeholders": {
       "id": {
         "content": "$1"
@@ -15440,16 +15440,16 @@
     }
   },
   "alertsEngineSettledRedactedBody": {
-    "message": "Open Bread to check your settled outcome.",
-    "englishSource": "(untranslated)"
+    "message": "Abra o Bread para conferir o resultado liquidado.",
+    "englishSource": "Open Bread to check your settled outcome."
   },
   "alertsEngineSettledRedactedTitle": {
-    "message": "Prediction market settled",
-    "englishSource": "(untranslated)"
+    "message": "Mercado de previsão liquidado",
+    "englishSource": "Prediction market settled"
   },
   "alertsEngineUrgentPositionDetailedBody": {
-    "message": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
-    "englishSource": "(untranslated)",
+    "message": "O preço de marca de $coin$ está a $distance$ % da liquidação (limite: $threshold$ %). Adicione margem ou reduza sua exposição.",
+    "englishSource": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15463,8 +15463,8 @@
     }
   },
   "alertsEngineUrgentPositionDetailedTitle": {
-    "message": "$coin$ liquidation danger ($distance$% away)",
-    "englishSource": "(untranslated)",
+    "message": "Risco de liquidação em $coin$ (distância de $distance$ %)",
+    "englishSource": "$coin$ liquidation danger ($distance$% away)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15475,28 +15475,28 @@
     }
   },
   "alertsEngineUrgentPositionRedactedBody": {
-    "message": "A leveraged position needs immediate margin review.",
-    "englishSource": "(untranslated)"
+    "message": "Verifique imediatamente a margem de uma posição alavancada.",
+    "englishSource": "A leveraged position needs immediate margin review."
   },
   "alertsEngineUrgentPositionTitle": {
-    "message": "Urgent position alert",
-    "englishSource": "(untranslated)"
+    "message": "Alerta urgente de posição",
+    "englishSource": "Urgent position alert"
   },
   "alertsInboxFilteredEmptyDesc": {
-    "message": "Try switching categories or view all alerts.",
-    "englishSource": "(untranslated)"
+    "message": "Mude de categoria ou veja todos os alertas.",
+    "englishSource": "Try switching categories or view all alerts."
   },
   "alertsInboxFilteredEmptyTitle": {
-    "message": "No matching alerts",
-    "englishSource": "(untranslated)"
+    "message": "Nenhum alerta corresponde aos filtros",
+    "englishSource": "No matching alerts"
   },
   "alertsPredictionSideAria": {
-    "message": "Prediction outcome side",
-    "englishSource": "(untranslated)"
+    "message": "Lado do resultado da previsão",
+    "englishSource": "Prediction outcome side"
   },
   "alertsPresetMinusPts": {
-    "message": "-$pts$ pts",
-    "englishSource": "(untranslated)",
+    "message": "-$pts$ pontos",
+    "englishSource": "-$pts$ pts",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15504,8 +15504,8 @@
     }
   },
   "alertsPresetPlusPts": {
-    "message": "+$pts$ pts",
-    "englishSource": "(untranslated)",
+    "message": "+$pts$ pontos",
+    "englishSource": "+$pts$ pts",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15513,15 +15513,23 @@
     }
   },
   "alertsShowAllFilter": {
-    "message": "Show all",
-    "englishSource": "(untranslated)"
+    "message": "Mostrar todos",
+    "englishSource": "Show all"
   },
   "alertsUnsnooze": {
-    "message": "Unsnooze",
-    "englishSource": "(untranslated)"
+    "message": "Cancelar adiamento",
+    "englishSource": "Unsnooze"
   },
   "alertsSaveChangesCta": {
-    "message": "Save Changes",
-    "englishSource": "(untranslated)"
+    "message": "Salvar alterações",
+    "englishSource": "Save Changes"
+  },
+  "alertsTestPushAccepted": {
+    "message": "O provedor de notificações push aceitou o alerta de teste.",
+    "englishSource": "The push provider accepted the test alert."
+  },
+  "alertsTestPushFailed": {
+    "message": "O provedor de notificações push não conseguiu aceitar o alerta de teste.",
+    "englishSource": "The push provider could not accept the test alert."
   }
 }

@@ -14390,32 +14390,32 @@
     "englishSource": "Your positions"
   },
   "alertsActionAddMargin": {
-    "message": "Add Margin",
-    "englishSource": "(untranslated)"
+    "message": "証拠金を追加",
+    "englishSource": "Add Margin"
   },
   "alertsActionReview": {
-    "message": "Review",
-    "englishSource": "(untranslated)"
+    "message": "レビュー",
+    "englishSource": "Review"
   },
   "alertsActionTrade": {
-    "message": "Trade",
-    "englishSource": "(untranslated)"
+    "message": "取引",
+    "englishSource": "Trade"
   },
   "alertsActionViewMarket": {
-    "message": "View Market",
-    "englishSource": "(untranslated)"
+    "message": "市場を見る",
+    "englishSource": "View Market"
   },
   "alertsAddRuleCta": {
-    "message": "Add Alert",
-    "englishSource": "(untranslated)"
+    "message": "アラートを追加",
+    "englishSource": "Add Alert"
   },
   "alertsBellMutedAria": {
-    "message": "Alerts (Muted)",
-    "englishSource": "(untranslated)"
+    "message": "アラート（ミュート中）",
+    "englishSource": "Alerts (Muted)"
   },
   "alertsBellUnreadAria": {
-    "message": "Alerts ($count$ unread)",
-    "englishSource": "(untranslated)",
+    "message": "アラート（未読$count$件）",
+    "englishSource": "Alerts ($count$ unread)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14423,64 +14423,64 @@
     }
   },
   "alertsBridgeSettlementRuleTitle": {
-    "message": "Bridge Settlement Update",
-    "englishSource": "(untranslated)"
+    "message": "ブリッジ決済の更新",
+    "englishSource": "Bridge Settlement Update"
   },
   "alertsBurnerWatchDesc": {
-    "message": "Monitor open perps and prediction positions when the app is closed.",
-    "englishSource": "(untranslated)"
+    "message": "アプリを閉じている間も、無期限先物と予測市場の保有ポジションを監視します。",
+    "englishSource": "Monitor open perps and prediction positions when the app is closed."
   },
   "alertsBurnerWatchTitle": {
-    "message": "Watch Trading Accounts",
-    "englishSource": "(untranslated)"
+    "message": "取引アカウントを監視",
+    "englishSource": "Watch Trading Accounts"
   },
   "alertsCategoriesSectionTitle": {
-    "message": "Alert Categories",
-    "englishSource": "(untranslated)"
+    "message": "アラートのカテゴリ",
+    "englishSource": "Alert Categories"
   },
   "alertsCategoryPerps": {
     "message": "Perps",
-    "englishSource": "(untranslated)"
+    "englishSource": "Perps"
   },
   "alertsCategoryPredictions": {
-    "message": "Predictions",
-    "englishSource": "(untranslated)"
+    "message": "予測市場",
+    "englishSource": "Predictions"
   },
   "alertsCategoryPrices": {
-    "message": "Prices",
-    "englishSource": "(untranslated)"
+    "message": "価格",
+    "englishSource": "Prices"
   },
   "alertsCategoryWallet": {
-    "message": "Wallet",
-    "englishSource": "(untranslated)"
+    "message": "ウォレット",
+    "englishSource": "Wallet"
   },
   "alertsChartTargetTag": {
-    "message": "Alert",
-    "englishSource": "(untranslated)"
+    "message": "アラート",
+    "englishSource": "Alert"
   },
   "alertsClearInbox": {
-    "message": "Clear all",
-    "englishSource": "(untranslated)"
+    "message": "すべて削除",
+    "englishSource": "Clear all"
   },
   "alertsCreateCta": {
-    "message": "Create Alert",
-    "englishSource": "(untranslated)"
+    "message": "アラートを作成",
+    "englishSource": "Create Alert"
   },
   "alertsCreateRuleCta": {
-    "message": "Create Alert",
-    "englishSource": "(untranslated)"
+    "message": "アラートを作成",
+    "englishSource": "Create Alert"
   },
   "alertsCrossMarginCloseCta": {
-    "message": "Reduce or Close Position",
-    "englishSource": "(untranslated)"
+    "message": "ポジションを縮小または決済",
+    "englishSource": "Reduce or Close Position"
   },
   "alertsCrossMarginDepositCta": {
-    "message": "Deposit Collateral",
-    "englishSource": "(untranslated)"
+    "message": "担保を入金",
+    "englishSource": "Deposit Collateral"
   },
   "alertsCrossMarginRescueBody": {
-    "message": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-USDのポジションは、口座の担保を共有するクロスマージンを使用しています。担保を入金するか、ポジションを縮小してください。",
+    "englishSource": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -14488,12 +14488,12 @@
     }
   },
   "alertsCrossMarginRescueNoticeTitle": {
-    "message": "Cross-Margin Protection",
-    "englishSource": "(untranslated)"
+    "message": "クロスマージンの保護",
+    "englishSource": "Cross-Margin Protection"
   },
   "alertsCrossMarginRescueTitle": {
-    "message": "$coin$-USD Margin Rescue",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-USDの証拠金不足への対処",
+    "englishSource": "$coin$-USD Margin Rescue",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -14501,12 +14501,12 @@
     }
   },
   "alertsCrossMarginTpSlCta": {
-    "message": "Edit Take Profit / Stop Loss",
-    "englishSource": "(untranslated)"
+    "message": "利確・損切りを編集",
+    "englishSource": "Edit Take Profit / Stop Loss"
   },
   "alertsCurrentOddsLabel": {
-    "message": "Current $side$ probability",
-    "englishSource": "(untranslated)",
+    "message": "現在の$side$の確率",
+    "englishSource": "Current $side$ probability",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -14514,20 +14514,20 @@
     }
   },
   "alertsCurrentPriceLabel": {
-    "message": "Current price",
-    "englishSource": "(untranslated)"
+    "message": "現在価格",
+    "englishSource": "Current price"
   },
   "alertsDelete": {
-    "message": "Delete",
-    "englishSource": "(untranslated)"
+    "message": "削除",
+    "englishSource": "Delete"
   },
   "alertsDeleteRuleAria": {
-    "message": "Delete alert rule",
-    "englishSource": "(untranslated)"
+    "message": "アラートルールを削除",
+    "englishSource": "Delete alert rule"
   },
   "alertsDetailBellActiveAria": {
-    "message": "Manage alerts ($count$ active)",
-    "englishSource": "(untranslated)",
+    "message": "アラートを管理（有効$count$件）",
+    "englishSource": "Manage alerts ($count$ active)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14535,96 +14535,96 @@
     }
   },
   "alertsDetailBellAria": {
-    "message": "Set alert",
-    "englishSource": "(untranslated)"
+    "message": "アラートを設定",
+    "englishSource": "Set alert"
   },
   "alertsDirectionAbove": {
-    "message": "Crosses above",
-    "englishSource": "(untranslated)"
+    "message": "上回ったとき",
+    "englishSource": "Crosses above"
   },
   "alertsDirectionAboveShort": {
-    "message": "above",
-    "englishSource": "(untranslated)"
+    "message": "上回る",
+    "englishSource": "above"
   },
   "alertsDirectionAria": {
-    "message": "Trigger direction",
-    "englishSource": "(untranslated)"
+    "message": "発動方向",
+    "englishSource": "Trigger direction"
   },
   "alertsDirectionBelow": {
-    "message": "Crosses below",
-    "englishSource": "(untranslated)"
+    "message": "下回ったとき",
+    "englishSource": "Crosses below"
   },
   "alertsDirectionBelowShort": {
-    "message": "below",
-    "englishSource": "(untranslated)"
+    "message": "下回る",
+    "englishSource": "below"
   },
   "alertsDismiss": {
-    "message": "Dismiss",
-    "englishSource": "(untranslated)"
+    "message": "閉じる",
+    "englishSource": "Dismiss"
   },
   "alertsDone": {
-    "message": "Done",
-    "englishSource": "(untranslated)"
+    "message": "完了",
+    "englishSource": "Done"
   },
   "alertsEnableOsNotifications": {
-    "message": "Enable Notifications",
-    "englishSource": "(untranslated)"
+    "message": "通知を有効にする",
+    "englishSource": "Enable Notifications"
   },
   "alertsExistingForTarget": {
-    "message": "Alerts on this asset",
-    "englishSource": "(untranslated)"
+    "message": "この資産のアラート",
+    "englishSource": "Alerts on this asset"
   },
   "alertsFilterAll": {
-    "message": "All",
-    "englishSource": "(untranslated)"
+    "message": "すべて",
+    "englishSource": "All"
   },
   "alertsFocus1h": {
     "message": "1h",
-    "englishSource": "(untranslated)"
+    "englishSource": "1h"
   },
   "alertsFocus24h": {
-    "message": "24h",
-    "englishSource": "(untranslated)"
+    "message": "24時間",
+    "englishSource": "24h"
   },
   "alertsFocus4h": {
     "message": "4h",
-    "englishSource": "(untranslated)"
+    "englishSource": "4h"
   },
   "alertsFocus8h": {
-    "message": "8h",
-    "englishSource": "(untranslated)"
+    "message": "8時間",
+    "englishSource": "8h"
   },
   "alertsFocusMuteLabel": {
-    "message": "Focus Mute",
-    "englishSource": "(untranslated)"
+    "message": "集中ミュート",
+    "englishSource": "Focus Mute"
   },
   "alertsFocusMutedBannerBody": {
-    "message": "Alert sound and banner notifications are paused.",
-    "englishSource": "(untranslated)"
+    "message": "アラートの通知音とバナー表示を停止しています。",
+    "englishSource": "Alert sound and banner notifications are paused."
   },
   "alertsFocusMutedBannerTitle": {
-    "message": "Focus Mute active",
-    "englishSource": "(untranslated)"
+    "message": "集中ミュート中",
+    "englishSource": "Focus Mute active"
   },
   "alertsFocusOff": {
-    "message": "Off",
-    "englishSource": "(untranslated)"
+    "message": "オフ",
+    "englishSource": "Off"
   },
   "alertsInboxAllRead": {
-    "message": "All caught up",
-    "englishSource": "(untranslated)"
+    "message": "すべて既読です",
+    "englishSource": "All caught up"
   },
   "alertsInboxEmptyDesc": {
-    "message": "Price targets, margin warnings, and wallet updates will appear here.",
-    "englishSource": "(untranslated)"
+    "message": "価格目標、証拠金の警告、ウォレットの更新がここに表示されます。",
+    "englishSource": "Price targets, margin warnings, and wallet updates will appear here."
   },
   "alertsInboxEmptyTitle": {
-    "message": "No alerts yet",
-    "englishSource": "(untranslated)"
+    "message": "アラートはまだありません",
+    "englishSource": "No alerts yet"
   },
   "alertsInboxUnreadCount": {
-    "message": "$count$ unread",
-    "englishSource": "(untranslated)",
+    "message": "未読$count$件",
+    "englishSource": "$count$ unread",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14632,8 +14632,8 @@
     }
   },
   "alertsMarginGuardrailTitle": {
-    "message": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
-    "englishSource": "(untranslated)",
+    "message": "証拠金の警戒基準（$caution$%未満で注意、$urgent$%未満で緊急）",
+    "englishSource": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
     "placeholders": {
       "caution": {
         "content": "$1"
@@ -14644,20 +14644,20 @@
     }
   },
   "alertsMarkAllRead": {
-    "message": "Mark all read",
-    "englishSource": "(untranslated)"
+    "message": "すべて既読にする",
+    "englishSource": "Mark all read"
   },
   "alertsMasterToggleDesc": {
-    "message": "Evaluate price, position, and wallet rules.",
-    "englishSource": "(untranslated)"
+    "message": "価格、ポジション、ウォレットのルールを確認します。",
+    "englishSource": "Evaluate price, position, and wallet rules."
   },
   "alertsMasterToggleTitle": {
-    "message": "Enable Alerts",
-    "englishSource": "(untranslated)"
+    "message": "アラートを有効にする",
+    "englishSource": "Enable Alerts"
   },
   "alertsMismatchBody": {
-    "message": "This notification was triggered for $account$. Switch accounts to view its full details.",
-    "englishSource": "(untranslated)",
+    "message": "この通知は$account$のアラートです。詳細を確認するにはアカウントを切り替えてください。",
+    "englishSource": "This notification was triggered for $account$. Switch accounts to view its full details.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -14665,8 +14665,8 @@
     }
   },
   "alertsMismatchTitle": {
-    "message": "Alert belongs to $account$",
-    "englishSource": "(untranslated)",
+    "message": "$account$のアラート",
+    "englishSource": "Alert belongs to $account$",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -14674,44 +14674,44 @@
     }
   },
   "alertsModePctMove": {
-    "message": "24h % Move",
-    "englishSource": "(untranslated)"
+    "message": "24時間の変動率（%）",
+    "englishSource": "24h % Move"
   },
   "alertsModePriceTarget": {
-    "message": "Price Target",
-    "englishSource": "(untranslated)"
+    "message": "目標価格",
+    "englishSource": "Price Target"
   },
   "alertsNoteTagWakeupDesc": {
-    "message": "Privacy-preserving incoming note wakeups (14-bit prefix).",
-    "englishSource": "(untranslated)"
+    "message": "プライバシーを保ちながら、Noteの受信時にアプリを起動します（14ビットのプレフィックス）。",
+    "englishSource": "Privacy-preserving incoming note wakeups (14-bit prefix)."
   },
   "alertsNoteTagWakeupTitle": {
-    "message": "Note Wakeup Push",
-    "englishSource": "(untranslated)"
+    "message": "Note受信の起動プッシュ",
+    "englishSource": "Note Wakeup Push"
   },
   "alertsNoteWakeupRuleTitle": {
-    "message": "Incoming Note Wakeup",
-    "englishSource": "(untranslated)"
+    "message": "Note受信時の起動",
+    "englishSource": "Incoming Note Wakeup"
   },
   "alertsOsPermissionLabel": {
-    "message": "System permission",
-    "englishSource": "(untranslated)"
+    "message": "システムの通知権限",
+    "englishSource": "System permission"
   },
   "alertsPctDirectionDown": {
-    "message": "Drop",
-    "englishSource": "(untranslated)"
+    "message": "下落",
+    "englishSource": "Drop"
   },
   "alertsPctDirectionEither": {
-    "message": "Either way",
-    "englishSource": "(untranslated)"
+    "message": "上昇または下落",
+    "englishSource": "Either way"
   },
   "alertsPctDirectionUp": {
-    "message": "Surge",
-    "englishSource": "(untranslated)"
+    "message": "上昇",
+    "englishSource": "Surge"
   },
   "alertsPctDownLabel": {
-    "message": "down $pct$% (24h)",
-    "englishSource": "(untranslated)",
+    "message": "$pct$%下落（24時間）",
+    "englishSource": "down $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14719,8 +14719,8 @@
     }
   },
   "alertsPctEitherLabel": {
-    "message": "moves $pct$% (24h)",
-    "englishSource": "(untranslated)",
+    "message": "$pct$%変動（24時間）",
+    "englishSource": "moves $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14728,16 +14728,16 @@
     }
   },
   "alertsPctThresholdLabel": {
-    "message": "24h change threshold (%)",
-    "englishSource": "(untranslated)"
+    "message": "24時間変動率のしきい値（%）",
+    "englishSource": "24h change threshold (%)"
   },
   "alertsPctThresholdPlaceholder": {
-    "message": "e.g. 5",
-    "englishSource": "(untranslated)"
+    "message": "例：5",
+    "englishSource": "e.g. 5"
   },
   "alertsPctUpLabel": {
-    "message": "up $pct$% (24h)",
-    "englishSource": "(untranslated)",
+    "message": "$pct$%上昇（24時間）",
+    "englishSource": "up $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14745,112 +14745,112 @@
     }
   },
   "alertsPermDenied": {
-    "message": "Blocked",
-    "englishSource": "(untranslated)"
+    "message": "ブロック中",
+    "englishSource": "Blocked"
   },
   "alertsPermGranted": {
-    "message": "Allowed",
-    "englishSource": "(untranslated)"
+    "message": "許可済み",
+    "englishSource": "Allowed"
   },
   "alertsPermissionDeniedInlineBody": {
-    "message": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox.",
-    "englishSource": "(untranslated)"
+    "message": "システム通知がブロックされています。ルールはアプリ内のアラート受信トレイで引き続き発動します。",
+    "englishSource": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox."
   },
   "alertsPermissionDeniedSettingsBody": {
-    "message": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts.",
-    "englishSource": "(untranslated)"
+    "message": "ロック画面にアラートを受け取るには、端末またはブラウザーの設定でBreadの通知を有効にしてください。",
+    "englishSource": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts."
   },
   "alertsPermissionDeniedTitle": {
-    "message": "OS Notifications Blocked",
-    "englishSource": "(untranslated)"
+    "message": "システム通知がブロックされています",
+    "englishSource": "OS Notifications Blocked"
   },
   "alertsPermissionPrimerBody": {
-    "message": "Allow system notifications so Bread can alert you even when minimized or locked.",
-    "englishSource": "(untranslated)"
+    "message": "Breadを最小化したり端末をロックしたりしている間もアラートが届くように、システム通知を許可してください。",
+    "englishSource": "Allow system notifications so Bread can alert you even when minimized or locked."
   },
   "alertsPermPrompt": {
-    "message": "Not asked",
-    "englishSource": "(untranslated)"
+    "message": "未確認",
+    "englishSource": "Not asked"
   },
   "alertsPermUnsupported": {
-    "message": "In-app only",
-    "englishSource": "(untranslated)"
+    "message": "アプリ内のみ",
+    "englishSource": "In-app only"
   },
   "alertsPerpsFillsRuleTitle": {
-    "message": "Perps Order Fills",
-    "englishSource": "(untranslated)"
+    "message": "無期限先物の注文約定",
+    "englishSource": "Perps Order Fills"
   },
   "alertsPickAssetEmpty": {
-    "message": "No matching tokens or markets found.",
-    "englishSource": "(untranslated)"
+    "message": "一致するトークンまたは市場が見つかりません。",
+    "englishSource": "No matching tokens or markets found."
   },
   "alertsPickAssetSearchPlaceholder": {
-    "message": "Search tokens, perps, or predictions",
-    "englishSource": "(untranslated)"
+    "message": "トークン、無期限先物、予測市場を検索",
+    "englishSource": "Search tokens, perps, or predictions"
   },
   "alertsPickAssetTitle": {
-    "message": "Choose Asset",
-    "englishSource": "(untranslated)"
+    "message": "資産を選択",
+    "englishSource": "Choose Asset"
   },
   "alertsPredictionFillsRuleTitle": {
-    "message": "Prediction Order Fills",
-    "englishSource": "(untranslated)"
+    "message": "予測市場の注文約定",
+    "englishSource": "Prediction Order Fills"
   },
   "alertsPredictionSettlementRuleTitle": {
-    "message": "Prediction Settlements",
-    "englishSource": "(untranslated)"
+    "message": "予測市場の決済",
+    "englishSource": "Prediction Settlements"
   },
   "alertsPreviewLockscreenBadge": {
-    "message": "Lockscreen Preview",
-    "englishSource": "(untranslated)"
+    "message": "ロック画面のプレビュー",
+    "englishSource": "Lockscreen Preview"
   },
   "alertsPreviewRedactedBody": {
-    "message": "Open Bread to review details privately.",
-    "englishSource": "(untranslated)"
+    "message": "Breadを開いて詳細を確認してください。",
+    "englishSource": "Open Bread to review details privately."
   },
   "alertsPreviewRedactedTitle": {
-    "message": "Bread Wallet Alert",
-    "englishSource": "(untranslated)"
+    "message": "Bread Walletのアラート",
+    "englishSource": "Bread Wallet Alert"
   },
   "alertsPreviewRichBody": {
-    "message": "Public price alert — balances and positions stay end-to-end encrypted.",
-    "englishSource": "(untranslated)"
+    "message": "公開価格アラートです。残高とポジションはエンドツーエンドで暗号化されたままです。",
+    "englishSource": "Public price alert — balances and positions stay end-to-end encrypted."
   },
   "alertsPreviewRichTitle": {
-    "message": "BTC crossed target price",
-    "englishSource": "(untranslated)"
+    "message": "BTCが目標価格を通過しました",
+    "englishSource": "BTC crossed target price"
   },
   "alertsPreviewTimestampNow": {
-    "message": "now",
-    "englishSource": "(untranslated)"
+    "message": "たった今",
+    "englishSource": "now"
   },
   "alertsPrivacyPrivateDesc": {
-    "message": "Hide amounts, positions, and market names on the lock screen.",
-    "englishSource": "(untranslated)"
+    "message": "ロック画面では金額、ポジション、市場名を非表示にします。",
+    "englishSource": "Hide amounts, positions, and market names on the lock screen."
   },
   "alertsPrivacyPrivateTitle": {
-    "message": "Private",
-    "englishSource": "(untranslated)"
+    "message": "非公開",
+    "englishSource": "Private"
   },
   "alertsPrivacyRichDesc": {
-    "message": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE.",
-    "englishSource": "(untranslated)"
+    "message": "ロック画面に公開銘柄の価格を表示します。残高、ポジション、Noteは非公開のままエンドツーエンドで暗号化されます。",
+    "englishSource": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE."
   },
   "alertsPrivacyRichTitle": {
-    "message": "Rich Preview",
-    "englishSource": "(untranslated)"
+    "message": "詳細プレビュー",
+    "englishSource": "Rich Preview"
   },
   "alertsPrivacySectionSubtitle": {
-    "message": "Control how alerts appear while your device is locked",
-    "englishSource": "(untranslated)"
+    "message": "端末のロック中に表示するアラートの内容を設定します",
+    "englishSource": "Control how alerts appear while your device is locked"
   },
   "alertsPrivacySectionTitle": {
-    "message": "Lockscreen Privacy",
-    "englishSource": "(untranslated)"
+    "message": "ロック画面のプライバシー",
+    "englishSource": "Lockscreen Privacy"
   },
   "alertsQuickTitleOdds": {
-    "message": "Alert when $side$ hits",
-    "englishSource": "(untranslated)",
+    "message": "$side$が目標に達したら通知",
+    "englishSource": "Alert when $side$ hits",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -14858,8 +14858,8 @@
     }
   },
   "alertsQuickTitlePrice": {
-    "message": "$asset$ Price Alert",
-    "englishSource": "(untranslated)",
+    "message": "$asset$の価格アラート",
+    "englishSource": "$asset$ Price Alert",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -14867,72 +14867,72 @@
     }
   },
   "alertsQuietAllowUrgentDesc": {
-    "message": "Liquidation risk alerts still break through during quiet hours.",
-    "englishSource": "(untranslated)"
+    "message": "通知を停止する時間帯でも清算リスクのアラートは届きます。",
+    "englishSource": "Liquidation risk alerts still break through during quiet hours."
   },
   "alertsQuietAllowUrgentTitle": {
-    "message": "Allow Urgent Alerts",
-    "englishSource": "(untranslated)"
+    "message": "緊急アラートを許可",
+    "englishSource": "Allow Urgent Alerts"
   },
   "alertsQuietEndLabel": {
-    "message": "End",
-    "englishSource": "(untranslated)"
+    "message": "終了",
+    "englishSource": "End"
   },
   "alertsQuietHoursSectionTitle": {
-    "message": "Quiet Hours",
-    "englishSource": "(untranslated)"
+    "message": "通知を停止する時間帯",
+    "englishSource": "Quiet Hours"
   },
   "alertsQuietHoursToggleDesc": {
-    "message": "Silence non-urgent alerts during scheduled hours.",
-    "englishSource": "(untranslated)"
+    "message": "指定した時間帯は緊急以外のアラートをミュートします。",
+    "englishSource": "Silence non-urgent alerts during scheduled hours."
   },
   "alertsQuietHoursToggleTitle": {
-    "message": "Enable Quiet Hours",
-    "englishSource": "(untranslated)"
+    "message": "指定した時間帯の通知を停止",
+    "englishSource": "Enable Quiet Hours"
   },
   "alertsQuietStartLabel": {
-    "message": "Start",
-    "englishSource": "(untranslated)"
+    "message": "開始",
+    "englishSource": "Start"
   },
   "alertsRemoteBadge": {
-    "message": "Push",
-    "englishSource": "(untranslated)"
+    "message": "プッシュ",
+    "englishSource": "Push"
   },
   "alertsRemotePushSectionSubtitle": {
-    "message": "Zero-egress unless explicitly opted in",
-    "englishSource": "(untranslated)"
+    "message": "明示的に許可するまでデータを外部に送信しません",
+    "englishSource": "Zero-egress unless explicitly opted in"
   },
   "alertsRemotePushSectionTitle": {
-    "message": "Background Push Relay",
-    "englishSource": "(untranslated)"
+    "message": "バックグラウンド通知リレー",
+    "englishSource": "Background Push Relay"
   },
   "alertsRemotePushToggleDesc": {
-    "message": "Sync price rules and receive end-to-end encrypted wakeup pushes.",
-    "englishSource": "(untranslated)"
+    "message": "価格ルールを同期し、エンドツーエンドで暗号化された起動用プッシュ通知を受け取ります。",
+    "englishSource": "Sync price rules and receive end-to-end encrypted wakeup pushes."
   },
   "alertsRemotePushToggleTitle": {
-    "message": "Enable E2EE Push Notifications",
-    "englishSource": "(untranslated)"
+    "message": "エンドツーエンド暗号化プッシュ通知を有効にする",
+    "englishSource": "Enable E2EE Push Notifications"
   },
   "alertsRemotePushUnavailableDesc": {
-    "message": "Push relay service is not configured for this build. Local alerts remain active.",
-    "englishSource": "(untranslated)"
+    "message": "このビルドではプッシュ通知リレーが設定されていません。ローカルアラートは引き続き有効です。",
+    "englishSource": "Push relay service is not configured for this build. Local alerts remain active."
   },
   "alertsRepeatHint": {
-    "message": "Re-arm automatically after a 0.5% move back across target.",
-    "englishSource": "(untranslated)"
+    "message": "目標を逆方向に0.5%超えると、自動的にアラートを再設定します。",
+    "englishSource": "Re-arm automatically after a 0.5% move back across target."
   },
   "alertsRepeatLabel": {
-    "message": "Repeat Alert",
-    "englishSource": "(untranslated)"
+    "message": "繰り返し通知",
+    "englishSource": "Repeat Alert"
   },
   "alertsResumeAlerts": {
-    "message": "Resume",
-    "englishSource": "(untranslated)"
+    "message": "再開",
+    "englishSource": "Resume"
   },
   "alertsRulesActiveSummary": {
-    "message": "$active$ active of $total$",
-    "englishSource": "(untranslated)",
+    "message": "$total$件中$active$件が有効",
+    "englishSource": "$active$ active of $total$",
     "placeholders": {
       "active": {
         "content": "$1"
@@ -14943,124 +14943,124 @@
     }
   },
   "alertsRuleSavedTitle": {
-    "message": "Alert Created",
-    "englishSource": "(untranslated)"
+    "message": "アラートを作成しました",
+    "englishSource": "Alert Created"
   },
   "alertsRulesEmptyDesc": {
-    "message": "Set targets on any token, perp market, or prediction outcome.",
-    "englishSource": "(untranslated)"
+    "message": "トークン、無期限先物市場、予測結果に目標を設定できます。",
+    "englishSource": "Set targets on any token, perp market, or prediction outcome."
   },
   "alertsRulesEmptyTitle": {
-    "message": "No active rules",
-    "englishSource": "(untranslated)"
+    "message": "有効なルールがありません",
+    "englishSource": "No active rules"
   },
   "alertsRuleTypeAria": {
-    "message": "Alert rule type",
-    "englishSource": "(untranslated)"
+    "message": "アラートルールの種類",
+    "englishSource": "Alert rule type"
   },
   "alertsSendTestCta": {
-    "message": "Send Test Notification",
-    "englishSource": "(untranslated)"
+    "message": "テスト通知を送信",
+    "englishSource": "Send Test Notification"
   },
   "alertsSettingsTitle": {
-    "message": "Notifications",
-    "englishSource": "(untranslated)"
+    "message": "通知",
+    "englishSource": "Notifications"
   },
   "alertsSeverityCaution": {
-    "message": "Caution",
-    "englishSource": "(untranslated)"
+    "message": "注意",
+    "englishSource": "Caution"
   },
   "alertsSeverityUrgent": {
-    "message": "Urgent",
-    "englishSource": "(untranslated)"
+    "message": "緊急",
+    "englishSource": "Urgent"
   },
   "alertsSnooze24h": {
-    "message": "Snooze 24h",
-    "englishSource": "(untranslated)"
+    "message": "24時間ミュート",
+    "englishSource": "Snooze 24h"
   },
   "alertsStatusActive": {
-    "message": "Active",
-    "englishSource": "(untranslated)"
+    "message": "有効",
+    "englishSource": "Active"
   },
   "alertsStatusExpired": {
-    "message": "Expired",
-    "englishSource": "(untranslated)"
+    "message": "期限切れ",
+    "englishSource": "Expired"
   },
   "alertsStatusPaused": {
-    "message": "Paused",
-    "englishSource": "(untranslated)"
+    "message": "停止中",
+    "englishSource": "Paused"
   },
   "alertsStatusSnoozed": {
-    "message": "Snoozed",
-    "englishSource": "(untranslated)"
+    "message": "一時ミュート中",
+    "englishSource": "Snoozed"
   },
   "alertsStatusTriggered": {
-    "message": "Triggered",
-    "englishSource": "(untranslated)"
+    "message": "発動済",
+    "englishSource": "Triggered"
   },
   "alertsSwitchAccount": {
-    "message": "Switch Account",
-    "englishSource": "(untranslated)"
+    "message": "アカウントを切り替え",
+    "englishSource": "Switch Account"
   },
   "alertsTabInbox": {
-    "message": "Inbox",
-    "englishSource": "(untranslated)"
+    "message": "受信トレイ",
+    "englishSource": "Inbox"
   },
   "alertsTabRules": {
-    "message": "Rules",
-    "englishSource": "(untranslated)"
+    "message": "ルール",
+    "englishSource": "Rules"
   },
   "alertsTabsAria": {
-    "message": "Alerts sections",
-    "englishSource": "(untranslated)"
+    "message": "アラートのセクション",
+    "englishSource": "Alerts sections"
   },
   "alertsTabSettings": {
-    "message": "Settings",
-    "englishSource": "(untranslated)"
+    "message": "設定",
+    "englishSource": "Settings"
   },
   "alertsTargetPriceLabel": {
-    "message": "Target price (USD)",
-    "englishSource": "(untranslated)"
+    "message": "目標価格（USD）",
+    "englishSource": "Target price (USD)"
   },
   "alertsTargetPricePlaceholder": {
-    "message": "e.g. 100000",
-    "englishSource": "(untranslated)"
+    "message": "例：100000",
+    "englishSource": "e.g. 100000"
   },
   "alertsTargetProbabilityLabel": {
-    "message": "Target probability (%)",
-    "englishSource": "(untranslated)"
+    "message": "目標確率（%）",
+    "englishSource": "Target probability (%)"
   },
   "alertsTargetProbabilityPlaceholder": {
-    "message": "e.g. 65",
-    "englishSource": "(untranslated)"
+    "message": "例：65",
+    "englishSource": "e.g. 65"
   },
   "alertsTestDetailedBody": {
-    "message": "Your local and push notification pipeline is active.",
-    "englishSource": "(untranslated)"
+    "message": "これはローカルのテストアラートです。",
+    "englishSource": "This is a local test alert."
   },
   "alertsTestDetailedTitle": {
-    "message": "Bread Test Notification",
-    "englishSource": "(untranslated)"
+    "message": "Breadのテスト通知",
+    "englishSource": "Bread Test Notification"
   },
   "alertsTestFeedbackSent": {
-    "message": "Test notification dispatched.",
-    "englishSource": "(untranslated)"
+    "message": "受信トレイにテストアラートを追加しました。",
+    "englishSource": "Test alert added to your inbox."
   },
   "alertsTestFeedbackSuppressed": {
-    "message": "Alerts are currently paused or muted.",
-    "englishSource": "(untranslated)"
+    "message": "現在、アラートは停止中またはミュート中です。",
+    "englishSource": "Alerts are currently paused or muted."
   },
   "alertsTestRedactedBody": {
-    "message": "Open Bread to verify notification settings.",
-    "englishSource": "(untranslated)"
+    "message": "Breadを開いて通知設定を確認してください。",
+    "englishSource": "Open Bread to verify notification settings."
   },
   "alertsTestRedactedTitle": {
-    "message": "Bread Wallet Alert",
-    "englishSource": "(untranslated)"
+    "message": "Bread Walletのアラート",
+    "englishSource": "Bread Wallet Alert"
   },
   "alertsTimeDaysAgo": {
-    "message": "$count$d ago",
-    "englishSource": "(untranslated)",
+    "message": "$count$日前",
+    "englishSource": "$count$d ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15068,8 +15068,8 @@
     }
   },
   "alertsTimeHoursAgo": {
-    "message": "$count$h ago",
-    "englishSource": "(untranslated)",
+    "message": "$count$時間前",
+    "englishSource": "$count$h ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15077,12 +15077,12 @@
     }
   },
   "alertsTimeJustNow": {
-    "message": "now",
-    "englishSource": "(untranslated)"
+    "message": "たった今",
+    "englishSource": "now"
   },
   "alertsTimeMinutesAgo": {
-    "message": "$count$m ago",
-    "englishSource": "(untranslated)",
+    "message": "$count$分前",
+    "englishSource": "$count$m ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15090,20 +15090,20 @@
     }
   },
   "alertsTitle": {
-    "message": "Alerts",
-    "englishSource": "(untranslated)"
+    "message": "アラート",
+    "englishSource": "Alerts"
   },
   "alertsToggleRuleAria": {
-    "message": "Toggle alert rule",
-    "englishSource": "(untranslated)"
+    "message": "アラートルールのオン・オフを切り替え",
+    "englishSource": "Toggle alert rule"
   },
   "alertsUnreadDotAria": {
-    "message": "Unread alert",
-    "englishSource": "(untranslated)"
+    "message": "未読アラート",
+    "englishSource": "Unread alert"
   },
   "alertsUnreadLabel": {
-    "message": "$count$ unread alerts",
-    "englishSource": "(untranslated)",
+    "message": "未読アラート$count$件",
+    "englishSource": "$count$ unread alerts",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15111,40 +15111,40 @@
     }
   },
   "alertsValidationInvalidOdds": {
-    "message": "Enter a probability between 1% and 99%.",
-    "englishSource": "(untranslated)"
+    "message": "1%から99%までの確率を入力してください。",
+    "englishSource": "Enter a probability between 1% and 99%."
   },
   "alertsValidationInvalidPct": {
-    "message": "Enter a percentage between 0.5% and 500%.",
-    "englishSource": "(untranslated)"
+    "message": "0.5%から500%までの割合を入力してください。",
+    "englishSource": "Enter a percentage between 0.5% and 500%."
   },
   "alertsValidationInvalidPrice": {
-    "message": "Enter a valid positive price.",
-    "englishSource": "(untranslated)"
+    "message": "0より大きい有効な価格を入力してください。",
+    "englishSource": "Enter a valid positive price."
   },
   "alertsCancel": {
-    "message": "Cancel",
-    "englishSource": "(untranslated)"
+    "message": "キャンセル",
+    "englishSource": "Cancel"
   },
   "alertsCategoriesPausedByMaster": {
-    "message": "Paused while Alerts are turned off.",
-    "englishSource": "(untranslated)"
+    "message": "アラートがオフの間は停止します。",
+    "englishSource": "Paused while Alerts are turned off."
   },
   "alertsClearConfirmBody": {
-    "message": "This removes every alert from your inbox history.",
-    "englishSource": "(untranslated)"
+    "message": "受信トレイのアラート履歴がすべて削除されます。",
+    "englishSource": "This removes every alert from your inbox history."
   },
   "alertsClearConfirmCta": {
-    "message": "Clear Inbox",
-    "englishSource": "(untranslated)"
+    "message": "受信トレイを空にする",
+    "englishSource": "Clear Inbox"
   },
   "alertsClearConfirmTitle": {
-    "message": "Clear all alerts?",
-    "englishSource": "(untranslated)"
+    "message": "すべてのアラートを削除しますか？",
+    "englishSource": "Clear all alerts?"
   },
   "alertsDeltaPctHint": {
-    "message": "$pct$ from current price",
-    "englishSource": "(untranslated)",
+    "message": "現在価格との差：$pct$",
+    "englishSource": "$pct$ from current price",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -15152,8 +15152,8 @@
     }
   },
   "alertsDeltaPtsHint": {
-    "message": "$pts$ pts from current probability",
-    "englishSource": "(untranslated)",
+    "message": "現在の確率との差：$pts$ポイント",
+    "englishSource": "$pts$ pts from current probability",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15161,12 +15161,12 @@
     }
   },
   "alertsEditRule": {
-    "message": "Edit",
-    "englishSource": "(untranslated)"
+    "message": "編集",
+    "englishSource": "Edit"
   },
   "alertsEngineCautionPositionDetailedBody": {
-    "message": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
-    "englishSource": "(untranslated)",
+    "message": "$coin$のマーク価格が清算価格まで$threshold$%以内に近づきました（現在の差は$distance$%）。",
+    "englishSource": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15180,8 +15180,8 @@
     }
   },
   "alertsEngineCautionPositionDetailedTitle": {
-    "message": "$coin$ position margin caution ($distance$% away)",
-    "englishSource": "(untranslated)",
+    "message": "$coin$ポジションの証拠金に注意（清算まで$distance$%）",
+    "englishSource": "$coin$ position margin caution ($distance$% away)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15192,24 +15192,24 @@
     }
   },
   "alertsEngineCautionPositionRedactedBody": {
-    "message": "A leveraged position is approaching its margin threshold.",
-    "englishSource": "(untranslated)"
+    "message": "レバレッジをかけたポジションが証拠金のしきい値に近づいています。",
+    "englishSource": "A leveraged position is approaching its margin threshold."
   },
   "alertsEngineCautionPositionTitle": {
-    "message": "Position health alert",
-    "englishSource": "(untranslated)"
+    "message": "ポジションの健全性アラート",
+    "englishSource": "Position health alert"
   },
   "alertsEngineFillBatchRedactedBody": {
-    "message": "Multiple orders filled.",
-    "englishSource": "(untranslated)"
+    "message": "複数の注文が約定しました。",
+    "englishSource": "Multiple orders filled."
   },
   "alertsEngineFillRedactedTitle": {
     "message": "Bread",
-    "englishSource": "(untranslated)"
+    "englishSource": "Bread"
   },
   "alertsEngineFillSingleDetailedTitle": {
-    "message": "$asset$ order filled",
-    "englishSource": "(untranslated)",
+    "message": "$asset$の注文が約定しました",
+    "englishSource": "$asset$ order filled",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -15217,12 +15217,12 @@
     }
   },
   "alertsEngineFillSingleRedactedBody": {
-    "message": "An order was filled.",
-    "englishSource": "(untranslated)"
+    "message": "注文が約定しました。",
+    "englishSource": "An order was filled."
   },
   "alertsEnginePctMoveBody": {
-    "message": "$symbol$ is at $current$ USD ($pct$ 24h).",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$は現在$current$ USDです（24時間変動：$pct$）。",
+    "englishSource": "$symbol$ is at $current$ USD ($pct$ 24h).",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15236,8 +15236,8 @@
     }
   },
   "alertsEnginePctMoveTitle": {
-    "message": "$symbol$ moved $pct$ in 24h",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$は24時間で$pct$変動しました",
+    "englishSource": "$symbol$ moved $pct$ in 24h",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15248,8 +15248,8 @@
     }
   },
   "alertsEnginePerpsAboveTitle": {
-    "message": "$coin$-PERP crossed above $target$",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERPが$target$を上回りました",
+    "englishSource": "$coin$-PERP crossed above $target$",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15260,8 +15260,8 @@
     }
   },
   "alertsEnginePerpsBatchFillTitle": {
-    "message": "$count$ Perps orders filled",
-    "englishSource": "(untranslated)",
+    "message": "無期限先物の注文が$count$件約定しました",
+    "englishSource": "$count$ Perps orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15269,8 +15269,8 @@
     }
   },
   "alertsEnginePerpsBelowTitle": {
-    "message": "$coin$-PERP dropped below $target$",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERPが$target$を下回りました",
+    "englishSource": "$coin$-PERP dropped below $target$",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15281,8 +15281,8 @@
     }
   },
   "alertsEnginePerpsPctBody": {
-    "message": "$coin$-PERP is trading around $price$ USD ($pct$).",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERPは$price$ USD前後で取引されています（$pct$）。",
+    "englishSource": "$coin$-PERP is trading around $price$ USD ($pct$).",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15296,8 +15296,8 @@
     }
   },
   "alertsEnginePerpsPctTitle": {
-    "message": "$coin$-PERP moved $pct$ in 24h",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERPは24時間で$pct$変動しました",
+    "englishSource": "$coin$-PERP moved $pct$ in 24h",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15308,8 +15308,8 @@
     }
   },
   "alertsEnginePerpsPriceBody": {
-    "message": "$coin$-PERP mark price is $price$ USD.",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERPのマーク価格は$price$ USDです。",
+    "englishSource": "$coin$-PERP mark price is $price$ USD.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15320,8 +15320,8 @@
     }
   },
   "alertsEnginePredictionBody": {
-    "message": "$label$: $side$ is now $pct$%.",
-    "englishSource": "(untranslated)",
+    "message": "$label$：$side$の確率が$pct$%になりました。",
+    "englishSource": "$label$: $side$ is now $pct$%.",
     "placeholders": {
       "label": {
         "content": "$1"
@@ -15335,8 +15335,8 @@
     }
   },
   "alertsEnginePredictionTitle": {
-    "message": "$side$ odds crossed $pct$%",
-    "englishSource": "(untranslated)",
+    "message": "$side$の確率が$pct$%を通過しました",
+    "englishSource": "$side$ odds crossed $pct$%",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -15347,8 +15347,8 @@
     }
   },
   "alertsEnginePredictionsBatchFillTitle": {
-    "message": "$count$ Prediction orders filled",
-    "englishSource": "(untranslated)",
+    "message": "予測市場の注文が$count$件約定しました",
+    "englishSource": "$count$ Prediction orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15356,8 +15356,8 @@
     }
   },
   "alertsEnginePriceAboveTitle": {
-    "message": "$symbol$ crossed above $target$",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$が$target$を上回りました",
+    "englishSource": "$symbol$ crossed above $target$",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15368,8 +15368,8 @@
     }
   },
   "alertsEnginePriceBelowTitle": {
-    "message": "$symbol$ dropped below $target$",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$が$target$を下回りました",
+    "englishSource": "$symbol$ dropped below $target$",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15380,8 +15380,8 @@
     }
   },
   "alertsEnginePriceBody": {
-    "message": "$symbol$ is now $current$ (target $target$ USD).",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$は現在$current$です（目標：$target$ USD）。",
+    "englishSource": "$symbol$ is now $current$ (target $target$ USD).",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15395,36 +15395,36 @@
     }
   },
   "alertsEngineRedactedMarketBody": {
-    "message": "A market price alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "市場価格のアラートが発動しました。",
+    "englishSource": "A market price alert triggered."
   },
   "alertsEngineRedactedMoveBody": {
-    "message": "A 24h market move alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "24時間の市場変動アラートが発動しました。",
+    "englishSource": "A 24h market move alert triggered."
   },
   "alertsEngineRedactedPredictionBody": {
-    "message": "A prediction market odds alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "予測市場の確率アラートが発動しました。",
+    "englishSource": "A prediction market odds alert triggered."
   },
   "alertsEngineRedactedPriceBody": {
-    "message": "A price alert you set just triggered.",
-    "englishSource": "(untranslated)"
+    "message": "設定した価格アラートが発動しました。",
+    "englishSource": "A price alert you set just triggered."
   },
   "alertsEngineRedactedTitle": {
-    "message": "Bread Alert",
-    "englishSource": "(untranslated)"
+    "message": "Breadのアラート",
+    "englishSource": "Bread Alert"
   },
   "alertsEngineRedactedVolBody": {
-    "message": "A market volatility alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "市場の変動率アラートが発動しました。",
+    "englishSource": "A market volatility alert triggered."
   },
   "alertsEngineSettledDetailedBody": {
-    "message": "Tap to review settlement status.",
-    "englishSource": "(untranslated)"
+    "message": "タップして決済状況を確認してください。",
+    "englishSource": "Tap to review settlement status."
   },
   "alertsEngineSettledDetailedTitle": {
-    "message": "Outcome #$id$ settled",
-    "englishSource": "(untranslated)",
+    "message": "結果 #$id$ の決済が完了しました",
+    "englishSource": "Outcome #$id$ settled",
     "placeholders": {
       "id": {
         "content": "$1"
@@ -15432,16 +15432,16 @@
     }
   },
   "alertsEngineSettledRedactedBody": {
-    "message": "Open Bread to check your settled outcome.",
-    "englishSource": "(untranslated)"
+    "message": "Breadを開いて決済結果を確認してください。",
+    "englishSource": "Open Bread to check your settled outcome."
   },
   "alertsEngineSettledRedactedTitle": {
-    "message": "Prediction market settled",
-    "englishSource": "(untranslated)"
+    "message": "予測市場が決済されました",
+    "englishSource": "Prediction market settled"
   },
   "alertsEngineUrgentPositionDetailedBody": {
-    "message": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
-    "englishSource": "(untranslated)",
+    "message": "$coin$のマーク価格は清算価格まで$distance$%です（しきい値：$threshold$%）。証拠金を追加するか、ポジションを縮小してください。",
+    "englishSource": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15455,8 +15455,8 @@
     }
   },
   "alertsEngineUrgentPositionDetailedTitle": {
-    "message": "$coin$ liquidation danger ($distance$% away)",
-    "englishSource": "(untranslated)",
+    "message": "$coin$の清算リスク（清算まで$distance$%）",
+    "englishSource": "$coin$ liquidation danger ($distance$% away)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15467,28 +15467,28 @@
     }
   },
   "alertsEngineUrgentPositionRedactedBody": {
-    "message": "A leveraged position needs immediate margin review.",
-    "englishSource": "(untranslated)"
+    "message": "レバレッジをかけたポジションの証拠金を至急確認してください。",
+    "englishSource": "A leveraged position needs immediate margin review."
   },
   "alertsEngineUrgentPositionTitle": {
-    "message": "Urgent position alert",
-    "englishSource": "(untranslated)"
+    "message": "緊急ポジション通知",
+    "englishSource": "Urgent position alert"
   },
   "alertsInboxFilteredEmptyDesc": {
-    "message": "Try switching categories or view all alerts.",
-    "englishSource": "(untranslated)"
+    "message": "カテゴリを切り替えるか、すべてのアラートを表示してください。",
+    "englishSource": "Try switching categories or view all alerts."
   },
   "alertsInboxFilteredEmptyTitle": {
-    "message": "No matching alerts",
-    "englishSource": "(untranslated)"
+    "message": "一致するアラートがありません",
+    "englishSource": "No matching alerts"
   },
   "alertsPredictionSideAria": {
-    "message": "Prediction outcome side",
-    "englishSource": "(untranslated)"
+    "message": "予測結果の選択肢",
+    "englishSource": "Prediction outcome side"
   },
   "alertsPresetMinusPts": {
-    "message": "-$pts$ pts",
-    "englishSource": "(untranslated)",
+    "message": "-$pts$ポイント",
+    "englishSource": "-$pts$ pts",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15496,8 +15496,8 @@
     }
   },
   "alertsPresetPlusPts": {
-    "message": "+$pts$ pts",
-    "englishSource": "(untranslated)",
+    "message": "+$pts$ポイント",
+    "englishSource": "+$pts$ pts",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15505,15 +15505,23 @@
     }
   },
   "alertsShowAllFilter": {
-    "message": "Show all",
-    "englishSource": "(untranslated)"
+    "message": "すべて表示",
+    "englishSource": "Show all"
   },
   "alertsUnsnooze": {
-    "message": "Unsnooze",
-    "englishSource": "(untranslated)"
+    "message": "一時ミュートを解除",
+    "englishSource": "Unsnooze"
   },
   "alertsSaveChangesCta": {
-    "message": "Save Changes",
-    "englishSource": "(untranslated)"
+    "message": "変更を保存",
+    "englishSource": "Save Changes"
+  },
+  "alertsTestPushAccepted": {
+    "message": "プッシュ通知プロバイダーがテストアラートを受け付けました。",
+    "englishSource": "The push provider accepted the test alert."
+  },
+  "alertsTestPushFailed": {
+    "message": "プッシュ通知プロバイダーがテストアラートを受け付けられませんでした。",
+    "englishSource": "The push provider could not accept the test alert."
   }
 }

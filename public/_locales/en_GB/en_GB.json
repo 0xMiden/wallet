@@ -3202,9 +3202,9 @@
   "alertsTargetPricePlaceholder": "e.g. 100000",
   "alertsTargetProbabilityLabel": "Target probability (%)",
   "alertsTargetProbabilityPlaceholder": "e.g. 65",
-  "alertsTestDetailedBody": "Your local and push notification pipeline is active.",
+  "alertsTestDetailedBody": "This is a local test alert.",
   "alertsTestDetailedTitle": "Bread Test Notification",
-  "alertsTestFeedbackSent": "Test notification dispatched.",
+  "alertsTestFeedbackSent": "Test alert added to your inbox.",
   "alertsTestFeedbackSuppressed": "Alerts are currently paused or muted.",
   "alertsTestRedactedBody": "Open Bread to verify notification settings.",
   "alertsTestRedactedTitle": "Bread Wallet Alert",
@@ -3270,5 +3270,7 @@
   "alertsPresetPlusPts": "+$pts$ pts",
   "alertsShowAllFilter": "Show all",
   "alertsUnsnooze": "Unsnooze",
-  "alertsSaveChangesCta": "Save Changes"
+  "alertsSaveChangesCta": "Save Changes",
+  "alertsTestPushAccepted": "The push provider accepted the test alert.",
+  "alertsTestPushFailed": "The push provider could not accept the test alert."
 }

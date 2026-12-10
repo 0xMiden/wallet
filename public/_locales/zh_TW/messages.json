@@ -14390,32 +14390,32 @@
     "englishSource": "Your positions"
   },
   "alertsActionAddMargin": {
-    "message": "Add Margin",
-    "englishSource": "(untranslated)"
+    "message": "追加保證金",
+    "englishSource": "Add Margin"
   },
   "alertsActionReview": {
-    "message": "Review",
-    "englishSource": "(untranslated)"
+    "message": "評論",
+    "englishSource": "Review"
   },
   "alertsActionTrade": {
-    "message": "Trade",
-    "englishSource": "(untranslated)"
+    "message": "交易",
+    "englishSource": "Trade"
   },
   "alertsActionViewMarket": {
-    "message": "View Market",
-    "englishSource": "(untranslated)"
+    "message": "查看市場",
+    "englishSource": "View Market"
   },
   "alertsAddRuleCta": {
-    "message": "Add Alert",
-    "englishSource": "(untranslated)"
+    "message": "新增提醒",
+    "englishSource": "Add Alert"
   },
   "alertsBellMutedAria": {
-    "message": "Alerts (Muted)",
-    "englishSource": "(untranslated)"
+    "message": "提醒（已靜音）",
+    "englishSource": "Alerts (Muted)"
   },
   "alertsBellUnreadAria": {
-    "message": "Alerts ($count$ unread)",
-    "englishSource": "(untranslated)",
+    "message": "提醒（$count$ 則未讀）",
+    "englishSource": "Alerts ($count$ unread)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14423,64 +14423,64 @@
     }
   },
   "alertsBridgeSettlementRuleTitle": {
-    "message": "Bridge Settlement Update",
-    "englishSource": "(untranslated)"
+    "message": "跨鏈轉帳結算更新",
+    "englishSource": "Bridge Settlement Update"
   },
   "alertsBurnerWatchDesc": {
-    "message": "Monitor open perps and prediction positions when the app is closed.",
-    "englishSource": "(untranslated)"
+    "message": "應用程式關閉時仍可監控未平倉的永續合約和預測市場倉位。",
+    "englishSource": "Monitor open perps and prediction positions when the app is closed."
   },
   "alertsBurnerWatchTitle": {
-    "message": "Watch Trading Accounts",
-    "englishSource": "(untranslated)"
+    "message": "監控交易帳戶",
+    "englishSource": "Watch Trading Accounts"
   },
   "alertsCategoriesSectionTitle": {
-    "message": "Alert Categories",
-    "englishSource": "(untranslated)"
+    "message": "提醒類別",
+    "englishSource": "Alert Categories"
   },
   "alertsCategoryPerps": {
-    "message": "Perps",
-    "englishSource": "(untranslated)"
+    "message": "永續",
+    "englishSource": "Perps"
   },
   "alertsCategoryPredictions": {
-    "message": "Predictions",
-    "englishSource": "(untranslated)"
+    "message": "預測市場",
+    "englishSource": "Predictions"
   },
   "alertsCategoryPrices": {
-    "message": "Prices",
-    "englishSource": "(untranslated)"
+    "message": "價格",
+    "englishSource": "Prices"
   },
   "alertsCategoryWallet": {
-    "message": "Wallet",
-    "englishSource": "(untranslated)"
+    "message": "錢包",
+    "englishSource": "Wallet"
   },
   "alertsChartTargetTag": {
-    "message": "Alert",
-    "englishSource": "(untranslated)"
+    "message": "警示",
+    "englishSource": "Alert"
   },
   "alertsClearInbox": {
-    "message": "Clear all",
-    "englishSource": "(untranslated)"
+    "message": "全部清除",
+    "englishSource": "Clear all"
   },
   "alertsCreateCta": {
-    "message": "Create Alert",
-    "englishSource": "(untranslated)"
+    "message": "建立提醒",
+    "englishSource": "Create Alert"
   },
   "alertsCreateRuleCta": {
-    "message": "Create Alert",
-    "englishSource": "(untranslated)"
+    "message": "建立提醒",
+    "englishSource": "Create Alert"
   },
   "alertsCrossMarginCloseCta": {
-    "message": "Reduce or Close Position",
-    "englishSource": "(untranslated)"
+    "message": "減倉或平倉",
+    "englishSource": "Reduce or Close Position"
   },
   "alertsCrossMarginDepositCta": {
-    "message": "Deposit Collateral",
-    "englishSource": "(untranslated)"
+    "message": "存入抵押品",
+    "englishSource": "Deposit Collateral"
   },
   "alertsCrossMarginRescueBody": {
-    "message": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
-    "englishSource": "(untranslated)",
+    "message": "您的 $coin$-USD 倉位使用全倉保證金，共用帳戶抵押品。請補充抵押品或降低曝險。",
+    "englishSource": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -14488,12 +14488,12 @@
     }
   },
   "alertsCrossMarginRescueNoticeTitle": {
-    "message": "Cross-Margin Protection",
-    "englishSource": "(untranslated)"
+    "message": "全倉保證金保護",
+    "englishSource": "Cross-Margin Protection"
   },
   "alertsCrossMarginRescueTitle": {
-    "message": "$coin$-USD Margin Rescue",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-USD 保證金補救措施",
+    "englishSource": "$coin$-USD Margin Rescue",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -14501,12 +14501,12 @@
     }
   },
   "alertsCrossMarginTpSlCta": {
-    "message": "Edit Take Profit / Stop Loss",
-    "englishSource": "(untranslated)"
+    "message": "編輯停利／停損",
+    "englishSource": "Edit Take Profit / Stop Loss"
   },
   "alertsCurrentOddsLabel": {
-    "message": "Current $side$ probability",
-    "englishSource": "(untranslated)",
+    "message": "目前 $side$ 的機率",
+    "englishSource": "Current $side$ probability",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -14514,20 +14514,20 @@
     }
   },
   "alertsCurrentPriceLabel": {
-    "message": "Current price",
-    "englishSource": "(untranslated)"
+    "message": "目前價格",
+    "englishSource": "Current price"
   },
   "alertsDelete": {
-    "message": "Delete",
-    "englishSource": "(untranslated)"
+    "message": "刪除",
+    "englishSource": "Delete"
   },
   "alertsDeleteRuleAria": {
-    "message": "Delete alert rule",
-    "englishSource": "(untranslated)"
+    "message": "刪除提醒規則",
+    "englishSource": "Delete alert rule"
   },
   "alertsDetailBellActiveAria": {
-    "message": "Manage alerts ($count$ active)",
-    "englishSource": "(untranslated)",
+    "message": "管理提醒（$count$ 則生效）",
+    "englishSource": "Manage alerts ($count$ active)",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14535,96 +14535,96 @@
     }
   },
   "alertsDetailBellAria": {
-    "message": "Set alert",
-    "englishSource": "(untranslated)"
+    "message": "設定提醒",
+    "englishSource": "Set alert"
   },
   "alertsDirectionAbove": {
-    "message": "Crosses above",
-    "englishSource": "(untranslated)"
+    "message": "向上突破",
+    "englishSource": "Crosses above"
   },
   "alertsDirectionAboveShort": {
-    "message": "above",
-    "englishSource": "(untranslated)"
+    "message": "高於",
+    "englishSource": "above"
   },
   "alertsDirectionAria": {
-    "message": "Trigger direction",
-    "englishSource": "(untranslated)"
+    "message": "觸發方向",
+    "englishSource": "Trigger direction"
   },
   "alertsDirectionBelow": {
-    "message": "Crosses below",
-    "englishSource": "(untranslated)"
+    "message": "向下跌破",
+    "englishSource": "Crosses below"
   },
   "alertsDirectionBelowShort": {
-    "message": "below",
-    "englishSource": "(untranslated)"
+    "message": "低於",
+    "englishSource": "below"
   },
   "alertsDismiss": {
-    "message": "Dismiss",
-    "englishSource": "(untranslated)"
+    "message": "關閉",
+    "englishSource": "Dismiss"
   },
   "alertsDone": {
-    "message": "Done",
-    "englishSource": "(untranslated)"
+    "message": "完成",
+    "englishSource": "Done"
   },
   "alertsEnableOsNotifications": {
-    "message": "Enable Notifications",
-    "englishSource": "(untranslated)"
+    "message": "啟用通知",
+    "englishSource": "Enable Notifications"
   },
   "alertsExistingForTarget": {
-    "message": "Alerts on this asset",
-    "englishSource": "(untranslated)"
+    "message": "此資產的提醒",
+    "englishSource": "Alerts on this asset"
   },
   "alertsFilterAll": {
-    "message": "All",
-    "englishSource": "(untranslated)"
+    "message": "全部",
+    "englishSource": "All"
   },
   "alertsFocus1h": {
     "message": "1h",
-    "englishSource": "(untranslated)"
+    "englishSource": "1h"
   },
   "alertsFocus24h": {
-    "message": "24h",
-    "englishSource": "(untranslated)"
+    "message": "24 小時",
+    "englishSource": "24h"
   },
   "alertsFocus4h": {
     "message": "4h",
-    "englishSource": "(untranslated)"
+    "englishSource": "4h"
   },
   "alertsFocus8h": {
-    "message": "8h",
-    "englishSource": "(untranslated)"
+    "message": "8 小時",
+    "englishSource": "8h"
   },
   "alertsFocusMuteLabel": {
-    "message": "Focus Mute",
-    "englishSource": "(untranslated)"
+    "message": "專注靜音",
+    "englishSource": "Focus Mute"
   },
   "alertsFocusMutedBannerBody": {
-    "message": "Alert sound and banner notifications are paused.",
-    "englishSource": "(untranslated)"
+    "message": "提醒音效和橫幅通知已暫停。",
+    "englishSource": "Alert sound and banner notifications are paused."
   },
   "alertsFocusMutedBannerTitle": {
-    "message": "Focus Mute active",
-    "englishSource": "(untranslated)"
+    "message": "專注靜音已開啟",
+    "englishSource": "Focus Mute active"
   },
   "alertsFocusOff": {
-    "message": "Off",
-    "englishSource": "(untranslated)"
+    "message": "關閉",
+    "englishSource": "Off"
   },
   "alertsInboxAllRead": {
-    "message": "All caught up",
-    "englishSource": "(untranslated)"
+    "message": "沒有未讀提醒",
+    "englishSource": "All caught up"
   },
   "alertsInboxEmptyDesc": {
-    "message": "Price targets, margin warnings, and wallet updates will appear here.",
-    "englishSource": "(untranslated)"
+    "message": "目標價格、保證金預警和錢包更新會顯示在這裡。",
+    "englishSource": "Price targets, margin warnings, and wallet updates will appear here."
   },
   "alertsInboxEmptyTitle": {
-    "message": "No alerts yet",
-    "englishSource": "(untranslated)"
+    "message": "目前沒有提醒",
+    "englishSource": "No alerts yet"
   },
   "alertsInboxUnreadCount": {
-    "message": "$count$ unread",
-    "englishSource": "(untranslated)",
+    "message": "$count$ 則未讀",
+    "englishSource": "$count$ unread",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -14632,8 +14632,8 @@
     }
   },
   "alertsMarginGuardrailTitle": {
-    "message": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
-    "englishSource": "(untranslated)",
+    "message": "保證金風險門檻（低於 $caution$% 時預警，低於 $urgent$% 時緊急提醒）",
+    "englishSource": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
     "placeholders": {
       "caution": {
         "content": "$1"
@@ -14644,20 +14644,20 @@
     }
   },
   "alertsMarkAllRead": {
-    "message": "Mark all read",
-    "englishSource": "(untranslated)"
+    "message": "全部標記為已讀",
+    "englishSource": "Mark all read"
   },
   "alertsMasterToggleDesc": {
-    "message": "Evaluate price, position, and wallet rules.",
-    "englishSource": "(untranslated)"
+    "message": "檢查價格、倉位和錢包規則。",
+    "englishSource": "Evaluate price, position, and wallet rules."
   },
   "alertsMasterToggleTitle": {
-    "message": "Enable Alerts",
-    "englishSource": "(untranslated)"
+    "message": "啟用提醒",
+    "englishSource": "Enable Alerts"
   },
   "alertsMismatchBody": {
-    "message": "This notification was triggered for $account$. Switch accounts to view its full details.",
-    "englishSource": "(untranslated)",
+    "message": "此通知是為 $account$ 觸發的。請切換帳戶以查看完整詳細資訊。",
+    "englishSource": "This notification was triggered for $account$. Switch accounts to view its full details.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -14665,8 +14665,8 @@
     }
   },
   "alertsMismatchTitle": {
-    "message": "Alert belongs to $account$",
-    "englishSource": "(untranslated)",
+    "message": "此提醒屬於 $account$",
+    "englishSource": "Alert belongs to $account$",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -14674,44 +14674,44 @@
     }
   },
   "alertsModePctMove": {
-    "message": "24h % Move",
-    "englishSource": "(untranslated)"
+    "message": "24 小時漲跌幅",
+    "englishSource": "24h % Move"
   },
   "alertsModePriceTarget": {
-    "message": "Price Target",
-    "englishSource": "(untranslated)"
+    "message": "目標價格",
+    "englishSource": "Price Target"
   },
   "alertsNoteTagWakeupDesc": {
-    "message": "Privacy-preserving incoming note wakeups (14-bit prefix).",
-    "englishSource": "(untranslated)"
+    "message": "保護隱私的入帳 Note 喚醒通知（14 位元前綴）。",
+    "englishSource": "Privacy-preserving incoming note wakeups (14-bit prefix)."
   },
   "alertsNoteTagWakeupTitle": {
-    "message": "Note Wakeup Push",
-    "englishSource": "(untranslated)"
+    "message": "Note 喚醒推播",
+    "englishSource": "Note Wakeup Push"
   },
   "alertsNoteWakeupRuleTitle": {
-    "message": "Incoming Note Wakeup",
-    "englishSource": "(untranslated)"
+    "message": "入帳 Note 喚醒通知",
+    "englishSource": "Incoming Note Wakeup"
   },
   "alertsOsPermissionLabel": {
-    "message": "System permission",
-    "englishSource": "(untranslated)"
+    "message": "系統權限",
+    "englishSource": "System permission"
   },
   "alertsPctDirectionDown": {
-    "message": "Drop",
-    "englishSource": "(untranslated)"
+    "message": "下跌",
+    "englishSource": "Drop"
   },
   "alertsPctDirectionEither": {
-    "message": "Either way",
-    "englishSource": "(untranslated)"
+    "message": "上漲或下跌",
+    "englishSource": "Either way"
   },
   "alertsPctDirectionUp": {
-    "message": "Surge",
-    "englishSource": "(untranslated)"
+    "message": "上漲",
+    "englishSource": "Surge"
   },
   "alertsPctDownLabel": {
-    "message": "down $pct$% (24h)",
-    "englishSource": "(untranslated)",
+    "message": "下跌 $pct$%（24 小時）",
+    "englishSource": "down $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14719,8 +14719,8 @@
     }
   },
   "alertsPctEitherLabel": {
-    "message": "moves $pct$% (24h)",
-    "englishSource": "(untranslated)",
+    "message": "變動 $pct$%（24 小時）",
+    "englishSource": "moves $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14728,16 +14728,16 @@
     }
   },
   "alertsPctThresholdLabel": {
-    "message": "24h change threshold (%)",
-    "englishSource": "(untranslated)"
+    "message": "24 小時變動門檻（%）",
+    "englishSource": "24h change threshold (%)"
   },
   "alertsPctThresholdPlaceholder": {
-    "message": "e.g. 5",
-    "englishSource": "(untranslated)"
+    "message": "例如 5",
+    "englishSource": "e.g. 5"
   },
   "alertsPctUpLabel": {
-    "message": "up $pct$% (24h)",
-    "englishSource": "(untranslated)",
+    "message": "上漲 $pct$%（24 小時）",
+    "englishSource": "up $pct$% (24h)",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -14745,112 +14745,112 @@
     }
   },
   "alertsPermDenied": {
-    "message": "Blocked",
-    "englishSource": "(untranslated)"
+    "message": "已封鎖",
+    "englishSource": "Blocked"
   },
   "alertsPermGranted": {
-    "message": "Allowed",
-    "englishSource": "(untranslated)"
+    "message": "已允許",
+    "englishSource": "Allowed"
   },
   "alertsPermissionDeniedInlineBody": {
-    "message": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox.",
-    "englishSource": "(untranslated)"
+    "message": "系統通知已遭封鎖。您的規則仍會觸發，提醒將顯示在應用程式內的提醒收件匣中。",
+    "englishSource": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox."
   },
   "alertsPermissionDeniedSettingsBody": {
-    "message": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts.",
-    "englishSource": "(untranslated)"
+    "message": "在裝置或瀏覽器設定中允許 Bread 通知，即可接收鎖定畫面提醒。",
+    "englishSource": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts."
   },
   "alertsPermissionDeniedTitle": {
-    "message": "OS Notifications Blocked",
-    "englishSource": "(untranslated)"
+    "message": "系統通知已遭封鎖",
+    "englishSource": "OS Notifications Blocked"
   },
   "alertsPermissionPrimerBody": {
-    "message": "Allow system notifications so Bread can alert you even when minimized or locked.",
-    "englishSource": "(untranslated)"
+    "message": "允許系統通知後，即使 Bread 已最小化或裝置已鎖定，也能向您傳送提醒。",
+    "englishSource": "Allow system notifications so Bread can alert you even when minimized or locked."
   },
   "alertsPermPrompt": {
-    "message": "Not asked",
-    "englishSource": "(untranslated)"
+    "message": "尚未要求",
+    "englishSource": "Not asked"
   },
   "alertsPermUnsupported": {
-    "message": "In-app only",
-    "englishSource": "(untranslated)"
+    "message": "僅限應用程式內",
+    "englishSource": "In-app only"
   },
   "alertsPerpsFillsRuleTitle": {
-    "message": "Perps Order Fills",
-    "englishSource": "(untranslated)"
+    "message": "永續合約訂單成交",
+    "englishSource": "Perps Order Fills"
   },
   "alertsPickAssetEmpty": {
-    "message": "No matching tokens or markets found.",
-    "englishSource": "(untranslated)"
+    "message": "找不到符合的代幣或市場。",
+    "englishSource": "No matching tokens or markets found."
   },
   "alertsPickAssetSearchPlaceholder": {
-    "message": "Search tokens, perps, or predictions",
-    "englishSource": "(untranslated)"
+    "message": "搜尋代幣、永續合約或預測市場",
+    "englishSource": "Search tokens, perps, or predictions"
   },
   "alertsPickAssetTitle": {
-    "message": "Choose Asset",
-    "englishSource": "(untranslated)"
+    "message": "選擇資產",
+    "englishSource": "Choose Asset"
   },
   "alertsPredictionFillsRuleTitle": {
-    "message": "Prediction Order Fills",
-    "englishSource": "(untranslated)"
+    "message": "預測市場訂單成交",
+    "englishSource": "Prediction Order Fills"
   },
   "alertsPredictionSettlementRuleTitle": {
-    "message": "Prediction Settlements",
-    "englishSource": "(untranslated)"
+    "message": "預測市場結算",
+    "englishSource": "Prediction Settlements"
   },
   "alertsPreviewLockscreenBadge": {
-    "message": "Lockscreen Preview",
-    "englishSource": "(untranslated)"
+    "message": "鎖定畫面預覽",
+    "englishSource": "Lockscreen Preview"
   },
   "alertsPreviewRedactedBody": {
-    "message": "Open Bread to review details privately.",
-    "englishSource": "(untranslated)"
+    "message": "開啟 Bread 私下查看詳細資訊。",
+    "englishSource": "Open Bread to review details privately."
   },
   "alertsPreviewRedactedTitle": {
-    "message": "Bread Wallet Alert",
-    "englishSource": "(untranslated)"
+    "message": "Bread 錢包提醒",
+    "englishSource": "Bread Wallet Alert"
   },
   "alertsPreviewRichBody": {
-    "message": "Public price alert — balances and positions stay end-to-end encrypted.",
-    "englishSource": "(untranslated)"
+    "message": "公開價格提醒。餘額與倉位仍採用端對端加密。",
+    "englishSource": "Public price alert — balances and positions stay end-to-end encrypted."
   },
   "alertsPreviewRichTitle": {
-    "message": "BTC crossed target price",
-    "englishSource": "(untranslated)"
+    "message": "BTC 越過目標價格",
+    "englishSource": "BTC crossed target price"
   },
   "alertsPreviewTimestampNow": {
-    "message": "now",
-    "englishSource": "(untranslated)"
+    "message": "剛剛",
+    "englishSource": "now"
   },
   "alertsPrivacyPrivateDesc": {
-    "message": "Hide amounts, positions, and market names on the lock screen.",
-    "englishSource": "(untranslated)"
+    "message": "在鎖定畫面上隱藏金額、倉位和市場名稱。",
+    "englishSource": "Hide amounts, positions, and market names on the lock screen."
   },
   "alertsPrivacyPrivateTitle": {
-    "message": "Private",
-    "englishSource": "(untranslated)"
+    "message": "私人",
+    "englishSource": "Private"
   },
   "alertsPrivacyRichDesc": {
-    "message": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE.",
-    "englishSource": "(untranslated)"
+    "message": "在鎖定畫面上顯示公開行情價格。餘額、倉位和 Notes 保持私密，並採用端對端加密。",
+    "englishSource": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE."
   },
   "alertsPrivacyRichTitle": {
-    "message": "Rich Preview",
-    "englishSource": "(untranslated)"
+    "message": "詳細預覽",
+    "englishSource": "Rich Preview"
   },
   "alertsPrivacySectionSubtitle": {
-    "message": "Control how alerts appear while your device is locked",
-    "englishSource": "(untranslated)"
+    "message": "設定裝置鎖定時提醒的顯示方式",
+    "englishSource": "Control how alerts appear while your device is locked"
   },
   "alertsPrivacySectionTitle": {
-    "message": "Lockscreen Privacy",
-    "englishSource": "(untranslated)"
+    "message": "鎖定畫面隱私",
+    "englishSource": "Lockscreen Privacy"
   },
   "alertsQuickTitleOdds": {
-    "message": "Alert when $side$ hits",
-    "englishSource": "(untranslated)",
+    "message": "$side$ 達到目標時提醒",
+    "englishSource": "Alert when $side$ hits",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -14858,8 +14858,8 @@
     }
   },
   "alertsQuickTitlePrice": {
-    "message": "$asset$ Price Alert",
-    "englishSource": "(untranslated)",
+    "message": "$asset$ 價格提醒",
+    "englishSource": "$asset$ Price Alert",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -14867,72 +14867,72 @@
     }
   },
   "alertsQuietAllowUrgentDesc": {
-    "message": "Liquidation risk alerts still break through during quiet hours.",
-    "englishSource": "(untranslated)"
+    "message": "即使在勿擾時段，您仍會收到強平風險提醒。",
+    "englishSource": "Liquidation risk alerts still break through during quiet hours."
   },
   "alertsQuietAllowUrgentTitle": {
-    "message": "Allow Urgent Alerts",
-    "englishSource": "(untranslated)"
+    "message": "允許緊急提醒",
+    "englishSource": "Allow Urgent Alerts"
   },
   "alertsQuietEndLabel": {
-    "message": "End",
-    "englishSource": "(untranslated)"
+    "message": "結束",
+    "englishSource": "End"
   },
   "alertsQuietHoursSectionTitle": {
-    "message": "Quiet Hours",
-    "englishSource": "(untranslated)"
+    "message": "勿擾時段",
+    "englishSource": "Quiet Hours"
   },
   "alertsQuietHoursToggleDesc": {
-    "message": "Silence non-urgent alerts during scheduled hours.",
-    "englishSource": "(untranslated)"
+    "message": "在設定時段內將非緊急提醒靜音。",
+    "englishSource": "Silence non-urgent alerts during scheduled hours."
   },
   "alertsQuietHoursToggleTitle": {
-    "message": "Enable Quiet Hours",
-    "englishSource": "(untranslated)"
+    "message": "啟用勿擾時段",
+    "englishSource": "Enable Quiet Hours"
   },
   "alertsQuietStartLabel": {
-    "message": "Start",
-    "englishSource": "(untranslated)"
+    "message": "開始",
+    "englishSource": "Start"
   },
   "alertsRemoteBadge": {
-    "message": "Push",
-    "englishSource": "(untranslated)"
+    "message": "推播",
+    "englishSource": "Push"
   },
   "alertsRemotePushSectionSubtitle": {
-    "message": "Zero-egress unless explicitly opted in",
-    "englishSource": "(untranslated)"
+    "message": "僅在您明確選擇啟用後才會傳送資料",
+    "englishSource": "Zero-egress unless explicitly opted in"
   },
   "alertsRemotePushSectionTitle": {
-    "message": "Background Push Relay",
-    "englishSource": "(untranslated)"
+    "message": "背景推播通知",
+    "englishSource": "Background Push Relay"
   },
   "alertsRemotePushToggleDesc": {
-    "message": "Sync price rules and receive end-to-end encrypted wakeup pushes.",
-    "englishSource": "(untranslated)"
+    "message": "同步價格規則，並接收端對端加密的喚醒推播。",
+    "englishSource": "Sync price rules and receive end-to-end encrypted wakeup pushes."
   },
   "alertsRemotePushToggleTitle": {
-    "message": "Enable E2EE Push Notifications",
-    "englishSource": "(untranslated)"
+    "message": "啟用端對端加密推播",
+    "englishSource": "Enable E2EE Push Notifications"
   },
   "alertsRemotePushUnavailableDesc": {
-    "message": "Push relay service is not configured for this build. Local alerts remain active.",
-    "englishSource": "(untranslated)"
+    "message": "此版本未設定推播服務。本機提醒仍可使用。",
+    "englishSource": "Push relay service is not configured for this build. Local alerts remain active."
   },
   "alertsRepeatHint": {
-    "message": "Re-arm automatically after a 0.5% move back across target.",
-    "englishSource": "(untranslated)"
+    "message": "當價格反向越過目標 0.5% 後，自動重新啟用提醒。",
+    "englishSource": "Re-arm automatically after a 0.5% move back across target."
   },
   "alertsRepeatLabel": {
-    "message": "Repeat Alert",
-    "englishSource": "(untranslated)"
+    "message": "重複提醒",
+    "englishSource": "Repeat Alert"
   },
   "alertsResumeAlerts": {
-    "message": "Resume",
-    "englishSource": "(untranslated)"
+    "message": "恢復",
+    "englishSource": "Resume"
   },
   "alertsRulesActiveSummary": {
-    "message": "$active$ active of $total$",
-    "englishSource": "(untranslated)",
+    "message": "共 $total$ 則，$active$ 則生效",
+    "englishSource": "$active$ active of $total$",
     "placeholders": {
       "active": {
         "content": "$1"
@@ -14943,124 +14943,124 @@
     }
   },
   "alertsRuleSavedTitle": {
-    "message": "Alert Created",
-    "englishSource": "(untranslated)"
+    "message": "提醒已建立",
+    "englishSource": "Alert Created"
   },
   "alertsRulesEmptyDesc": {
-    "message": "Set targets on any token, perp market, or prediction outcome.",
-    "englishSource": "(untranslated)"
+    "message": "可為任意代幣、永續合約市場或預測結果設定目標。",
+    "englishSource": "Set targets on any token, perp market, or prediction outcome."
   },
   "alertsRulesEmptyTitle": {
-    "message": "No active rules",
-    "englishSource": "(untranslated)"
+    "message": "沒有生效的規則",
+    "englishSource": "No active rules"
   },
   "alertsRuleTypeAria": {
-    "message": "Alert rule type",
-    "englishSource": "(untranslated)"
+    "message": "提醒規則類型",
+    "englishSource": "Alert rule type"
   },
   "alertsSendTestCta": {
-    "message": "Send Test Notification",
-    "englishSource": "(untranslated)"
+    "message": "傳送測試通知",
+    "englishSource": "Send Test Notification"
   },
   "alertsSettingsTitle": {
-    "message": "Notifications",
-    "englishSource": "(untranslated)"
+    "message": "通知",
+    "englishSource": "Notifications"
   },
   "alertsSeverityCaution": {
-    "message": "Caution",
-    "englishSource": "(untranslated)"
+    "message": "注意",
+    "englishSource": "Caution"
   },
   "alertsSeverityUrgent": {
-    "message": "Urgent",
-    "englishSource": "(untranslated)"
+    "message": "緊急",
+    "englishSource": "Urgent"
   },
   "alertsSnooze24h": {
-    "message": "Snooze 24h",
-    "englishSource": "(untranslated)"
+    "message": "暫停 24 小時",
+    "englishSource": "Snooze 24h"
   },
   "alertsStatusActive": {
-    "message": "Active",
-    "englishSource": "(untranslated)"
+    "message": "已啟用",
+    "englishSource": "Active"
   },
   "alertsStatusExpired": {
-    "message": "Expired",
-    "englishSource": "(untranslated)"
+    "message": "已過期",
+    "englishSource": "Expired"
   },
   "alertsStatusPaused": {
-    "message": "Paused",
-    "englishSource": "(untranslated)"
+    "message": "已暫停",
+    "englishSource": "Paused"
   },
   "alertsStatusSnoozed": {
-    "message": "Snoozed",
-    "englishSource": "(untranslated)"
+    "message": "已延後",
+    "englishSource": "Snoozed"
   },
   "alertsStatusTriggered": {
-    "message": "Triggered",
-    "englishSource": "(untranslated)"
+    "message": "已觸發",
+    "englishSource": "Triggered"
   },
   "alertsSwitchAccount": {
-    "message": "Switch Account",
-    "englishSource": "(untranslated)"
+    "message": "切換帳戶",
+    "englishSource": "Switch Account"
   },
   "alertsTabInbox": {
-    "message": "Inbox",
-    "englishSource": "(untranslated)"
+    "message": "收件匣",
+    "englishSource": "Inbox"
   },
   "alertsTabRules": {
-    "message": "Rules",
-    "englishSource": "(untranslated)"
+    "message": "規則",
+    "englishSource": "Rules"
   },
   "alertsTabsAria": {
-    "message": "Alerts sections",
-    "englishSource": "(untranslated)"
+    "message": "提醒區段",
+    "englishSource": "Alerts sections"
   },
   "alertsTabSettings": {
-    "message": "Settings",
-    "englishSource": "(untranslated)"
+    "message": "設定",
+    "englishSource": "Settings"
   },
   "alertsTargetPriceLabel": {
-    "message": "Target price (USD)",
-    "englishSource": "(untranslated)"
+    "message": "目標價格（USD）",
+    "englishSource": "Target price (USD)"
   },
   "alertsTargetPricePlaceholder": {
-    "message": "e.g. 100000",
-    "englishSource": "(untranslated)"
+    "message": "例如 100000",
+    "englishSource": "e.g. 100000"
   },
   "alertsTargetProbabilityLabel": {
-    "message": "Target probability (%)",
-    "englishSource": "(untranslated)"
+    "message": "目標機率（%）",
+    "englishSource": "Target probability (%)"
   },
   "alertsTargetProbabilityPlaceholder": {
-    "message": "e.g. 65",
-    "englishSource": "(untranslated)"
+    "message": "例如 65",
+    "englishSource": "e.g. 65"
   },
   "alertsTestDetailedBody": {
-    "message": "Your local and push notification pipeline is active.",
-    "englishSource": "(untranslated)"
+    "message": "這是一則本機測試提醒。",
+    "englishSource": "This is a local test alert."
   },
   "alertsTestDetailedTitle": {
-    "message": "Bread Test Notification",
-    "englishSource": "(untranslated)"
+    "message": "Bread 測試通知",
+    "englishSource": "Bread Test Notification"
   },
   "alertsTestFeedbackSent": {
-    "message": "Test notification dispatched.",
-    "englishSource": "(untranslated)"
+    "message": "測試提醒已新增至您的收件匣。",
+    "englishSource": "Test alert added to your inbox."
   },
   "alertsTestFeedbackSuppressed": {
-    "message": "Alerts are currently paused or muted.",
-    "englishSource": "(untranslated)"
+    "message": "提醒目前已暫停或靜音。",
+    "englishSource": "Alerts are currently paused or muted."
   },
   "alertsTestRedactedBody": {
-    "message": "Open Bread to verify notification settings.",
-    "englishSource": "(untranslated)"
+    "message": "開啟 Bread 驗證通知設定。",
+    "englishSource": "Open Bread to verify notification settings."
   },
   "alertsTestRedactedTitle": {
-    "message": "Bread Wallet Alert",
-    "englishSource": "(untranslated)"
+    "message": "Bread 錢包提醒",
+    "englishSource": "Bread Wallet Alert"
   },
   "alertsTimeDaysAgo": {
-    "message": "$count$d ago",
-    "englishSource": "(untranslated)",
+    "message": "$count$ 天前",
+    "englishSource": "$count$d ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15068,8 +15068,8 @@
     }
   },
   "alertsTimeHoursAgo": {
-    "message": "$count$h ago",
-    "englishSource": "(untranslated)",
+    "message": "$count$ 小時前",
+    "englishSource": "$count$h ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15077,12 +15077,12 @@
     }
   },
   "alertsTimeJustNow": {
-    "message": "now",
-    "englishSource": "(untranslated)"
+    "message": "剛剛",
+    "englishSource": "now"
   },
   "alertsTimeMinutesAgo": {
-    "message": "$count$m ago",
-    "englishSource": "(untranslated)",
+    "message": "$count$ 分鐘前",
+    "englishSource": "$count$m ago",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15090,20 +15090,20 @@
     }
   },
   "alertsTitle": {
-    "message": "Alerts",
-    "englishSource": "(untranslated)"
+    "message": "提醒",
+    "englishSource": "Alerts"
   },
   "alertsToggleRuleAria": {
-    "message": "Toggle alert rule",
-    "englishSource": "(untranslated)"
+    "message": "切換提醒規則",
+    "englishSource": "Toggle alert rule"
   },
   "alertsUnreadDotAria": {
-    "message": "Unread alert",
-    "englishSource": "(untranslated)"
+    "message": "未讀提醒",
+    "englishSource": "Unread alert"
   },
   "alertsUnreadLabel": {
-    "message": "$count$ unread alerts",
-    "englishSource": "(untranslated)",
+    "message": "$count$ 則未讀提醒",
+    "englishSource": "$count$ unread alerts",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15111,40 +15111,40 @@
     }
   },
   "alertsValidationInvalidOdds": {
-    "message": "Enter a probability between 1% and 99%.",
-    "englishSource": "(untranslated)"
+    "message": "請輸入介於 1% 和 99% 之間的機率。",
+    "englishSource": "Enter a probability between 1% and 99%."
   },
   "alertsValidationInvalidPct": {
-    "message": "Enter a percentage between 0.5% and 500%.",
-    "englishSource": "(untranslated)"
+    "message": "請輸入介於 0.5% 和 500% 之間的百分比。",
+    "englishSource": "Enter a percentage between 0.5% and 500%."
   },
   "alertsValidationInvalidPrice": {
-    "message": "Enter a valid positive price.",
-    "englishSource": "(untranslated)"
+    "message": "請輸入有效的正數價格。",
+    "englishSource": "Enter a valid positive price."
   },
   "alertsCancel": {
-    "message": "Cancel",
-    "englishSource": "(untranslated)"
+    "message": "取消",
+    "englishSource": "Cancel"
   },
   "alertsCategoriesPausedByMaster": {
-    "message": "Paused while Alerts are turned off.",
-    "englishSource": "(untranslated)"
+    "message": "關閉提醒時暫停。",
+    "englishSource": "Paused while Alerts are turned off."
   },
   "alertsClearConfirmBody": {
-    "message": "This removes every alert from your inbox history.",
-    "englishSource": "(untranslated)"
+    "message": "此操作將清除收件匣歷史紀錄中的所有提醒。",
+    "englishSource": "This removes every alert from your inbox history."
   },
   "alertsClearConfirmCta": {
-    "message": "Clear Inbox",
-    "englishSource": "(untranslated)"
+    "message": "清空收件匣",
+    "englishSource": "Clear Inbox"
   },
   "alertsClearConfirmTitle": {
-    "message": "Clear all alerts?",
-    "englishSource": "(untranslated)"
+    "message": "清除所有提醒？",
+    "englishSource": "Clear all alerts?"
   },
   "alertsDeltaPctHint": {
-    "message": "$pct$ from current price",
-    "englishSource": "(untranslated)",
+    "message": "距目前價格 $pct$",
+    "englishSource": "$pct$ from current price",
     "placeholders": {
       "pct": {
         "content": "$1"
@@ -15152,8 +15152,8 @@
     }
   },
   "alertsDeltaPtsHint": {
-    "message": "$pts$ pts from current probability",
-    "englishSource": "(untranslated)",
+    "message": "距目前機率 $pts$ 個百分點",
+    "englishSource": "$pts$ pts from current probability",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15161,12 +15161,12 @@
     }
   },
   "alertsEditRule": {
-    "message": "Edit",
-    "englishSource": "(untranslated)"
+    "message": "編輯",
+    "englishSource": "Edit"
   },
   "alertsEngineCautionPositionDetailedBody": {
-    "message": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
-    "englishSource": "(untranslated)",
+    "message": "$coin$ 標記價格與強平價的差距已縮小至 $threshold$% 以內（相差 $distance$%）。",
+    "englishSource": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15180,8 +15180,8 @@
     }
   },
   "alertsEngineCautionPositionDetailedTitle": {
-    "message": "$coin$ position margin caution ($distance$% away)",
-    "englishSource": "(untranslated)",
+    "message": "$coin$ 倉位保證金預警（距強平價 $distance$%）",
+    "englishSource": "$coin$ position margin caution ($distance$% away)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15192,24 +15192,24 @@
     }
   },
   "alertsEngineCautionPositionRedactedBody": {
-    "message": "A leveraged position is approaching its margin threshold.",
-    "englishSource": "(untranslated)"
+    "message": "有槓桿倉位接近保證金門檻。",
+    "englishSource": "A leveraged position is approaching its margin threshold."
   },
   "alertsEngineCautionPositionTitle": {
-    "message": "Position health alert",
-    "englishSource": "(untranslated)"
+    "message": "倉位風險提醒",
+    "englishSource": "Position health alert"
   },
   "alertsEngineFillBatchRedactedBody": {
-    "message": "Multiple orders filled.",
-    "englishSource": "(untranslated)"
+    "message": "多筆訂單已成交。",
+    "englishSource": "Multiple orders filled."
   },
   "alertsEngineFillRedactedTitle": {
     "message": "Bread",
-    "englishSource": "(untranslated)"
+    "englishSource": "Bread"
   },
   "alertsEngineFillSingleDetailedTitle": {
-    "message": "$asset$ order filled",
-    "englishSource": "(untranslated)",
+    "message": "$asset$ 訂單已成交",
+    "englishSource": "$asset$ order filled",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -15217,12 +15217,12 @@
     }
   },
   "alertsEngineFillSingleRedactedBody": {
-    "message": "An order was filled.",
-    "englishSource": "(untranslated)"
+    "message": "有一筆訂單已成交。",
+    "englishSource": "An order was filled."
   },
   "alertsEnginePctMoveBody": {
-    "message": "$symbol$ is at $current$ USD ($pct$ 24h).",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$ 現價為 $current$ USD（24 小時變動 $pct$）。",
+    "englishSource": "$symbol$ is at $current$ USD ($pct$ 24h).",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15236,8 +15236,8 @@
     }
   },
   "alertsEnginePctMoveTitle": {
-    "message": "$symbol$ moved $pct$ in 24h",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$ 在 24 小時內變動 $pct$",
+    "englishSource": "$symbol$ moved $pct$ in 24h",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15248,8 +15248,8 @@
     }
   },
   "alertsEnginePerpsAboveTitle": {
-    "message": "$coin$-PERP crossed above $target$",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERP 突破 $target$",
+    "englishSource": "$coin$-PERP crossed above $target$",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15260,8 +15260,8 @@
     }
   },
   "alertsEnginePerpsBatchFillTitle": {
-    "message": "$count$ Perps orders filled",
-    "englishSource": "(untranslated)",
+    "message": "$count$ 筆永續合約訂單已成交",
+    "englishSource": "$count$ Perps orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15269,8 +15269,8 @@
     }
   },
   "alertsEnginePerpsBelowTitle": {
-    "message": "$coin$-PERP dropped below $target$",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERP 跌破 $target$",
+    "englishSource": "$coin$-PERP dropped below $target$",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15281,8 +15281,8 @@
     }
   },
   "alertsEnginePerpsPctBody": {
-    "message": "$coin$-PERP is trading around $price$ USD ($pct$).",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERP 交易價格約為 $price$ USD（$pct$）。",
+    "englishSource": "$coin$-PERP is trading around $price$ USD ($pct$).",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15296,8 +15296,8 @@
     }
   },
   "alertsEnginePerpsPctTitle": {
-    "message": "$coin$-PERP moved $pct$ in 24h",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERP 在 24 小時內變動 $pct$",
+    "englishSource": "$coin$-PERP moved $pct$ in 24h",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15308,8 +15308,8 @@
     }
   },
   "alertsEnginePerpsPriceBody": {
-    "message": "$coin$-PERP mark price is $price$ USD.",
-    "englishSource": "(untranslated)",
+    "message": "$coin$-PERP 標記價格為 $price$ USD。",
+    "englishSource": "$coin$-PERP mark price is $price$ USD.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15320,8 +15320,8 @@
     }
   },
   "alertsEnginePredictionBody": {
-    "message": "$label$: $side$ is now $pct$%.",
-    "englishSource": "(untranslated)",
+    "message": "$label$：$side$ 的機率目前為 $pct$%。",
+    "englishSource": "$label$: $side$ is now $pct$%.",
     "placeholders": {
       "label": {
         "content": "$1"
@@ -15335,8 +15335,8 @@
     }
   },
   "alertsEnginePredictionTitle": {
-    "message": "$side$ odds crossed $pct$%",
-    "englishSource": "(untranslated)",
+    "message": "$side$ 的機率越過 $pct$%",
+    "englishSource": "$side$ odds crossed $pct$%",
     "placeholders": {
       "side": {
         "content": "$1"
@@ -15347,8 +15347,8 @@
     }
   },
   "alertsEnginePredictionsBatchFillTitle": {
-    "message": "$count$ Prediction orders filled",
-    "englishSource": "(untranslated)",
+    "message": "$count$ 筆預測市場訂單已成交",
+    "englishSource": "$count$ Prediction orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -15356,8 +15356,8 @@
     }
   },
   "alertsEnginePriceAboveTitle": {
-    "message": "$symbol$ crossed above $target$",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$ 突破 $target$",
+    "englishSource": "$symbol$ crossed above $target$",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15368,8 +15368,8 @@
     }
   },
   "alertsEnginePriceBelowTitle": {
-    "message": "$symbol$ dropped below $target$",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$ 跌破 $target$",
+    "englishSource": "$symbol$ dropped below $target$",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15380,8 +15380,8 @@
     }
   },
   "alertsEnginePriceBody": {
-    "message": "$symbol$ is now $current$ (target $target$ USD).",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$ 現價為 $current$（目標為 $target$ USD）。",
+    "englishSource": "$symbol$ is now $current$ (target $target$ USD).",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -15395,36 +15395,36 @@
     }
   },
   "alertsEngineRedactedMarketBody": {
-    "message": "A market price alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "一則市場價格提醒已觸發。",
+    "englishSource": "A market price alert triggered."
   },
   "alertsEngineRedactedMoveBody": {
-    "message": "A 24h market move alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "一則 24 小時行情變動提醒已觸發。",
+    "englishSource": "A 24h market move alert triggered."
   },
   "alertsEngineRedactedPredictionBody": {
-    "message": "A prediction market odds alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "一則預測市場機率提醒已觸發。",
+    "englishSource": "A prediction market odds alert triggered."
   },
   "alertsEngineRedactedPriceBody": {
-    "message": "A price alert you set just triggered.",
-    "englishSource": "(untranslated)"
+    "message": "您設定的一則價格提醒剛剛觸發。",
+    "englishSource": "A price alert you set just triggered."
   },
   "alertsEngineRedactedTitle": {
-    "message": "Bread Alert",
-    "englishSource": "(untranslated)"
+    "message": "Bread 提醒",
+    "englishSource": "Bread Alert"
   },
   "alertsEngineRedactedVolBody": {
-    "message": "A market volatility alert triggered.",
-    "englishSource": "(untranslated)"
+    "message": "一則市場波動提醒已觸發。",
+    "englishSource": "A market volatility alert triggered."
   },
   "alertsEngineSettledDetailedBody": {
-    "message": "Tap to review settlement status.",
-    "englishSource": "(untranslated)"
+    "message": "點選以查看結算狀態。",
+    "englishSource": "Tap to review settlement status."
   },
   "alertsEngineSettledDetailedTitle": {
-    "message": "Outcome #$id$ settled",
-    "englishSource": "(untranslated)",
+    "message": "結果 #$id$ 已結算",
+    "englishSource": "Outcome #$id$ settled",
     "placeholders": {
       "id": {
         "content": "$1"
@@ -15432,16 +15432,16 @@
     }
   },
   "alertsEngineSettledRedactedBody": {
-    "message": "Open Bread to check your settled outcome.",
-    "englishSource": "(untranslated)"
+    "message": "開啟 Bread 查看已結算的結果。",
+    "englishSource": "Open Bread to check your settled outcome."
   },
   "alertsEngineSettledRedactedTitle": {
-    "message": "Prediction market settled",
-    "englishSource": "(untranslated)"
+    "message": "預測市場已結算",
+    "englishSource": "Prediction market settled"
   },
   "alertsEngineUrgentPositionDetailedBody": {
-    "message": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
-    "englishSource": "(untranslated)",
+    "message": "$coin$ 標記價格距強平價 $distance$%（門檻 $threshold$%）。請追加保證金或降低曝險。",
+    "englishSource": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15455,8 +15455,8 @@
     }
   },
   "alertsEngineUrgentPositionDetailedTitle": {
-    "message": "$coin$ liquidation danger ($distance$% away)",
-    "englishSource": "(untranslated)",
+    "message": "$coin$ 面臨強平風險（距強平價 $distance$%）",
+    "englishSource": "$coin$ liquidation danger ($distance$% away)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15467,28 +15467,28 @@
     }
   },
   "alertsEngineUrgentPositionRedactedBody": {
-    "message": "A leveraged position needs immediate margin review.",
-    "englishSource": "(untranslated)"
+    "message": "有槓桿倉位的保證金需要立即檢查。",
+    "englishSource": "A leveraged position needs immediate margin review."
   },
   "alertsEngineUrgentPositionTitle": {
-    "message": "Urgent position alert",
-    "englishSource": "(untranslated)"
+    "message": "緊急倉位警報",
+    "englishSource": "Urgent position alert"
   },
   "alertsInboxFilteredEmptyDesc": {
-    "message": "Try switching categories or view all alerts.",
-    "englishSource": "(untranslated)"
+    "message": "試著切換類別或查看所有提醒。",
+    "englishSource": "Try switching categories or view all alerts."
   },
   "alertsInboxFilteredEmptyTitle": {
-    "message": "No matching alerts",
-    "englishSource": "(untranslated)"
+    "message": "沒有符合條件的提醒",
+    "englishSource": "No matching alerts"
   },
   "alertsPredictionSideAria": {
-    "message": "Prediction outcome side",
-    "englishSource": "(untranslated)"
+    "message": "預測結果選項",
+    "englishSource": "Prediction outcome side"
   },
   "alertsPresetMinusPts": {
-    "message": "-$pts$ pts",
-    "englishSource": "(untranslated)",
+    "message": "-$pts$ 個百分點",
+    "englishSource": "-$pts$ pts",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15496,8 +15496,8 @@
     }
   },
   "alertsPresetPlusPts": {
-    "message": "+$pts$ pts",
-    "englishSource": "(untranslated)",
+    "message": "+$pts$ 個百分點",
+    "englishSource": "+$pts$ pts",
     "placeholders": {
       "pts": {
         "content": "$1"
@@ -15505,15 +15505,23 @@
     }
   },
   "alertsShowAllFilter": {
-    "message": "Show all",
-    "englishSource": "(untranslated)"
+    "message": "顯示全部",
+    "englishSource": "Show all"
   },
   "alertsUnsnooze": {
-    "message": "Unsnooze",
-    "englishSource": "(untranslated)"
+    "message": "取消延後",
+    "englishSource": "Unsnooze"
   },
   "alertsSaveChangesCta": {
-    "message": "Save Changes",
-    "englishSource": "(untranslated)"
+    "message": "儲存變更",
+    "englishSource": "Save Changes"
+  },
+  "alertsTestPushAccepted": {
+    "message": "推播服務提供者已接受測試提醒。",
+    "englishSource": "The push provider accepted the test alert."
+  },
+  "alertsTestPushFailed": {
+    "message": "推播服務提供者未能接受測試提醒。",
+    "englishSource": "The push provider could not accept the test alert."
   }
 }

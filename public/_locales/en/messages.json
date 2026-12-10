@@ -15035,16 +15035,16 @@
     "englishSource": "e.g. 65"
   },
   "alertsTestDetailedBody": {
-    "message": "Your local and push notification pipeline is active.",
-    "englishSource": "Your local and push notification pipeline is active."
+    "message": "This is a local test alert.",
+    "englishSource": "This is a local test alert."
   },
   "alertsTestDetailedTitle": {
     "message": "Bread Test Notification",
     "englishSource": "Bread Test Notification"
   },
   "alertsTestFeedbackSent": {
-    "message": "Test notification dispatched.",
-    "englishSource": "Test notification dispatched."
+    "message": "Test alert added to your inbox.",
+    "englishSource": "Test alert added to your inbox."
   },
   "alertsTestFeedbackSuppressed": {
     "message": "Alerts are currently paused or muted.",
@@ -15515,5 +15515,13 @@
   "alertsSaveChangesCta": {
     "message": "Save Changes",
     "englishSource": "Save Changes"
+  },
+  "alertsTestPushAccepted": {
+    "message": "The push provider accepted the test alert.",
+    "englishSource": "The push provider accepted the test alert."
+  },
+  "alertsTestPushFailed": {
+    "message": "The push provider could not accept the test alert.",
+    "englishSource": "The push provider could not accept the test alert."
   }
 }
