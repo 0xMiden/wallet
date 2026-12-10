@@ -8,9 +8,8 @@ import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
 import { resolveWatchlistEntries } from 'lib/markets/selectors';
 import { deltaTextToneClass, formatSignedDeltaPct, venueDotClass } from 'lib/markets/sparkline';
+import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
-import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
-import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
@@ -128,15 +127,8 @@ const HomeWatchlistStripContent: FC<{ className?: string; reveal?: boolean }> = 
 };
 
 export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = ({ className, reveal }) => {
-  const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey);
+  useHydrateMarketsWatchlist();
   const items = useMarketsWatchlistStore(s => s.items);
-  const hydrate = useMarketsWatchlistStore(s => s.hydrate);
-
-  useEffect(() => {
-    if (accountPublicKey) {
-      void hydrate({ accountPublicKey, networkScope: getEffectiveNetworkName() });
-    }
-  }, [accountPublicKey, hydrate]);
 
   if (items.length === 0) return null;
 

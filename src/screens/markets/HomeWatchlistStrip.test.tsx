@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import { useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 import { WalletType } from 'screens/onboarding/types';
@@ -123,26 +124,32 @@ describe('HomeWatchlistStrip', () => {
     expect(screen.getByTestId('home-watchlist-card-spot:faucet-miden')).toHaveTextContent('••••••');
   });
 
-  it('hydrates scoped watchlist when currentAccount is selected and renders nothing while empty', () => {
+  it('hydrates scoped watchlist only when wallet is Ready with currentAccount and renders nothing while empty', () => {
     const hydrateSpy = jest.fn().mockResolvedValue(undefined);
     useMarketsWatchlistStore.setState({
       hydrated: false,
       items: [],
       hydrate: hydrateSpy
     });
+    const acct = {
+      publicKey: 'acct-strip-empty',
+      name: 'Account',
+      type: WalletType.OnChain,
+      isPublic: true,
+      hdIndex: 0,
+      authScheme: 'falcon'
+    };
     useWalletStore.setState({
-      currentAccount: {
-        publicKey: 'acct-strip-empty',
-        name: 'Account',
-        type: WalletType.OnChain,
-        isPublic: true,
-        hdIndex: 0,
-        authScheme: 'falcon'
-      }
+      status: WalletStatus.Locked,
+      currentAccount: acct as never
     });
 
-    const { container } = render(<HomeWatchlistStrip />);
+    const { container, rerender } = render(<HomeWatchlistStrip />);
     expect(container.firstChild).toBeNull();
+    expect(hydrateSpy).not.toHaveBeenCalled();
+
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: acct as never });
+    rerender(<HomeWatchlistStrip />);
     expect(hydrateSpy).toHaveBeenCalledWith({
       accountPublicKey: 'acct-strip-empty',
       networkScope: expect.any(String)

@@ -8,8 +8,8 @@ import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, Skeleton } from '
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
+import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
-import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { classifyPredictionsError } from 'lib/predictions/errors';
 import { computeImpliedScalarValue } from 'lib/predictions/math';
 import { computePredictionBurnerEquityUsd, usePredictionsStore } from 'lib/predictions/store';
@@ -77,7 +77,7 @@ export const PredictionsRoot: FC = () => {
   const questionGroups = usePredictionsStore(s => s.questionGroups);
   const settledOutcomes = usePredictionsStore(s => s.settledOutcomes);
   const watchlistItems = useMarketsWatchlistStore(s => s.items);
-  const hydrateWatchlist = useMarketsWatchlistStore(s => s.hydrate);
+  useHydrateMarketsWatchlist(accountPublicKey);
   const watchlist = useMemo(
     () =>
       watchlistItems
@@ -88,10 +88,6 @@ export const PredictionsRoot: FC = () => {
   );
   const feedStale = usePredictionsStore(s => s.feedStale);
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
-
-  useEffect(() => {
-    void hydrateWatchlist({ accountPublicKey, networkScope: getEffectiveNetworkName() });
-  }, [accountPublicKey, hydrateWatchlist]);
 
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [sortBy, setSortBy] = useState<MarketSort>('volume');

@@ -16,8 +16,8 @@ import {
 import { useMarketsCatalog, useMarketsPublicFeeds } from 'lib/markets/hooks';
 import { selectUnifiedSearchResults } from 'lib/markets/selectors';
 import type { MarketLensId } from 'lib/markets/types';
+import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
-import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { selectDisplayQuotes } from 'lib/prices/display-cache';
 import { cn } from 'lib/ui/util';
 import { PerpsRoot } from 'screens/perps/PerpsRoot';
@@ -53,20 +53,17 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
   } = catalog;
 
   const hydrated = useMarketsWatchlistStore(s => s.hydrated);
-  const hydrate = useMarketsWatchlistStore(s => s.hydrate);
   const storedLens = useMarketsWatchlistStore(s => s.activeLens);
   const setStoredLens = useMarketsWatchlistStore(s => s.setActiveLens);
   const routeLensOverride = useMarketsWatchlistStore(s => s.routeLensOverride);
   const setRouteLensOverride = useMarketsWatchlistStore(s => s.setRouteLensOverride);
 
+  useHydrateMarketsWatchlist(account.publicKey);
+
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const searchActive = searchOpen || searchQuery.trim().length > 0;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    void hydrate({ accountPublicKey: account.publicKey, networkScope: getEffectiveNetworkName() });
-  }, [account.publicKey, hydrate]);
 
   const availableIds = useMemo<MarketLensId[]>(() => {
     if (!perpsAvailable && !predictionsAvailable) return ['spot'];

@@ -1,6 +1,11 @@
 import { rereadStorageCache } from 'lib/miden/front/storage';
 import { clearStorage } from 'lib/miden/reset';
-import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import {
+  applyEndpointOverride,
+  clearEndpointOverride,
+  getEffectiveNetworkName
+} from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { PREDICTIONS_PREFS_STORAGE_KEY } from 'lib/predictions/config';
 import { WalletStatus } from 'lib/shared/types';
@@ -300,5 +305,140 @@ describe('markets watchlist store', () => {
       ).toBeUndefined();
       useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-race' } as never });
     }
+  });
+
+  it('aborts hydrate and rereadWatchlistFromStorage when locked, Ready without account, or locked mid-await', async () => {
+    await getStorageProvider().set({
+      [MARKETS_WATCHLIST_STORAGE_KEY]: {
+        version: 1,
+        items: [{ key: 'perps:LEAK', kind: 'perps', id: 'LEAK', addedAt: 1 }],
+        recentSearches: ['LEAK'],
+        migratedPredictions: true
+      },
+      'markets_watchlist_v1:acct-alpha:testnet': {
+        version: 1,
+        items: [{ key: 'perps:ETH', kind: 'perps', id: 'ETH', addedAt: 2 }],
+        recentSearches: ['ETH'],
+        migratedPredictions: true
+      }
+    });
+
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-alpha' } as never });
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-alpha', networkScope: 'testnet' });
+    expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['perps:ETH']);
+
+    useWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
+    useMarketsWatchlistStore.getState().resetOnLock();
+
+    await rereadStorageCache();
+    await useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-alpha', networkScope: 'testnet' });
+    expect(useMarketsWatchlistStore.getState().items).toEqual([]);
+    expect(useMarketsWatchlistStore.getState().recentSearches).toEqual([]);
+    expect(useMarketsWatchlistStore.getState().hydrated).toBe(false);
+    expect(useMarketsWatchlistStore.getState().storageKey).toBe(MARKETS_WATCHLIST_STORAGE_KEY);
+
+    // Ready without accountPublicKey must also refuse unscoped MARKETS_WATCHLIST_STORAGE_KEY hydration
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: null });
+    await useMarketsWatchlistStore.getState().hydrate();
+    expect(useMarketsWatchlistStore.getState().items).toEqual([]);
+    expect(useMarketsWatchlistStore.getState().hydrated).toBe(false);
+
+    // Transitioning directly to Locked while fetchFromStorage is suspended aborts without resetOnLock
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-suspend' } as never });
+    let releaseRead!: (v: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseRead = resolve;
+        })
+    );
+    const pendingHydrate = useMarketsWatchlistStore
+      .getState()
+      .hydrate({ accountPublicKey: 'acct-suspend', networkScope: 'testnet' });
+    await Promise.resolve();
+    useWalletStore.setState({ status: WalletStatus.Locked, currentAccount: { publicKey: 'acct-suspend' } as never });
+    releaseRead({
+      'markets_watchlist_v1:acct-suspend:testnet': {
+        version: 1,
+        items: [{ key: 'perps:SOL', kind: 'perps', id: 'SOL', addedAt: 5 }],
+        recentSearches: ['SOL'],
+        migratedPredictions: false
+      }
+    });
+    await pendingHydrate;
+    expect(useMarketsWatchlistStore.getState().items).toEqual([]);
+    expect(useMarketsWatchlistStore.getState().hydrated).toBe(false);
+  });
+
+  it('resets watchlist on live in-place effective network switch and writes mutations to the new network key', async () => {
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-alpha' } as never });
+    const testnetKey = buildWatchlistStorageKey('acct-alpha', MIDEN_NETWORK_NAME.TESTNET);
+    const mainnetKey = buildWatchlistStorageKey('acct-alpha', MIDEN_NETWORK_NAME.MAINNET);
+    await getStorageProvider().set({
+      [testnetKey]: {
+        version: 1,
+        items: [{ key: 'spot:mtst1test', kind: 'spot', id: 'mtst1test', addedAt: 10 }],
+        recentSearches: ['TEST'],
+        migratedPredictions: true
+      }
+    });
+    await useMarketsWatchlistStore
+      .getState()
+      .hydrate({ accountPublicKey: 'acct-alpha', networkScope: MIDEN_NETWORK_NAME.TESTNET });
+    expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['spot:mtst1test']);
+
+    try {
+      await applyEndpointOverride({
+        rpcUrl: 'https://rpc.mainnet.example',
+        proverUrl: '',
+        noteTransportUrl: '',
+        faucetUrl: '',
+        faucetApiUrl: '',
+        explorerUrl: '',
+        guardianUrl: '',
+        allowNoGuardian: false,
+        networkName: MIDEN_NETWORK_NAME.MAINNET,
+        presetName: 'mainnet'
+      });
+
+      expect(useMarketsWatchlistStore.getState().hydrated).toBe(false);
+      expect(useMarketsWatchlistStore.getState().items).toEqual([]);
+
+      expect(await useMarketsWatchlistStore.getState().toggleWatchlist('perps', 'SOL')).toBe(true);
+      expect(useMarketsWatchlistStore.getState().storageKey).toBe(mainnetKey);
+
+      const stored = await getStorageProvider().get([testnetKey, mainnetKey]);
+      expect((stored[testnetKey] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual([
+        'spot:mtst1test'
+      ]);
+      expect((stored[mainnetKey] as { items: Array<{ key: string }> }).items.map(i => i.key)).toEqual(['perps:SOL']);
+    } finally {
+      await clearEndpointOverride();
+    }
+  });
+
+  it('deduplicates concurrent hydrate calls for the same storageKey and hydrateEpoch', async () => {
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-fanout' } as never });
+    await getStorageProvider().set({
+      [`${PREDICTIONS_PREFS_STORAGE_KEY}:acct-fanout:testnet`]: {
+        proMode: false,
+        slippageBps: 100,
+        builderFeeConsentedBps: 0,
+        watchlist: [101]
+      }
+    });
+
+    mockStorageProvider.get.mockClear();
+    mockStorageProvider.set.mockClear();
+
+    await Promise.all(
+      Array.from({ length: 20 }, () =>
+        useMarketsWatchlistStore.getState().hydrate({ accountPublicKey: 'acct-fanout', networkScope: 'testnet' })
+      )
+    );
+
+    expect(mockStorageProvider.get).toHaveBeenCalledTimes(2);
+    expect(mockStorageProvider.set).toHaveBeenCalledTimes(1);
+    expect(useMarketsWatchlistStore.getState().items.map(i => i.key)).toEqual(['predictions:101']);
   });
 });
