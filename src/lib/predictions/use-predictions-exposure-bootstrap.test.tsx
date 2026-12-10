@@ -620,7 +620,10 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     ['desktop', 'timer'],
     ['bound extension', 'timer'],
     ['bound extension', 'notification'],
-    ['bound extension', 'locked write']
+    ['bound extension', 'locked write'],
+    ['bound extension', 'rejected write'],
+    ['bound extension', 'concurrent read'],
+    ['desktop', 'exhausted retries']
   ])('%s recovers mounted exposure through a %s after a preference read failure',
     async (runtime, recovery) => {
       const mode = jest.spyOn(platform, 'isExtension').mockReturnValue(runtime !== 'desktop');
@@ -688,6 +691,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
         geo: { state: 'ready', allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: true } }
       } as unknown as BridgeConfigSnapshot;
 
+      const put = jest.spyOn(getStorageProvider(), 'set');
       try {
         storageCleared();
         if (runtime === 'bound extension') {
@@ -703,9 +707,20 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
           getSpy.mockClear();
         }
         const beforeRecovery = usePredictionsStore.getState().prefsRecoveryGeneration;
-        getSpy.mockRejectedValueOnce(new Error('temporary wallet preference read failure'));
+        let releaseFirstRead!: (value: Record<string, unknown>) => void;
+        let releaseSecondRead!: (value: Record<string, unknown>) => void;
+        if (recovery === 'concurrent read') {
+          getSpy
+            .mockImplementationOnce(() => new Promise(resolve => { releaseFirstRead = resolve; }))
+            .mockImplementationOnce(() => new Promise(resolve => { releaseSecondRead = resolve; }));
+        } else {
+          getSpy.mockRejectedValueOnce(new Error('temporary wallet preference read failure'));
+        }
         if (recovery === 'timer') {
           getSpy.mockRejectedValueOnce(new Error('temporary wallet preference retry failure'));
+        } else if (recovery === 'exhausted retries') {
+          jest.useFakeTimers();
+          getSpy.mockRejectedValue(new Error('preference storage is still unavailable'));
         }
         const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, account, snapshot));
         await act(async () => {
@@ -719,13 +734,38 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
           getSpy.mockRejectedValue(new Error('preference reads still unavailable'));
           const [notify] = jest.mocked(browser.storage.onChanged.addListener).mock.calls.at(-1)!;
           act(() => notify({ [scopeKey]: { newValue: disk[scopeKey] } }, 'local'));
-        } else if (recovery === 'locked write') {
+        } else if (recovery === 'locked write' || recovery === 'rejected write') {
+          if (recovery === 'rejected write') put.mockRejectedValueOnce(new Error('preference write rejected'));
           act(() => usePredictionsStore.getState().setProMode(false));
+          await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+        } else if (recovery === 'concurrent read') {
+          const screenHydration = usePredictionsStore.getState().hydratePrefs({ accountPublicKey: account, networkScope: 'mainnet' });
+          await act(async () => {
+            releaseFirstRead({ ...disk, ...(releaseSecondRead ? { [scopeKey]: undefined } : {}) });
+          });
+          if (releaseSecondRead) {
+            expect(usePredictionsStore.getState().exposureChecking).toBe(true);
+            await act(async () => {
+              releaseSecondRead(disk);
+              await screenHydration;
+            });
+          } else {
+            await screenHydration;
+          }
+        } else if (recovery === 'exhausted retries') {
+          await act(async () => jest.advanceTimersByTimeAsync(10_000));
+          expect(usePredictionsStore.getState().exposureChecking).toBe(true);
+          expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBeNull();
+          expect(predictionsListBurners).not.toHaveBeenCalled();
+          unmount();
+          return;
         }
         await waitFor(() => expect(usePredictionsStore.getState().hasAnyExposure).toBe(true), { timeout: 2_500 });
         expect(prematureReady).toBeNull();
-        expect(usePredictionsStore.getState().prefsRecoveryGeneration).toBe(beforeRecovery + 1);
+        const expectedRecovery = recovery === 'concurrent read' && !releaseSecondRead ? 0 : 1;
+        expect(usePredictionsStore.getState().prefsRecoveryGeneration).toBe(beforeRecovery + expectedRecovery);
         expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('2026-12-01');
+        if (recovery === 'rejected write') expect(usePredictionsStore.getState().proMode).toBe(true);
         expect(usePredictionsStore.getState().burnerSnapshots[0]?.perpWithdrawableUsd).toBe('12');
         expect(usePredictionsStore.getState().exposureChecking).toBe(false);
 
@@ -748,6 +788,8 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
 
         unmount();
       } finally {
+        jest.useRealTimers();
+        put.mockRestore();
         mode.mockRestore();
         getSpy.mockRestore();
       }
