@@ -684,7 +684,42 @@ describe('RewardsRoot & satellite components', () => {
     });
 
     expect(screen.getByTestId('rewards-total-points')).toHaveTextContent('••••');
+    expect(screen.getByTestId('rewards-tier-progress')).not.toHaveAttribute('aria-valuenow');
+    expect(screen.getByTestId('rewards-tier-progress')).not.toHaveAttribute('role', 'progressbar');
+    expect(screen.getByTestId('rewards-tier-progress')).not.toHaveAttribute('data-percent');
     expect(screen.getByTestId('rewards-float-pts-pioneer-first-swap')).toHaveTextContent('rewardsQuestClaimed');
+    expect(screen.getByTestId('rewards-celebration-live')).toHaveTextContent(
+      'rewardsTierUpAnnouncementMasked(tier=Silver)'
+    );
+    expect(screen.getByTestId('rewards-celebration-live').textContent).not.toContain('100');
+  });
+
+  it('re-masks live announcement and removes visible delta immediately when privacy turns on', async () => {
+    mockPrivacyHidden = false;
+    seedStore({
+      state: makeState({ totalPoints: 2425, tierId: 'bronze', feeTierId: 'bronze', carryoverTierId: null })
+    });
+    mockClaimQuest.mockImplementationOnce(async () => {
+      useRewardsStore.setState(prev => ({
+        ...prev,
+        state: prev.state ? { ...prev.state, totalPoints: 2525, tierId: 'silver', feeTierId: 'silver' } : null,
+        quests: prev.quests.map(q => (q.id === 'pioneer-first-swap' ? { ...q, claimed: true } : q))
+      }));
+      return true;
+    });
+
+    const { rerender } = render(<RewardsRoot />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
+    });
+
+    expect(screen.getByTestId('rewards-points-delta')).toHaveTextContent('rewardsReceiptPlusPts(pts=100)');
+    expect(screen.getByTestId('rewards-celebration-live').textContent).toContain('100');
+
+    mockPrivacyHidden = true;
+    rerender(<RewardsRoot />);
+
+    expect(screen.queryByTestId('rewards-points-delta')).not.toBeInTheDocument();
     expect(screen.getByTestId('rewards-celebration-live')).toHaveTextContent(
       'rewardsTierUpAnnouncementMasked(tier=Silver)'
     );

@@ -101,7 +101,11 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   const [sessionDeltaPoints, setSessionDeltaPoints] = useState(0);
   const [activeTierUp, setActiveTierUp] = useState<TierUpCelebration | null>(null);
   const [tierUpHovered, setTierUpHovered] = useState(false);
-  const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const [lastClaimAnnouncement, setLastClaimAnnouncement] = useState<{
+    pointsAwarded: number;
+    tierLabel: string;
+    upgradedTier: boolean;
+  } | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<IRewardsReceipt | null>(null);
@@ -110,6 +114,18 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   const mountedRef = useRef(true);
   const seqRef = useRef(0);
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const liveAnnouncement = lastClaimAnnouncement
+    ? privacyHidden
+      ? lastClaimAnnouncement.upgradedTier
+        ? t('rewardsTierUpAnnouncementMasked', { tier: lastClaimAnnouncement.tierLabel })
+        : t('rewardsQuestClaimSuccess')
+      : lastClaimAnnouncement.upgradedTier
+        ? t('rewardsTierUpAnnouncement', {
+            pts: formatRewardsPoints(lastClaimAnnouncement.pointsAwarded),
+            tier: lastClaimAnnouncement.tierLabel
+          })
+        : t('rewardsQuestClaimAnnouncement', { pts: formatRewardsPoints(lastClaimAnnouncement.pointsAwarded) })
+    : '';
 
   const clearTimer = useCallback((key: string) => {
     const existing = timersRef.current.get(key);
@@ -294,17 +310,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         }
 
         const tierLabel = formatRewardsTierLabel(nextTierId, t);
-        if (privacyHidden) {
-          setLiveAnnouncement(
-            upgradedTier ? t('rewardsTierUpAnnouncementMasked', { tier: tierLabel }) : t('rewardsQuestClaimSuccess')
-          );
-        } else {
-          setLiveAnnouncement(
-            upgradedTier
-              ? t('rewardsTierUpAnnouncement', { pts: formatRewardsPoints(pointsAwarded), tier: tierLabel })
-              : t('rewardsQuestClaimAnnouncement', { pts: formatRewardsPoints(pointsAwarded) })
-          );
-        }
+        setLastClaimAnnouncement({ pointsAwarded, tierLabel, upgradedTier });
       } catch {
         if (!mountedRef.current) return;
         void hapticError();
@@ -319,7 +325,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         }
       }
     },
-    [clearTimer, isMainnet, privacyHidden, quests, reduceMotion, scheduleTimer, t, tab]
+    [clearTimer, isMainnet, quests, reduceMotion, scheduleTimer, t, tab]
   );
 
   const handleDismissRecap = useCallback(() => {

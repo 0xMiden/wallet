@@ -192,6 +192,56 @@ describe('SeasonShareDrawer', () => {
     toDataUrlSpy.mockRestore();
   });
 
+  it('replaces the unmasked canvas element immediately when privacyHidden becomes true', () => {
+    const fillText = jest.fn();
+    const ctx = createMockCanvasContext(jest.fn(), fillText);
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
+    const populatedState = {
+      seasonId: 'season-1',
+      totalPoints: 4250,
+      tierId: 'gold',
+      feeTierId: 'gold',
+      carryoverTierId: null,
+      highWaterNowMs: Date.UTC(2026, 11, 9, 12, 0, 0),
+      streak: {
+        currentWeeks: 3,
+        longestWeeks: 3,
+        lastActiveWeek: '2026-W50',
+        shieldsHeld: 2,
+        shieldsGrantedTiers: ['bronze', 'silver'],
+        activeDaysThisWeek: ['2026-12-08'],
+        multiplierBps: 11_000,
+        atRisk: false,
+        weekEndsInMs: 2 * 86_400_000
+      },
+      claimedQuestKeys: {},
+      shieldGrantedKeys: {},
+      notifiedKeys: {},
+      seasonEarnPeakUsd: 0,
+      legacyBadgesCredited: [],
+      pendingCount: 0,
+      updatedAt: Date.UTC(2026, 11, 9, 12, 0, 0)
+    } as any;
+
+    const { rerender } = render(
+      <SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden={false} />
+    );
+    act(() => {
+      jest.runAllTimers();
+    });
+    const canvasBefore = screen.getByTestId('rewards-share-canvas');
+    expect(fillText).toHaveBeenCalledWith(
+      expect.stringContaining('4,250'),
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number)
+    );
+
+    rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden={true} />);
+    const canvasAfter = screen.getByTestId('rewards-share-canvas');
+    expect(canvasAfter).not.toBe(canvasBefore);
+  });
+
   it('handles missing roundRect, fonts.ready redraw, clipboard write failure, and mobile empty-base64 failure', async () => {
     const rect = jest.fn();
     const fallbackCtx = {

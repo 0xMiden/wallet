@@ -210,21 +210,23 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
                 className="text-hero-value text-ink"
                 data-testid="rewards-total-points"
               />
-              <AnimatePresence>
-                {!privacyHidden && sessionDeltaPoints > 0 && (
-                  <motion.span
-                    key={sessionDeltaPoints}
-                    initial={pop.initial}
-                    animate={pop.animate}
-                    exit={pop.exit}
-                    transition={pop.transition}
-                    className="inline-flex items-center rounded-full bg-positive-tint px-2 py-0.5 text-badge font-extrabold tabular-nums text-positive-tint-ink"
-                    data-testid="rewards-points-delta"
-                  >
-                    {t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(sessionDeltaPoints) })}
-                  </motion.span>
-                )}
-              </AnimatePresence>
+              {!privacyHidden && (
+                <AnimatePresence>
+                  {sessionDeltaPoints > 0 && (
+                    <motion.span
+                      key={sessionDeltaPoints}
+                      initial={pop.initial}
+                      animate={pop.animate}
+                      exit={pop.exit}
+                      transition={pop.transition}
+                      className="inline-flex items-center rounded-full bg-positive-tint px-2 py-0.5 text-badge font-extrabold tabular-nums text-positive-tint-ink"
+                      data-testid="rewards-points-delta"
+                    >
+                      {t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(sessionDeltaPoints) })}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              )}
             </div>
             <span className="text-right text-caption text-muted tabular-nums">
               {nextTier
@@ -237,14 +239,18 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
           </div>
         </div>
 
-        <ProgressMeter
-          value={meterVal}
-          max={meterMax}
-          instant={tierCrossoverStage === 'reset'}
-          barClassName={tierCrossoverStage === 'ceiling' ? 'bg-status-positive' : undefined}
-          aria-label={t('rewardsTierProgressAria')}
-          data-testid="rewards-tier-progress"
-        />
+        {privacyHidden ? (
+          <div data-testid="rewards-tier-progress" className="h-2 w-full overflow-hidden rounded-full bg-fill" />
+        ) : (
+          <ProgressMeter
+            value={meterVal}
+            max={meterMax}
+            instant={tierCrossoverStage === 'reset'}
+            barClassName={tierCrossoverStage === 'ceiling' ? 'bg-status-positive' : undefined}
+            aria-label={t('rewardsTierProgressAria')}
+            data-testid="rewards-tier-progress"
+          />
+        )}
 
         <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-3">
           <Card surface="fill" padding="row" className="min-w-0 px-3" data-testid="rewards-multiplier-stat">

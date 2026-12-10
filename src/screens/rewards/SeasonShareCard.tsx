@@ -266,6 +266,7 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-6">
           <Card surface="fill" padding="none" className="overflow-hidden">
             <canvas
+              key={privacyHidden ? 'masked' : 'visible'}
               ref={handleCanvasRef}
               width={720}
               height={420}
