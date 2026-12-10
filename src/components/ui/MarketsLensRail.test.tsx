@@ -6,6 +6,12 @@ import { IconName } from 'app/icons/v2';
 
 import { MarketLensId, MarketLensOption, MarketsLensRail } from './MarketsLensRail';
 
+let mockReduceMotion = false;
+jest.mock('framer-motion', () => ({
+  ...jest.requireActual('framer-motion'),
+  useReducedMotion: () => mockReduceMotion
+}));
+
 const BASE_OPTIONS: readonly MarketLensOption[] = [
   { id: 'pulse', label: 'Pulse', icon: IconName.Markets },
   { id: 'spot', label: 'Spot', icon: IconName.Convert },
@@ -193,6 +199,26 @@ describe('MarketsLensRail', () => {
       } else {
         Object.defineProperty(globalThis, 'DOMMatrixReadOnly', { configurable: true, value: prevDOMMatrix });
       }
+    }
+  });
+
+  it('releases the pressed slot after a controlled lens changes with reduced motion', () => {
+    mockReduceMotion = true;
+    try {
+      const onChange = jest.fn();
+      const { rerender } = render(
+        <MarketsLensRail options={BASE_OPTIONS} value="pulse" onChange={onChange} ariaLabel="Markets views" />
+      );
+      const pulse = screen.getByRole('radio', { name: 'Pulse' });
+      const bubble = screen.getByTestId('markets-lens-rail').querySelector('[data-pressed]');
+      fireEvent.pointerDown(pulse, { pointerType: 'mouse', button: 0, isPrimary: true });
+      expect(bubble).toHaveAttribute('data-pressed', 'true');
+
+      rerender(<MarketsLensRail options={BASE_OPTIONS} value="spot" onChange={onChange} ariaLabel="Markets views" />);
+      fireEvent.pointerUp(pulse);
+      expect(bubble).toHaveAttribute('data-pressed', 'false');
+    } finally {
+      mockReduceMotion = false;
     }
   });
 
