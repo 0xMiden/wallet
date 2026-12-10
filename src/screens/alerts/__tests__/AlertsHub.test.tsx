@@ -463,7 +463,7 @@ describe('AlertsHub', () => {
         id: 'evt-in-1',
         notificationId: 9,
         dedupKey: 'k9',
-        ruleId: r1.id,
+        ruleId: 'rem-1',
         kind: 'pct_move',
         category: 'perps',
         severity: 'normal',
@@ -480,6 +480,7 @@ describe('AlertsHub', () => {
         notificationId: 10,
         dedupKey: 'k10',
         ruleId: 'local-only-id',
+        ruleArmRev: 7,
         kind: 'price_target',
         category: 'prices',
         severity: 'normal',
@@ -508,11 +509,17 @@ describe('AlertsHub', () => {
 
     snoozeRemoteSpy.mockRejectedValueOnce(new Error('network offline'));
     fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-in-1'));
-    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'rem-1', 24 * 60 * 60 * 1000, expect.any(Number));
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      'rem-1',
+      24 * 60 * 60 * 1000,
+      expect.any(Number),
+      undefined
+    );
     await Promise.resolve();
     snoozeRemoteSpy.mockResolvedValue(true);
     fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-in-local'));
-    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'local-only-id', 24 * 60 * 60 * 1000, undefined);
+    expect(snoozeRemoteSpy).toHaveBeenCalledWith(expect.anything(), 'local-only-id', 24 * 60 * 60 * 1000, undefined, 7);
 
     // Switch to rules tab
     fireEvent.click(screen.getByText(/alertsTabRules/));

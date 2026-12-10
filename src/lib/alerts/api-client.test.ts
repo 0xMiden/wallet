@@ -660,12 +660,13 @@ describe('alerts API client & triple-gate zero egress', () => {
     await client.syncRules(ctx, [watchRule]);
     const body1 = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
       deviceId?: string;
-      rules: Array<{ id: string; updatedAt: number; clientRevision: number }>;
+      rules: Array<{ id: string; updatedAt: number; clientRevision: number; armRevision: number }>;
     };
     expect(body1.deviceId).toBe('dev_alpha_1111');
     expect(body1.rules[0]!.id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
     expect(body1.rules[0]!.id.startsWith('watch_prs_')).toBe(true);
     expect(body1.rules[0]!.updatedAt).toBeGreaterThan(0);
+    expect(body1.rules[0]!.armRevision).toBeGreaterThan(0);
 
     // Same millisecond clock -> second sync of synthetic rule still advances updatedAt monotonically
     await client.syncRules(ctx, [
@@ -676,11 +677,12 @@ describe('alerts API client & triple-gate zero egress', () => {
     ]);
     const body2 = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
       deviceId?: string;
-      rules: Array<{ id: string; updatedAt: number; clientRevision: number; params: { outcomeIds?: number[] } }>;
+      rules: Array<{ id: string; updatedAt: number; clientRevision: number; armRevision: number; params: { outcomeIds?: number[] } }>;
     };
     expect(body2.deviceId).toBe('dev_alpha_1111');
     expect(body2.rules[0]!.updatedAt).toBeGreaterThan(body1.rules[0]!.updatedAt);
     expect(body2.rules[0]!.clientRevision).toBe(body1.rules[0]!.clientRevision + 1);
+    expect(body2.rules[0]!.armRevision).not.toBe(body1.rules[0]!.armRevision);
     expect(body2.rules[0]!.params.outcomeIds).toEqual([101, 205]);
 
     const restartedClient = new AlertsApiClient({
@@ -699,6 +701,7 @@ describe('alerts API client & triple-gate zero egress', () => {
     await restartedClient.syncRules(ctx, [watchRule]);
     const restartedBody = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as typeof body2;
     expect(restartedBody.rules[0]!.id).toBe(body2.rules[0]!.id);
+    expect(restartedBody.rules[0]!.armRevision).toBe(body1.rules[0]!.armRevision);
     expect(restartedBody.rules[0]!.updatedAt).toBeLessThan(body2.rules[0]!.updatedAt);
     expect(restartedBody.rules[0]!.clientRevision).toBe(body2.rules[0]!.clientRevision + 1);
 

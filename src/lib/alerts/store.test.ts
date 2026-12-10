@@ -70,6 +70,48 @@ describe('alerts persisted store', () => {
     expect(rearmed.editedAt).toBe(10_000);
   });
 
+  it('gives concurrent popup and side-panel edits distinct arm revisions', async () => {
+    const scope = buildAlertScopeKey('pk_revision', 'mainnet');
+    const initial = useAlertsStore.getState().addRule({
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      accountPublicKey: 'pk_revision',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+    });
+    await flushAlertsPersistence();
+    let panelStore!: typeof import('./store');
+    jest.isolateModules(() => {
+      panelStore = jest.requireActual<typeof import('./store')>('./store');
+    });
+    const sidePanel = panelStore.useAlertsStore;
+    await sidePanel.getState().hydrate();
+
+    useAlertsStore.getState().updateRule(scope, initial.id, {
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '110000' },
+      updatedAt: 20_000
+    });
+    sidePanel.getState().updateRule(scope, initial.id, {
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '120000' },
+      updatedAt: 20_000
+    });
+
+    const popupRule = useAlertsStore.getState().rulesByScope[scope]![0]!;
+    const panelRule = sidePanel.getState().rulesByScope[scope]![0]!;
+    expect(popupRule.clientRevision).not.toBe(panelRule.clientRevision);
+    expect(popupRule.armRevision).not.toBe(panelRule.armRevision);
+
+    const newerIsPopup = popupRule.clientRevision! > panelRule.clientRevision!;
+    const newerStore = newerIsPopup ? useAlertsStore : sidePanel;
+    const flushOlder = newerIsPopup ? panelStore.flushAlertsPersistence : flushAlertsPersistence;
+    await flushOlder();
+    await newerStore.getState().hydrate();
+    expect(newerStore.getState().rulesByScope[scope]![0]).toMatchObject({
+      params: newerIsPopup ? popupRule.params : panelRule.params,
+      armRevision: Math.max(popupRule.armRevision!, panelRule.armRevision!)
+    });
+  });
+
   it('isolates rules and inbox items per (account, network) scope and enforces 50-rule / 100-inbox caps', async () => {
     const scopeA = buildAlertScopeKey('pk_a', 'testnet');
     const scopeB = buildAlertScopeKey('pk_b', 'testnet');

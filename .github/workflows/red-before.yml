@@ -1,5 +1,5 @@
 name: Red-before tests
-run-name: Red-before (${{ 'red' }}) ${{ 'b999e7cdbff8fe1d1e7c640385154445c4e8e828' }}
+run-name: Red-before (${{ inputs.expect }}) ${{ inputs.sha }}
 
 # Runs named Jest test files at one exact commit and checks the outcome against
 # what the caller expects. It exists so a regression test pushed in its own
@@ -20,8 +20,34 @@ run-name: Red-before (${{ 'red' }}) ${{ 'b999e7cdbff8fe1d1e7c640385154445c4e8e82
 # and a run on a branch can write only that branch's Actions cache.
 
 on:
-  push:
-    branches: [ci/alerts-2592-revision-order-red-20261210]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA, an ancestor of (or equal to) the dispatched branch
+        required: true
+        type: string
+      tests:
+        description: Space-separated test files, relative to the repository root, on one line
+        required: true
+        type: string
+      pattern:
+        description: Optional Jest -t name pattern
+        required: false
+        default: ''
+        type: string
+      failing:
+        description: Optional full names of the tests that must fail, separated by ' | ' (red only)
+        required: false
+        default: ''
+        type: string
+      expect:
+        description: The outcome that counts as a pass
+        required: true
+        default: red
+        type: choice
+        options:
+          - red
+          - green
 
 permissions:
   contents: read
@@ -30,7 +56,7 @@ permissions:
 
 jobs:
   run:
-    name: Red-before (${{ 'red' }})
+    name: Red-before (${{ inputs.expect }})
     # Never scheduled on the default branch or a tag: the tested commit's code
     # runs in this job, and only a run on another branch is kept out of the
     # default branch's Actions cache scope. The Validate step repeats the check
@@ -45,11 +71,11 @@ jobs:
       - name: Validate inputs
         id: validate
         env:
-          SHA: ${{ 'b999e7cdbff8fe1d1e7c640385154445c4e8e828' }}
-          TESTS: services/alerts-push/test/worker.test.ts
-          PATTERN: "applies a full rule snapshot|snoozes a remote-only rule|keeps an explicit snooze"
-          FAILING: ${{ '' }}
-          EXPECT: ${{ 'red' }}
+          SHA: ${{ inputs.sha }}
+          TESTS: ${{ inputs.tests }}
+          PATTERN: ${{ inputs.pattern }}
+          FAILING: ${{ inputs.failing }}
+          EXPECT: ${{ inputs.expect }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -67,7 +93,7 @@ jobs:
           # Jest collects these, and under playwright/ only the *.test.ts unit files
           # (jest.config.ts testPathIgnorePatterns).
           for f in "${files[@]}"; do
-            [[ ( "$f" =~ ^(src|test|scripts|packages|services/alerts-push/test)/[A-Za-z0-9_./@-]+\.test\.(ts|tsx|js)$ \
+            [[ ( "$f" =~ ^(src|test|scripts|packages)/[A-Za-z0-9_./@-]+\.test\.(ts|tsx|js)$ \
               || "$f" =~ ^playwright/[A-Za-z0-9_./@-]+\.test\.ts$ ) && "$f" != *..* ]] \
               || { echo "::error::not an allowed test path: $f"; exit 1; }
           done
@@ -79,7 +105,7 @@ jobs:
       - name: Confirm the commit is on the dispatched branch
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ 'b999e7cdbff8fe1d1e7c640385154445c4e8e828' }}
+          SHA: ${{ inputs.sha }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -90,13 +116,13 @@ jobs:
       - name: Check out the tested commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ 'b999e7cdbff8fe1d1e7c640385154445c4e8e828' }}
+          ref: ${{ inputs.sha }}
           persist-credentials: false
 
       - name: Confirm the checked-out commit
         env:
-          SHA: ${{ 'b999e7cdbff8fe1d1e7c640385154445c4e8e828' }}
-          TESTS: services/alerts-push/test/worker.test.ts
+          SHA: ${{ inputs.sha }}
+          TESTS: ${{ inputs.tests }}
         run: |
           set -euo pipefail
           head=$(git rev-parse HEAD)
@@ -146,8 +172,8 @@ jobs:
 
       - name: Run the selected tests
         env:
-          TESTS: services/alerts-push/test/worker.test.ts
-          PATTERN: "applies a full rule snapshot|snoozes a remote-only rule|keeps an explicit snooze"
+          TESTS: ${{ inputs.tests }}
+          PATTERN: ${{ inputs.pattern }}
           # Named files are run on purpose, so the opt-in benchmarks in jest.config.ts run here.
           GUARDIAN_HISTORY_BENCHMARK: '1'
         run: |
@@ -189,10 +215,10 @@ jobs:
 
       - name: Check the outcome
         env:
-          EXPECT: ${{ 'red' }}
-          SHA: ${{ 'b999e7cdbff8fe1d1e7c640385154445c4e8e828' }}
-          TESTS: services/alerts-push/test/worker.test.ts
-          FAILING: ${{ '' }}
+          EXPECT: ${{ inputs.expect }}
+          SHA: ${{ inputs.sha }}
+          TESTS: ${{ inputs.tests }}
+          FAILING: ${{ inputs.failing }}
         run: |
           set -euo pipefail
           node - <<'EOF'
@@ -248,7 +274,7 @@ jobs:
         if: always() && steps.validate.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: red-before-${{ 'b999e7cdbff8fe1d1e7c640385154445c4e8e828' }}-${{ github.run_attempt }}
+          name: red-before-${{ inputs.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/jest.json
             ${{ runner.temp }}/jest.log
