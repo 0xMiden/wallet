@@ -117,6 +117,19 @@ describe('ShareRedPacketSheet', () => {
     expect(screen.getByTestId('share-channel-copy')).toBeDisabled();
   });
 
+  it('keeps the share sheet silent and usable after a native cancellation', async () => {
+    mockShareRedPacket.mockResolvedValueOnce({ shared: false, method: 'imessage', cancelled: true });
+    const fixtureUrl = 'https://example.invalid/packet';
+    render(<ShareRedPacketSheet open onOpenChange={jest.fn()} shareUrls={[fixtureUrl]} mode="group" />);
+
+    const button = await screen.findByTestId('share-channel-imessage');
+    fireEvent.click(button);
+
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(mockShareRedPacket).toHaveBeenCalledWith('imessage', expect.objectContaining({ url: fixtureUrl }));
+    expect(screen.queryByTestId('share-feedback')).not.toBeInTheDocument();
+  });
+
   it('sanitizes phishing URLs out of memo in both preview and shared payload', async () => {
     render(
       <ShareRedPacketSheet

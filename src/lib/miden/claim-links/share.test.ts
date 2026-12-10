@@ -207,6 +207,43 @@ describe('claim-links Level-1 messenger share engine', () => {
     openSpy.mockRestore();
   });
 
+  it.each(['imessage', 'signal'] as const)(
+    'returns cancellation without a fallback when native %s sharing is dismissed',
+    async channel => {
+      mockIsMobile.mockReturnValue(true);
+      mockIsIOS.mockReturnValue(true);
+      mockShareToMessenger.mockResolvedValueOnce({ opened: false, cancelled: true });
+      const fallbackShare = jest.fn().mockRejectedValue(new Error('Fallback unavailable'));
+      Object.defineProperty(navigator, 'share', { configurable: true, value: fallbackShare });
+
+      expect(await shareRedPacket(channel, { url: 'https://example.invalid/packet' })).toEqual({
+        shared: false,
+        method: channel,
+        cancelled: true
+      });
+      expect(fallbackShare).not.toHaveBeenCalled();
+      expect(mockClipboardWrite).not.toHaveBeenCalled();
+      expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+    }
+  );
+
+  it('returns cancellation without a fallback when native system sharing is dismissed', async () => {
+    mockIsMobile.mockReturnValue(true);
+    mockIsIOS.mockReturnValue(true);
+    mockSharePlugin.mockRejectedValueOnce(new Error('Share canceled'));
+    const fallbackShare = jest.fn().mockRejectedValue(new Error('Fallback unavailable'));
+    Object.defineProperty(navigator, 'share', { configurable: true, value: fallbackShare });
+
+    expect(await shareRedPacket('system', { url: 'https://example.invalid/packet' })).toEqual({
+      shared: false,
+      method: 'system',
+      cancelled: true
+    });
+    expect(fallbackShare).not.toHaveBeenCalled();
+    expect(mockClipboardWrite).not.toHaveBeenCalled();
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+  });
+
   it('stages and clears App Group packets only on iOS and redacts plugin errors', async () => {
     mockIsIOS.mockReturnValue(false);
     expect(await stagePacketForIMessage({ url: LINK })).toBe(false);
