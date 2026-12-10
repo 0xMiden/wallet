@@ -137,81 +137,94 @@ for (const route of [
   });
 }
 
-test('holds Perps and Predictions balances until their burner snapshots arrive', async ({ page }) => {
+type LoadingVenue = 'perps' | 'predictions';
+
+async function reachPendingBurnerSnapshot(page: Page, venue: LoadingVenue, state: string, skeletonId: string) {
   await page.clock.install();
   await page.setViewportSize({ width: 375, height: 812 });
-  for (const venue of ['perps', 'predictions'] as const) {
-    const state = venue === 'perps' ? 'loading' : 'predictions-loading';
-    const skeletonId = venue === 'perps' ? 'perps-root-loading' : 'predictions-cash-skeleton';
-    await page.goto(`/?screen=${venue}-loading&state=${state}&surface=mobile&dark=1`);
-    const root = page.getByTestId(`${venue}-root`);
-    const banner = page.getByTestId(`${venue}-enable-banner`);
-    await expect(page.getByTestId(skeletonId)).toBeVisible();
+  await page.goto(`/?screen=${venue}-loading&state=${state}&surface=mobile&dark=1`);
+  const root = page.getByTestId(`${venue}-root`);
+  const banner = page.getByTestId(`${venue}-enable-banner`);
+  await expect(page.getByTestId(skeletonId)).toBeVisible();
 
-    await root.evaluate((element, market) => {
-      const flashes: string[] = [];
-      const bannerSelector = `[data-testid="${market}-enable-banner"]`;
-      const record = (node: Node) => {
-        if (node.textContent?.includes('$0.00')) flashes.push('zero balance');
-        if (node instanceof Element && (node.matches(bannerSelector) || node.querySelector(bannerSelector))) {
-          flashes.push('onboarding');
-        }
-      };
-      const observer = new MutationObserver(records => {
-        for (const mutation of records) {
-          record(mutation.target);
-          mutation.addedNodes.forEach(record);
-        }
-      });
-      record(element);
-      observer.observe(element, { childList: true, characterData: true, subtree: true });
-      Object.assign(window, {
-        stopMarketsFlashAudit: () => {
-          observer.disconnect();
-          return flashes;
-        }
-      });
-    }, venue);
+  await root.evaluate((element, market) => {
+    const flashes: string[] = [];
+    const bannerSelector = `[data-testid="${market}-enable-banner"]`;
+    const record = (node: Node) => {
+      if (node.textContent?.includes('$0.00')) flashes.push('zero balance');
+      if (node instanceof Element && (node.matches(bannerSelector) || node.querySelector(bannerSelector))) {
+        flashes.push('onboarding');
+      }
+    };
+    const observer = new MutationObserver(records => {
+      for (const mutation of records) {
+        record(mutation.target);
+        mutation.addedNodes.forEach(record);
+      }
+    });
+    record(element);
+    observer.observe(element, { childList: true, characterData: true, subtree: true });
+    Object.assign(window, {
+      stopMarketsFlashAudit: () => {
+        observer.disconnect();
+        return flashes;
+      }
+    });
+  }, venue);
 
-    await page.clock.fastForward(650);
-    await page.evaluate(
-      () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    );
-    await expect(
-      page.getByTestId(skeletonId),
-      'fixture remains loading without a test-triggered advance'
-    ).toBeVisible();
-    await expect(banner).toHaveCount(0);
-    await expect(root).not.toContainText('$0.00');
+  await page.clock.fastForward(650);
+  await page.evaluate(
+    () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  );
+  await expect(
+    page.getByTestId(skeletonId),
+    'fixture remains loading without a test-triggered advance'
+  ).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  await expect(root).not.toContainText('$0.00');
 
-    await page.evaluate(market => {
-      const fixture = window.__marketsVisual!;
-      if (market === 'perps') fixture.setPerpsPhase('pending');
-      else fixture.setPredictionsPhase('pending');
-    }, venue);
-    await expect(root).toHaveAttribute('data-address', /^0x[0-9a-f]{40}$/i);
-    await expect(banner).toHaveCount(0);
-    await expect(root).not.toContainText('$0.00');
-    if (venue === 'predictions') await expect(page.getByTestId(skeletonId)).toBeVisible();
-    else await expect(page.getByTestId('perps-equity-value')).toHaveCount(0);
+  await page.evaluate(market => {
+    const fixture = window.__marketsVisual!;
+    if (market === 'perps') fixture.setPerpsPhase('pending');
+    else fixture.setPredictionsPhase('pending');
+  }, venue);
+  await expect(root).toHaveAttribute('data-address', /^0x[0-9a-f]{40}$/i);
+  await expect(banner).toHaveCount(0);
+  await expect(root).not.toContainText('$0.00');
+  return root;
+}
 
-    const flashes = await page.evaluate(() =>
-      (window as unknown as { stopMarketsFlashAudit: () => string[] }).stopMarketsFlashAudit()
-    );
-    expect(flashes).toEqual([]);
+async function resolveBurnerSnapshot(page: Page, venue: LoadingVenue) {
+  const flashes = await page.evaluate(() =>
+    (window as unknown as { stopMarketsFlashAudit: () => string[] }).stopMarketsFlashAudit()
+  );
+  expect(flashes).toEqual([]);
 
-    await page.evaluate(market => {
-      const fixture = window.__marketsVisual!;
-      if (market === 'perps') fixture.setPerpsPhase('resolved');
-      else fixture.setPredictionsPhase('resolved');
-    }, venue);
-    if (venue === 'predictions') {
-      await expect(page.getByTestId(skeletonId)).toHaveCount(0);
-      await expect(root).toContainText('$140.00');
-    } else {
-      await expect(page.getByTestId('perps-equity-value')).toContainText('$1,485.40');
-    }
-  }
+  await page.evaluate(market => {
+    const fixture = window.__marketsVisual!;
+    if (market === 'perps') fixture.setPerpsPhase('resolved');
+    else fixture.setPredictionsPhase('resolved');
+  }, venue);
+}
+
+test('holds the Perps balance until its burner snapshot arrives', async ({ page }) => {
+  await reachPendingBurnerSnapshot(page, 'perps', 'loading', 'perps-root-loading');
+  const equity = page.getByTestId('perps-equity-value');
+  await expect(equity).toHaveCount(0);
+
+  await resolveBurnerSnapshot(page, 'perps');
+  await expect(equity).toContainText('$1,485.40');
+});
+
+test('holds the Predictions balance until its burner snapshot arrives', async ({ page }) => {
+  const skeletonId = 'predictions-cash-skeleton';
+  const root = await reachPendingBurnerSnapshot(page, 'predictions', 'predictions-loading', skeletonId);
+  const skeleton = page.getByTestId(skeletonId);
+  await expect(skeleton).toBeVisible();
+
+  await resolveBurnerSnapshot(page, 'predictions');
+  await expect(skeleton).toHaveCount(0);
+  await expect(root).toContainText('$140.00');
 });
 
 test('detects contrast against the painted active lens', async ({ page }) => {
