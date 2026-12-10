@@ -1564,4 +1564,72 @@ describe('useAlertsCoordinator', () => {
       jest.useRealTimers();
     }
   });
+
+  it('resets prevRuleSigRef on opt-out and forces rule sync when re-registering without local rule changes', async () => {
+    jest.useFakeTimers();
+    try {
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'pk_reopt_1', name: 'Reopt' } as any
+      });
+      useAlertsStore.setState({
+        hydrated: true,
+        remoteSyncState: { profileRegistered: false, lastError: null }
+      });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+      useAlertsStore.getState().addRule({
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_reopt_1',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+      });
+
+      mockRegisterDevice.mockImplementation(async () => {
+        const prefs = useAlertsStore.getState().preferences;
+        useAlertsStore.getState().setRemoteSyncState({
+          profileRegistered: true,
+          deviceId: 'dev_reopt_1',
+          registeredAccountPublicKey: 'pk_reopt_1',
+          lastSyncedPrivacyMode: prefs.privacyMode,
+          lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours)
+        });
+        return { registered: true, deviceId: 'dev_reopt_1' };
+      });
+
+      const { rerender, unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockSyncRules).toHaveBeenCalledTimes(1);
+
+      // Opt out -> unregisterDevice wipes remote rules
+      act(() => {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockUnregisterDevice).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
+
+      // Opt back in during same session without changing rules -> must re-register AND re-sync rules
+      act(() => {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+      });
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(2);
+      expect(mockSyncRules).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

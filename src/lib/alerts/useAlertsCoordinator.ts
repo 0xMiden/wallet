@@ -471,6 +471,9 @@ export function useAlertsCoordinator(): void {
       network,
       locked: isLocked
     });
+    if (isLocked || !accountPublicKey) {
+      prevRuleSigRef.current = '';
+    }
     if (isLocked) {
       sharedAlertsApiClient.clearSession();
     }
@@ -712,12 +715,14 @@ export function useAlertsCoordinator(): void {
     const eligible = isRemoteAlertsEligible(context);
 
     if (!eligible) {
+      prevRuleSigRef.current = '';
       if (snapshot.status === 'ready' && remoteSyncState.profileRegistered && remoteSyncState.deviceId) {
         const deviceId = remoteSyncState.deviceId;
         void sharedAlertsApiClient
           .unregisterDevice(snapshot, deviceId, platform)
           .then(unregistered => {
             if (!unregistered) return;
+            prevRuleSigRef.current = '';
             sharedAlertsApiClient.clearSession();
             useAlertsStore.getState().setRemoteSyncState({
               profileRegistered: false,
@@ -771,7 +776,7 @@ export function useAlertsCoordinator(): void {
           activeDeviceId = regRes.deviceId ?? useAlertsStore.getState().remoteSyncState.deviceId;
         }
         if (cancelled) return;
-        if (prevRuleSigRef.current !== rulesSignature) {
+        if (needsRegister || prevRuleSigRef.current !== rulesSignature) {
           const rulesForSync = activeDeviceId
             ? scopeWatchRulesForDevice(effectiveSyncRules, activeDeviceId)
             : effectiveSyncRules;
