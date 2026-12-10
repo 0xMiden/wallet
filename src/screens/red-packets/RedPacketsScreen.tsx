@@ -31,7 +31,7 @@ export const RedPacketsScreen: FC = () => {
   const tRef = useRef(t);
   tRef.current = t;
   const [tab, setTab] = useState<PacketTab>('sent');
-  const [packets, setPackets] = useState<IClaimPacketRecord[]>([]);
+  const [packets, setPackets] = useState<IClaimPacketRecord[] | null>(null);
   const [currentBlock, setCurrentBlock] = useState(0);
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
@@ -62,6 +62,7 @@ export const RedPacketsScreen: FC = () => {
 
       const list = await syncClaimPacketStatuses({ currentBlockHeight: blockHeight, rpcClient });
       setPackets(list);
+      setErrorState(previous => (previous?.id === 'redPacketsLoadError' ? null : previous));
 
       for (const packet of list) {
         if (
@@ -130,7 +131,7 @@ export const RedPacketsScreen: FC = () => {
     }
   };
 
-  const visiblePackets = packets.filter(p => p.role === (tab === 'sent' ? 'sent' : 'claimed'));
+  const visiblePackets = packets?.filter(p => p.role === (tab === 'sent' ? 'sent' : 'claimed'));
 
   return (
     <SubPageLayout
@@ -182,6 +183,18 @@ export const RedPacketsScreen: FC = () => {
         ))}
       </div>
 
+      <div className="flex justify-end">
+        <Button
+          type="button"
+          size="sm"
+          variant={ButtonVariant.Secondary}
+          disabled={loading || reclaimingId !== null}
+          onClick={() => void refreshPackets()}
+        >
+          {t(errorState?.id === 'redPacketsLoadError' ? 'retry' : 'refresh')}
+        </Button>
+      </div>
+
       {errorState && (
         <Notice errorId={errorState.id} tone="negative" role="alert" data-testid="red-packets-error">
           {errorState.message}
@@ -195,14 +208,14 @@ export const RedPacketsScreen: FC = () => {
 
       {loading ? (
         <div className="py-8 text-center text-body-sm text-muted">{t('loading')}</div>
-      ) : visiblePackets.length === 0 ? (
+      ) : visiblePackets?.length === 0 ? (
         <Card surface="outline" padding="tile" className="text-center" data-testid="red-packets-empty">
           <div className="text-body-sm font-semibold text-ink">
             {t(tab === 'sent' ? 'redPacketsEmptySent' : 'redPacketsEmptyReceived')}
           </div>
           <div className="mt-1 text-caption text-muted">{t('redPacketsHomeHint')}</div>
         </Card>
-      ) : (
+      ) : visiblePackets ? (
         <div className="flex flex-col gap-3">
           {visiblePackets.map(packet => {
             const summary = summarizePacketProgress(packet.slots);
@@ -283,7 +296,7 @@ export const RedPacketsScreen: FC = () => {
             );
           })}
         </div>
-      )}
+      ) : null}
 
       {shareModal.packet && (
         <ShareRedPacketSheet
