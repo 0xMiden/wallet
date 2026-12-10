@@ -16,6 +16,7 @@ import {
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET
 } from 'lib/epoch/testing/bridge-config';
 import { deferred } from 'lib/epoch/testing/earn-locks';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH, TEST_TOKEN_IMIDEN } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest, normalizedFaucetId } from 'lib/miden/swap/tokens';
@@ -2733,6 +2734,23 @@ describe('position profit and loss', () => {
 });
 
 describe('TokenDetail market discovery (?from=markets)', () => {
+  it('passes a quote snapshot when starring a token from its Markets detail', () => {
+    const toggle = jest.spyOn(useMarketsWatchlistStore.getState(), 'toggleWatchlist').mockResolvedValue(true);
+    try {
+      mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?from=markets' };
+      renderPage({ balances: [{ tokenId: TOKEN_ID, balance: 0, metadata: { symbol: 'ETH', decimals: 8 } }] });
+      fireEvent.click(screen.getByTestId('token-detail-watchlist-btn'));
+
+      expect(toggle).toHaveBeenCalledWith(
+        'spot',
+        TOKEN_ID,
+        expect.objectContaining({ title: expect.any(String), priceText: '$2,000.00' })
+      );
+    } finally {
+      toggle.mockRestore();
+    }
+  });
+
   it('renders price-first hero and Swap CTA for zero-balance tokens opened from Markets without pending claims', () => {
     mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?from=markets' };
     renderPage({ balances: [{ tokenId: TOKEN_ID, balance: 0, metadata: { symbol: 'ETH', decimals: 8 } }] });
