@@ -185,6 +185,7 @@ interface ScopePrefSyncState {
   onChangedSeq: number;
   confirmSeq: number;
   lastConfirmedPrefs: PredictionsPersistedPrefs | null;
+  lastConfirmedWithListener: boolean;
   confirmedScalarSeq: Partial<Record<PredictionsScalarPrefKey, number>>;
   confirmedAddressSeq: Record<string, number>;
   dirtyScalarKeys: Set<PredictionsScalarPrefKey>;
@@ -210,6 +211,7 @@ function getScopePrefSync(storageKey: string): ScopePrefSyncState {
       onChangedSeq: 0,
       confirmSeq: 0,
       lastConfirmedPrefs: null,
+      lastConfirmedWithListener: false,
       confirmedScalarSeq: {},
       confirmedAddressSeq: {},
       dirtyScalarKeys: new Set<PredictionsScalarPrefKey>(),
@@ -249,12 +251,14 @@ function resetScopeSyncState(sync: ScopePrefSyncState, confirmDefaults: boolean)
   if (confirmDefaults) {
     sync.confirmSeq += 1;
     sync.lastConfirmedPrefs = clonePrefs(DEFAULT_PREFS);
+    sync.lastConfirmedWithListener = extensionStorageListenerAttached;
     for (const k of SCALAR_PREF_KEYS) {
       sync.confirmedScalarSeq[k] = sync.confirmSeq;
     }
   } else {
     sync.onChangedSeq = 0;
     sync.lastConfirmedPrefs = null;
+    sync.lastConfirmedWithListener = false;
   }
 }
 
@@ -552,6 +556,7 @@ function promoteConfirmedPrefs(
   }
   prev.builderFeeConsentedByAddress = nextAddresses;
   sync.lastConfirmedPrefs = prev;
+  sync.lastConfirmedWithListener = extensionStorageListenerAttached;
 }
 
 async function persistPrefs(storageKey: string, prefs: PredictionsPersistedPrefs): Promise<boolean> {
@@ -899,7 +904,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         state.prefsHydratedScopeKey === scopeKey &&
         prefsDiskHydratedScopeKey === scopeKey &&
         sync.pendingWrites === 0 &&
-        (!extension || (extensionStorageListenerAttached && extensionVaultBinding !== null))
+        (!extension || (sync.lastConfirmedWithListener && extensionVaultBinding !== null))
       ) {
         return;
       }
@@ -977,15 +982,23 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
           }));
         } catch {
           if (!isCurrent() || sync.writeEpoch !== startWriteEpoch) return;
-          if (sync.lastConfirmedPrefs && (!extension || extensionVaultBinding !== null)) {
+          const canUseConfirmedPrefs = !extension || (sync.lastConfirmedWithListener && extensionVaultBinding !== null);
+          if (sync.lastConfirmedPrefs && canUseConfirmedPrefs) {
             set(current => ({
               ...confirmPrefsReadiness(scopeKey, sync, current),
               ...mergeConfirmedAndPending(sync.lastConfirmedPrefs ?? DEFAULT_PREFS, sync)
             }));
             return;
           }
-          const trusted = get().prefsHydratedScopeKey === scopeKey && prefsDiskHydratedScopeKey === scopeKey;
+          const trusted =
+            get().prefsHydratedScopeKey === scopeKey &&
+            prefsDiskHydratedScopeKey === scopeKey &&
+            canUseConfirmedPrefs;
           if (!trusted) {
+            if (extension && get().prefsHydratedScopeKey === scopeKey) {
+              prefsDiskHydratedScopeKey = null;
+              set({ prefsHydratedScopeKey: null });
+            }
             if (prefsRetryScopeKey !== scopeKey || prefsRetryEpoch !== startEpoch) {
               clearPrefsRetry();
               prefsRetryScopeKey = scopeKey;

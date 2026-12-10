@@ -1674,7 +1674,14 @@ describe('Predictions Zustand store', () => {
 
       // Once onChanged becomes available, calling hydratePrefs for the SAME scope attaches without resetOnLock.
       mode = 'ok';
+      const scopeKey = buildKey('acct-f71', 'mainnet');
+      disk[scopeKey] = { acceptedTermsVersion: 'v-new', proMode: false };
+      storageMock.local.get.mockRejectedValueOnce(new Error('first read after listener attach failed'));
       await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f71', networkScope: 'mainnet' });
+      expect(isoPred.getState().prefsHydratedScopeKey).toBeNull();
+      await isoPred.getState().hydratePrefs({ accountPublicKey: 'acct-f71', networkScope: 'mainnet' });
+      expect(isoPred.getState().prefsHydratedScopeKey).toBe(scopeKey);
+      expect(isoPred.getState().acceptedTermsVersion).toBe('v-new');
       expect(storageMock.onChanged.addListener).toHaveBeenCalledTimes(1);
       expect(capturedListener).not.toBeNull();
       capturedListener!(
@@ -1933,10 +1940,17 @@ describe('Predictions Zustand store', () => {
         expect(pendingRelease).not.toBeNull();
         const releaseW1 = pendingRelease!;
 
+        const readsBeforeHydration = storageMock.local.get.mock.calls.length;
+        let hydrationFinished = false;
         const hydrateConcurrent = isoPred
           .getState()
-          .hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' });
+          .hydratePrefs({ accountPublicKey: 'acct-f84', networkScope: 'testnet' })
+          .then(() => {
+            hydrationFinished = true;
+          });
         await new Promise(resolve => setTimeout(resolve, 0));
+        expect(hydrationFinished).toBe(false);
+        expect(storageMock.local.get).toHaveBeenCalledTimes(readsBeforeHydration);
 
         // Leave stale { proMode: true } on disk; if activePrefsEpoch did NOT increment on deletion,
         // hydrateConcurrent would resume after releaseW1 and clobber proMode back to true.
