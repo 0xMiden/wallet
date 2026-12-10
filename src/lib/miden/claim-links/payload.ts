@@ -214,7 +214,9 @@ export function encodeClaimPayload(input: Omit<ParsedClaimLinkPayload, 'version'
     previewDecimals !== undefined &&
     (!Number.isInteger(previewDecimals) || previewDecimals < 0 || previewDecimals > MAX_CLAIM_PREVIEW_DECIMALS)
   ) {
-    throw new ClaimPacketPayloadError(`Preview decimals must be an integer between 0 and ${MAX_CLAIM_PREVIEW_DECIMALS}`);
+    throw new ClaimPacketPayloadError(
+      `Preview decimals must be an integer between 0 and ${MAX_CLAIM_PREVIEW_DECIMALS}`
+    );
   }
   const hasPreviewMeta = Boolean(symbolBytes && symbolBytes.length > 0 && previewDecimals !== undefined);
 
