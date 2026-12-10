@@ -219,22 +219,64 @@ describe('MarketLensPanes', () => {
     expect(pulsePane.scrollTop).toBe(275);
   });
 
-  it('does not re-render active pane child when panes array recreates with a memoized JSX node', () => {
+  it('caches inactive visited pane nodes and avoids invoking inactive renderers across sibling updates', () => {
+    let pulseRenders = 0;
     let perpsRenders = 0;
-    const PerpsSpy: React.FC = () => {
-      perpsRenders += 1;
-      return <div data-testid="perps-spy" />;
+    const PulseSpy: React.FC<{ tick: number }> = ({ tick }) => {
+      pulseRenders += 1;
+      return <div data-testid="pulse-spy">{tick}</div>;
     };
-    const stablePerpsNode = <PerpsSpy />;
-    const makePanes = (tick: number): readonly MarketLensPaneDescriptor[] => [
-      { id: 'pulse', render: () => <div data-testid="pulse-body">{tick}</div> },
-      { id: 'perps', render: () => stablePerpsNode }
-    ];
+    const PerpsSpy: React.FC<{ marker: string }> = ({ marker }) => {
+      perpsRenders += 1;
+      return <div data-testid="perps-spy">{marker}</div>;
+    };
+    const perpsRenderInitial = jest.fn(() => <PerpsSpy marker="v1" />);
+    const perpsRenderLater = jest.fn(() => <PerpsSpy marker="v2" />);
 
-    const { rerender } = render(<MarketLensPanes panes={makePanes(1)} activeLens="perps" searchActive={false} />);
+    const { rerender } = render(
+      <MarketLensPanes
+        panes={[
+          { id: 'pulse', render: () => <PulseSpy tick={1} /> },
+          { id: 'perps', render: perpsRenderInitial }
+        ]}
+        activeLens="perps"
+        searchActive={false}
+      />
+    );
+    expect(perpsRenderInitial).toHaveBeenCalledTimes(1);
+    expect(perpsRenders).toBe(1);
+    expect(screen.getByTestId('perps-spy')).toHaveTextContent('v1');
+
+    // Switch active lens to pulse: perps becomes visited-inactive
+    rerender(
+      <MarketLensPanes
+        panes={[
+          { id: 'pulse', render: () => <PulseSpy tick={1} /> },
+          { id: 'perps', render: perpsRenderInitial }
+        ]}
+        activeLens="pulse"
+        searchActive={false}
+      />
+    );
+    expect(pulseRenders).toBe(1);
+    expect(perpsRenderInitial).toHaveBeenCalledTimes(1);
     expect(perpsRenders).toBe(1);
 
-    rerender(<MarketLensPanes panes={makePanes(2)} activeLens="perps" searchActive={false} />);
+    // Update active pulse pane with a fresh perps renderer returning a brand-new JSX element:
+    // inactive perps pane retains its cached node without invoking perpsRenderLater or re-rendering PerpsSpy
+    rerender(
+      <MarketLensPanes
+        panes={[
+          { id: 'pulse', render: () => <PulseSpy tick={2} /> },
+          { id: 'perps', render: perpsRenderLater }
+        ]}
+        activeLens="pulse"
+        searchActive={false}
+      />
+    );
+    expect(pulseRenders).toBe(2);
+    expect(perpsRenderLater).not.toHaveBeenCalled();
     expect(perpsRenders).toBe(1);
+    expect(screen.getByTestId('perps-spy')).toHaveTextContent('v1');
   });
 });
