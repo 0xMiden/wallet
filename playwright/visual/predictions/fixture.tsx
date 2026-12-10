@@ -1,5 +1,6 @@
 // Store seeder for the fast headless Predictions visual harness.
 import {
+  ACCOUNT_PUB,
   ACTIVE_SNAPSHOT,
   buildBookForMid,
   buildCandlesForMid,
@@ -13,6 +14,7 @@ import {
   SETTLED_104,
   type VisualFixtureMode
 } from './stubs';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from '../../../src/lib/markets/watchlist-store';
 import { usePredictionsStore } from '../../../src/lib/predictions/store';
 
 export { getVisualFixtureMode, type VisualFixtureMode };
@@ -20,6 +22,13 @@ export { getVisualFixtureMode, type VisualFixtureMode };
 export function seedPredictionsFixtureStore(mode: VisualFixtureMode = getVisualFixtureMode()): void {
   const isExposed = mode === 'active' || mode === 'closeOnly';
   const snap = isExposed ? ACTIVE_SNAPSHOT : EMPTY_SNAPSHOT;
+  useMarketsWatchlistStore.setState({
+    hydrated: true,
+    legacyMigrationPending: false,
+    storageListenerPending: false,
+    storageKey: buildWatchlistStorageKey(ACCOUNT_PUB, 'testnet'),
+    items: [{ key: 'predictions:101', kind: 'predictions', id: '101', addedAt: NOW_MS - DAY_MS }]
+  });
   usePredictionsStore.setState({
     loaded: true,
     exposureChecking: false,
