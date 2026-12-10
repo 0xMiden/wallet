@@ -57,7 +57,7 @@ export const PredictionsDeposit: FC = () => {
   const slippageBps = usePredictionsStore(s => s.slippageBps);
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
   const prefsScopeKey = usePredictionsStore(s => s.prefsScopeKey);
-  const prefsHydratedScopeKey = usePredictionsStore(s => s.prefsHydratedScopeKey);
+  const prefsHydratedScopeKey = usePredictionsStore.getState().prefsHydratedScopeKey;
   const walletBalances = useWalletStore(s => (accountPublicKey ? s.balances?.[accountPublicKey] : undefined));
 
   const availableAdapters = useMemo<PredictionsFundingAdapter[]>(
