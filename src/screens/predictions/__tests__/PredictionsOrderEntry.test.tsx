@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import { durations } from 'lib/animation';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { computeMaxBuyShares, computeOrderReservationUsd, computeOutcomeMarketLimitCap } from 'lib/predictions/math';
 import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
@@ -96,7 +98,16 @@ jest.mock('../usePredictionsRuntime', () => ({
   usePredictionsRuntime: () => mockRuntime
 }));
 
-const TEST_PREFS_SCOPE_KEY = buildPredictionsPrefsStorageKey('mid1acct', 'testnet');
+const TEST_PREFS_SCOPE = { accountPublicKey: 'mid1acct', networkScope: 'testnet' };
+const TEST_PREFS_SCOPE_KEY = buildPredictionsPrefsStorageKey(TEST_PREFS_SCOPE.accountPublicKey, TEST_PREFS_SCOPE.networkScope);
+
+async function hydrateUnacceptedTerms(builderFeeConsentedByAddress: Record<string, number> = {}) {
+  await getStorageProvider().set({
+    [TEST_PREFS_SCOPE_KEY]: { slippageBps: 500, builderFeeConsentedBps: 10, builderFeeConsentedByAddress },
+    [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'fixture-vault-binding'
+  });
+  await usePredictionsStore.getState().hydratePrefs(TEST_PREFS_SCOPE);
+}
 
 describe('PredictionsOrderEntry', () => {
   beforeEach(() => {
@@ -324,6 +335,7 @@ describe('PredictionsOrderEntry', () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: undefined,
+        prefsHydratedScopeKey: null,
         burners: [...burners, second],
         activeBurnerIndex: second.index,
         burnerSnapshots: {
@@ -334,6 +346,7 @@ describe('PredictionsOrderEntry', () => {
       });
     });
 
+    await act(() => hydrateUnacceptedTerms({ [burners[0]!.address]: 10 }));
     render(<PredictionsOrderEntry outcomeId={101} />);
     expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
 
@@ -658,7 +671,7 @@ describe('PredictionsOrderEntry', () => {
     unmount();
   });
 
-  it('shows Skeleton while prefs hydrate and enforces fail-closed onboarding on Buy when terms are unaccepted', () => {
+  it('shows Skeleton while prefs hydrate and enforces fail-closed onboarding on Buy when terms are unaccepted', async () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: undefined,
@@ -667,22 +680,18 @@ describe('PredictionsOrderEntry', () => {
       });
     });
 
-    const { rerender } = render(<PredictionsOrderEntry outcomeId={101} />);
+    render(<PredictionsOrderEntry outcomeId={101} />);
     expect(screen.getByTestId('predictions-order-loading')).toBeInTheDocument();
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
     expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
 
-    act(() => {
-      usePredictionsStore.setState({
-        prefsHydratedScopeKey: TEST_PREFS_SCOPE_KEY
-      });
-    });
-    rerender(<PredictionsOrderEntry outcomeId={101} />);
+    await act(() => hydrateUnacceptedTerms());
 
     expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
     expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
     expect(screen.getByTestId('predictions-order-submit')).toBeInTheDocument();
