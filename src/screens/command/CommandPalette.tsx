@@ -46,7 +46,7 @@ function CommandPaletteContent({
   const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable } = useMarketsCatalog();
   useEnsurePublicMarketQuotes({ needsPerps: open, needsPredictions: open });
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState(-1);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const activeOption = useRef<HTMLButtonElement>(null);
 
@@ -125,10 +125,11 @@ function CommandPaletteContent({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- labelForAction depends cleanly on t
   }, [navActions, perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, query, spotRows, t]);
 
+  const selected = entries.findIndex(entry => entry.id === selectedId);
   const activeId = entries[selected]?.id;
   useLayoutEffect(() => {
     if (open && activeId !== undefined) activeOption.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [open, activeId]);
+  }, [open, activeId, selected]);
 
   const choose = (entry: PaletteEntry) => {
     hapticSelection();
@@ -160,19 +161,22 @@ function CommandPaletteContent({
             value={query}
             onChange={event => {
               setQuery(event.target.value);
-              setSelected(-1);
+              setSelectedId(null);
             }}
             onKeyDown={event => {
               if (event.key === 'ArrowDown' && entries.length) {
                 event.preventDefault();
-                setSelected((selected + 1) % entries.length);
+                const entry = entries[(selected + 1) % entries.length];
+                if (entry) setSelectedId(entry.id);
               }
               if (event.key === 'ArrowUp' && entries.length) {
                 event.preventDefault();
-                setSelected((selected + entries.length - 1) % entries.length);
+                const entry = entries[(selected + entries.length - 1) % entries.length];
+                if (entry) setSelectedId(entry.id);
               }
               if (event.key === 'Enter' && entries.length) {
                 event.preventDefault();
+                if (selectedId !== null && selected < 0) return;
                 choose(entries[Math.max(0, selected)]!);
               }
             }}
