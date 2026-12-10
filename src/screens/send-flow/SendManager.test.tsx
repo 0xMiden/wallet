@@ -3634,7 +3634,8 @@ describe('Miden Name recipient', () => {
     resolveMidenNameMock.mockResolvedValueOnce('mtst1alternate');
     act(() => {
       mockRpcUrl = 'https://another-rpc.example';
-      jest.requireMock<{ emitEffectiveEndpointsChange: () => void }>('lib/miden-chain/effective-endpoints')
+      jest
+        .requireMock<{ emitEffectiveEndpointsChange: () => void }>('lib/miden-chain/effective-endpoints')
         .emitEffectiveEndpointsChange();
     });
     expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
