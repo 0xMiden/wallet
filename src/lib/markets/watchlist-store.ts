@@ -491,6 +491,7 @@ function ensureWatchlistStorageListener(storageKey: string): Promise<boolean | v
       clearPendingSnapshotPersist(sync);
       sync.onChangedSeq += 1;
       unconfirmScopeMigration(sync, true);
+      sync.tombstoneKeys.clear();
       sync.baseItems = [];
       sync.baseRecentSearches = [];
       const projected = projectScopeWatchlist(sync);
@@ -508,9 +509,7 @@ function ensureWatchlistStorageListener(storageKey: string): Promise<boolean | v
       patch.legacyMigrationPending = false;
     } else {
       unconfirmScopeMigration(sync, true);
-      if (parsed.removedLegacyKeys) {
-        for (const key of parsed.removedLegacyKeys) sync.tombstoneKeys.add(key);
-      }
+      sync.tombstoneKeys = new Set(parsed.removedLegacyKeys);
       patch.legacyMigrationPending = true;
     }
     sync.baseItems = parsed.items;
@@ -636,7 +635,6 @@ async function commitScopeWrite(
       }
 
       const nextTombstones = new Set<string>(parsed?.removedLegacyKeys ?? []);
-      for (const key of sync.tombstoneKeys) nextTombstones.add(key);
       if (request.kind === 'op') {
         if (request.operation.kind === 'removeItems') {
           for (const key of request.operation.keys) nextTombstones.add(key);
@@ -708,16 +706,27 @@ async function commitScopeWrite(
         } catch (error) {
           if (isStale()) return;
           console.warn('Failed to persist markets watchlist', error);
-          if (sync.onChangedSeq === onChangedSeqBeforePut) {
-            sync.commitSeq += 1;
-            sync.baseItems = parsed?.items ?? [];
-            sync.baseRecentSearches = parsed?.recentSearches ?? [];
-            if (parsed?.migratedPredictions !== true) {
-              for (const key of parsed?.removedLegacyKeys ?? []) sync.tombstoneKeys.add(key);
-              sync.migratedPredictionsConfirmed = false;
-              sync.confirmedWithoutRecord = false;
-              sync.legacyMigrationPending = true;
+          let baseline = parsed;
+          if (sync.onChangedSeq !== onChangedSeqBeforePut) {
+            const rereadSeq = sync.onChangedSeq;
+            try {
+              baseline = parsePersistedWatchlist(await fetchFromStorage<unknown>(storageKey));
+            } catch (readError) {
+              console.warn('Failed to verify markets watchlist after a rejected write', readError);
+              return;
             }
+            if (isStale() || sync.onChangedSeq !== rereadSeq) return;
+          }
+          sync.commitSeq += 1;
+          sync.baseItems = baseline?.items ?? [];
+          sync.baseRecentSearches = baseline?.recentSearches ?? [];
+          sync.tombstoneKeys = new Set(baseline?.removedLegacyKeys);
+          if (baseline?.migratedPredictions === true) {
+            confirmScopeMigration(sync);
+          } else {
+            sync.migratedPredictionsConfirmed = false;
+            sync.confirmedWithoutRecord = false;
+            sync.legacyMigrationPending = true;
           }
           return;
         }
@@ -1288,14 +1297,16 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
               const existingKeys = new Set(items.map(i => i.key));
               const now = Date.now();
               const removedKeys = new Set(parsed?.removedLegacyKeys);
+              const candidates = new Map(targetSync.pendingMigrationCandidates.map(item => [item.key, item]));
               for (const outcomeId of migratedIds) {
                 const id = String(outcomeId);
                 const key = makeWatchlistKey('predictions', id);
-                if (targetSync.tombstoneKeys.has(key) || removedKeys.has(key)) continue;
-                if (existingKeys.has(key)) {
+                if (existingKeys.has(key) || removedKeys.has(key)) {
                   targetSync.legacyCoveredKeys.push(key);
                 } else {
-                  migratedItems.push({ key, kind: 'predictions', id, addedAt: now, membershipId: crypto.randomUUID() });
+                  migratedItems.push(
+                    candidates.get(key) ?? { key, kind: 'predictions', id, addedAt: now, membershipId: crypto.randomUUID() }
+                  );
                 }
               }
             }
@@ -1304,7 +1315,7 @@ export const useMarketsWatchlistStore = create<MarketsWatchlistState>()(
 
         if (readObsolete()) return;
         if (parsed?.migratedPredictions !== true) {
-          for (const key of parsed?.removedLegacyKeys ?? []) targetSync.tombstoneKeys.add(key);
+          targetSync.tombstoneKeys = new Set(parsed?.removedLegacyKeys);
         }
         const alreadyConfirmed = parsed?.migratedPredictions === true;
         targetSync.baseItems = items;

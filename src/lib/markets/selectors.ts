@@ -317,6 +317,7 @@ export function selectRelatedMarkets(
 
   if (current.kind !== 'spot') {
     for (const row of spot) {
+      if (!row.verified) continue;
       const symKw = new Set([...keywordsForSymbol(row.symbol), ...keywordsForSymbol(row.priceSymbol ?? '')]);
       let overlap = false;
       for (const kw of symKw) {
