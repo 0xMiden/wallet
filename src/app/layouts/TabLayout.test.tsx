@@ -910,7 +910,7 @@ describe('TabLayout mobile navbar presentation', () => {
     expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
   });
 
-  it('expands when the tracked scroll region shrinks to fit', () => {
+  it('expands when the tracked scroll region shrinks to fit with horizontal overflow', () => {
     mockPlatform.isMobile = true;
     mockLocation.pathname = '/browser';
     renderLayout();
@@ -918,7 +918,11 @@ describe('TabLayout mobile navbar presentation', () => {
     scrollTo(region, 0, 80);
     expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
 
-    Object.defineProperty(region, 'scrollHeight', { value: region.clientHeight });
+    Object.defineProperties(region, {
+      clientWidth: { value: 400 },
+      scrollWidth: { value: 800 },
+      scrollHeight: { value: region.clientHeight }
+    });
     region.scrollTop = 0;
     fireEvent.scroll(region);
 
