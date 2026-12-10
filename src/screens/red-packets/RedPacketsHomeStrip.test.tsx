@@ -75,7 +75,7 @@ describe('RedPacketsHomeStrip', () => {
       () =>
         new Promise(resolve => {
           resolveLate = resolve as (rows: never[]) => void;
-        })
+        }) as unknown as ReturnType<typeof Repo.claimPackets.toArray>
     );
     const lateView = render(<RedPacketsHomeStrip />);
     lateView.unmount();

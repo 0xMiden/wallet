@@ -220,8 +220,8 @@ describe('CreateRedPacketScreen', () => {
     expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsSelectTokenError');
   });
 
-  it('rejects insufficient active balance and insufficient native fee-dust balance before queueing', () => {
-    render(<CreateRedPacketScreen />);
+  it('rejects insufficient active balance and insufficient native fee-dust balance before queueing', async () => {
+    const viewInsufficient = render(<CreateRedPacketScreen />);
 
     // 100 USDCx > 50 USDCx available
     fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '100' } });
@@ -229,6 +229,7 @@ describe('CreateRedPacketScreen', () => {
     fireEvent.click(screen.getByTestId('create-red-packet-submit'));
     expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsInsufficientBalanceError');
     expect(mockQueueCreate).not.toHaveBeenCalled();
+    viewInsufficient.unmount();
 
     // 1 USDCx fits, but native MIDEN has only 100 base units (< 500 * 2 = 1000 fee dust)
     mockBalances = [
@@ -238,15 +239,13 @@ describe('CreateRedPacketScreen', () => {
         balance: 0.0001
       }
     ];
-    render(<CreateRedPacketScreen />);
-    const inputs = screen.getAllByTestId('red-packet-amount-input');
-    const slots = screen.getAllByTestId('red-packet-slots-input');
-    const submits = screen.getAllByTestId('create-red-packet-submit');
-    fireEvent.change(inputs[1]!, { target: { value: '1' } });
-    fireEvent.change(slots[1]!, { target: { value: '2' } });
-    fireEvent.click(submits[1]!);
+    const viewDust = render(<CreateRedPacketScreen />);
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '1' } });
+    fireEvent.change(screen.getByTestId('red-packet-slots-input'), { target: { value: '2' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
     expect(screen.getByTestId('create-red-packet-error')).toHaveTextContent('redPacketsInsufficientBalanceError');
     expect(mockQueueCreate).not.toHaveBeenCalled();
+    viewDust.unmount();
 
     // balanceBaseUnits path + missing nativeToken / custom network fallback + NaN balance fallback
     mockNetworkId = 'custom';
@@ -262,11 +261,11 @@ describe('CreateRedPacketScreen', () => {
       }
     ];
     const baseUnitsView = render(<CreateRedPacketScreen />);
-    const baseInputs = screen.getAllByTestId('red-packet-amount-input');
-    const baseSubmits = screen.getAllByTestId('create-red-packet-submit');
-    fireEvent.change(baseInputs[2]!, { target: { value: '1' } });
-    fireEvent.click(baseSubmits[2]!);
-    expect(mockQueueCreate).toHaveBeenCalledWith(expect.objectContaining({ network: 'testnet' }));
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    await waitFor(() => {
+      expect(mockQueueCreate).toHaveBeenCalledWith(expect.objectContaining({ network: 'testnet' }));
+    });
     baseUnitsView.unmount();
 
     mockBalances = [
@@ -279,9 +278,12 @@ describe('CreateRedPacketScreen', () => {
         change24h: 0
       }
     ];
-    render(<CreateRedPacketScreen />);
-    fireEvent.change(screen.getAllByTestId('red-packet-amount-input').at(-1)!, { target: { value: '1' } });
-    fireEvent.click(screen.getAllByTestId('create-red-packet-submit').at(-1)!);
-    expect(mockQueueCreate).toHaveBeenCalled();
+    const nanView = render(<CreateRedPacketScreen />);
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    await waitFor(() => {
+      expect(mockQueueCreate).toHaveBeenCalledTimes(2);
+    });
+    nanView.unmount();
   });
 });

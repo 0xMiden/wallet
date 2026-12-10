@@ -31,6 +31,9 @@ export async function restoreClaimPacketsFromHistoryTransactions(): Promise<void
       continue;
     }
 
+    const feeDustFaucetId = meta?.feeDustFaucetId ?? header.feeDustFaucetId;
+    const feeDustPerSlot = meta?.feeDustPerSlot ?? header.feeDustPerSlot;
+
     const restored: IClaimPacketRecord = {
       packId: header.packId,
       role: 'sent',
@@ -39,12 +42,8 @@ export async function restoreClaimPacketsFromHistoryTransactions(): Promise<void
       senderAccountId: meta?.senderAccountId ?? tx.accountId,
       faucetId: header.faucetId,
       totalAmount: header.totalAmount,
-      ...((meta?.feeDustFaucetId ?? header.feeDustFaucetId)
-        ? { feeDustFaucetId: meta?.feeDustFaucetId ?? header.feeDustFaucetId }
-        : {}),
-      ...((meta?.feeDustPerSlot ?? header.feeDustPerSlot)
-        ? { feeDustPerSlot: meta?.feeDustPerSlot ?? header.feeDustPerSlot }
-        : {}),
+      ...(feeDustFaucetId ? { feeDustFaucetId } : {}),
+      ...(feeDustPerSlot ? { feeDustPerSlot } : {}),
       slotCount: header.slotCount,
       createdAtBlock: meta?.createdAtBlock ?? 0,
       reclaimHeight: header.reclaimHeight,
