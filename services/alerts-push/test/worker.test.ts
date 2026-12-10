@@ -403,7 +403,23 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       ).status
     ).toBe(200);
 
-    // Also add dead APNs device on Profile B to verify 400 BadDeviceToken nulls push_token
+    // Also add healthy + dead APNs devices on Profile B to verify 400 BadDeviceToken nulls push_token
+    expect(
+      (
+        await req(
+          'PUT',
+          '/v1/devices',
+          {
+            deviceId: 'device_b_ios_ok',
+            platform: 'ios',
+            privacyMode: 'private',
+            e2eePublicKey: devB.publicKeyB64Url,
+            pushToken: VALID_APNS_TOKEN_B
+          },
+          authB.accessToken
+        )
+      ).status
+    ).toBe(200);
     expect(
       (
         await req(
@@ -836,5 +852,149 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     }
     expect((await req('DELETE', '/v1/profile', {}, auth.accessToken)).status).toBe(200);
     expect((d1.db.prepare('SELECT COUNT(*) AS cnt FROM inbox_event_acks WHERE profile_id = ?').get(auth.profileId) as any).cnt).toBe(0);
+  });
+
+  it('clears snooze at durationMs=0, preserves triggered/snoozed on sync, retains sibling device rules, and purges orphan rules when last device deletes', async () => {
+    const id = makeIdentity(91);
+    const auth = await loginAs(id);
+    const dev1 = makeDeviceE2eeKeyPair();
+    const dev2 = makeDeviceE2eeKeyPair();
+
+    await req(
+      'PUT',
+      '/v1/devices',
+      { deviceId: 'rules_dev_1', platform: 'ios', privacyMode: 'private', e2eePublicKey: dev1.publicKeyB64Url },
+      auth.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/devices',
+      { deviceId: 'rules_dev_2', platform: 'android', privacyMode: 'private', e2eePublicKey: dev2.publicKeyB64Url },
+      auth.accessToken
+    );
+
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'rules_dev_1',
+        rules: [
+          {
+            id: 'r_one_shot',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'rules_dev_2',
+        rules: [
+          {
+            id: 'r_dev2_keep',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'ETH', direction: 'above', targetPrice: '5000' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      auth.accessToken
+    );
+
+    // Sibling device's rule stays in D1 after device 1 syncs without it
+    expect((d1.db.prepare('SELECT COUNT(*) AS cnt FROM rules WHERE profile_id = ?').get(auth.profileId) as any).cnt).toBe(
+      2
+    );
+
+    // Snooze then explicit unsnooze (durationMs=0) MUST clear snoozed_until to NULL
+    const snoozeSet = await req('POST', '/v1/rules/r_dev2_keep/snooze', { durationMs: 600_000 }, auth.accessToken);
+    expect(snoozeSet.status).toBe(200);
+    expect(snoozeSet.json.snoozedUntilMs).toBeGreaterThan(nowMs);
+
+    // Re-sync while snoozed preserves active server snooze; durationMs=0 clears it
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'rules_dev_2',
+        rules: [
+          {
+            id: 'r_dev2_keep',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'ETH', direction: 'above', targetPrice: '5000' },
+            updatedAt: nowMs + 1000
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    const preservedSnooze = d1.db
+      .prepare('SELECT snoozed_until FROM rules WHERE rule_id = ?')
+      .get('r_dev2_keep') as { snoozed_until: number | null };
+    expect(preservedSnooze.snoozed_until).toBe(snoozeSet.json.snoozedUntilMs);
+
+    const snoozeClear = await req('POST', '/v1/rules/r_dev2_keep/snooze', { durationMs: 0 }, auth.accessToken);
+    expect(snoozeClear.status).toBe(200);
+    expect(snoozeClear.json.snoozedUntilMs).toBeNull();
+
+    // Firing one-shot marks triggered; unchanged re-sync preserves status='triggered'
+    await evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: 105_000 } } }, nowMs + 2000, transports);
+    await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId: 'rules_dev_1',
+        rules: [
+          {
+            id: 'r_one_shot',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            status: 'active',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+            updatedAt: nowMs + 3000
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    const oneShotRow = d1.db.prepare('SELECT status FROM rules WHERE rule_id = ?').get('r_one_shot') as {
+      status: string;
+    };
+    expect(oneShotRow.status).toBe('triggered');
+
+    // Deleting dev1 keeps dev2's rule; deleting final dev2 purges remaining rules so cron skips profile
+    await req('DELETE', '/v1/devices/rules_dev_1', undefined, auth.accessToken);
+    expect((d1.db.prepare('SELECT COUNT(*) AS cnt FROM rules WHERE profile_id = ?').get(auth.profileId) as any).cnt).toBe(
+      1
+    );
+    await req('DELETE', '/v1/devices/rules_dev_2', undefined, auth.accessToken);
+    expect((d1.db.prepare('SELECT COUNT(*) AS cnt FROM rules WHERE profile_id = ?').get(auth.profileId) as any).cnt).toBe(
+      0
+    );
+
+    // Direct DB orphan rule on a device-less profile is skipped by evaluateActiveRules
+    d1.db
+      .prepare(
+        "INSERT INTO rules (profile_id, rule_id, kind, category, network, status, params_json, cooldown_sec, armed, created_at, updated_at) VALUES (?, 'r_orphan', 'spot_price_target', 'prices', 'mainnet', 'active', '{\"symbol\":\"BTC\",\"direction\":\"above\",\"targetPrice\":\"100\"}', 60, 1, ?, ?)"
+      )
+      .run(auth.profileId, nowMs, nowMs);
+    const orphanEval = await evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: 105_000 } } }, nowMs + 4000, transports);
+    expect(orphanEval.triggered).toBe(0);
+    expect(orphanEval.evaluated).toBe(0);
   });
 });

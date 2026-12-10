@@ -69,6 +69,7 @@ export interface RuleRecord {
   kind: RuleKind;
   category: string;
   network: string;
+  owner_device_id: string | null;
   status: RuleStatus;
   params_json: string;
   cooldown_sec: number;

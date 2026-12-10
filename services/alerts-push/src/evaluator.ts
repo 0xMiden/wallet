@@ -584,7 +584,7 @@ export async function evaluateActiveRules(
 
   try {
     const rulesRes = await db
-      .prepare("SELECT * FROM rules WHERE status = 'active' LIMIT ?")
+      .prepare("SELECT * FROM rules WHERE status = 'active' AND EXISTS (SELECT 1 FROM devices WHERE devices.profile_id = rules.profile_id) ORDER BY profile_id, rule_id LIMIT ?")
       .bind(ACTIVE_RULES_BATCH_LIMIT)
       .all<RuleRecord>();
     const rules = rulesRes.results ?? [];

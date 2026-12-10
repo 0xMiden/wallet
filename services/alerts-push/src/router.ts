@@ -242,13 +242,39 @@ export async function routeRequest(
       )
         .bind(auth.profileId, deviceId, auth.profileId, auth.generation)
         .run();
+      await env.DB.prepare(
+        'DELETE FROM inbox_event_acks WHERE profile_id = ? AND device_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+      )
+        .bind(auth.profileId, deviceId, auth.profileId, auth.generation)
+        .run();
+      await env.DB.prepare(
+        'DELETE FROM rules WHERE profile_id = ? AND owner_device_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+      )
+        .bind(auth.profileId, deviceId, auth.profileId, auth.generation)
+        .run();
+      await env.DB.prepare(
+        'DELETE FROM rules WHERE profile_id = ? AND NOT EXISTS (SELECT 1 FROM devices WHERE profile_id = ?)'
+      )
+        .bind(auth.profileId, auth.profileId)
+        .run();
       return reply({ deleted: true });
     }
 
     if (method === 'PUT' && path === '/v1/rules/sync') {
-      const raw = (await readJsonBody(req)) as { rules?: unknown };
+      const raw = (await readJsonBody(req)) as { deviceId?: unknown; rules?: unknown };
       if (!Array.isArray(raw?.rules)) {
         throw new HttpError(400, 'invalid_rules', 'rules array is required');
+      }
+      const deviceId = typeof raw.deviceId === 'string' ? raw.deviceId.trim() || null : null;
+      if (deviceId) {
+        const device = await env.DB.prepare(
+          'SELECT device_id FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?'
+        )
+          .bind(auth.profileId, deviceId, auth.generation)
+          .first<{ device_id: string }>();
+        if (!device) {
+          throw new HttpError(400, 'invalid_device_id', 'deviceId is not registered to this profile');
+        }
       }
       if (raw.rules.length > MAX_RULES_PER_PROFILE) {
         throw new HttpError(400, 'rule_limit_exceeded', `Max ${MAX_RULES_PER_PROFILE} rules allowed per profile`);
@@ -265,10 +291,10 @@ export async function routeRequest(
       }
 
       const existingRows = await env.DB.prepare(
-        'SELECT rule_id, kind, network, params_json FROM rules WHERE profile_id = ?'
+        'SELECT rule_id FROM rules WHERE profile_id = ? AND owner_device_id IS ?'
       )
-        .bind(auth.profileId)
-        .all<{ rule_id: string; kind: string; network: string; params_json: string }>();
+        .bind(auth.profileId, deviceId)
+        .all<{ rule_id: string }>();
       const incomingIds = new Set(validated.map(r => r.id));
 
       const statements: D1PreparedStatement[] = [];
@@ -276,8 +302,8 @@ export async function routeRequest(
         if (!incomingIds.has(old.rule_id)) {
           statements.push(
             env.DB.prepare(
-              'DELETE FROM rules WHERE profile_id = ? AND rule_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
-            ).bind(auth.profileId, old.rule_id, auth.profileId, auth.generation)
+              'DELETE FROM rules WHERE profile_id = ? AND rule_id = ? AND owner_device_id IS ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
+            ).bind(auth.profileId, old.rule_id, deviceId, auth.profileId, auth.generation)
           );
         }
       }
@@ -286,18 +312,26 @@ export async function routeRequest(
         const nextParamsJson = JSON.stringify(r.params);
         statements.push(
           env.DB.prepare(
-            `INSERT INTO rules (profile_id, rule_id, kind, category, network, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
+            `INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
              WHERE EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)
              ON CONFLICT(profile_id, rule_id) DO UPDATE SET
                kind = excluded.kind,
                network = excluded.network,
                category = excluded.category,
-               status = excluded.status,
+               owner_device_id = excluded.owner_device_id,
+               status = CASE
+                 WHEN rules.status = 'triggered' AND rules.params_json = excluded.params_json AND rules.kind = excluded.kind AND rules.network = excluded.network THEN rules.status
+                 WHEN rules.snoozed_until > ? AND rules.params_json = excluded.params_json AND rules.kind = excluded.kind AND rules.network = excluded.network THEN rules.status
+                 ELSE excluded.status
+               END,
                params_json = excluded.params_json,
                cooldown_sec = excluded.cooldown_sec,
                expires_at = excluded.expires_at,
-               snoozed_until = excluded.snoozed_until,
+               snoozed_until = CASE
+                 WHEN rules.snoozed_until > ? AND rules.params_json = excluded.params_json AND rules.kind = excluded.kind AND rules.network = excluded.network THEN rules.snoozed_until
+                 ELSE excluded.snoozed_until
+               END,
                armed = CASE
                  WHEN rules.params_json != excluded.params_json OR rules.kind != excluded.kind OR rules.network != excluded.network THEN 1
                  ELSE rules.armed
@@ -306,13 +340,15 @@ export async function routeRequest(
                  WHEN rules.params_json != excluded.params_json OR rules.kind != excluded.kind OR rules.network != excluded.network THEN NULL
                  ELSE rules.last_fired_at
                END,
-               updated_at = excluded.updated_at`
+               updated_at = excluded.updated_at
+             WHERE rules.owner_device_id IS excluded.owner_device_id AND excluded.updated_at > rules.updated_at`
           ).bind(
             auth.profileId,
             r.id,
             r.kind,
             r.category,
             r.network,
+            deviceId,
             r.status,
             nextParamsJson,
             r.cooldownSec,
@@ -321,7 +357,9 @@ export async function routeRequest(
             nowMs,
             r.updatedAt,
             auth.profileId,
-            auth.generation
+            auth.generation,
+            nowMs,
+            nowMs
           )
         );
       }
@@ -345,16 +383,17 @@ export async function routeRequest(
     if (method === 'POST' && path.startsWith('/v1/rules/') && path.endsWith('/snooze')) {
       const ruleId = safeDecodeParam(path.slice('/v1/rules/'.length, -'/snooze'.length));
       const body = (await readJsonBody(req)) as { durationMs?: unknown };
+      const requestedDuration =
+        typeof body?.durationMs === 'number' && Number.isFinite(body.durationMs) ? body.durationMs : null;
       const durationMs =
-        typeof body?.durationMs === 'number' && Number.isFinite(body.durationMs)
-          ? Math.max(60_000, Math.min(7 * 86_400_000, body.durationMs))
-          : 24 * 60 * 60 * 1000;
+        requestedDuration === null ? 24 * 60 * 60 * 1000 : Math.max(0, Math.min(7 * 86_400_000, requestedDuration));
+      const snoozedUntil = durationMs === 0 ? null : nowMs + Math.max(60_000, durationMs);
       await env.DB.prepare(
         'UPDATE rules SET snoozed_until = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
       )
-        .bind(nowMs + durationMs, nowMs, auth.profileId, ruleId, auth.profileId, auth.generation)
+        .bind(snoozedUntil, nowMs, auth.profileId, ruleId, auth.profileId, auth.generation)
         .run();
-      return reply({ ok: true, snoozedUntilMs: nowMs + durationMs });
+      return reply({ ok: true, snoozedUntilMs: snoozedUntil });
     }
 
     if (method === 'GET' && path === '/v1/inbox') {

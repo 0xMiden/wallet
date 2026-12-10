@@ -41,6 +41,7 @@ CREATE TABLE rules (
   kind            TEXT NOT NULL,
   category        TEXT NOT NULL,
   network         TEXT NOT NULL,
+  owner_device_id TEXT,
   status          TEXT NOT NULL CHECK (status IN ('active', 'paused', 'triggered', 'expired')),
   params_json     TEXT NOT NULL,
   cooldown_sec    INTEGER NOT NULL DEFAULT 300,
@@ -53,6 +54,7 @@ CREATE TABLE rules (
   PRIMARY KEY (profile_id, rule_id)
 );
 CREATE INDEX rules_active_lookup ON rules (status, kind);
+CREATE INDEX rules_owner_device ON rules (profile_id, owner_device_id);
 
 CREATE TABLE inbox_events (
   event_id        TEXT PRIMARY KEY,
