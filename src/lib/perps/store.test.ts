@@ -1103,6 +1103,38 @@ describe('usePerpsStore', () => {
     });
   });
 
+  it('restores the confirmed preference when two optimistic edits both fail', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const key = PERPS_PREFS_STORAGE_KEY;
+      const disk = { proMode: false, slippageBps: 300 };
+      const storage = {
+        get: jest.fn(async () => ({ [key]: disk })),
+        set: jest.fn(async (_items: Record<string, unknown>) => undefined),
+        remove: jest.fn(async () => undefined)
+      };
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-perps-offline' } as never });
+        await store.getState().hydratePrefs();
+        expect(store.getState().slippageBps).toBe(300);
+
+        storage.get.mockRejectedValue(new Error('storage temporarily unavailable'));
+        storage.set.mockRejectedValue(new Error('storage temporarily unavailable'));
+        store.getState().setSlippageBps(150);
+        store.getState().setSlippageBps(425);
+        expect(store.getState().slippageBps).toBe(425);
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(store.getState().slippageBps).toBe(300);
+      } finally {
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
   it('drains chained writes queued during writeChain drain before issuing hydratePrefs storage.get (F77)', async () => {
     await jest.isolateModulesAsync(async () => {
       let releaseW1Set!: () => void;
