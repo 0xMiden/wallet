@@ -14,7 +14,7 @@ Bread Wallet ships with privacy-first local and E2EE alerts enabled across Chrom
 2. In Apple Developer Portal, enable the **Push Notifications** capability on the release App ID (`com.miden.bread`) and regenerate your App Store / Ad-Hoc provisioning profiles.
 3. For Time Sensitive margin/liquidation alerts on iOS 15+, also request/enable the **Time Sensitive Notifications** entitlement (`com.apple.developer.usernotifications.time-sensitive`) on the release profile; otherwise iOS silently delivers `.timeSensitive` as standard active interruptions.
 4. Configure Xcode Cloud / Fastlane release signing with `CODE_SIGN_ENTITLEMENTS` or profile-injected `aps-environment = production`.
-5. Provision an APNs `.p8` Auth Key (`APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY`, `APNS_BUNDLE_ID=com.miden.bread`) as Wrangler secrets for `services/alerts-push`.
+5. Provision an APNs `.p8` Auth Key (`APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY_PEM`, `APNS_BUNDLE_ID=com.miden.bread`) as Wrangler secrets for `services/alerts-push`.
 
 ## Android Release Push Setup (FCM)
 
@@ -22,7 +22,7 @@ Bread Wallet ships with privacy-first local and E2EE alerts enabled across Chrom
    - **Present & non-empty**: Compiles `src/fcm/java` with `com.google.firebase:firebase-messaging:24.1.1` and applies `com.google.gms.google-services`.
    - **Absent (pure AOSP / E2E CI)**: Compiles `src/nofcm/java`, allowing all local notifications, private lockscreen redaction (`VISIBILITY_PRIVATE`), and unit/instrumentation tests to pass without Google Play Services.
 2. For Play Store releases, supply `android/app/google-services.json` (application ID `com.miden.wallet`) via CI secret injection right before `./gradlew :app:bundleRelease`.
-3. Provision FCM service-account credentials (`FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL`, `FCM_PRIVATE_KEY`) as Wrangler secrets for `services/alerts-push`.
+3. Provision FCM service-account credentials (`FCM_PROJECT_ID`, `FCM_SERVICE_ACCOUNT_JSON`) as Wrangler secrets for `services/alerts-push`.
 
 ## Cloudflare Worker (`services/alerts-push`)
 
