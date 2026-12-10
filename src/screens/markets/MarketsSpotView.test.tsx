@@ -72,7 +72,7 @@ describe('MarketsSpotView', () => {
   });
 
   it('shows a small known-scale holding as nonzero in the mobile and desktop balance displays', () => {
-    const tiny = { ...ROWS[0]!, balance: 0.000001, balanceUsd: null };
+    const tiny = { ...ROWS[0]!, title: 'Miden Token', balance: 0.000001, balanceUsd: null };
     render(<MarketsSpotView rows={[tiny]} />);
 
     const row = screen.getByTestId('markets-spot-row-MIDEN');
