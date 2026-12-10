@@ -136,11 +136,13 @@ export const AlertsRulesTab: FC = () => {
         platform: detectPerpsPlatform()
       })
     ) {
+      const updatedRule = useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === rule.id);
       void sharedAlertsApiClient
         .snoozeRule(
           { remoteConfig, preferences },
           rule.remoteRuleId ?? rule.id,
-          currentlySnoozed ? 0 : 24 * 60 * 60 * 1000
+          currentlySnoozed ? 0 : 24 * 60 * 60 * 1000,
+          updatedRule?.clientRevision
         )
         .catch(() => false);
     }

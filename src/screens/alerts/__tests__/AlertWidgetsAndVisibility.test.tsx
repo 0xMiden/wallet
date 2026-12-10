@@ -287,7 +287,7 @@ describe('Alert widgets & venue visibility', () => {
 
       fireEvent.click(screen.getByTestId('alert-inbox-action-card-1'));
       fireEvent.click(screen.getByTestId('alert-inbox-snooze-card-1'));
-      expect(onSnoozeRule).toHaveBeenCalledWith('rule-7');
+      expect(onSnoozeRule).toHaveBeenCalledWith('rule-7', undefined);
 
       rerender(
         <AlertInboxCard

@@ -376,7 +376,9 @@ function stableRulesSignature(rules: AlertRule[]): string {
       cooldownSec: r.cooldownSec,
       expiresAt: r.expiresAt ?? null,
       snoozedUntilMs: r.snoozedUntilMs ?? null,
-      reactivatedAt: r.reactivatedAt ?? null
+      reactivatedAt: r.reactivatedAt ?? null,
+      clientRevision: r.clientRevision ?? null,
+      armRevision: r.armRevision ?? null
     }))
   );
 }

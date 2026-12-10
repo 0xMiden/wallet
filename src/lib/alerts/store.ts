@@ -47,6 +47,7 @@ interface PersistedAlertsPayload {
   version: 1;
   writerId?: string;
   writeSeq?: number;
+  ruleSequence: number;
   preferences: AlertPreferences;
   rulesByScope: Record<string, AlertRule[]>;
   inboxByScope: Record<string, AlertInboxItem[]>;
@@ -72,6 +73,7 @@ export interface AddAlertRuleInput<K extends AlertRuleKind = AlertRuleKind> {
 
 export interface AlertsStoreState {
   hydrated: boolean;
+  ruleSequence: number;
   preferences: AlertPreferences;
   rulesByScope: Record<string, AlertRule[]>;
   inboxByScope: Record<string, AlertInboxItem[]>;
@@ -120,6 +122,13 @@ const DEDUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 let alertsStorageListenerReady = false;
 const alertsStorageWriterId = `writer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 let alertsStorageWriteSeq = 0;
+const RULE_REVISION_SLOTS = 2 ** 30;
+const ruleRevisionWriterSlot = Math.floor(Math.random() * RULE_REVISION_SLOTS);
+
+function nextRuleRevision(previous: number): number {
+  // Distinct writer slots keep edits from the same persisted revision ordered across windows.
+  return (Math.floor(previous / RULE_REVISION_SLOTS) + 1) * RULE_REVISION_SLOTS + ruleRevisionWriterSlot;
+}
 
 const SEVERITY_RANK: Record<AlertSeverity, number> = {
   silent: 0,
@@ -147,6 +156,7 @@ function defaultRemoteSyncState(): AlertsRemoteSyncState {
 
 function createInitialData(): Omit<PersistedAlertsPayload, 'version'> {
   return {
+    ruleSequence: 0,
     preferences: createDefaultAlertPreferences(),
     rulesByScope: {},
     inboxByScope: {},
@@ -251,6 +261,7 @@ function snapshotForPersist(state: AlertsStoreState): PersistedAlertsPayload {
     version: 1,
     writerId: alertsStorageWriterId,
     writeSeq: ++alertsStorageWriteSeq,
+    ruleSequence: state.ruleSequence,
     preferences: state.preferences,
     rulesByScope: state.rulesByScope,
     inboxByScope: state.inboxByScope,
@@ -363,7 +374,20 @@ function normalizePersistedPayload(raw: unknown): ReturnType<typeof createInitia
         }
       : defaultRemoteSyncState();
 
+  let ruleSequence =
+    typeof data.ruleSequence === 'number' && Number.isSafeInteger(data.ruleSequence)
+      ? Math.max(0, data.ruleSequence)
+      : 0;
+  for (const list of Object.values(rulesByScope)) {
+    for (const { clientRevision } of list) {
+      if (typeof clientRevision === 'number' && Number.isSafeInteger(clientRevision)) {
+        ruleSequence = Math.max(ruleSequence, clientRevision);
+      }
+    }
+  }
+
   return {
+    ruleSequence,
     preferences: normalizePreferences(data.preferences),
     rulesByScope,
     inboxByScope,
@@ -397,13 +421,32 @@ export const useAlertsStore = create<AlertsStoreState>()(
           typeof rawStored === 'object' &&
           Object.prototype.hasOwnProperty.call(rawStored, 'pendingMismatchAccount')
         );
-        set(state => ({
-          ...normalized,
-          pendingMismatchAccount: hasExplicitPendingMismatch
-            ? normalized.pendingMismatchAccount
-            : state.pendingMismatchAccount,
-          hydrated: true
-        }));
+        let retainedNewerRule = false;
+        set(state => {
+          for (const [scope, storedRules] of Object.entries(normalized.rulesByScope)) {
+            const localRules = new Map(state.rulesByScope[scope]?.map(rule => [rule.id, rule]));
+            normalized.rulesByScope[scope] = storedRules.map(rule => {
+              const local = localRules.get(rule.id);
+              if (local && (local.clientRevision ?? 0) > (rule.clientRevision ?? 0)) {
+                retainedNewerRule = true;
+                const localArmed = state.rearmState[rule.id];
+                if (localArmed === undefined) delete normalized.rearmState[rule.id];
+                else normalized.rearmState[rule.id] = localArmed;
+                return local;
+              }
+              return rule;
+            });
+          }
+          return {
+            ...normalized,
+            ruleSequence: Math.max(state.ruleSequence, normalized.ruleSequence),
+            pendingMismatchAccount: hasExplicitPendingMismatch
+              ? normalized.pendingMismatchAccount
+              : state.pendingMismatchAccount,
+            hydrated: true
+          };
+        });
+        if (retainedNewerRule) persistSoon(get);
       } catch {
         if (epochAtStart === lifecycleEpoch) {
           set({ hydrated: true });
@@ -461,31 +504,57 @@ export const useAlertsStore = create<AlertsStoreState>()(
 
     upsertRule(rule) {
       const scope = buildAlertScopeKey(rule.accountPublicKey, rule.network);
+      const ruleSequence = nextRuleRevision(get().ruleSequence);
+      const revisedRule = {
+        ...rule,
+        clientRevision: ruleSequence,
+        armRevision: ruleSequence,
+        editedAt: rule.updatedAt
+      };
       set(state => {
         const existing = state.rulesByScope[scope] ?? [];
         const filtered = existing.filter(item => item.id !== rule.id);
-        const nextRules = pruneRulesList([rule, ...filtered]);
+        const nextRules = pruneRulesList([revisedRule, ...filtered]);
         const nextRearm = { ...state.rearmState };
         if (nextRearm[rule.id] === undefined) {
           nextRearm[rule.id] = rule.status === 'active';
         }
         return {
+          ruleSequence,
           rulesByScope: { ...state.rulesByScope, [scope]: nextRules },
           rearmState: nextRearm
         };
       });
       persistSoon(get);
-      return rule;
+      return revisedRule;
     },
 
     updateRule(scope, ruleId, patch) {
       set(state => {
         const existing = state.rulesByScope[scope];
         if (!existing) return state;
-        const nextRules = existing.map(rule =>
-          rule.id === ruleId ? ({ ...rule, ...patch, updatedAt: patch.updatedAt ?? Date.now() } as AlertRule) : rule
-        );
+        let ruleSequence = state.ruleSequence;
+        const nextRules = existing.map(rule => {
+          if (rule.id !== ruleId) return rule;
+          const updatedAt = patch.updatedAt ?? Date.now();
+          const newArm = patch.params !== undefined || (patch.status === 'active' && rule.status !== 'active');
+          const edited =
+            newArm ||
+            (patch.status !== undefined && patch.status !== rule.status) ||
+            ('snoozedUntilMs' in patch && patch.snoozedUntilMs !== rule.snoozedUntilMs) ||
+            ('expiresAt' in patch && patch.expiresAt !== rule.expiresAt) ||
+            (patch.cooldownSec !== undefined && patch.cooldownSec !== rule.cooldownSec);
+          if (edited) ruleSequence = nextRuleRevision(ruleSequence);
+          return {
+            ...rule,
+            ...patch,
+            ...(edited ? { clientRevision: ruleSequence, editedAt: updatedAt } : {}),
+            ...(newArm ? { armRevision: ruleSequence } : {}),
+            updatedAt
+          } as AlertRule;
+        });
         return {
+          ruleSequence,
           rulesByScope: { ...state.rulesByScope, [scope]: pruneRulesList(nextRules) }
         };
       });

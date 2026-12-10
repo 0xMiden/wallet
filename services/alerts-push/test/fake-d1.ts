@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
 function loadMigrationSql(): string {
@@ -12,7 +12,12 @@ function loadMigrationSql(): string {
   if (!found) {
     throw new Error(`Unable to locate 0001_init.sql in: ${candidates.join(', ')}`);
   }
-  return readFileSync(found, 'utf8');
+  const directory = dirname(found);
+  return readdirSync(directory)
+    .filter(file => file.endsWith('.sql'))
+    .sort()
+    .map(file => readFileSync(join(directory, file), 'utf8'))
+    .join('\n');
 }
 
 const MIGRATION_SQL = loadMigrationSql();
