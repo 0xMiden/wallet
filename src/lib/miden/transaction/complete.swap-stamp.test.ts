@@ -253,3 +253,86 @@ it('purges ephemeral claim secret and marks claimPacket slot claimed when Red Pa
   expect(updatedPack?.slots[0]?.status).toBe('claimed');
   expect((await Repo.transactions.get('claim-row'))?.displayMessage).toBe('Red Packet claimed');
 });
+
+it('upserts settled fallback slot 1 as claimed while removing superseded pending slot 0 and survives backup/import', async () => {
+  await Repo.claimPackets.clear();
+  await Repo.transactions.put({
+    id: 'claim-fallback-row',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.GeneratingTransaction,
+    initiatedAt: 1,
+    extraInputs: {
+      claimPacketClaim: {
+        packId: 'pack-fb-1',
+        slotIndex: 1,
+        noteId: 'order-note',
+        nullifierHex: '0xnullfb1',
+        faucetId: 'offer',
+        amount: '250',
+        senderAccountId: 'sender',
+        serialHex: '0x11',
+        digestHex: '0x22',
+        tag: 2,
+        createdAtBlock: 1,
+        reclaimHeight: 100,
+        isReclaim: false
+      }
+    }
+  } as ITransaction);
+  await Repo.claimPackets.put({
+    packId: 'pack-fb-1',
+    role: 'claimed',
+    mode: 'group',
+    network: 'testnet',
+    senderAccountId: 'sender',
+    faucetId: 'offer',
+    totalAmount: '70',
+    slotCount: 2,
+    claimedSlotIndex: 0,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    createdAt: 1,
+    updatedAt: 1,
+    slots: [
+      {
+        index: 0,
+        noteId: '0xnote-abandoned-0',
+        nullifier: '0xnull0',
+        serialHex: '0x01',
+        digestHex: '0x02',
+        tag: 1,
+        amount: '70',
+        status: 'pending',
+        txId: 'claim-fallback-row'
+      }
+    ]
+  });
+  setEphemeralClaimSecret('claim-fallback-row', new Uint8Array(32).fill(0x5a));
+
+  await completeConsumeTransaction('claim-fallback-row', reclaimOfOrderNote());
+
+  const updatedPack = await Repo.claimPackets.get('pack-fb-1');
+  expect(updatedPack?.claimedSlotIndex).toBe(1);
+  expect(updatedPack?.totalAmount).toBe('250');
+  expect(updatedPack?.slots).toEqual([
+    expect.objectContaining({
+      index: 1,
+      noteId: 'order-note',
+      nullifier: '0xnullfb1',
+      amount: '250',
+      status: 'claimed',
+      txId: 'chain-tx'
+    })
+  ]);
+
+  const exported = await Repo.exportDb();
+  await Repo.claimPackets.clear();
+  await Repo.importDb(exported);
+  const restoredPack = await Repo.claimPackets.get('pack-fb-1');
+  expect(restoredPack?.claimedSlotIndex).toBe(1);
+  expect(restoredPack?.totalAmount).toBe('250');
+  expect(restoredPack?.slots).toEqual([
+    expect.objectContaining({ index: 1, noteId: 'order-note', nullifier: '0xnullfb1', status: 'claimed' })
+  ]);
+});

@@ -19,7 +19,7 @@ import {
 import { clearGuardianAccountLocks } from 'lib/miden/guardian/serialize';
 import { installLandedTrapRetirement } from 'lib/miden/sdk/landed-trap-retirement';
 import { bindFeeFaucetClientScope } from 'lib/miden/sdk/sync-and-record-fee-faucet';
-import { bumpWasmClientGeneration } from 'lib/miden/sdk/wasm-client-poison';
+import { bumpWasmClientGeneration, WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { captureCrash } from 'lib/telemetry/crash';
 import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 
@@ -57,13 +57,28 @@ var gapsHold: object | null = null;
 const _g = globalThis as any;
 _g.__txGapTest = {
   rows: [] as any[],
+  claimPackets: new Map<string, any>(),
   liveQueryCallbacks: [] as Array<() => void>
 };
 const txStore: any[] = _g.__txGapTest.rows;
+const claimPacketStore: Map<string, any> = _g.__txGapTest.claimPackets;
 
 jest.mock('lib/miden/repo', () => ({
   db: {
     transaction: (_mode: string, _table: unknown, cb: () => Promise<unknown>) => cb()
+  },
+  claimPackets: {
+    get: jest.fn(async (packId: string) => {
+      const existing = claimPacketStore.get(packId);
+      return existing ? { ...existing, slots: existing.slots.map((s: any) => ({ ...s })) } : undefined;
+    }),
+    put: jest.fn(async (record: any) => {
+      claimPacketStore.set(record.packId, { ...record, slots: record.slots.map((s: any) => ({ ...s })) });
+      return record.packId;
+    }),
+    clear: jest.fn(async () => {
+      claimPacketStore.clear();
+    })
   },
   transactions: {
     add: jest.fn(async (tx: any) => {
@@ -279,6 +294,7 @@ jest.mock('lib/miden/front/guardian-manager', () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   txStore.length = 0;
+  claimPacketStore.clear();
   // A hold leaked by an eviction test would flip another test's ownership checks.
   gapsHold = null;
   _gh.__noteTypeForTest = 'private';
@@ -2032,7 +2048,35 @@ describe('a throw after the leaf resolved', () => {
       reclaimHeight: 100,
       isReclaim: false
     };
-    const slot1Link = { ...slot0Link, slotIndex: 1, noteId: '0xnote1' };
+    const slot1Link = { ...slot0Link, slotIndex: 1, noteId: '0xnote1', amount: '250', nullifierHex: '0xnull1' };
+    await require('lib/miden/repo').claimPackets.put({
+      packId: 'pack-col',
+      role: 'claimed',
+      mode: 'group',
+      network: 'testnet',
+      senderAccountId: '0xs1',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 2,
+      claimedSlotIndex: 0,
+      createdAtBlock: 10,
+      reclaimHeight: 100,
+      createdAt: 1,
+      updatedAt: 1,
+      slots: [
+        {
+          index: 0,
+          noteId: '0xnote0',
+          nullifier: '0xnull0',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          amount: '100',
+          status: 'pending',
+          txId: id
+        }
+      ]
+    });
     setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x11), undefined, [
       { link: slot1Link, secretWordBytes32: new Uint8Array(32).fill(0x22) }
     ]);
@@ -2078,6 +2122,80 @@ describe('a throw after the leaf resolved', () => {
     expect(newTransaction).toHaveBeenCalledTimes(1);
     const row = txStore.find(stored => stored.id === id)!;
     expect(row.extraInputs?.claimPacketClaim?.noteId).toBe('0xnote1');
+    const syncedPack = claimPacketStore.get('pack-col');
+    expect(syncedPack?.claimedSlotIndex).toBe(1);
+    expect(syncedPack?.totalAmount).toBe('250');
+    expect(syncedPack?.slots).toEqual([
+      expect.objectContaining({ index: 1, noteId: '0xnote1', nullifier: '0xnull1', amount: '250', txId: id })
+    ]);
+  });
+
+  it('never retries a fallback group slot after post-submit apply failure, killed pipeline, or running kill even if message mentions spent notes', async () => {
+    const scenarios = [
+      {
+        name: 'apply-after-submit',
+        buildError: () =>
+          new ApplyAfterSubmitError('input note already spent', {
+            errorCode: 'ApplyTransactionAfterSubmitFailed'
+          })
+      },
+      {
+        name: 'killed-pipeline-poison',
+        buildError: () => new WasmClientPoisonedError('nullifier already exists')
+      },
+      {
+        name: 'running-pipeline-kill',
+        buildError: () => new OperationAbortedError('note already consumed')
+      }
+    ];
+
+    for (const scenario of scenarios) {
+      txStore.length = 0;
+      const id = `tx-no-fallback-${scenario.name}`;
+      const slot0Link = {
+        packId: `pack-${scenario.name}`,
+        slotIndex: 0,
+        noteId: '0xnote0',
+        faucetId: '0xf1',
+        amount: '100',
+        senderAccountId: '0xs1',
+        serialHex: '0x01',
+        digestHex: '0x02',
+        tag: 1,
+        createdAtBlock: 10,
+        reclaimHeight: 100,
+        isReclaim: false
+      };
+      const slot1Link = { ...slot0Link, slotIndex: 1, noteId: '0xnote1' };
+      setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x11), undefined, [
+        { link: slot1Link, secretWordBytes32: new Uint8Array(32).fill(0x22) }
+      ]);
+
+      queuedRow(id, {
+        type: 'consume',
+        noteId: slot0Link.noteId,
+        noteIds: [slot0Link.noteId],
+        faucetId: '0xf1',
+        amount: 100n,
+        delegateTransaction: false,
+        extraInputs: { claimPacketClaim: slot0Link }
+      });
+
+      const buildClaimPacketConsumeRequest = jest.fn(async () => new Uint8Array([9, 9]));
+      const newTransaction = jest.fn(async () => {
+        throw scenario.buildError();
+      });
+
+      try {
+        await runLoopAgainstOffscreen({ buildClaimPacketConsumeRequest, newTransaction });
+        expect(buildClaimPacketConsumeRequest).toHaveBeenCalledTimes(1);
+        expect(newTransaction).toHaveBeenCalledTimes(1);
+        const row = txStore.find(stored => stored.id === id)!;
+        expect(row.extraInputs?.claimPacketClaim?.noteId).toBe('0xnote0');
+      } finally {
+        deleteEphemeralClaimSecret(id);
+      }
+    }
   });
 
   it('purges ephemeral claim secret when a claim packet consume fails terminally', async () => {

@@ -74,6 +74,7 @@ export interface IConsumeClaimPacketLink {
   packId: string;
   slotIndex: number;
   noteId: string;
+  nullifierHex?: string;
   faucetId: string;
   amount: string;
   feeDustFaucetId?: string;

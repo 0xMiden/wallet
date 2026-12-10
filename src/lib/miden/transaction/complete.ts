@@ -280,6 +280,90 @@ const midenNameClaimLinksOf = (
   return [...byRegisterTxId.values()];
 };
 
+/**
+ * Keeps Repo.claimPackets synchronized with active fallback or settled claim/reclaim slots so UI progress,
+ * lucky-random amounts, and the post-restore one-claim-per-wallet guard never get stuck on abandoned slots.
+ */
+export const syncClaimPacketSlotRecords = async (params: {
+  localTxId: string;
+  claimPacketSlots: readonly IConsumeClaimPacketLink[];
+  targetStatus: 'pending' | 'claimed' | 'reclaimed';
+  recordedTxId: string;
+}): Promise<void> => {
+  const { localTxId, claimPacketSlots, targetStatus, recordedTxId } = params;
+  if (claimPacketSlots.length === 0) return;
+  try {
+    const firstSlot = claimPacketSlots[0]!;
+    const packet = await Repo.claimPackets.get(firstSlot.packId);
+    if (!packet) return;
+
+    const now = Date.now();
+    const isClaimRole = packet.role === 'claimed';
+    const isReclaim = targetStatus === 'reclaimed';
+    const touchedNoteIds = new Set(claimPacketSlots.map(s => s.noteId.toLowerCase()));
+    const byNoteId = new Map(claimPacketSlots.map(s => [s.noteId.toLowerCase(), s] as const));
+
+    const retained = packet.slots.filter(
+      slot =>
+        !(
+          !isReclaim &&
+          isClaimRole &&
+          slot.status === 'pending' &&
+          slot.txId === localTxId &&
+          !touchedNoteIds.has(slot.noteId.toLowerCase())
+        )
+    );
+    const presentNoteIds = new Set(retained.map(s => s.noteId.toLowerCase()));
+    const updatedSlots = retained.map(slot => {
+      const matched = byNoteId.get(slot.noteId.toLowerCase());
+      if (!matched) return slot;
+      return {
+        ...slot,
+        ...(matched.nullifierHex && !slot.nullifier ? { nullifier: matched.nullifierHex } : {}),
+        ...(matched.amount ? { amount: matched.amount } : {}),
+        ...(matched.feeDustAmount !== undefined ? { feeDustAmount: matched.feeDustAmount } : {}),
+        status: targetStatus,
+        ...(targetStatus === 'pending' ? {} : { claimedAt: now }),
+        txId: recordedTxId
+      };
+    });
+
+    if (!isReclaim && isClaimRole) {
+      for (const link of claimPacketSlots) {
+        if (presentNoteIds.has(link.noteId.toLowerCase())) continue;
+        presentNoteIds.add(link.noteId.toLowerCase());
+        updatedSlots.push({
+          index: link.slotIndex,
+          noteId: link.noteId,
+          nullifier: link.nullifierHex ?? '',
+          serialHex: link.serialHex,
+          digestHex: link.digestHex,
+          tag: link.tag,
+          amount: link.amount,
+          ...(link.feeDustAmount !== undefined ? { feeDustAmount: link.feeDustAmount } : {}),
+          status: targetStatus,
+          ...(targetStatus === 'pending' ? {} : { claimedAt: now }),
+          txId: recordedTxId
+        });
+      }
+    }
+
+    await Repo.claimPackets.put({
+      ...packet,
+      updatedAt: now,
+      ...(!isReclaim && isClaimRole
+        ? {
+            claimedSlotIndex: firstSlot.slotIndex,
+            totalAmount: firstSlot.amount
+          }
+        : {}),
+      slots: updatedSlots
+    });
+  } catch {
+    // Non-fatal UI sync update
+  }
+};
+
 export const completeConsumeTransaction = async (id: string, result: TransactionResult) => {
   // The tail's read when it ran, else one now; each part rethrows in the step where it always surfaced.
   const read = consumeCompletionRead(id, result);
@@ -334,25 +418,13 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
   // Sync ClaimPackets store and purge any ephemeral claim secret once settled.
   if (claimPacketSlots && claimPacketSlots.length > 0) {
     deleteEphemeralClaimSecret(id);
-    try {
-      const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
-      const packId = claimPacketSlots[0]!.packId;
-      const packet = await Repo.claimPackets.get(packId);
-      if (packet) {
-        const touchedNoteIds = new Set(claimPacketSlots.map(s => s.noteId.toLowerCase()));
-        await Repo.claimPackets.put({
-          ...packet,
-          updatedAt: Date.now(),
-          slots: packet.slots.map(slot =>
-            touchedNoteIds.has(slot.noteId.toLowerCase())
-              ? { ...slot, status: isReclaim ? 'reclaimed' : 'claimed', claimedAt: Date.now(), txId: transactionId }
-              : slot
-          )
-        });
-      }
-    } catch {
-      // Non-fatal UI sync update
-    }
+    const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
+    await syncClaimPacketSlotRecords({
+      localTxId: id,
+      claimPacketSlots,
+      targetStatus: isReclaim ? 'reclaimed' : 'claimed',
+      recordedTxId: transactionId
+    });
   }
 
   // A note parked by an EVM→Miden intent, or minted for a tracked deposit, settles its bridge row. Must never fail the

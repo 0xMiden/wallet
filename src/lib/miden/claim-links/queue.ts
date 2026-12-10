@@ -170,6 +170,7 @@ function toConsumeClaimLink(
   slot: {
     slotIndex: number;
     noteId: string;
+    nullifierHex?: string;
     amount: bigint;
     feeDustAmount?: bigint;
     serialHex: string;
@@ -181,6 +182,7 @@ function toConsumeClaimLink(
     packId,
     slotIndex: slot.slotIndex,
     noteId: slot.noteId,
+    ...(slot.nullifierHex ? { nullifierHex: slot.nullifierHex } : {}),
     faucetId: payload.faucetIdHex,
     amount: slot.amount.toString(),
     ...(payload.feeDustFaucetIdHex && slot.feeDustAmount !== undefined

@@ -147,7 +147,8 @@ import {
   completeSwapTransaction,
   landedSwapOrder,
   completeSwitchGuardianTransaction,
-  completeUpdateProcedureThresholdTransaction
+  completeUpdateProcedureThresholdTransaction,
+  syncClaimPacketSlotRecords
 } from './complete';
 import {
   EARN_DEPOSIT_MISSING_REQUEST_ERROR,
@@ -2072,7 +2073,13 @@ const runWithClaimPacketSlotRetry = async <T>(
       return await runAttempt(attemptSlots, secretBytes32);
     } catch (err) {
       onAttemptError?.();
-      if (!isReclaim && isNoteAlreadySpentOrNullifiedError(err)) {
+      if (
+        !isReclaim &&
+        !isApplyAfterSubmitError(err) &&
+        !isKilledPipeline(err) &&
+        !isRunningPipelineKill(err) &&
+        isNoteAlreadySpentOrNullifiedError(err)
+      ) {
         const nextCandidate = popNextEphemeralClaimCandidate(transaction.id);
         if (nextCandidate) {
           nextCandidate.secretWordBytes32.fill(0);
@@ -2099,6 +2106,12 @@ const runWithClaimPacketSlotRetry = async <T>(
               t.amount = BigInt(nextCandidate.link.amount);
             })
             .catch(() => {});
+          await syncClaimPacketSlotRecords({
+            localTxId: transaction.id,
+            claimPacketSlots: currentSlots,
+            targetStatus: 'pending',
+            recordedTxId: transaction.id
+          });
           continue;
         }
       }

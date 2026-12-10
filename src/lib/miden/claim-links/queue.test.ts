@@ -218,6 +218,9 @@ describe('claim-links queue orchestration', () => {
     const row = await Repo.transactions.get(claim.txId);
     expect(row?.delegateTransaction).toBe(false);
     expect((row as { requestBytes?: Uint8Array }).requestBytes).toBeUndefined();
+    expect(row?.extraInputs?.claimPacketClaim).toEqual(
+      expect.objectContaining({ slotIndex: 0, noteId: '0xnote0', nullifierHex: '0xnull0' })
+    );
     expect(mockIntercomRequest).toHaveBeenCalledWith(
       expect.objectContaining({
         type: WalletMessageType.StageEphemeralClaimSecretRequest,
@@ -225,7 +228,7 @@ describe('claim-links queue orchestration', () => {
         secretBase64: expect.any(String),
         fallbackCandidates: expect.arrayContaining([
           expect.objectContaining({
-            link: expect.objectContaining({ slotIndex: 1, noteId: '0xnote1' }),
+            link: expect.objectContaining({ slotIndex: 1, noteId: '0xnote1', nullifierHex: '0xnull1' }),
             secretBase64: expect.any(String)
           })
         ])
