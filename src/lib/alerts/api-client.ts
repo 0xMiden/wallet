@@ -478,6 +478,19 @@ export class AlertsApiClient {
     return endpoint;
   }
 
+  private bindRequestToSession<T>(baseUrl: string, checkRequest: () => T) {
+    checkRequest();
+    const endpoint = this.bindSessionEndpoint(baseUrl);
+    const epoch = this.sessionEpoch;
+    return {
+      endpoint,
+      checkSession: () => {
+        if (epoch !== this.sessionEpoch) throw new AlertsRequestCancelled();
+        return checkRequest();
+      }
+    };
+  }
+
   getProfileId(): string | null {
     return this.profileId;
   }
@@ -580,13 +593,7 @@ export class AlertsApiClient {
     signal?: AbortSignal,
     checkRequest?: () => void
   ): Promise<T> {
-    checkRequest?.();
-    const endpoint = this.bindSessionEndpoint(baseUrl);
-    const epochAtStart = this.sessionEpoch;
-    const checkSession = () => {
-      if (epochAtStart !== this.sessionEpoch) throw new AlertsRequestCancelled();
-      checkRequest?.();
-    };
+    const { endpoint, checkSession } = this.bindRequestToSession(baseUrl, () => checkRequest?.());
     let token = await this.ensureAuthenticated(endpoint, false, signal, checkSession);
     const send = async () => {
       const response = await this.rawJson<T>(endpoint, method, path, token, body, signal, checkSession);
@@ -690,7 +697,6 @@ export class AlertsApiClient {
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
     if (!baseUrl) return { registered: false, skipped: 'no_endpoint' };
 
-    const checkRequest = () => allowedPreferences(context, platform);
     const effectiveToken = (params.pushToken ?? params.apnsToken ?? params.fcmToken)?.trim() || undefined;
     const pushTokenHash = effectiveToken ? hashPushTokenForState(platform, effectiveToken) : undefined;
     let attemptedDeviceId: string | undefined;
@@ -698,13 +704,14 @@ export class AlertsApiClient {
     let quietHours = params.quietHours;
 
     try {
+      const { endpoint, checkSession } = this.bindRequestToSession(baseUrl, () => allowedPreferences(context, platform));
       const deviceId = await getOrCreateAlertsDeviceId();
-      checkRequest();
+      checkSession();
       const e2eePublicKey = await this.signer.getE2eePublicKey();
       if (!e2eePublicKey) return { registered: false, skipped: 'locked' };
 
       const result = await this.requestAuthed<{ registrationId?: string }>(
-        baseUrl,
+        endpoint,
         'PUT',
         '/v1/devices',
         () => {
@@ -723,9 +730,9 @@ export class AlertsApiClient {
           };
         },
         undefined,
-        checkRequest
+        checkSession
       );
-      checkRequest();
+      checkSession();
 
       const { pendingUnregisterDeviceId } = useAlertsStore.getState().remoteSyncState;
       useAlertsStore.getState().setRemoteSyncState({
@@ -839,7 +846,7 @@ export class AlertsApiClient {
     if (!baseUrl) return { synced: 0, skipped: 'no_endpoint' };
 
     const { snapshotRevision, registrationId, incompleteWatchCategories } = context;
-    const checkRequest = () => {
+    const checkPreferences = () => {
       const live = allowedPreferences(context, platform);
       if (snapshotRevision === undefined) return live;
       const { preferences } = context;
@@ -855,20 +862,22 @@ export class AlertsApiClient {
       return preferences;
     };
     try {
+      const { endpoint, checkSession } = this.bindRequestToSession(baseUrl, checkPreferences);
       const deviceId = await getOrCreateAlertsDeviceId();
-      checkRequest();
+      checkSession();
       const watchRevision =
         snapshotRevision ??
         (rules.some(rule => rule.id.startsWith('watch_')) ? await reserveWatchRevision(deviceId) : undefined);
+      checkSession();
       const syncTimestamp = Math.max(1, this.now(), this.lastRuleSyncAt + 1);
       this.lastRuleSyncAt = syncTimestamp;
       let synced = 0;
       const result = await this.requestAuthed<{ skipped?: string }>(
-        baseUrl,
+        endpoint,
         'PUT',
         '/v1/rules/sync',
         () => {
-          const preferences = checkRequest();
+          const preferences = checkSession();
           const latestRules = scopeWatchRulesForDevice(
             rules.filter(rule => syncableKindSet.has(rule.kind) && isRuleAllowedByPreferences(rule, preferences)),
             deviceId
@@ -885,9 +894,9 @@ export class AlertsApiClient {
           };
         },
         undefined,
-        checkRequest
+        checkSession
       );
-      checkRequest();
+      checkSession();
       if (result?.skipped === 'stale_registration') {
         throw new AlertsApiError(400, 'invalid_device_id', 'Alert registration changed');
       }
@@ -918,11 +927,10 @@ export class AlertsApiClient {
     const platform = context.platform ?? detectPerpsPlatform();
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
     if (!baseUrl) return undefined;
-    const checkRequest = () => allowedPreferences(context, platform);
     try {
-      checkRequest();
-      const result = await send(baseUrl, checkRequest);
-      checkRequest();
+      const { endpoint, checkSession } = this.bindRequestToSession(baseUrl, () => allowedPreferences(context, platform));
+      const result = await send(endpoint, checkSession);
+      checkSession();
       return result;
     } catch (error) {
       if (error instanceof AlertsRequestCancelled) return undefined;
@@ -1005,18 +1013,15 @@ export class AlertsApiClient {
       const deviceId = await getOrCreateAlertsDeviceId();
       const qsParams = new URLSearchParams({ deviceId });
       if (typeof since === 'number') qsParams.set('since', String(Math.floor(since)));
-      checkRequest();
-      const endpoint = this.bindSessionEndpoint(baseUrl);
-      const epoch = this.sessionEpoch;
       const inbox = await this.requestAuthed<{ items: RemoteInboxRawItem[]; profileId?: string }>(
-        endpoint,
+        baseUrl,
         'GET',
         `/v1/inbox?${qsParams.toString()}`,
         undefined,
         undefined,
         checkRequest
       );
-      if (epoch !== this.sessionEpoch) throw new AlertsRequestCancelled();
+      checkRequest();
       return {
         items: inbox.items,
         profileId: inbox.profileId || (Array.isArray(inbox.items) && inbox.items.length > 0 ? this.profileId : null)

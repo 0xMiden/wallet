@@ -1129,7 +1129,10 @@ describe('alerts API client & triple-gate zero egress', () => {
       ['inbox', (client: AlertsApiClient) => client.fetchInbox(oldContext())],
       ['inbox acknowledgement', (client: AlertsApiClient) => client.ackInbox(oldContext(), ['event-a'])],
       ['test push', (client: AlertsApiClient) => client.sendTestPush(oldContext())],
-      ['device registration', (client: AlertsApiClient) => client.registerDevice(oldContext(), { privacyMode: 'private' })],
+      [
+        'device registration',
+        (client: AlertsApiClient) => client.registerDevice(oldContext(), { privacyMode: 'private' })
+      ],
       ['rule sync', (client: AlertsApiClient) => client.syncRules(oldContext(), [])]
     ] as const)('cancels a stale %s after its device ID lookup', async (_action, startOperation) => {
       const { client, inboxRequests, logins } = setup();
