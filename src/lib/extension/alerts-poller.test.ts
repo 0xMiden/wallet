@@ -247,7 +247,11 @@ describe('extension MV3 alerts poller & notification action router', () => {
         inboxByScope: Record<string, Array<{ id: string }>>;
       };
       const ids = remoteInboxResponse.items.map(item => item.id);
-      expect(Object.values(saved.inboxByScope).flat().map(item => item.id)).toEqual(ids);
+      expect(
+        Object.values(saved.inboxByScope)
+          .flat()
+          .map(item => item.id)
+      ).toEqual(ids);
       expect(ackSpy).toHaveBeenCalledTimes(1);
       expect(mockNotifCreate).toHaveBeenCalledTimes(1);
 

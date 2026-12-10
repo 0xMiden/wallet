@@ -147,7 +147,7 @@ import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
 import { inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 import { primeNativeAssetId, resetNativeAssetCache } from 'lib/miden-chain/native-asset';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
-import { DESKTOP_STORAGE_PREFIX } from 'lib/platform/storage-adapter';
+import { CapacitorStorage, DESKTOP_STORAGE_PREFIX } from 'lib/platform/storage-adapter';
 import {
   PLATFORM_CREDENTIALS_STORAGE_KEY,
   PLATFORM_RESET_STORAGE_KEY,
@@ -299,18 +299,20 @@ describe('clearStorage', () => {
 
   const OVERRIDE = { networkName: 'localnet', rpcUrl: 'https://rpc.custom' };
 
-  it('removes every Preferences key but the kept ones on mobile, and never clears or writes', async () => {
+  it('preserves kept Preferences keys and writes only the alert reset fence on mobile', async () => {
     (isMobile as jest.Mock).mockReturnValue(true);
     _g.__resetTest.prefStub.keys.mockResolvedValue({ keys: ['endpoint_overrides', 'vault_key', 'accounts'] });
+    const write = jest.spyOn(CapacitorStorage.prototype, 'set').mockResolvedValue(undefined);
 
-    await clearStorage();
+    try {
+      await clearStorage();
 
-    expect(_g.__resetTest.prefStub.remove.mock.calls).toEqual([[{ key: 'vault_key' }], [{ key: 'accounts' }]]);
-    expect(_g.__resetTest.prefStub.clear).not.toHaveBeenCalled();
-    expect(_g.__resetTest.prefStub.set).toHaveBeenCalledTimes(1);
-    const [{ key, value }] = _g.__resetTest.prefStub.set.mock.calls[0];
-    expect(key).toBe(ALERTS_STORE_STORAGE_KEY);
-    expect(JSON.parse(value)).toEqual(alertsResetMarker());
+      expect(_g.__resetTest.prefStub.remove.mock.calls).toEqual([[{ key: 'vault_key' }], [{ key: 'accounts' }]]);
+      expect(_g.__resetTest.prefStub.clear).not.toHaveBeenCalled();
+      expect(write.mock.calls).toEqual([[{ [ALERTS_STORE_STORAGE_KEY]: alertsResetMarker() }]]);
+    } finally {
+      write.mockRestore();
+    }
   });
 
   it('rejects when listing the Preferences keys fails, and removes nothing', async () => {
