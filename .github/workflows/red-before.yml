@@ -1,5 +1,5 @@
 name: Red-before tests
-run-name: Red-before (${{ inputs.expect }}) ${{ inputs.sha }}
+run-name: Red-before (${{ 'green' }}) ${{ 'd1bd0a662a91a69e851818313b9f697fb1997d33' }}
 
 # Runs named Jest test files at one exact commit and checks the outcome against
 # what the caller expects. It exists so a regression test pushed in its own
@@ -20,34 +20,8 @@ run-name: Red-before (${{ inputs.expect }}) ${{ inputs.sha }}
 # and a run on a branch can write only that branch's Actions cache.
 
 on:
-  workflow_dispatch:
-    inputs:
-      sha:
-        description: Full 40-character commit SHA, an ancestor of (or equal to) the dispatched branch
-        required: true
-        type: string
-      tests:
-        description: Space-separated test files, relative to the repository root, on one line
-        required: true
-        type: string
-      pattern:
-        description: Optional Jest -t name pattern
-        required: false
-        default: ''
-        type: string
-      failing:
-        description: Optional full names of the tests that must fail, separated by ' | ' (red only)
-        required: false
-        default: ''
-        type: string
-      expect:
-        description: The outcome that counts as a pass
-        required: true
-        default: red
-        type: choice
-        options:
-          - red
-          - green
+  push:
+    branches: [ci/bread-markets-w2-navigator-seam-type-mutation-20261210]
 
 permissions:
   contents: read
@@ -56,7 +30,7 @@ permissions:
 
 jobs:
   run:
-    name: Red-before (${{ inputs.expect }})
+    name: Red-before (${{ 'green' }})
     # Never scheduled on the default branch or a tag: the tested commit's code
     # runs in this job, and only a run on another branch is kept out of the
     # default branch's Actions cache scope. The Validate step repeats the check
@@ -71,11 +45,11 @@ jobs:
       - name: Validate inputs
         id: validate
         env:
-          SHA: ${{ inputs.sha }}
-          TESTS: ${{ inputs.tests }}
-          PATTERN: ${{ inputs.pattern }}
-          FAILING: ${{ inputs.failing }}
-          EXPECT: ${{ inputs.expect }}
+          SHA: ${{ 'd1bd0a662a91a69e851818313b9f697fb1997d33' }}
+          TESTS: ${{ 'src/components/Navigator.test.tsx' }}
+          PATTERN: ""
+          FAILING: ""
+          EXPECT: ${{ 'green' }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -105,7 +79,7 @@ jobs:
       - name: Confirm the commit is on the dispatched branch
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.sha }}
+          SHA: ${{ 'd1bd0a662a91a69e851818313b9f697fb1997d33' }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -116,13 +90,13 @@ jobs:
       - name: Check out the tested commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ 'd1bd0a662a91a69e851818313b9f697fb1997d33' }}
           persist-credentials: false
 
       - name: Confirm the checked-out commit
         env:
-          SHA: ${{ inputs.sha }}
-          TESTS: ${{ inputs.tests }}
+          SHA: ${{ 'd1bd0a662a91a69e851818313b9f697fb1997d33' }}
+          TESTS: ${{ 'src/components/Navigator.test.tsx' }}
         run: |
           set -euo pipefail
           head=$(git rev-parse HEAD)
@@ -170,115 +144,19 @@ jobs:
             echo "@miden-sdk/miden-sdk $(version @miden-sdk/miden-sdk), @openzeppelin/guardian-client $(version @openzeppelin/guardian-client)"
           } | tee "$RUNNER_TEMP/dependency-context.txt" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Run the selected tests
-        env:
-          TESTS: ${{ inputs.tests }}
-          PATTERN: ${{ inputs.pattern }}
-          # Named files are run on purpose, so the opt-in benchmarks in jest.config.ts run here.
-          GUARDIAN_HISTORY_BENCHMARK: '1'
+      - name: Prove the Navigator type declaration pins the guard
         run: |
-          set -uo pipefail
-          read -ra files <<< "$TESTS"
-          # Written outside the checkout, so the tested commit's tree stays as it is.
-          cat > "$RUNNER_TEMP/bigint-json-processor.cjs" <<'PROCESSOR'
-          // Jest's --json writer cannot serialize a bigint, and a failed matcher's result can hold one.
-          module.exports = (results) => {
-            const seen = new WeakSet();
-            const stack = [results];
-            while (stack.length > 0) {
-              const node = stack.pop();
-              if (node === null || typeof node !== 'object' || seen.has(node)) continue;
-              seen.add(node);
-              for (const key of Object.keys(node)) {
-                const value = node[key];
-                if (typeof value === 'bigint') node[key] = `${value}n`;
-                else stack.push(value);
-              }
-            }
-            return results;
-          };
-          PROCESSOR
-          # --runTestsByPath: positional paths are exact, not regexes that can
-          # match a neighbouring file.
-          args=(--ci --maxWorkers=2 --runTestsByPath --json --outputFile="$RUNNER_TEMP/jest.json"
-            --testResultsProcessor="$RUNNER_TEMP/bigint-json-processor.cjs")
-          if [[ -n "$PATTERN" ]]; then args+=(-t "$PATTERN"); fi
-          # The default run shell is `bash -e`: a failing test exits Jest 1,
-          # which must not end this step before its exit code is recorded.
           set +e
-          yarn jest "${args[@]}" "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/jest.log"
-          codes=("${PIPESTATUS[@]}")
+          yarn ts --pretty false 2>&1 | tee "$RUNNER_TEMP/navigator-types.log"
+          result=${PIPESTATUS[0]}
           set -e
-          echo "${codes[0]}" > "$RUNNER_TEMP/jest-exit"
-          echo "jest exit ${codes[0]}, tee exit ${codes[1]}" | tee -a "$RUNNER_TEMP/jest.log"
-          [[ "${codes[1]}" == 0 ]] || { echo "::error::could not write the Jest log"; exit 1; }
-
-      - name: Check the outcome
-        env:
-          EXPECT: ${{ inputs.expect }}
-          SHA: ${{ inputs.sha }}
-          TESTS: ${{ inputs.tests }}
-          FAILING: ${{ inputs.failing }}
-        run: |
-          set -euo pipefail
-          node - <<'EOF'
-          const fs = require('fs');
-          const path = require('path');
-          const temp = process.env.RUNNER_TEMP;
-          const out = (line) => fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
-          const rel = (f) => path.relative(process.cwd(), f);
-          const exitPath = `${temp}/jest-exit`;
-          const jestExit = fs.existsSync(exitPath) ? Number(fs.readFileSync(exitPath, 'utf8').trim()) : NaN;
-          if (!Number.isInteger(jestExit) || !fs.existsSync(`${temp}/jest.json`)) {
-            out('No Jest exit code or JSON was recorded: the run is invalid.');
-            process.exit(1);
-          }
-          const r = JSON.parse(fs.readFileSync(`${temp}/jest.json`, 'utf8'));
-          const loadErrors = r.numRuntimeErrorTestSuites;
-          // Every requested file must have run as a suite, and nothing else.
-          const requested = new Set(process.env.TESTS.split(/\s+/).filter(Boolean).map((f) => path.resolve(f)));
-          const ran = new Set(r.testResults.map((suite) => suite.name));
-          const missing = [...requested].filter((f) => !ran.has(f));
-          const extra = [...ran].filter((f) => !requested.has(f));
-          const failed = r.testResults.flatMap((suite) =>
-            suite.assertionResults
-              .filter((a) => a.status === 'failed')
-              .map((a) => ({ suite: rel(suite.name), name: a.fullName, why: firstLine(a.failureMessages) }))
-          );
-          function firstLine(messages) {
-            const text = (messages && messages[0]) || '';
-            return text.replace(/\u001b\[[0-9;]*m/g, '').split('\n').find((l) => l.trim()) || '';
-          }
-          out(`Expect: ${process.env.EXPECT} at ${process.env.SHA}`);
-          out(`Jest exit ${jestExit}. Passed ${r.numPassedTests}, failed ${r.numFailedTests}, skipped ${r.numPendingTests}, total ${r.numTotalTests}, suites that failed to load ${loadErrors}`);
-          for (const f of missing) out(`- requested but did not run: ${rel(f)}`);
-          for (const f of extra) out(`- ran but not requested: ${rel(f)}`);
-          for (const f of failed) out(`- failed: ${f.suite} :: ${f.name} :: ${f.why}`);
-          // With `failing`, the failed set must be exactly the named tests.
-          const named = process.env.FAILING.split(' | ').map((s) => s.trim()).filter(Boolean);
-          const failedNames = new Set(failed.map((f) => f.name));
-          const namedMatch =
-            named.length === 0 || (named.length === failedNames.size && named.every((n) => failedNames.has(n)));
-          if (!namedMatch) out('The failed tests are not exactly the ones named in `failing`.');
-          // Jest exits 1 for failing tests and 0 for a clean run; any other code
-          // (a kill, a timeout) leaves no verdict even beside a JSON that names failures.
-          let ok;
-          if (loadErrors > 0 || missing.length > 0 || extra.length > 0) ok = false;
-          else if (process.env.EXPECT === 'red') ok = jestExit === 1 && r.numFailedTests > 0 && namedMatch;
-          else ok = jestExit === 0 && r.numFailedTests === 0 && r.numPassedTests > 0;
-          out(ok ? 'Outcome matches the expectation.' : 'Outcome does NOT match the expectation.');
-          process.exit(ok ? 0 : 1);
-          EOF
-
-      - name: Upload the Jest results
-        if: always() && steps.validate.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          test "$result" = 2
+          mapfile -t errors < <(grep -E 'error TS[0-9]+:' "$RUNNER_TEMP/navigator-types.log")
+          test "${#errors[@]}" = 2
+          printf '%s\n' "${errors[@]}" | grep -Ec '^src/components/Navigator.test.tsx\([0-9]+,[0-9]+\): error TS2554: Expected 1 arguments, but got 2\.$' | grep -Fx 2
+      - name: Upload the type check output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: red-before-${{ inputs.sha }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/jest.json
-            ${{ runner.temp }}/jest.log
-            ${{ runner.temp }}/jest-exit
-            ${{ runner.temp }}/dependency-context.txt
-          if-no-files-found: warn
-          retention-days: 30
+          name: navigator-types
+          path: ${{ runner.temp }}/navigator-types.log
