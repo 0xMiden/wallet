@@ -3,6 +3,7 @@ import { registerPlugin } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 
 import { openUrlInNewTab } from 'app/env';
+import { isShareCancellation } from 'lib/mobile/share-cancellation';
 import { isDesktop, isExtension, isIOS, isMobile } from 'lib/platform';
 
 import { parseClaimLinkUrl, redactClaimUrl, sanitizeClaimMemo } from './payload';
@@ -31,7 +32,7 @@ export interface MessengerSharePlugin {
     memo?: string;
     slotCount?: number;
     mode?: ClaimPacketMode;
-  }): Promise<{ opened: boolean }>;
+  }): Promise<{ opened: boolean; cancelled?: boolean }>;
 }
 
 interface RedPacketBridgePlugin {
@@ -229,7 +230,11 @@ async function openExternalShareUrl(shareUrl: string): Promise<boolean> {
 export async function shareRedPacket(
   channel: RedPacketShareChannel,
   payload: RedPacketSharePayload
-): Promise<{ shared: boolean; method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback' }> {
+): Promise<{
+  shared: boolean;
+  method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback';
+  cancelled?: true;
+}> {
   const { amountDisplay, symbol } = resolveAmountHeadline(payload);
   const fullMessage = buildRedPacketShareMessage(payload);
   const caption =
@@ -269,6 +274,9 @@ export async function shareRedPacket(
           slotCount: payload.slotCount,
           mode: payload.mode
         });
+        if (res.cancelled) {
+          return { shared: false, method: channel, cancelled: true };
+        }
         if (res.opened) {
           return { shared: true, method: channel };
         }
@@ -307,6 +315,9 @@ export async function shareRedPacket(
       });
       return { shared: true, method: 'system' };
     } catch (error) {
+      if (isShareCancellation(error)) {
+        return { shared: false, method: 'system', cancelled: true };
+      }
       console.warn('[claim-links] native Share.share failed:', redactClaimUrl(String(error)));
     }
   }
