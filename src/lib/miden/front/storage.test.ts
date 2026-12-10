@@ -61,6 +61,53 @@ describe('storage utilities', () => {
     mockUseRetryableSWR.mockReturnValue({ data: undefined, mutate: jest.fn() });
   });
 
+  it('keeps balances hidden until a post-attachment read confirms privacy', async () => {
+    const key = 'unobserved-privacy-key';
+    let canAttach = false;
+    let attached = false;
+    let storedPreference = false;
+    let observedReads = 0;
+    const warned = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockUseRetryableSWR.mockImplementation(actualUseRetryableSWR);
+    mockStorage.onChanged.addListener.mockImplementation(() => {
+      if (!canAttach) throw new Error('listener unavailable');
+      attached = true;
+    });
+    mockStorage.local.get.mockImplementation(async ([storageKey]: string[]) => {
+      if (storageKey !== key) return {};
+      if (attached) observedReads += 1;
+      return { [key]: storedPreference };
+    });
+    jest.useFakeTimers();
+    try {
+      await preloadStorage([key]);
+      const { result, unmount } = renderHook(() => useNonSuspendingStorage(key, false, true));
+      try {
+        expect(result.current).toBe(true);
+        await act(() => jest.advanceTimersByTimeAsync(0));
+        expect(attached).toBe(false);
+        expect(result.current).toBe(true);
+
+        storedPreference = true;
+        canAttach = true;
+        await act(() => jest.advanceTimersByTimeAsync(30_000));
+        expect(attached).toBe(true);
+        expect(observedReads).toBeGreaterThan(0);
+        expect(result.current).toBe(true);
+
+        storedPreference = false;
+        await act(() => preloadStorage([key]));
+        expect(result.current).toBe(false);
+      } finally {
+        unmount();
+      }
+    } finally {
+      jest.useRealTimers();
+      mockStorage.onChanged.addListener.mockReset();
+      warned.mockRestore();
+    }
+  });
+
   describe('fetchFromStorage', () => {
     it('returns value when key exists', async () => {
       mockStorage.local.get.mockResolvedValue({
