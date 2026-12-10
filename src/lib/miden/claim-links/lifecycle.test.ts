@@ -439,7 +439,7 @@ describe('claim-links lifecycle & transport', () => {
     expect(online.get(slot1.noteId.toLowerCase())?.isSpent).toBe(false);
 
     const payload = parseClaimLinkUrl(created.shareUrls[0]!)!;
-    const { reconstructPacketSlotFromPayload } = await import('./transport');
+    const { hex32ToWord, reconstructPacketSlotFromPayload } = await import('./transport');
     const rec = await reconstructPacketSlotFromPayload(payload, 0);
 
     await importReconstructedPacketNote({
@@ -450,5 +450,112 @@ describe('claim-links lifecycle & transport', () => {
     });
     await importReconstructedPacketNote({ client: fakeClient, reconstructed: rec, createdAtBlock: 10 });
     expect((fakeClient.notes.import as jest.Mock).mock.calls).toHaveLength(2);
+
+    // Additional branch coverage for transport & lifecycle edge paths
+    expect(await checkPacketSlotStatuses({ slots: [], createdAtBlock: 10 })).toEqual(new Map());
+
+    const plainRpc = {
+      getNullifierCommitHeights: jest.fn(async () => [{ nullifier: { toHex: () => slot0.nullifier }, block_num: 33 }]),
+      getNotesById: jest.fn(async () => [{ noteId: { toString: () => slot1.noteId } }])
+    } as unknown as RpcClient;
+    const plainStatuses = await checkPacketSlotStatuses({
+      slots: [
+        { noteId: slot0.noteId, nullifierHex: slot0.nullifier },
+        { noteId: slot1.noteId, nullifierHex: slot1.nullifier }
+      ],
+      createdAtBlock: 0,
+      rpcClient: plainRpc
+    });
+    expect(plainStatuses.get(slot0.noteId.toLowerCase())?.spentAtBlock).toBe(33);
+    expect(plainStatuses.get(slot1.noteId.toLowerCase())?.isSpent).toBe(false);
+
+    const failingRpc = {
+      getNullifierCommitHeights: jest.fn(async () => {
+        throw new Error('rpc down');
+      }),
+      getNotesById: jest.fn(async () => {
+        throw new Error('rpc down');
+      })
+    } as unknown as RpcClient;
+    const errStatuses = await checkPacketSlotStatuses({
+      slots: [{ noteId: slot0.noteId, nullifierHex: slot0.nullifier }],
+      createdAtBlock: 5,
+      rpcClient: failingRpc
+    });
+    expect(errStatuses.get(slot0.noteId.toLowerCase())?.isSpent).toBe(false);
+    await importReconstructedPacketNote({
+      client: fakeClient,
+      reconstructed: rec,
+      createdAtBlock: 10,
+      rpcClient: failingRpc
+    });
+
+    // hex32ToWord without 0x and with 0X
+    const strippedHex = slot0.serialHex.slice(2).toUpperCase();
+    expect(hex32ToWord(strippedHex).toHex()).toBe(hex32ToWord(`0X${strippedHex}`).toHex());
+
+    // reconstructPacketSlotFromPayload missing slot & same-faucet dust dedup
+    await expect(reconstructPacketSlotFromPayload(payload, 5)).rejects.toThrow('Missing amount for slot 5');
+    const sameDustRec = await reconstructPacketSlotFromPayload(
+      { ...payload, feeDustFaucetIdHex: payload.faucetIdHex, feeDustPerSlot: 50n },
+      0
+    );
+    expect(sameDustRec.noteId).toBeTruthy();
+
+    // Invalid validation branches in lifecycle
+    await expect(
+      buildCreateRedPacketRequest({
+        client: fakeClient,
+        senderAccountId: SENDER,
+        faucetId: FAUCET,
+        totalAmount: 100n,
+        slotCount: 0,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        createdAtBlock: 1,
+        reclaimHeight: 10
+      })
+    ).rejects.toThrow(ClaimPacketPayloadError);
+    await expect(
+      buildCreateRedPacketRequest({
+        client: fakeClient,
+        senderAccountId: SENDER,
+        faucetId: FAUCET,
+        totalAmount: 100n,
+        slotCount: 1,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        createdAtBlock: 1,
+        reclaimHeight: -1
+      })
+    ).rejects.toThrow(ClaimPacketPayloadError);
+    expect(() =>
+      buildShareUrlsForSecretBundle({ ...created.secretBundle, mode: 'individual', slotKeysHex: [] })
+    ).toThrow(ClaimPacketPayloadError);
+    expect(() => buildShareUrlsForSecretBundle({ ...created.secretBundle, slotKeysHex: [] })).toThrow(
+      ClaimPacketPayloadError
+    );
+    await expect(buildConsumeClaimRequestFromLink({ slots: [] })).rejects.toThrow(ClaimPacketPayloadError);
+    await expect(
+      buildConsumeClaimRequestFromLink({
+        slots: [
+          {
+            packId: created.packetRecord.packId,
+            slotIndex: 0,
+            noteId: slot0.noteId,
+            serialHex: slot0.serialHex,
+            digestHex: slot0.digestHex,
+            tag: slot0.tag,
+            reclaimHeight: 50,
+            senderAccountId: SENDER,
+            faucetId: FAUCET,
+            amount: '100',
+            isReclaim: false
+          }
+        ]
+      })
+    ).rejects.toThrow(ClaimPacketPayloadError);
   });
 });

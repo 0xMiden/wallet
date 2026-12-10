@@ -30,6 +30,8 @@ describe('ephemeral claim secrets', () => {
     expect(peekEphemeralClaimSecret('tx-2')).toBeUndefined();
 
     setEphemeralClaimSecret('tx-3', new Uint8Array(32).fill(0x33));
+    setEphemeralClaimSecret('tx-3', new Uint8Array(32).fill(0x44));
+    expect(peekEphemeralClaimSecret('tx-3')).toEqual(new Uint8Array(32).fill(0x44));
     clearEphemeralClaimSecrets();
     expect(peekEphemeralClaimSecret('tx-3')).toBeUndefined();
   });

@@ -95,5 +95,62 @@ describe('claim-links recovery reconciliation', () => {
     await Repo.claimPackets.put(makePacket('pack-failed'));
     const failedRes = await syncClaimPacketStatuses({ currentBlockHeight: 20 });
     expect(failedRes[0]!.slots.every(s => s.status === 'expired')).toBe(true);
+
+    // Empty table -> []
+    await Repo.claimPackets.clear();
+    expect(await syncClaimPacketStatuses()).toEqual([]);
+
+    // Non-RPC height-based expiry fallback + unchanged pass + reclaim tx reconciliation
+    await Repo.claimPackets.put(
+      makePacket('pack-local-expiry', {
+        txId: undefined,
+        slots: [
+          {
+            index: 0,
+            noteId: '0xnote0',
+            nullifier: '0xnull0',
+            serialHex: '0x'.padEnd(66, '1'),
+            digestHex: '0x'.padEnd(66, '2'),
+            tag: 1,
+            amount: '100',
+            status: 'unclaimed'
+          }
+        ]
+      })
+    );
+    const localExpired = await syncClaimPacketStatuses({ currentBlockHeight: 60 });
+    expect(localExpired[0]!.slots[0]!.status).toBe('expired');
+
+    // Unchanged pass when already expired & no RPC
+    const unchanged = await syncClaimPacketStatuses({ currentBlockHeight: 60 });
+    expect(unchanged[0]!.slots[0]!.status).toBe('expired');
+
+    // Completed reclaim tx causes RPC-spent slot to transition to 'reclaimed'
+    await Repo.transactions.add({
+      id: 'tx-reclaim-1',
+      type: 'consume',
+      accountId: '0x111111111111111111111111111111',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 2,
+      displayIcon: 'RECEIVE',
+      faucetId: '0x222222222222222222222222222222',
+      extraInputs: {
+        claimPacketClaim: {
+          packId: 'pack-local-expiry',
+          slotIndex: 0,
+          noteId: '0xnote0',
+          serialHex: '0x'.padEnd(66, '1'),
+          digestHex: '0x'.padEnd(66, '2'),
+          tag: 1,
+          reclaimHeight: 50,
+          senderAccountId: '0x111111111111111111111111111111',
+          faucetId: '0x222222222222222222222222222222',
+          amount: '100',
+          isReclaim: true
+        }
+      }
+    });
+    const reclaimed = await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 60 });
+    expect(reclaimed[0]!.slots[0]!.status).toBe('reclaimed');
   });
 });

@@ -7,6 +7,7 @@ export const CLAIM_LINK_VERSION = 1;
 export const DEFAULT_CLAIM_LINK_BASE_URL = 'https://bread.miden.xyz/claim';
 export const MAX_CLAIM_MEMO_UTF8_BYTES = 64;
 export const MAX_CLAIM_SYMBOL_UTF8_BYTES = 12;
+export const MAX_CLAIM_PREVIEW_DECIMALS = 18;
 export const MAX_CLAIM_PAYLOAD_BYTES = 512;
 
 const FLAG_INDIVIDUAL_MODE = 0x01;
@@ -209,9 +210,13 @@ export function encodeClaimPayload(input: Omit<ParsedClaimLinkPayload, 'version'
   if (symbolBytes && symbolBytes.length > MAX_CLAIM_SYMBOL_UTF8_BYTES) {
     throw new ClaimPacketPayloadError(`Preview symbol exceeds ${MAX_CLAIM_SYMBOL_UTF8_BYTES} UTF-8 bytes`);
   }
-  const hasPreviewMeta = Boolean(
-    symbolBytes && symbolBytes.length > 0 && previewDecimals !== undefined && Number.isInteger(previewDecimals)
-  );
+  if (
+    previewDecimals !== undefined &&
+    (!Number.isInteger(previewDecimals) || previewDecimals < 0 || previewDecimals > MAX_CLAIM_PREVIEW_DECIMALS)
+  ) {
+    throw new ClaimPacketPayloadError(`Preview decimals must be an integer between 0 and ${MAX_CLAIM_PREVIEW_DECIMALS}`);
+  }
+  const hasPreviewMeta = Boolean(symbolBytes && symbolBytes.length > 0 && previewDecimals !== undefined);
 
   const networkCode = NETWORK_TO_CODE[network];
   const flags =
@@ -333,6 +338,9 @@ export function decodeClaimPayload(bytes: Uint8Array): ParsedClaimLinkPayload {
   let previewSymbol: string | undefined;
   if (hasPreviewMeta) {
     previewDecimals = reader.readU8();
+    if (previewDecimals > MAX_CLAIM_PREVIEW_DECIMALS) {
+      throw new ClaimPacketPayloadError(`Preview decimals ${previewDecimals} exceed ${MAX_CLAIM_PREVIEW_DECIMALS}`);
+    }
     const symbolLen = reader.readU8();
     if (symbolLen === 0 || symbolLen > MAX_CLAIM_SYMBOL_UTF8_BYTES) {
       throw new ClaimPacketPayloadError(`Invalid preview symbol byte length: ${symbolLen}`);

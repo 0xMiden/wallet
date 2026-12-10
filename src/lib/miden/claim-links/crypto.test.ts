@@ -84,7 +84,9 @@ describe('claim-links crypto', () => {
     expect(luckyHigh.every(v => v >= 1n)).toBe(true);
     expect(luckyHigh.reduce((a, b) => a + b, 0n)).toBe(10_000_000_000_000n);
 
-    // Works with default crypto RNG
+    // Works with default crypto RNG and tight span (= 0 when totalAmount === slotCount)
+    const minSplit = splitPacketAmount(5n, 5, 'random', () => 0);
+    expect(minSplit).toEqual([1n, 1n, 1n, 1n, 1n]);
     const defaultLucky = splitPacketAmount(1_000n, 4, 'random');
     expect(defaultLucky.reduce((a, b) => a + b, 0n)).toBe(1_000n);
 

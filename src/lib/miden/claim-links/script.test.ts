@@ -56,10 +56,11 @@ describe('claim-links script loader', () => {
     }));
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    const first = await loadClaimPacketScript();
-    const second = await loadClaimPacketScript();
+    const [first, second] = await Promise.all([loadClaimPacketScript(), loadClaimPacketScript()]);
+    const third = await loadClaimPacketScript();
     expect(first.root().toHex()).toBe(CLAIM_PACKET_SCRIPT_ROOT_HEX);
     expect(second.root().toHex()).toBe(CLAIM_PACKET_SCRIPT_ROOT_HEX);
+    expect(third.root().toHex()).toBe(CLAIM_PACKET_SCRIPT_ROOT_HEX);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(`/${CLAIM_LINKS_NOTE_SCRIPTS_ASSET_PATH}`);
   });
@@ -71,11 +72,22 @@ describe('claim-links script loader', () => {
     global.fetch = jest.fn(async () => ({ ok: true, json: async () => null })) as unknown as typeof fetch;
     await expect(loadClaimPacketScript()).rejects.toThrow(ClaimPacketScriptAssetError);
 
+    global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ claimPacket: null }) })) as unknown as typeof fetch;
+    await expect(loadClaimPacketScript()).rejects.toThrow(ClaimPacketScriptAssetError);
+
     global.fetch = jest.fn(async () => ({
       ok: true,
       json: async () => ({ claimPacket: { root: 'wrong', byteLength: 10, serializedBase64: 'AA==' } })
     })) as unknown as typeof fetch;
     await expect(loadClaimPacketScript()).rejects.toThrow(ClaimPacketScriptMismatchError);
+
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        claimPacket: { root: CLAIM_PACKET_SCRIPT_ROOT_HEX, byteLength: 10, serializedBase64: 'AA==' }
+      })
+    })) as unknown as typeof fetch;
+    await expect(loadClaimPacketScript()).rejects.toThrow(ClaimPacketScriptAssetError);
 
     global.fetch = jest.fn(async () => ({
       ok: true,

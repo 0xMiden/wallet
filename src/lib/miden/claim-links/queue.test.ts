@@ -2,12 +2,13 @@ import * as Repo from 'lib/miden/repo';
 import { getIntercom } from 'lib/store';
 
 import { clearEphemeralClaimSecrets, peekEphemeralClaimSecret } from './ephemeral-secrets';
-import { ClaimPacketAlreadyClaimedError, ClaimPacketDelegationForbiddenError, ClaimPacketPayloadError } from './errors';
+import { ClaimPacketAlreadyClaimedError, ClaimPacketDelegationForbiddenError, ClaimPacketPayloadError, ClaimPacketSpentError } from './errors';
 import {
   queueClaimRedPacketTransaction,
   queueCreateRedPacketTransaction,
   queueReclaimRedPacketTransaction
 } from './queue';
+import { checkPacketSlotStatuses } from './transport';
 
 const mockIntercomRequest = jest.fn(async () => ({ type: 'SAVE_CLAIM_PACKET_SECRET_RESPONSE' }));
 const mockRequestSWTransactionProcessing = jest.fn();
@@ -32,11 +33,13 @@ jest.mock('lib/miden/sdk/miden-client', () => ({
 }));
 
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
-  RpcClient: jest.fn()
+  Endpoint: jest.fn((url: string) => ({ url })),
+  RpcClient: jest.fn(() => ({}))
 }));
 
+const mockGetRpcEndpoint = jest.fn(() => 'https://rpc.testnet.miden.io');
 jest.mock('lib/miden-chain/constants', () => ({
-  getRpcEndpoint: jest.fn()
+  getRpcEndpoint: () => mockGetRpcEndpoint()
 }));
 
 const SENDER = '0x112233445566778899001122334455';
@@ -232,5 +235,60 @@ describe('claim-links queue orchestration', () => {
     const reclaimRow = await Repo.transactions.get(reclaim.txId);
     expect(reclaimRow?.extraInputs?.claimPacketReclaimSlots).toHaveLength(2);
     expect(getIntercom()).toBeDefined();
+  });
+
+  it('handles explicit createdAtBlock, feeDust metadata, mainnet, spent RPC slots, and invalid endpoints', async () => {
+    mockGetRpcEndpoint.mockImplementation(() => {
+      throw new Error('no endpoint');
+    });
+
+    const createdMainnet = await queueCreateRedPacketTransaction({
+      accountId: SENDER,
+      faucetId: FAUCET,
+      totalAmount: 200n,
+      slotCount: 2,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'mainnet',
+      createdAtBlock: 100,
+      blocksUntilExpiry: 100,
+      feeDustFaucetId: FAUCET,
+      feeDustPerSlot: 20n,
+      memo: 'Gift',
+      displaySymbol: 'USDCx',
+      displayDecimals: 6
+    });
+    expect(createdMainnet.packetRecord.packId).toBeTruthy();
+
+    // When RPC reports all slots spent, claiming throws ClaimPacketSpentError
+    (checkPacketSlotStatuses as jest.Mock).mockResolvedValueOnce(
+      new Map([
+        ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true }],
+        ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: true }]
+      ])
+    );
+    await expect(
+      queueClaimRedPacketTransaction({
+        accountId: '0xclaimer2',
+        payload: {
+          version: 1,
+          mode: 'group',
+          network: 'mainnet',
+          equalSplit: true,
+          slotCount: 2,
+          slotIndex: 0,
+          createdAtBlock: 100,
+          reclaimHeight: 200,
+          senderAccountIdHex: SENDER,
+          faucetIdHex: FAUCET,
+          feeDustFaucetIdHex: FAUCET,
+          feeDustPerSlot: 20n,
+          amounts: [100n, 100n],
+          keyBytes: new Uint8Array(16).fill(2),
+          previewSymbol: 'USDCx',
+          previewDecimals: 6
+        }
+      })
+    ).rejects.toThrow(ClaimPacketSpentError);
   });
 });
