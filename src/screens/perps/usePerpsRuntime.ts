@@ -346,7 +346,7 @@ function usePerpsRuntimeInternal({
       if (!feedIsCurrent() || !payload || typeof payload !== 'object') return;
       const mids = (payload as { mids?: Record<string, string> }).mids;
       if (mids && typeof mids === 'object') {
-        usePerpsStore.getState().applyMids(mids);
+        usePerpsStore.getState().applyMids(mids, { apiUrl, wsUrl });
       }
     });
 
@@ -358,7 +358,7 @@ function usePerpsRuntimeInternal({
       unregisterReset();
       ws.reset();
     };
-  }, [accountPublicKey, exposureResetEpoch, infoClient, publicOnly, refreshMarkets, runtimeLease, wsUrl]);
+  }, [accountPublicKey, apiUrl, exposureResetEpoch, infoClient, publicOnly, refreshMarkets, runtimeLease, wsUrl]);
 
   // Hydrate snapshots for all listed burners once Vault returns the burner list or a new burner is added.
   useEffect(() => {
