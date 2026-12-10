@@ -439,7 +439,9 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
   const handleBack = useBackWithFallback(fromMarkets ? '/markets' : '/');
 
-  const zeroBalance = scaleIsKnown && balance === 0;
+  const zeroBalance =
+    balance === 0 &&
+    (!token || (token.balanceBaseUnits === undefined ? scaleIsKnown : /^0+$/.test(token.balanceBaseUnits)));
   const hasPendingClaims = Boolean(toClaim || claiming);
   const retired = isRetiredTransferToken(bridgeConfig, tokenId, nativeFaucetId);
   const marketDiscovery = fromMarkets && zeroBalance && !hasPendingClaims && !retired;

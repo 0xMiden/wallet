@@ -42,13 +42,16 @@ import enMessages from '../../../public/_locales/en/en.json';
 
 // This verified-list fixture assigns explicit price assets to the test faucets.
 const mockVerifiedPriceAssets = new Map<string, string>();
+const mockVerifiedSymbols = new Map<string, string>();
 jest.mock('lib/token-list/runtime', () => ({
   ...jest.requireActual<typeof import('lib/token-list/runtime')>('lib/token-list/runtime'),
-  peekTokenPriceAssets: () => mockVerifiedPriceAssets
+  peekTokenPriceAssets: () => mockVerifiedPriceAssets,
+  peekTokenSymbols: () => mockVerifiedSymbols
 }));
 beforeEach(() => {
   mockLocation = { pathname: '/token-detail', search: '' };
   mockVerifiedPriceAssets.clear();
+  mockVerifiedSymbols.clear();
   for (const token of TEST_SWAP_TOKENS) {
     if (token.priceSymbol) mockVerifiedPriceAssets.set(token.faucetId, token.priceSymbol);
   }
@@ -1498,32 +1501,34 @@ describe('TokenDetail', () => {
     });
 
     it('switches timeframes, firing haptics and re-running the kline query', () => {
+      const latestKlineQuery = () =>
+        mockUseRetryableSWR.mock.calls.filter(([key]) => Array.isArray(key) && key[0] === 'display-klines').at(-1);
       renderPage();
 
       // Default active timeframe is 1D.
-      expect(mockUseRetryableSWR).toHaveBeenLastCalledWith(
+      expect(latestKlineQuery()).toEqual([
         ['display-klines', '1D', null, 'ETH:binance'],
         expect.any(Function),
         expect.objectContaining({ dedupingInterval: 60_000 })
-      );
+      ]);
 
       // 1H -> covers the `tf === '1H'` branch of formatTooltipTime on re-render.
       fireEvent.click(screen.getByRole('radio', { name: '1H' }));
       expect(mockHapticSelection).toHaveBeenCalledTimes(1);
-      expect(mockUseRetryableSWR).toHaveBeenLastCalledWith(
+      expect(latestKlineQuery()).toEqual([
         ['display-klines', '1H', null, 'ETH:binance'],
         expect.any(Function),
         expect.anything()
-      );
+      ]);
 
       // 1W -> covers the else branch of formatTooltipTime (dd MMM).
       fireEvent.click(screen.getByRole('radio', { name: '1W' }));
       expect(mockHapticSelection).toHaveBeenCalledTimes(2);
-      expect(mockUseRetryableSWR).toHaveBeenLastCalledWith(
+      expect(latestKlineQuery()).toEqual([
         ['display-klines', '1W', null, 'ETH:binance'],
         expect.any(Function),
         expect.anything()
-      );
+      ]);
 
       // Every timeframe chip is present.
       for (const tf of ['1H', '1D', '1W', '1M', 'YTD']) {
@@ -2837,6 +2842,26 @@ describe('TokenDetail market discovery (?from=markets)', () => {
     expect(screen.queryByTestId('token-detail-send')).not.toBeInTheDocument();
     expect(screen.getByTestId('token-detail-swap')).toBeEnabled();
     expect(marketPrice).toHaveAttribute('title', '$2,000');
+  });
+
+  it('shows price discovery for an unheld listed token without decimals', () => {
+    const tokenId = 'unscaled-list-token';
+    mockVerifiedSymbols.set(tokenId, 'ALT');
+    mockVerifiedPriceAssets.set(tokenId, 'ETH');
+    mockLocation = { pathname: `/token-detail/${tokenId}`, search: '?from=markets' };
+    const view = renderPage({ balances: [] }, tokenId);
+
+    expect(screen.getByTestId('token-detail-market-price')).toHaveTextContent('$2,000.00');
+    expect(screen.queryByTestId('token-detail-send')).not.toBeInTheDocument();
+
+    configure({
+      balances: [
+        { tokenId, balance: 0, balanceBaseUnits: '1', metadata: { symbol: 'ALT', decimals: 6, scaleIsUnknown: true } }
+      ]
+    });
+    view.rerender(<TokenDetail tokenId={tokenId} />);
+    expect(screen.queryByTestId('token-detail-market-price')).not.toBeInTheDocument();
+    expect(screen.getByTestId('token-detail-send')).toBeDisabled();
   });
 
   it('keeps an unavailable discovery quote as an untitled placeholder', () => {
