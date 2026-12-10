@@ -89,9 +89,12 @@ function buildEffectiveSyncRules(params: {
   } = params;
   const out = allRules.filter(rule => isRuleAllowedByPreferences(rule, preferences));
   const seenKeys = new Set<string>();
+  const seenBurners = new Set<string>();
   for (const rule of out) {
     if ('burnerAddress' in rule.params && typeof rule.params.burnerAddress === 'string') {
-      seenKeys.add(`${rule.kind}:${rule.params.burnerAddress.toLowerCase()}`);
+      const lower = rule.params.burnerAddress.trim().toLowerCase();
+      if (lower) seenBurners.add(lower);
+      seenKeys.add(`${rule.kind}:${lower}`);
     } else if (rule.kind === 'miden_notetag_wakeup') {
       seenKeys.add('miden_notetag_wakeup');
     }
@@ -99,6 +102,11 @@ function buildEffectiveSyncRules(params: {
 
   const pushWatchRule = (dedupKey: string, rule: AlertRule) => {
     if (out.length >= MAX_ALERT_RULES_PER_SCOPE || seenKeys.has(dedupKey)) return;
+    if ('burnerAddress' in rule.params && typeof rule.params.burnerAddress === 'string') {
+      const lower = rule.params.burnerAddress.trim().toLowerCase();
+      if (lower && !seenBurners.has(lower) && seenBurners.size >= MAX_OFF_TAB_BURNERS) return;
+      if (lower) seenBurners.add(lower);
+    }
     seenKeys.add(dedupKey);
     out.push(rule);
   };

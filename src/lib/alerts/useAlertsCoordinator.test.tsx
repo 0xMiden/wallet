@@ -1064,4 +1064,58 @@ describe('useAlertsCoordinator', () => {
       await clearPendingAlertDeepLink();
     }
   });
+
+  it('caps combined Perps, Predictions, and user burner watch rules at 5 unique burner addresses', async () => {
+    jest.useFakeTimers();
+    try {
+      mockIsMobile = true;
+      mockSyncRules.mockClear();
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'pk_burner_cap', name: 'Cap' } as any
+      });
+      usePerpsStore.setState({
+        burners: [1, 2, 3, 4].map(i => ({ index: i - 1, address: `0x${String(i).repeat(40)}` })) as any
+      });
+      usePredictionsStore.setState({
+        burners: [5, 6, 7, 8].map(i => ({ index: i - 5, address: `0x${String(i).repeat(40)}` })) as any
+      });
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({
+        remotePushOptIn: true,
+        burnerWatchOptIn: true
+      });
+      useAlertsStore.getState().addRule({
+        kind: 'perps_margin_health',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_burner_cap',
+        params: {
+          burnerAddress: `0x${'a'.repeat(40)}`,
+          cautionDistancePct: 15,
+          urgentDistancePct: 8
+        }
+      });
+
+      const { unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+
+      expect(mockSyncRules).toHaveBeenCalled();
+      const synced = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{ params?: { burnerAddress?: string } }>;
+      const uniqueBurners = new Set(
+        synced
+          .map(r => (typeof r.params?.burnerAddress === 'string' ? r.params.burnerAddress.toLowerCase() : ''))
+          .filter(Boolean)
+      );
+      expect(uniqueBurners.size).toBeLessThanOrEqual(5);
+      expect(uniqueBurners.size).toBe(5);
+      unmount();
+    } finally {
+      mockIsMobile = false;
+      jest.useRealTimers();
+    }
+  });
 });
