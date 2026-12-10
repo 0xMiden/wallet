@@ -162,13 +162,24 @@ export function workerFiles({ committed, options }: WorkerFileInputs): WorkerFil
   };
 }
 
-/** The text with each secret, and the key also without its `0x`, replaced by `[redacted]`. */
+/**
+ * The text with each secret, and the key also without its `0x`, replaced by `[redacted]`. Letter case is ignored: a
+ * hex key can be stored in either case.
+ */
 export function redact(text: string, secrets: readonly string[]): string {
   const forms = secrets.flatMap(secret => (secret.startsWith('0x') ? [secret, secret.slice(2)] : [secret]));
-  return forms.filter(form => form.length >= 8).reduce((result, form) => result.split(form).join(REDACTED), text);
+  return forms
+    .filter(form => form.length >= 8)
+    .reduce(
+      (result, form) => result.replace(new RegExp(form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), REDACTED),
+      text
+    );
 }
 
-/** The environment of the Worker process: this process's environment without an entry that holds a secret. */
+/**
+ * The environment of the Worker process: this process's environment without an entry that holds a secret, in any
+ * letter case.
+ */
 export function childEnv<Env extends Record<string, string | undefined>>(
   base: Env,
   secrets: readonly string[],
@@ -178,7 +189,9 @@ export function childEnv<Env extends Record<string, string | undefined>>(
   for (const [name, value] of Object.entries(base)) {
     const holdsSecret = secrets.some(
       secret =>
-        secret !== '' && value !== undefined && value.includes(secret.startsWith('0x') ? secret.slice(2) : secret)
+        secret !== '' &&
+        value !== undefined &&
+        value.toLowerCase().includes((secret.startsWith('0x') ? secret.slice(2) : secret).toLowerCase())
     );
     if (holdsSecret) Reflect.deleteProperty(env, name);
   }

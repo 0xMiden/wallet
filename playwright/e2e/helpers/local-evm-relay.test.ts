@@ -112,6 +112,14 @@ describe('secret handling', () => {
     );
     expect(env).toEqual({ PATH: '/bin', OTHER: 'x', NO_COLOR: '1' });
   });
+
+  it('matches a hex key in any letter case', () => {
+    // The fixture passes the key in lower case; the environment can hold it as the secret store has it.
+    const upper = `0x${PUBLIC_TEST_KEY.slice(2).toUpperCase()}`;
+    const env = childEnv({ PATH: '/bin', RELAY_KEY: upper, BARE: upper.slice(2) }, [PUBLIC_TEST_KEY], {});
+    expect(env).toEqual({ PATH: '/bin' });
+    expect(redact(`key ${upper} bare ${upper.slice(2)}`, [PUBLIC_TEST_KEY])).toBe('key [redacted] bare [redacted]');
+  });
 });
 
 describe('stop', () => {
