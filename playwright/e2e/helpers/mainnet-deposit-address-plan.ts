@@ -1,6 +1,6 @@
 /**
  * The pure plan of the mainnet deposit-address job: which relay routes run tonight, on which chain, with which token
- * and amount; how the relay's answers read; how the 0.50 / 0.05 USD fee limit applies; and the money facts of one
+ * and amount; how the relay's health answer reads; how the 0.50 / 0.05 USD fee limit applies; and the money facts of one
  * relayed batch. Nothing here reads the network.
  */
 import {
@@ -9,14 +9,15 @@ import {
   encodeFunctionData,
   erc20Abi,
   getAddress,
-  parseAbi,
   zeroAddress,
   type Hex
 } from 'viem';
 
 import { tokenValueUsdMicro } from './mainnet-one-click-plan';
+import { AGGLAYER_BRIDGE_ABI } from '../../../src/lib/agglayer/constant';
 import { CALIBUR_ABI, type BatchCall } from '../../../src/lib/evm-relay/batch/calibur';
 import { readFeeCall } from '../../../src/lib/evm-relay/batch/fee';
+import type { RelayService } from '../../../src/lib/evm-relay/types';
 import {
   DEFAULT_RELAY_MAX_FEE,
   RELAY_L1_CHAIN_IDS,
@@ -84,16 +85,8 @@ export interface DepositAddressPlan {
 
 export type RelayMode = 'sponsor' | 'deduct';
 
-export interface RelayChains {
-  mode: RelayMode;
-  /** In lower case. */
-  executor: string;
-  chains: number[];
-}
-
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 /** The `GET /healthz` answer, or an error. */
 export function parseRelayHealth(body: unknown): { revision: string } {
@@ -102,48 +95,6 @@ export function parseRelayHealth(body: unknown): { revision: string } {
   }
   return { revision: body.revision };
 }
-
-/** The `GET /v1/chains` answer, or an error. */
-export function parseRelayChains(body: unknown): RelayChains {
-  if (!isObject(body)) throw new Error('The relay /v1/chains answer is not an object');
-  const { mode, executor, chains } = body;
-  if (mode !== 'sponsor' && mode !== 'deduct') throw new Error('The relay /v1/chains mode is not sponsor or deduct');
-  if (typeof executor !== 'string' || !ADDRESS.test(executor)) {
-    throw new Error('The relay /v1/chains executor is not an address');
-  }
-  if (!Array.isArray(chains)) throw new Error('The relay /v1/chains chains is not a list');
-  const ids: number[] = [];
-  for (const chain of chains) {
-    if (typeof chain !== 'number' || !Number.isSafeInteger(chain) || chain <= 0) {
-      throw new Error('The relay /v1/chains chains has an id that is not a positive integer');
-    }
-    ids.push(chain);
-  }
-  return { mode, executor: executor.toLowerCase(), chains: ids };
-}
-
-/** The `needsAuthorization` field of a `GET /v1/account` answer, or an error. */
-export function parseRelayAccountAuthorization(body: unknown): boolean {
-  if (!isObject(body) || typeof body.needsAuthorization !== 'boolean') {
-    throw new Error('The relay /v1/account answer has no needsAuthorization');
-  }
-  return body.needsAuthorization;
-}
-
-/** The fee (fee-token base units) and the quote gas of a `POST /v1/estimate` answer, or an error. */
-export function parseRelayEstimate(body: unknown): { fee: bigint; gas: bigint } {
-  if (!isObject(body) || typeof body.fee !== 'string' || typeof body.gas !== 'string') {
-    throw new Error('The relay /v1/estimate answer has no fee and gas');
-  }
-  if (!/^[1-9]\d{0,77}$/.test(body.fee) || !/^[1-9]\d{0,19}$/.test(body.gas)) {
-    throw new Error('The relay /v1/estimate fee or gas is not a positive integer');
-  }
-  return { fee: BigInt(body.fee), gas: BigInt(body.gas) };
-}
-
-const AGGLAYER_BRIDGE_ASSET_ABI = parseAbi([
-  'function bridgeAsset(uint32 destinationNetwork,address destinationAddress,uint256 amount,address token,bool forceUpdateGlobalExitRoot,bytes permitData) payable'
-]);
 
 /**
  * The body of `POST /v1/estimate` for the AggLayer batch of a native-ETH deposit: one `bridgeAsset` call, as the
@@ -160,7 +111,7 @@ export function agglayerEstimateBody(args: {
   authorization: boolean;
 }): Record<string, unknown> {
   const data = encodeFunctionData({
-    abi: AGGLAYER_BRIDGE_ASSET_ABI,
+    abi: AGGLAYER_BRIDGE_ABI,
     functionName: 'bridgeAsset',
     args: [args.rollupId, getAddress(args.destination), args.amount, zeroAddress, true, '0x']
   });
@@ -219,7 +170,7 @@ function routeToken(
  */
 export function planDepositAddressLegs(
   config: BridgeConfig,
-  relay: RelayChains,
+  relay: RelayService,
   gateExecutor: string
 ): DepositAddressPlan {
   if (relay.executor !== gateExecutor.toLowerCase()) {

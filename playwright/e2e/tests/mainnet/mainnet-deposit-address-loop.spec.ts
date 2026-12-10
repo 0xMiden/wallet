@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { formatUnits, zeroAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
+import { parseRelayAccount, parseRelayEstimate, parseRelayService } from '../../../../src/lib/evm-relay/parse';
+import type { RelayService } from '../../../../src/lib/evm-relay/types';
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
 import { expect, test } from '../../fixtures/two-wallets';
 import { bridgeReceiveState } from '../../helpers/bridge';
@@ -48,9 +50,6 @@ import {
   depositAddressMoneyProblems,
   legSampleIdentities,
   nativeFeeCapAnalysis,
-  parseRelayAccountAuthorization,
-  parseRelayChains,
-  parseRelayEstimate,
   parseRelayHealth,
   planDepositAddressLegs,
   pollRelayedArrivals,
@@ -59,7 +58,6 @@ import {
   relayFeeCheckApplies,
   relayFeeVerdict,
   type DepositAddressLeg,
-  type RelayChains,
   type RelayFeeVerdict
 } from '../../helpers/mainnet-deposit-address-plan';
 import {
@@ -167,7 +165,7 @@ test('bridges one inbound leg of each relay route through the deposit address', 
 
   // The relay and the served document, before any spend.
   const health = parseRelayHealth(await relayBody(gate.baseUrl, '/healthz'));
-  const relay: RelayChains = parseRelayChains(await relayBody(gate.baseUrl, '/v1/chains'));
+  const relay: RelayService = parseRelayService(await relayBody(gate.baseUrl, '/v1/chains'));
   record({ relay: { revision: health.revision, mode: relay.mode, chains: relay.chains } });
   const served = await fetch(`${process.env.MIDEN_REMOTE_CONFIG_URL ?? ''}/mainnet.json`, {
     signal: AbortSignal.timeout(15_000)
@@ -216,7 +214,7 @@ test('bridges one inbound leg of each relay route through the deposit address', 
     chainId: number
   ): Promise<{ verdict: RelayFeeVerdict; report: DepositAddressFeeCapReport }> => {
     const capMicros = relayFeeCapMicros(chainId);
-    const authorization = parseRelayAccountAuthorization(
+    const { needsAuthorization: authorization } = parseRelayAccount(
       await relayBody(gate.baseUrl, `/v1/account?chainId=${chainId}&address=${relayAddress}`)
     );
     const estimate = await relayPost(

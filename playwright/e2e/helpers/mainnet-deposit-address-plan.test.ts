@@ -7,7 +7,6 @@ import {
   erc20Abi,
   getAddress,
   pad,
-  parseAbi,
   zeroAddress,
   type Address,
   type Hex
@@ -18,9 +17,6 @@ import {
   depositAddressMoneyProblems,
   legSampleIdentities,
   nativeFeeCapAnalysis,
-  parseRelayAccountAuthorization,
-  parseRelayChains,
-  parseRelayEstimate,
   parseRelayHealth,
   planDepositAddressLegs,
   pollRelayedArrivals,
@@ -30,6 +26,7 @@ import {
   relayFeeVerdict,
   type RelayLog
 } from './mainnet-deposit-address-plan';
+import { AGGLAYER_BRIDGE_ABI } from '../../../src/lib/agglayer/constant';
 import { CALIBUR_ABI, type BatchCall } from '../../../src/lib/evm-relay/batch/calibur';
 import { buildFeeCall } from '../../../src/lib/evm-relay/batch/fee';
 import { parseBridgeConfig, type BridgeConfig } from '../../../src/lib/remote-config/schema';
@@ -131,38 +128,9 @@ describe('the relay answers', () => {
     expect(() => parseRelayHealth({ ok: false, revision: 'abc' })).toThrow();
     expect(() => parseRelayHealth({ ok: true })).toThrow();
   });
-
-  it('reads /v1/chains with the executor in lower case', () => {
-    expect(
-      parseRelayChains({ mode: 'deduct', executor: EXECUTOR.toUpperCase().replace('0X', '0x'), chains: [1, 8453] })
-    ).toEqual({ mode: 'deduct', executor: EXECUTOR, chains: [1, 8453] });
-  });
-
-  it.each([
-    ['an unknown mode', { mode: 'free', executor: EXECUTOR, chains: [] }],
-    ['a bad executor', { mode: 'sponsor', executor: '0x12', chains: [] }],
-    ['a chain that is not an integer', { mode: 'sponsor', executor: EXECUTOR, chains: [1.5] }],
-    ['no chain list', { mode: 'sponsor', executor: EXECUTOR }]
-  ])('refuses %s', (_name, body) => {
-    expect(() => parseRelayChains(body)).toThrow();
-  });
 });
 
-describe('the relay account and estimate', () => {
-  it('reads needsAuthorization', () => {
-    expect(parseRelayAccountAuthorization({ needsAuthorization: true, mode: 'deduct' })).toBe(true);
-    expect(() => parseRelayAccountAuthorization({ needsAuthorization: 'yes' })).toThrow();
-  });
-
-  it('reads the fee and the quote gas of an estimate', () => {
-    expect(parseRelayEstimate({ chainId: 1, fee: '448500000000000', gas: '300000', token: zeroAddress })).toEqual({
-      fee: 448_500_000_000_000n,
-      gas: 300_000n
-    });
-    expect(() => parseRelayEstimate({ fee: 1, gas: '1' })).toThrow();
-    expect(() => parseRelayEstimate({ fee: '0', gas: '1' })).toThrow();
-  });
-
+describe('the relay estimate request', () => {
   it('builds the AggLayer batch the way the wallet does', () => {
     const body = agglayerEstimateBody({
       chainId: 1,
@@ -179,10 +147,8 @@ describe('the relay account and estimate', () => {
     expect(calls).toHaveLength(1);
     const [call] = calls;
     expect(call).toMatchObject({ to: BRIDGE, value: '1' });
-    const decoded = decodeFunctionData({
-      abi: parseAbi(['function bridgeAsset(uint32,address,uint256,address,bool,bytes) payable']),
-      data: Reflect.get(call, 'data')
-    });
+    const decoded = decodeFunctionData({ abi: AGGLAYER_BRIDGE_ABI, data: Reflect.get(call, 'data') });
+    expect(decoded.functionName).toBe('bridgeAsset');
     expect(decoded.args).toEqual([30, getAddress(RELAY), 1n, zeroAddress, true, '0x']);
   });
 });

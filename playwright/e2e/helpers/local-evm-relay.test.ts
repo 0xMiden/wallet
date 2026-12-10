@@ -13,6 +13,7 @@ import {
   pinnedWranglerVersion,
   readWranglerConfig,
   redact,
+  servesChain,
   stopperOf,
   workerFiles
 } from './local-evm-relay';
@@ -147,5 +148,20 @@ describe('stop', () => {
     await stop();
     await stop();
     expect(existsSync(tempDir)).toBe(false);
+  });
+});
+
+describe('servesChain', () => {
+  const executor = '0x1111111111111111111111111111111111111111';
+
+  it('reads /v1/chains with the wallet parser', () => {
+    expect(servesChain({ mode: 'deduct', executor, chains: [1, 11155111] }, 11155111)).toBe(true);
+    expect(servesChain({ mode: 'deduct', executor, chains: [1] }, 11155111)).toBe(false);
+  });
+
+  it('is not ready on an answer the wallet refuses', () => {
+    // The wallet refuses a chain list that is not strictly ascending, so the suite must not start on it.
+    expect(servesChain({ mode: 'deduct', executor, chains: [11155111, 1] }, 11155111)).toBe(false);
+    expect(servesChain({ chains: [11155111] }, 11155111)).toBe(false);
   });
 });

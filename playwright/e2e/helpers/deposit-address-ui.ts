@@ -1,7 +1,9 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import type { Address, Hash } from 'viem';
+import type { Address } from 'viem';
 
 import { readTransactionRows, type TransactionRowSnapshot } from './history';
+import { parseRelayJob } from '../../../src/lib/evm-relay/parse';
+import type { RelayJob } from '../../../src/lib/evm-relay/types';
 
 /**
  * UI steps of the Deposit page's deposit-address form (`DepositFlow`, `AddressDepositScreen`), by test id only.
@@ -222,39 +224,20 @@ export async function waitForRelayedReceive(
   return found;
 }
 
-/** One relay job, as `GET /v1/relay/{id}` answers it (`lib/evm-relay/parse.ts`, `parseRelayJob`). */
-export interface RelayJobAnswer {
-  id: Hash;
-  state: string;
-  txHash: Hash;
-}
-
-function isHash(value: unknown): value is Hash {
-  return typeof value === 'string' && /^0x[0-9a-fA-F]{64}$/.test(value);
-}
-
 /** Read the relay job `id` once from the local Worker, with the wallet's origin. */
 export async function readRelayJob(
   relayBaseUrl: string,
   origin: string,
   chainId: number,
   id: string
-): Promise<RelayJobAnswer> {
+): Promise<RelayJob> {
   const response = await fetch(`${relayBaseUrl}/v1/relay/${id}?chainId=${chainId}`, {
     headers: { origin },
     signal: AbortSignal.timeout(10_000)
   });
   const body: unknown = await response.json();
-  if (!response.ok || typeof body !== 'object' || body === null) {
-    throw new Error(`GET /v1/relay/${id} answered ${response.status}: ${JSON.stringify(body)}`);
-  }
-  const jobId: unknown = Reflect.get(body, 'id');
-  const state: unknown = Reflect.get(body, 'state');
-  const txHash: unknown = Reflect.get(body, 'txHash');
-  if (!isHash(jobId) || typeof state !== 'string' || !isHash(txHash)) {
-    throw new Error(`GET /v1/relay/${id} is not a relay job: ${JSON.stringify(body)}`);
-  }
-  return { id: jobId, state, txHash };
+  if (!response.ok) throw new Error(`GET /v1/relay/${id} answered ${response.status}: ${JSON.stringify(body)}`);
+  return parseRelayJob(body);
 }
 
 /** Set the Advanced Settings row "Deposit without connecting a wallet" to `on`, in a side panel tab. */

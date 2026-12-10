@@ -7,6 +7,7 @@ import { type Address, type Hex } from 'viem';
 import { privateKeyToAddress } from 'viem/accounts';
 
 import type { CaliburPin } from '../../../src/lib/evm-relay/batch/calibur';
+import { parseRelayService } from '../../../src/lib/evm-relay/parse';
 
 /**
  * A local evm-relay Worker (services/evm-relay) under `wrangler dev`, against a real chain, for the
@@ -274,14 +275,24 @@ async function getJson(url: string): Promise<{ status: number; body: unknown } |
   }
 }
 
+/**
+ * True when a `GET /v1/chains` answer lists the chain. It is read with the wallet's own parser, so the suite does not
+ * start on an answer the wallet refuses.
+ */
+export function servesChain(body: unknown, chainId: number): boolean {
+  try {
+    return parseRelayService(body).chains.includes(chainId);
+  } catch {
+    return false;
+  }
+}
+
 /** True when `/healthz` answers ok and `/v1/chains` lists the chain. */
 async function workerReady(baseUrl: string, chainId: number): Promise<boolean> {
   const health = await getJson(`${baseUrl}/healthz`);
   if (health === null || health.status !== 200 || !isRecord(health.body) || health.body.ok !== true) return false;
   const chains = await getJson(`${baseUrl}/v1/chains`);
-  if (chains === null || chains.status !== 200 || !isRecord(chains.body)) return false;
-  const served = chains.body.chains;
-  return Array.isArray(served) && served.includes(chainId);
+  return chains !== null && chains.status === 200 && servesChain(chains.body, chainId);
 }
 
 /**
