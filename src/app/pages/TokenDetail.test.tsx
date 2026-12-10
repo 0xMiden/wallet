@@ -632,6 +632,21 @@ describe('TokenDetail', () => {
       expect(within(screen.getByTestId('token-detail-hero')).getByText('12.50')).toBeInTheDocument();
     });
 
+    it('redacts available and pending quantities when balances are hidden', () => {
+      mockHideBalances = true;
+      mockActivityItems = [
+        pendingItem('a', TOKEN_ID, 'pending', '2000000'),
+        pendingItem('c', TOKEN_ID, 'claiming', '250000')
+      ];
+      renderPage();
+
+      const hero = within(screen.getByTestId('token-detail-hero'));
+      expect(hero.queryByText('12.50')).not.toBeInTheDocument();
+      expect(hero.getAllByText('••••••').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('token-detail-pending-claim')).toHaveTextContent('tokenDetailToClaim_••••••');
+      expect(screen.getByTestId('token-detail-pending-claiming')).toHaveTextContent('tokenDetailClaiming_••••••');
+    });
+
     it('draws no pending line when no authoritative claim exists', () => {
       mockActivityItems = [pendingItem('other', 'mtst1other')];
       renderPage();
@@ -2729,6 +2744,31 @@ describe('position profit and loss', () => {
     // 2 ETH at $2000 against $3000 paid.
     expect(screen.getByTestId('token-detail-pnl-value')).toHaveTextContent('+$1,000.00');
     expect(mockUseTrackedPosition).toHaveBeenCalledWith('pk-123', 'mainnet', normalizedFaucetId(TOKEN_ID), true);
+  });
+
+  it('redacts the tracked position when Token Detail hides balances', () => {
+    const view = renderPage({ network: MIDEN_NETWORK_NAME.MAINNET, ...held('2000000') });
+    const values = [
+      ['token-detail-pnl-value', '+$1,000.00'],
+      ['token-detail-pnl-cost', '$3,000.00'],
+      ['token-detail-pnl-average', '$1,500.00']
+    ] as const;
+    for (const [testId, value] of values) expect(screen.getByTestId(testId)).toHaveTextContent(value);
+    expect(screen.getByTestId('token-detail-pnl-value').querySelector('[title="$1,000"]')).toBeInTheDocument();
+    expect(screen.getByTestId('token-detail-pnl-cost').querySelector('[title="$3,000"]')).toBeInTheDocument();
+
+    try {
+      mockHideBalances = true;
+      view.rerender(<TokenDetail tokenId={TOKEN_ID} />);
+      for (const [testId, value] of values) {
+        const row = screen.getByTestId(testId);
+        expect(row).toHaveTextContent('••••••');
+        expect(row).not.toHaveTextContent(value);
+        expect(row.querySelector('[title]')).toBeNull();
+      }
+    } finally {
+      mockHideBalances = false;
+    }
   });
 
   it('shows nothing off mainnet, with nothing held, or without an exact balance', () => {

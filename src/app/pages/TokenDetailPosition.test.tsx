@@ -32,7 +32,7 @@ const market = (price: number): TokenPriceInfo => ({
   kind: 'market',
   observedAt: Date.now()
 });
-const show = (quote: TokenPriceInfo | undefined, held = 2n * DOLLAR) =>
+const show = (quote: TokenPriceInfo | undefined, held = 2n * DOLLAR, hideBalances = false) =>
   render(
     <TokenDetailPosition
       accountId="acct"
@@ -42,6 +42,7 @@ const show = (quote: TokenPriceInfo | undefined, held = 2n * DOLLAR) =>
       decimals={6}
       symbol="AAA"
       quote={quote}
+      hideBalances={hideBalances}
     />
   );
 
@@ -61,6 +62,22 @@ it('labels the tracked USD value at arrival and preserves the gain and tracking 
   expect(screen.getByTestId('token-detail-pnl-cost')).toHaveTextContent('Value at arrival');
   expect(screen.getByTestId('token-detail-pnl-average')).toHaveTextContent('Average value at arrival');
   expect(screen.getByTestId('token-detail-pnl-since')).toHaveTextContent(/USD value when tokens arrived/i);
+});
+
+it('masks a tracked position gain and costs without exact-value titles', () => {
+  show(market(2.5), 2n * DOLLAR, true);
+
+  for (const [testId, amount] of [
+    ['token-detail-pnl-value', '+$1.00'],
+    ['token-detail-pnl-cost', '$4.00'],
+    ['token-detail-pnl-average', '$2.00']
+  ]) {
+    const row = screen.getByTestId(testId);
+    expect(row).toHaveTextContent('••••••');
+    expect(row).not.toHaveTextContent(amount!);
+    expect(row.querySelector('[title]')).toBeNull();
+  }
+  expect(screen.getByTestId('token-detail-pnl-value')).not.toHaveTextContent('25.00%');
 });
 
 it('shows a loss in the negative tone', () => {
