@@ -69,11 +69,11 @@ object PushAlertsNotifier {
         ensureChannels(context)
         val channelId = PushAlertsLogic.resolveChannelId(request.channelId, request.category, request.severity)
 
-        val baseRequestCode = (request.notificationId and 0x1FFFFFFF) shl 2
+        // The intent action and component distinguish the buttons without truncating the notification ID.
         val contentIntent = buildLaunchIntent(context, request.route, request)
         val contentPending = PendingIntent.getActivity(
             context,
-            baseRequestCode or 1,
+            request.notificationId,
             contentIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -83,7 +83,7 @@ object PushAlertsNotifier {
         }
         val primaryPending = PendingIntent.getActivity(
             context,
-            baseRequestCode or 2,
+            request.notificationId,
             primaryIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -91,7 +91,7 @@ object PushAlertsNotifier {
         val snoozeIntent = buildSnoozeBroadcastIntent(context, request)
         val snoozePending = PendingIntent.getBroadcast(
             context,
-            baseRequestCode or 3,
+            request.notificationId,
             snoozeIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
