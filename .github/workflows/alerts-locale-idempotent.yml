@@ -1,0 +1,47 @@
+name: Validate alerts locale bundles
+on:
+  push:
+    branches: [ci/alerts-2592-locale-parity-20261211]
+permissions:
+  contents: read
+jobs:
+  locales:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a1042ba4eb5d5cc0e7e278e570bd23423ed736f1
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = a1042ba4eb5d5cc0e7e278e570bd23423ed736f1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Validate the existing translation job
+        env:
+          DEEPL_API_KEY: ${{ secrets.DEEPL_API_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$DEEPL_API_KEY"
+          yarn createTranslationFile 2>&1 | tee "$RUNNER_TEMP/alerts-generation.log"
+          if grep -E 'Translating [0-9]+ key' "$RUNNER_TEMP/alerts-generation.log"; then
+            echo '::error::Locale entries unexpectedly reached the translation queue'
+            exit 1
+          fi
+          git diff --exit-code -- public/_locales/
+      - name: Verify locale bundle parity
+        run: yarn jest --ci --maxWorkers=2 --runTestsByPath src/lib/i18n/locale-bundle-parity.test.ts
+      - name: Lint alerts corrections
+        run: >-
+          yarn eslint --max-warnings 0
+          src/components/ui/CandlestickChart.test.tsx
+          src/lib/alerts/useAlertsCoordinator.ts
+          src/lib/alerts/useAlertsCoordinator.test.tsx
+          src/lib/extension/alerts-poller.ts
+          src/lib/extension/alerts-poller.test.ts
+          src/lib/predictions/alerts/monitor.test.ts
+          src/screens/alerts/AlertsSettingsTab.tsx
+          src/screens/alerts/__tests__/AlertsHub.test.tsx
+          playwright/e2e/helpers/fake-alerts-push.ts
+          playwright/tests/alerts-notifications.spec.ts
