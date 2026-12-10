@@ -11,6 +11,7 @@ import React, {
 } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { mutate } from 'swr';
 import type { Address } from 'viem';
 
 import type { IPredictionsTransfer } from '../../../src/lib/miden/db/types';
@@ -883,6 +884,9 @@ export const getStorageProvider = () => ({
 });
 export const fetchFromStorage = async <T,>(key: string): Promise<T | null> =>
   (memStorage.get(key) as T | undefined) ?? null;
+export const preloadStorage = async (keys: string[]): Promise<void> => {
+  await Promise.all(keys.map(key => mutate(key, memStorage.get(key) ?? null, { revalidate: false })));
+};
 export const putToStorage = async <T,>(key: string, value: T): Promise<void> => {
   memStorage.set(key, value);
 };
@@ -963,6 +967,7 @@ const LOGO_BY_FAUCET: Record<string, string> = {
   [SPOT_FAUCET_SOL]: svgBadgeDataUri('#14F195', '#0B0B0F', 'S'),
   [SPOT_FAUCET_SUI]: svgBadgeDataUri('#4DA2FF', '#FFFFFF', 'S')
 };
+const TOKEN_LOGOS = new Map(Object.entries(LOGO_BY_FAUCET));
 export const useTokenLogoUri = (faucetId?: string) =>
   faucetId ? LOGO_BY_FAUCET[normalizedFaucetId(faucetId)] : undefined;
 
@@ -973,6 +978,16 @@ const FIXTURE_KLINE_RATES: Record<string, { price: number; percentageChange24h: 
   HYPE: { price: 28.4, percentageChange24h: 15.45 },
   ARB: { price: 1.14, percentageChange24h: -4.2 }
 };
+
+const cachedKlines = Object.fromEntries(
+  Object.entries({ ...FIXTURE_KLINE_RATES, ...FIXTURE_TOKEN_PRICES }).map(([symbol, info]) => {
+    const quote = FIXTURE_TOKEN_PRICES[symbol];
+    const provider = quote?.kind === 'market' ? quote.provider : undefined;
+    const key = provider ? `${symbol}:1D:${provider}` : `${symbol}:1D`;
+    return [key, { fetchedAt: NOW_MS, series: { points: makeSparkPoints(info.price, info.percentageChange24h, symbol), stepMs: 3_600_000 } }];
+  })
+);
+memStorage.set('display_klines_v1', cachedKlines);
 
 export const readCachedDisplayKlines = async (symbols: readonly string[]): Promise<Map<string, KlineSeries>> => {
   const map = new Map<string, KlineSeries>();
@@ -1037,8 +1052,10 @@ export const readLocalStorage = () => null;
 export const writeLocalStorage = () => undefined;
 export const inVerdictTurn = () => false;
 export const rereadStorageCache = async () => undefined;
-export const peekTokenLogos = () => new Map<string, string>();
+export const peekTokenLogos = () => TOKEN_LOGOS;
 export const peekVerifiedFaucetIds = () => new Set(FIXTURE_SWAP_TOKENS.map(t => t.faucetId));
+export const loadTokenLogos = async () => peekTokenLogos();
+export const loadVerifiedFaucetIds = async () => peekVerifiedFaucetIds();
 export const peekTokenBaskets = () => new Map();
 export const loadTokenPriceAssets = async () => undefined;
 export const loadTokenFaucetsBySymbol = async () => ({});
