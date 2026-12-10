@@ -37,7 +37,9 @@ describe('mainnet perps E2E helpers', () => {
       feeUsd: 0.33,
       estimatedMarginUsd: 6.67
     });
-    expect(parsePerpsDepositQuote('Bridge fee −$0.41 HyperCore activation fee −$1.00 Estimated trading margin $5.59')).toEqual({
+    expect(
+      parsePerpsDepositQuote('Bridge fee −$0.41 HyperCore activation fee −$1.00 Estimated trading margin $5.59')
+    ).toEqual({
       feeUsd: 0.41,
       estimatedMarginUsd: 5.59
     });
