@@ -372,7 +372,7 @@ describe('claim-links lifecycle & transport', () => {
       slots: [{ noteId: slot0.noteId, nullifierHex: slot0.nullifier }],
       createdAtBlock: 10
     });
-    expect(offline.get(slot0.noteId.toLowerCase())?.isSpent).toBe(false);
+    expect(offline.size).toBe(0);
 
     const mockRpc = {
       getNullifierCommitHeights: jest.fn(async () => [
@@ -444,7 +444,21 @@ describe('claim-links lifecycle & transport', () => {
       createdAtBlock: 5,
       rpcClient: failingRpc
     });
-    expect(errStatuses.get(slot0.noteId.toLowerCase())?.isSpent).toBe(false);
+    expect(errStatuses.size).toBe(0);
+
+    const rejectNullifierRpc = {
+      getNullifierCommitHeights: jest.fn(async () => {
+        throw new Error('nullifier query failed');
+      }),
+      getNotesById: jest.fn(async () => [])
+    } as unknown as RpcClient;
+    const rejectedStatuses = await checkPacketSlotStatuses({
+      slots: [{ noteId: slot0.noteId, nullifierHex: slot0.nullifier }],
+      createdAtBlock: 5,
+      rpcClient: rejectNullifierRpc
+    });
+    expect(rejectedStatuses.size).toBe(0);
+    expect(rejectNullifierRpc.getNotesById).not.toHaveBeenCalled();
     await importReconstructedPacketNote({
       client: fakeClient,
       reconstructed: rec,

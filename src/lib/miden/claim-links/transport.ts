@@ -235,8 +235,8 @@ export async function withClaimRpcClient<T>(read: (rpcClient: RpcClient | undefi
 }
 
 /**
- * Checks nullifier spent status and note inclusion via RPC in batch, falling
- * back gracefully when `rpcClient` is unavailable (e.g. MockClient tests).
+ * Checks nullifier spent status and note inclusion via RPC in batch, returning an
+ * empty map when `rpcClient` is unavailable or the nullifier query fails.
  */
 export async function checkPacketSlotStatuses(params: {
   slots: readonly { noteId: string; nullifierHex: string }[];
@@ -245,27 +245,20 @@ export async function checkPacketSlotStatuses(params: {
 }): Promise<Map<string, SlotStatusCheckResult>> {
   const { slots, createdAtBlock, rpcClient } = params;
   const results = new Map<string, SlotStatusCheckResult>();
-  if (slots.length === 0) return results;
+  if (slots.length === 0 || !rpcClient) return results;
 
   await ensureSdkWasmReady();
-
-  if (!rpcClient) {
-    for (const slot of slots) {
-      results.set(slot.noteId.toLowerCase(), {
-        noteId: slot.noteId.toLowerCase(),
-        nullifierHex: slot.nullifierHex.toLowerCase(),
-        isCommitted: false,
-        isSpent: false
-      });
-    }
-    return results;
-  }
 
   const nullifierWords = slots.map(s => Word.fromHex(s.nullifierHex));
   const noteIds = slots.map(s => NoteId.fromHex(s.noteId));
   const scanFrom = Math.max(0, createdAtBlock - 1);
 
-  const nullifierUpdates = await rpcClient.getNullifierCommitHeights(nullifierWords, scanFrom).catch(() => []);
+  let nullifierUpdates: Awaited<ReturnType<RpcClient['getNullifierCommitHeights']>>;
+  try {
+    nullifierUpdates = await rpcClient.getNullifierCommitHeights(nullifierWords, scanFrom);
+  } catch {
+    return results;
+  }
   const fetchedNotes = await rpcClient.getNotesById(noteIds).catch(() => []);
 
   const spentByNullifier = new Map<string, number>();

@@ -102,7 +102,9 @@ jest.mock('lib/miden/activity', () => ({
 const mockRpcFree = jest.fn();
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   Endpoint: jest.fn((url: string) => ({ url })),
-  RpcClient: jest.fn(() => ({ free: (...args: unknown[]) => mockRpcFree(...args) }))
+  RpcClient: jest.fn(() => ({ free: (...args: unknown[]) => mockRpcFree(...args) })),
+  Word: { fromHex: jest.fn((hex: string) => ({ toHex: () => hex })) },
+  NoteId: { fromHex: jest.fn((hex: string) => ({ toString: () => hex })) }
 }));
 
 const mockGetRpcEndpoint = jest.fn(() => 'https://rpc.testnet.miden.io');
@@ -889,6 +891,50 @@ describe('claim-links queue orchestration', () => {
     } finally {
       if (prevMock === undefined) delete process.env.MIDEN_USE_MOCK_CLIENT;
       else process.env.MIDEN_USE_MOCK_CLIENT = prevMock;
+    }
+
+    // Real checkPacketSlotStatuses rejecting getNullifierCommitHeights falls through to expiry & reclaim fallback
+    const actualTransport = jest.requireActual<typeof import('./transport')>('./transport');
+    const prevCheckMock = jest.mocked(checkPacketSlotStatuses).getMockImplementation();
+    jest.mocked(checkPacketSlotStatuses).mockImplementation(params => actualTransport.checkPacketSlotStatuses(params));
+    try {
+      const sdkLazy = require('@miden-sdk/miden-sdk/lazy');
+      const rpcNullifierFail = {
+        getNullifierCommitHeights: jest.fn(async () => {
+          throw new Error('rpc down');
+        }),
+        getNotesById: jest.fn(async () => []),
+        free: mockRpcFree
+      };
+      jest.mocked(sdkLazy.RpcClient).mockImplementationOnce(() => rpcNullifierFail);
+      expect(await inspectClaimPacketAvailability(expiryPayload)).toEqual({
+        state: 'expired',
+        remainingSlots: 0,
+        totalSlots: 2
+      });
+
+      jest.mocked(sdkLazy.RpcClient).mockImplementationOnce(() => rpcNullifierFail);
+      await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload: expiryPayload })).rejects.toThrow(
+        ClaimPacketExpiredError
+      );
+
+      const reclaimPacket = {
+        ...CREATED_WIRE_RESULT.packetRecord,
+        packId: 'pack-reclaim-rpc-err',
+        slots: CREATED_WIRE_RESULT.packetRecord.slots.map(s => ({ ...s }))
+      };
+      await Repo.claimPackets.put(reclaimPacket);
+      jest.mocked(sdkLazy.RpcClient).mockImplementationOnce(() => rpcNullifierFail);
+      const offlineReclaim = await queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet: reclaimPacket,
+        currentBlockHeight: 250
+      });
+      expect(offlineReclaim.noteIds).toEqual(['0xnote0', '0xnote1']);
+    } finally {
+      if (prevCheckMock) {
+        jest.mocked(checkPacketSlotStatuses).mockImplementation(prevCheckMock);
+      }
     }
   });
 });

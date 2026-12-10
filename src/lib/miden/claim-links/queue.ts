@@ -307,9 +307,10 @@ export async function queueClaimRedPacketTransaction(params: {
     throw new ClaimPacketSpentError();
   }
 
-  const unclaimedIndices = statuses
-    ? reconstructedSlots.filter(s => !statuses.get(s.noteId.toLowerCase())?.isSpent).map(s => s.slotIndex)
-    : reconstructedSlots.map(s => s.slotIndex);
+  const unclaimedIndices =
+    statuses && statuses.size > 0
+      ? reconstructedSlots.filter(s => !statuses.get(s.noteId.toLowerCase())?.isSpent).map(s => s.slotIndex)
+      : reconstructedSlots.map(s => s.slotIndex);
 
   if (unclaimedIndices.length === 0) {
     throw new ClaimPacketSpentError();
@@ -476,9 +477,10 @@ export async function queueReclaimRedPacketTransaction(params: {
         })
       : Promise.resolve(undefined)
   );
-  const eligible = liveStatuses
-    ? candidates.filter(s => !liveStatuses.get(s.noteId.toLowerCase())?.isSpent)
-    : candidates;
+  const eligible =
+    liveStatuses && liveStatuses.size > 0
+      ? candidates.filter(s => !liveStatuses.get(s.noteId.toLowerCase())?.isSpent)
+      : candidates;
 
   if (eligible.length === 0) {
     throw new ClaimPacketSpentError('No unclaimed Red Packet slots left to reclaim');
