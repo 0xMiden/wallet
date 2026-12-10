@@ -5,6 +5,7 @@ import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { PageActiveContext } from 'app/layouts/page-active';
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
+import { storageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 
 import * as RuntimeModule from '../usePerpsRuntime';
@@ -1035,6 +1036,24 @@ describe('usePerpsRuntime', () => {
     });
     expect(mockPerpsListBurners).not.toHaveBeenCalled();
     unmount();
+  });
+
+  it.each([
+    { mode: 'private', publicOnly: false },
+    { mode: 'public', publicOnly: true }
+  ])('restarts the mounted $mode market feed after storage clears', async ({ publicOnly }) => {
+    renderHook(() => usePerpsRuntime({ publicOnly }));
+
+    await waitFor(() => expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(1));
+    expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(1);
+    expect(mockPerpsListBurners).toHaveBeenCalledTimes(publicOnly ? 0 : 1);
+
+    act(storageCleared);
+    expect(mockWsReset).toHaveBeenCalled();
+
+    await waitFor(() => expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(2));
+    expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(2);
+    expect(mockPerpsListBurners).toHaveBeenCalledTimes(publicOnly ? 0 : 2);
   });
 
   it('stops Perps WebSocket, burner polling, and reconcile/fill timers when PageActiveContext turns false', async () => {
