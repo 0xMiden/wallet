@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Address } from 'viem';
 
+import { clearEndpointOverride } from 'lib/miden-chain/effective-endpoints';
 import { getPerpsLockEpoch, usePerpsStore } from 'lib/perps/store';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { WalletStatus } from 'lib/shared/types';
@@ -117,6 +118,28 @@ describe('usePerpsExposureBootstrap', () => {
     });
     expect(mockPerpsListBurners).not.toHaveBeenCalled();
     expect(mockFetchClearinghouseState).not.toHaveBeenCalled();
+  });
+
+  it('rechecks exposure after an endpoint reset with the same wallet and Perps configuration', async () => {
+    mockStorageGet.mockResolvedValue({});
+    const snapshot = readySnapshot(true);
+    renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-1', snapshot));
+
+    await waitFor(() => {
+      expect(usePerpsStore.getState().exposureChecking).toBe(false);
+    });
+    const previousLockEpoch = getPerpsLockEpoch();
+    await act(async () => {
+      await clearEndpointOverride();
+    });
+
+    expect(getPerpsLockEpoch()).toBeGreaterThan(previousLockEpoch);
+    await waitFor(() => {
+      expect(usePerpsStore.getState()).toMatchObject({
+        exposureChecking: false,
+        hydratedAccountPublicKey: 'miden-acc-1'
+      });
+    });
   });
 
   it('hydrates burners and sets hasAnyExposure when acceptedTermsVersion is set', async () => {
