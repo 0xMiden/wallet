@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 
-import { parseAlertDeepLink, sanitizeAlertRoute, withAlertRouteAction } from './deep-link';
+import * as deepLinkModule from './deep-link';
+import { parseAlertDeepLink, sanitizeAlertRoute } from './deep-link';
 
 describe('alerts closed allowlist deep-link sanitizer', () => {
   it('permits valid Spot, Perps, Predictions, History, Receive, Settings, and Alerts routes with safe query params', () => {
@@ -87,10 +88,7 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
     expect(parsed.action).toBeUndefined();
     expect(parsed.alertId).toBeUndefined();
 
-    expect(withAlertRouteAction('/perps/position/BTC', 'add-margin', 'alrt_9')).toBe(
-      '/perps/position/BTC?action=add-margin&alertId=alrt_9'
-    );
-    expect(withAlertRouteAction('https://evil.com', 'trade')).toBe('/');
+    expect('withAlertRouteAction' in deepLinkModule).toBe(false);
     expect(sanitizeAlertRoute('/alerts?filter=unread&side=long')).toBe('/alerts');
     expect(sanitizeAlertRoute('/alerts?tab=inbox&tab=rules')).toBe('/alerts?tab=inbox');
     expect(sanitizeAlertRoute('/predictions/event/42?side=long')).toBe('/predictions/event/42');

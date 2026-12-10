@@ -6,6 +6,7 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
+import { encryptAlertPayloadEnvelope } from './__tests__/e2ee-test-helper';
 import {
   AlertsApiClient,
   AlertsApiError,
@@ -21,7 +22,6 @@ import { createDefaultAlertPreferences } from './constants';
 import {
   alertsE2eePublicKeyFromSecret,
   decryptAlertPayloadEnvelope,
-  encryptAlertPayloadEnvelope,
   fromBase64Url,
   generateAlertsE2eeSecretKey
 } from './crypto';

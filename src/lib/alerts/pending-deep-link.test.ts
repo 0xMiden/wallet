@@ -1,10 +1,6 @@
 import { ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
-import {
-  clearPendingAlertDeepLink,
-  consumePendingAlertDeepLink,
-  peekPendingAlertDeepLink,
-  setPendingAlertDeepLink
-} from './pending-deep-link';
+import * as pendingDeepLinkModule from './pending-deep-link';
+import { clearPendingAlertDeepLink, consumePendingAlertDeepLink, setPendingAlertDeepLink } from './pending-deep-link';
 
 const memoryStore = new Map<string, unknown>();
 
@@ -37,11 +33,10 @@ describe('pending post-unlock alert deep-link store', () => {
       createdAt: now
     });
     expect(saved?.route).toBe('/perps/position/BTC?action=add-margin');
-    expect(peekPendingAlertDeepLink(now + 60_000)?.alertId).toBe('alrt_1');
+    expect('peekPendingAlertDeepLink' in pendingDeepLinkModule).toBe(false);
 
     const consumed = await consumePendingAlertDeepLink(now + 60_000);
     expect(consumed?.route).toBe('/perps/position/BTC?action=add-margin');
-    expect(peekPendingAlertDeepLink(now + 60_000)).toBeNull();
     expect(await consumePendingAlertDeepLink(now + 60_000)).toBeNull();
   });
 
@@ -54,7 +49,6 @@ describe('pending post-unlock alert deep-link store', () => {
       route: '/markets/spot',
       createdAt: now
     });
-    expect(peekPendingAlertDeepLink(now + 11 * 60 * 1000)).toBeNull();
     expect(await consumePendingAlertDeepLink(now + 11 * 60 * 1000)).toBeNull();
   });
 

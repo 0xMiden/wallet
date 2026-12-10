@@ -186,12 +186,3 @@ export function parseAlertDeepLink(raw: unknown): ParsedAlertDeepLink {
 export function sanitizeAlertRoute(raw: unknown): string {
   return parseAlertDeepLink(raw).fullRoute;
 }
-
-/** Ensures non-root fallback routes can safely open even if query strings are appended later. */
-export function withAlertRouteAction(baseRoute: string, action: AlertDeepLinkAction, alertId?: string): string {
-  const parsed = parseAlertDeepLink(baseRoute);
-  const next = new URLSearchParams(parsed.search);
-  next.set('action', action);
-  if (alertId && ALERT_ID_RE.test(alertId)) next.set('alertId', alertId);
-  return sanitizeAlertRoute(`${parsed.pathname}?${next.toString()}`);
-}

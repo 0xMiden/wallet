@@ -1057,8 +1057,8 @@ describe('useAlertsCoordinator', () => {
       });
 
       expect(mockNavigate).not.toHaveBeenCalledWith('/perps/position/BTC?action=add-margin');
-      const { peekPendingAlertDeepLink } = require('./pending-deep-link');
-      expect(peekPendingAlertDeepLink()?.route).toBe('/perps/position/BTC?action=add-margin');
+      const { consumePendingAlertDeepLink } = require('./pending-deep-link');
+      expect((await consumePendingAlertDeepLink())?.route).toBe('/perps/position/BTC?action=add-margin');
       unmount();
     } finally {
       (globalThis as { __mockCoordIsExtension?: boolean }).__mockCoordIsExtension = false;

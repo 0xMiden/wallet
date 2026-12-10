@@ -66,12 +66,6 @@ export async function consumePendingAlertDeepLink(now = Date.now()): Promise<Pen
   return normalizeEntry(stored, now);
 }
 
-/** Synchronously peeks the in-memory pending deep-link (used by synchronous unlock reloads or tests). */
-export function peekPendingAlertDeepLink(now = Date.now()): PendingAlertDeepLink | null {
-  if (!inMemoryPending || isExpired(inMemoryPending, now)) return null;
-  return inMemoryPending;
-}
-
 export async function clearPendingAlertDeepLink(): Promise<void> {
   inMemoryPending = null;
   try {

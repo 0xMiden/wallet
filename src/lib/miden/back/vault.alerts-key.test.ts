@@ -4,7 +4,8 @@ import { hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { alertsLoginMessage, alertsPublicKeyHex, deriveAlertsSecretKey } from 'lib/alerts/alert-key';
-import { encryptAlertPayloadEnvelope, fromBase64Url } from 'lib/alerts/crypto';
+import { encryptAlertPayloadEnvelope } from 'lib/alerts/__tests__/e2ee-test-helper';
+import { fromBase64Url } from 'lib/alerts/crypto';
 import * as Passworder from 'lib/miden/passworder';
 
 import { encryptAndSaveMany, removeMany, savePlain } from './safe-storage';

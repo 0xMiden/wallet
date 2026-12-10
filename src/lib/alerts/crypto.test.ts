@@ -1,10 +1,10 @@
+import { encryptAlertPayloadEnvelope, generateAlertsE2eeKeyPair } from './__tests__/e2ee-test-helper';
 import { ALERTS_STORE_STORAGE_KEY } from './constants';
+import * as cryptoModule from './crypto';
 import {
   alertsE2eePublicKeyFromSecret,
   decryptAlertPayloadEnvelope,
-  encryptAlertPayloadEnvelope,
   fromBase64Url,
-  generateAlertsE2eeKeyPair,
   generateAlertsE2eeSecretKey,
   isValidAlertsE2eeSecretKey,
   toBase64Url
@@ -86,5 +86,8 @@ describe('alerts E2EE X25519-HKDF-AES-256-GCM envelope', () => {
       ctx
     );
     expect(() => decryptAlertPayloadEnvelope(arrayEnv, sk, ctx)).toThrow('Invalid decrypted alert payload');
+
+    expect('generateAlertsE2eeKeyPair' in cryptoModule).toBe(false);
+    expect('encryptAlertPayloadEnvelope' in cryptoModule).toBe(false);
   });
 });

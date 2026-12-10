@@ -12,7 +12,7 @@ import {
   selectOsNotificationCopy,
   setAlertsRuntimeContext
 } from './dispatcher';
-import { peekPendingAlertDeepLink, clearPendingAlertDeepLink } from './pending-deep-link';
+import { clearPendingAlertDeepLink, consumePendingAlertDeepLink } from './pending-deep-link';
 import { buildAlertScopeKey, useAlertsStore } from './store';
 
 const mockStorage = new Map<string, unknown>();
@@ -179,7 +179,7 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     });
     expect(lockedTap.deferredUntilUnlock).toBe(true);
     expect(nav).not.toHaveBeenCalled();
-    expect(peekPendingAlertDeepLink()?.route).toBe('/perps/position/ETH?action=add-margin');
+    expect((await consumePendingAlertDeepLink())?.route).toBe('/perps/position/ETH?action=add-margin');
     expect(useAlertsStore.getState().inboxByScope[buildAlertScopeKey('pk_1', 'mainnet')]![0]!.readAt).toBeDefined();
 
     const unlockedTap = await handleAlertNotificationTap({
