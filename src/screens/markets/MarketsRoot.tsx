@@ -1,4 +1,4 @@
-import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -56,10 +56,12 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
   const hydrate = useMarketsWatchlistStore(s => s.hydrate);
   const storedLens = useMarketsWatchlistStore(s => s.activeLens);
   const setStoredLens = useMarketsWatchlistStore(s => s.setActiveLens);
+  const routeLensOverride = useMarketsWatchlistStore(s => s.routeLensOverride);
   const setRouteLensOverride = useMarketsWatchlistStore(s => s.setRouteLensOverride);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const searchActive = searchOpen || searchQuery.trim().length > 0;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -83,17 +85,43 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
     return availableIds[0] ?? 'spot';
   }, [availableIds, localLens]);
 
+  const publishRouteLens = useCallback(
+    (lens: MarketLensId, searching: boolean, activeTab = tabActive) => {
+      if (!routePath) return;
+      if (!activeTab) {
+        const current = useMarketsWatchlistStore.getState().routeLensOverride;
+        if (current?.pathname === routePath) {
+          setRouteLensOverride(null);
+        }
+        return;
+      }
+      const searchOverrideLens: MarketLensId = availableIds.includes('pulse') ? 'pulse' : 'spot';
+      setRouteLensOverride({ pathname: routePath, lens: searching ? searchOverrideLens : lens });
+    },
+    [availableIds, routePath, setRouteLensOverride, tabActive]
+  );
+
   const selectLens = useCallback(
     (next: MarketLensId) => {
       if (!availableIds.includes(next)) return;
       setLocalLens(next);
       setStoredLens(next);
+      publishRouteLens(next, searchActive);
     },
-    [availableIds, setStoredLens]
+    [availableIds, publishRouteLens, searchActive, setStoredLens]
+  );
+
+  const updateSearch = useCallback(
+    (nextOpen: boolean, nextQuery: string) => {
+      setSearchOpen(nextOpen);
+      setSearchQuery(nextQuery);
+      publishRouteLens(activeLens, nextOpen || nextQuery.trim().length > 0);
+    },
+    [activeLens, publishRouteLens]
   );
 
   // Sync explicit route lenses on mount/revisit and publish active route lens override for PageRouter PerpsRuntimeProvider
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!tabActive || initialLens === undefined) {
       lastInitialLensRef.current = undefined;
     }
@@ -109,17 +137,8 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       setStoredLens(initialLens);
       publishedLens = initialLens;
     }
-    if (!routePath) return undefined;
-    if (!tabActive) {
-      const current = useMarketsWatchlistStore.getState().routeLensOverride;
-      if (current?.pathname === routePath) {
-        setRouteLensOverride(null);
-      }
-      return undefined;
-    }
-    setRouteLensOverride({ pathname: routePath, lens: publishedLens });
-    return undefined;
-  }, [activeLens, availableIds, initialLens, routePath, setRouteLensOverride, setStoredLens, tabActive]);
+    publishRouteLens(publishedLens, searchActive, tabActive);
+  }, [activeLens, availableIds, initialLens, publishRouteLens, searchActive, setStoredLens, tabActive]);
 
   useEffect(() => {
     if (!routePath) return undefined;
@@ -139,12 +158,11 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       setSearchQuery('');
       setLocalLens(defaultLens);
       setStoredLens(defaultLens);
+      publishRouteLens(defaultLens, false);
     };
     window.addEventListener(MARKETS_TAB_RESET_EVENT, onReset);
     return () => window.removeEventListener(MARKETS_TAB_RESET_EVENT, onReset);
-  }, [availableIds, setStoredLens]);
-
-  const searchActive = searchOpen || searchQuery.trim().length > 0;
+  }, [availableIds, publishRouteLens, setStoredLens]);
 
   useMarketsPublicFeeds({
     activeLens,
@@ -211,12 +229,12 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
 
   const handleSearchEscape = useCallback(() => {
     if (searchQuery.trim().length > 0) {
-      setSearchQuery('');
+      updateSearch(searchOpen, '');
       return;
     }
-    setSearchOpen(false);
+    updateSearch(false, searchQuery);
     searchInputRef.current?.blur();
-  }, [searchQuery]);
+  }, [searchOpen, searchQuery, updateSearch]);
 
   // Desktop keyboard shortcuts: 1-4 switch available lenses, / focuses search, Escape clears search in 2 steps
   useEffect(() => {
@@ -236,7 +254,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       if (inInput) return;
       if (e.key === '/') {
         e.preventDefault();
-        setSearchOpen(true);
+        updateSearch(true, searchQuery);
         searchInputRef.current?.focus();
         return;
       }
@@ -249,7 +267,16 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [availableIds, handleSearchEscape, isCommand, searchActive, selectLens]);
+  }, [availableIds, handleSearchEscape, isCommand, searchActive, searchQuery, selectLens, updateSearch]);
+
+  const awaitingPerpsProviderSync =
+    Boolean(routePath) &&
+    tabActive &&
+    !searchActive &&
+    activeLens === 'perps' &&
+    (routeLensOverride?.pathname === routePath
+      ? routeLensOverride.lens !== 'perps'
+      : routePath !== '/markets/perps' && routePath !== '/perps');
 
   const perpsPane = useMemo(() => <PerpsRoot />, []);
   const predictionsPane = useMemo(() => <PredictionsRoot />, []);
@@ -276,13 +303,14 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       }
     ];
     if (perpsAvailable) {
-      list.push({ id: 'perps', render: () => perpsPane });
+      list.push({ id: 'perps', render: () => (awaitingPerpsProviderSync ? null : perpsPane) });
     }
     if (predictionsAvailable) {
       list.push({ id: 'predictions', render: () => predictionsPane });
     }
     return list;
   }, [
+    awaitingPerpsProviderSync,
     displayPrices,
     hideBalances,
     perpsAvailable,
@@ -313,10 +341,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
           size="sm"
           className="w-44 lg:w-56"
           value={searchQuery}
-          onChange={v => {
-            setSearchQuery(v);
-            if (v && !searchOpen) setSearchOpen(true);
-          }}
+          onChange={v => updateSearch(v ? true : searchOpen, v)}
           onEscape={handleSearchEscape}
           placeholder={t('marketsSearchPlaceholder')}
           data-testid="markets-search-input"
@@ -349,10 +374,9 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
                 data-testid="markets-search-toggle"
                 onClick={() => {
                   if (searchOpen) {
-                    setSearchQuery('');
-                    setSearchOpen(false);
+                    updateSearch(false, '');
                   } else {
-                    setSearchOpen(true);
+                    updateSearch(true, searchQuery);
                   }
                 }}
               />
@@ -360,7 +384,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
             search={{
               open: searchOpen,
               value: searchQuery,
-              onChange: setSearchQuery,
+              onChange: v => updateSearch(searchOpen, v),
               onEscape: handleSearchEscape,
               placeholder: t('marketsSearchPlaceholder'),
               'data-testid': 'markets-search-input'
@@ -388,12 +412,10 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
           activeLens={activeLens}
           results={searchOutput.results}
           onPickRecent={term => {
-            setSearchQuery(term);
-            setSearchOpen(true);
+            updateSearch(true, term);
           }}
           onClearSearch={() => {
-            setSearchQuery('');
-            setSearchOpen(false);
+            updateSearch(false, '');
           }}
           onShowAllVenues={multiLens ? () => selectLens('pulse') : undefined}
         />

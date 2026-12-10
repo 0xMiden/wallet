@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { PageActiveContext, TabActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
@@ -89,10 +89,12 @@ jest.mock('lib/markets/selectors', () => {
 
 let mockPerpsRootRenderCount = 0;
 let mockPredictionsRootRenderCount = 0;
+let mockOnPerpsRootRender: (() => void) | null = null;
 
 jest.mock('screens/perps/PerpsRoot', () => ({
   PerpsRoot: () => {
     mockPerpsRootRenderCount += 1;
+    mockOnPerpsRootRender?.();
     return <div data-testid="mock-perps-root" />;
   }
 }));
@@ -126,7 +128,14 @@ describe('MarketsRoot', () => {
     mockSearchCalls.mockClear();
     mockPerpsRootRenderCount = 0;
     mockPredictionsRootRenderCount = 0;
-    useMarketsWatchlistStore.setState({ hydrated: true, items: [], recentSearches: [], activeLens: 'pulse' });
+    mockOnPerpsRootRender = null;
+    useMarketsWatchlistStore.setState({
+      hydrated: true,
+      items: [],
+      recentSearches: [],
+      activeLens: 'pulse',
+      routeLensOverride: null
+    });
   });
 
   it('switches lenses via MarketsLensRail and collapses rail when Spot-only', () => {
@@ -387,5 +396,63 @@ describe('MarketsRoot', () => {
       mockCatalog.spotRows = origSpotRows;
       mockCatalog.tokenPrices = origTokenPrices;
     }
+  });
+
+  it('syncs routeLensOverride synchronously before PerpsRoot renders and pauses Perps route override during Search', () => {
+    mockCatalog.perpsAvailable = true;
+    mockCatalog.predictionsAvailable = true;
+    const renderOverrides: Array<ReturnType<typeof useMarketsWatchlistStore.getState>['routeLensOverride']> = [];
+    mockOnPerpsRootRender = () => {
+      renderOverrides.push(useMarketsWatchlistStore.getState().routeLensOverride);
+    };
+
+    const view1 = render(<MarketsRoot routePath="/markets" />);
+    expect(renderOverrides).toEqual([]);
+
+    fireEvent.click(screen.getByTestId('markets-lens-perps'));
+    expect(renderOverrides.length).toBeGreaterThanOrEqual(1);
+    expect(renderOverrides[0]).toEqual({ pathname: '/markets', lens: 'perps' });
+
+    fireEvent.click(screen.getByTestId('markets-search-toggle'));
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'pulse' });
+
+    renderOverrides.length = 0;
+    fireEvent.click(screen.getByTestId('markets-search-toggle'));
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
+    expect(renderOverrides.every(ov => ov?.pathname === '/markets' && ov.lens === 'perps')).toBe(true);
+    view1.unmount();
+
+    // Mounting /markets directly with stored activeLens=perps must not render PerpsRoot with a stale null override.
+    renderOverrides.length = 0;
+    useMarketsWatchlistStore.setState({ activeLens: 'perps', routeLensOverride: null });
+    const view2 = render(<MarketsRoot routePath="/markets" />);
+    expect(renderOverrides.length).toBeGreaterThanOrEqual(1);
+    expect(renderOverrides[0]).toEqual({ pathname: '/markets', lens: 'perps' });
+
+    // Re-tapping active Markets tab resets lens & routeLensOverride synchronously back to pulse.
+    act(() => {
+      window.dispatchEvent(new CustomEvent('markets-tab-reset'));
+    });
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'pulse' });
+    view2.unmount();
+
+    // Command presentation search via '/' + typing + 2-step Escape also pauses/restores routeLensOverride.
+    renderOverrides.length = 0;
+    const cmdView = render(
+      <FlowPresentationProvider value="command">
+        <MarketsRoot routePath="/markets" />
+      </FlowPresentationProvider>
+    );
+    fireEvent.keyDown(window, { key: '3' });
+    expect(renderOverrides.at(-1)).toEqual({ pathname: '/markets', lens: 'perps' });
+    fireEvent.keyDown(window, { key: '/' });
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'pulse' });
+    const cmdSearch = screen.getByTestId('markets-search-input') as HTMLInputElement;
+    fireEvent.change(cmdSearch, { target: { value: 'btc' } });
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'pulse' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useMarketsWatchlistStore.getState().routeLensOverride).toEqual({ pathname: '/markets', lens: 'perps' });
+    cmdView.unmount();
   });
 });
