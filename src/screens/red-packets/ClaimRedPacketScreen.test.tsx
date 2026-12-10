@@ -332,7 +332,10 @@ describe('ClaimRedPacketScreen', () => {
     await waitFor(() => expect(mockInspectAvailability).toHaveBeenCalled());
 
     fireEvent.change(input, { target: { value: '' } });
-    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    const submit = screen.getByTestId('claim-red-packet-submit');
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(mockQueueClaim).toHaveBeenCalledTimes(1);
   });
 
   it('supports interactive unwrap animation and disables claim when packet is unavailable or expired', async () => {
