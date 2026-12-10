@@ -136,10 +136,8 @@ function contrastFailuresFromShots(
     const bottom = Math.min(height, Math.ceil(sample.bottom));
     if (right <= left || bottom <= top) continue;
 
-    // Prefer a pixel whose 8-neighborhood also changed, so the word-gap center and
-    // an antialiased edge are not the sample. A thin stem has no such pixel; the
-    // most surrounded changed pixel is its core. No changed pixel means the fill
-    // matches the backdrop.
+    // The strongest painted pixel is less affected by antialiasing. Break ties
+    // toward the glyph interior. No painted difference means the fill matches the backdrop.
     let bestX = -1;
     let bestY = -1;
     let bestNeighbors = -1;
@@ -158,7 +156,7 @@ function contrastFailuresFromShots(
             if (delta[ny * width + nx]) neighbors += 1;
           }
         }
-        if (neighbors > bestNeighbors || (neighbors === bestNeighbors && pixelDelta > bestDelta)) {
+        if (pixelDelta > bestDelta || (pixelDelta === bestDelta && neighbors > bestNeighbors)) {
           bestNeighbors = neighbors;
           bestDelta = pixelDelta;
           bestX = x;
@@ -361,7 +359,7 @@ export async function collectScreenAudit(
       const txt = textNode.textContent?.trim() ?? '';
       if (txt.length < 2) continue;
       const parent = textNode.parentElement;
-      if (!parent || !isVisible(parent)) continue;
+      if (!parent || !isVisible(parent) || !isCssVisible(parent)) continue;
       const range = document.createRange();
       range.selectNodeContents(textNode);
       const rect = range.getBoundingClientRect();

@@ -256,6 +256,7 @@ test('samples glyphs around whitespace and skips clipped or covered text', async
     <div style="background:white;color:black">
       <p style="word-spacing:64px;color:#aaa">Faint Words</p>
       <p>Strong words</p>
+      <button style="opacity:0"><span>Transparent control</span></button>
       <div style="position:relative;width:30px;height:24px;overflow:hidden">
         <span style="position:absolute;left:50px;white-space:nowrap;color:white">Clipped label</span>
       </div>
