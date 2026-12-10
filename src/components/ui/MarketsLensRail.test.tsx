@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { IconName } from 'app/icons/v2';
 
@@ -92,6 +92,69 @@ describe('MarketsLensRail', () => {
     expect(screen.getByTestId('markets-lens-count-pulse')).toHaveTextContent('24');
     expect(screen.getByTestId('markets-lens-count-spot')).toHaveTextContent('12');
     expect(screen.getByRole('radio', { name: 'All, 24' })).toBeInTheDocument();
+  });
+
+  it('keeps the lens switch spring running when the observer reports unchanged geometry', () => {
+    const originalObserver = globalThis.ResizeObserver;
+    let notifyResize: () => void = () => undefined;
+    class TestResizeObserver implements ResizeObserver {
+      private targets = new Set<Element>();
+
+      constructor(callback: ResizeObserverCallback) {
+        notifyResize = () =>
+          callback(
+            Array.from(this.targets, target => ({
+              target,
+              contentRect: target.getBoundingClientRect(),
+              borderBoxSize: [],
+              contentBoxSize: [],
+              devicePixelContentBoxSize: []
+            })),
+            this
+          );
+      }
+
+      observe(target: Element) {
+        this.targets.add(target);
+      }
+
+      unobserve(target: Element) {
+        this.targets.delete(target);
+      }
+
+      disconnect() {
+        this.targets.clear();
+      }
+    }
+    Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: TestResizeObserver });
+    const width = jest.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(80);
+    const height = jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(44);
+    const bounds = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      if (this.getAttribute('data-testid') === 'markets-lens-spot') return new DOMRect(80, 0, 80, 44);
+      return new DOMRect(0, 0, 80, 44);
+    });
+
+    try {
+      const props = { options: BASE_OPTIONS, onChange: jest.fn(), ariaLabel: 'Markets views' };
+      const { rerender } = render(<MarketsLensRail {...props} value="pulse" />);
+      const bubble = screen.getByTestId('markets-lens-rail').querySelector('[data-pressed]');
+      if (!bubble) throw new Error('Missing lens highlight');
+      const cancel = jest.fn();
+      const animate = jest.fn(() => ({ cancel }));
+      Object.defineProperty(bubble, 'animate', { configurable: true, value: animate });
+      rerender(<MarketsLensRail {...props} value="spot" />);
+      expect(animate).toHaveBeenCalledTimes(1);
+
+      act(() => notifyResize());
+      expect(cancel).not.toHaveBeenCalled();
+    } finally {
+      width.mockRestore();
+      height.mockRestore();
+      bounds.mockRestore();
+      Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: originalObserver });
+    }
   });
 
   it('activates only the matching persistent venue sheen', () => {

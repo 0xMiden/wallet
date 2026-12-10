@@ -264,7 +264,7 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
   const mouseDrag = useMouseDragScroll(scrollRef, edges.left || edges.right);
 
   const placeSlot = useCallback(
-    (animateSlide: boolean) => {
+    (animateSlide: boolean, skipUnchanged = false) => {
       const slot = slotRef.current;
       const el = bubbleRef.current;
       const track = trackRef.current;
@@ -296,6 +296,18 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
         trackRect.height > 0
           ? (target.top + target.bottom) / 2 - trackRect.top - height / 2
           : tab.offsetTop + BUBBLE_INSET_Y;
+      if (
+        skipUnchanged &&
+        !reduceMotion &&
+        !slot.hidden &&
+        Math.abs(parseFloat(slot.style.left) - left) <= SIZE_TOLERANCE_PX &&
+        Math.abs(parseFloat(slot.style.top) - top) <= SIZE_TOLERANCE_PX &&
+        Math.abs(parseFloat(slot.style.width) - width) <= SIZE_TOLERANCE_PX &&
+        Math.abs(parseFloat(slot.style.height) - height) <= SIZE_TOLERANCE_PX
+      ) {
+        return;
+      }
+
       slot.hidden = false;
       slot.style.left = `${left}px`;
       slot.style.top = `${top}px`;
@@ -348,8 +360,8 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
     const track = trackRef.current;
     if (!track || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(() => {
-      placeSlot(false);
       syncScrollEdges();
+      placeSlot(false, true);
     });
     observer.observe(track);
     if (scrollRef.current) observer.observe(scrollRef.current);
