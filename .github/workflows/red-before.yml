@@ -21,7 +21,7 @@ run-name: Red-before (${{ 'red' }}) ${{ '5a0525a070c40692e297e176f5404345049a639
 
 on:
   push:
-    branches: [ci/bread-markets-w2-components-rail-tabstop-red-20261210]
+    branches: [ci/bread-markets-w2-components-rail-tabstop-red-20261210-v2]
 
 permissions:
   contents: read
@@ -48,7 +48,7 @@ jobs:
           SHA: ${{ '5a0525a070c40692e297e176f5404345049a639d' }}
           TESTS: ${{ 'src/components/ui/MarketsLensRail.test.tsx' }}
           PATTERN: "${{ 'keeps one enabled radio in the tab order when the selected lens is unavailable' }}"
-          FAILING: "${{ 'keeps one enabled radio in the tab order when the selected lens is unavailable' }}"
+          FAILING: "MarketsLensRail keeps one enabled radio in the tab order when the selected lens is unavailable"
           EXPECT: ${{ 'red' }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
@@ -192,7 +192,7 @@ jobs:
           EXPECT: ${{ 'red' }}
           SHA: ${{ '5a0525a070c40692e297e176f5404345049a639d' }}
           TESTS: ${{ 'src/components/ui/MarketsLensRail.test.tsx' }}
-          FAILING: "${{ 'keeps one enabled radio in the tab order when the selected lens is unavailable' }}"
+          FAILING: "MarketsLensRail keeps one enabled radio in the tab order when the selected lens is unavailable"
         run: |
           set -euo pipefail
           node - <<'EOF'
