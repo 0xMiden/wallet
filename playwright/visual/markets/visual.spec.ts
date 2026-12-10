@@ -7,6 +7,23 @@ import { collectScreenAudit, installClsObserver, markClsPhase, type ScreenAuditR
 
 const OUTPUT_DIR = 'test-results/markets-visual';
 
+test('keeps the Perps loading fixture pending until the test advances it', async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/?screen=perps-loading&state=loading&surface=mobile&dark=1');
+  await expect(page.getByTestId('perps-root-loading')).toBeVisible();
+
+  await page.clock.fastForward(650);
+  await page.evaluate(
+    () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  );
+  await expect(
+    page.getByTestId('perps-root-loading'),
+    'fixture remains loading without a test-triggered advance'
+  ).toBeVisible();
+  await expect(page.getByTestId('perps-enable-banner')).toHaveCount(0);
+});
+
 async function snap(page: Page, filename: string): Promise<void> {
   mkdirSync(OUTPUT_DIR, { recursive: true });
   await page.evaluate(
