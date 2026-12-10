@@ -5,6 +5,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsMarketDetail } from '../PerpsMarketDetail';
@@ -218,6 +220,28 @@ describe('PerpsMarketDetail', () => {
     const bidButton = await screen.findByText('94990');
     fireEvent.click(bidButton);
     expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=long&orderType=limit&price=94990');
+  });
+
+  it('can exit Pro Mode directly from the narrow order book', async () => {
+    const wallet = useWalletStore.getState();
+    try {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
+      usePerpsStore.setState({ proMode: true });
+      render(<PerpsMarketDetail coin="BTC" />);
+      expect(screen.getAllByTestId('perps-market-pro-toggle')).toHaveLength(1);
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('perpsOrderBookTab'));
+      });
+      expect(screen.queryByTestId('perps-market-pro-toggle')).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-market-pro-toggle'));
+      });
+
+      expect(screen.getByTestId('perps-simple-chart')).toBeInTheDocument();
+    } finally {
+      useWalletStore.setState({ status: wallet.status, currentAccount: wallet.currentAccount });
+    }
   });
 
   it('renders 62/38 split layout in Pro Mode at >= 560px', async () => {

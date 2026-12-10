@@ -248,7 +248,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
           accent="perps"
           aria-label={t('perpsIntervalLabel')}
         />
-        {proToggle}
+        {(!proMode || wideSplit) && proToggle}
       </div>
 
       {!proMode ? (
@@ -452,15 +452,18 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
             </div>
           ) : (
             <div data-testid="perps-pro-tabs" className="flex flex-col gap-3">
-              <SegmentedControl
-                items={proTabItems}
-                value={proTab}
-                onChange={setProTab}
-                layout="fill"
-                size="lg"
-                accent="perps"
-                aria-label={t('perpsChartTab')}
-              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <SegmentedControl
+                  items={proTabItems}
+                  value={proTab}
+                  onChange={setProTab}
+                  layout="fill"
+                  size="lg"
+                  accent="perps"
+                  aria-label={t('perpsChartTab')}
+                />
+                {proToggle}
+              </div>
               {proTab === 'chart' ? chartControl : bookView}
             </div>
           )}
