@@ -158,9 +158,7 @@ describe('RelatedMarketsSection', () => {
       predictionsAvailable: true
     };
     jest.mocked(usePublicMarketsCatalog).mockReturnValue(catalog);
-    const view = () => (
-      <RelatedMarketsSection kind="spot" id="faucet-eth" symbol="ETH" spotRows={explicitRows} />
-    );
+    const view = () => <RelatedMarketsSection kind="spot" id="faucet-eth" symbol="ETH" spotRows={explicitRows} />;
     const { rerender } = render(view());
 
     expect(screen.queryByTestId('related-markets-section')).not.toBeInTheDocument();
