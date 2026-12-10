@@ -99,7 +99,7 @@ describe('AlertsHub', () => {
     };
     mockSearch = '';
     await flushAlertsPersistence();
-    await getStorageProvider().remove([ALERTS_STORE_STORAGE_KEY]);
+    await getStorageProvider().set({ [ALERTS_STORE_STORAGE_KEY]: null });
     useAlertsStore.getState().reset();
     useAlertsStore.setState({ hydrated: true });
     useWalletStore.setState({
