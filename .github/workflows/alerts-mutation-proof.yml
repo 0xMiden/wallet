@@ -12,13 +12,13 @@ jobs:
       matrix:
         include:
           - scope: worker-revisions
-            sha: 31869d656a78a0125212ad51c5bdbbad88ce8aed
+            sha: 0a9985bb5d2ffce83f9a3b9e6beb831544e91094
             sources: services/alerts-push/src/evaluator.ts services/alerts-push/src/router.ts services/alerts-push/src/validation.ts services/alerts-push/test/fake-d1.ts
             tests: services/alerts-push/test/worker.test.ts
           - scope: client-revisions
-            sha: 31869d656a78a0125212ad51c5bdbbad88ce8aed
-            sources: src/lib/alerts/api-client.ts src/lib/alerts/store.ts src/lib/alerts/dispatcher.ts src/lib/alerts/useAlertsCoordinator.ts src/screens/alerts/AlertsInboxTab.tsx src/screens/alerts/AlertsRulesTab.tsx src/screens/alerts/QuickAlertDrawer.tsx src/screens/alerts/rule-remote-actions.ts
-            tests: src/lib/alerts/api-client.test.ts src/lib/alerts/store.test.ts src/lib/alerts/dispatcher.test.ts src/lib/alerts/useAlertsCoordinator.test.tsx src/screens/alerts/__tests__/AlertsHub.test.tsx src/screens/alerts/__tests__/QuickAlertDrawer.test.tsx
+            sha: 0a9985bb5d2ffce83f9a3b9e6beb831544e91094
+            sources: src/lib/alerts/api-client.ts src/lib/alerts/store.ts src/lib/alerts/dispatcher.ts src/lib/alerts/useAlertsCoordinator.ts src/screens/alerts/AlertInboxCard.tsx src/screens/alerts/AlertsInboxTab.tsx src/screens/alerts/AlertsRulesTab.tsx src/screens/alerts/QuickAlertDrawer.tsx src/screens/alerts/rule-remote-actions.ts
+            tests: src/lib/alerts/api-client.test.ts src/lib/alerts/store.test.ts src/lib/alerts/dispatcher.test.ts src/lib/alerts/useAlertsCoordinator.test.tsx src/screens/alerts/__tests__/AlertsHub.test.tsx src/screens/alerts/__tests__/QuickAlertDrawer.test.tsx src/screens/alerts/__tests__/AlertWidgetsAndVisibility.test.tsx
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -52,7 +52,7 @@ jobs:
           if [ "$SCOPE" = worker-revisions ]; then
             command="./node_modules/.bin/tsc --noEmit -p services/alerts-push/tsconfig.json && ./node_modules/.bin/jest --ci --maxWorkers=2 --runTestsByPath $TESTS"
           fi
-          bash "$proof_dir/mutate.sh" "$proof_dir" "$command" | tee "$RUNNER_TEMP/mutation.log"
+          bash "$proof_dir/mutate.sh" "$proof_dir" "$command" 2>&1 | tee "$RUNNER_TEMP/mutation.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
