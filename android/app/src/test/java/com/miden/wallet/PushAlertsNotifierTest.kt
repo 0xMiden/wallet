@@ -4,9 +4,15 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import com.getcapacitor.Bridge
+import com.getcapacitor.JSObject
+import com.getcapacitor.MessageHandler
+import com.getcapacitor.PluginCall
+import java.util.ArrayDeque
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -15,6 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
@@ -99,7 +106,7 @@ class PushAlertsNotifierTest {
     }
 
     @Test
-    fun `high deterministic notificationIds build distinct PendingIntents without Int overflow`() {
+    fun `high deterministic notificationIds keep three distinct actions`() {
         for (highId in listOf(2_050_000_123, Int.MAX_VALUE)) {
             val request = PushAlertsDisplayRequest(
                 notificationId = highId,
@@ -122,9 +129,10 @@ class PushAlertsNotifierTest {
             val primaryShadow = Shadows.shadowOf(notification.actions[0].actionIntent)
             val snoozeShadow = Shadows.shadowOf(notification.actions[1].actionIntent)
 
-            val codes = listOf(contentShadow.requestCode, primaryShadow.requestCode, snoozeShadow.requestCode)
-            assertTrue("expected non-negative request codes, got $codes", codes.all { it >= 0 })
-            assertEquals("expected pairwise distinct request codes, got $codes", 3, codes.toSet().size)
+            assertEquals(
+                3,
+                setOf(notification.contentIntent, notification.actions[0].actionIntent, notification.actions[1].actionIntent).size
+            )
 
             assertEquals("/alerts", contentShadow.savedIntent.getStringExtra(PushAlertsLogic.EXTRA_ROUTE))
             assertEquals("a_big", contentShadow.savedIntent.getStringExtra(PushAlertsLogic.EXTRA_ALERT_ID))
@@ -132,6 +140,112 @@ class PushAlertsNotifierTest {
             assertEquals("/perps", primaryShadow.savedIntent.getStringExtra(PushAlertsLogic.EXTRA_ROUTE))
             assertEquals(PushAlertsLogic.ACTION_SNOOZE_24H, snoozeShadow.savedIntent.action)
             assertEquals("r_big", snoozeShadow.savedIntent.getStringExtra(PushAlertsLogic.EXTRA_RULE_ID))
+        }
+    }
+
+    @Test
+    fun `notifications with the same low 29 bits keep their own action targets`() {
+        val first = PushAlertsDisplayRequest(
+            notificationId = 100,
+            title = "Price alert",
+            body = "Review your alerts",
+            route = "/alerts?tab=inbox",
+            primaryRoute = "/perps/position/BTC?action=add-margin&alertId=first",
+            primaryLabel = "Open",
+            channelId = "miden_perps_alerts",
+            severity = "normal",
+            alertId = "first",
+            ruleId = "first_rule",
+            category = "perps"
+        )
+        val second = first.copy(
+            notificationId = first.notificationId + (1 shl 29),
+            route = "/alerts?tab=rules",
+            primaryRoute = "/perps/position/ETH?action=add-margin&alertId=second",
+            alertId = "second",
+            ruleId = "second_rule"
+        )
+        val oldNotification = PushAlertsNotifier.buildNotification(app, first)
+        val newNotification = PushAlertsNotifier.buildNotification(app, second)
+
+        for ((request, notification) in listOf(first to oldNotification, second to newNotification)) {
+            val content = Shadows.shadowOf(notification.contentIntent).savedIntent
+            val primary = Shadows.shadowOf(notification.actions[0].actionIntent).savedIntent
+            val snooze = Shadows.shadowOf(notification.actions[1].actionIntent).savedIntent
+            assertEquals(request.route, content.getStringExtra(PushAlertsLogic.EXTRA_ROUTE))
+            assertEquals(request.primaryRoute, primary.getStringExtra(PushAlertsLogic.EXTRA_ROUTE))
+            assertEquals(request.ruleId, snooze.getStringExtra(PushAlertsLogic.EXTRA_RULE_ID))
+            for (intent in listOf(content, primary, snooze)) {
+                assertEquals(request.notificationId, intent.getIntExtra(PushAlertsLogic.EXTRA_NOTIFICATION_ID, 0))
+                assertEquals(request.alertId, intent.getStringExtra(PushAlertsLogic.EXTRA_ALERT_ID))
+            }
+        }
+    }
+
+    @Test
+    fun `persisted cold backlog retains the newest 16 actions in order across contexts`() {
+        val writerContext = ContextWrapper(app)
+        val readerContext = ContextWrapper(app)
+        for (id in 1..17) {
+            PushAlertsPendingStore.enqueue(
+                PushAlertsActionEvent("navigate", "/alerts", "alert_$id", null, null, id.toString()),
+                writerContext
+            )
+        }
+
+        assertEquals((2..17).map { it.toString() }, PushAlertsPendingStore.drainAll(readerContext).map { it.notificationId })
+        assertTrue(PushAlertsPendingStore.drainAll(writerContext).isEmpty())
+    }
+
+    @Test
+    fun `alert ingress keeps bridge listener order and drains each action once`() {
+        val queued = ArrayDeque<Runnable>()
+        val bridge = Mockito.mock(Bridge::class.java)
+        Mockito.`when`(bridge.context).thenReturn(app)
+        Mockito.doAnswer { invocation ->
+            queued.addLast(invocation.getArgument<Runnable>(0))
+            null
+        }.`when`(bridge).execute(Mockito.any(Runnable::class.java))
+        val plugin = PushAlertsPlugin()
+        plugin.setBridge(bridge)
+        val handler = Mockito.mock(MessageHandler::class.java)
+        val first = mutableListOf<String>()
+        val next = mutableListOf<String>()
+
+        fun listener(id: String, delivered: MutableList<String>) = object : PluginCall(
+            handler, "PushAlerts", id, "addListener", JSObject().put("eventName", "alertAction")
+        ) {
+            override fun resolve(data: JSObject) {
+                delivered.add(requireNotNull(data.getString("notificationId")))
+            }
+        }
+        fun drainExecutor() {
+            while (queued.isNotEmpty()) queued.removeFirst().run()
+        }
+        fun submit(id: String) {
+            PushAlertsPlugin.dispatchOrBufferAction(
+                PushAlertsActionEvent("navigate", "/alerts", notificationId = id), app
+            )
+        }
+
+        plugin.load()
+        try {
+            bridge.execute { plugin.addListener(listener("first", first)) }
+            drainExecutor()
+
+            bridge.execute { plugin.removeAllListeners(PluginCall(handler, "PushAlerts", "reset", "removeAllListeners", JSObject())) }
+            submit("during_reset")
+            bridge.execute { plugin.addListener(listener("next", next)) }
+            drainExecutor()
+
+            for (id in 1..20) submit("live_$id")
+            drainExecutor()
+
+            assertEquals(emptyList<String>(), first)
+            assertEquals(listOf("during_reset") + (1..20).map { "live_$it" }, next)
+            assertTrue(PushAlertsPendingStore.drainAll(app).isEmpty())
+        } finally {
+            plugin.handleOnDestroy()
         }
     }
 
