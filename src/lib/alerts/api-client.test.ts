@@ -1031,6 +1031,95 @@ describe('alerts API client & triple-gate zero egress', () => {
     expect(calledEndpoints).toEqual(['DELETE /v1/devices/dev_ser_1']);
   });
 
+  describe('endpoint-scoped sessions', () => {
+    const endpointA = 'https://alerts-a.example';
+    const endpointB = 'https://alerts-b.example';
+    const context = (endpoint: string) => ({
+      remoteConfig: makeSnapshot(true, endpoint),
+      preferences: { ...createDefaultAlertPreferences(), enabled: true, remotePushOptIn: true },
+      platform: 'ios' as const,
+      envOverride: ''
+    });
+
+    function setup(beforeLogin?: (endpoint: string) => Promise<void>) {
+      const inboxRequests: { endpoint: string; authorization: string | null }[] = [];
+      const logins: string[] = [];
+      const json = (payload: unknown) => ({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(payload)
+      } as Response);
+      const fetchImpl: typeof fetch = async (input, init) => {
+        const url = new URL(String(input));
+        const endpoint = url.origin;
+        const suffix = endpoint === endpointA ? 'a' : 'b';
+        if (url.pathname === '/v1/auth/nonce') return json({ nonce: 'nonce-' + suffix });
+        if (url.pathname === '/v1/auth/login') {
+          logins.push(endpoint);
+          await beforeLogin?.(endpoint);
+          return json({ accessToken: 'token-' + suffix, expiresIn: 600, profileId: 'p-' + suffix });
+        }
+        inboxRequests.push({ endpoint, authorization: new Headers(init?.headers).get('authorization') });
+        return json({ items: [{ id: 'event-' + suffix }] });
+      };
+      const client = new AlertsApiClient({
+        signer: {
+          getPublicKey: async () => 'fixture-public-key',
+          signLogin: async () => 'fixture-signature',
+          getE2eePublicKey: async () => 'fixture-e2ee-key',
+          decryptEnvelope: async () => null
+        },
+        fetchImpl
+      });
+
+      return { client, inboxRequests, logins };
+    }
+
+    it('logs in separately for a new endpoint and keeps each inbox profile with its endpoint', async () => {
+      const { client, inboxRequests, logins } = setup();
+
+      const inboxA = await client.fetchInbox(context(endpointA));
+      const inboxB = await client.fetchInbox(context(endpointB));
+
+      expect(inboxRequests).toEqual([
+        { endpoint: endpointA, authorization: 'Bearer token-a' },
+        { endpoint: endpointB, authorization: 'Bearer token-b' }
+      ]);
+      expect(logins).toEqual([endpointA, endpointB]);
+      expect(inboxA.profileId).toBe('p-a');
+      expect(inboxB.profileId).toBe('p-b');
+    });
+
+    it('rejects a superseded login and keeps the replacement endpoint session', async () => {
+      let markOldLoginStarted!: () => void;
+      const oldLoginStarted = new Promise<void>(resolve => {
+        markOldLoginStarted = resolve;
+      });
+      let releaseOldLogin!: () => void;
+      const oldLoginGate = new Promise<void>(resolve => {
+        releaseOldLogin = resolve;
+      });
+      const { client, inboxRequests, logins } = setup(async endpoint => {
+        if (endpoint === endpointA) {
+          markOldLoginStarted();
+          await oldLoginGate;
+        }
+      });
+
+      const oldLogin = client.ensureAuthenticated(endpointA);
+      await oldLoginStarted;
+      const newLogin = client.ensureAuthenticated(endpointB);
+      releaseOldLogin();
+      const results = await Promise.allSettled([oldLogin, newLogin]);
+      const inbox = await client.fetchInbox(context(endpointB));
+
+      expect(inboxRequests).toEqual([{ endpoint: endpointB, authorization: 'Bearer token-b' }]);
+      expect(logins).toEqual([endpointA, endpointB]);
+      expect(results).toMatchObject([{ status: 'rejected' }, { status: 'fulfilled', value: 'token-b' }]);
+      expect(inbox.profileId).toBe('p-b');
+    });
+  });
+
   describe('live consent during remote requests', () => {
     const deviceId = 'dev_consent_1';
 
