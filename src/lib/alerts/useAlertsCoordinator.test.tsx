@@ -1940,7 +1940,13 @@ describe('useAlertsCoordinator', () => {
       });
       expect(mockSyncRules).not.toHaveBeenCalled();
       expect(mockUnregisterDevice).toHaveBeenCalledTimes(1);
-      expect(mockUnregisterDevice).toHaveBeenCalledWith(mockSnapshot, 'dev_race_1', 'extension');
+      expect(mockUnregisterDevice).toHaveBeenCalledWith(
+        mockSnapshot,
+        'dev_race_1',
+        'extension',
+        undefined,
+        expect.any(Function)
+      );
       expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
 
       // Now seed active registration, start unregisterDevice in-flight, then opt BACK IN before unregister resolves:
@@ -2058,9 +2064,7 @@ describe('useAlertsCoordinator', () => {
           spotUsdcUsd: '0',
           openOrders: [],
           clearinghouse: {
-            assetPositions: [
-              { position: { coin: 'KPEPE', szi: '100', entryPx: '0.02', liquidationPx: '0.0095' } }
-            ]
+            assetPositions: [{ position: { coin: 'KPEPE', szi: '100', entryPx: '0.02', liquidationPx: '0.0095' } }]
           }
         }
       });
@@ -2072,9 +2076,9 @@ describe('useAlertsCoordinator', () => {
       });
 
       const inbox = useAlertsStore.getState().inboxByScope['pk_kpepe_poll:mainnet'] ?? [];
-      expect(inbox.some(item => item.kind === 'liquidation_urgent' && item.route.includes('/perps/position/KPEPE'))).toBe(
-        true
-      );
+      expect(
+        inbox.some(item => item.kind === 'liquidation_urgent' && item.route.includes('/perps/position/KPEPE'))
+      ).toBe(true);
       unmount();
 
       // evaluateActivePerpsMarketRules prioritizes canonical market.coin exact/upper mids over lowercase rule alias
