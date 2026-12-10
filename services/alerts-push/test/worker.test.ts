@@ -444,6 +444,11 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(deadDev.push_token).toBeNull();
 
     // Silent AND non-silent FCM pushes MUST be data-only (no android.notification) so onMessageReceived owns rendering
+    const silentApnsCall = apnsCalls.find(c => c.body.aps?.['content-available'] === 1);
+    expect(silentApnsCall).toBeDefined();
+    expect(silentApnsCall!.headers['apns-priority']).toBe('5');
+    expect(silentApnsCall!.body.alertId).toBe(silentApnsCall!.body.eventId);
+
     const fcmMessages = fcmCalls.filter(c => c.url.includes('messages:send')).map(c => JSON.parse(c.body!));
     const silentMsg = fcmMessages.find(m => m.message.data.severity === 'silent');
     expect(silentMsg.message.android.notification).toBeUndefined();
@@ -685,11 +690,21 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(secondEval.triggered).toBe(1);
     expect(apnsCalls).toHaveLength(1);
     expect(apnsCalls[0]!.body.route).toBe('/alerts');
+    expect(apnsCalls[0]!.body.aps.category).toBe('ALERT_PREDICTIONS');
+    expect(apnsCalls[0]!.headers['apns-priority']).toBe('10');
+    expect(apnsCalls[0]!.body.alertId).toBe(apnsCalls[0]!.body.eventId);
+    expect(apnsCalls[0]!.body.ruleId).toBe('r_pred_frac');
+    expect(apnsCalls[0]!.body.category).toBe('predictions');
+    expect(apnsCalls[0]!.body.primaryRoute).toBe('/alerts');
     expect(JSON.stringify(apnsCalls[0]!.body)).not.toContain('/predictions/event/101');
 
     const fcmSent = fcmCalls.filter(c => c.url.includes('messages:send')).map(c => JSON.parse(c.body!));
     expect(fcmSent).toHaveLength(1);
     expect(fcmSent[0].message.data.route).toBe('/alerts');
+    expect(fcmSent[0].message.data.alertId).toBe(fcmSent[0].message.data.eventId);
+    expect(fcmSent[0].message.data.ruleId).toBe('r_pred_frac');
+    expect(fcmSent[0].message.data.category).toBe('predictions');
+    expect(fcmSent[0].message.data.primaryRoute).toBe('/alerts');
     expect(fcmCalls.find(c => c.url.includes('messages:send'))!.body).not.toContain('/predictions/event/101');
 
     const inbox = await req('GET', '/v1/inbox?deviceId=priv_ios_1', undefined, auth.accessToken);
@@ -700,5 +715,75 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       eventId: inbox.json.items[0].id
     });
     expect(decrypted?.route).toBe('/predictions/event/101?action=trade&side=0&alertId=r_pred_frac');
+
+    // Rich public market alert forwards specific primaryRoute; perps_fill maps to ALERT_FILL with redacted route
+    const devRich = makeDeviceE2eeKeyPair();
+    const richToken = 'c'.repeat(64);
+    expect(
+      (
+        await req(
+          'PUT',
+          '/v1/devices',
+          {
+            deviceId: 'rich_ios_fill',
+            platform: 'ios',
+            privacyMode: 'rich',
+            e2eePublicKey: devRich.publicKeyB64Url,
+            pushToken: richToken
+          },
+          auth.accessToken
+        )
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await req(
+          'PUT',
+          '/v1/rules/sync',
+          {
+            rules: [
+              {
+                id: 'r_rich_fill',
+                kind: 'perps_fill',
+                category: 'perps',
+                network: 'mainnet',
+                status: 'active',
+                params: { burnerAddress: '0x3333333333333333333333333333333333333333' },
+                updatedAt: nowMs + 2000
+              },
+              {
+                id: 'r_rich_pub',
+                kind: 'perps_price_target',
+                category: 'perps',
+                network: 'mainnet',
+                status: 'active',
+                params: { coin: 'ETH', direction: 'above', targetPrice: '3000' },
+                updatedAt: nowMs + 2000
+              }
+            ]
+          },
+          auth.accessToken
+        )
+      ).status
+    ).toBe(200);
+    apnsCalls.length = 0;
+    await evaluateActiveRules(
+      d1,
+      env,
+      {
+        perpsFills: { '0x3333333333333333333333333333333333333333': [{ coin: 'ETH', tid: 77 }] },
+        perpsMids: { ETH: 3500 }
+      },
+      nowMs + 3000,
+      transports
+    );
+    const richFillApns = apnsCalls.find(c => c.url.includes(richToken) && c.body.ruleId === 'r_rich_fill');
+    expect(richFillApns?.body.aps.category).toBe('ALERT_FILL');
+    expect(richFillApns?.headers['apns-priority']).toBe('10');
+    expect(richFillApns?.body.primaryRoute).toBe('/alerts');
+
+    const richPubApns = apnsCalls.find(c => c.url.includes(richToken) && c.body.ruleId === 'r_rich_pub');
+    expect(richPubApns?.body.aps.category).toBe('ALERT_PERPS_MARGIN');
+    expect(richPubApns?.body.primaryRoute).toContain('/perps/market/ETH');
   });
 });

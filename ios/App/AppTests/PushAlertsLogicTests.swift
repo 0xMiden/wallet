@@ -63,6 +63,14 @@ final class PushAlertsLogicTests: XCTestCase {
         }
     }
 
+    func testServerCategoriesMapToRegisteredNotificationCategories() {
+        XCTAssertEqual(PushAlertsLogic.categoryIdentifier(for: "prices"), PushAlertsCategory.price.rawValue)
+        XCTAssertEqual(PushAlertsLogic.categoryIdentifier(for: "perps"), PushAlertsCategory.perpsMargin.rawValue)
+        XCTAssertEqual(PushAlertsLogic.categoryIdentifier(for: "predictions"), PushAlertsCategory.predictions.rawValue)
+        XCTAssertEqual(PushAlertsLogic.categoryIdentifier(for: "fill"), PushAlertsCategory.fill.rawValue)
+        XCTAssertEqual(PushAlertsLogic.categoryIdentifier(for: "wallet"), PushAlertsCategory.note.rawValue)
+    }
+
     func testExtractActionPayloadSeparatesPrimarySnoozeAndDismiss() {
         let userInfo: [AnyHashable: Any] = [
             "route": "/perps/position/BTC",
@@ -103,6 +111,21 @@ final class PushAlertsLogicTests: XCTestCase {
                 notificationIdentifier: "n1"
             )
         )
+
+        let remoteEventFallback = PushAlertsLogic.extractActionPayload(
+            actionIdentifier: PushAlertsActionIdentifier.primary,
+            userInfo: [
+                "route": "/alerts",
+                "primaryRoute": "/alerts",
+                "eventId": "ev_remote_99",
+                "ruleId": "",
+                "category": "predictions"
+            ],
+            notificationIdentifier: "n2"
+        )
+        XCTAssertEqual(remoteEventFallback?.alertId, "ev_remote_99")
+        XCTAssertNil(remoteEventFallback?.ruleId)
+        XCTAssertEqual(remoteEventFallback?.category, "predictions")
     }
 
     func testPendingStoreBuffersPersistsAndDrainsCleanly() {

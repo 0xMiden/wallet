@@ -239,8 +239,8 @@ enum PushAlertsLogic {
             )
         }
 
-        let alertId = userInfo["alertId"] as? String
-        let ruleId = userInfo["ruleId"] as? String
+        let alertId = (userInfo["alertId"] as? String) ?? (userInfo["eventId"] as? String)
+        let ruleId = (userInfo["ruleId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let category = userInfo["category"] as? String
 
         if actionIdentifier == PushAlertsActionIdentifier.snooze24h {

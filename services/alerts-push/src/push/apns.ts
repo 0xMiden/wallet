@@ -5,10 +5,14 @@ import { assertRedactedPushBanner } from './redact';
 export interface ApnsDispatchMessage {
   deviceToken: string;
   eventId: string;
+  alertId: string;
+  ruleId?: string;
+  kind?: string;
   title: string;
   body: string;
   severity: AlertSeverity;
   route: string;
+  primaryRoute: string;
   category: string;
   e2eeEnvelope: string;
 }
@@ -18,6 +22,24 @@ export type ApnsTransport = (url: string, init: RequestInit) => Promise<Response
 const encoder = new TextEncoder();
 const APNS_JWT_TTL_SEC = 45 * 60;
 let cachedApnsJwt: { cacheKey: string; jwt: string; expiresAtSec: number } | null = null;
+
+function apnsCategory(category: string, kind?: string): string {
+  if (kind === 'perps_fill' || kind === 'prediction_fill') {
+    return 'ALERT_FILL';
+  }
+  switch (category) {
+    case 'prices':
+      return 'ALERT_PRICE';
+    case 'perps':
+      return 'ALERT_PERPS_MARGIN';
+    case 'predictions':
+      return 'ALERT_PREDICTIONS';
+    case 'fill':
+      return 'ALERT_FILL';
+    default:
+      return 'ALERT_NOTE';
+  }
+}
 
 export async function buildApnsJwt(
   keyId: string,
@@ -65,6 +87,10 @@ export async function sendApnsPush(
         aps: { 'content-available': 1 },
         route: msg.route,
         eventId: msg.eventId,
+        alertId: msg.alertId,
+        ...(msg.ruleId ? { ruleId: msg.ruleId } : {}),
+        category: msg.category,
+        primaryRoute: msg.primaryRoute,
         e2eeEnvelope: msg.e2eeEnvelope
       }
     : {
@@ -73,10 +99,14 @@ export async function sendApnsPush(
           sound: 'default',
           'interruption-level': msg.severity === 'urgent' ? 'time-sensitive' : 'active',
           'mutable-content': 1,
-          category: `MIDEN_${msg.category.toUpperCase()}`
+          category: apnsCategory(msg.category, msg.kind)
         },
         route: msg.route,
         eventId: msg.eventId,
+        alertId: msg.alertId,
+        ...(msg.ruleId ? { ruleId: msg.ruleId } : {}),
+        category: msg.category,
+        primaryRoute: msg.primaryRoute,
         e2eeEnvelope: msg.e2eeEnvelope
       };
 
@@ -86,7 +116,7 @@ export async function sendApnsPush(
       authorization: `bearer ${jwt}`,
       'apns-topic': env.APNS_BUNDLE_ID ?? 'com.miden.bread',
       'apns-push-type': isSilent ? 'background' : 'alert',
-      'apns-priority': msg.severity === 'urgent' ? '10' : '5',
+      'apns-priority': isSilent ? '5' : '10',
       'content-type': 'application/json'
     },
     body: JSON.stringify(payload)

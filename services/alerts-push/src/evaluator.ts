@@ -435,6 +435,12 @@ export async function dispatchEventToProfileDevices(
           : safeBanner;
       // Keep specific asset/position routes strictly inside the E2EE envelope unless Rich Public Alert is opted in.
       const wireRoute = device.privacy_mode === 'rich' && candidate.isPublicMarketAlert ? safeRoute : '/alerts';
+      const wirePrimaryRoute =
+        device.privacy_mode === 'rich' && candidate.isPublicMarketAlert
+          ? sanitizeServerRoute(
+              typeof candidate.primaryAction?.route === 'string' ? candidate.primaryAction.route : safeRoute
+            )
+          : '/alerts';
 
       if (device.platform === 'ios') {
         const res = await sendApnsPush(
@@ -442,10 +448,14 @@ export async function dispatchEventToProfileDevices(
           {
             deviceToken: device.push_token,
             eventId,
+            alertId: eventId,
+            ...(candidate.ruleId ? { ruleId: candidate.ruleId } : {}),
+            kind: candidate.kind,
             title: banner.title,
             body: banner.body,
             severity: candidate.severity,
             route: wireRoute,
+            primaryRoute: wirePrimaryRoute,
             category: candidate.category,
             e2eeEnvelope: envelope
           },
@@ -464,10 +474,13 @@ export async function dispatchEventToProfileDevices(
           {
             fcmToken: device.push_token,
             eventId,
+            alertId: eventId,
+            ...(candidate.ruleId ? { ruleId: candidate.ruleId } : {}),
             title: banner.title,
             body: banner.body,
             severity: candidate.severity,
             route: wireRoute,
+            primaryRoute: wirePrimaryRoute,
             category: candidate.category,
             channelId: channelFor(candidate.category, candidate.severity),
             e2eeEnvelope: envelope

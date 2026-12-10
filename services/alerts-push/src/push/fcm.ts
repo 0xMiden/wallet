@@ -5,10 +5,13 @@ import { assertRedactedPushBanner } from './redact';
 export interface FcmDispatchMessage {
   fcmToken: string;
   eventId: string;
+  alertId: string;
+  ruleId?: string;
   title: string;
   body: string;
   severity: AlertSeverity;
   route: string;
+  primaryRoute: string;
   category: string;
   channelId: string;
   e2eeEnvelope: string;
@@ -93,8 +96,11 @@ export async function sendFcmPush(
     },
     data: {
       eventId: msg.eventId,
+      alertId: msg.alertId,
+      ...(msg.ruleId ? { ruleId: msg.ruleId } : {}),
       ...(isSilent ? {} : { title: safeBanner.title, body: safeBanner.body }),
       route: msg.route,
+      primaryRoute: msg.primaryRoute,
       category: msg.category,
       severity: msg.severity,
       channelId: msg.channelId,
