@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 
+import { completeSettledMarketConsent, prepareMarketHubConsent } from '../../e2e/helpers/onboarding-entry';
+
 import { collectScreenAudit, installClsObserver, markClsPhase, type ScreenAuditReport } from './a11y-audit';
 
 const OUTPUT_DIR = 'test-results/markets-visual';
@@ -15,6 +17,97 @@ async function snap(page: Page, filename: string): Promise<void> {
   const outPath = join(OUTPUT_DIR, filename);
   const buffer = await page.screenshot({ path: outPath, animations: 'disabled', caret: 'hide' });
   await sharp(buffer).resize(1800, 1800, { fit: 'inside', withoutEnlargement: true }).toFile(outPath);
+}
+
+test('waits for late Perps onboarding on a fresh burner', async ({ page }) => {
+  await page.setContent(`
+    <main data-testid="perps-root">Loading</main>
+    <script>
+      const root = document.querySelector('main');
+      setTimeout(() => {
+        root.innerHTML = '<button data-testid="perps-enable-trigger">Enable</button>';
+        root.firstElementChild.onclick = () => {
+          root.innerHTML = '<div data-testid="perps-onboarding">' +
+            '<button data-testid="perps-onboarding-consent">Consent</button>' +
+            '<button data-testid="perps-onboarding-continue" disabled>Continue</button></div>';
+          const consent = root.querySelector('[data-testid="perps-onboarding-consent"]');
+          const submit = root.querySelector('[data-testid="perps-onboarding-continue"]');
+          consent.onclick = () => { submit.disabled = false; };
+          submit.onclick = () => {
+            root.innerHTML = '<span data-testid="perps-equity-value">$0.00</span>' +
+              '<button data-testid="perps-action-deposit">Deposit</button>';
+          };
+        };
+      }, 1_000);
+    </script>
+  `);
+  await prepareMarketHubConsent(page, 'perps');
+  await expect(page.getByTestId('perps-action-deposit'), 'late Perps onboarding accepted').toBeEnabled({
+    timeout: 2_000
+  });
+});
+
+test('waits for late Predictions onboarding on a fresh burner', async ({ page }) => {
+  await page.setContent(`
+    <main data-testid="predictions-root" data-address="0x1111111111111111111111111111111111111111">
+      <span data-testid="predictions-cash-skeleton">Loading</span>
+      <button data-testid="predictions-deposit-btn">Deposit before snapshot</button>
+    </main>
+    <script>
+      const root = document.querySelector('main');
+      setTimeout(() => {
+        root.dataset.settled = 'true';
+        root.innerHTML = '<button data-testid="predictions-enable-trigger">Enable</button>';
+        root.firstElementChild.onclick = () => {
+          root.innerHTML = '<div data-testid="predictions-onboarding">' +
+            '<button data-testid="predictions-onboarding-consent">Consent</button>' +
+            '<button data-testid="predictions-onboarding-continue" disabled>Continue</button></div>';
+          const consent = root.querySelector('[data-testid="predictions-onboarding-consent"]');
+          const submit = root.querySelector('[data-testid="predictions-onboarding-continue"]');
+          consent.onclick = () => { submit.disabled = false; };
+          submit.onclick = () => {
+            root.innerHTML = '<button data-testid="predictions-deposit-btn">Deposit</button>';
+          };
+        };
+      }, 1_000);
+    </script>
+  `);
+  await prepareMarketHubConsent(page, 'predictions');
+  await expect(page.getByTestId('predictions-root')).toHaveAttribute('data-settled', 'true', { timeout: 2_000 });
+  await expect(page.getByTestId('predictions-deposit-btn'), 'late Predictions onboarding accepted').toBeEnabled({
+    timeout: 2_000
+  });
+});
+
+for (const route of [
+  { title: 'Perps order without deposit', venue: 'perps' as const, shell: 'perps-trade', ready: 'perps-size-input' },
+  {
+    title: 'Predictions sell order',
+    venue: 'predictions' as const,
+    shell: 'predictions-order-entry',
+    ready: 'predictions-max-shares-btn'
+  }
+]) {
+  test(`waits for inline consent before ${route.title}`, async ({ page }) => {
+    await page.setContent(`
+      <main data-testid="${route.shell}">
+        <div data-testid="${route.venue}-onboarding">
+          <button data-testid="${route.venue}-onboarding-consent">Consent</button>
+          <button data-testid="${route.venue}-onboarding-continue" disabled>Continue</button>
+        </div>
+      </main>
+      <script>
+        const root = document.querySelector('main');
+        const actions = root.querySelectorAll('button');
+        actions[0].onclick = () => { actions[1].disabled = false; };
+        actions[1].onclick = () => { root.innerHTML = '<button data-testid="${route.ready}">Ready</button>'; };
+      </script>
+    `);
+
+    await expect(page.getByTestId(route.shell)).toBeVisible({ timeout: 10_000 });
+    await completeSettledMarketConsent(page, route.venue, page.getByTestId(route.ready));
+    await expect(page.getByTestId(route.ready), 'settled order control after consent').toBeEnabled({ timeout: 2_000 });
+  });
 }
 
 test('captures unified Markets visual matrix and runs Grader v2.0 mechanical audit', async ({ page }) => {
