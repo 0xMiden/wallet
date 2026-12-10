@@ -338,4 +338,67 @@ describe('markets privacy & public quote hooks', () => {
       skipAlerts: true
     });
   });
+
+  it('keeps public feeds active for both venues during Search even when a venue lens is selected', () => {
+    const Probe: React.FC<{ activeLens: 'pulse' | 'spot' | 'perps' | 'predictions'; searchOpen: boolean }> = ({
+      activeLens,
+      searchOpen
+    }) => {
+      useMarketsPublicFeeds({
+        activeLens,
+        searchOpen,
+        perpsAvailable: true,
+        predictionsAvailable: true
+      });
+      return null;
+    };
+
+    const { rerender } = render(
+      <PageActiveContext.Provider value={true}>
+        <Probe activeLens="perps" searchOpen={false} />
+      </PageActiveContext.Provider>
+    );
+    expect(usePerpsRuntime).toHaveBeenLastCalledWith({
+      active: false,
+      publicOnly: true,
+      skipTransferReconcile: true
+    });
+    expect(usePredictionsRuntime).toHaveBeenLastCalledWith({
+      active: false,
+      publicOnly: true,
+      skipAlerts: true
+    });
+
+    rerender(
+      <PageActiveContext.Provider value={true}>
+        <Probe activeLens="perps" searchOpen={true} />
+      </PageActiveContext.Provider>
+    );
+    expect(usePerpsRuntime).toHaveBeenLastCalledWith({
+      active: true,
+      publicOnly: true,
+      skipTransferReconcile: true
+    });
+    expect(usePredictionsRuntime).toHaveBeenLastCalledWith({
+      active: true,
+      publicOnly: true,
+      skipAlerts: true
+    });
+
+    rerender(
+      <PageActiveContext.Provider value={true}>
+        <Probe activeLens="predictions" searchOpen={true} />
+      </PageActiveContext.Provider>
+    );
+    expect(usePerpsRuntime).toHaveBeenLastCalledWith({
+      active: true,
+      publicOnly: true,
+      skipTransferReconcile: true
+    });
+    expect(usePredictionsRuntime).toHaveBeenLastCalledWith({
+      active: true,
+      publicOnly: true,
+      skipAlerts: true
+    });
+  });
 });

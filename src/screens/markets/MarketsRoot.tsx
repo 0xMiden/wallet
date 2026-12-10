@@ -144,16 +144,17 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
     return () => window.removeEventListener(MARKETS_TAB_RESET_EVENT, onReset);
   }, [availableIds, setStoredLens]);
 
+  const searchActive = searchOpen || searchQuery.trim().length > 0;
+
   useMarketsPublicFeeds({
     activeLens,
-    searchOpen,
+    searchOpen: searchActive,
     perpsAvailable,
     predictionsAvailable
   });
 
   const displayPrices = useMemo(() => selectDisplayQuotes(tokenPrices, cachedQuotes), [cachedQuotes, tokenPrices]);
 
-  const searchActive = searchOpen || searchQuery.trim().length > 0;
   const emptySearchOutput = useMemo(() => ({ results: [], counts: { all: 0, spot: 0, perps: 0, predictions: 0 } }), []);
 
   const searchOutput = useMemo(

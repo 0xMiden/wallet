@@ -57,10 +57,8 @@ export function useMarketsPublicFeeds({
   predictionsAvailable: boolean;
 }): void {
   const pageActive = usePageActive();
-  const needsPerpsPublic =
-    pageActive && perpsAvailable && (activeLens === 'pulse' || searchOpen) && activeLens !== 'perps';
-  const needsPredictionsPublic =
-    pageActive && predictionsAvailable && (activeLens === 'pulse' || searchOpen) && activeLens !== 'predictions';
+  const needsPerpsPublic = pageActive && perpsAvailable && (searchOpen || activeLens === 'pulse');
+  const needsPredictionsPublic = pageActive && predictionsAvailable && (searchOpen || activeLens === 'pulse');
 
   usePerpsRuntime({ active: needsPerpsPublic, publicOnly: true, skipTransferReconcile: true });
   usePredictionsRuntime({ active: needsPredictionsPublic, publicOnly: true, skipAlerts: true });
