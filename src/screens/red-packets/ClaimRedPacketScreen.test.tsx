@@ -199,12 +199,10 @@ describe('ClaimRedPacketScreen', () => {
     });
 
     expect(getPendingClaimLink() === nextPending).toBe(true);
-    if (incomingLink === LINK) {
-      expect(screen.getByTestId('claim-red-packet-success')).toBeInTheDocument();
-      return;
-    }
+    const sameGift = incomingLink === LINK;
+    expect(screen.queryByTestId('claim-red-packet-success') !== null).toBe(sameGift);
+    if (sameGift) return;
 
-    expect(screen.queryByTestId('claim-red-packet-success')).not.toBeInTheDocument();
     mockQueueClaim.mockResolvedValueOnce({ txId: 'claim-tx-2', packId: 'pack-2' });
     fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
     await screen.findByTestId('claim-red-packet-success');
@@ -260,6 +258,8 @@ describe('ClaimRedPacketScreen', () => {
     fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
     await screen.findByTestId('claim-red-packet-success');
     expect(mockQueueClaim).toHaveBeenCalledWith(expect.objectContaining({ displaySymbol: 'TST', displayDecimals: 5 }));
+    fireEvent.click(screen.getByText('redPacketsBackToList:{}'));
+    expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
     expect(getPendingClaimLink()).toBe(pending);
   });
 
@@ -460,7 +460,7 @@ describe('ClaimRedPacketScreen', () => {
       back.click();
     });
 
-    expect(getPendingClaimLink()?.url).toBe(newerLink);
+    expect(getPendingClaimLink()?.url === newerLink).toBe(true);
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
   });
 });
