@@ -2799,11 +2799,15 @@ describe('position profit and loss', () => {
     mockLocation = { pathname, search: '?action=trade&alertId=a1' };
     let source = mockLocation;
     mockNavigate.mockImplementation((to, action) => {
-      if (action === 'replace') source = { pathname: typeof to === 'string' ? to : to.pathname, search: '' };
+      if (action === HistoryAction.Replace) {
+        source =
+          typeof to === 'string' ? { pathname: to, search: '' } : { pathname: to.pathname, search: to.search ?? '' };
+      }
     });
     try {
       const original = renderPage();
-      expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/swap', search: `?to=${TOKEN_ID}` });
+      expect(mockNavigate).toHaveBeenNthCalledWith(1, pathname, HistoryAction.Replace);
+      expect(mockNavigate).toHaveBeenNthCalledWith(2, { pathname: '/swap', search: `?to=${TOKEN_ID}` });
       original.unmount();
 
       mockLocation = source;
