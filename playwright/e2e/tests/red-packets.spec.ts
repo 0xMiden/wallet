@@ -148,7 +148,7 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
       await expect(async () => {
         if ((await retryNotice.isVisible()) || (await partialPreview.isVisible())) {
           await claimInput.fill('');
-          await expect(preview).toBeHidden();
+          await preview.waitFor({ state: 'hidden' });
           await claimInput.fill(shareUrl);
         }
         await expect(preview.getByText(`${SLOT_COUNT} of ${SLOT_COUNT} left`, { exact: true })).toBeVisible({
