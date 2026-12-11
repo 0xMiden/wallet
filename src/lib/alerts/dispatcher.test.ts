@@ -566,7 +566,7 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     expect(secondSpot.triggerCount).toBe(2);
   });
 
-  it('does not reconcile a legacy one-shot fire that predates the latest rule edit', () => {
+  it('reconciles a legacy one-shot only when the same inbox id gains current event time', () => {
     const context = { accountPublicKey: 'pk_legacy_edit', network: 'mainnet' };
     const scope = buildAlertScopeKey(context.accountPublicKey, context.network);
     const now = Date.now();
@@ -597,6 +597,7 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
       redactedBody: 'Open Bread',
       createdAt: now - 1_000
     } as const;
+    ingestRemoteInboxItem({ ...event, createdAt: undefined }, null, context);
     ingestRemoteInboxItem(event, null, context);
     ingestRemoteInboxItem({ ...event, id: 'evt_without_event_time', createdAt: undefined }, null, context);
     const invalidTime = ingestRemoteInboxItem(
@@ -607,8 +608,14 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     expect(Number.isFinite(invalidTime.createdAt)).toBe(true);
     expect(useAlertsStore.getState().rulesByScope[scope]![0]).toMatchObject({ status: 'active', triggerCount: 0 });
 
-    ingestRemoteInboxItem({ ...event, id: 'evt_post_edit', createdAt: now + 1_000 }, null, context);
+    const corrected = { ...event, id: 'evt_without_event_time', createdAt: now + 1_000 };
+    ingestRemoteInboxItem(corrected, null, context);
     expect(useAlertsStore.getState().rulesByScope[scope]![0]).toMatchObject({ status: 'triggered', triggerCount: 1 });
+    ingestRemoteInboxItem(corrected, null, context);
+    expect(useAlertsStore.getState().rulesByScope[scope]![0]?.triggerCount).toBe(1);
+    expect(useAlertsStore.getState().inboxByScope[scope]?.filter(row => row.id === corrected.id)).toEqual([
+      expect.objectContaining({ createdAt: corrected.createdAt })
+    ]);
   });
 
   it('promotes one decrypted retry in place, keeps readAt, and withholds a mismatched readback', async () => {

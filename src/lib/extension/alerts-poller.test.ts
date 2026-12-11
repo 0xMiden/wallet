@@ -739,18 +739,22 @@ describe('extension MV3 alerts poller & notification action router', () => {
     }
   });
 
-  it('suppresses the OS notification when the inbox row cannot be written durably', async () => {
+  it('shows the first OS notification after a durable inbox write retry', async () => {
     enableRemoteInbox(true);
     const item = remoteInboxResponse.items[0]!;
-    const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce(remoteInboxResponse);
+    const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValue(remoteInboxResponse);
     const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
     const originalWrite = mockWriteStorage.getMockImplementation()!;
+    let rejectWrites = true;
     let rejectedWrites = 0;
     mockWriteStorage.mockImplementation(async items => {
       const candidate = items[ALERTS_STORE_STORAGE_KEY] as
         | { inboxByScope?: Record<string, Array<{ id: string }>> }
         | undefined;
-      if (Object.values(candidate?.inboxByScope ?? {}).some(inbox => inbox.some(row => row.id === item.id))) {
+      if (
+        rejectWrites &&
+        Object.values(candidate?.inboxByScope ?? {}).some(inbox => inbox.some(row => row.id === item.id))
+      ) {
         rejectedWrites += 1;
         throw new Error('Alerts inbox write refused');
       }
@@ -762,6 +766,12 @@ describe('extension MV3 alerts poller & notification action router', () => {
       expect(rejectedWrites).toBeGreaterThan(0);
       expect(ackSpy).not.toHaveBeenCalled();
       expect(mockNotifCreate).not.toHaveBeenCalled();
+
+      rejectWrites = false;
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 1 });
+      expect(ackSpy).toHaveBeenCalledTimes(1);
+      expect(ackSpy).toHaveBeenLastCalledWith(expect.anything(), [item.id]);
+      expect(mockNotifCreate).toHaveBeenCalledTimes(1);
     } finally {
       mockWriteStorage.mockImplementation(originalWrite);
       ackSpy.mockRestore();

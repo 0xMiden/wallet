@@ -139,6 +139,52 @@ describe('alerts persisted store', () => {
     }
   });
 
+  it.each(['disarmed', 'rearmed'] as const)(
+    'rejects a stale repeating threshold evaluation when the durable rule is %s',
+    async phase => {
+      const dispatcher = jest.requireActual<typeof import('./dispatcher')>('./dispatcher');
+      const now = Date.now();
+      const scope = localAlertScope;
+      const store = useAlertsStore.getState();
+      const rule = store.addRule(
+        {
+          kind: 'spot_price_target',
+          category: 'prices',
+          network: localAlert.network,
+          accountPublicKey: localAlert.accountPublicKey,
+          params: { symbol: 'BTC', direction: 'above', targetPrice: '100000', repeat: true }
+        },
+        now
+      );
+      await flushAlertsPersistence();
+
+      const event = { ...localAlert, ruleId: rule.id, ruleArmRev: rule.armRevision };
+      const trigger = (observed: typeof rule, nowMs: number) =>
+        dispatcher.dispatchAlertEvent(event, { nowMs, ruleOutcome: { observed, nextArmed: false } });
+      await expect(trigger(rule, now + 1)).resolves.toMatchObject({ status: 'dispatched' });
+      expect(store.isRuleArmed(rule.id)).toBe(false);
+
+      if (phase === 'rearmed') {
+        store.setRearmed(rule.id, true);
+        await flushAlertsPersistence();
+      }
+      const afterCooldown = now + localAlert.cooldownMs + 2;
+      const stale = await trigger(rule, afterCooldown);
+      expect({ status: stale.status, inbox: durableLocalAlert().inbox.length }).toEqual({
+        status: 'suppressed_unavailable',
+        inbox: 1
+      });
+
+      if (phase === 'disarmed') {
+        store.setRearmed(rule.id, true);
+        await flushAlertsPersistence();
+      }
+      const current = useAlertsStore.getState().rulesByScope[scope]![0]!;
+      await expect(trigger(current, afterCooldown + 1)).resolves.toMatchObject({ status: 'dispatched' });
+      expect(durableLocalAlert().inbox).toHaveLength(2);
+    }
+  );
+
   it('R5 local delivery claim suppresses a failed write and permits an exact retry', async () => {
     const dispatcher = jest.requireActual<typeof import('./dispatcher')>('./dispatcher');
     await useAlertsStore.getState().hydrate();
