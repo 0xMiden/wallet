@@ -332,8 +332,15 @@ describe('RedPacketsScreen', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets/claim');
   });
 
-  it('offers only the original indices of gifts that are still claimable', async () => {
-    const packet: IClaimPacketRecord = { ...PACKETS[0]!, mode: 'individual' };
+  it('offers only the original indices of gifts without a pending claim', async () => {
+    const stored = PACKETS[0]!;
+    const available = { ...stored.slots[1]!, status: 'unclaimed' } satisfies IClaimPacketRecord['slots'][number];
+    const packet: IClaimPacketRecord = {
+      ...stored,
+      mode: 'individual',
+      slots: [{ ...stored.slots[0]!, status: 'pending', txId: 'tx-queued-claim' }, available]
+    };
+    mockListClaimablePacketSlotIndices.mockResolvedValueOnce([0, 1]);
     mockReconcileStoredClaimPackets.mockResolvedValueOnce([packet]);
     mockSyncClaimPacketStatuses.mockResolvedValueOnce([packet]);
     mockBuildShareUrls.mockReturnValueOnce([
@@ -349,7 +356,7 @@ describe('RedPacketsScreen', () => {
     fireEvent.click(await screen.findByTestId('share-packet-pack-sent-1'));
 
     expect(await screen.findByTestId('mock-share-sheet')).toHaveAttribute('data-available-gifts', '1');
-    expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledWith(packet);
+    expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledWith({ ...packet, slots: [available] });
   });
 
   it('keeps reclaim disabled while the packet has a pending reclaim', async () => {
