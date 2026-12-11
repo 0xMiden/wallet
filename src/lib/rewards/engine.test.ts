@@ -2758,6 +2758,18 @@ describe('rewards/engine', () => {
       boundary: Date.UTC(2026, 9, 5),
       weekly: true,
       holdAt: 'receipts'
+    },
+    {
+      name: 'season rollover during receipt replacement',
+      boundary: SEASON_1_START_MS + SEASON_DURATION_MS,
+      weekly: false,
+      holdAt: 'receipts'
+    },
+    {
+      name: 'a failed season-state write',
+      boundary: SEASON_1_START_MS + SEASON_DURATION_MS,
+      weekly: false,
+      holdAt: 'failed-state'
     }
   ])('rejects a claim queued across $name without recording the key', async ({ boundary, weekly, holdAt }) => {
     let now = boundary - 1;
@@ -2774,7 +2786,12 @@ describe('rewards/engine', () => {
       await released;
     };
     const prevState = { version: 1, seasonId: 'season-1', highWaterNowMs: now, claimedQuestKeys: {} };
-    const putStorage = jest.fn(async () => undefined);
+    const storage = new Map<string, unknown>([[REWARDS_STATE_STORAGE_KEY, prevState]]);
+    const receipts = new Map<string, IRewardsReceipt[]>();
+    const putStorage = jest.fn(async (key: string, value: unknown) => {
+      if (holdAt === 'failed-state' && key === REWARDS_STATE_STORAGE_KEY) throw new Error('state unavailable');
+      storage.set(key, value);
+    });
     const engine = createRewardsEngine({
       now: () => now,
       isMainnet: () => true,
@@ -2784,19 +2801,20 @@ describe('rewards/engine', () => {
       getBridgeSnapshot: makeClaimBridgeSnapshot,
       readMidenEvents: async () => [claimSwap(boundary - 2)],
       readPendingActivity: async () => [],
-      readPersistedSeasonReceipts: async () => [],
+      readPersistedSeasonReceipts: async seasonId => receipts.get(seasonId) ?? [],
       getSecondaryBurners: () => [],
       canVerifyWasm: () => true,
       verifyChainTxCommitted: async () => true,
-      fetchStorage: async key => (key === REWARDS_STATE_STORAGE_KEY ? prevState : null),
+      fetchStorage: async key => storage.get(key) ?? null,
       putStorage,
       inTurn: async (_key, op) => {
         if (holdAt === 'turn') await hold();
         return op();
       },
       isWalletStored: async () => true,
-      replaceSeasonReceipts: async () => {
-        if (holdAt === 'receipts') await hold();
+      replaceSeasonReceipts: async (seasonId, rows) => {
+        if (holdAt === 'receipts' || holdAt === 'failed-state') await hold();
+        receipts.set(seasonId, rows);
       },
       notify: async () => {
         if (holdAt === 'notify') await hold();
@@ -2827,19 +2845,74 @@ describe('rewards/engine', () => {
     try {
       const claim = engine.claimQuest(`${periodKey}:${questId}`);
       await entered;
-      now = boundary;
+      if (holdAt !== 'failed-state') now = boundary;
       releaseTurn();
       expect(await claim).toBe(false);
-      expect(putStorage).not.toHaveBeenCalledWith(
-        REWARDS_STATE_STORAGE_KEY,
-        expect.objectContaining({
-          claimedQuestKeys: expect.objectContaining({ [`${periodKey}:${questId}`]: expect.any(Number) })
-        })
-      );
+      const storedState = storage.get(REWARDS_STATE_STORAGE_KEY) as { claimedQuestKeys: Record<string, number> };
+      expect(storedState.claimedQuestKeys[`${periodKey}:${questId}`]).toBeUndefined();
+      const oldReceiptPoints = receipts.get('season-1')?.reduce((sum, row) => sum + row.creditedPoints, 0) ?? 0;
+      const archivePoints = (storage.get(REWARDS_ARCHIVES_STORAGE_KEY) as { volumePoints: number }[] | undefined)?.[0]
+        ?.volumePoints;
+      expect(archivePoints).toBe(holdAt === 'receipts' && !weekly ? oldReceiptPoints : undefined);
+      expect(oldReceiptPoints).toBe(holdAt === 'failed-state' ? 0 : 25);
     } finally {
       releaseTurn();
       engine.stop();
     }
+  });
+
+  it('replays a claimed seasonal streak that needed a shield earned by an earlier claim', async () => {
+    const day = 86_400_000;
+    const claimAt = SEASON_1_START_MS + 35 * day;
+    const storage = new Map<string, unknown>([
+      [
+        REWARDS_STATE_STORAGE_KEY,
+        {
+          version: 1,
+          seasonId: 'season-1',
+          claimedQuestKeys: {
+            'season-1:pioneer-first-swap': SEASON_1_START_MS + day,
+            'season-1:seasonal-streak': claimAt
+          }
+        }
+      ]
+    ]);
+    const events = [0, 0, 4, 18, 25, 33].map((offset, index) => ({
+      ...claimSwap(SEASON_1_START_MS + offset * day + index + 1),
+      id: `streak-swap-${index}`,
+      verifyTxIds: [`0x${String(index + 1).repeat(64)}`],
+      notionalUsd: index === 0 ? 1_700 : index === 1 ? 1_000 : 50
+    }));
+    const deps: Partial<Parameters<typeof createRewardsEngine>[0]> = {
+      now: () => claimAt + 1_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
+      getBridgeSnapshot: makeClaimBridgeSnapshot,
+      readMidenEvents: async () => events,
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      canVerifyWasm: () => true,
+      verifyChainTxCommitted: async () => true,
+      fetchStorage: async key => storage.get(key) ?? null,
+      putStorage: async (key, value) => {
+        storage.set(key, value);
+      },
+      inTurn: async (_key, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({})
+    };
+    const engine = createRewardsEngine(deps);
+    await engine.refresh();
+    expect(useRewardsStore.getState().quests.find(quest => quest.id === 'seasonal-streak')).toMatchObject({
+      claimed: true,
+      completed: true
+    });
+    expect(storage.get(REWARDS_STATE_STORAGE_KEY)).toMatchObject({ questPoints: 400 });
+    engine.stop();
   });
 
   it('reports settlement evidence and rejects stopped, ineligible, or incomplete snapshots', () => {
