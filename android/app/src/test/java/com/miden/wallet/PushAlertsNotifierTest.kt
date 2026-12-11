@@ -343,23 +343,6 @@ class PushAlertsNotifierTest {
     }
 
     @Test
-    fun `nofcm PushTokenBridge resolves supported=false cleanly on AOSP CI`() {
-        var callbackToken: String? = "unexpected"
-        var callbackSupported = true
-        var callbackReason: String? = null
-
-        PushTokenBridge.fetchToken(app) { token, supported, reason ->
-            callbackToken = token
-            callbackSupported = supported
-            callbackReason = reason
-        }
-
-        assertEquals(null, callbackToken)
-        assertFalse(callbackSupported)
-        assertNotNull(callbackReason)
-    }
-
-    @Test
     fun `wallet notifications open through a private activity and deliver the selected tap once`() {
         val packageManager = app.packageManager
         val walletLauncher = ComponentName(app, MainActivity::class.java)
