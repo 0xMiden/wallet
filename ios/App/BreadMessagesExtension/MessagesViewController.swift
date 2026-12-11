@@ -16,7 +16,19 @@ public class MessagesViewController: MSMessagesAppViewController {
     private var shelfObserver: Int32?
     private var shelfIsActive = false
     private var shelfExpiryTimer: Timer?
-    private var latestDraftAttempt: UUID?
+    private var latestDraftAttempt: (id: UUID, packetId: String)?
+    private var draftFeedbackNeedsAnnouncement = false
+
+    private lazy var draftFeedback: UILabel = {
+        let label = UILabel()
+        label.font = scaledFont(.caption1, weight: .regular, size: 12)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .label
+        label.numberOfLines = 0
+        label.isAccessibilityElement = true
+        label.isHidden = true
+        return label
+    }()
 
     init(store: AppGroupRedPacketStore) {
         self.store = store
@@ -113,7 +125,6 @@ public class MessagesViewController: MSMessagesAppViewController {
     public override func willResignActive(with conversation: MSConversation) {
         super.willResignActive(with: conversation)
         shelfIsActive = false
-        latestDraftAttempt = nil
         shelfExpiryTimer?.invalidate()
         shelfExpiryTimer = nil
         if let shelfObserver { _ = notify_cancel(shelfObserver) }
@@ -209,6 +220,11 @@ public class MessagesViewController: MSMessagesAppViewController {
         stagedPackets = packets
         scheduleShelfExpiry()
         clearStackView()
+        if let attempt = latestDraftAttempt, !packets.contains(where: { $0.id == attempt.packetId }) {
+            latestDraftAttempt = nil
+            clearDraftFeedback()
+        }
+        defer { announceDraftFeedbackIfVisible() }
 
         var hasIncomingCard = false
         if let incomingUrl = incomingSelectionURL(for: conversation),
@@ -222,19 +238,11 @@ public class MessagesViewController: MSMessagesAppViewController {
             return
         }
 
-        let draftFeedback = UILabel()
-        draftFeedback.font = scaledFont(.caption1, weight: .regular, size: 12)
-        draftFeedback.adjustsFontForContentSizeCategory = true
-        draftFeedback.textColor = .label
-        draftFeedback.numberOfLines = 0
-        draftFeedback.isAccessibilityElement = true
-        draftFeedback.isHidden = true
-
         if showsCompactShelf() {
             if stagedPackets.isEmpty {
                 stackView.addArrangedSubview(makeEmptyStateView(copyCreateLinkOnFailure: true))
             } else {
-                rebuildCompactShelf(draftFeedback: draftFeedback)
+                rebuildCompactShelf()
             }
             return
         }
@@ -253,7 +261,7 @@ public class MessagesViewController: MSMessagesAppViewController {
 
         stackView.addArrangedSubview(draftFeedback)
         for (idx, packet) in stagedPackets.enumerated() {
-            stackView.addArrangedSubview(makeStagedPacketButton(packet: packet, index: idx, draftFeedback: draftFeedback))
+            stackView.addArrangedSubview(makeStagedPacketButton(packet: packet, index: idx))
         }
     }
 
@@ -271,7 +279,7 @@ public class MessagesViewController: MSMessagesAppViewController {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    private func rebuildCompactShelf(draftFeedback: UILabel) {
+    private func rebuildCompactShelf() {
         let titleRow = UIStackView()
         titleRow.axis = .horizontal
         titleRow.alignment = .center
@@ -328,12 +336,12 @@ public class MessagesViewController: MSMessagesAppViewController {
         ])
 
         for (idx, packet) in stagedPackets.enumerated() {
-            chipRow.addArrangedSubview(makeCompactChip(packet: packet, index: idx, draftFeedback: draftFeedback))
+            chipRow.addArrangedSubview(makeCompactChip(packet: packet, index: idx))
         }
         stackView.addArrangedSubview(horizontalScroll)
     }
 
-    private func makeCompactChip(packet: StagedRedPacket, index: Int, draftFeedback: UILabel) -> UIView {
+    private func makeCompactChip(packet: StagedRedPacket, index: Int) -> UIView {
         let (headline, slotsLabel) = packetDisplayStrings(packet)
         let card = UIView()
         card.backgroundColor = Self.envelopeSurfaceColor
@@ -360,8 +368,8 @@ public class MessagesViewController: MSMessagesAppViewController {
         addConfig.cornerStyle = .capsule
         addConfig.buttonSize = .small
 
-        let addButton = UIButton(configuration: addConfig, primaryAction: UIAction { [weak self, weak draftFeedback] _ in
-            guard let self, let draftFeedback else { return }
+        let addButton = UIButton(configuration: addConfig, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
             let image = RedPacketCardRenderer.renderCardImage(
                 headline: headline,
                 slotSummary: slotsLabel,
@@ -370,7 +378,7 @@ public class MessagesViewController: MSMessagesAppViewController {
                 hasFeeDust: packet.hasFeeDust
             )
             self.insertRedPacketMessage(
-                packet: packet, image: image, headline: headline, slotsLabel: slotsLabel, draftFeedback: draftFeedback
+                packet: packet, image: image, headline: headline, slotsLabel: slotsLabel
             )
         })
         addButton.accessibilityIdentifier = "bread-extension-send-\(index)"
@@ -508,7 +516,7 @@ public class MessagesViewController: MSMessagesAppViewController {
 
     func pasteboardNow() -> Date { Date() }
 
-    private func makeStagedPacketButton(packet: StagedRedPacket, index: Int, draftFeedback: UILabel) -> UIView {
+    private func makeStagedPacketButton(packet: StagedRedPacket, index: Int) -> UIView {
         let (headline, slotsLabel) = packetDisplayStrings(packet)
 
         let image = RedPacketCardRenderer.renderCardImage(
@@ -536,10 +544,10 @@ public class MessagesViewController: MSMessagesAppViewController {
         config.baseBackgroundColor = Self.accentCrimson
         config.cornerStyle = .capsule
 
-        let addButton = UIButton(configuration: config, primaryAction: UIAction { [weak self, weak draftFeedback] _ in
-            guard let self, let draftFeedback else { return }
+        let addButton = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
             self.insertRedPacketMessage(
-                packet: packet, image: image, headline: headline, slotsLabel: slotsLabel, draftFeedback: draftFeedback
+                packet: packet, image: image, headline: headline, slotsLabel: slotsLabel
             )
         })
         addButton.accessibilityIdentifier = "bread-extension-send-\(index)"
@@ -564,22 +572,19 @@ public class MessagesViewController: MSMessagesAppViewController {
         packet stagedPacket: StagedRedPacket,
         image: UIImage,
         headline: String,
-        slotsLabel: String,
-        draftFeedback: UILabel
+        slotsLabel: String
     ) {
         let attempt = UUID()
-        latestDraftAttempt = attempt
-        draftFeedback.text = nil
-        draftFeedback.accessibilityIdentifier = nil
-        draftFeedback.isHidden = true
+        latestDraftAttempt = (attempt, stagedPacket.id)
+        clearDraftFeedback()
 
         guard let insertDraft = makeDraftInserter() else {
-            showDraftFeedback("red_packets_add_no_conversation", in: draftFeedback)
+            showDraftFeedback("red_packets_add_no_conversation")
             return
         }
         let authorized = store.withPacketForInsertion(stagedPacket) { packet, completion in
             guard let shareUrl = URL(string: packet.shareUrl) else {
-                showDraftFeedback("red_packets_add_failed", in: draftFeedback)
+                showDraftFeedback("red_packets_add_failed")
                 return
             }
 
@@ -594,12 +599,12 @@ public class MessagesViewController: MSMessagesAppViewController {
                 summary: String(format: localized("red_packets_summary_prefix"), headline)
             )
 
-            insertDraft(message) { [weak self, weak draftFeedback] error in
+            insertDraft(message) { [weak self] error in
                 completion(error)
                 guard error != nil else { return }
-                DispatchQueue.main.async { [weak self, weak draftFeedback] in
-                    guard let self, let draftFeedback, self.latestDraftAttempt == attempt else { return }
-                    self.showDraftFeedback("red_packets_add_failed", in: draftFeedback)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.latestDraftAttempt?.id == attempt else { return }
+                    self.showDraftFeedback("red_packets_add_failed")
                 }
             }
         } didInsert: { [weak self] _ in
@@ -612,13 +617,25 @@ public class MessagesViewController: MSMessagesAppViewController {
         }
     }
 
-    private func showDraftFeedback(_ key: String, in label: UILabel) {
-        guard label.isDescendant(of: stackView) else { return }
-        let text = localized(key)
-        label.text = text
-        label.accessibilityIdentifier = "bread-extension-add-feedback"
-        label.isHidden = false
-        UIAccessibility.post(notification: .announcement, argument: text)
+    private func clearDraftFeedback() {
+        draftFeedback.text = nil
+        draftFeedback.accessibilityIdentifier = nil
+        draftFeedback.isHidden = true
+        draftFeedbackNeedsAnnouncement = false
+    }
+
+    private func showDraftFeedback(_ key: String) {
+        draftFeedback.text = localized(key)
+        draftFeedback.accessibilityIdentifier = "bread-extension-add-feedback"
+        draftFeedback.isHidden = false
+        draftFeedbackNeedsAnnouncement = true
+        announceDraftFeedbackIfVisible()
+    }
+
+    private func announceDraftFeedbackIfVisible() {
+        guard shelfIsActive, draftFeedbackNeedsAnnouncement, draftFeedback.isDescendant(of: stackView) else { return }
+        draftFeedbackNeedsAnnouncement = false
+        UIAccessibility.post(notification: .announcement, argument: draftFeedback.text)
     }
 
     private func makeEmptyStateView(copyCreateLinkOnFailure: Bool = false) -> UIView {
