@@ -93,7 +93,26 @@ test.describe('Fullpage UI', () => {
       page.on('response', response => {
         const status = response.status();
         if (status < 400) return;
-        const location = safeRequestLocation(response.url());
+        const host = new URL(response.url()).hostname;
+        const serviceLabels: ReadonlyArray<readonly [string, string]> = [
+          ['walletconnect.org', 'WalletConnect'],
+          ['walletconnect.com', 'WalletConnect'],
+          ['reown.com', 'Reown'],
+          ['coingecko.com', 'CoinGecko'],
+          ['hyperliquid.xyz', 'Hyperliquid'],
+          ['hyperliquid-testnet.xyz', 'Hyperliquid testnet'],
+          ['miden.xyz', 'Miden public services'],
+          ['miden.io', 'Miden public services'],
+          ['0xmiden.github.io', 'Miden public static files'],
+          ['aptabase.com', 'Aptabase'],
+          ['gateway.fm', 'Gateway'],
+          ['chaindefuser.com', 'NEAR Intents'],
+          ['getpara.com', 'Para'],
+          ['epochprotocol.xyz', 'Epoch'],
+          ['googleapis.com', 'Google APIs']
+        ];
+        const service = serviceLabels.find(([suffix]) => host === suffix || host.endsWith('.' + suffix))?.[1];
+        const location = service ?? safeRequestLocation(response.url());
         if (status === 404 && missing.length < 8) missing.push(location);
         if (failedResponses.length < 8) {
           const request = response.request();
