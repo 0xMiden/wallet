@@ -86,7 +86,7 @@ jobs:
 
       - name: Sync Capacitor iOS bundle and build UI test bundle
         run: |
-          MIDEN_E2E_TEST=true MIDEN_USE_MOCK_CLIENT=true yarn mobile:sync
+          MIDEN_E2E_TEST=true MIDEN_USE_MOCK_CLIENT=true MIDEN_NETWORK=testnet yarn mobile:sync
           UDID="${{ steps.sim.outputs.udid }}"
           build_for_testing() {
             xcodebuild build-for-testing \
