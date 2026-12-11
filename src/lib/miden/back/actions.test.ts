@@ -18,7 +18,7 @@ import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
 import { PublicError } from 'lib/miden/back/defaults';
 import { buildShareUrlsForSecretBundle } from 'lib/miden/claim-links/lifecycle';
 import type { BuildClaimPacketCreateInput } from 'lib/miden/claim-links/types';
-import { SendTransaction } from 'lib/miden/db/types';
+import { ITransactionStatus, SendTransaction } from 'lib/miden/db/types';
 import { planRelaySignature } from 'lib/miden/relay-key/sign-rules';
 import { claimPackets, spendingLimits, transactions } from 'lib/miden/repo';
 import { clearStorage, PENDING_ADMISSION_STORAGE_KEY, SETUP_WIPE_KEPT_KEYS } from 'lib/miden/reset';
@@ -3728,6 +3728,28 @@ describe('Red Packets claim-link backend actions', () => {
     expect(build).toHaveBeenCalledTimes(1);
     expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledTimes(1);
     expect(await transactions.where('accountId').equals(createInput.accountId).count()).toBe(1);
+  });
+
+  it('recovers an admitted Red Packet after the send has completed', async () => {
+    const built = buildFixture('replayed-completed-create');
+    built.secretBundle.slotKeysHex = ['77'.repeat(16)];
+    built.shareUrls = buildShareUrlsForSecretBundle(built.secretBundle);
+    mockVault.getClaimPacketSecret.mockResolvedValueOnce(built.secretBundle);
+    const build = jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(built);
+    const txId = '03333333-3333-4333-8333-333333333333';
+    const transactionId = `0x${'88'.repeat(32)}`;
+
+    await buildClaimPacketCreate(createInput, { txId });
+    await transactions.update(txId, { status: ITransactionStatus.Completed, transactionId });
+    await claimPackets.update(built.packetRecord.packId, { txId: transactionId });
+
+    await expect(buildClaimPacketCreate(createInput, { txId })).resolves.toMatchObject({
+      txId,
+      packetRecord: { packId: built.packetRecord.packId },
+      shareUrls: built.shareUrls
+    });
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledTimes(1);
   });
 
   it('validates & stages ephemeral claim secrets including fallback candidates', async () => {

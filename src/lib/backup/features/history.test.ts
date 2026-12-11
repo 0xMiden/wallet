@@ -1072,6 +1072,38 @@ describe('history sync', () => {
     expect(completedCursorsAfterWrite).toBeGreaterThanOrEqual(2);
   });
 
+  it('preserves only the packet identity for a recovered recipient claim', () => {
+    const packId = 'ab'.repeat(16);
+    const noteId = `0x${'cd'.repeat(32)}`;
+    const recoveredClaim = row('recovered-packet-claim', {
+      type: 'consume',
+      status: ITransactionStatus.Completed,
+      displayMessage: 'Received',
+      inputNoteIds: [noteId],
+      noteIds: [noteId],
+      extraInputs: {
+        claimPacketClaim: {
+          packId,
+          slotIndex: 0,
+          noteId,
+          faucetId: '0x22',
+          amount: '100',
+          senderAccountId: '0x11',
+          serialHex: '0x33',
+          digestHex: '0x44',
+          tag: 1,
+          createdAtBlock: 20,
+          reclaimHeight: 0,
+          isReclaim: false
+        }
+      }
+    });
+
+    const projected = parseHistoryRow(JSON.parse(JSON.stringify(projectTransaction(recoveredClaim))));
+    expect(projected?.r).toEqual({ claimPacketClaimedPackId: packId });
+    expect(restoreTransaction(projected!).extraInputs).toEqual({ claimPacketClaimedPackId: packId });
+  });
+
   it('round-trips non-secret claimPacketReclaimMeta and claimPacketReclaimSlots and strips invalid entries', () => {
     const validRow = row('rp-backup-1', {
       type: 'send',
