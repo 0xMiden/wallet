@@ -176,7 +176,6 @@ export const AlertsSettingsTab: FC = () => {
       detailedBody: isRich ? t('alertsPreviewRichBody') : t('alertsTestDetailedBody'),
       route: '/alerts',
       bypassCooldown: true,
-      bypassQuietHours: true,
       isPublicMarketAlert: isRich
     });
 

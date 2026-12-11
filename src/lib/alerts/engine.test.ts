@@ -258,7 +258,6 @@ describe('alerts evaluation engine', () => {
         network: 'mainnet'
       });
       expect(marginUrgent.severity).toBe('urgent');
-      expect(marginUrgent.bypassQuietHours).toBe(true);
       expect(marginUrgent.route).toBe('/perps/position/ETH?action=add-margin');
       expect(`${marginUrgent.redactedTitle} ${marginUrgent.redactedBody}`).not.toMatch(/[\d$]|0x|ETH/i);
 
@@ -443,7 +442,6 @@ describe('alerts evaluation engine', () => {
       urgentPct: 8
     });
     expect(marginCaution.severity).toBe('caution');
-    expect(marginCaution.bypassQuietHours).toBe(false);
 
     const predBatch = buildFillAlertDispatch(
       'predictions',

@@ -523,7 +523,6 @@ async function pollExtensionAlertsInbox(
         if (!staged) continue;
         if (staged.notify) {
           await notifyIngestedAlertEvent(staged.item, {
-            bypassQuietHours: true,
             isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds',
             canDeliver: allowsInbox
           });

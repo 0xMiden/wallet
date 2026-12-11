@@ -141,25 +141,13 @@ function makeInboxId(entityKey: string, nowMs: number): string {
   return `alrt_${deterministicNotificationId(entityKey)}_${nowMs.toString(36)}_${rand}`;
 }
 
-export function isOsDeliverySuppressed(
-  preferences: AlertPreferences,
-  severity: AlertSeverity,
-  bypassQuietHours: boolean | undefined,
-  nowMs: number
-): boolean {
-  if (preferences.focusMuteUntilMs !== null && nowMs < preferences.focusMuteUntilMs) {
-    const urgentOverride = severity === 'urgent' && (bypassQuietHours || preferences.quietHours.allowUrgent);
-    if (!urgentOverride) return true;
-  }
-  const quiet = {
-    ...preferences.quietHours,
-    timezone: preferences.quietHours.timezone || detectLocalTimezone()
-  };
-  if (isWithinQuietHours(quiet, nowMs)) {
-    const urgentOverride = severity === 'urgent' && (bypassQuietHours || quiet.allowUrgent);
-    if (!urgentOverride) return true;
-  }
-  return false;
+export function isOsDeliverySuppressed(preferences: AlertPreferences, severity: AlertSeverity, nowMs: number): boolean {
+  if (severity === 'urgent' && preferences.quietHours.allowUrgent) return false;
+  if (preferences.focusMuteUntilMs !== null && nowMs < preferences.focusMuteUntilMs) return true;
+  return isWithinQuietHours(
+    { ...preferences.quietHours, timezone: preferences.quietHours.timezone || detectLocalTimezone() },
+    nowMs
+  );
 }
 
 function syncUnreadBadge(scope: string): void {
@@ -242,12 +230,7 @@ export async function dispatchAlertEvent(
   store.recordInboxItem(scope, item);
   syncUnreadBadge(scope);
 
-  const suppressed = isOsDeliverySuppressed(
-    preferences,
-    input.severity,
-    input.bypassQuietHours || dedupResult.escalated,
-    nowMs
-  );
+  const suppressed = isOsDeliverySuppressed(preferences, input.severity, nowMs);
   if (suppressed) {
     return { status: 'inbox_only_quiet', item, escalated: dedupResult.escalated };
   }
@@ -285,7 +268,7 @@ export async function dispatchAlertEvent(
  */
 export async function notifyIngestedAlertEvent(
   item: AlertInboxItem,
-  options?: { isPublicMarketAlert?: boolean; bypassQuietHours?: boolean; nowMs?: number; canDeliver?: () => boolean }
+  options?: { isPublicMarketAlert?: boolean; nowMs?: number; canDeliver?: () => boolean }
 ): Promise<DispatchAlertResult> {
   const nowMs = options?.nowMs ?? Date.now();
   const store = useAlertsStore.getState();
@@ -295,7 +278,7 @@ export async function notifyIngestedAlertEvent(
     return { status: 'suppressed_disabled', item };
   }
 
-  const suppressed = isOsDeliverySuppressed(preferences, item.severity, Boolean(options?.bypassQuietHours), nowMs);
+  const suppressed = isOsDeliverySuppressed(preferences, item.severity, nowMs);
   if (suppressed) {
     return { status: 'inbox_only_quiet', item };
   }

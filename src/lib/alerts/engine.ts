@@ -614,7 +614,6 @@ export function buildMarginHealthDispatch(params: {
       fallbackLabel: 'Add Margin',
       route: addMarginRoute
     },
-    bypassQuietHours: level === 'urgent',
     cooldownMs: PERPS_ALERT_COOLDOWN_MS,
     isPublicMarketAlert: false
   };

@@ -1097,7 +1097,6 @@ export function useAlertsCoordinator(): void {
             if (!staged) continue;
             if (staged.notify && isDesktop()) {
               await notifyIngestedAlertEvent(staged.item, {
-                bypassQuietHours: true,
                 isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds'
               });
             }

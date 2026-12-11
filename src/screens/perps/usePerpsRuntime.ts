@@ -95,7 +95,7 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
               !hasRegisteredPlatformSink() &&
               latestPrefs.enabled &&
               latestPrefs.categories.perps &&
-              !isOsDeliverySuppressed(latestPrefs, 'normal', false, emitNow);
+              !isOsDeliverySuppressed(latestPrefs, 'normal', emitNow);
             if (shouldShowFallback) {
               const osCopy = selectOsNotificationCopy(input, latestPrefs);
               void showPerpsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, input.route);
@@ -136,7 +136,6 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
         },
         ...(payload.burnerAddress ? { burnerAddress: payload.burnerAddress } : {}),
         bypassCooldown: true,
-        bypassQuietHours: isUrgent,
         isPublicMarketAlert: false
       };
 
@@ -145,7 +144,7 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
         !hasRegisteredPlatformSink() &&
         preferences.enabled &&
         preferences.categories.perps &&
-        !isOsDeliverySuppressed(preferences, isUrgent ? 'urgent' : 'caution', isUrgent, nowMs);
+        !isOsDeliverySuppressed(preferences, isUrgent ? 'urgent' : 'caution', nowMs);
       if (shouldShowFallback) {
         const osCopy = selectOsNotificationCopy(liquidationInput, preferences);
         void showPerpsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, payload.route);

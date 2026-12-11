@@ -166,7 +166,7 @@ function getOrCreateAlertSession(accountPublicKey: string, network: string): Ale
               !hasRegisteredPlatformSink() &&
               latestPrefs.enabled &&
               latestPrefs.categories.predictions &&
-              !isOsDeliverySuppressed(latestPrefs, 'normal', false, emitNow);
+              !isOsDeliverySuppressed(latestPrefs, 'normal', emitNow);
             if (shouldShowFallback) {
               const osCopy = selectOsNotificationCopy(input, latestPrefs);
               void showPredictionsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, input.route);
@@ -222,7 +222,7 @@ function getOrCreateAlertSession(accountPublicKey: string, network: string): Ale
           !hasRegisteredPlatformSink() &&
           latestPrefs.enabled &&
           latestPrefs.categories.predictions &&
-          !isOsDeliverySuppressed(latestPrefs, settledInput.severity, false, Date.now());
+          !isOsDeliverySuppressed(latestPrefs, settledInput.severity, Date.now());
         if (!gatesAllow) return;
         const osCopy = selectOsNotificationCopy(settledInput, latestPrefs);
         void showPredictionsAlertNotification(
