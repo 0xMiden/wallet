@@ -1884,9 +1884,10 @@ export interface ISwapExtraInputs {
    */
   orderNoteBytes?: Uint8Array;
   /**
-   * The state of the order's post to the solver's Wallet Orders API. Set to `pending` when the swap is queued while
-   * the solver orders feature is on. Absent: the wallet does not post this order (feature off, or an older row).
-   * This state does not change the transaction status.
+   * The state of the order's post to the solver's Wallet Orders API. The queue does not set it. Absent: the wallet
+   * did not post this order yet. The post tick writes `pending` when it first posts an open order that has
+   * `orderNoteBytes`. A row with no bytes (an older row, or an order restored from a backup) is never posted, and
+   * the tick posts nothing while the document names no solver. This state does not change the transaction status.
    */
   solverPost?: ISwapSolverPost;
 }
@@ -1897,7 +1898,8 @@ export type SwapSolverPostState = 'pending' | 'live' | 'settling' | 'done' | 're
 export interface ISwapSolverPost {
   /**
    * `pending`: the solver did not accept the order yet. `live`, `settling`, `done`: the solver's last answer.
-   * `rejected`: the solver refused the order for good, and the wallet started the reclaim.
+   * `rejected`: the solver refused the order bytes for good. The wallet cancels a private order only when it can
+   * reclaim it (automatic settlement, not restored from a backup). A public order stays open on chain.
    */
   state: SwapSolverPostState;
   /** The refusal reason for `rejected`, or the last temporary failure while the order waits for the solver. */
