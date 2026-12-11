@@ -212,6 +212,30 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
       expect(quote).not.toHaveBeenCalled();
     });
 
+    it('shows loading only while the funding quote is pending', async () => {
+      const fetchQuote = quote.getMockImplementation()!;
+      let finishQuote!: () => void;
+      quote.mockImplementationOnce(async () => {
+        await new Promise<void>(resolve => {
+          finishQuote = resolve;
+        });
+        return fetchQuote();
+      });
+      render(<Screen />);
+
+      const submit = screen.getByTestId(`perps-${direction}-submit`);
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      fireEvent.change(screen.getByTestId(`perps-${direction}-amount`), { target: { value: amount } });
+
+      expect(screen.getByRole('status')).toHaveTextContent('loading');
+      expect(submit).toBeDisabled();
+      await act(async () => finishQuote());
+
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.getByTestId(`perps-${direction}-quote`)).toBeVisible();
+      expect(submit).toBeEnabled();
+    });
+
     it('retries a failed quote with the same amount without submitting a transfer', async () => {
       quote.mockRejectedValueOnce(new Error('Quote unavailable'));
       render(<Screen />);
