@@ -43,15 +43,14 @@ jobs:
             echo "::error::Pass the exact 40-character source SHA."
             exit 1
           fi
-          if [[ "$SOURCE_REF" == main ]]; then
-            ref=refs/remotes/origin/main
-          elif [[ "$SOURCE_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+          if [[ "$SOURCE_REF" != main ]]; then
+            if [[ ! "$SOURCE_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+              echo "::error::Use main or a release tag whose commit is on main."
+              exit 1
+            fi
             ref="refs/tags/$SOURCE_REF"
-          else
-            echo "::error::Use main or a release tag whose commit is on main."
-            exit 1
+            test "$(git rev-parse --verify "$ref^{commit}")" = "$SOURCE_SHA"
           fi
-          test "$(git rev-parse --verify "$ref^{commit}")" = "$SOURCE_SHA"
           git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main
           git switch --detach "$SOURCE_SHA"
       - name: Check both published relay configurations
