@@ -31,7 +31,7 @@ import {
 } from './evidence';
 import { dispatchRewardsNotifications, evaluatePendingRewardsNotifications } from './notifications';
 import { evaluateQuests, questClaimKey } from './quests';
-import { DAY_MS, resolveActiveSeason, SEASON_1_START_MS } from './seasons';
+import { DAY_MS, getIsoWeekInfo, resolveActiveSeason, SEASON_1_START_MS } from './seasons';
 import {
   getRewardsLifecycleGeneration,
   invalidateRewardsLifecycle,
@@ -1455,8 +1455,14 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         if (!prev) return;
         if (prev.claimedQuestKeys[claimKey] !== undefined) return;
         if (getRewardsLifecycleGeneration() !== lifecycleGeneration) return;
-        if (!deps.isMainnet() || selectRewardsConfig(deps.getBridgeSnapshot())?.enabled === false) return;
+        if (accountIdentity !== rewardsAccountIdentity(deps.getAccounts())) return;
+        const rewardsCfg = selectRewardsConfig(deps.getBridgeSnapshot());
+        if (!deps.isMainnet() || rewardsCfg?.enabled === false) return;
         const nowMs = Math.max(deps.now(), prev.highWaterNowMs);
+        const season = resolveActiveSeason(nowMs, rewardsCfg?.season);
+        const periodKey =
+          targetQuest.category === 'weekly' ? `${season.id}:${getIsoWeekInfo(nowMs).weekKey}` : season.id;
+        if (prev.seasonId !== season.id || targetQuest.periodKey !== periodKey) return;
         const nextState: RewardsPersistedState = {
           ...prev,
           claimedQuestKeys: { ...prev.claimedQuestKeys, [claimKey]: nowMs },
