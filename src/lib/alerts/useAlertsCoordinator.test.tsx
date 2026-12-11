@@ -14,6 +14,7 @@ import { useWalletStore } from 'lib/store';
 import {
   AlertsApiClient,
   accountRefForPublicKey,
+  hashPushTokenForState,
   resolveAlertsApiUrl,
   type RegisterDeviceParams,
   type RemoteAlertsEligibilityInput
@@ -305,7 +306,8 @@ describe('useAlertsCoordinator', () => {
     useAlertsStore.setState({ hydrated: true });
     const store = useAlertsStore.getState();
     store.setPreferences({ enabled: true, remotePushOptIn: true });
-    mockCachedPushToken = 'apns_snooze_fixture';
+    const pushToken = 'apns_snooze_fixture';
+    mockCachedPushToken = pushToken;
     const scope = buildAlertScopeKey('pk_coord', 'mainnet');
     const eventId = 'watch_snooze_event';
     const ruleId = 'watch_snooze_rule';
@@ -326,7 +328,11 @@ describe('useAlertsCoordinator', () => {
 
       const tappedAt = Date.now();
       await act(async () => {
-        store.setRemoteSyncState({ registrationId: 'reg_snooze_fixture' });
+        const [context] = mockRegisterDevice.mock.calls[0] as [RemoteAlertsEligibilityInput, RegisterDeviceParams];
+        store.setRemoteSyncState({
+          registrationId: 'reg_snooze_fixture',
+          pushTokenHash: hashPushTokenForState(context.platform, pushToken)
+        });
         store.recordInboxItem(scope, {
           id: eventId,
           notificationId: 123,
@@ -357,6 +363,7 @@ describe('useAlertsCoordinator', () => {
         await waitForOsSnoozeClaims();
       });
       expect(mockFetchInbox).toHaveBeenCalledTimes(2);
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
       expect(mockSnoozeRuleOutcome).toHaveBeenCalledTimes(2);
       expect(retryAt).toBeGreaterThan(tappedAt);
       expect(mockSnoozeRuleOutcome).toHaveBeenLastCalledWith(
@@ -1351,11 +1358,7 @@ describe('useAlertsCoordinator', () => {
       expect(ruleStatus()).toBe('active');
       expect(inbox()).toEqual([]);
       expect(sink).not.toHaveBeenCalled();
-      if (priceBasis === 'mid') {
-        expect(mockFetchMetaAndAssetCtxs).not.toHaveBeenCalled();
-      } else {
-        expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalled();
-      }
+      expect(mockFetchMetaAndAssetCtxs.mock.calls.length > 0).toBe(priceBasis !== 'mid');
 
       mockFetchMetaAndAssetCtxs.mockResolvedValue(crossed);
       await act(async () => {

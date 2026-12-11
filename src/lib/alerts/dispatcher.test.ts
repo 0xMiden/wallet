@@ -259,11 +259,7 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
       route: '/alerts?tab=inbox'
     } as const;
     ingestRemoteInboxItem(raw, null, { accountPublicKey: 'pk_1', network: 'mainnet' });
-    ingestRemoteInboxItem(
-      { ...raw, id: 'current-alert' },
-      null,
-      { accountPublicKey: 'pk_2', network: 'testnet' }
-    );
+    ingestRemoteInboxItem({ ...raw, id: 'current-alert' }, null, { accountPublicKey: 'pk_2', network: 'testnet' });
     setAlertsRuntimeContext({ accountPublicKey: 'pk_2', network: 'testnet', locked: true });
 
     await handleAlertNotificationTap({ route: raw.route, alertId: raw.id });
