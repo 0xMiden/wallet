@@ -712,7 +712,47 @@ describe('claim-links lifecycle & transport', () => {
     expect(linkReclaimBytes.length).toBeGreaterThan(0);
   });
 
-  it('bounds history lookups and keeps each client alive until its abandoned read settles', async () => {
+  it('retries a history nullifier read with fresh SDK handles', async () => {
+    const priorMockMode = process.env.MIDEN_USE_MOCK_CLIENT;
+    delete process.env.MIDEN_USE_MOCK_CLIENT;
+    const consumed = new WeakSet<object>();
+    let attempts = 0;
+    const rpc = {
+      free: jest.fn(),
+      getNullifierCommitHeights: jest.fn(async (words: readonly object[]) => {
+        for (const word of words) {
+          if (consumed.has(word)) throw new Error('SDK handle was already consumed');
+          consumed.add(word);
+        }
+        attempts += 1;
+        if (attempts === 1) throw new Error('RPC unavailable');
+        return [{ nullifier: () => ({ toHex: () => '0x02' }), blockNum: () => 25 }];
+      }),
+      getNotesById: jest.fn(async () => [])
+    };
+    mockRpcClientCtor.mockReturnValueOnce(rpc).mockReturnValueOnce(rpc).mockReturnValueOnce(rpc);
+
+    try {
+      const name = getEffectiveNetworkName();
+      const rpcClient = createClaimHistoryRpcClient(name === 'localnet' ? 'local' : name);
+      const statuses = await checkPacketSlotStatuses({
+        slots: [{ noteId: '0x01', nullifierHex: '0x02' }],
+        createdAtBlock: 10,
+        rpcClient
+      });
+
+      expect(statuses.get('0x01')).toEqual(expect.objectContaining({ isSpent: true, spentAtBlock: 25 }));
+      expect(attempts).toBe(2);
+      const calls = rpc.getNullifierCommitHeights.mock.calls;
+      expect(calls[1]?.[0][0]).not.toBe(calls[0]?.[0][0]);
+    } finally {
+      mockRpcClientCtor.mockReset().mockReturnValue({ free: mockRpcFree });
+      if (priorMockMode === undefined) delete process.env.MIDEN_USE_MOCK_CLIENT;
+      else process.env.MIDEN_USE_MOCK_CLIENT = priorMockMode;
+    }
+  });
+
+  it('caps unsettled history reads per endpoint across batches and refreshes until each read settles', async () => {
     const priorMockMode = process.env.MIDEN_USE_MOCK_CLIENT;
     delete process.env.MIDEN_USE_MOCK_CLIENT;
     jest.useFakeTimers();
@@ -721,37 +761,59 @@ describe('claim-links lifecycle & transport', () => {
       const pending = new Promise<[]>(resolve => {
         finish = () => resolve([]);
       });
-      const rpc = { free: jest.fn(), getNullifierCommitHeights: jest.fn(() => pending), getNotesById: jest.fn() };
+      const rpc = {
+        free: jest.fn(),
+        getNullifierCommitHeights: jest.fn(() => pending),
+        getNotesById: jest.fn(async () => [])
+      };
       return { finish, rpc };
     };
-    const first = newAttempt();
-    const retry = newAttempt();
-    mockRpcClientCtor.mockReturnValueOnce(first.rpc).mockReturnValueOnce(retry.rpc);
+    const reads: ReturnType<typeof newAttempt>[] = [];
+    mockRpcClientCtor.mockImplementation(() => {
+      const attempt = newAttempt();
+      reads.push(attempt);
+      return attempt.rpc;
+    });
 
     try {
       const name = getEffectiveNetworkName();
-      const rpcClient = createClaimHistoryRpcClient(name === 'localnet' ? 'local' : name);
-      const statuses = checkPacketSlotStatuses({
-        slots: [{ noteId: '0x01', nullifierHex: '0x02' }],
-        createdAtBlock: 10,
-        rpcClient
-      });
+      const network = name === 'localnet' ? 'local' : name;
+      const rpcClient = createClaimHistoryRpcClient(network);
+      const check = (noteId: string, client = rpcClient) =>
+        checkPacketSlotStatuses({ slots: [{ noteId, nullifierHex: '0x02' }], createdAtBlock: 10, rpcClient: client });
+      const statuses = check('0x01');
       await jest.advanceTimersByTimeAsync(30_001);
       await expect(statuses).resolves.toEqual(new Map());
+      expect(reads).toHaveLength(2);
+      const [first, retry] = reads;
+      if (!first || !retry) throw new Error('both lookup attempts must exist');
       expect(first.rpc.getNullifierCommitHeights).toHaveBeenCalledTimes(1);
       expect(retry.rpc.getNullifierCommitHeights).toHaveBeenCalledTimes(1);
       expect(retry.rpc.getNotesById).not.toHaveBeenCalled();
       expect(first.rpc.free).not.toHaveBeenCalled();
       expect(retry.rpc.free).not.toHaveBeenCalled();
 
+      const nextBatch = check('0x03');
+      const nextRefresh = check('0x04', createClaimHistoryRpcClient(network));
+      await jest.advanceTimersByTimeAsync(30_001);
+      await expect(nextBatch).resolves.toEqual(new Map());
+      await expect(nextRefresh).resolves.toEqual(new Map());
+      expect(reads).toHaveLength(2);
+
       first.finish();
       retry.finish();
       await jest.advanceTimersByTimeAsync(0);
       expect(first.rpc.free).toHaveBeenCalledTimes(1);
       expect(retry.rpc.free).toHaveBeenCalledTimes(1);
+
+      const resumed = check('0x05', createClaimHistoryRpcClient(network));
+      await jest.advanceTimersByTimeAsync(0);
+      expect(reads).toHaveLength(3);
+      reads[2]?.finish();
+      await expect(resumed).resolves.toBeInstanceOf(Map);
     } finally {
-      first.finish();
-      retry.finish();
+      reads.forEach(attempt => attempt.finish());
+      mockRpcClientCtor.mockReset().mockReturnValue({ free: mockRpcFree });
       jest.useRealTimers();
       if (priorMockMode === undefined) delete process.env.MIDEN_USE_MOCK_CLIENT;
       else process.env.MIDEN_USE_MOCK_CLIENT = priorMockMode;
