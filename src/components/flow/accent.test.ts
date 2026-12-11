@@ -1,6 +1,6 @@
 import type { ITransactionType } from 'lib/miden/db/types';
 
-import { accentForTransactionType, FlowAccent } from './accent';
+import { ACCENT_CLASSES, accentForTransactionType, FlowAccent } from './accent';
 
 // Every transaction type, so a type added to ITransactionType without a mapping here fails `yarn ts`.
 const EXPECTED: Record<ITransactionType, FlowAccent> = {
@@ -26,5 +26,22 @@ describe('accentForTransactionType', () => {
 
   it('colours an unknown type in the brand', () => {
     expect(accentForTransactionType(undefined)).toBe('brand');
+  });
+});
+
+describe('ACCENT_CLASSES.perps', () => {
+  it('exposes the perps flow utility classes', () => {
+    expect(ACCENT_CLASSES.perps).toEqual({
+      text: 'text-accent-perps',
+      ink: 'text-accent-perps-ink',
+      bg: 'bg-accent-perps',
+      on: 'text-accent-perps-on',
+      onFill: 'fill-accent-perps-on',
+      border: 'border-accent-perps',
+      tint: 'bg-accent-perps-tint',
+      stroke: 'stroke-accent-perps',
+      rule: 'before:bg-accent-perps/25',
+      cta: 'text-accent-perps-on bg-accent-perps hover:bg-accent-perps/90 disabled:bg-accent-perps/40'
+    });
   });
 });

@@ -309,8 +309,10 @@ describe('background.ts — core service-worker listeners', () => {
     const wep = loadBackground({ target: 'firefox' });
 
     fire(wep.alarms.onAlarm, { name: 'miden-tx-processor' });
+    fire(wep.alarms.onAlarm, { name: 'perps-alerts' });
 
     expect(mockDoSync).not.toHaveBeenCalled();
+    expect(mockPlatformStartup).not.toHaveBeenCalled();
   });
 
   it('sets up the sync manager and transaction processor after start() resolves', async () => {
@@ -366,6 +368,26 @@ describe('background.ts — core service-worker listeners', () => {
     expect(wep.runtime.getURL).toHaveBeenCalledWith('fullpage.html#/history?filter=pending&view=list');
     expect(wep.tabs.create).toHaveBeenCalledWith({
       url: 'chrome-extension://test-id/fullpage.html#/history?filter=pending&view=list'
+    });
+  });
+
+  it('deep-links perps- and predictions- notifications directly to their routes instead of Activity pending tab', () => {
+    const wep = loadBackground({ target: 'firefox' });
+
+    fire(wep.notifications.onClicked, 'perps-health-btc');
+
+    expect(wep.notifications.clear).toHaveBeenCalledWith('perps-health-btc');
+    expect(wep.runtime.getURL).toHaveBeenCalledWith('fullpage.html#/perps');
+    expect(wep.tabs.create).toHaveBeenCalledWith({
+      url: 'chrome-extension://test-id/fullpage.html#/perps'
+    });
+
+    fire(wep.notifications.onClicked, 'predictions-settled-12');
+
+    expect(wep.notifications.clear).toHaveBeenCalledWith('predictions-settled-12');
+    expect(wep.runtime.getURL).toHaveBeenCalledWith('fullpage.html#/predictions');
+    expect(wep.tabs.create).toHaveBeenCalledWith({
+      url: 'chrome-extension://test-id/fullpage.html#/predictions'
     });
   });
 

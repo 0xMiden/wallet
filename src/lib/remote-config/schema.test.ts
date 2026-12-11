@@ -1004,7 +1004,9 @@ describe('values this build does not know', () => {
   it('keeps an Epoch route of any token and its Miden symbol, and leaves out one that lists none', () => {
     const baseSepolia = chains['base-sepolia'];
     const listed = { WETH: { contractAddress: '0x4200000000000000000000000000000000000006', midenSymbol: 'ETH' } };
-    const withEpoch = (tokens: Record<string, { contractAddress: string; midenSymbol?: string }>) => {
+    const withEpoch = (
+      tokens: Record<string, { contractAddress: string; midenSymbol?: string; outputs?: ConfigValue }>
+    ) => {
       const epoch = { depositEnabled: true, withdrawalEnabled: true, tokens };
       return parseBridgeConfig(
         withChains({ ...chains, 'base-sepolia': { ...baseSepolia, bridges: { ...baseSepolia.bridges, epoch } } }),
@@ -1016,6 +1018,11 @@ describe('values this build does not know', () => {
     });
     expect(withEpoch({})).toStrictEqual(published);
     expect(withEpoch({ WETH: { ...listed.WETH, midenSymbol: 'eth' } })).toBeNull();
+    expect(withEpoch({ weth: listed.WETH })).toBeNull();
+    expect(withEpoch({ ...listed, ETH: listed.WETH })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: 'usdc-testnet-output' } })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: [10] } })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: ['usdc-testnet-output', 'usdc-testnet-output'] } })).toBeNull();
   });
 
   it('leaves out a USDCx route that lists no token it knows', () => {
@@ -1715,5 +1722,357 @@ describe('updates.hardBreakpoints', () => {
     ]
   ])('rejects %s', (_label, updates) => {
     expect(parseBridgeConfig(doc({ updates }), 'testnet')).toBeNull();
+  });
+});
+
+describe('perps config section', () => {
+  const validCctp = {
+    chainId: 42161,
+    usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+    tokenMessengerWithFees: '0x1111111111111111111111111111111111111111',
+    cctpForwarder: '0x2222222222222222222222222222222222222222',
+    bridge2: '0x3333333333333333333333333333333333333333',
+    hyperEvmDomain: 19,
+    relay: {
+      baseUrl: 'https://relay.example',
+      executor: '0x4444444444444444444444444444444444444444',
+      calibur: {
+        address: '0x5555555555555555555555555555555555555555',
+        runtimeHash: `0x${'aa'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1'
+      },
+      maxFee: { l1: '5.00', l2: '0.50' }
+    }
+  };
+
+  const validPerps = {
+    apiUrl: 'https://api.hyperliquid.xyz',
+    wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+    isTestnet: false,
+    platforms: { ios: true, android: true, extension: true, desktop: true },
+    maxBuilderFeeBps: 0,
+    maxLeverage: 40,
+    termsVersion: '2026-12-07',
+    funding: {
+      cctp: validCctp,
+      nearIntents: {
+        serviceUrl: 'https://1click.chaindefuser.com/v0',
+        spotUsdcTokenId: '0x6d1e7cde53ba9467b783cb7c530ce054',
+        midenAssets: {
+          usdcx: { assetId: 'miden:usdc', faucetId: `0x${'ab'.repeat(15)}`, decimals: 6 }
+        },
+        chains: {
+          hypercore: {
+            name: 'HyperCore',
+            addressKind: 'evm',
+            tokens: { USDC: { assetId: 'nep141:hypercore-usdc', decimals: 6, miden: ['usdcx'] } }
+          }
+        }
+      }
+    }
+  };
+
+  it.each([
+    ['omitted funding', {}],
+    ['empty funding', { funding: {} }]
+  ])('applies Perps defaults with %s', (_label, overrides) => {
+    const { apiUrl, wsBaseUrl, termsVersion } = validPerps;
+    const parsed = parseBridgeConfig(
+      doc({
+        features: { earn: true, perps: true },
+        perps: { apiUrl, wsBaseUrl, termsVersion, ...overrides }
+      }),
+      'testnet'
+    );
+
+    expect(parsed?.perps).toEqual({
+      apiUrl,
+      wsBaseUrl,
+      termsVersion,
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      maxLeverage: 40
+    });
+  });
+
+  it('keeps older NEAR-only Perps configuration without a Spot USDC token ID', () => {
+    const { serviceUrl, chains, midenAssets } = validPerps.funding.nearIntents;
+    const parsed = parseBridgeConfig(
+      doc({
+        network: 'mainnet',
+        features: { earn: true, perps: true },
+        perps: { ...validPerps, funding: { nearIntents: { serviceUrl, chains, midenAssets } } }
+      }),
+      'mainnet'
+    );
+
+    expect(parsed?.perps?.funding).toEqual({
+      nearIntents: {
+        serviceUrl,
+        chains: [expect.objectContaining({ id: 'hypercore' })],
+        midenAssets: [{ id: 'usdcx', ...midenAssets.usdcx }]
+      }
+    });
+  });
+
+  it('reads the configured Perps builder fee and address', () => {
+    const builderAddress = '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const parsed = parseBridgeConfig(
+      doc({
+        features: { earn: true, perps: true },
+        perps: { ...validPerps, maxBuilderFeeBps: 100, builderAddress }
+      }),
+      'testnet'
+    );
+
+    expect(parsed?.perps).toMatchObject({ maxBuilderFeeBps: 100, builderAddress: builderAddress.toLowerCase() });
+  });
+
+  it.each([
+    ['leverage below the minimum', { maxLeverage: 0 }],
+    ['leverage above the maximum', { maxLeverage: 101 }],
+    ['a builder fee above the maximum', { maxBuilderFeeBps: 101, builderAddress: validCctp.bridge2 }],
+    ['a nonpositive CCTP chain ID', { funding: { cctp: { ...validCctp, chainId: 0 } } }],
+    ['a WebSocket endpoint given as a number', { wsBaseUrl: 123 }],
+    ['a malformed WebSocket endpoint', { wsBaseUrl: 'not a URL' }]
+  ])('rejects %s in the Perps section', (_label, overrides) => {
+    expect(
+      parseBridgeConfig(
+        doc({ features: { earn: true, perps: true }, perps: { ...validPerps, ...overrides } }),
+        'testnet'
+      )
+    ).toBeNull();
+  });
+
+  it('parses a complete Perps section on mainnet including isolated funding.nearIntents and retains it when features.perps is false (Close-Only)', () => {
+    const active = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, perps: true }, perps: validPerps }),
+      'mainnet'
+    );
+    expect(active?.features.perps).toBe(true);
+    expect(active?.perps?.apiUrl).toBe('https://api.hyperliquid.xyz');
+    expect(active?.perps?.wsBaseUrl).toBe('wss://api.hyperliquid.xyz/ws');
+    expect(active?.perps?.funding?.nearIntents?.chains[0]?.id).toBe('hypercore');
+    expect(active?.nearIntents).toBeUndefined();
+
+    const killSwitched = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, perps: false }, perps: validPerps }),
+      'mainnet'
+    );
+    expect(killSwitched?.features.perps).toBe(false);
+    expect(killSwitched?.perps?.apiUrl).toBe('https://api.hyperliquid.xyz');
+    expect(killSwitched?.perps?.funding?.cctp?.chainId).toBe(42161);
+  });
+
+  it('drops perps.funding.nearIntents on non-mainnet unless local E2E gate is enabled', () => {
+    const parsedTestnet = parseBridgeConfig(
+      doc({ features: { earn: true, perps: true }, perps: validPerps }),
+      'testnet'
+    );
+    expect(parsedTestnet?.perps?.funding?.nearIntents).toBeUndefined();
+    expect(parsedTestnet?.perps?.funding?.cctp?.chainId).toBe(42161);
+
+    const parsedLocalE2e = parseBridgeConfig(
+      doc({
+        features: { earn: true, perps: true },
+        perps: {
+          ...validPerps,
+          apiUrl: 'http://127.0.0.1:8560',
+          wsBaseUrl: 'ws://127.0.0.1:8560/ws',
+          funding: {
+            ...validPerps.funding,
+            nearIntents: { ...validPerps.funding.nearIntents, serviceUrl: 'http://127.0.0.1:8550' }
+          }
+        }
+      }),
+      'testnet',
+      { allowLocalHttp: true, allowOneClickLocalE2E: true }
+    );
+    expect(parsedLocalE2e?.perps?.funding?.nearIntents?.serviceUrl).toBe('http://127.0.0.1:8550');
+  });
+
+  it('rejects missing perps when enabled, insecure ws:, or non-zero builder fee without builderAddress', () => {
+    expect(parseBridgeConfig(doc({ features: { earn: true, perps: true } }), 'testnet')).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({
+          features: { earn: true, perps: true },
+          perps: { ...validPerps, wsBaseUrl: 'ws://api.hyperliquid.xyz/ws' }
+        }),
+        'testnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({
+          features: { earn: true, perps: true },
+          perps: { ...validPerps, maxBuilderFeeBps: 10 }
+        }),
+        'testnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({
+          network: 'mainnet',
+          features: { earn: true, perps: true },
+          perps: {
+            ...validPerps,
+            funding: {
+              ...validPerps.funding,
+              nearIntents: {
+                ...validPerps.funding.nearIntents,
+                spotUsdcTokenId: 'invalid-token-id'
+              }
+            }
+          }
+        }),
+        'mainnet'
+      )
+    ).toBeNull();
+  });
+});
+
+describe('predictions config section', () => {
+  const validCctp = {
+    chainId: 42161,
+    usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+    tokenMessengerWithFees: '0x1111111111111111111111111111111111111111',
+    cctpForwarder: '0x2222222222222222222222222222222222222222',
+    bridge2: '0x3333333333333333333333333333333333333333',
+    hyperEvmDomain: 19
+  };
+
+  const validPredictions = {
+    venue: 'hyperliquid-hip4',
+    apiUrl: 'https://api.hyperliquid.xyz',
+    wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+    isTestnet: false,
+    platforms: { ios: true, android: true, extension: true, desktop: true },
+    maxBuilderFeeBps: 0,
+    minOrderNotionalUsd: 10,
+    termsVersion: '2026-12-08',
+    funding: {
+      cctp: validCctp,
+      nearIntents: {
+        serviceUrl: 'https://1click.chaindefuser.com/v0',
+        spotUsdcTokenId: '0x6D1E7CDE53BA9467B783CB7C530CE054',
+        midenAssets: {
+          usdcx: { assetId: 'miden:usdc', faucetId: `0x${'ab'.repeat(15)}`, decimals: 6 }
+        },
+        chains: {
+          hypercore: {
+            name: 'HyperCore',
+            addressKind: 'evm',
+            tokens: { USDC: { assetId: 'nep141:hypercore-usdc', decimals: 6, miden: ['usdcx'] } }
+          }
+        }
+      }
+    }
+  };
+
+  it('parses a complete Predictions section, normalizes spotUsdcTokenId to lowercase, and retains when disabled (Close-Only)', () => {
+    const active = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions: validPredictions }),
+      'mainnet'
+    );
+    expect(active?.features.predictions).toBe(true);
+    expect(active?.predictions?.venue).toBe('hyperliquid-hip4');
+    expect(active?.predictions?.minOrderNotionalUsd).toBe(10);
+    expect(active?.predictions?.funding?.nearIntents?.spotUsdcTokenId).toBe('0x6d1e7cde53ba9467b783cb7c530ce054');
+
+    const killSwitched = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, predictions: false }, predictions: validPredictions }),
+      'mainnet'
+    );
+    expect(killSwitched?.features.predictions).toBe(false);
+    expect(killSwitched?.predictions?.apiUrl).toBe('https://api.hyperliquid.xyz');
+  });
+
+  it('rejects missing spotUsdcTokenId on predictions.funding.nearIntents, out-of-bounds minOrderNotionalUsd, or unknown venue', () => {
+    const missingSpotToken = {
+      ...validPredictions,
+      funding: {
+        ...validPredictions.funding,
+        nearIntents: {
+          serviceUrl: 'https://1click.chaindefuser.com/v0',
+          midenAssets: validPredictions.funding.nearIntents.midenAssets,
+          chains: validPredictions.funding.nearIntents.chains
+        }
+      }
+    };
+    expect(
+      parseBridgeConfig(
+        doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions: missingSpotToken }),
+        'mainnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({
+          features: { earn: true, predictions: true },
+          predictions: { ...validPredictions, minOrderNotionalUsd: 0.5 }
+        }),
+        'testnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({ features: { earn: true, predictions: true }, predictions: { ...validPredictions, venue: 'unknown' } }),
+        'testnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({ features: { earn: true, predictions: true }, predictions: { ...validPredictions, venue: 'polymarket' } }),
+        'testnet'
+      )
+    ).toBeNull();
+  });
+
+  it('defaults omitted Predictions options while honoring an explicit platform switch', () => {
+    const predictions = {
+      apiUrl: validPredictions.apiUrl,
+      wsBaseUrl: validPredictions.wsBaseUrl,
+      isTestnet: false,
+      maxBuilderFeeBps: 0,
+      termsVersion: validPredictions.termsVersion,
+      platforms: { ios: false }
+    };
+    const parsed = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions }),
+      'mainnet'
+    );
+    expect(parsed?.predictions).toEqual({
+      ...predictions,
+      venue: 'hyperliquid-hip4',
+      minOrderNotionalUsd: 10,
+      platforms: { ios: false, android: true, extension: true, desktop: true }
+    });
+  });
+
+  it.each([1, 1000])('preserves the %s USD Predictions limit with CCTP as the only funding rail', min => {
+    const parsed = parseBridgeConfig(
+      doc({
+        network: 'mainnet',
+        features: { earn: true, predictions: true },
+        predictions: { ...validPredictions, minOrderNotionalUsd: min, funding: { cctp: validCctp } }
+      }),
+      'mainnet'
+    );
+    expect(parsed?.predictions?.minOrderNotionalUsd).toBe(min);
+    expect(parsed?.predictions?.funding).toEqual({ cctp: validCctp });
+  });
+
+  it('requires a Predictions section only when the feature is enabled', () => {
+    expect(
+      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: true } }), 'mainnet')
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: false } }), 'mainnet')?.features
+        .predictions
+    ).toBe(false);
   });
 });

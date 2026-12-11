@@ -13,6 +13,7 @@ import { useAccount } from 'lib/miden/front';
 import { getMidenClient, withWasmClientLock } from 'lib/miden/sdk/miden-client';
 import { resolvePublicKeyCommitments } from 'lib/miden/sdk/resolve-public-key-commitments';
 import { isExtension } from 'lib/platform';
+import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { useDepositModeSetting } from 'lib/settings/deposit-mode';
 import { setShowFullscreenButton, useShowFullscreenButton } from 'lib/settings/fullscreen-button';
 import { setNominalUnquotedPriceSetting, useNominalUnquotedPrice } from 'lib/settings/nominal-price';
@@ -33,6 +34,7 @@ const AdvancedSettings: FC = () => {
   // A device display preference (lib/settings/deposit-mode). The remote config decides whether the row shows.
   const depositModeSetting = useDepositModeSetting();
   const depositWithoutWallet = depositModeSetting.mode === 'deposit-address';
+  const { recoveryAvailable: predictionsRecoveryAvailable } = usePredictionsAvailability({ load: false });
 
   const fetchPublicKey = useCallback(async () => {
     // Wrap WASM client operations in a lock to prevent concurrent access
@@ -102,6 +104,20 @@ const AdvancedSettings: FC = () => {
             chevron
             data-testid="advanced-recover-locked-funds"
           />
+          <ListRow
+            title={t('perpsRecoveryLinkTitle')}
+            onClick={() => navigate('/perps/recovery')}
+            chevron
+            data-testid="advanced-perps-recovery"
+          />
+          {predictionsRecoveryAvailable && (
+            <ListRow
+              title={t('predictionsRecoveryLinkTitle')}
+              onClick={() => navigate('/predictions/recovery')}
+              chevron
+              data-testid="advanced-predictions-recovery"
+            />
+          )}
         </ListGroup>
       </SubPageSection>
 

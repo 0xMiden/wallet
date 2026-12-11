@@ -12349,5 +12349,2437 @@
   "depositFlowDepositAgain": {
     "message": "Depositar de nuevo",
     "englishSource": "Deposit again"
+  },
+  "authReasonPerpsWithdraw": {
+    "message": "Confirmar retiro de Perpetuos",
+    "englishSource": "Confirm Perpetuals withdrawal"
+  },
+  "authReasonPerpsSpotSend": {
+    "message": "Confirmar transferencia spot de Perpetuos",
+    "englishSource": "Confirm Perpetuals spot transfer"
+  },
+  "perps": {
+    "message": "Perps",
+    "englishSource": "Perps"
+  },
+  "perpsPositionsCount": {
+    "message": "$count$ abiertas",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenPerps": {
+    "message": "Abrir Perpetuos",
+    "englishSource": "Open Perpetuals"
+  },
+  "perpsOnboardingTitle": {
+    "message": "Operar Perpetuos",
+    "englishSource": "Trade Perpetuals"
+  },
+  "perpsOnboardingSubtitle": {
+    "message": "Hasta $maxLeverage$x de apalancamiento en más de 100 mercados con Hyperliquid L1.",
+    "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
+    "placeholders": {
+      "maxleverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOnboardingShieldedTitle": {
+    "message": "Fondeo protegido y dirección desvinculada",
+    "englishSource": "Shielded funding & unlinkable trading address"
+  },
+  "perpsOnboardingShieldedBody": {
+    "message": "Fondea desde Miden con USDCx protegido a una dirección de trading aislada de tu identidad en Miden.",
+    "englishSource": "Fund from Miden with shielded USDCx into a dedicated trading address isolated from your Miden identity."
+  },
+  "perpsOnboardingActivationTitle": {
+    "message": "Tarifa única de activación de 1,00 $ USDC",
+    "englishSource": "One-time $1.00 USDC activation fee"
+  },
+  "perpsOnboardingActivationBody": {
+    "message": "HyperCore cobra 1,00 $ USDC una sola vez la primera vez que una dirección recibe margen.",
+    "englishSource": "HyperCore deducts a one-time $1.00 USDC fee the first time each trading address receives margin."
+  },
+  "perpsOnboardingRiskTitle": {
+    "message": "Riesgo de alto apalancamiento",
+    "englishSource": "High leverage risk"
+  },
+  "perpsOnboardingRiskBody": {
+    "message": "Las posiciones apalancadas pueden liquidarse rápidamente si el mercado se mueve en tu contra.",
+    "englishSource": "Leveraged positions can be liquidated rapidly if the market moves against your margin."
+  },
+  "perpsOnboardingAcceptLabel": {
+    "message": "Entiendo los riesgos y la tarifa de 1,00 $ por cada nueva dirección de trading.",
+    "englishSource": "I understand the risks and the $1.00 activation fee per new trading address."
+  },
+  "perpsOnboardingContinue": {
+    "message": "Comenzar a operar",
+    "englishSource": "Start Trading"
+  },
+  "perpsCloseOnlyTitle": {
+    "message": "Modo Solo Cierre",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "perpsCloseOnlyBody": {
+    "message": "Las nuevas operaciones y depósitos están pausados. Puedes cancelar órdenes, cerrar posiciones y retirar fondos.",
+    "englishSource": "New trades and deposits are paused in your region or by configuration. You can cancel open orders, close positions, and withdraw funds."
+  },
+  "perpsTotalEquity": {
+    "message": "Capital total",
+    "englishSource": "Total Equity"
+  },
+  "perpsMarginUsed": {
+    "message": "Margen usado",
+    "englishSource": "Margin Used"
+  },
+  "perpsWithdrawable": {
+    "message": "Retirable",
+    "englishSource": "Withdrawable"
+  },
+  "perpsSpotUsdc": {
+    "message": "USDC Spot",
+    "englishSource": "Spot USDC"
+  },
+  "perpsDeposit": {
+    "message": "Depositar",
+    "englishSource": "Deposit"
+  },
+  "perpsWithdraw": {
+    "message": "Retirar",
+    "englishSource": "Withdraw"
+  },
+  "perpsHistory": {
+    "message": "Historial",
+    "englishSource": "History"
+  },
+  "perpsOpenPositions": {
+    "message": "Posiciones abiertas",
+    "englishSource": "Open Positions"
+  },
+  "perpsOpenOrders": {
+    "message": "Órdenes abiertas",
+    "englishSource": "Open Orders"
+  },
+  "perpsOpenOrdersCount": {
+    "message": "$count$ órdenes abiertas",
+    "englishSource": "$count$ Open Orders",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoOpenOrders": {
+    "message": "Sin órdenes abiertas",
+    "englishSource": "No open orders"
+  },
+  "perpsCancelOrder": {
+    "message": "Cancelar",
+    "englishSource": "Cancel"
+  },
+  "perpsCancelOrderFailed": {
+    "message": "No se pudo cancelar la orden",
+    "englishSource": "Could not cancel order"
+  },
+  "perpsReduceOnlyTag": {
+    "message": "Solo reducir",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsMarkets": {
+    "message": "Mercados",
+    "englishSource": "Markets"
+  },
+  "perpsMarketFilterAll": {
+    "message": "Todos",
+    "englishSource": "All"
+  },
+  "perpsMarketFilterVolume": {
+    "message": "Volumen",
+    "englishSource": "Volume"
+  },
+  "perpsMarketFilterFunding": {
+    "message": "Funding",
+    "englishSource": "Funding"
+  },
+  "perpsSearchMarkets": {
+    "message": "Buscar mercados",
+    "englishSource": "Search markets"
+  },
+  "perpsNoMarketsMatch": {
+    "message": "Ningún mercado coincide con la búsqueda.",
+    "englishSource": "No markets match your search."
+  },
+  "perpsStaleFeedBanner": {
+    "message": "El precio en vivo está desactualizado. Nuevas aperturas pausadas.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
+  },
+  "perpsLong": {
+    "message": "Long",
+    "englishSource": "Long"
+  },
+  "perpsShort": {
+    "message": "Short",
+    "englishSource": "Short"
+  },
+  "perpsDistanceToLiq": {
+    "message": "$pct$% a liq.",
+    "englishSource": "$pct$% to liq",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoLiqRisk": {
+    "message": "Sin riesgo liq.",
+    "englishSource": "No liq risk"
+  },
+  "perpsHealthAriaLabel": {
+    "message": "Salud de liquidación de la posición",
+    "englishSource": "Position liquidation health"
+  },
+  "perpsSettingsTitle": {
+    "message": "Ajustes de Perps",
+    "englishSource": "Perps Settings"
+  },
+  "perpsSettingsButton": {
+    "message": "Ajustes de Perps",
+    "englishSource": "Perps settings"
+  },
+  "perpsProModeLabel": {
+    "message": "Modo Pro",
+    "englishSource": "Pro Mode"
+  },
+  "perpsProModeDescription": {
+    "message": "Mostrar velas, libro de órdenes L2, órdenes limit/stop y TIF.",
+    "englishSource": "Show candlesticks, L2 order book, limit/stop orders, and TIF controls."
+  },
+  "perpsSlippageLabel": {
+    "message": "Deslizamiento máximo",
+    "englishSource": "Default Max Slippage"
+  },
+  "perpsBuilderFeeLabel": {
+    "message": "Tarifa Builder de wallet",
+    "englishSource": "Wallet Builder Fee"
+  },
+  "perpsBuilderFeeValue": {
+    "message": "$bps$ bps",
+    "englishSource": "$bps$ bps",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryLinkTitle": {
+    "message": "Recuperar direcciones",
+    "englishSource": "Address Recovery"
+  },
+  "perpsRecoveryLinkSubtitle": {
+    "message": "Escanea direcciones deterministas en busca de fondos.",
+    "englishSource": "Scan deterministic trading addresses for existing funds."
+  },
+  "perpsTradingAddressTitle": {
+    "message": "Direcciones de trading",
+    "englishSource": "Trading Addresses"
+  },
+  "perpsSwitchAddressLabel": {
+    "message": "Cambiar dirección de trading",
+    "englishSource": "Switch trading address"
+  },
+  "perpsDefaultAddressName": {
+    "message": "Dirección de trading #$num$",
+    "englishSource": "Trading Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsActivatedBadge": {
+    "message": "Activa · 0 $ tarifa",
+    "englishSource": "Activated · $0 fee"
+  },
+  "perpsUnactivatedBadge": {
+    "message": "Nueva · 1 $ init",
+    "englishSource": "New · $1 init fee"
+  },
+  "perpsRenameAddress": {
+    "message": "Renombrar",
+    "englishSource": "Rename"
+  },
+  "perpsSaveAlias": {
+    "message": "Guardar",
+    "englishSource": "Save"
+  },
+  "perpsAliasPlaceholder": {
+    "message": "Alias de dirección",
+    "englishSource": "Address nickname"
+  },
+  "perpsCreateAddress": {
+    "message": "Crear nueva dirección",
+    "englishSource": "Create New Address"
+  },
+  "perpsCreateAddressCapReached": {
+    "message": "Ya tienes 5 direcciones seguidas sin fondos. Fondea una antes.",
+    "englishSource": "You already have 5 consecutive unfunded addresses. Fund one before creating more."
+  },
+  "perpsCreateWarningTitle": {
+    "message": "Tarifa de activación HyperCore de 1,00 $",
+    "englishSource": "HyperCore $1.00 Activation Fee"
+  },
+  "perpsCreateWarningBody": {
+    "message": "Una nueva dirección aísla tus posiciones en cadena, pero HyperCore cobra 1,00 $ USDC en su primer depósito. Las ya activadas tienen 0 $ de tarifa inicial.",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
+  },
+  "perpsCreateWarningConfirm": {
+    "message": "Crear (1,00 $ en 1er depósito)",
+    "englishSource": "Create ($1.00 first deposit)"
+  },
+  "perpsCancel": {
+    "message": "Cancelar",
+    "englishSource": "Cancel"
+  },
+  "perpsStatusLiquidated": {
+    "message": "Liquidada",
+    "englishSource": "Liquidated"
+  },
+  "perpsStatusRejected": {
+    "message": "Rechazada",
+    "englishSource": "Rejected"
+  },
+  "perpsStatusTriggered": {
+    "message": "Activada",
+    "englishSource": "Triggered"
+  },
+  "perpsFundingQuoteFailed": {
+    "message": "No se pudo cotizar el fondeo. Reintenta.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "perpsFundingSubmitFailed": {
+    "message": "No se pudo enviar la transferencia.",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "perpsOrderSubmitFailed": {
+    "message": "No se pudo enviar la orden. Verifica tu margen.",
+    "englishSource": "Could not submit order. Check margin and try again."
+  },
+  "perpsOrderValidationError": {
+    "message": "Revisa los parámetros antes de enviar.",
+    "englishSource": "Check your order parameters before submitting."
+  },
+  "perpsPositionActionFailed": {
+    "message": "No se pudo actualizar la posición.",
+    "englishSource": "Could not update position. Try again."
+  },
+  "perpsRecoveryFailed": {
+    "message": "Falló el escaneo de direcciones.",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "perpsWithdrawFailed": {
+    "message": "Falló el retiro. Reintenta.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "perpsErrorInvalidTakeProfit": {
+    "message": "Take Profit debe ser un precio positivo.",
+    "englishSource": "Take Profit must be a positive price."
+  },
+  "perpsErrorTpAboveEntryRequired": {
+    "message": "Take Profit debe superar la entrada en Long.",
+    "englishSource": "Take Profit must be above entry price for a Long."
+  },
+  "perpsErrorTpBelowEntryRequired": {
+    "message": "Take Profit debe ser inferior a la entrada en Short.",
+    "englishSource": "Take Profit must be below entry price for a Short."
+  },
+  "perpsErrorInvalidStopLoss": {
+    "message": "Stop Loss debe ser un precio positivo.",
+    "englishSource": "Stop Loss must be a positive price."
+  },
+  "perpsErrorSlBelowEntryRequired": {
+    "message": "Stop Loss debe ser inferior a la entrada en Long.",
+    "englishSource": "Stop Loss must be below entry price for a Long."
+  },
+  "perpsErrorSlAboveEntryRequired": {
+    "message": "Stop Loss debe superar la entrada en Short.",
+    "englishSource": "Stop Loss must be above entry price for a Short."
+  },
+  "perpsErrorSlPastLiquidation": {
+    "message": "Aviso: Stop Loss supera tu precio de liquidación estimado y podría no ejecutarse a tiempo.",
+    "englishSource": "Warning: Stop Loss is past your estimated liquidation price and may not trigger before liquidation."
+  },
+  "perpsMarketTitle": {
+    "message": "$coin$-USD",
+    "englishSource": "$coin$-USD",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarkPrice": {
+    "message": "Marca",
+    "englishSource": "Mark"
+  },
+  "perps24hChange": {
+    "message": "Cambio 24h",
+    "englishSource": "24h Change"
+  },
+  "perpsFundingRate": {
+    "message": "Funding / h",
+    "englishSource": "Funding / hr"
+  },
+  "perpsOpenInterest": {
+    "message": "Interés abierto",
+    "englishSource": "Open Interest"
+  },
+  "perpsChartTab": {
+    "message": "Gráfico",
+    "englishSource": "Chart"
+  },
+  "perpsOrderBookTab": {
+    "message": "Libro L2",
+    "englishSource": "Order Book"
+  },
+  "perpsPriceColumn": {
+    "message": "Precio",
+    "englishSource": "Price"
+  },
+  "perpsSizeColumn": {
+    "message": "Tamaño",
+    "englishSource": "Size"
+  },
+  "perpsSpreadLabel": {
+    "message": "Spread",
+    "englishSource": "Spread"
+  },
+  "perpsOrderBookEmpty": {
+    "message": "Sin profundidad en el libro.",
+    "englishSource": "No order book depth available."
+  },
+  "perpsChartEmpty": {
+    "message": "Sin historial de precios.",
+    "englishSource": "No price history available."
+  },
+  "perpsChartLoading": {
+    "message": "Cargando gráfico…",
+    "englishSource": "Loading chart…"
+  },
+  "perpsEntryLineLabel": {
+    "message": "Entrada",
+    "englishSource": "Entry"
+  },
+  "perpsLiqLineLabel": {
+    "message": "Liq",
+    "englishSource": "Liq"
+  },
+  "perpsOpenLongCta": {
+    "message": "Long $coin$",
+    "englishSource": "Long $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenShortCta": {
+    "message": "Short $coin$",
+    "englishSource": "Short $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsIntervalLabel": {
+    "message": "Intervalo del gráfico",
+    "englishSource": "Chart interval"
+  },
+  "perpsInterval15m": {
+    "message": "15m",
+    "englishSource": "15m"
+  },
+  "perpsInterval1h": {
+    "message": "1h",
+    "englishSource": "1h"
+  },
+  "perpsInterval4h": {
+    "message": "4h",
+    "englishSource": "4h"
+  },
+  "perpsInterval1d": {
+    "message": "1d",
+    "englishSource": "1d"
+  },
+  "perpsTradeTitle": {
+    "message": "Operar $coin$",
+    "englishSource": "Trade $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOrderTypeMarket": {
+    "message": "Mercado",
+    "englishSource": "Market"
+  },
+  "perpsOrderTypeLimit": {
+    "message": "Límite",
+    "englishSource": "Limit"
+  },
+  "perpsOrderTypeStopMarket": {
+    "message": "Stop Mkt",
+    "englishSource": "Stop Mkt"
+  },
+  "perpsOrderTypeStopLimit": {
+    "message": "Stop Lmt",
+    "englishSource": "Stop Lmt"
+  },
+  "perpsMarginCross": {
+    "message": "Cruzado",
+    "englishSource": "Cross"
+  },
+  "perpsMarginIsolated": {
+    "message": "Aislado",
+    "englishSource": "Isolated"
+  },
+  "perpsOnlyIsolatedNotice": {
+    "message": "Este mercado solo admite margen Aislado.",
+    "englishSource": "This market supports Isolated margin only."
+  },
+  "perpsLeverageLabel": {
+    "message": "Apalancamiento",
+    "englishSource": "Leverage"
+  },
+  "perpsLimitPriceLabel": {
+    "message": "Precio límite",
+    "englishSource": "Limit price"
+  },
+  "perpsTriggerPriceLabel": {
+    "message": "Precio trigger",
+    "englishSource": "Trigger price"
+  },
+  "perpsSizeLabel": {
+    "message": "Tamaño ($coin$)",
+    "englishSource": "Size ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSizePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsTifLabel": {
+    "message": "Vigencia (TIF)",
+    "englishSource": "Time in force"
+  },
+  "perpsTifGtc": {
+    "message": "GTC",
+    "englishSource": "GTC"
+  },
+  "perpsTifIoc": {
+    "message": "IOC",
+    "englishSource": "IOC"
+  },
+  "perpsTifAlo": {
+    "message": "ALO",
+    "englishSource": "ALO"
+  },
+  "perpsReduceOnlyLabel": {
+    "message": "Solo reducir",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsTpLabel": {
+    "message": "Take Profit (opcional)",
+    "englishSource": "Take Profit (optional)"
+  },
+  "perpsSlLabel": {
+    "message": "Stop Loss (opcional)",
+    "englishSource": "Stop Loss (optional)"
+  },
+  "perpsPricePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsAvailableMargin": {
+    "message": "Disponible: $amount$",
+    "englishSource": "Available: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMinNotionalError": {
+    "message": "El nocional mínimo es $min$ USDC.",
+    "englishSource": "Minimum order notional is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsInsufficientMarginTitle": {
+    "message": "Margen insuficiente",
+    "englishSource": "Not enough margin"
+  },
+  "perpsInsufficientMarginBody": {
+    "message": "Esta orden requiere $required$ USDC de margen.",
+    "englishSource": "This order requires $required$ USDC in margin.",
+    "placeholders": {
+      "required": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsQuickFundCta": {
+    "message": "Fondear desde Miden",
+    "englishSource": "Fund from Miden"
+  },
+  "perpsUnactivatedFeeNotice": {
+    "message": "El primer depósito a esta dirección descuenta 1,00 $ USDC de activación en HyperCore.",
+    "englishSource": "First deposit to this trading address deducts a $1.00 USDC HyperCore activation fee."
+  },
+  "perpsUnactivatedActivationShort": {
+    "message": "Incluye -1,00 $ de activación",
+    "englishSource": "Includes -$1.00 activation fee"
+  },
+  "perpsOneWayPreviewLabel": {
+    "message": "Posición neta tras ejecución",
+    "englishSource": "Net position after fill"
+  },
+  "perpsOneWayEffectOpen": {
+    "message": "Abre $side$ $size$ $coin$",
+    "englishSource": "Opens $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectIncrease": {
+    "message": "Aumenta $side$ a $size$ $coin$",
+    "englishSource": "Increases $side$ to $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectReduce": {
+    "message": "Reduce posición a $size$ $coin$",
+    "englishSource": "Reduces position to $size$ $coin$",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
+  },
+  "perpsOneWayEffectClose": {
+    "message": "Cierra posición por completo",
+    "englishSource": "Closes position completely"
+  },
+  "perpsOneWayEffectFlip": {
+    "message": "Invierte a $side$ $size$ $coin$",
+    "englishSource": "Flips to $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsEstEntry": {
+    "message": "Entrada est.",
+    "englishSource": "Est. Entry"
+  },
+  "perpsEstLiqPrice": {
+    "message": "Liq. est.",
+    "englishSource": "Est. Liq"
+  },
+  "perpsReqMargin": {
+    "message": "Margen req.",
+    "englishSource": "Req. Margin"
+  },
+  "perpsEstFee": {
+    "message": "Tarifa est.",
+    "englishSource": "Est. Fee"
+  },
+  "perpsSwipeLong": {
+    "message": "Desliza para Long",
+    "englishSource": "Swipe to Long"
+  },
+  "perpsSwipeShort": {
+    "message": "Desliza para Short",
+    "englishSource": "Swipe to Short"
+  },
+  "perpsSwipeSubmitting": {
+    "message": "Enviando orden…",
+    "englishSource": "Submitting order…"
+  },
+  "perpsStaleOpenBlocked": {
+    "message": "Precio desactualizado. Nuevas aperturas pausadas; Solo reducir sigue activo.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
+  },
+  "perpsOrderPlaced": {
+    "message": "Orden enviada",
+    "englishSource": "Order submitted"
+  },
+  "perpsQuickFundTitle": {
+    "message": "Fondear dirección",
+    "englishSource": "Fund Trading Address"
+  },
+  "perpsFundingRailNear": {
+    "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
+    "englishSource": "Miden USDCx -> HyperCore (NEAR 1Click)"
+  },
+  "perpsFundingRailCctp": {
+    "message": "Miden USDCx -> Arbitrum (Circle CCTP)",
+    "englishSource": "Miden USDCx -> Arbitrum (Circle CCTP)"
+  },
+  "perpsFundingRailUnavailable": {
+    "message": "No hay ruta de fondeo configurada.",
+    "englishSource": "No funding route is currently configured."
+  },
+  "perpsFundingAmountLabel": {
+    "message": "Monto (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "perpsFundingFeeRow": {
+    "message": "Tarifa de puente",
+    "englishSource": "Bridge fee"
+  },
+  "perpsFundingInitFeeRow": {
+    "message": "Tarifa de activación HyperCore",
+    "englishSource": "HyperCore activation fee"
+  },
+  "perpsFundingNetRow": {
+    "message": "Margen neto estimado",
+    "englishSource": "Estimated trading margin"
+  },
+  "perpsFundingEtaRow": {
+    "message": "Llegada estimada",
+    "englishSource": "Estimated arrival"
+  },
+  "perpsFundingEtaSeconds": {
+    "message": "~$seconds$s",
+    "englishSource": "~$seconds$s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingConfirmCta": {
+    "message": "Depositar $amount$ USDC",
+    "englishSource": "Deposit $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingGoFullDeposit": {
+    "message": "Abrir pantalla de Depósito",
+    "englishSource": "Open full Deposit screen"
+  },
+  "perpsPositionTitle": {
+    "message": "Posición $coin$",
+    "englishSource": "$coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsPositionSizeLabel": {
+    "message": "Tamaño",
+    "englishSource": "Size"
+  },
+  "perpsEntryPriceLabel": {
+    "message": "Precio de entrada",
+    "englishSource": "Entry price"
+  },
+  "perpsUnrealizedPnlLabel": {
+    "message": "PnL no realizado",
+    "englishSource": "Unrealized PnL"
+  },
+  "perpsMarginLabel": {
+    "message": "Margen",
+    "englishSource": "Margin"
+  },
+  "perpsFundingSinceOpen": {
+    "message": "Funding acumulado",
+    "englishSource": "Funding since open"
+  },
+  "perpsSharePnlCta": {
+    "message": "Compartir PnL",
+    "englishSource": "Share PnL"
+  },
+  "perpsClosePositionCta": {
+    "message": "Cerrar posición",
+    "englishSource": "Close Position"
+  },
+  "perpsReversePositionCta": {
+    "message": "Invertir",
+    "englishSource": "Reverse"
+  },
+  "perpsEditTpSlCta": {
+    "message": "TP / SL",
+    "englishSource": "TP / SL"
+  },
+  "perpsAddRemoveMarginCta": {
+    "message": "Margen",
+    "englishSource": "Margin"
+  },
+  "perpsPositionNotFound": {
+    "message": "Sin posición activa en $coin$.",
+    "englishSource": "No active position for $coin$.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseDrawerTitle": {
+    "message": "Cerrar $coin$",
+    "englishSource": "Close $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseConfirmCta": {
+    "message": "Cerrar $pct$% ($size$ $coin$)",
+    "englishSource": "Close $pct$% ($size$ $coin$)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsMarginDrawerTitle": {
+    "message": "Ajustar margen ($coin$)",
+    "englishSource": "Adjust Margin ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarginAddTab": {
+    "message": "Añadir",
+    "englishSource": "Add"
+  },
+  "perpsMarginRemoveTab": {
+    "message": "Retirar",
+    "englishSource": "Remove"
+  },
+  "perpsMarginAmountLabel": {
+    "message": "Monto de margen (USDC)",
+    "englishSource": "Margin amount (USDC)"
+  },
+  "perpsMarginConfirmCta": {
+    "message": "Actualizar margen",
+    "englishSource": "Update Margin"
+  },
+  "perpsReverseDrawerTitle": {
+    "message": "Invertir posición $coin$",
+    "englishSource": "Reverse $coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsReverseDescription": {
+    "message": "Cierra $size$ $coin$ y abre $size$ $coin$ en dirección contraria con una orden a mercado.",
+    "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
+    "placeholders": {
+      "size": {
+        "content": "$3"
+      },
+      "coin": {
+        "content": "$4"
+      }
+    }
+  },
+  "perpsReverseBlockedCloseOnly": {
+    "message": "Invertir posiciones está deshabilitado en Modo Solo Cierre.",
+    "englishSource": "Reversing positions is disabled in Close-Only Safe Mode."
+  },
+  "perpsReverseConfirmCta": {
+    "message": "Invertir a $side$",
+    "englishSource": "Reverse to $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlDrawerTitle": {
+    "message": "Editar TP / SL ($coin$)",
+    "englishSource": "Edit TP / SL ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlConfirmCta": {
+    "message": "Guardar TP / SL",
+    "englishSource": "Save TP / SL"
+  },
+  "perpsShareModalTitle": {
+    "message": "Compartir PnL",
+    "englishSource": "Share Position PnL"
+  },
+  "perpsShareShowDollarLabel": {
+    "message": "Mostrar monto en $",
+    "englishSource": "Show $ PnL amount"
+  },
+  "perpsShareDownloadCta": {
+    "message": "Descargar PNG",
+    "englishSource": "Download PNG"
+  },
+  "perpsShareCopyCta": {
+    "message": "Copiar imagen",
+    "englishSource": "Copy Image"
+  },
+  "perpsShareCopied": {
+    "message": "Imagen copiada",
+    "englishSource": "Copied image"
+  },
+  "perpsShareRoiLabel": {
+    "message": "ROE",
+    "englishSource": "ROE"
+  },
+  "perpsDepositTitle": {
+    "message": "Depositar USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "perpsDepositSelectAddress": {
+    "message": "Dirección de trading destino",
+    "englishSource": "Destination trading address"
+  },
+  "perpsDepositConfirmCta": {
+    "message": "Enviar depósito",
+    "englishSource": "Submit Deposit"
+  },
+  "perpsDepositSubmitted": {
+    "message": "Depósito enviado",
+    "englishSource": "Deposit submitted"
+  },
+  "perpsWithdrawTitle": {
+    "message": "Retirar USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "perpsWithdrawAmountLabel": {
+    "message": "Monto a retirar (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "perpsWithdrawMinError": {
+    "message": "El retiro mínimo es $min$ USDC.",
+    "englishSource": "Minimum withdrawal is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawFeeNotice": {
+    "message": "HyperCore cobra 1,00 $ USDC fijos en Arbitrum por cada retiro.",
+    "englishSource": "HyperCore charges a flat $1.00 USDC Arbitrum bridge fee per withdrawal."
+  },
+  "perpsWithdrawNetRow": {
+    "message": "Llegada estimada (USDC)",
+    "englishSource": "Estimated arrival (USDC)"
+  },
+  "perpsWithdrawConfirmCta": {
+    "message": "Retirar $amount$ USDC",
+    "englishSource": "Withdraw $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawSubmitted": {
+    "message": "Retiro enviado",
+    "englishSource": "Withdrawal submitted"
+  },
+  "perpsTransferPerpSpotTitle": {
+    "message": "Transferir Perp <-> Spot",
+    "englishSource": "Transfer Perp <-> Spot"
+  },
+  "perpsTransferToSpotCta": {
+    "message": "Mover a Spot ($amount$)",
+    "englishSource": "Move to Spot ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTransferToPerpCta": {
+    "message": "Mover Spot -> Perp ($amount$)",
+    "englishSource": "Move Spot -> Perp ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSpotAvailableLabel": {
+    "message": "USDC Spot: $amount$",
+    "englishSource": "Spot USDC: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryTitle": {
+    "message": "Historial de Perps",
+    "englishSource": "Perps History"
+  },
+  "perpsHistoryTabFills": {
+    "message": "Ejecuciones",
+    "englishSource": "Fills"
+  },
+  "perpsHistoryTabFunding": {
+    "message": "Funding",
+    "englishSource": "Funding"
+  },
+  "perpsHistoryTabOrders": {
+    "message": "Órdenes",
+    "englishSource": "Orders"
+  },
+  "perpsHistoryTabTransfers": {
+    "message": "Transferencias",
+    "englishSource": "Transfers"
+  },
+  "perpsHistoryEmpty": {
+    "message": "Sin actividad registrada.",
+    "englishSource": "No activity recorded yet."
+  },
+  "perpsHistoryFillFee": {
+    "message": "Tarifa: $fee$",
+    "englishSource": "Fee: $fee$",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryClosedPnl": {
+    "message": "Realizado: $pnl$",
+    "englishSource": "Realized: $pnl$",
+    "placeholders": {
+      "pnl": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryTitle": {
+    "message": "Recuperar direcciones",
+    "englishSource": "Trading Address Recovery"
+  },
+  "perpsRecoveryDescription": {
+    "message": "Escanea direcciones deterministas derivadas hasta el límite 5 en busca de saldos en HyperCore.",
+    "englishSource": "Scans deterministic addresses derived from your wallet key up to gap limit 5 for HyperCore balances or activation."
+  },
+  "perpsRecoveryRunScan": {
+    "message": "Ejecutar escaneo",
+    "englishSource": "Run Gap-Limit Scan"
+  },
+  "perpsRecoveryScanNext": {
+    "message": "Escanear 10 más",
+    "englishSource": "Scan next 10"
+  },
+  "perpsRecoveryScanning": {
+    "message": "Escaneando direcciones…",
+    "englishSource": "Scanning addresses…"
+  },
+  "perpsRecoveryFoundCount": {
+    "message": "$count$ direcciones activas halladas",
+    "englishSource": "Discovered $count$ activated addresses",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryNoneFound": {
+    "message": "No se hallaron direcciones activas en este rango.",
+    "englishSource": "No activated trading addresses found in scanned range."
+  },
+  "perpsRecoveryScannedRange": {
+    "message": "Índices 0 – $highest$ escaneados",
+    "englishSource": "Scanned indices 0 – $highest$",
+    "placeholders": {
+      "highest": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsAlertUrgentTitle": {
+    "message": "Alerta urgente de posición",
+    "englishSource": "Urgent position alert"
+  },
+  "perpsAlertCautionTitle": {
+    "message": "Advertencia de salud de posición",
+    "englishSource": "Position health warning"
+  },
+  "perpsAlertMarginBody": {
+    "message": "Abre Miden Wallet para revisar el estado de tu margen.",
+    "englishSource": "Open Miden Wallet to review margin health."
+  },
+  "perpsAlertFillTitle": {
+    "message": "Orden ejecutada",
+    "englishSource": "Order executed"
+  },
+  "perpsAlertFillBody": {
+    "message": "Abre Miden Wallet para ver la actividad actualizada.",
+    "englishSource": "Open Miden Wallet to view updated activity."
+  },
+  "perpsNotificationChannelName": {
+    "message": "Alertas de Perps",
+    "englishSource": "Perps Alerts"
+  },
+  "perpsNotificationChannelDescription": {
+    "message": "Alertas privadas de margen y ejecución de órdenes",
+    "englishSource": "Privacy-preserving margin and order execution alerts"
+  },
+  "perpsUnavailableNoEvmKey": {
+    "message": "Perps no está disponible para esta cuenta porque no tiene una clave EVM.",
+    "englishSource": "Perps are unavailable for this account because it has no EVM key."
+  },
+  "perpsBurnerLoadFailed": {
+    "message": "No se pudieron cargar las direcciones de trading de Perps. Inténtalo de nuevo.",
+    "englishSource": "Unable to load Perps trading addresses. Please try again."
+  },
+  "authReasonPredictionsSpotSend": {
+    "message": "Confirmar transferencia Spot de predicciones",
+    "englishSource": "Confirm Predictions spot transfer"
+  },
+  "authReasonPredictionsWithdraw": {
+    "message": "Confirmar retiro de predicciones",
+    "englishSource": "Confirm Predictions withdrawal"
+  },
+  "commandPredictions": {
+    "message": "Predecir",
+    "englishSource": "Predict"
+  },
+  "predictions": {
+    "message": "Predicciones",
+    "englishSource": "Predictions"
+  },
+  "predictionsActivatedBadge": {
+    "message": "Activa",
+    "englishSource": "Active"
+  },
+  "predictionsActivationFeeRow": {
+    "message": "Tarifa de activación",
+    "englishSource": "Account activation fee"
+  },
+  "predictionsActiveAddressBadge": {
+    "message": "Active",
+    "englishSource": "Active"
+  },
+  "predictionsAlertFillBody": {
+    "message": "Abre Miden Wallet para ver tu actividad de predicciones.",
+    "englishSource": "Open Miden Wallet to review your outcome activity."
+  },
+  "predictionsAlertFillTitle": {
+    "message": "Orden de predicción actualizada",
+    "englishSource": "Prediction order updated"
+  },
+  "predictionsAlertSettledBody": {
+    "message": "Abre Miden Wallet para ver tu resultado final.",
+    "englishSource": "Open Miden Wallet to check your settled outcome."
+  },
+  "predictionsAlertSettledTitle": {
+    "message": "Mercado de predicción liquidado",
+    "englishSource": "Prediction market settled"
+  },
+  "predictionsAllOutcomes": {
+    "message": "Todos los resultados",
+    "englishSource": "All outcomes"
+  },
+  "predictionsAvgEntry": {
+    "message": "Entrada prom.",
+    "englishSource": "Avg entry"
+  },
+  "predictionsAwaitingSweep": {
+    "message": "Finalizando liquidación...",
+    "englishSource": "Finalizing settlement..."
+  },
+  "predictionsBackToMarkets": {
+    "message": "Mercados",
+    "englishSource": "Markets"
+  },
+  "predictionsBelowMinNotionalError": {
+    "message": "El valor mínimo de la orden es $min$.",
+    "englishSource": "Minimum order value is $min$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsBookEmpty": {
+    "message": "Sin liquidez en el libro",
+    "englishSource": "No order book liquidity yet"
+  },
+  "predictionsBookPrice": {
+    "message": "Precio",
+    "englishSource": "Price"
+  },
+  "predictionsBookShares": {
+    "message": "Acciones",
+    "englishSource": "Shares"
+  },
+  "predictionsBookSpread": {
+    "message": "Diferencial",
+    "englishSource": "Spread"
+  },
+  "predictionsBurnerLoadErrorBody": {
+    "message": "No se pudieron derivar las cuentas de predicción. Desbloquea de nuevo o usa tu recovery phrase.",
+    "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
+  },
+  "predictionsBurnerLoadErrorTitle": {
+    "message": "Cuenta no disponible",
+    "englishSource": "Trading account unavailable"
+  },
+  "predictionsBuy": {
+    "message": "Comprar",
+    "englishSource": "Buy"
+  },
+  "predictionsBuyMoreCta": {
+    "message": "Comprar más",
+    "englishSource": "Buy more"
+  },
+  "predictionsCancelOrder": {
+    "message": "Cancelar",
+    "englishSource": "Cancel"
+  },
+  "predictionsCancelOrderFailed": {
+    "message": "No se pudo cancelar la orden.",
+    "englishSource": "Could not cancel order."
+  },
+  "predictionsCashAvailableLabel": {
+    "message": "Saldo USDC disponible",
+    "englishSource": "USDC balance ready to trade"
+  },
+  "predictionsCashAvailableWithAmount": {
+    "message": "Disponible $amount$",
+    "englishSource": "Available $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsCategoriesAria": {
+    "message": "Categorías de mercado",
+    "englishSource": "Market categories"
+  },
+  "predictionsCategoryAll": {
+    "message": "Todo",
+    "englishSource": "All"
+  },
+  "predictionsCategoryCrypto": {
+    "message": "Cripto",
+    "englishSource": "Crypto"
+  },
+  "predictionsCategoryMacro": {
+    "message": "Macro",
+    "englishSource": "Macro"
+  },
+  "predictionsCategoryOther": {
+    "message": "Otros",
+    "englishSource": "Other"
+  },
+  "predictionsCategorySports": {
+    "message": "Deportes",
+    "englishSource": "Sports"
+  },
+  "predictionsCategoryWatchlist": {
+    "message": "Seguimiento",
+    "englishSource": "Watchlist"
+  },
+  "predictionsChartEmpty": {
+    "message": "Sin historial de precios",
+    "englishSource": "No price history yet"
+  },
+  "predictionsChartInsufficientHistory": {
+    "message": "Aún no hay suficientes intervalos de precio",
+    "englishSource": "Not enough trading intervals to plot candlesticks yet"
+  },
+  "predictionsChartLoading": {
+    "message": "Cargando gráfico...",
+    "englishSource": "Loading chart..."
+  },
+  "predictionsCloseOnlyBadge": {
+    "message": "Solo cierre",
+    "englishSource": "Close-Only"
+  },
+  "predictionsCloseOnlyBannerBody": {
+    "message": "Los nuevos depósitos y compras están deshabilitados en tu región. Puedes vender y retirar USDC.",
+    "englishSource": "New deposits and buys are disabled in your region. You can sell positions and withdraw USDC anytime."
+  },
+  "predictionsCloseOnlyBannerTitle": {
+    "message": "Modo seguro solo cierre",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "predictionsCloseOnlySellOnlyHint": {
+    "message": "Solo se permite vender acciones existentes y retirar USDC.",
+    "englishSource": "Only selling existing outcome shares and withdrawing USDC are permitted."
+  },
+  "predictionsCostBasisLabel": {
+    "message": "Cost basis",
+    "englishSource": "Cost basis"
+  },
+  "predictionsCreateAddressButton": {
+    "message": "Crear nueva dirección",
+    "englishSource": "Create fresh trading address"
+  },
+  "predictionsCreateAddressConfirmBody": {
+    "message": "Crea una nueva dirección de predicciones derivada de tu cartera.",
+    "englishSource": "Creates a new isolated prediction trading address derived from your wallet. No on-chain fee until funded."
+  },
+  "predictionsCreateAddressConfirmCta": {
+    "message": "Crear",
+    "englishSource": "Create"
+  },
+  "predictionsCreateAddressConfirmTitle": {
+    "message": "¿Nueva dirección?",
+    "englishSource": "New trading address?"
+  },
+  "predictionsCurrentValue": {
+    "message": "Valor actual",
+    "englishSource": "Current value"
+  },
+  "predictionsDefaultAddressName": {
+    "message": "Dirección #$num$",
+    "englishSource": "Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsDefaultResolutionDescription": {
+    "message": "Las acciones se liquidan en USDC según las reglas oficiales del evento en Hyperliquid HIP-4.",
+    "englishSource": "Outcome shares settle in USDC based on official event resolution criteria on Hyperliquid HIP-4."
+  },
+  "predictionsDeposit": {
+    "message": "Depositar",
+    "englishSource": "Deposit"
+  },
+  "predictionsDepositAmountLabel": {
+    "message": "Monto (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "predictionsDepositSpotFirstHint": {
+    "message": "Los fondos se acreditan directo en tu saldo USDC Spot.",
+    "englishSource": "Funds credit directly to your Spot USDC balance for immediate outcome share trading."
+  },
+  "predictionsDepositTitle": {
+    "message": "Depositar USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "predictionsDestinationAddress": {
+    "message": "Dirección de destino",
+    "englishSource": "Trading address"
+  },
+  "predictionsEmptyBookBody": {
+    "message": "Switch to Limit or try another outcome while the order book replenishes.",
+    "englishSource": "Switch to Limit or try another outcome while the order book replenishes."
+  },
+  "predictionsEmptyBookTitle": {
+    "message": "No liquidity available",
+    "englishSource": "No liquidity available"
+  },
+  "predictionsEstCost": {
+    "message": "Costo est.",
+    "englishSource": "Est. cost"
+  },
+  "predictionsEstFillPrice": {
+    "message": "Precio est.",
+    "englishSource": "Est. fill price"
+  },
+  "predictionsEstProceeds": {
+    "message": "Ingreso est.",
+    "englishSource": "Est. proceeds"
+  },
+  "predictionsEstUsdValue": {
+    "message": "≈ $amount$",
+    "englishSource": "≈ $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsEstimatedSpotCredit": {
+    "message": "Crédito USDC Spot",
+    "englishSource": "Spot USDC credit"
+  },
+  "predictionsEventDetailTitle": {
+    "message": "Mercado",
+    "englishSource": "Market"
+  },
+  "predictionsExploreBadge": {
+    "message": "HIP-4",
+    "englishSource": "HIP-4"
+  },
+  "predictionsExploreLiveBadge": {
+    "message": "En vivo",
+    "englishSource": "Live"
+  },
+  "predictionsExploreLiveMarketsSubtitle": {
+    "message": "$count$ mercados activos disponibles",
+    "englishSource": "$count$ live outcome markets ready to trade",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreOpenCta": {
+    "message": "Abrir",
+    "englishSource": "Open"
+  },
+  "predictionsExploreSubtitle": {
+    "message": "Contratos de eventos y probabilidades",
+    "englishSource": "Event contracts & live probabilities"
+  },
+  "predictionsExploreSubtitleShort": {
+    "message": "Opera cuotas en vivo",
+    "englishSource": "Trade live event odds"
+  },
+  "predictionsFeedStaleBody": {
+    "message": "Precios en vivo en pausa. Reconectando automáticamente.",
+    "englishSource": "Live price updates paused. Reconnecting automatically before allowing new trades."
+  },
+  "predictionsFeedStaleTitle": {
+    "message": "Reconectando cuotas en vivo",
+    "englishSource": "Reconnecting live odds"
+  },
+  "predictionsFinalSettlementPrice": {
+    "message": "Precio final de liquidación",
+    "englishSource": "Final settlement price"
+  },
+  "predictionsFundingFeeRow": {
+    "message": "Comisión estimada",
+    "englishSource": "Estimated fee"
+  },
+  "predictionsFundingQuoteFailed": {
+    "message": "No se pudo obtener cotización. Inténtalo de nuevo.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "predictionsFundingRailCctp": {
+    "message": "Puente USDC Arbitrum",
+    "englishSource": "Arbitrum USDC Bridge"
+  },
+  "predictionsFundingRailLabel": {
+    "message": "Vía de fondos",
+    "englishSource": "Funding rail"
+  },
+  "predictionsFundingRailNear": {
+    "message": "USDC Spot instantáneo (NEAR)",
+    "englishSource": "Instant Spot USDC (NEAR)"
+  },
+  "predictionsFundingSubmitFailed": {
+    "message": "No se pudo enviar la transferencia.",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "predictionsHighSlippageBody": {
+    "message": "El precio estimado varía un $pct$% respecto al medio.",
+    "englishSource": "Estimated fill deviates by $pct$% from mid price. Consider a limit order.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsHighSlippageTitle": {
+    "message": "Aviso de impacto en precio",
+    "englishSource": "Price impact notice"
+  },
+  "predictionsHistoryEmpty": {
+    "message": "Aún no hay actividad",
+    "englishSource": "No prediction activity yet"
+  },
+  "predictionsHistoryTabTrades": {
+    "message": "Operaciones",
+    "englishSource": "Trades"
+  },
+  "predictionsHistoryTabTransfers": {
+    "message": "Transferencias",
+    "englishSource": "Transfers"
+  },
+  "predictionsHistoryTitle": {
+    "message": "Historial",
+    "englishSource": "History"
+  },
+  "predictionsHoldingBannerTitle": {
+    "message": "Tienes $shares$ acciones $side$",
+    "englishSource": "You hold $shares$ $side$ shares",
+    "placeholders": {
+      "shares": {
+        "content": "$1"
+      },
+      "side": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsImpliedValue": {
+    "message": "Valor implícito",
+    "englishSource": "Implied value"
+  },
+  "predictionsInsufficientSharesError": {
+    "message": "Supera las participaciones disponibles.",
+    "englishSource": "Exceeds available shares."
+  },
+  "predictionsInsufficientSpotBody": {
+    "message": "La orden requiere $needed$ y tienes $available$ USDC.",
+    "englishSource": "Order requires $needed$, Spot USDC balance is $available$.",
+    "placeholders": {
+      "needed": {
+        "content": "$1"
+      },
+      "available": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsInsufficientSpotTitle": {
+    "message": "USDC Spot insuficiente",
+    "englishSource": "Insufficient Spot USDC"
+  },
+  "predictionsInsufficientWalletUsdc": {
+    "message": "Exceeds available wallet USDC balance.",
+    "englishSource": "Exceeds available wallet USDC balance."
+  },
+  "predictionsInvalidLimitPrice": {
+    "message": "Ingresa un precio límite entre 1¢ y 99¢.",
+    "englishSource": "Enter a limit price between 1¢ and 99¢."
+  },
+  "predictionsLimitPriceCents": {
+    "message": "Precio límite (c)",
+    "englishSource": "Limit price (cents)"
+  },
+  "predictionsLowDepthBody": {
+    "message": "Solo $filled$ acciones visibles en el libro.",
+    "englishSource": "Only $filled$ shares visible at top book levels. Remainder may wait or cancel.",
+    "placeholders": {
+      "filled": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsLowDepthTitle": {
+    "message": "Baja profundidad en libro",
+    "englishSource": "Thin order book depth"
+  },
+  "predictionsManagePosition": {
+    "message": "Gestionar posición",
+    "englishSource": "Manage position"
+  },
+  "predictionsMarkPrice": {
+    "message": "Precio marca",
+    "englishSource": "Mark price"
+  },
+  "predictionsMarketsEmpty": {
+    "message": "No hay mercados coincidentes",
+    "englishSource": "No matching markets"
+  },
+  "predictionsMarketsHeading": {
+    "message": "Mercados ($count$)",
+    "englishSource": "Markets ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMarketsLoadErrorBody": {
+    "message": "No se pudieron obtener las cotizaciones.",
+    "englishSource": "Could not reach market quotes right now."
+  },
+  "predictionsMarketsLoadErrorTitle": {
+    "message": "Error al cargar mercados",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsMaxPayout": {
+    "message": "Pago máx.",
+    "englishSource": "Max payout"
+  },
+  "predictionsMaxReservation": {
+    "message": "Reserva máx.",
+    "englishSource": "Max reservation"
+  },
+  "predictionsMaxReservationHint": {
+    "message": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "englishSource": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMoreOutcomes": {
+    "message": "+$count$ resultados más",
+    "englishSource": "+$count$ more outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMoreOutcomesOne": {
+    "message": "+1 resultado más",
+    "englishSource": "+1 more outcome"
+  },
+  "predictionsNo": {
+    "message": "No",
+    "englishSource": "No"
+  },
+  "predictionsNoActivePosition": {
+    "message": "Sin acciones activas",
+    "englishSource": "No active shares"
+  },
+  "predictionsNoOpenOrders": {
+    "message": "Sin órdenes abiertas",
+    "englishSource": "No open orders"
+  },
+  "predictionsNotificationChannelDescription": {
+    "message": "Alertas privadas sobre órdenes y liquidaciones",
+    "englishSource": "Privacy-preserving outcome settlement and order alerts"
+  },
+  "predictionsNotificationChannelName": {
+    "message": "Alertas de predicciones",
+    "englishSource": "Prediction Alerts"
+  },
+  "predictionsOnboardingAcceptLabel": {
+    "message": "Entiendo los riesgos y reglas de liquidación",
+    "englishSource": "I understand prediction outcome risks and settlement rules"
+  },
+  "predictionsOnboardingContinue": {
+    "message": "Aceptar y continuar",
+    "englishSource": "Agree & continue"
+  },
+  "predictionsOnboardingIsolatedBody": {
+    "message": "Las operaciones usan una dirección derivada separada de tu cuenta principal.",
+    "englishSource": "Trades route through a separate, wallet-derived trading address so your main Miden account remains unlinked."
+  },
+  "predictionsOnboardingIsolatedTitle": {
+    "message": "Cuenta de trading privada",
+    "englishSource": "Private isolated trading account"
+  },
+  "predictionsOnboardingRequiredBody": {
+    "message": "Acepta el aviso de riesgo una sola vez antes de comprar.",
+    "englishSource": "Review and accept the short predictions risk notice once before placing a buy order."
+  },
+  "predictionsOnboardingRequiredTitle": {
+    "message": "Confirmación requerida",
+    "englishSource": "Risk acceptance required"
+  },
+  "predictionsOnboardingRiskBody": {
+    "message": "Las acciones de evento pagan entre 0,00 y 1,00 USDC en el momento de la liquidación y puedes perder el importe total de tu compra.",
+    "englishSource": "Event shares pay 0.00 to 1.00 USDC at resolution and you can lose your entire purchase amount."
+  },
+  "predictionsOnboardingRiskTitle": {
+    "message": "Divulgación de riesgo",
+    "englishSource": "Outcome risk disclosure"
+  },
+  "predictionsOnboardingSettlementBody": {
+    "message": "Los mercados operan con fracciones enteras de 0,01 a 0,99 USDC y se liquidan automáticamente en USDC al contado.",
+    "englishSource": "Markets trade in integer shares from 0.01 to 0.99 USDC and settle automatically in Spot USDC."
+  },
+  "predictionsOnboardingSettlementTitle": {
+    "message": "Liquidación USDC Spot",
+    "englishSource": "Spot USDC settlement"
+  },
+  "predictionsOnboardingSubtitle": {
+    "message": "Confirma una vez antes de depositar o comprar.",
+    "englishSource": "Confirm once before depositing USDC or placing your first buy."
+  },
+  "predictionsOnboardingTitle": {
+    "message": "Enable predictions",
+    "englishSource": "Enable predictions"
+  },
+  "predictionsOpenBurnerCta": {
+    "message": "Usar",
+    "englishSource": "Use"
+  },
+  "predictionsOpenOrdersChip": {
+    "message": "$count$ ab.",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOpenOrdersTitle": {
+    "message": "Órdenes abiertas",
+    "englishSource": "Open orders"
+  },
+  "predictionsOrderBookTab": {
+    "message": "Libro",
+    "englishSource": "Order book"
+  },
+  "predictionsOrderLimit": {
+    "message": "Límite",
+    "englishSource": "Limit"
+  },
+  "predictionsOrderMarket": {
+    "message": "Mercado",
+    "englishSource": "Market"
+  },
+  "predictionsOrderSubmitFailed": {
+    "message": "No se pudo enviar la orden. Revisa tu saldo.",
+    "englishSource": "Could not submit order. Check balance and try again."
+  },
+  "predictionsOrderTitle": {
+    "message": "Colocar orden",
+    "englishSource": "Place order"
+  },
+  "predictionsOrderValidationError": {
+    "message": "Revisa los detalles de tu orden antes de enviar.",
+    "englishSource": "Check your order details before submitting."
+  },
+  "predictionsOutcomeFallbackTitle": {
+    "message": "Resultado #$id$",
+    "englishSource": "Outcome #$id$",
+    "placeholders": {
+      "id": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOutcomeNotFound": {
+    "message": "Contrato no encontrado",
+    "englishSource": "Outcome contract not found"
+  },
+  "predictionsOutcomeResolved": {
+    "message": "Resuelto",
+    "englishSource": "Resolved"
+  },
+  "predictionsOutcomeWon": {
+    "message": "Ganado",
+    "englishSource": "Won"
+  },
+  "predictionsOutcomesCount": {
+    "message": "$count$ resultados",
+    "englishSource": "$count$ outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOutcomesCountOne": {
+    "message": "1 resultado",
+    "englishSource": "1 outcome"
+  },
+  "predictionsPayoutOnWin": {
+    "message": "Pago si aciertas",
+    "englishSource": "Payout if right"
+  },
+  "predictionsPendingTransfers": {
+    "message": "Transferencias activas",
+    "englishSource": "Active transfers"
+  },
+  "predictionsPortfolioValue": {
+    "message": "Balance predicciones",
+    "englishSource": "Predictions balance"
+  },
+  "predictionsPositionActionFailed": {
+    "message": "No se pudieron actualizar las acciones.",
+    "englishSource": "Could not update shares. Try again."
+  },
+  "predictionsPositionDetailTitle": {
+    "message": "Posición",
+    "englishSource": "Position"
+  },
+  "predictionsPositionsCount": {
+    "message": "$count$ posiciones",
+    "englishSource": "$count$ positions",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsPositionsCountOne": {
+    "message": "1 posición",
+    "englishSource": "1 position"
+  },
+  "predictionsRealizedPnlLabel": {
+    "message": "Net P&L",
+    "englishSource": "Net P&L"
+  },
+  "predictionsRecoveryDescription": {
+    "message": "Escanea direcciones de predicciones en busca de USDC o acciones.",
+    "englishSource": "Scan wallet-derived isolated prediction addresses for USDC or outcome shares."
+  },
+  "predictionsRecoveryFailed": {
+    "message": "Falló el escaneo de direcciones.",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "predictionsRecoveryLinkTitle": {
+    "message": "Recuperar saldos de predicciones",
+    "englishSource": "Scan predictions balances"
+  },
+  "predictionsRecoveryNoneFound": {
+    "message": "No se encontraron direcciones con fondos",
+    "englishSource": "No funded prediction addresses found in this range"
+  },
+  "predictionsRecoveryScanButton": {
+    "message": "Escanear direcciones",
+    "englishSource": "Scan addresses"
+  },
+  "predictionsRecoveryScanMore": {
+    "message": "Escanear más",
+    "englishSource": "Scan next batch"
+  },
+  "predictionsRecoveryScannedRange": {
+    "message": "Scanned addresses #1–$count$",
+    "englishSource": "Scanned addresses #1–$count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsRecoveryTitle": {
+    "message": "Recuperación de predicciones",
+    "englishSource": "Predictions recovery"
+  },
+  "predictionsRenameAddressAria": {
+    "message": "Renombrar dirección",
+    "englishSource": "Rename trading address"
+  },
+  "predictionsResolutionRulesTitle": {
+    "message": "Reglas de resolución",
+    "englishSource": "Resolution rules"
+  },
+  "predictionsReviewTermsCta": {
+    "message": "Revisar",
+    "englishSource": "Accept"
+  },
+  "predictionsRulesTab": {
+    "message": "Reglas",
+    "englishSource": "Rules"
+  },
+  "predictionsScalarBreakeven": {
+    "message": "Nivel escalar implícito",
+    "englishSource": "Implied scalar level"
+  },
+  "predictionsScalarChartUnitHint": {
+    "message": "0–100¢ · $low$–$high$",
+    "englishSource": "0–100¢ · $low$–$high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarFormulaNote": {
+    "message": "Fracción escalar igual a (Final - $low$) / ($high$ - $low$).",
+    "englishSource": "Scalar payout fraction equals clamped (Final - $low$) / ($high$ - $low$).",
+    "placeholders": {
+      "low": {
+        "content": "$3"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeLabel": {
+    "message": "Rango escalar: $low$ a $high$",
+    "englishSource": "Scalar bounds: $low$ to $high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeSubtitle": {
+    "message": "Rango $low$ – $high$ · $pct$ del rango",
+    "englishSource": "Range $low$ – $high$ · $pct$ of range",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "predictionsScalarSettleSplit": {
+    "message": "Factor de liquidación",
+    "englishSource": "Scalar settlement factor"
+  },
+  "predictionsSearchMarkets": {
+    "message": "Buscar mercados",
+    "englishSource": "Search markets"
+  },
+  "predictionsSell": {
+    "message": "Vender",
+    "englishSource": "Sell"
+  },
+  "predictionsSellCloseCta": {
+    "message": "Vender posición",
+    "englishSource": "Sell position"
+  },
+  "predictionsSettledAtLabel": {
+    "message": "Liquidado",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledAutoUsdcNote": {
+    "message": "Las participaciones ganadoras se liquidan automáticamente en tu saldo Spot USDC.",
+    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
+  },
+  "predictionsSettledBadge": {
+    "message": "Liquidado",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledPayoutLabel": {
+    "message": "Payout credited",
+    "englishSource": "Payout credited"
+  },
+  "predictionsSettledReceiptTitle": {
+    "message": "Recibo de liquidación",
+    "englishSource": "Settlement receipt"
+  },
+  "predictionsSettledSharesLabel": {
+    "message": "Shares settled",
+    "englishSource": "Shares settled"
+  },
+  "predictionsSharesAvailableLabel": {
+    "message": "$count$ acciones disp.",
+    "englishSource": "$count$ shares held",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSharesAvailableLabelOne": {
+    "message": "1 participación",
+    "englishSource": "1 share held"
+  },
+  "predictionsSharesLabel": {
+    "message": "Acciones",
+    "englishSource": "Shares"
+  },
+  "predictionsSharesUnit": {
+    "message": "acc.",
+    "englishSource": "sh"
+  },
+  "predictionsSortEndingSoon": {
+    "message": "Pronto",
+    "englishSource": "Ending soon"
+  },
+  "predictionsSortVolume": {
+    "message": "Volumen",
+    "englishSource": "Volume"
+  },
+  "predictionsSweepPerpBody": {
+    "message": "Move $amount$ from linked subaccount into Spot USDC before withdrawing.",
+    "englishSource": "Move $amount$ from linked subaccount into Spot USDC before withdrawing.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSweepPerpCta": {
+    "message": "Mover a Spot",
+    "englishSource": "Move to Spot"
+  },
+  "predictionsSweepPerpTitle": {
+    "message": "Saldo USDC en subcuenta",
+    "englishSource": "Subaccount USDC balance"
+  },
+  "predictionsSwipeToBuy": {
+    "message": "Desliza: comprar $side$",
+    "englishSource": "Slide to buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToDeposit": {
+    "message": "Desliza para depositar",
+    "englishSource": "Slide to deposit"
+  },
+  "predictionsSwipeToSell": {
+    "message": "Desliza: vender $side$",
+    "englishSource": "Slide to sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToWithdraw": {
+    "message": "Desliza para retirar",
+    "englishSource": "Slide to withdraw"
+  },
+  "predictionsTradingAddressTitle": {
+    "message": "Direcciones de trading",
+    "englishSource": "Trading addresses"
+  },
+  "predictionsUnactivatedBadge": {
+    "message": "Sin uso",
+    "englishSource": "Unused"
+  },
+  "predictionsUnfundedCapReached": {
+    "message": "Fondea una dirección vacía antes de crear otra.",
+    "englishSource": "Fund an existing empty address before creating another."
+  },
+  "predictionsUnrealizedPnl": {
+    "message": "P&G no realizado",
+    "englishSource": "Unrealized P&L"
+  },
+  "predictionsUnwatchAria": {
+    "message": "Quitar de guardados",
+    "englishSource": "Remove from saved markets"
+  },
+  "predictionsVenueDisclosureNote": {
+    "message": "Mercados basados en contratos Hyperliquid HIP-4 liquidados en USDC.",
+    "englishSource": "Markets run on Hyperliquid HIP-4 outcome contracts settled onchain in USDC."
+  },
+  "predictionsVolume24h": {
+    "message": "Vol.",
+    "englishSource": "Vol"
+  },
+  "predictionsWatchAria": {
+    "message": "Guardar mercado",
+    "englishSource": "Save market"
+  },
+  "predictionsWatchlistEmpty": {
+    "message": "Marca cualquier mercado para seguirlo aquí",
+    "englishSource": "Star any market to keep track of it here"
+  },
+  "predictionsWithdraw": {
+    "message": "Retirar",
+    "englishSource": "Withdraw"
+  },
+  "predictionsWithdrawAmountLabel": {
+    "message": "Monto a retirar (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "predictionsWithdrawFailed": {
+    "message": "Error al retirar. Inténtalo de nuevo.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "predictionsWithdrawFeeNotice": {
+    "message": "Retiro mínimo $min$ USDC. Los saldos se concilian automáticamente.",
+    "englishSource": "Minimum withdrawal $min$ USDC. Withdrawals reconcile Spot and linked subaccount USDC automatically.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawInFlightBody": {
+    "message": "Wait for the active withdrawal to finish in History before starting another.",
+    "englishSource": "Wait for the active withdrawal to finish in History before starting another."
+  },
+  "predictionsWithdrawInFlightTitle": {
+    "message": "Withdrawal in progress",
+    "englishSource": "Withdrawal in progress"
+  },
+  "predictionsWithdrawMinError": {
+    "message": "Ingresa al menos $min$ USDC",
+    "englishSource": "Enter at least $min$ USDC",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawNetRow": {
+    "message": "Recibo estimado",
+    "englishSource": "Estimated received"
+  },
+  "predictionsWithdrawTitle": {
+    "message": "Retirar USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "predictionsYes": {
+    "message": "Sí",
+    "englishSource": "Yes"
+  },
+  "predictionsYourPositions": {
+    "message": "Tus posiciones",
+    "englishSource": "Your positions"
+  },
+  "markets": {
+    "message": "Mercados",
+    "englishSource": "Markets"
+  },
+  "marketsBuildStarterWatchlist": {
+    "message": "Crear lista inicial",
+    "englishSource": "Build starter watchlist"
+  },
+  "marketsClearSearch": {
+    "message": "Borrar búsqueda",
+    "englishSource": "Clear search"
+  },
+  "marketsFeaturedPredictionTitle": {
+    "message": "Predicción destacada",
+    "englishSource": "Featured prediction"
+  },
+  "marketsFilterAll": {
+    "message": "Todos",
+    "englishSource": "All"
+  },
+  "marketsJumpPerpsSubtitle": {
+    "message": "Operar perpetuos",
+    "englishSource": "Trade perpetuals"
+  },
+  "marketsJumpPredictionsSubtitle": {
+    "message": "Contratos de eventos",
+    "englishSource": "Event contracts"
+  },
+  "marketsJumpSpotSubtitle": {
+    "message": "Tokens de Miden",
+    "englishSource": "Miden tokens"
+  },
+  "marketsLensPulse": {
+    "message": "Pulso",
+    "englishSource": "Pulse"
+  },
+  "marketsLensSwitcherAria": {
+    "message": "Vistas de mercados",
+    "englishSource": "Markets views"
+  },
+  "marketsNoMoversYet": {
+    "message": "Los movimientos aparecerán al recibir cotizaciones.",
+    "englishSource": "Live movers will appear once quotes arrive."
+  },
+  "marketsRecentSearches": {
+    "message": "Búsquedas recientes",
+    "englishSource": "Recent searches"
+  },
+  "marketsRelatedTitle": {
+    "message": "Mercados relacionados",
+    "englishSource": "Related markets"
+  },
+  "marketsSearchNoResultsSubtitle": {
+    "message": "Prueba con un ticker, token o evento.",
+    "englishSource": "Try searching a ticker, token, or event."
+  },
+  "marketsSearchNoResultsTitle": {
+    "message": "Sin mercados",
+    "englishSource": "No markets found"
+  },
+  "marketsSearchPlaceholder": {
+    "message": "Buscar mercados",
+    "englishSource": "Search markets"
+  },
+  "marketsSeeAll": {
+    "message": "Ver todo",
+    "englishSource": "See all"
+  },
+  "marketsShowAllTokens": {
+    "message": "Ver todos los tokens",
+    "englishSource": "Show all tokens"
+  },
+  "marketsSpotEmptyFilter": {
+    "message": "Ningún token coincide con este filtro.",
+    "englishSource": "No tokens match this filter right now."
+  },
+  "marketsSpotEmptyHeld": {
+    "message": "Tus tokens en cartera aparecerán aquí.",
+    "englishSource": "Tokens you hold will appear here."
+  },
+  "marketsSpotEmptyWatchlist": {
+    "message": "Marca un token con estrella para seguirlo aquí.",
+    "englishSource": "Star any token to track it here."
+  },
+  "marketsSpotFilterGainers": {
+    "message": "Alzas",
+    "englishSource": "Gainers"
+  },
+  "marketsSpotFilterHeld": {
+    "message": "En cartera",
+    "englishSource": "Held"
+  },
+  "marketsSpotFilterLosers": {
+    "message": "Bajas",
+    "englishSource": "Losers"
+  },
+  "marketsSpotFiltersAria": {
+    "message": "Filtros de tokens Spot",
+    "englishSource": "Spot token filters"
+  },
+  "marketsTopMoversTitle": {
+    "message": "Mayores cambios",
+    "englishSource": "Top movers"
+  },
+  "marketsUnwatchAria": {
+    "message": "Quitar $name$ de la lista",
+    "englishSource": "Remove $name$ from watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsVenuePerp": {
+    "message": "Perp",
+    "englishSource": "Perp"
+  },
+  "marketsVenuePredict": {
+    "message": "Predic.",
+    "englishSource": "Predict"
+  },
+  "marketsVenueSpot": {
+    "message": "Spot",
+    "englishSource": "Spot"
+  },
+  "marketsVenuesTitle": {
+    "message": "Explorar secciones",
+    "englishSource": "Explore venues"
+  },
+  "marketsWatchAria": {
+    "message": "Añadir $name$ a la lista",
+    "englishSource": "Add $name$ to watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsWatchlistEmptySubtitle": {
+    "message": "Sigue tokens Spot, Perpetuos y Predicciones en un solo lugar.",
+    "englishSource": "Track Spot tokens, Perpetuals, and Predictions in one place."
+  },
+  "marketsWatchlistEmptyTitle": {
+    "message": "Tu lista está vacía",
+    "englishSource": "Your watchlist is empty"
+  },
+  "marketsWatchlistTitle": {
+    "message": "Seguimiento",
+    "englishSource": "Watchlist"
+  },
+  "perpsEnableCta": {
+    "message": "Activar Perpetuos",
+    "englishSource": "Enable Perpetuals"
+  },
+  "perpsOiShort": {
+    "message": "OI",
+    "englishSource": "OI"
+  },
+  "tokenDetailMarketPrice": {
+    "message": "Precio de mercado",
+    "englishSource": "Market price"
+  },
+  "marketsColBalance": {
+    "message": "Saldo",
+    "englishSource": "Balance"
+  },
+  "marketsColChange24h": {
+    "message": "24h",
+    "englishSource": "24h"
+  },
+  "marketsColFunding": {
+    "message": "Financ.",
+    "englishSource": "Funding"
+  },
+  "marketsColMarket": {
+    "message": "Mercado",
+    "englishSource": "Market"
+  },
+  "marketsColOi": {
+    "message": "OI",
+    "englishSource": "OI"
+  },
+  "marketsColPrice": {
+    "message": "Precio",
+    "englishSource": "Price"
+  },
+  "marketsColTrend": {
+    "message": "Tend. 24h",
+    "englishSource": "24h trend"
+  },
+  "marketsLiveStatus": {
+    "message": "En vivo",
+    "englishSource": "Live"
+  },
+  "marketsMaxLeverageBadge": {
+    "message": "$leverage$x",
+    "englishSource": "$leverage$x",
+    "placeholders": {
+      "leverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsPerpTicker": {
+    "message": "$coin$-PERP",
+    "englishSource": "$coin$-PERP",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsQuickSwap": {
+    "message": "Cambiar",
+    "englishSource": "Swap"
+  },
+  "marketsQuickTrade": {
+    "message": "Operar",
+    "englishSource": "Trade"
+  },
+  "marketsRelatedSpotSwap": {
+    "message": "Spot • Cambio",
+    "englishSource": "Spot • Swap"
+  },
+  "marketsRelatedUpToLev": {
+    "message": "Hasta $leverage$x",
+    "englishSource": "Up to $leverage$x",
+    "placeholders": {
+      "leverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsShowAll": {
+    "message": "Ver todo ($count$)",
+    "englishSource": "Show all ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsShowLess": {
+    "message": "Ver menos",
+    "englishSource": "Show less"
+  },
+  "marketsSpotNavBadge": {
+    "message": "VLC",
+    "englishSource": "NAV"
+  },
+  "marketsTelemetryCount": {
+    "message": "$count$ activos",
+    "englishSource": "$count$ live",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsTrendingHeading": {
+    "message": "Tendencias",
+    "englishSource": "Trending"
+  },
+  "perpsMarketsLoadErrorBody": {
+    "message": "No se pudo obtener cotizaciones de Perpetuos.",
+    "englishSource": "Could not reach Perpetuals quotes right now."
+  },
+  "perpsMarketsLoadErrorTitle": {
+    "message": "Error al cargar mercados",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsNoCents": {
+    "message": "$label$ $cents$¢",
+    "englishSource": "$label$ $cents$¢",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "cents": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsYesCents": {
+    "message": "$label$ $cents$¢",
+    "englishSource": "$label$ $cents$¢",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "cents": {
+        "content": "$2"
+      }
+    }
+  },
+  "perps24hVolume": {
+    "message": "Vol. 24h",
+    "englishSource": "24h vol"
+  },
+  "perpsOpenOrdersCountOne": {
+    "message": "1 orden abierta",
+    "englishSource": "1 Open Order"
+  },
+  "marketsSearchAllVenues": {
+    "message": "Buscar en todos los mercados ($count$)",
+    "englishSource": "Search all venues ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   }
 }

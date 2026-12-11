@@ -643,7 +643,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   // toolbar's fallback too. `/history-details/:transactionId` is a real route, so a reload or a
   // deep link opens it cold, where a bare `goBack()` is inert and the header chevron is the only
   // exit left on extension and desktop.
-  const handleBack = useBackWithFallback('/');
+  const handleBack = useBackWithFallback('/history');
   // iOS edge swipe goes back the same way the header chevron does. A command-bar view has no page to leave.
   useEdgeSwipeBack(() => handleBack('edge_swipe'), !command);
   useMobileBackHandler(

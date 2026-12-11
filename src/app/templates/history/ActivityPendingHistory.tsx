@@ -123,9 +123,10 @@ export const ActivityPendingHistory = ({
         {isFetching && <p className="pt-2 pb-1">{t('activityFetchingHistoryAndNotes')}</p>}
       </div>
 
-      {/* `pb-28` clears the floating navbar. There is no pinned footer any more: Accept All sits
-          in the row below, so the tab keeps its navbar the way every other tab does. */}
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto pb-28">
+      <div
+        ref={scrollRef}
+        className="flex-1 min-h-0 overflow-y-auto pb-[calc(1rem+var(--wallet-control-safe-bottom,0px))]"
+      >
         {hidden.failed && (
           <p role="alert" className="px-4 py-2 text-xs text-status-negative">
             {t('activityHiddenNotesError')}

@@ -903,6 +903,92 @@ describe('miden repo export/import', () => {
 
     await expect(transactions.get('imported-3')).resolves.toMatchObject({ initiatedAt: 1_600_000_000 });
   });
+
+  it('omits empty perpsTransfers from exportDb and neutralizes imported rows atomically', async () => {
+    const emptyDump = JSON.parse(await exportDb()) as Record<string, unknown>;
+    expect(emptyDump[Table.PerpsTransfers]).toBeUndefined();
+
+    const perpsRow = {
+      id: 'perps-1',
+      accountId: 'acc-1',
+      burnerIndex: 0,
+      burnerAddress: '0x1111111111111111111111111111111111111111',
+      direction: 'deposit' as const,
+      rail: 'near-intents' as const,
+      status: 'pending' as const,
+      amountUsd: '50',
+      createdAt: 1_700_000_000,
+      updatedAt: 1_700_000_000
+    };
+    const perpsUnknown = {
+      ...perpsRow,
+      id: 'perps-unknown',
+      status: 'bogus-status'
+    };
+    const perpsDone = {
+      ...perpsRow,
+      id: 'perps-2',
+      status: 'completed' as const
+    };
+    await importDb(
+      JSON.stringify({ [Table.Transactions]: [], [Table.PerpsTransfers]: [perpsRow, perpsUnknown, perpsDone] })
+    );
+
+    const rows = await db.table(Table.PerpsTransfers).toArray();
+    expect(rows).toHaveLength(3);
+    expect(rows.find(r => r.id === 'perps-1')).toMatchObject({ status: 'restored', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'perps-unknown')).toMatchObject({ status: 'restored', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'perps-2')).toMatchObject({ status: 'completed', restoredFromBackup: true });
+
+    const populatedDump = JSON.parse(await exportDb()) as Record<string, unknown>;
+    expect(Array.isArray(populatedDump[Table.PerpsTransfers])).toBe(true);
+
+    // Importing a backup without Table.PerpsTransfers (such as emptyDump) must clear pre-existing perpsTransfers rows.
+    await importDb(JSON.stringify(emptyDump));
+    await expect(db.table(Table.PerpsTransfers).toArray()).resolves.toEqual([]);
+  });
+
+  it('omits predictionsTransfers from exportDb, clears on importDb, and applies strict terminal allowlist neutralization', async () => {
+    const predActive = {
+      id: 'pred-1',
+      accountId: 'acc-1',
+      burnerIndex: 0,
+      burnerAddress: '0x1111111111111111111111111111111111111111',
+      direction: 'deposit' as const,
+      rail: 'usdcx-cctp' as const,
+      status: 'settling' as const,
+      substage: 'awaiting-hypercore-sweep' as const,
+      sweepPendingSince: 1_700_000_000,
+      amountUsd: '50',
+      createdAt: 1_700_000_000,
+      updatedAt: 1_700_000_000
+    };
+    const predUnknown = { ...predActive, id: 'pred-2', status: 'bogus-status' };
+    const predDone = { ...predActive, id: 'pred-3', status: 'completed' as const };
+
+    await db.table(Table.PredictionsTransfers).put(predActive);
+    const dumpWithoutEmptyImport = JSON.parse(await exportDb()) as Record<string, unknown>;
+    expect(dumpWithoutEmptyImport[Table.PredictionsTransfers]).toBeUndefined();
+
+    await importDb(
+      JSON.stringify({
+        [Table.Transactions]: [],
+        [Table.PredictionsTransfers]: [predActive, predUnknown, predDone]
+      })
+    );
+    const rows = await db.table(Table.PredictionsTransfers).toArray();
+    expect(rows).toHaveLength(3);
+    expect(rows.find(r => r.id === 'pred-1')).toMatchObject({ status: 'restored', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'pred-1')).not.toHaveProperty('substage');
+    expect(rows.find(r => r.id === 'pred-1')).not.toHaveProperty('sweepPendingSince');
+    expect(rows.find(r => r.id === 'pred-2')).toMatchObject({ status: 'restored', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'pred-3')).toMatchObject({ status: 'completed', restoredFromBackup: true });
+    expect(rows.find(r => r.id === 'pred-3')).not.toHaveProperty('substage');
+    expect(rows.find(r => r.id === 'pred-3')).not.toHaveProperty('sweepPendingSince');
+
+    await importDb(JSON.stringify({ [Table.Transactions]: [] }));
+    await expect(db.table(Table.PredictionsTransfers).toArray()).resolves.toEqual([]);
+  });
 });
 
 describe('portfolio observation migration', () => {
@@ -922,7 +1008,17 @@ describe('portfolio observation migration', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(3.7);
+      expect(upgraded.verno).toBe(3.9);
+      const perpsTransfers = upgraded.table(Table.PerpsTransfers).schema;
+      expect(perpsTransfers.primKey.keyPath).toBe('id');
+      expect(perpsTransfers.indexes.map(index => index.name)).toEqual(
+        expect.arrayContaining(['accountId', '[accountId+burnerIndex]', 'status', 'createdAt'])
+      );
+      const predTransfers = upgraded.table(Table.PredictionsTransfers).schema;
+      expect(predTransfers.primKey.keyPath).toBe('id');
+      expect(predTransfers.indexes.map(index => index.name)).toEqual(
+        expect.arrayContaining(['accountId', '[accountId+burnerIndex]', 'status', 'createdAt'])
+      );
       await expect(upgraded.table(Table.Transactions).get('existing-tx')).resolves.toMatchObject({ accountId: 'a' });
       await expect(upgraded.table(Table.SpendingLimits).get('a')).resolves.toMatchObject({ limit: '10' });
       expect(upgraded.table(Table.PortfolioObservations).schema.primKey.keyPath).toEqual([
@@ -960,7 +1056,7 @@ describe('spending limits schema', () => {
   it('keeps spending limits keyed by account alone after the observation migration', () => {
     const schema = spendingLimits.schema;
 
-    expect(db.verno).toBe(3.7);
+    expect(db.verno).toBe(3.9);
     expect(schema.primKey.keyPath).toBe('accountId');
     expect(schema.indexes.map(index => index.name)).toEqual(expect.arrayContaining(['revision']));
   });
@@ -1138,7 +1234,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
     const upgraded = createSchemaFor(name);
 
     await expect(upgraded.open()).resolves.toBeDefined();
-    expect(upgraded.verno).toBe(3.7);
+    expect(upgraded.verno).toBe(3.9);
     expect(upgraded.table(Table.SpendingLimits).schema.primKey.keyPath).toBe('accountId');
     expect(upgraded.table(Table.Transactions).schema.indexes.map(index => index.name)).toContain('type');
     await expect(upgraded.table(Table.SpendingLimits).count()).resolves.toBe(0);
@@ -1189,7 +1285,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
 
     const upgraded = createSchemaFor(name);
     await upgraded.open();
-    expect(upgraded.verno).toBe(3.7);
+    expect(upgraded.verno).toBe(3.9);
     await expect(upgraded.table(Table.SpendingLimits).get('account-a')).resolves.toMatchObject({
       revision: 'rev-1',
       limit: '100'
@@ -1236,7 +1332,7 @@ describe('writing a transaction row', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(3.7);
+      expect(upgraded.verno).toBe(3.9);
       const upgradedLegacy = await upgraded.table(Table.Transactions).get(legacy.id);
       expect(upgradedLegacy).toMatchObject(legacy);
       expect(upgradedLegacy).not.toHaveProperty('badgeEvidenceRevision');
@@ -2250,7 +2346,7 @@ describe('wallet storage rejection boundaries', () => {
         target.close();
         let upgrades = 0;
         target
-          .version(3.8)
+          .version(4)
           .stores({ [Table.Transactions]: TRANSACTIONS_V2_STORE })
           .upgrade(async tx => {
             upgrades++;
@@ -2282,7 +2378,7 @@ describe('wallet storage rejection boundaries', () => {
       await target.open();
       target.close();
       target
-        .version(3.8)
+        .version(4)
         .stores({ [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE })
         .upgrade(() => {
           throw failure;

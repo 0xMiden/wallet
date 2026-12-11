@@ -138,7 +138,7 @@ export function CommandShell({
                   <div
                     ref={setPortalHost}
                     data-command-portals="true"
-                    className="pointer-events-none absolute inset-0 grid min-h-0 place-items-center px-3 pt-3 pb-28 sm:px-7 sm:pt-6"
+                    className="pointer-events-none absolute inset-0 grid min-h-0 grid-cols-1 place-items-center px-3 pt-3 pb-28 sm:px-7 sm:pt-6"
                   />
                   {route.kind !== 'dashboard' && portalHost && (
                     <CommandWorkbench route={route} container={portalHost}>
@@ -147,7 +147,9 @@ export function CommandShell({
                           <CommandOperation>{children}</CommandOperation>
                         </Suspense>
                       ) : (
-                        <React.Fragment key={route.action}>{children}</React.Fragment>
+                        <React.Fragment key={route.kind === 'flow' ? route.action : 'activity'}>
+                          {children}
+                        </React.Fragment>
                       )}
                     </CommandWorkbench>
                   )}

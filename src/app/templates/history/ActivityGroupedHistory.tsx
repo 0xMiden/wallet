@@ -47,8 +47,11 @@ export const ActivityGroupedHistory: React.FC<ActivityGroupedHistoryProps> = ({
   return (
     <>
       <ClaimsLoadingBar loading={isLoadingNotes} />
-      {/* `pb-28` clears the floating navbar, as the feed's own scroller does. */}
-      <div ref={scrollRef} data-testid="activity-groups" className="min-h-0 flex-1 overflow-y-auto pb-28">
+      <div
+        ref={scrollRef}
+        data-testid="activity-groups"
+        className="min-h-0 flex-1 overflow-y-auto pb-[calc(1rem+var(--wallet-control-safe-bottom,0px))]"
+      >
         <RestoreDeclinedTransfers count={hiddenCount} onRestore={() => hidden.restore(declinedIds)} />
         <div className="px-4">
           {listItems.length > 0 && (

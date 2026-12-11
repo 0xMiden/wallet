@@ -1,7 +1,12 @@
 import React, { createContext, useContext } from 'react';
 
 import { FlowFooter } from 'components/flow/FlowFooter';
-import { useFlowPresentation, useRegisterCommandFlowBack } from 'components/flow/FlowPresentation';
+import {
+  useCommandWorkbenchSlots,
+  useFlowPresentation,
+  useRegisterCommandFlowBack,
+  useRegisterCommandFlowTitle
+} from 'components/flow/FlowPresentation';
 import { PageHeader } from 'components/PageHeader';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { cn } from 'lib/ui/util';
@@ -37,6 +42,8 @@ export const SubPageHeaderProvider: React.FC<{ value: SubPageHeaderConfig; child
 interface SubPageLayoutBaseProps extends SubPageHeaderConfig {
   /** A close button at the header's right, for a page that is dismissed rather than popped. */
   onClose?: () => void;
+  /** Optional title registered into CommandWorkbench's header when rendered inside Command mode. */
+  commandTitle?: React.ReactNode;
   /** The page's sections, 20px apart. Optional: a page can be its header alone. */
   children?: React.ReactNode;
   /** Right side of the header row, e.g. an orange text action. */
@@ -98,6 +105,7 @@ export type SubPageLayoutProps = SubPageLayoutBaseProps & SubPageLayoutBodyProps
 export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
   children,
   headerActions,
+  commandTitle,
   footer,
   footerLayout = 'row',
   bodyRef,
@@ -116,17 +124,34 @@ export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
   const subtitle = header.subtitle ?? inherited.subtitle;
   const onBack = header.onBack ?? inherited.onBack;
   useRegisterCommandFlowBack(onBack);
+  useRegisterCommandFlowTitle(commandTitle);
+  const pinnedFooter = useCommandWorkbenchSlots(
+    command && footer ? (
+      <div
+        className={cn(
+          'flex w-full gap-2.5 [&>*]:min-w-0 [&>*]:flex-1',
+          footerLayout === 'stack' && 'flex-col [&>*]:flex-none'
+        )}
+      >
+        {footer}
+      </div>
+    ) : null
+  );
   const focusTitleOnMount = header.focusTitleOnMount ?? inherited.focusTitleOnMount;
   // One class string for both shapes: a form body scrolls, pads and spaces its sections exactly
   // like a div one, so a page gains nothing and loses nothing by needing a form.
   const bodyClasses = cn(
-    'flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4',
+    'flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto',
+    command ? 'px-0' : 'px-4',
     footer ? 'pb-4' : 'pb-[calc(1rem+var(--wallet-control-safe-bottom,0px))]',
     bodyClassName
   );
 
   return (
-    <div data-testid={dataTestId} className="flex min-h-0 flex-1 flex-col bg-app-bg">
+    <div
+      data-testid={dataTestId}
+      className={cn('flex min-h-0 min-w-0 flex-1 flex-col', command ? 'bg-transparent' : 'bg-app-bg')}
+    >
       {!command && (title !== undefined || onBack || onClose) && (
         <PageHeader
           className="px-4"
@@ -151,19 +176,21 @@ export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
         </div>
       )}
 
-      {footer && (
-        // The flow's own pinned footer, so a sub-page's CTA rides the keyboard up and down on the
-        // same spring as the send and swap CTAs instead of jumping with the layout. In a column, a
-        // row-style `flex-1` sizes a child's height from a zero basis and squashes a button to its
-        // label, so the stack resets every child to its own height.
-        <FlowFooter
-          data-slot="footer"
-          navbarCushion={command ? false : footerNavbarCushion}
-          className={cn('flex gap-2.5 px-4', footerLayout === 'stack' && 'flex-col [&>*]:flex-none')}
-        >
-          {footer}
-        </FlowFooter>
-      )}
+      {command
+        ? pinnedFooter
+        : footer && (
+            // The flow's own pinned footer, so a sub-page's CTA rides the keyboard up and down on the
+            // same spring as the send and swap CTAs instead of jumping with the layout. In a column, a
+            // row-style `flex-1` sizes a child's height from a zero basis and squashes a button to its
+            // label, so the stack resets every child to its own height.
+            <FlowFooter
+              data-slot="footer"
+              navbarCushion={footerNavbarCushion}
+              className={cn('flex gap-2.5 px-4', footerLayout === 'stack' && 'flex-col [&>*]:flex-none')}
+            >
+              {footer}
+            </FlowFooter>
+          )}
     </div>
   );
 };

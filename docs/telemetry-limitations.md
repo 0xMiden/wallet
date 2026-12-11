@@ -578,7 +578,7 @@ Added for #1969. Read before drawing a conclusion from `*_visit` events.
 | 1 | overview | initial | 6.2 s | First destination after the wallet became usable |
 | 2 | send | home_actions | 14.8 s | Reached through a Home action |
 | 3 | overview | back | 2.1 s | Revisit counted as a new visit |
-| 4 | activity | bottom_nav | 9.0 s | Opened Activity from the bottom navigation |
+| 4 | activity | home_actions | 9.0 s | Opened Activity from the Home topbar action |
 
 The report orders and times screens only. It says nothing about whether a send was completed.
 

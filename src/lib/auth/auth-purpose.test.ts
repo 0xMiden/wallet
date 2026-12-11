@@ -14,7 +14,11 @@ const PURPOSES: AuthPurpose[] = [
   'over-limit-transaction',
   'remove-device',
   'switch-guardian',
-  'set-up'
+  'set-up',
+  'perps-withdraw',
+  'perps-spot-send',
+  'predictions-withdraw',
+  'predictions-spot-send'
 ];
 
 describe('authPromptReason', () => {

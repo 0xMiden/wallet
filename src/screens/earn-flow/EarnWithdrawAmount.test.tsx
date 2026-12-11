@@ -23,7 +23,11 @@ jest.mock('react-i18next', () => ({
   })
 }));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  navigate: jest.fn(),
+  goBack: jest.fn(),
+  useLocation: () => ({ pathname: '/earn/positions/position/withdraw' })
+}));
 jest.mock('components/NetworkModeBanner', () => ({ NetworkModeBanner: () => null }));
 jest.mock('./components', () => ({
   useEarnAssetFaucetId: () => undefined,
