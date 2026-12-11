@@ -13,7 +13,7 @@ const mockPortfolioObservationsClear = jest.fn();
 const mockPositionEventsClear = jest.fn();
 const mockPerpsTransfersClear = jest.fn();
 const mockPredictionsTransfersClear = jest.fn();
-const mockClearMobileAlertsForWalletReset = jest.fn(async () => {});
+const mockClearMobileAlertsForWalletReset = jest.fn(async () => true);
 jest.mock('lib/mobile/native-notifications', () => ({
   clearMobileAlertsForWalletReset: () => mockClearMobileAlertsForWalletReset()
 }));
