@@ -122,15 +122,20 @@ jobs:
             xcrun simctl io "$UDID" recordVideo --codec=h264 --force demo-video/ios/ios-demo.mp4 &
             REC_PID=$!
           fi
+          result="$RUNNER_TEMP/red-packet-revocation.xcresult"
+          status=0
           xcodebuild test-without-building \
+            -resultBundlePath "$result" \
             -project ios/App/App.xcodeproj \
             -scheme App \
             -configuration Debug \
             -destination "id=$UDID" \
             -derivedDataPath ios/App/build \
             -only-testing:AppTests/RedPacketExtensionTests/testAppGroupWipeRevokesShelfWhenWriteCoordinationFails \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO || status=$?
+          xcrun xcresulttool get test-results summary --path "$result" --compact
           stop_recording
+          exit "$status"
 
       - name: Upload iOS demo video
         if: github.event_name == 'pull_request' || inputs.record_demo_mp4 == true
