@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
@@ -41,6 +42,7 @@ const PACKET_REFRESH_MS = 30_000;
 
 export const RedPacketsScreen: FC = () => {
   const { t } = useTranslation();
+  const pageActive = usePageActive();
   const tRef = useRef(t);
   tRef.current = t;
   const [tab, setTab] = useState<PacketTab>('sent');
@@ -124,6 +126,7 @@ export const RedPacketsScreen: FC = () => {
   }, [network]);
 
   useEffect(() => {
+    if (!pageActive) return;
     setLoading(true);
     void refreshPackets();
     const refreshVisible = () => {
@@ -135,7 +138,7 @@ export const RedPacketsScreen: FC = () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [refreshPackets]);
+  }, [pageActive, refreshPackets]);
 
   useEffect(
     () =>
