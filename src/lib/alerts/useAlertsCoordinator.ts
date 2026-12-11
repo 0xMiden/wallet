@@ -37,6 +37,7 @@ import {
   accountRefForPublicKey,
   decryptRemoteAlertPayload,
   hashPushTokenForState,
+  isActiveAlertsDevice,
   isRemoteAlertsEligible,
   isRuleAllowedByPreferences,
   normalizeAlertsEndpoint,
@@ -466,6 +467,7 @@ export function useAlertsCoordinator(): void {
   const hydrated = useAlertsStore(s => s.hydrated);
   const preferences = useAlertsStore(s => s.preferences);
   const rulesByScope = useAlertsStore(s => s.rulesByScope);
+  const retiredDevices = useAlertsStore(s => s.remoteSyncState.retiredDevices);
   const [mobilePushToken, setMobilePushToken] = useState<string | null>(() => getCachedMobilePushToken());
 
   const network = getEffectiveNetworkName();
@@ -788,6 +790,53 @@ export function useAlertsCoordinator(): void {
     snapshot
   ]);
 
+  useEffect(() => {
+    if (!hydrated || isLocked || !accountPublicKey || !retiredDevices?.length) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let delay = 1_000;
+    const stillCurrent = () => {
+      const wallet = useWalletStore.getState();
+      return (
+        !cancelled &&
+        wallet.status === WalletStatus.Ready &&
+        wallet.currentAccount?.publicKey === accountPublicKey &&
+        getEffectiveNetworkName() === network
+      );
+    };
+    const retryRetirements = async () => {
+      if (!stillCurrent()) return;
+      const state = useAlertsStore.getState().remoteSyncState;
+      const pending = state.retiredDevices?.filter(record => !isActiveAlertsDevice(state, record)) ?? [];
+      await Promise.all(
+        pending.map(record =>
+          sharedAlertsApiClient
+            .unregisterDevice(
+              undefined,
+              record.deviceId,
+              detectPerpsPlatform(),
+              undefined,
+              stillCurrent,
+              record.endpoint,
+              record
+            )
+            .catch(() => false)
+        )
+      );
+      if (!stillCurrent()) return;
+      const current = useAlertsStore.getState().remoteSyncState;
+      if (current.retiredDevices?.some(record => !isActiveAlertsDevice(current, record))) {
+        timer = setTimeout(() => void retryRetirements(), delay);
+        delay = Math.min(delay * 2, 60_000);
+      }
+    };
+    void retryRetirements();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [accountPublicKey, hydrated, isLocked, network, retiredDevices]);
+
   // Triple-gate remote push sync across all scopes + Vault E2EE inbox fetch + opt-out unregister
   useEffect(() => {
     if (!hydrated || isLocked || !accountPublicKey) return;
@@ -827,14 +876,10 @@ export function useAlertsCoordinator(): void {
           const targetDeviceId = pendingUnregisterDeviceId ?? (profileRegistered ? deviceId : undefined);
           // An unbound legacy registration has no host to delete. Do not send that DELETE to the current host.
           if (!targetDeviceId || targetDeviceId !== deviceId || !registeredEndpoint) return;
-          const stillOwner = () => {
-            const current = useAlertsStore.getState().remoteSyncState;
-            return (
-              current.deviceId === targetDeviceId &&
-              current.registrationId === registrationId &&
-              current.registeredEndpoint === registeredEndpoint
-            );
-          };
+          const stillOwner = (current = useAlertsStore.getState().remoteSyncState) =>
+            current.deviceId === targetDeviceId &&
+            current.registrationId === registrationId &&
+            current.registeredEndpoint === registeredEndpoint;
           removingDeviceId = targetDeviceId;
           if (!pendingUnregisterDeviceId) {
             store.setRemoteSyncState({ pendingUnregisterDeviceId: targetDeviceId });
@@ -861,17 +906,20 @@ export function useAlertsCoordinator(): void {
           if (stillOwner()) {
             prevRuleSigRef.current = '';
             sharedAlertsApiClient.clearSession();
-            store.setRemoteSyncState({
-              profileRegistered: false,
-              registeredEndpoint: undefined,
-              pendingUnregisterDeviceId: undefined,
-              deviceId: undefined,
-              registrationId: undefined,
-              pushTokenHash: undefined,
-              lastSyncedPrivacyMode: undefined,
-              lastSyncedQuietHoursJson: undefined,
-              lastSyncedCategoriesJson: undefined
-            });
+            store.setRemoteSyncState(current =>
+              stillOwner(current)
+                ? {
+                    profileRegistered: false,
+                    pendingUnregisterDeviceId: undefined,
+                    deviceId: undefined,
+                    registrationId: undefined,
+                    pushTokenHash: undefined,
+                    lastSyncedPrivacyMode: undefined,
+                    lastSyncedQuietHoursJson: undefined,
+                    lastSyncedCategoriesJson: undefined
+                  }
+                : undefined
+            );
           }
         });
         remoteLifecycleChainRef.current = optOutTask
@@ -986,24 +1034,6 @@ export function useAlertsCoordinator(): void {
               return stillFetchingForRegistration() ? preferences : { ...preferences, remotePushOptIn: false };
             }
           };
-          if (
-            previous.profileRegistered &&
-            previous.deviceId &&
-            previous.registeredEndpoint &&
-            liveEndpoint &&
-            !sameAlertsEndpoint(previous.registeredEndpoint, liveEndpoint)
-          ) {
-            await sharedAlertsApiClient
-              .unregisterDevice(
-                snapshot,
-                previous.deviceId,
-                platform,
-                undefined,
-                stillFetchingForRegistration,
-                previous.registeredEndpoint
-              )
-              .catch(() => false);
-          }
           if (!stillFetchingForRegistration()) return;
           if (needsRegister || prevRuleSigRef.current !== rulesSignature) {
             const durable = await captureDurableAlertsSnapshot();

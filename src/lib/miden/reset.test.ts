@@ -110,7 +110,10 @@ const mockSetAlertsRemoteSyncState = jest.fn((patch: { profileRegistered?: boole
     mockAlertsProfileRegistered = patch.profileRegistered;
   }
 });
-const mockDeleteRemoteProfile = jest.fn(async () => true);
+const mockDeleteRemoteProfile = jest.fn(async () => {
+  mockAlertsProfileRegistered = false;
+  return true;
+});
 jest.mock('lib/alerts/store', () => ({
   useAlertsStore: {
     getState: () => ({
@@ -1218,6 +1221,12 @@ describe('the Explore catalog version floor', () => {
     mockAlertsProfileRegistered = true;
     await expect(deleteRegisteredRemoteAlertsProfileBestEffort(600)).resolves.toBe(true);
     expect(mockDeleteRemoteProfile).toHaveBeenLastCalledWith(expect.anything(), { timeoutMs: 600 });
+
+    mockAlertsProfileRegistered = true;
+    mockDeleteRemoteProfile.mockResolvedValueOnce(false);
+    await expect(deleteRegisteredRemoteAlertsProfileBestEffort(600)).resolves.toBe(false);
+    expect(mockAlertsProfileRegistered).toBe(true);
+    expect(mockSetAlertsRemoteSyncState).not.toHaveBeenCalled();
 
     // Non-fatal catch returns boolean false
     mockAlertsHydrated = false;

@@ -33,14 +33,26 @@ export interface DedupLedgerEntry {
   severity: AlertSeverity;
 }
 
+export interface AlertsDeviceRetirement {
+  id: string;
+  endpoint: string;
+  deviceId: string;
+  vaultPublicKey: string;
+  registrationId?: string | null;
+}
+
+export const MAX_ALERTS_DEVICE_RETIREMENTS = 16;
+
 export interface AlertsRemoteSyncState {
   profileRegistered: boolean;
   registeredAccountPublicKey?: string;
+  registeredVaultPublicKey?: string;
   /** Normalized alerts service that produced `deviceId` and `registrationId`. */
   registeredEndpoint?: string;
   deviceId?: string;
   registrationId?: string | null;
   pendingUnregisterDeviceId?: string;
+  retiredDevices?: AlertsDeviceRetirement[];
   pushTokenHash?: string;
   lastSyncedPrivacyMode?: AlertPrivacyMode;
   lastSyncedQuietHoursJson?: string;
@@ -143,7 +155,11 @@ export interface AlertsStoreState {
   isRuleArmed: (ruleId: string) => boolean;
   dismissMismatchBanner: (scope: string) => void;
   setPendingMismatchAccount: (accountPublicKey: string | null) => void;
-  setRemoteSyncState: (patch: Partial<AlertsRemoteSyncState>) => void;
+  setRemoteSyncState: (
+    patch:
+      | Partial<AlertsRemoteSyncState>
+      | ((state: AlertsRemoteSyncState) => Partial<AlertsRemoteSyncState> | undefined)
+  ) => void;
   reset: () => void;
 }
 
@@ -368,12 +384,19 @@ function normalizeCurrentEpoch(raw: unknown): AlertsData {
 
 function publishRebasedAlerts(data: AlertsData, hydrated: boolean): void {
   const current = useAlertsStore.getState();
+  const { retiredDevices } = data.remoteSyncState;
   useAlertsStore.setState({
     ...data,
     hydrated,
     preferences: isEqual(current.preferences, data.preferences) ? current.preferences : data.preferences,
     rulesByScope: isEqual(current.rulesByScope, data.rulesByScope) ? current.rulesByScope : data.rulesByScope,
-    inboxByScope: isEqual(current.inboxByScope, data.inboxByScope) ? current.inboxByScope : data.inboxByScope
+    inboxByScope: isEqual(current.inboxByScope, data.inboxByScope) ? current.inboxByScope : data.inboxByScope,
+    remoteSyncState: {
+      ...data.remoteSyncState,
+      retiredDevices: isEqual(current.remoteSyncState.retiredDevices, retiredDevices)
+        ? current.remoteSyncState.retiredDevices
+        : retiredDevices
+    }
   });
 }
 
@@ -436,6 +459,19 @@ export function inCurrentAlertsStorageTurn<T>(operation: () => Promise<T>): Prom
 
 export async function flushAlertsPersistence(): Promise<void> {
   await writeAlertsSnapshot(false).catch(() => {});
+}
+
+export async function updateDurableAlertsRemoteSyncState(
+  update: (current: AlertsRemoteSyncState) => Partial<AlertsRemoteSyncState> | undefined
+): Promise<boolean> {
+  let applied = false;
+  const snapshot = await writeAlertsSnapshot(false, state => {
+    const patch = update(state.remoteSyncState);
+    if (!patch) return;
+    applied = true;
+    return { remoteSyncState: { ...state.remoteSyncState, ...patch } };
+  });
+  return applied && snapshot !== undefined;
 }
 
 export interface InboxAckExpectation {
@@ -533,12 +569,39 @@ function normalizePersistedPayload(raw: unknown): AlertsData {
     data.remoteSyncState && typeof data.remoteSyncState === 'object'
       ? readRegisteredEndpoint(data.remoteSyncState.registeredEndpoint)
       : undefined;
+  const retiredDevices: AlertsDeviceRetirement[] = [];
+  if (Array.isArray(data.remoteSyncState?.retiredDevices)) {
+    for (const record of data.remoteSyncState.retiredDevices) {
+      if (!record || typeof record !== 'object') continue;
+      const endpoint = readRegisteredEndpoint(record.endpoint);
+      if (
+        !endpoint ||
+        typeof record.id !== 'string' ||
+        typeof record.deviceId !== 'string' ||
+        typeof record.vaultPublicKey !== 'string'
+      ) {
+        continue;
+      }
+      retiredDevices.push({
+        id: record.id,
+        endpoint,
+        deviceId: record.deviceId,
+        vaultPublicKey: record.vaultPublicKey,
+        ...(typeof record.registrationId === 'string' || record.registrationId === null
+          ? { registrationId: record.registrationId }
+          : {})
+      });
+    }
+  }
   const remoteSyncState: AlertsRemoteSyncState =
     data.remoteSyncState && typeof data.remoteSyncState === 'object'
       ? {
           profileRegistered: Boolean(data.remoteSyncState.profileRegistered),
           ...(typeof data.remoteSyncState.registeredAccountPublicKey === 'string'
             ? { registeredAccountPublicKey: data.remoteSyncState.registeredAccountPublicKey }
+            : {}),
+          ...(typeof data.remoteSyncState.registeredVaultPublicKey === 'string'
+            ? { registeredVaultPublicKey: data.remoteSyncState.registeredVaultPublicKey }
             : {}),
           ...(registeredEndpoint ? { registeredEndpoint } : {}),
           ...(typeof data.remoteSyncState.deviceId === 'string' ? { deviceId: data.remoteSyncState.deviceId } : {}),
@@ -548,6 +611,7 @@ function normalizePersistedPayload(raw: unknown): AlertsData {
           ...(typeof data.remoteSyncState.pendingUnregisterDeviceId === 'string'
             ? { pendingUnregisterDeviceId: data.remoteSyncState.pendingUnregisterDeviceId }
             : {}),
+          ...(retiredDevices.length ? { retiredDevices } : {}),
           ...(typeof data.remoteSyncState.pushTokenHash === 'string'
             ? { pushTokenHash: data.remoteSyncState.pushTokenHash }
             : {}),
@@ -1276,9 +1340,10 @@ export const useAlertsStore = create<AlertsStoreState>()(
     },
 
     setRemoteSyncState(patch) {
-      mutateAlerts(state => ({
-        remoteSyncState: { ...state.remoteSyncState, ...patch }
-      }));
+      mutateAlerts(state => {
+        const next = typeof patch === 'function' ? patch(state.remoteSyncState) : patch;
+        if (next) return { remoteSyncState: { ...state.remoteSyncState, ...next } };
+      });
     },
 
     reset() {

@@ -20,7 +20,7 @@ import {
   isValidAlertsServiceUrl,
   resolveAlertsApiUrl
 } from './api-client';
-import { ALERTS_DEVICE_ID_KEY, createDefaultAlertPreferences } from './constants';
+import { ALERTS_DEVICE_ID_KEY, ALERTS_STORE_STORAGE_KEY, createDefaultAlertPreferences } from './constants';
 import {
   alertsE2eePublicKeyFromSecret,
   decryptAlertPayloadEnvelope,
@@ -1281,26 +1281,35 @@ describe('alerts API client & triple-gate zero egress', () => {
       };
     }
 
-    function setup() {
+    function setup({
+      profileDeleteStatus = 200,
+      beforeLoginResponse,
+      beforeFirstPutResponse
+    }: {
+      profileDeleteStatus?: number;
+      beforeLoginResponse?: () => void;
+      beforeFirstPutResponse?: () => void;
+    } = {}) {
       const requests: string[] = [];
       const deviceIds: string[] = [];
       let releaseFirstPut: (() => void) | undefined;
       const firstPut = new Promise<void>(resolve => {
         releaseFirstPut = resolve;
       });
-      let markFirstPut!: () => void;
-      const firstPutStarted = new Promise<void>(resolve => {
+      let markFirstPut!: (persisted: unknown) => void;
+      const firstPutStarted = new Promise<unknown>(resolve => {
         markFirstPut = resolve;
       });
       let puts = 0;
-      const json = (payload: unknown) =>
-        ({ ok: true, status: 200, text: async () => JSON.stringify(payload) }) as Response;
+      const json = (payload: unknown, status = 200) =>
+        ({ ok: status === 200, status, text: async () => JSON.stringify(payload) }) as Response;
       const fetchImpl: typeof fetch = async (input, init) => {
         const url = new URL(String(input));
         const method = init?.method ?? 'GET';
         requests.push(`${method} ${url.origin}${url.pathname}`);
         if (url.pathname === '/v1/auth/nonce') return json({ nonce: 'nonce' });
         if (url.pathname === '/v1/auth/login') {
+          beforeLoginResponse?.();
           return json({ accessToken: 'token', expiresIn: 600, profileId: 'profile' });
         }
         if (url.pathname === '/v1/devices' && method === 'PUT') {
@@ -1309,11 +1318,13 @@ describe('alerts API client & triple-gate zero egress', () => {
           puts += 1;
           const registrationId = url.origin === endpointA ? 'reg-a' : 'reg-b';
           if (puts === 1 && releaseFirstPut) {
-            markFirstPut();
+            markFirstPut(mockStorage.get(ALERTS_STORE_STORAGE_KEY));
             await firstPut;
+            beforeFirstPutResponse?.();
           }
           return json({ registrationId });
         }
+        if (url.pathname === '/v1/profile' && method === 'DELETE') return json({}, profileDeleteStatus);
         return json({});
       };
       const client = new AlertsApiClient({
@@ -1445,16 +1456,158 @@ describe('alerts API client & triple-gate zero egress', () => {
       releaseFirstPut();
       await first;
       await expect(cleanup).resolves.toBe(false);
-      await second;
+      const replacement = await second;
+      expect(replacement.registered).toBe(true);
+      expect(replacement.deviceId).not.toBe('dev_same');
 
       expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
         profileRegistered: true,
         registeredEndpoint: endpointA,
-        deviceId: 'dev_same',
+        deviceId: replacement.deviceId,
         registrationId: 'reg-a'
       });
-      expect(deviceIds).toEqual(['dev_same', 'dev_same']);
+      expect(deviceIds).toEqual(['dev_same', replacement.deviceId]);
       expect(requests.filter(request => request.startsWith('DELETE '))).toEqual([]);
+    });
+
+    it.each([true, false])(
+      'deletes the recorded profile at its original host (live config enabled: %s)',
+      async enabled => {
+        const { client, requests, releaseFirstPut } = setup();
+        releaseFirstPut();
+        mockStorage.set(ALERTS_DEVICE_ID_KEY, 'dev_profile_a');
+        await expect(
+          client.registerDevice(context(endpointA), { privacyMode: 'private', accountPublicKey: 'pk_a' })
+        ).resolves.toMatchObject({ registered: true });
+        requests.length = 0;
+
+        const deleted = await client.deleteRemoteProfileBestEffort(makeSnapshot(enabled, endpointB), {
+          platform: 'ios',
+          timeoutMs: 0
+        });
+
+        expect(requests.filter(request => request.startsWith('DELETE '))).toEqual([`DELETE ${endpointA}/v1/profile`]);
+        expect(deleted).toBe(true);
+        expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBeUndefined();
+        expect(mockStorage.has(ALERTS_DEVICE_ID_KEY)).toBe(false);
+      }
+    );
+
+    it('keeps the recorded profile when deletion at its original host fails', async () => {
+      const { client, requests, releaseFirstPut } = setup({ profileDeleteStatus: 403 });
+      releaseFirstPut();
+      mockStorage.set(ALERTS_DEVICE_ID_KEY, 'dev_profile_a');
+      await expect(
+        client.registerDevice(context(endpointA), { privacyMode: 'private', accountPublicKey: 'pk_a' })
+      ).resolves.toMatchObject({ registered: true });
+      requests.length = 0;
+
+      const deleted = await client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointB), {
+        platform: 'ios',
+        timeoutMs: 0
+      });
+
+      expect(requests.filter(request => request.startsWith('DELETE '))).toEqual([`DELETE ${endpointA}/v1/profile`]);
+      expect(deleted).toBe(false);
+      expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+        profileRegistered: true,
+        registeredEndpoint: endpointA,
+        deviceId: 'dev_profile_a'
+      });
+      expect(mockStorage.get(ALERTS_DEVICE_ID_KEY)).toBe('dev_profile_a');
+    });
+
+    it('does not delete an unbound legacy profile when resetting the wallet', async () => {
+      const { client, requests } = setup();
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        deviceId: 'dev_legacy',
+        registrationId: 'reg_legacy',
+        registeredAccountPublicKey: 'pk_a'
+      });
+
+      const deleted = await client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointB), {
+        platform: 'ios',
+        timeoutMs: 0
+      });
+
+      expect(requests).toEqual([]);
+      expect(deleted).toBe(false);
+      expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(true);
+    });
+
+    it('uses the live alerts host when the caller captured an older host', async () => {
+      const { client, requests, releaseFirstPut } = setup();
+      releaseFirstPut();
+
+      const result = await client.registerDevice(
+        { ...context(endpointA), resolveCurrentRemoteConfig: () => makeSnapshot(true, endpointB) },
+        { privacyMode: 'private', pushToken: 'a'.repeat(64) }
+      );
+
+      expect(requests).toEqual([
+        `POST ${endpointB}/v1/auth/nonce`,
+        `POST ${endpointB}/v1/auth/login`,
+        `PUT ${endpointB}/v1/devices`
+      ]);
+      expect(result.registered).toBe(true);
+    });
+
+    function containsDeviceBinding(value: unknown, endpoint: string, deviceId: string): boolean {
+      if (!value || typeof value !== 'object') return false;
+      const fields: unknown[] = Object.values(value);
+      return (
+        (fields.includes(endpoint) && fields.includes(deviceId)) ||
+        fields.some(field => containsDeviceBinding(field, endpoint, deviceId))
+      );
+    }
+
+    it('persists the first device binding before PUT and retains it when the response is lost', async () => {
+      const deviceId = 'dev_uncertain';
+      mockStorage.set(ALERTS_DEVICE_ID_KEY, deviceId);
+      let live = makeSnapshot(true, endpointA);
+      const { client, requests, firstPutStarted, releaseFirstPut } = setup({
+        beforeFirstPutResponse: () => {
+          throw new Error('response lost');
+        }
+      });
+      const registration = client
+        .registerDevice(
+          { ...context(endpointA), resolveCurrentRemoteConfig: () => live },
+          { privacyMode: 'private', pushToken: 'a'.repeat(64), accountPublicKey: 'pk_a' }
+        )
+        .catch(() => ({ registered: false }));
+      const durableAtSend = await firstPutStarted;
+      live = makeSnapshot(false, endpointB);
+      releaseFirstPut();
+      expect((await registration).registered).toBe(false);
+
+      expect(requests.filter(request => request.startsWith('PUT '))).toEqual([`PUT ${endpointA}/v1/devices`]);
+      expect(containsDeviceBinding(durableAtSend, endpointA, deviceId)).toBe(true);
+      expect(containsDeviceBinding(mockStorage.get(ALERTS_STORE_STORAGE_KEY), endpointA, deviceId)).toBe(true);
+      expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
+    });
+
+    it('leaves no cleanup candidate when the endpoint is disabled before the first device PUT', async () => {
+      const deviceId = 'dev_never_sent';
+      mockStorage.set(ALERTS_DEVICE_ID_KEY, deviceId);
+      let live = makeSnapshot(true, endpointA);
+      const { client, requests, releaseFirstPut } = setup({
+        beforeLoginResponse: () => {
+          live = makeSnapshot(false, endpointB);
+        }
+      });
+      releaseFirstPut();
+
+      await expect(
+        client.registerDevice(
+          { ...context(endpointA), resolveCurrentRemoteConfig: () => live },
+          { privacyMode: 'private', pushToken: 'a'.repeat(64), accountPublicKey: 'pk_a' }
+        )
+      ).resolves.toMatchObject({ registered: false });
+
+      expect(requests).toEqual([`POST ${endpointA}/v1/auth/nonce`, `POST ${endpointA}/v1/auth/login`]);
+      expect(containsDeviceBinding(mockStorage.get(ALERTS_STORE_STORAGE_KEY), endpointA, deviceId)).toBe(false);
     });
   });
 
