@@ -145,6 +145,122 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     return loginRes.json as { accessToken: string; expiresIn: number; profileId: string };
   }
 
+  async function registerWorkerFixtureDevice(
+    accessToken: string,
+    deviceId: string,
+    options: {
+      platform?: 'ios' | 'android';
+      pushToken?: string;
+      e2eePublicKey?: string;
+      quietHours?: { enabled: boolean; startMin: number; endMin: number; timezone: string };
+      categories?: { prices: boolean; perps: boolean; predictions: boolean; wallet: boolean };
+    } = {}
+  ): Promise<void> {
+    const { platform = 'ios', e2eePublicKey = makeDeviceE2eeKeyPair().publicKeyB64Url, ...deviceOptions } = options;
+    const registration = await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId,
+        platform,
+        privacyMode: 'private',
+        e2eePublicKey,
+        ...deviceOptions
+      },
+      accessToken
+    );
+    expect(registration.status).toBe(200);
+  }
+
+  it('keeps the exact alert origin when the originating rules are edited or deleted', async () => {
+    const alertIdentity = makeIdentity(45);
+    const { accessToken, profileId } = await loginAs(alertIdentity);
+    const deviceId = 'fixture_f45_ios';
+    await registerWorkerFixtureDevice(accessToken, deviceId, { pushToken: VALID_APNS_TOKEN_A });
+    await registerWorkerFixtureDevice(accessToken, 'fixture_f45_android', {
+      platform: 'android', pushToken: VALID_FCM_TOKEN
+    });
+    const changedScope = '1'.repeat(64);
+    const deletedScope = '2'.repeat(64);
+    const common = {
+      kind: 'spot_price_target',
+      category: 'prices',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+      status: 'active',
+      updatedAt: nowMs,
+      clientRevision: 11,
+      armRevision: 11
+    };
+    const changedRule = {
+      ...common, id: 'f45_edited', network: 'testnet', accountRef: changedScope
+    };
+    const deletedRule = {
+      ...common, id: 'f45_deleted', network: 'mainnet', accountRef: deletedScope
+    };
+    const sync = (rules: unknown[]) => req('PUT', '/v1/rules/sync', { deviceId, rules }, accessToken);
+    expect((await sync([{ ...changedRule, accountRef: undefined }, deletedRule])).status).toBe(200);
+    const previousFire = nowMs - 360_000;
+    d1.db
+      .prepare('UPDATE rules SET last_fired_at = ? WHERE profile_id = ? AND rule_id = ?')
+      .run(previousFire, profileId, changedRule.id);
+    expect((await sync([changedRule, deletedRule])).status).toBe(200);
+    expect(
+      d1.db
+        .prepare('SELECT account_ref, armed, last_fired_at FROM rules WHERE profile_id = ? AND rule_id = ?')
+        .get(profileId, changedRule.id)
+    ).toEqual({ account_ref: changedScope, armed: 1, last_fired_at: previousFire });
+    const fired = await evaluateActiveRules(
+      d1, env, { spotPrices: { BTC: { price: 95_000 } } }, nowMs + 1_000, transports
+    );
+    expect(fired.triggered).toBe(2);
+    const sentViaApns = apnsCalls.map(call => call.body as { eventId: string; ruleId: string });
+    const sentViaFcm = fcmCalls.filter(call => call.url.includes('messages:send')).map(call =>
+      (JSON.parse(call.body ?? '{}') as { message: { data: { eventId: string; ruleId: string } } }).message.data
+    );
+    for (const sent of [sentViaApns, sentViaFcm]) {
+      expect(sent.map(message => message.ruleId).sort()).toEqual(['f45_deleted', 'f45_edited']);
+      expect(JSON.stringify(sent)).not.toContain(changedScope);
+      expect(JSON.stringify(sent)).not.toContain(deletedScope);
+      expect(JSON.stringify(sent)).not.toContain(alertIdentity.pub);
+      expect(sent.every(message => !Object.hasOwn(message, 'accountPublicKey'))).toBe(true);
+    }
+
+    nowMs += 2_000;
+    expect((await sync([
+      { ...changedRule, network: 'mainnet', clientRevision: 12, armRevision: 12, updatedAt: nowMs },
+      deletedRule
+    ])).status).toBe(200);
+    const removed = await req('DELETE', '/v1/rules/f45_deleted', { clientRevision: 12 }, accessToken);
+    expect(removed.status).toBe(200);
+    expect(d1.db.prepare(
+      'SELECT rule_id, network, arm_rev FROM rules WHERE profile_id = ? ORDER BY rule_id'
+    ).all(profileId)).toEqual([{ rule_id: 'f45_edited', network: 'mainnet', arm_rev: 12 }]);
+
+    const inbox = await req('GET', `/v1/inbox?deviceId=${deviceId}`, undefined, accessToken);
+    expect(inbox.status).toBe(200);
+    expect(inbox.json.profileId).toBe(profileId);
+    expect(inbox.json.items).toHaveLength(2);
+    expect(inbox.json.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: sentViaApns.find(message => message.ruleId === 'f45_edited')!.eventId,
+        ruleId: 'f45_edited',
+        ruleArmRev: 11,
+        originNetwork: 'testnet',
+        accountRef: changedScope
+      }),
+      expect.objectContaining({
+        id: sentViaApns.find(message => message.ruleId === 'f45_deleted')!.eventId,
+        ruleId: 'f45_deleted',
+        ruleArmRev: 11,
+        originNetwork: 'mainnet',
+        accountRef: deletedScope
+      })
+    ]));
+    expect(JSON.stringify(inbox.json)).not.toContain(alertIdentity.pub);
+    expect(inbox.json.items.every((item: unknown) => item !== null && typeof item === 'object' &&
+      !Object.hasOwn(item, 'accountPublicKey'))).toBe(true);
+  });
+
   it('refuses login when the profile upsert returns no row', async () => {
     const existingIdentity = makeIdentity(4);
     const inserted = await loginAs(existingIdentity);

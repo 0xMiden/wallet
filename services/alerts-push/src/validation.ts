@@ -42,6 +42,7 @@ const ROUTE_STATIC_PATHS = new Set([
   '/markets/predictions', '/alerts', '/history', '/swap', '/perps', '/predictions'
 ]);
 const ETH_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+const ACCOUNT_REF_RE = /^[0-9a-fA-F]{64}$/;
 const DEPOSIT_ADDR_RE = /^[A-Za-z0-9_.:-]{6,128}$/;
 const APNS_TOKEN_RE = /^[0-9a-f]{64,256}$/i;
 const FCM_TOKEN_RE = /^[A-Za-z0-9_.:-]{16,512}$/;
@@ -226,6 +227,14 @@ function assertPositiveFiniteString(raw: unknown, field: string): void {
   }
 }
 
+function readAccountRef(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw !== 'string' || !ACCOUNT_REF_RE.test(raw)) {
+    throw new HttpError(400, 'invalid_account_ref', 'accountRef must be a sha256 hex digest');
+  }
+  return raw.toLowerCase();
+}
+
 export function validateRuleId(raw: unknown): string {
   const id = typeof raw === 'string' ? raw.trim() : '';
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
@@ -395,6 +404,7 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
     typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt > 0 ? obj.updatedAt : nowMs;
   const clientRevision = parseRuleRevision(obj.clientRevision);
   const armRevision = parseRuleRevision(obj.armRevision);
+  const accountRef = readAccountRef(obj.accountRef);
 
   return {
     id,
@@ -413,6 +423,7 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
       : {}),
     ...(clientRevision === null ? {} : { clientRevision }),
     ...(armRevision === null ? {} : { armRevision }),
+    ...(accountRef === undefined ? {} : { accountRef }),
     updatedAt
   };
 }

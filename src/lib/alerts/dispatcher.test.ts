@@ -13,7 +13,7 @@ import {
   setAlertsRuntimeContext
 } from './dispatcher';
 import { clearPendingAlertDeepLink, consumePendingAlertDeepLink } from './pending-deep-link';
-import { buildAlertScopeKey, useAlertsStore } from './store';
+import { buildAlertScopeKey, persistAlertsInboxForAcknowledgement, useAlertsStore } from './store';
 
 const mockStorage = new Map<string, unknown>();
 
@@ -477,6 +477,90 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     const secondSpot = useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === spotRule.id)!;
     expect(secondSpot.status).toBe('triggered');
     expect(secondSpot.triggerCount).toBe(2);
+  });
+
+  it('does not reconcile a legacy one-shot fire that predates the latest rule edit', () => {
+    const context = { accountPublicKey: 'pk_legacy_edit', network: 'mainnet' };
+    const scope = buildAlertScopeKey(context.accountPublicKey, context.network);
+    const now = Date.now();
+    const rule = useAlertsStore.getState().addRule(
+      {
+        ...context,
+        kind: 'spot_price_target',
+        category: 'prices',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '50000' }
+      },
+      now - 4_000
+    );
+    useAlertsStore.getState().updateRule(scope, rule.id, {
+      params: { ...rule.params, targetPrice: '100000' },
+      updatedAt: now
+    });
+    const edited = useAlertsStore.getState().rulesByScope[scope]![0]!;
+    expect(edited.armRevision).not.toBe(rule.armRevision);
+
+    const event = {
+      id: 'evt_pre_edit',
+      ruleId: rule.id,
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'normal',
+      createdAt: now - 1_000
+    } as const;
+    ingestRemoteInboxItem(event, null, context);
+    ingestRemoteInboxItem({ ...event, id: 'evt_without_event_time', createdAt: undefined }, null, context);
+    expect(useAlertsStore.getState().rulesByScope[scope]![0]).toMatchObject({ status: 'active', triggerCount: 0 });
+
+    ingestRemoteInboxItem({ ...event, id: 'evt_post_edit', createdAt: now + 1_000 }, null, context);
+    expect(useAlertsStore.getState().rulesByScope[scope]![0]).toMatchObject({ status: 'triggered', triggerCount: 1 });
+  });
+
+  it('promotes one decrypted retry in place, keeps readAt, and withholds a mismatched readback', async () => {
+    const context = { accountPublicKey: 'pk_promote', network: 'mainnet' };
+    const scope = buildAlertScopeKey(context.accountPublicKey, context.network);
+    const raw = {
+      id: 'evt_promote',
+      kind: 'price_target' as const,
+      category: 'prices' as const,
+      severity: 'normal' as const,
+      redactedTitle: 'Bread Alert',
+      redactedBody: 'Open Bread',
+      createdAt: 50
+    };
+    ingestRemoteInboxItem(raw, null, context);
+    useAlertsStore.getState().markInboxRead(scope, raw.id, 77);
+    const promoted = ingestRemoteInboxItem(
+      raw,
+      { detailedTitle: 'Market details', detailedBody: 'Threshold crossed', route: '/alerts' },
+      context
+    );
+    expect(promoted).toMatchObject({
+      id: raw.id,
+      detailedTitle: 'Market details',
+      detailedBody: 'Threshold crossed',
+      readAt: 77
+    });
+    const stored = () => useAlertsStore.getState().inboxByScope[scope]!.find(item => item.id === raw.id)!;
+    const afterPromote = stored();
+    const again = ingestRemoteInboxItem(
+      raw,
+      { detailedTitle: 'Market details', detailedBody: 'Threshold crossed', route: '/alerts' },
+      context
+    );
+    expect(again).toBe(afterPromote);
+    expect(stored()).toBe(afterPromote);
+    const primaryAction = { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route: '/alerts' };
+    const withAction = ingestRemoteInboxItem(
+      raw,
+      { detailedTitle: 'Market details', detailedBody: 'Threshold crossed', route: '/alerts', primaryAction },
+      context
+    );
+    expect(withAction).toMatchObject({ id: raw.id, primaryAction, readAt: 77 });
+    expect(
+      await persistAlertsInboxForAcknowledgement([{ scope, expected: { ...withAction, detailedTitle: 'wrong' } }])
+    ).toEqual([]);
+    expect(await persistAlertsInboxForAcknowledgement([{ scope, expected: promoted }])).toEqual([]);
+    expect(await persistAlertsInboxForAcknowledgement([{ scope, expected: withAction }])).toEqual([raw.id]);
   });
 
   it.each([

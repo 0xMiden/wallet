@@ -803,12 +803,13 @@ function buildInboxInsertStatement(
   nowMs: number,
   guardSql: string,
   guardBinds: unknown[],
-  armRevision: number | null = null
+  armRevision: number | null = null,
+  origin: { network: string | null; accountRef: string | null } = { network: null, accountRef: null }
 ): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO inbox_events (event_id, profile_id, rule_id, kind, category, severity, redacted_title, redacted_body, route, e2ee_envelope, created_at, expires_at, rule_arm_rev)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      `INSERT INTO inbox_events (event_id, profile_id, rule_id, kind, category, severity, redacted_title, redacted_body, route, e2ee_envelope, created_at, expires_at, rule_arm_rev, origin_network, account_ref)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
        WHERE ${guardSql}`
     )
     .bind(
@@ -825,6 +826,8 @@ function buildInboxInsertStatement(
       nowMs,
       nowMs + INBOX_RETENTION_MS,
       armRevision,
+      origin.network,
+      origin.accountRef,
       ...guardBinds
     );
 }
@@ -1117,7 +1120,7 @@ export async function evaluateActiveRules(
   const currentRuleSql = `EXISTS (
     SELECT 1 FROM rules WHERE profile_id = ? AND rule_id = ? AND status = 'active'
       AND armed = ? AND params_json = ? AND snoozed_until IS ? AND client_rev IS ? AND client_updated_at IS ?
-      AND last_fired_at IS ?
+      AND last_fired_at IS ? AND network = ? AND account_ref IS ?
   )`;
   const currentRuleBindings = (rule: ActiveRuleRow) => [
     rule.profile_id,
@@ -1127,7 +1130,9 @@ export async function evaluateActiveRules(
     rule.snoozed_until,
     rule.client_rev ?? null,
     rule.client_updated_at ?? null,
-    rule.last_fired_at ?? null
+    rule.last_fired_at ?? null,
+    rule.network,
+    rule.account_ref ?? null
   ];
 
   const writeGuarded = async (sql: string, binds: unknown[], rule: ActiveRuleRow): Promise<boolean> => {
@@ -1164,7 +1169,19 @@ export async function evaluateActiveRules(
          )`
       )
       .bind(...gBinds, ...currentRuleBindings(rule), ...extraPreGuardBinds);
-    const inboxStmt = buildInboxInsertStatement(db, prepared, candidate, nowMs, guardPredicateSql, gBinds, rule.arm_rev ?? null);
+    const inboxStmt = buildInboxInsertStatement(
+      db,
+      prepared,
+      candidate,
+      nowMs,
+      guardPredicateSql,
+      gBinds,
+      rule.arm_rev ?? null,
+      {
+        network: rule.network,
+        accountRef: rule.account_ref ?? null
+      }
+    );
     try {
       await db.batch([assertStmt, transitionStmt, inboxStmt]);
     } catch (err) {

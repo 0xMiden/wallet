@@ -1,4 +1,4 @@
-import { sharedAlertsApiClient } from 'lib/alerts/api-client';
+import { accountRefForPublicKey, sharedAlertsApiClient } from 'lib/alerts/api-client';
 import { ALERTS_EXTENSION_POLLER_STATE_KEY, ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -108,11 +108,17 @@ describe('extension MV3 alerts poller & notification action router', () => {
     delete (globalThis as any).chrome;
   });
 
+  const remoteOrigin = (accountPublicKey = 'pk_poll_race') => ({
+    accountRef: accountRefForPublicKey(accountPublicKey),
+    originNetwork: getEffectiveNetworkName()
+  });
+
   const remoteInboxResponse = {
     profileId: 'profile_poll_race',
     items: [
       {
         id: 'evt_poll_race',
+        ...remoteOrigin(),
         kind: 'price_target',
         category: 'prices',
         severity: 'normal',
@@ -177,16 +183,138 @@ describe('extension MV3 alerts poller & notification action router', () => {
     }
   });
 
-  it('uses the redacted inbox item when the response has no authenticated profile', async () => {
+  it('retries an encrypted inbox event and acknowledges only after decryption', async () => {
+    enableRemoteInbox(true);
+    const accountPublicKey = 'pk_poll_race';
+    const network = getEffectiveNetworkName();
+    const scope = buildAlertScopeKey(accountPublicKey, network);
+    const rule = useAlertsStore.getState().addRule({
+      accountPublicKey,
+      network,
+      kind: 'spot_price_target',
+      category: 'prices',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '100000', repeat: true }
+    });
+    const item = {
+      ...remoteInboxResponse.items[0]!,
+      id: 'evt_retry_decrypt',
+      ruleId: rule.id,
+      ruleArmRev: rule.armRevision,
+      e2eeEnvelope: 'temporary_envelope',
+      createdAt: Date.now()
+    };
+    const fetchInbox = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValue({
+      profileId: remoteInboxResponse.profileId,
+      items: [item]
+    });
+    const acknowledge = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
+    const decrypt = mockDecryptRemote.getMockImplementation()!;
+    mockDecryptRemote.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      detailedTitle: 'Market details',
+      detailedBody: 'Threshold crossed',
+      route: '/alerts'
+    });
+    try {
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
+      expect(acknowledge).not.toHaveBeenCalled();
+      expect(mockNotifCreate).not.toHaveBeenCalled();
+
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 1 });
+      expect(useAlertsStore.getState().inboxByScope[scope]).toMatchObject([
+        { id: item.id, detailedTitle: 'Market details', detailedBody: 'Threshold crossed' }
+      ]);
+      expect(acknowledge).toHaveBeenCalledTimes(1);
+      expect(acknowledge).toHaveBeenCalledWith(expect.any(Object), [item.id]);
+    } finally {
+      mockDecryptRemote.mockReset().mockImplementation(decrypt);
+      fetchInbox.mockRestore();
+      acknowledge.mockRestore();
+    }
+  });
+
+  it('acknowledges profile inbox rows only after storing their originating scopes', async () => {
+    enableRemoteInbox(true);
+    const owned = [
+      { accountPublicKey: 'pk_poll_race', network: getEffectiveNetworkName() },
+      { accountPublicKey: 'pk_other_poll', network: 'localnet' }
+    ];
+    const items = owned.map((origin, index) => {
+      const rule = useAlertsStore.getState().addRule({
+        ...origin,
+        kind: 'spot_price_target',
+        category: 'prices',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000', repeat: true }
+      });
+      return {
+        ...remoteInboxResponse.items[0]!,
+        id: `evt_scope_${index}`,
+        accountRef: undefined,
+        originNetwork: index === 0 ? undefined : origin.network,
+        createdAt: Date.now(),
+        ruleId: rule.id,
+        ruleArmRev: rule.armRevision
+      };
+    });
+    const hashedOrigin = { accountPublicKey: 'pk_hash_poll', network: 'mainnet' };
+    useAlertsStore.getState().addRule({
+      ...hashedOrigin,
+      kind: 'spot_price_target',
+      category: 'prices',
+      params: { symbol: 'ETH', direction: 'above', targetPrice: '4000', repeat: true }
+    });
+    const hashed = {
+      ...remoteInboxResponse.items[0]!,
+      id: 'evt_origin_hash',
+      createdAt: Date.now(),
+      originNetwork: hashedOrigin.network,
+      accountRef: accountRefForPublicKey(hashedOrigin.accountPublicKey)
+    };
+    const unresolved = {
+      ...remoteInboxResponse.items[0]!,
+      id: 'evt_unresolved_legacy',
+      ruleId: 'rule_missing_scope',
+      accountRef: undefined,
+      originNetwork: undefined,
+      createdAt: Date.now()
+    };
+    const unbound = { ...unresolved, id: 'evt_unbound', ruleId: undefined };
+    const fetchInbox = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce({
+      profileId: remoteInboxResponse.profileId,
+      items: [...items, hashed, unresolved, unbound]
+    });
+    const acknowledge = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
+
+    try {
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 3 });
+      for (const [index, origin] of owned.entries()) {
+        const scope = buildAlertScopeKey(origin.accountPublicKey, origin.network);
+        expect(useAlertsStore.getState().inboxByScope[scope]).toMatchObject([{ ...origin, id: items[index]!.id }]);
+      }
+      const hashedScope = buildAlertScopeKey(hashedOrigin.accountPublicKey, hashedOrigin.network);
+      expect(useAlertsStore.getState().inboxByScope[hashedScope]).toMatchObject([{ ...hashedOrigin, id: hashed.id }]);
+      const storedIds = Object.values(useAlertsStore.getState().inboxByScope)
+        .flat()
+        .map(item => item.id);
+      expect(storedIds).not.toContain(unresolved.id);
+      expect(storedIds).not.toContain(unbound.id);
+      expect(acknowledge).toHaveBeenCalledWith(expect.any(Object), [...items.map(item => item.id), hashed.id]);
+    } finally {
+      fetchInbox.mockRestore();
+      acknowledge.mockRestore();
+    }
+  });
+
+  it('keeps an encrypted inbox item pending when the response has no authenticated profile', async () => {
     enableRemoteInbox(true);
     const item = { ...remoteInboxResponse.items[0]!, e2eeEnvelope: 'cipher_with_no_profile' };
     const profileSpy = jest.spyOn(sharedAlertsApiClient, 'getProfileId').mockReturnValue('unrelated_profile');
     const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce({ items: [item] });
     const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValueOnce(true);
     try {
-      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 1 });
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
       expect(mockDecryptRemote).not.toHaveBeenCalled();
-      expect(ackSpy).toHaveBeenCalledWith(expect.any(Object), [item.id]);
+      expect(ackSpy).not.toHaveBeenCalled();
+      expect(Object.values(useAlertsStore.getState().inboxByScope).flat()).toEqual([]);
     } finally {
       profileSpy.mockRestore();
       fetchSpy.mockRestore();
@@ -355,6 +483,7 @@ describe('extension MV3 alerts poller & notification action router', () => {
       items: [
         {
           id: 'evt_opt_out_race',
+          ...remoteOrigin(),
           kind: 'price_target',
           category: 'prices',
           severity: 'normal',
@@ -401,6 +530,7 @@ describe('extension MV3 alerts poller & notification action router', () => {
       items: [
         {
           id: 'evt_unpersisted_alert',
+          ...remoteOrigin(),
           kind: 'price_target',
           category: 'prices',
           severity: 'normal',
@@ -558,7 +688,11 @@ describe('extension MV3 alerts poller & notification action router', () => {
 
     // Remote poll should record each alert ONCE into inboxByScope (not double-recorded)
     useAlertsStore.getState().setPreferences({ remotePushOptIn: true, enabled: true });
-    useAlertsStore.getState().setRemoteSyncState({ profileRegistered: true, deviceId: 'dev_ext' });
+    useAlertsStore.getState().setRemoteSyncState({
+      profileRegistered: true,
+      deviceId: 'dev_ext',
+      registeredAccountPublicKey: 'pk_poll_race'
+    });
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
       status: 'ready',
       network: 'testnet',
@@ -574,6 +708,7 @@ describe('extension MV3 alerts poller & notification action router', () => {
       items: [
         {
           id: 'rem_single_1',
+          ...remoteOrigin(),
           kind: 'price_target',
           category: 'prices',
           severity: 'normal',
@@ -710,6 +845,7 @@ describe('extension MV3 alerts poller & notification action router', () => {
       items: [
         {
           id: 'rem_enc_1',
+          ...remoteOrigin('pk_1'),
           kind: 'perps_fill',
           category: 'perps',
           severity: 'normal',
@@ -812,6 +948,7 @@ describe('extension MV3 alerts poller & notification action router', () => {
       items: [
         {
           id: 'rem_no_prof',
+          ...remoteOrigin('pk_1'),
           kind: 'perps_fill',
           category: 'perps',
           severity: 'normal',
@@ -960,6 +1097,7 @@ describe('extension MV3 alerts poller & notification action router', () => {
             items: [
               {
                 id: 'evt_bg_1',
+                ...remoteOrigin('pk_bg_1'),
                 kind: 'perps_margin_health',
                 category: 'perps',
                 severity: 'urgent',

@@ -455,8 +455,8 @@ export async function routeRequest(
         const clientRevision = versionedWatch ? snapshotRevision : (r.clientRevision ?? null);
         statements.push(
           env.DB.prepare(
-            `INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at, client_updated_at, client_rev, synced_client_rev, arm_rev)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?
+            `INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at, client_updated_at, client_rev, synced_client_rev, arm_rev, account_ref)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?
              WHERE ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}
                AND NOT EXISTS (
                  SELECT 1 FROM rule_delete_revisions WHERE profile_id = ? AND profile_generation = ? AND rule_id = ?
@@ -465,6 +465,7 @@ export async function routeRequest(
              ON CONFLICT(profile_id, rule_id) DO UPDATE SET
                kind = excluded.kind,
                network = excluded.network,
+               account_ref = COALESCE(excluded.account_ref, rules.account_ref),
                category = excluded.category,
                owner_device_id = excluded.owner_device_id,
                status = CASE
@@ -524,6 +525,7 @@ export async function routeRequest(
             clientRevision,
             clientRevision,
             r.armRevision ?? null,
+            r.accountRef ?? null,
             auth.profileId,
             auth.generation,
             ...(deviceId ? [auth.profileId, deviceId, auth.generation] : []),
@@ -536,6 +538,33 @@ export async function routeRequest(
             versionedWatch ? 1 : 0
           )
         );
+        if (r.accountRef && !versionedWatch) {
+          // Bind a legacy definition without replaying its armed state or cooldown.
+          statements.push(
+            env.DB.prepare(
+              `UPDATE rules SET account_ref = ?
+               WHERE profile_id = ? AND rule_id = ? AND owner_device_id IS ? AND account_ref IS NULL
+                 AND kind = ? AND category = ? AND network = ? AND params_json = ?
+                 AND client_rev IS ? AND arm_rev IS ? AND COALESCE(client_updated_at, updated_at) = ?
+                 AND ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}`
+            ).bind(
+              r.accountRef,
+              auth.profileId,
+              r.id,
+              deviceId,
+              r.kind,
+              r.category,
+              r.network,
+              nextParamsJson,
+              clientRevision,
+              r.armRevision ?? null,
+              r.updatedAt,
+              auth.profileId,
+              auth.generation,
+              ...(deviceId ? [auth.profileId, deviceId, auth.generation] : [])
+            )
+          );
+        }
         if (
           r.clientRevision !== undefined &&
           r.armRevision !== undefined &&
@@ -823,6 +852,10 @@ export async function routeRequest(
             redactedBody: row.redacted_body,
             route: row.route,
             ...(e2eeEnvelope ? { e2eeEnvelope } : {}),
+            ...(typeof row.origin_network === 'string' && row.origin_network
+              ? { originNetwork: row.origin_network }
+              : {}),
+            ...(typeof row.account_ref === 'string' && row.account_ref ? { accountRef: row.account_ref } : {}),
             createdAt: row.created_at
           };
         })

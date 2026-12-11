@@ -1,3 +1,5 @@
+import isEqual from 'fast-deep-equal';
+
 import { detectLocalTimezone } from './constants';
 import { sanitizeAlertRoute } from './deep-link';
 import { deterministicNotificationId } from './engine';
@@ -374,29 +376,91 @@ export interface RawRemoteInboxEvent {
   detailedBody?: string;
   route?: string;
   primaryAction?: AlertPrimaryAction;
+  e2eeEnvelope?: string;
+  originNetwork?: string | null;
+  accountRef?: string | null;
   createdAt?: number;
   readAt?: number;
+}
+
+export interface LocalAccountScope {
+  accountPublicKey: string;
+  network: string;
+}
+
+export function cacheAccountScopeRefs(
+  rulesByScope: Record<string, readonly AlertRule[]>,
+  inboxByScope: Record<string, readonly AlertInboxItem[]>,
+  active: { accountPublicKey?: string; network: string } | undefined,
+  accountRefForPublicKey: (accountPublicKey: string) => string
+): Map<string, LocalAccountScope> {
+  const cache = new Map<string, LocalAccountScope>();
+  const hashed = new Map<string, string>();
+  const remember = (accountPublicKey: string | undefined, network: string | undefined) => {
+    const account = accountPublicKey?.trim();
+    const net = network?.trim();
+    if (!account || !net) return;
+    let ref = hashed.get(account);
+    if (!ref) {
+      ref = accountRefForPublicKey(account);
+      hashed.set(account, ref);
+    }
+    cache.set(`${ref}:${net}`, { accountPublicKey: account, network: net });
+  };
+  for (const rules of Object.values(rulesByScope)) {
+    for (const rule of rules) remember(rule.accountPublicKey, rule.network);
+  }
+  for (const items of Object.values(inboxByScope)) {
+    for (const item of items) remember(item.accountPublicKey, item.network);
+  }
+  if (active) remember(active.accountPublicKey, active.network);
+  return cache;
+}
+
+function resolveRemoteInboxScope(
+  raw: { ruleId?: string; originNetwork?: string | null; accountRef?: string | null },
+  rulesByScope: Record<string, readonly AlertRule[]>,
+  scopeRefs: ReadonlyMap<string, LocalAccountScope>
+): { accountPublicKey?: string; network: string } | null {
+  const originNetwork = typeof raw.originNetwork === 'string' ? raw.originNetwork.trim() : undefined;
+  if (raw.originNetwork != null && !originNetwork) return null;
+  if (raw.accountRef != null) {
+    const accountRef = typeof raw.accountRef === 'string' ? raw.accountRef.toLowerCase() : '';
+    if (!originNetwork || !/^[0-9a-f]{64}$/.test(accountRef)) return null;
+    return scopeRefs.get(`${accountRef}:${originNetwork}`) ?? null;
+  }
+  const ruleId = typeof raw.ruleId === 'string' ? raw.ruleId.trim() : undefined;
+  if (!ruleId) return null;
+
+  let match: { accountPublicKey?: string; network: string } | null = null;
+  for (const rules of Object.values(rulesByScope)) {
+    for (const rule of rules) {
+      if (rule.id !== ruleId && rule.remoteRuleId !== ruleId) continue;
+      if (originNetwork && rule.network !== originNetwork) continue;
+      if (match) return null;
+      match = { accountPublicKey: rule.accountPublicKey, network: rule.network };
+    }
+  }
+  return match;
 }
 
 /**
  * Merges a fetched/decrypted remote push inbox item into the local Inbox store,
  * enforcing closed route sanitization and updating unread counters.
  */
-export function ingestRemoteInboxItem(
+function buildIngestedRemoteInboxItem(
   raw: RawRemoteInboxEvent,
   decryptedPayload: Record<string, unknown> | null,
   context: { accountPublicKey?: string; network: string }
 ): AlertInboxItem {
-  const scope = buildAlertScopeKey(context.accountPublicKey, context.network);
   const decDetailedTitle =
     typeof decryptedPayload?.detailedTitle === 'string' ? decryptedPayload.detailedTitle : undefined;
   const decDetailedBody =
     typeof decryptedPayload?.detailedBody === 'string' ? decryptedPayload.detailedBody : undefined;
   const decRoute = typeof decryptedPayload?.route === 'string' ? decryptedPayload.route : undefined;
   const rawPrimary = (decryptedPayload?.primaryAction ?? raw.primaryAction) as AlertPrimaryAction | undefined;
-
   const safeRoute = sanitizeAlertRoute(decRoute ?? raw.route ?? '/alerts');
-  const item: AlertInboxItem = {
+  return {
     id: raw.id,
     notificationId: deterministicNotificationId(`remote:${raw.id}`),
     dedupKey: `remote:${raw.id}`,
@@ -420,14 +484,59 @@ export function ingestRemoteInboxItem(
           }
         }
       : {}),
-    createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+    createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
     ...(typeof raw.readAt === 'number' ? { readAt: raw.readAt } : {})
   };
+}
 
-  reconcileRemoteOneShotFire(scope, item);
+export function ingestRemoteInboxItem(
+  raw: RawRemoteInboxEvent,
+  decryptedPayload: Record<string, unknown> | null,
+  context: { accountPublicKey?: string; network: string }
+): AlertInboxItem {
+  const scope = buildAlertScopeKey(context.accountPublicKey, context.network);
+  const item = buildIngestedRemoteInboxItem(raw, decryptedPayload, context);
+  const existing = (useAlertsStore.getState().inboxByScope[scope] ?? []).find(candidate => candidate.id === item.id);
+  if (existing) {
+    if (!decryptedPayload) return existing;
+    const next: AlertInboxItem = {
+      ...item,
+      ...(Number.isFinite(raw.createdAt) ? {} : { createdAt: existing.createdAt }),
+      ...(typeof existing.readAt === 'number' ? { readAt: existing.readAt } : {})
+    };
+    if (isEqual(existing, next)) return existing;
+    useAlertsStore.getState().recordInboxItem(scope, next);
+    syncUnreadBadge(scope);
+    return next;
+  }
+
+  reconcileRemoteOneShotFire(scope, item, raw.createdAt);
   useAlertsStore.getState().recordInboxItem(scope, item);
   syncUnreadBadge(scope);
   return item;
+}
+
+export function stageRemoteInboxItem(
+  raw: RawRemoteInboxEvent,
+  decryptedPayload: Record<string, unknown> | null,
+  scopeRefs: ReadonlyMap<string, LocalAccountScope>
+): { scope: string; item: AlertInboxItem; notify: boolean } | null {
+  if (raw.e2eeEnvelope && !decryptedPayload) return null;
+  const rulesByScope = useAlertsStore.getState().rulesByScope;
+  const target = resolveRemoteInboxScope(raw, rulesByScope, scopeRefs);
+  if (!target) return null;
+  const scope = buildAlertScopeKey(target.accountPublicKey, target.network);
+  const existed = (useAlertsStore.getState().inboxByScope[scope] ?? []).some(item => item.id === raw.id);
+  const item = ingestRemoteInboxItem(raw, decryptedPayload, target);
+  return { scope, item, notify: !existed };
+}
+
+function legacyOneShotFireIsCurrent(rule: AlertRule, createdAt: number | undefined): boolean {
+  return (
+    typeof createdAt === 'number' &&
+    Number.isFinite(createdAt) &&
+    createdAt > Math.max(rule.editedAt ?? 0, rule.reactivatedAt ?? 0, rule.lastTriggeredAt ?? 0)
+  );
 }
 
 function isOneShotThresholdRule(rule: AlertRule): boolean {
@@ -441,7 +550,7 @@ function isOneShotThresholdRule(rule: AlertRule): boolean {
   return !Boolean(rule.params.repeat);
 }
 
-function reconcileRemoteOneShotFire(scope: string, item: AlertInboxItem): void {
+function reconcileRemoteOneShotFire(scope: string, item: AlertInboxItem, eventCreatedAt: number | undefined): void {
   if (!item.ruleId) return;
   const store = useAlertsStore.getState();
   const alreadyIngested = (store.inboxByScope[scope] ?? []).some(existing => existing.id === item.id);
@@ -454,9 +563,8 @@ function reconcileRemoteOneShotFire(scope: string, item: AlertInboxItem): void {
   }
   if (item.ruleArmRev !== undefined && matchedRule.armRevision !== undefined) {
     if (item.ruleArmRev !== matchedRule.armRevision) return;
-  } else {
-    if (typeof matchedRule.reactivatedAt === 'number' && item.createdAt <= matchedRule.reactivatedAt) return;
-    if (typeof matchedRule.lastTriggeredAt === 'number' && item.createdAt <= matchedRule.lastTriggeredAt) return;
+  } else if (!legacyOneShotFireIsCurrent(matchedRule, eventCreatedAt)) {
+    return;
   }
   store.applyRuleOutcome(
     scope,

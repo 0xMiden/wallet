@@ -33,6 +33,7 @@ import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import {
+  accountRefForPublicKey,
   decryptRemoteAlertPayload,
   hashPushTokenForState,
   isRemoteAlertsEligible,
@@ -47,10 +48,11 @@ import {
 } from './constants';
 import { tAlert } from './copy';
 import {
+  cacheAccountScopeRefs,
   dispatchAlertEvent,
-  ingestRemoteInboxItem,
   notifyIngestedAlertEvent,
-  setAlertsRuntimeContext
+  setAlertsRuntimeContext,
+  stageRemoteInboxItem
 } from './dispatcher';
 import {
   buildMarginHealthDispatch,
@@ -66,7 +68,8 @@ import {
   captureDurableAlertsSnapshot,
   ensureAlertsStorageListener,
   persistAlertsInboxForAcknowledgement,
-  useAlertsStore
+  useAlertsStore,
+  type InboxAckExpectation
 } from './store';
 import type { AlertPreferences, AlertRule } from './types';
 
@@ -949,7 +952,15 @@ export function useAlertsCoordinator(): void {
           if (!stillFetchingForRegistration() || inboxRes.items.length === 0) return;
           const { deviceId } = registration;
           const { profileId } = inboxRes;
-          const ackIds: string[] = [];
+          const inboxState = useAlertsStore.getState();
+          const active = { accountPublicKey, network };
+          const scopeRefs = cacheAccountScopeRefs(
+            inboxState.rulesByScope,
+            inboxState.inboxByScope,
+            active,
+            accountRefForPublicKey
+          );
+          const accepted: InboxAckExpectation[] = [];
           for (const rawItem of inboxRes.items) {
             let decrypted: Record<string, unknown> | null = null;
             if (rawItem.e2eeEnvelope && profileId && deviceId) {
@@ -960,20 +971,18 @@ export function useAlertsCoordinator(): void {
               });
             }
             if (!stillFetchingForRegistration()) return;
-            const alreadyStored = useAlertsStore.getState().inboxByScope[scope]?.some(item => item.id === rawItem.id);
-            if (!alreadyStored) {
-              const item = ingestRemoteInboxItem(rawItem, decrypted, { accountPublicKey, network });
-              if (isDesktop()) {
-                await notifyIngestedAlertEvent(item, {
-                  bypassQuietHours: true,
-                  isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds'
-                });
-              }
+            const staged = stageRemoteInboxItem(rawItem, decrypted, scopeRefs);
+            if (!staged) continue;
+            if (staged.notify && isDesktop()) {
+              await notifyIngestedAlertEvent(staged.item, {
+                bypassQuietHours: true,
+                isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds'
+              });
             }
-            ackIds.push(rawItem.id);
+            accepted.push({ scope: staged.scope, expected: staged.item });
           }
-          if (ackIds.length > 0 && stillFetchingForRegistration()) {
-            const persistedIds = await persistAlertsInboxForAcknowledgement(scope, ackIds);
+          if (accepted.length > 0 && stillFetchingForRegistration()) {
+            const persistedIds = await persistAlertsInboxForAcknowledgement(accepted);
             if (persistedIds.length && stillFetchingForRegistration()) {
               await sharedAlertsApiClient.ackInbox(inboxContext, persistedIds);
             }
