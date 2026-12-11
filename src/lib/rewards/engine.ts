@@ -1303,6 +1303,13 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
     const verifiedStoredPoints = questEval.claimableQuestPointsByKey;
     const streakKey = `${season.id}:seasonal-streak`;
+    const visibleClaimKeys = (keys: Record<string, number>, points: Record<string, number>) => {
+      if (keys[streakKey] === undefined || points[streakKey] !== undefined) return keys;
+      // Keep the saved timestamp for later evidence replays without marking an unverified streak as claimed.
+      const visible = { ...keys };
+      delete visible[streakKey];
+      return visible;
+    };
     const streakClaimedAt = claimedQuestKeys[streakKey];
     if (streakClaimedAt !== undefined) {
       delete verifiedStoredPoints[streakKey];
@@ -1333,17 +1340,20 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       }
     }
 
-    if (Object.keys(verifiedStoredPoints).length > 0) {
+    const hasVerifiedStoredPoints = Object.keys(verifiedStoredPoints).length > 0;
+    if (hasVerifiedStoredPoints) {
       computed = computeSeasonalRewards({
         ...commonComputeFields,
         questPointsInSeason: 0,
         claimedQuestPointsByKey: verifiedStoredPoints
       });
+    }
+    if (hasVerifiedStoredPoints || streakClaimedAt !== undefined) {
       questEval = evaluateQuests({
         result: computed,
         eligibility,
         nowMs,
-        claimedQuestKeys,
+        claimedQuestKeys: visibleClaimKeys(claimedQuestKeys, verifiedStoredPoints),
         claimedSeasonalPillarTarget: storedPillarTarget
       });
     }
@@ -1397,7 +1407,9 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
           if (!quest?.completed || quest.claimed) continue;
           const key = questClaimKey(quest);
           const weekly = quest.category === 'weekly';
-          if (claimedQuestKeys[key] !== undefined || (weekly && quest.periodKey !== `${season.id}:${claimWeek}`)) {
+          const alreadyClaimed =
+            claimedQuestKeys[key] !== undefined && (key !== streakKey || verifiedStoredPoints[streakKey] !== undefined);
+          if (alreadyClaimed || (weekly && quest.periodKey !== `${season.id}:${claimWeek}`)) {
             continue;
           }
           if (noteCanonicalQuestClaim(accountIdentity, key, claim.token)) claimsToCommit.set(key, { claim, weekly });
@@ -1439,7 +1451,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
             result: computed,
             eligibility,
             nowMs,
-            claimedQuestKeys: nextClaimKeys,
+            claimedQuestKeys: visibleClaimKeys(nextClaimKeys, verified),
             claimedSeasonalPillarTarget: pillarTarget
           });
         }
