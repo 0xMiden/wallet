@@ -191,6 +191,18 @@ describe('native-notifications', () => {
     expect(LocalNotifications.cancel).toHaveBeenCalledWith({ notifications: [{ id: 1 }, { id: 2 }] });
   });
 
+  it('reports incomplete cleanup after a native error and still cancels the Android fallback', async () => {
+    mockPushAlertsAvailable = true;
+    mockPushClearDeliveredAlerts.mockRejectedValueOnce(new Error('native failure'));
+    jest.mocked(LocalNotifications.getPending).mockResolvedValueOnce({
+      notifications: [{ id: 3, title: 'Wallet Alert', body: '', extra: { type: 'wallet_alert' } }]
+    });
+
+    await expect(clearMobileAlertsForWalletReset()).resolves.toBe(false);
+
+    expect(LocalNotifications.cancel).toHaveBeenCalledWith({ notifications: [{ id: 3 }] });
+  });
+
   describe('requestNotificationPermission', () => {
     it('returns false when not on mobile', async () => {
       mockIsMobile.mockReturnValue(false);

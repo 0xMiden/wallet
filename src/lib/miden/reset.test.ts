@@ -533,6 +533,21 @@ describe('resetStorageDestructive', () => {
     expect(clearedAlerts!).toBeLessThan(mockDbDelete.mock.invocationCallOrder[0]!);
   });
 
+  it('finishes the wipe and reports incomplete native alert cleanup without logging native data', async () => {
+    (isMobile as jest.Mock).mockReturnValue(true);
+    const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockClearMobileAlertsForWalletReset.mockRejectedValueOnce(new Error('native details'));
+    try {
+      await expect(resetStorageDestructive()).resolves.toBeUndefined();
+
+      expect(mockDbDelete).toHaveBeenCalledTimes(1);
+      expect(mockDbOpen).toHaveBeenCalledTimes(1);
+      expect(warning).toHaveBeenCalledWith('[WalletReset] Native wallet alert cleanup did not complete');
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it('drops and reopens the IndexedDB and keeps only the endpoint override', async () => {
     (isExtension as jest.Mock).mockReturnValue(true);
     mockBrowserStorageGet.mockResolvedValue({
