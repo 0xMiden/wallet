@@ -183,7 +183,7 @@ describe('rewards/quests (capability filtering & arithmetically guaranteed winna
     expect(sendOnly.weeklySlots.some(q => q.id === 'wk-earn-hold')).toBe(false);
     expect(REWARDS_ARCADE_COINS_PATH).toBe(ARCADE_COINS_PATH);
 
-    // Earn deposit pioneer quest + earn-hold canonical pillar + duplicate/non-matching weekly claim keys
+    const w41EarnAt = w40Time + 8 * DAY_MS;
     const earnRes = computeSeasonalRewards({
       events: [
         { kind: 'earn-deposit', id: 'ed-1', accountId: 'acc1', notionalUsd: 600, settledAt: w40Time - 8 * 86_400_000 },
@@ -192,7 +192,7 @@ describe('rewards/quests (capability filtering & arithmetically guaranteed winna
           id: 'ed-hold',
           accountId: 'acc1',
           notionalUsd: 600,
-          settledAt: w40Time + 8 * 86_400_000
+          settledAt: w41EarnAt
         }
       ],
       nowMs: w41Time + 8 * 86_400_000,
@@ -206,12 +206,13 @@ describe('rewards/quests (capability filtering & arithmetically guaranteed winna
       eligibility: { ...FULL_ELIG, swapAvailable: false, predictionsTradeAvailable: false, perpsTradeAvailable: false },
       nowMs: w41Time + 8 * 86_400_000,
       claimedQuestKeys: {
-        'other-season:wk-swap-1:2026-W39': w40Time,
-        'season-1:wk-swap-1:2026-W40': w40Time,
-        'season-1:wk-send-1:2026-W40': w40Time + 1000,
-        'season-1:wk-bridge-1:2026-W40': w40Time + 2000
+        'season-1:2026-W41:wk-earn-25': w41EarnAt + 1000,
+        'other-season:2026-W41:wk-earn-25': w41EarnAt + 1000,
+        'season-1:2026-W40:wk-earn-25': w40Time,
+        'season-1:2026-W41:wk-send-1': w41EarnAt + 1000
       }
     });
+    expect(earnEval.claimableQuestPointsByKey).toEqual({ 'season-1:2026-W41:wk-earn-25': 75 });
     expect(earnEval.quests.find(q => q.id === 'pioneer-first-earn')?.completed).toBe(true);
     expect(earnEval.quests.some(q => q.id === 'wk-earn-50' || q.id === 'wk-earn-25')).toBe(true);
   });

@@ -1323,26 +1323,31 @@ describe('usePredictionsRuntime', () => {
       await act(async () => {
         await hook.result.current.refreshSnapshot(0);
       });
+      const ingestionsBeforeReplay = ingestSpy.mock.calls.length;
       accept = true;
       mockFetchUserFillsByTime.mockResolvedValue([]);
       await act(async () => {
         await hook.result.current.refreshSnapshot(0);
       });
-      const capped = ingestSpy.mock.calls.at(-1)?.[0].fills ?? [];
-      expect(capped.length).toBeLessThanOrEqual(HYPERLIQUID_FILL_PAGE_LIMIT);
+      expect(ingestSpy).toHaveBeenCalledTimes(ingestionsBeforeReplay + 1);
+      expect(acceptedIds.slice(2)).toEqual(
+        overflow.slice(0, HYPERLIQUID_FILL_PAGE_LIMIT).map(({ tid, oid }) => `${tid}:${oid}`)
+      );
 
-      const startsBefore = mockFetchUserFillsByTime.mock.calls.length;
+      const inclusiveCursor = at + HYPERLIQUID_FILL_PAGE_LIMIT - 1;
+      const fetchesBeforeEmptyPolls = mockFetchUserFillsByTime.mock.calls.length;
       await act(async () => {
         await hook.result.current.refreshSnapshot(0);
       });
-      expect(ingestSpy.mock.calls.length).toBeGreaterThan(0);
-      const emptyStart = mockFetchUserFillsByTime.mock.calls.at(-1)?.[1];
-      expect(mockFetchUserFillsByTime.mock.calls.length).toBe(startsBefore + 1);
       await act(async () => {
         await hook.result.current.refreshSnapshot(0);
       });
-      expect(mockFetchUserFillsByTime.mock.calls.at(-1)?.[1]).toBe(emptyStart);
-      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, emptyStart, undefined, expect.anything());
+      const emptyPolls = mockFetchUserFillsByTime.mock.calls.slice(fetchesBeforeEmptyPolls);
+      expect(emptyPolls.map(([burner, start, end]) => [burner, start, end])).toEqual([
+        [address, inclusiveCursor, undefined],
+        [address, inclusiveCursor, undefined]
+      ]);
+      expect(ingestSpy).toHaveBeenCalledTimes(ingestionsBeforeReplay + 1);
       hook.unmount();
     } finally {
       ingestSpy.mockRestore();

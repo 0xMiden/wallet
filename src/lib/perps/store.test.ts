@@ -389,9 +389,17 @@ describe('usePerpsStore', () => {
     let listener:
       | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
       | null = null;
+    const storedPrefs = {
+      proMode: true,
+      slippageBps: 75,
+      builderFeeConsentedBps: 7,
+      builderFeeConsentedByAddress: { [B0]: 5, [B1]: 7 },
+      acceptedTermsVersion: 'v4',
+      hasRestoredBurners: true
+    };
     const mockStorage = {
       local: {
-        get: jest.fn(async () => ({})),
+        get: jest.fn(async () => ({ [PERPS_PREFS_STORAGE_KEY]: storedPrefs })),
         set: jest.fn(async () => {}),
         remove: jest.fn(async () => {})
       },
@@ -425,10 +433,6 @@ describe('usePerpsStore', () => {
       }));
 
       const { usePerpsStore: isolatedStore } = await import('./store');
-      const s = isolatedStore.getState();
-      s.setProMode(true);
-      s.acceptTerms('v4');
-      s.setHasRestoredBurners(true);
       await isolatedStore.getState().hydratePrefs();
 
       expect(mockStorage.onChanged.addListener).toHaveBeenCalled();
@@ -437,18 +441,19 @@ describe('usePerpsStore', () => {
       // Non-local area or non-removal changes must NOT wipe prefs.
       listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: undefined } }, 'sync');
       listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: {}, newValue: { proMode: true } } }, 'local');
-      expect(isolatedStore.getState().acceptedTermsVersion).toBe('v4');
+      expect(isolatedStore.getState()).toMatchObject(storedPrefs);
 
       // Local removal (newValue === undefined) resets all persisted prefs immediately.
-      listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: { proMode: true }, newValue: undefined } }, 'local');
+      listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: storedPrefs, newValue: undefined } }, 'local');
       expect(isolatedStore.getState()).toMatchObject({
         proMode: false,
         slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
         builderFeeConsentedBps: 0,
-        builderFeeConsentedByAddress: {},
         acceptedTermsVersion: undefined,
         hasRestoredBurners: false
       });
+
+      expect(isolatedStore.getState().builderFeeConsentedByAddress).toEqual({});
 
       // Per-burner builder fee consent isolation
       isolatedStore.getState().setBuilderFeeConsent(5, B0);

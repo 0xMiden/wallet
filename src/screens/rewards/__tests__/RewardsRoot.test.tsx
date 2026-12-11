@@ -290,7 +290,7 @@ function makeQuests(): RewardsQuestProgress[] {
     {
       id: 'wk-send-1',
       category: 'weekly',
-      periodKey: '2026-W42',
+      periodKey: 'season-1:2026-W42',
       titleKey: 'rewardsQuestWkSend1Title',
       descriptionKey: 'rewardsQuestWkSend1Desc',
       points: 50,
@@ -745,7 +745,7 @@ describe('RewardsRoot & satellite components', () => {
       await Promise.resolve();
     });
 
-    expect(mockClaimQuest.mock.calls.filter(([key]) => key === '2026-W42:wk-send-1')).toHaveLength(1);
+    expect(mockClaimQuest.mock.calls.filter(([key]) => key === 'season-1:2026-W42:wk-send-1')).toHaveLength(1);
     expect(screen.queryByText('rewardsQuestClaimFailed')).not.toBeInTheDocument();
   });
 
@@ -808,7 +808,7 @@ describe('RewardsRoot & satellite components', () => {
     seedStore({ quests: claimableQuests() });
     let resolveB!: (ok: boolean) => void;
     mockClaimQuest.mockImplementation((key: string) => {
-      if (key === '2026-W42:wk-send-1') {
+      if (key === 'season-1:2026-W42:wk-send-1') {
         return new Promise<boolean>(resolve => {
           resolveB = resolve;
         });
@@ -938,7 +938,7 @@ describe('RewardsRoot & satellite components', () => {
     });
     expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual([
       'season-1:pioneer-first-swap',
-      '2026-W42:wk-send-1'
+      'season-1:2026-W42:wk-send-1'
     ]);
     expect(screen.queryByTestId('rewards-celebration-portal')).not.toBeInTheDocument();
     expect(screen.queryByTestId('rewards-quest-burst-wk-send-1')).not.toBeInTheDocument();
@@ -2012,7 +2012,7 @@ describe('RewardsRoot & satellite components', () => {
             resolveA = resolve;
           });
         }
-        if (key === '2026-W42:wk-send-1') {
+        if (key === 'season-1:2026-W42:wk-send-1') {
           return new Promise<boolean>(resolve => {
             resolveB = resolve;
           });
@@ -2044,7 +2044,7 @@ describe('RewardsRoot & satellite components', () => {
         expect(screen.getByTestId('rewards-tier-up-banner')).toBeInTheDocument();
         expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual([
           'season-1:pioneer-first-swap',
-          '2026-W42:wk-send-1'
+          'season-1:2026-W42:wk-send-1'
         ]);
         expect(hapticSuccess).not.toHaveBeenCalled();
         const hapticTimer = setTimeoutSpy.mock.calls
@@ -2083,7 +2083,7 @@ describe('RewardsRoot & satellite components', () => {
         expect(hapticSuccess).not.toHaveBeenCalled();
         expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual([
           'season-1:pioneer-first-swap',
-          '2026-W42:wk-send-1'
+          'season-1:2026-W42:wk-send-1'
         ]);
 
         mockNetworkId = 'mainnet';
@@ -2095,7 +2095,7 @@ describe('RewardsRoot & satellite components', () => {
         fireEvent.click(screen.getByTestId('rewards-claim-quest-eco-arcade'));
         expect(mockClaimQuest.mock.calls.map(([key]) => key)).toEqual([
           'season-1:pioneer-first-swap',
-          '2026-W42:wk-send-1',
+          'season-1:2026-W42:wk-send-1',
           'season-1:eco-arcade'
         ]);
         expect(screen.queryByText('rewardsQuestClaimFailed')).not.toBeInTheDocument();

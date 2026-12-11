@@ -1176,8 +1176,20 @@ describe('rewards/evidence', () => {
         transactionId: '0x' + '9'.repeat(64),
         amount: 10_000_000n,
         faucetId: NATIVE_FAUCET,
-        secondaryAccountId: '0xdep1',
+        secondaryAccountId: '0xrec',
         extraInputs: { bridgeIn: { earnWithdrawTxId: 'ew-1' } }
+      },
+      {
+        id: 'send-eligible',
+        type: 'send',
+        accountId: 'acc1',
+        status: ITransactionStatus.Completed,
+        badgeNetwork: 'mainnet',
+        initiatedAt: SEASON_1_START_MS + 1000,
+        transactionId: '0x' + 'c'.repeat(64),
+        amount: 10_000_000n,
+        faucetId: NATIVE_FAUCET,
+        secondaryAccountId: '0xrec'
       },
       // register-name invalid/non-owned
       {
@@ -1329,8 +1341,7 @@ describe('rewards/evidence', () => {
       '0x' + '5'.repeat(64)
     ]);
     expect(norm.some(e => e.id === 'bridge-out:bs-epoch')).toBe(false);
-    expect(norm.some(e => e.id === 'send:send-dapp')).toBe(false);
-    expect(norm.some(e => e.id === 'send:send-excluded')).toBe(false);
+    expect(norm.filter(e => e.kind === 'send').map(e => e.id)).toEqual([`send:${'0x' + 'c'.repeat(64)}`]);
 
     // HyperCore fallback paths
     expect(normalizeHyperCoreFills({ accountId: 'acc1', burnerAddress: '  ' })).toEqual([]);
