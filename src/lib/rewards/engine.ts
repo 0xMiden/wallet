@@ -752,6 +752,13 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
   let activeRunPromise: Promise<void> | null = null;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let lastSecondaryPollAt = 0;
+  const queuedQuestClaims = new Set<{
+    accountIdentity: string;
+    generation: number;
+    questKey: string;
+    token: number;
+    committed: boolean;
+  }>();
 
   // In-memory normalized HyperCore delta cache (always merged on top of persisted Repo.rewardsReceipts).
   const activeIngestedEvents = new Map<string, RewardsCandidateEvent[]>();
@@ -1118,6 +1125,11 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     if (stopped || accounts.length === 0) return;
 
     const fingerprint = JSON.stringify([...accounts].sort());
+    const accountIdentity = rewardsAccountIdentity(accounts);
+    // A claim queued during this pass needs a later pass that reads evidence after the request.
+    const questClaims = [...queuedQuestClaims].filter(
+      claim => !claim.committed && claim.generation === lifecycleGeneration && claim.accountIdentity === accountIdentity
+    );
     const nowMs = deps.now();
     const snapshot = deps.getBridgeSnapshot();
     const rewardsConfigFingerprint = JSON.stringify(selectRewardsConfig(snapshot));
@@ -1303,12 +1315,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     }
 
     const existingNotified = prevState?.notifiedKeys ?? {};
-    let finalState: RewardsPersistedState = {
-      ...computed.state,
-      ...(seasonOverrideHistory.length > 0 ? { seasonOverrideHistory } : {}),
-      notifiedKeys: { ...existingNotified },
-      pendingCount: pendingActivity.length
-    };
+    let finalState = computed.state;
 
     if (!(await deps.isWalletStored()) || !isCurrent()) return;
 
@@ -1329,6 +1336,58 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         return;
       }
 
+      const claimsToCommit = new Map<string, (typeof questClaims)[number]>();
+      if (questClaims.length > 0 && prevState?.seasonId === season.id) {
+        const claimTime = Math.max(deps.now(), scoringNowMs);
+        const claimSeason = resolveActiveSeason(claimTime, remoteOverride);
+        if (
+          claimSeason.id === season.id &&
+          claimSeason.startsAt === season.startsAt &&
+          claimSeason.endsAt === season.endsAt
+        ) {
+          const claimWeek = `${season.id}:${getIsoWeekInfo(claimTime).weekKey}`;
+          for (const claim of questClaims) {
+            const quest = questEval.quests.find(q => questClaimKey(q) === claim.questKey || q.id === claim.questKey);
+            if (!quest?.completed || quest.claimed) continue;
+            const key = questClaimKey(quest);
+            if (claimedQuestKeys[key] !== undefined || (quest.category === 'weekly' && quest.periodKey !== claimWeek)) {
+              continue;
+            }
+            if (noteCanonicalQuestClaim(accountIdentity, key, claim.token)) claimsToCommit.set(key, claim);
+          }
+          if (claimsToCommit.size > 0) {
+            const nextClaimKeys = { ...claimedQuestKeys };
+            for (const key of claimsToCommit.keys()) nextClaimKeys[key] = claimTime;
+            const verified = evaluateQuests({
+              result: computed,
+              eligibility,
+              nowMs,
+              claimedQuestKeys: nextClaimKeys
+            }).claimableQuestPointsByKey;
+            for (const key of claimsToCommit.keys()) {
+              if (verified[key] === undefined) {
+                claimsToCommit.delete(key);
+                delete nextClaimKeys[key];
+              }
+            }
+            if (claimsToCommit.size > 0) {
+              computed = computeSeasonalRewards({
+                ...commonComputeFields,
+                claimedQuestKeys: nextClaimKeys,
+                questPointsInSeason: 0,
+                claimedQuestPointsByKey: verified
+              });
+              questEval = evaluateQuests({ result: computed, eligibility, nowMs, claimedQuestKeys: nextClaimKeys });
+            }
+          }
+        }
+      }
+      finalState = {
+        ...computed.state,
+        ...(seasonOverrideHistory.length > 0 ? { seasonOverrideHistory } : {}),
+        notifiedKeys: { ...existingNotified },
+        pendingCount: pendingActivity.length
+      };
       const rawPrefs = await deps.fetchStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => undefined);
       if (!isCurrent()) return;
       const notifCandidates =
@@ -1380,6 +1439,9 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       for (const [key, value] of storageWrites) {
         if (!isCurrent()) return;
         await deps.putStorage(key, value);
+        if (key === REWARDS_STATE_STORAGE_KEY) {
+          for (const claim of claimsToCommit.values()) claim.committed = true;
+        }
       }
       committedSnapshot = true;
     });
@@ -1431,53 +1493,22 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
   async function claimQuest(questIdOrKey: string): Promise<boolean> {
     const accountIdentity = rewardsAccountIdentity(deps.getAccounts());
+    const generation = getRewardsLifecycleGeneration();
     const token = beginDispatchedQuestClaim(accountIdentity, questIdOrKey);
     if (token === null) return false;
-    const lifecycleGeneration = getRewardsLifecycleGeneration();
+    const knownQuest = useRewardsStore
+      .getState()
+      .quests.find(q => questClaimKey(q) === questIdOrKey || q.id === questIdOrKey);
+    const questKey = knownQuest ? questClaimKey(knownQuest) : questIdOrKey;
+    const claim = { accountIdentity, generation, questKey, token, committed: false };
     try {
-      let storeState = useRewardsStore.getState();
-      const knownQuest = storeState.quests.find(q => questClaimKey(q) === questIdOrKey || q.id === questIdOrKey);
-      if (knownQuest && !noteCanonicalQuestClaim(accountIdentity, questClaimKey(knownQuest), token)) return false;
-      if (storeState.quests.length === 0) {
-        await refresh();
-        storeState = useRewardsStore.getState();
-      }
-      const targetQuest = storeState.quests.find(q => questClaimKey(q) === questIdOrKey || q.id === questIdOrKey);
-      if (!targetQuest || !targetQuest.completed || targetQuest.claimed) return false;
-
-      const claimKey = questClaimKey(targetQuest);
-      if (!noteCanonicalQuestClaim(accountIdentity, claimKey, token)) return false;
-      let wrote = false;
-
-      await deps.inTurn(BADGE_STORAGE_KEY, async () => {
-        if (stopped || !(await deps.isWalletStored())) return;
-        const rawPrev = await deps.fetchStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null);
-        const prev = sanitizeRewardsState(rawPrev);
-        if (!prev) return;
-        if (prev.claimedQuestKeys[claimKey] !== undefined) return;
-        if (getRewardsLifecycleGeneration() !== lifecycleGeneration) return;
-        if (accountIdentity !== rewardsAccountIdentity(deps.getAccounts())) return;
-        const rewardsCfg = selectRewardsConfig(deps.getBridgeSnapshot());
-        if (!deps.isMainnet() || rewardsCfg?.enabled === false) return;
-        const nowMs = Math.max(deps.now(), prev.highWaterNowMs);
-        const season = resolveActiveSeason(nowMs, rewardsCfg?.season);
-        const periodKey =
-          targetQuest.category === 'weekly' ? `${season.id}:${getIsoWeekInfo(nowMs).weekKey}` : season.id;
-        if (prev.seasonId !== season.id || targetQuest.periodKey !== periodKey) return;
-        const nextState: RewardsPersistedState = {
-          ...prev,
-          claimedQuestKeys: { ...prev.claimedQuestKeys, [claimKey]: nowMs },
-          updatedAt: nowMs
-        };
-        await deps.putStorage(REWARDS_STATE_STORAGE_KEY, nextState);
-        wrote = true;
-      });
-
-      if (wrote) {
-        await refresh();
-      }
-      return wrote;
+      if (knownQuest && (!knownQuest.completed || knownQuest.claimed)) return false;
+      if (!noteCanonicalQuestClaim(accountIdentity, questKey, token)) return false;
+      queuedQuestClaims.add(claim);
+      await refresh();
+      return claim.committed;
     } finally {
+      queuedQuestClaims.delete(claim);
       endDispatchedQuestClaim(accountIdentity, token);
     }
   }

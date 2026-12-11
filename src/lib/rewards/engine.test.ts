@@ -31,6 +31,17 @@ import {
   REWARDS_STATE_STORAGE_KEY
 } from './types';
 
+const claimSwap = (settledAt: number) => ({
+  kind: 'swap' as const,
+  id: 'claim-swap',
+  accountId: 'acc1',
+  offeredFaucetId: '0xA',
+  requestedFaucetId: '0xB',
+  notionalUsd: 100,
+  settledAt,
+  verifyTxIds: [`0x${'a'.repeat(64)}`]
+});
+
 jest.mock('lib/miden/front/storage', () => ({
   fetchFromStorage: jest.fn(async () => null),
   putToStorage: jest.fn(async () => {}),
@@ -119,6 +130,20 @@ function makeBridgeSnapshot(overrides: Partial<any> = {}): any {
     },
     ...overrides
   };
+}
+
+function makeClaimBridgeSnapshot() {
+  return makeBridgeSnapshot({
+    derived: {
+      epoch: {},
+      swap: {
+        pairs: {
+          state: 'ok',
+          value: { tokens: [{ faucetId: '0xA' }, { faucetId: '0xB' }], pairs: [{ faucetIds: ['0xA', '0xB'] }] }
+        }
+      }
+    }
+  });
 }
 
 describe('rewards/engine', () => {
@@ -573,7 +598,7 @@ describe('rewards/engine', () => {
 
       independentClaim = engine.claimQuest('pioneer-first-earn');
       expect(isDispatchedQuestClaimReserved(identity, 'season-1:pioneer-first-earn')).toBe(true);
-      expect(claimTurns).toBe(turnsBeforeReplay + 1);
+      expect(claimTurns).toBe(turnsBeforeReplay);
     } finally {
       releaseSlowRead();
     }
@@ -1447,6 +1472,7 @@ describe('rewards/engine', () => {
     // Already-claimed & missing-prevState & !isWalletStored inTurn bailouts
     let prevStored: any = { version: 1, seasonId: 'season-1', claimedQuestKeys: { 'season-1:pioneer-first-swap': 1 } };
     let walletStored = true;
+    let settledSwap = false;
     const claimPutSpy = jest.fn(async () => {});
     const claimEngine = createRewardsEngine({
       now: () => SEASON_1_START_MS + 80_000,
@@ -1454,14 +1480,14 @@ describe('rewards/engine', () => {
       getAccounts: () => ['acc1'],
       getAccountMetas: () => [{ publicKey: 'acc1' }],
       getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
-      getBridgeSnapshot: () => makeBridgeSnapshot(),
-      readMidenEvents: async () => [],
+      getBridgeSnapshot: makeClaimBridgeSnapshot,
+      readMidenEvents: async () => (settledSwap ? [claimSwap(SEASON_1_START_MS + 79_000)] : []),
       readPendingActivity: async () => [],
       readPersistedSeasonReceipts: async () => [],
       getSecondaryBurners: () => [],
       fetchBurnerFills: async () => [],
-      canVerifyWasm: () => false,
-      verifyChainTxCommitted: async () => null,
+      canVerifyWasm: () => true,
+      verifyChainTxCommitted: async () => true,
       reportWasmVerified: jest.fn(),
       fetchStorage: async k => (k === REWARDS_STATE_STORAGE_KEY ? prevStored : null),
       putStorage: claimPutSpy,
@@ -1491,7 +1517,10 @@ describe('rewards/engine', () => {
       ]
     });
     await expect(claimEngine.claimQuest('pioneer-first-swap')).resolves.toBe(false);
-    expect(claimPutSpy).not.toHaveBeenCalled();
+    expect(claimPutSpy).toHaveBeenCalledWith(
+      REWARDS_STATE_STORAGE_KEY,
+      expect.objectContaining({ claimedQuestKeys: { 'season-1:pioneer-first-swap': 1 } })
+    );
 
     claimPutSpy.mockClear();
     prevStored = null;
@@ -1505,13 +1534,19 @@ describe('rewards/engine', () => {
     expect(claimPutSpy).not.toHaveBeenCalled();
 
     walletStored = true;
+    settledSwap = true;
+    await claimEngine.refresh();
+    expect(useRewardsStore.getState().quests.find(q => q.id === 'pioneer-first-swap')?.completed).toBe(true);
+    settledSwap = false;
+    claimPutSpy.mockClear();
     await expect(claimEngine.claimQuest('pioneer-first-swap')).resolves.toBe(false);
     expect(claimPutSpy).not.toHaveBeenCalledWith(
       REWARDS_STATE_STORAGE_KEY,
       expect.objectContaining({
-        claimedQuestKeys: { 'season-1:pioneer-first-swap': SEASON_1_START_MS + 80_000 }
+        claimedQuestKeys: expect.objectContaining({ 'season-1:pioneer-first-swap': expect.any(Number) })
       })
     );
+    expect(useRewardsStore.getState().state?.questPoints).toBe(0);
 
     // Fingerprint mid-refresh check
     expect(getBridgeConfigSnapshot()).toBeDefined();
@@ -2591,7 +2626,10 @@ describe('rewards/engine', () => {
 
     async function claimWhile(mutate: (flags: { mainnet: boolean; enabled: boolean }) => void) {
       const flags = { mainnet: true, enabled: true };
-      let entered = false;
+      let enterTurn!: () => void;
+      const entered = new Promise<void>(resolve => {
+        enterTurn = resolve;
+      });
       let release = (): void => undefined;
       const gate = new Promise<void>(resolve => {
         release = resolve;
@@ -2604,26 +2642,25 @@ describe('rewards/engine', () => {
         getAccountMetas: () => [{ publicKey: 'acc1' }],
         getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
         getBridgeSnapshot: () => {
-          const snapshot = makeBridgeSnapshot();
+          const snapshot = makeClaimBridgeSnapshot();
           snapshot.config.rewards = { enabled: flags.enabled };
           return snapshot;
         },
-        readMidenEvents: async () => [],
+        readMidenEvents: async () => [claimSwap(SEASON_1_START_MS + 79_000)],
         readPendingActivity: async () => [],
         readPersistedSeasonReceipts: async () => [],
         getSecondaryBurners: () => [],
         fetchBurnerFills: async () => [],
-        canVerifyWasm: () => false,
-        verifyChainTxCommitted: async () => null,
+        canVerifyWasm: () => true,
+        verifyChainTxCommitted: async () => true,
         reportWasmVerified: jest.fn(),
-        fetchStorage: async key => {
-          if (key !== REWARDS_STATE_STORAGE_KEY) return null;
-          entered = true;
-          await gate;
-          return prevState;
-        },
+        fetchStorage: async key => (key === REWARDS_STATE_STORAGE_KEY ? prevState : null),
         putStorage,
-        inTurn: async (_name, op) => op(),
+        inTurn: async (_name, op) => {
+          enterTurn();
+          await gate;
+          return op();
+        },
         isWalletStored: async () => true,
         replaceSeasonReceipts: async () => {},
         notify: async () => ({}),
@@ -2632,8 +2669,7 @@ describe('rewards/engine', () => {
       });
       useRewardsStore.setState({ quests: [quest] });
       const claim = engine.claimQuest('pioneer-first-swap');
-      for (let attempt = 0; attempt < 20 && !entered; attempt += 1) await Promise.resolve();
-      expect(entered).toBe(true);
+      await entered;
       mutate(flags);
       release();
       const wrote = await claim;
@@ -2647,6 +2683,7 @@ describe('rewards/engine', () => {
         [
           REWARDS_STATE_STORAGE_KEY,
           expect.objectContaining({
+            questPoints: 100,
             claimedQuestKeys: expect.objectContaining({
               'season-1:pioneer-first-swap': SEASON_1_START_MS + 80_000
             })
@@ -2675,7 +2712,7 @@ describe('rewards/engine', () => {
   it.each([
     { name: 'season rollover', boundary: SEASON_1_START_MS + SEASON_DURATION_MS, weekly: false },
     { name: 'ISO week rollover', boundary: Date.UTC(2026, 9, 5), weekly: true }
-  ])('rejects a claim queued across $name without writing', async ({ boundary, weekly }) => {
+  ])('rejects a claim queued across $name without recording the key', async ({ boundary, weekly }) => {
     let now = boundary - 1;
     let enterTurn!: () => void;
     const entered = new Promise<void>(resolve => {
@@ -2693,11 +2730,13 @@ describe('rewards/engine', () => {
       getAccounts: () => ['acc1'],
       getAccountMetas: () => [{ publicKey: 'acc1' }],
       getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
-      getBridgeSnapshot: () => makeBridgeSnapshot(),
-      readMidenEvents: async () => [],
+      getBridgeSnapshot: makeClaimBridgeSnapshot,
+      readMidenEvents: async () => [claimSwap(boundary - 2)],
       readPendingActivity: async () => [],
       readPersistedSeasonReceipts: async () => [],
       getSecondaryBurners: () => [],
+      canVerifyWasm: () => true,
+      verifyChainTxCommitted: async () => true,
       fetchStorage: async key => (key === REWARDS_STATE_STORAGE_KEY ? prevState : null),
       putStorage,
       inTurn: async (_key, op) => {
@@ -2735,7 +2774,13 @@ describe('rewards/engine', () => {
       await entered;
       now = boundary;
       releaseTurn();
-      expect({ claimed: await claim, writes: putStorage.mock.calls.length }).toEqual({ claimed: false, writes: 0 });
+      expect(await claim).toBe(false);
+      expect(putStorage).not.toHaveBeenCalledWith(
+        REWARDS_STATE_STORAGE_KEY,
+        expect.objectContaining({
+          claimedQuestKeys: expect.objectContaining({ [`${periodKey}:${questId}`]: expect.any(Number) })
+        })
+      );
     } finally {
       releaseTurn();
       engine.stop();
