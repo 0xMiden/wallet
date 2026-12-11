@@ -1109,6 +1109,38 @@ describe('miden repo export/import', () => {
 });
 
 describe('Rewards receipt migration', () => {
+  it('preserves populated Rewards receipts from a Rewards-only version 4 database', async () => {
+    const name = `rewards-only-v4-${crypto.randomUUID()}`;
+    const seed = new Dexie(name);
+    seed.version(4).stores({
+      [Table.RewardsReceipts]: 'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]'
+    });
+    const receipt = {
+      id: 'existing-receipt',
+      seasonId: 'season-1',
+      accountId: 'account-1',
+      vertical: 'swap',
+      settledAt: Date.UTC(2026, 11, 1),
+      utcDay: '2026-12-01',
+      utcWeek: '2026-11-30',
+      notionalUsd: 100,
+      rawPoints: 10,
+      creditedPoints: 10
+    };
+    await seed.table(Table.RewardsReceipts).put(receipt);
+    seed.close();
+
+    const upgraded = createSchemaFor(name);
+    try {
+      await upgraded.open();
+      await expect(upgraded.table(Table.RewardsReceipts).get(receipt.id)).resolves.toEqual(receipt);
+      await expect(upgraded.table(Table.ClaimPackets).count()).resolves.toBe(0);
+    } finally {
+      upgraded.close();
+      await upgraded.delete();
+    }
+  });
+
   it('adds Rewards receipts without losing Red Packets from version 4', async () => {
     const name = `rewards-v4-${crypto.randomUUID()}`;
     const seed = new Dexie(name);
