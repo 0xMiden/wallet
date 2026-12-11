@@ -203,10 +203,11 @@ export async function routeRequest(
         );
       }
 
+      const categoryPrefsJson = dev.categories ? JSON.stringify(dev.categories) : null;
       statements.push(
         env.DB.prepare(
-          `INSERT INTO devices (profile_id, device_id, profile_generation, platform, locale, privacy_mode, e2ee_public_key, push_token, push_token_hash, quiet_hours_json, registration_id, created_at, updated_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          `INSERT INTO devices (profile_id, device_id, profile_generation, platform, locale, privacy_mode, e2ee_public_key, push_token, push_token_hash, quiet_hours_json, category_prefs_json, registration_id, created_at, updated_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
            WHERE EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)
            ON CONFLICT(profile_id, device_id) DO UPDATE SET
              profile_generation = excluded.profile_generation,
@@ -217,6 +218,8 @@ export async function routeRequest(
              push_token = excluded.push_token,
              push_token_hash = excluded.push_token_hash,
              quiet_hours_json = excluded.quiet_hours_json,
+             category_prefs_json = CASE WHEN excluded.category_prefs_json IS NULL
+               THEN devices.category_prefs_json ELSE excluded.category_prefs_json END,
              registration_id = CASE WHEN devices.profile_generation = excluded.profile_generation
                THEN COALESCE(devices.registration_id, excluded.registration_id) ELSE excluded.registration_id END,
              updated_at = excluded.updated_at
@@ -232,6 +235,7 @@ export async function routeRequest(
           dev.pushToken,
           tokenHash,
           dev.quietHours ? JSON.stringify(dev.quietHours) : null,
+          categoryPrefsJson,
           crypto.randomUUID(),
           nowMs,
           nowMs,

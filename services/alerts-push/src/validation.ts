@@ -2,7 +2,15 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 
 import { isValidX25519PublicKeyB64Url } from './crypto';
 import { HttpError } from './errors';
-import type { PlatformKind, PrivacyMode, QuietHoursConfig, RuleKind, RuleStatus, ValidatedRuleInput } from './types';
+import type {
+  DeviceCategoryPrefs,
+  PlatformKind,
+  PrivacyMode,
+  QuietHoursConfig,
+  RuleKind,
+  RuleStatus,
+  ValidatedRuleInput
+} from './types';
 
 export const MAX_RULES_PER_PROFILE = 50;
 export const MAX_DEVICES_PER_PROFILE = 10;
@@ -28,6 +36,7 @@ const VALID_KINDS = new Set<RuleKind>([
   'miden_notetag_wakeup'
 ]);
 const CATEGORIES = new Set(['prices', 'perps', 'predictions', 'wallet']);
+const CATEGORY_PREF_KEYS = ['prices', 'perps', 'predictions', 'wallet'] as const;
 
 const SYMBOL_RE = /^[A-Z0-9_-]{1,24}$/i;
 const COIN_RE = /^[A-Z0-9-]{1,24}$/i;
@@ -163,6 +172,24 @@ function validateQuietHours(raw: unknown): QuietHoursConfig | null {
   };
 }
 
+/** Omitted or null keeps a stored opt-out. A present map records explicit booleans; a missing key stays enabled. */
+function validateCategoryPrefs(raw: unknown): DeviceCategoryPrefs | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new HttpError(400, 'invalid_categories', 'categories must be an object');
+  }
+  const obj = raw as Record<string, unknown>;
+  const prefs: DeviceCategoryPrefs = {};
+  for (const key of CATEGORY_PREF_KEYS) {
+    if (obj[key] === undefined) continue;
+    if (typeof obj[key] !== 'boolean') {
+      throw new HttpError(400, 'invalid_categories', 'Category preferences must be booleans');
+    }
+    prefs[key] = obj[key];
+  }
+  return prefs;
+}
+
 export function validateDevicePayload(raw: unknown): {
   deviceId: string;
   platform: PlatformKind;
@@ -171,6 +198,7 @@ export function validateDevicePayload(raw: unknown): {
   e2eePublicKey: string;
   pushToken: string | null;
   quietHours: QuietHoursConfig | null;
+  categories: DeviceCategoryPrefs | null;
 } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new HttpError(400, 'invalid_body', 'Invalid device payload');
@@ -216,7 +244,8 @@ export function validateDevicePayload(raw: unknown): {
     privacyMode,
     e2eePublicKey,
     pushToken,
-    quietHours: validateQuietHours(obj.quietHours)
+    quietHours: validateQuietHours(obj.quietHours),
+    categories: validateCategoryPrefs(obj.categories)
   };
 }
 

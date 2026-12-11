@@ -869,7 +869,8 @@ export function useAlertsCoordinator(): void {
               registrationId: undefined,
               pushTokenHash: undefined,
               lastSyncedPrivacyMode: undefined,
-              lastSyncedQuietHoursJson: undefined
+              lastSyncedQuietHoursJson: undefined,
+              lastSyncedCategoriesJson: undefined
             });
           }
         });
@@ -925,6 +926,7 @@ export function useAlertsCoordinator(): void {
       );
     };
     const quietJson = JSON.stringify(currentPreferences.quietHours);
+    const categoryJson = JSON.stringify(currentPreferences.categories);
     const syncRemote = async () => {
       if (cancelled || inFlight) return;
       inFlight = true;
@@ -953,12 +955,14 @@ export function useAlertsCoordinator(): void {
             previous.registeredAccountPublicKey !== accountPublicKey ||
             previous.lastSyncedPrivacyMode !== currentPreferences.privacyMode ||
             previous.lastSyncedQuietHoursJson !== quietJson ||
+            previous.lastSyncedCategoriesJson !== categoryJson ||
             Boolean(tokenHash && previous.pushTokenHash !== tokenHash);
           if (needsRegister) {
             const registration = await sharedAlertsApiClient.registerDevice(liveContext, {
               platform,
               privacyMode: currentPreferences.privacyMode,
               quietHours: currentPreferences.quietHours,
+              categories: currentPreferences.categories,
               accountPublicKey,
               ...(effectiveToken ? { pushToken: effectiveToken } : {})
             });

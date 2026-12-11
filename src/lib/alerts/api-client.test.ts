@@ -1621,12 +1621,13 @@ describe('alerts API client & triple-gate zero egress', () => {
       expect(request.fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/v1/auth/nonce']);
     });
 
-    it('sends current lockscreen privacy and quiet hours if they change during authentication', async () => {
+    it('sends current lockscreen privacy, quiet hours, and categories if they change during authentication', async () => {
       const quietHours = { enabled: true, startMin: 1320, endMin: 420, allowUrgent: true, timezone: 'UTC' };
+      const categories = { ...useAlertsStore.getState().preferences.categories, prices: false };
       const { client, context, fetchMock } = setup({
         signer: {
           signLogin: async () => {
-            useAlertsStore.getState().setPreferences({ privacyMode: 'private', quietHours });
+            useAlertsStore.getState().setPreferences({ privacyMode: 'private', quietHours, categories });
             return 'sig_consent';
           }
         }
@@ -1636,10 +1637,11 @@ describe('alerts API client & triple-gate zero egress', () => {
       await client.registerDevice(context, { privacyMode: 'rich', quietHours: context.preferences.quietHours });
 
       const request = fetchMock.mock.calls.find(([url]) => new URL(String(url)).pathname === '/v1/devices');
-      expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({ privacyMode: 'private', quietHours });
+      expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({ privacyMode: 'private', quietHours, categories });
       expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
         lastSyncedPrivacyMode: 'private',
-        lastSyncedQuietHoursJson: JSON.stringify(quietHours)
+        lastSyncedQuietHoursJson: JSON.stringify(quietHours),
+        lastSyncedCategoriesJson: JSON.stringify(categories)
       });
     });
 
