@@ -271,6 +271,34 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
+  it('reconciles saved category permissions on startup for an older device registration', async () => {
+    jest.useFakeTimers();
+    const { preferences } = useAlertsStore.getState();
+    const categories = { ...preferences.categories, prices: false };
+    useAlertsStore.getState().setPreferences({ remotePushOptIn: true, categories });
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setRemoteSyncState({
+      profileRegistered: true,
+      deviceId: 'dev_1',
+      registrationId: null,
+      registeredAccountPublicKey: 'pk_coord',
+      registeredEndpoint: resolveAlertsApiUrl(mockSnapshot, 'extension') ?? undefined,
+      lastSyncedPrivacyMode: preferences.privacyMode,
+      lastSyncedQuietHoursJson: JSON.stringify(preferences.quietHours)
+    });
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockRegisterDevice).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ categories }));
+    } finally {
+      view.unmount();
+      jest.useRealTimers();
+    }
+  });
+
   it('evaluates spot price rules with zero network requests when remote push is opted out', async () => {
     const sink = jest.fn();
     registerPlatformNotificationSink(sink);
