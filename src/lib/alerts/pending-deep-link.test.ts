@@ -95,7 +95,10 @@ describe('pending post-unlock alert deep-link store', () => {
       const second = sibling.consumePendingAlertDeepLink(now);
       release();
 
-      expect(await Promise.all([first, second])).toEqual([entry, null]);
+      expect(await Promise.all([first, second])).toEqual([
+        { ...entry, route: '/perps/position/BTC?action=add-margin&alertId=alrt_once' },
+        null
+      ]);
     });
   });
 
