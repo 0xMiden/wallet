@@ -10,6 +10,8 @@ import {
   type ExpectedEarnWithdrawIntent
 } from 'lib/epoch/intent-key';
 import { getMessage } from 'lib/i18n/core';
+import { deleteEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { clearGuardianServiceFor, type GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
 import { MultisigService } from 'lib/miden/guardian';
 import {
@@ -278,6 +280,109 @@ const midenNameClaimLinksOf = (
   return [...byRegisterTxId.values()];
 };
 
+/**
+ * Keeps Repo.claimPackets synchronized with active fallback or settled claim/reclaim slots so UI progress,
+ * lucky-random amounts, and the post-restore one-claim-per-wallet guard never get stuck on abandoned slots.
+ */
+export const syncClaimPacketSlotRecords = async (params: {
+  localTxId: string;
+  claimPacketSlots: readonly IConsumeClaimPacketLink[];
+  targetStatus: 'pending' | 'claimed' | 'reclaimed';
+  recordedTxId: string;
+  strict?: boolean;
+}): Promise<void> => {
+  const { localTxId, claimPacketSlots, targetStatus, recordedTxId, strict } = params;
+  if (claimPacketSlots.length === 0) return;
+  const syncSlots = async () => {
+    const firstSlot = claimPacketSlots[0]!;
+    const packet = await Repo.claimPackets.get(firstSlot.packId);
+    if (strict && !packet?.slots.some(slot => slot.status === 'pending' && slot.txId === localTxId)) {
+      throw new Error('The pending Red Packet claim changed before selecting a fallback');
+    }
+    if (!packet) return;
+
+    const now = Date.now();
+    const isClaimRole = packet.role === 'claimed';
+    const isReclaim = targetStatus === 'reclaimed';
+    const touchedNoteIds = new Set(claimPacketSlots.map(s => s.noteId.toLowerCase()));
+    const byNoteId = new Map(claimPacketSlots.map(s => [s.noteId.toLowerCase(), s] as const));
+
+    const retained = packet.slots.filter(
+      slot =>
+        !(
+          !isReclaim &&
+          isClaimRole &&
+          slot.status === 'pending' &&
+          slot.txId === localTxId &&
+          !touchedNoteIds.has(slot.noteId.toLowerCase())
+        )
+    );
+    const presentNoteIds = new Set(retained.map(s => s.noteId.toLowerCase()));
+    if (strict && !isClaimRole && !presentNoteIds.has(firstSlot.noteId.toLowerCase())) {
+      throw new Error('The fallback Red Packet slot is missing');
+    }
+    const updatedSlots = retained.map(slot => {
+      const matched = byNoteId.get(slot.noteId.toLowerCase());
+      if (!matched) return slot;
+      if (
+        strict &&
+        (slot.status === 'claimed' ||
+          slot.status === 'reclaimed' ||
+          (slot.status === 'pending' && slot.txId !== localTxId))
+      ) {
+        throw new Error('The fallback Red Packet slot already has a claim');
+      }
+      return {
+        ...slot,
+        ...(matched.nullifierHex && !slot.nullifier ? { nullifier: matched.nullifierHex } : {}),
+        ...(matched.amount ? { amount: matched.amount } : {}),
+        ...(matched.feeDustAmount !== undefined ? { feeDustAmount: matched.feeDustAmount } : {}),
+        status: targetStatus,
+        ...(targetStatus === 'pending' ? {} : { claimedAt: now }),
+        txId: recordedTxId
+      };
+    });
+
+    if (!isReclaim && isClaimRole) {
+      for (const link of claimPacketSlots) {
+        if (presentNoteIds.has(link.noteId.toLowerCase())) continue;
+        presentNoteIds.add(link.noteId.toLowerCase());
+        updatedSlots.push({
+          index: link.slotIndex,
+          noteId: link.noteId,
+          nullifier: link.nullifierHex ?? '',
+          serialHex: link.serialHex,
+          digestHex: link.digestHex,
+          tag: link.tag,
+          amount: link.amount,
+          ...(link.feeDustAmount !== undefined ? { feeDustAmount: link.feeDustAmount } : {}),
+          status: targetStatus,
+          ...(targetStatus === 'pending' ? {} : { claimedAt: now }),
+          txId: recordedTxId
+        });
+      }
+    }
+
+    await Repo.claimPackets.put({
+      ...packet,
+      updatedAt: now,
+      ...(!isReclaim && isClaimRole
+        ? {
+            claimedSlotIndex: firstSlot.slotIndex,
+            totalAmount: firstSlot.amount
+          }
+        : {}),
+      slots: updatedSlots
+    });
+  };
+  try {
+    await Repo.db.transaction('rw', Repo.claimPackets, syncSlots);
+  } catch (error) {
+    if (strict) throw error;
+    // Non-fatal UI sync update
+  }
+};
+
 export const completeConsumeTransaction = async (id: string, result: TransactionResult) => {
   // The tail's read when it ran, else one now; each part rethrows in the step where it always surfaced.
   const read = consumeCompletionRead(id, result);
@@ -292,8 +397,26 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
   const midenNameClaims = midenNameClaimLinksOf(nameClaimInputs);
   let displayMessage = reclaimed ? 'Reclaimed' : 'Received';
   if (midenNameClaims.length > 0) displayMessage = 'Name received';
+  const claimPacketSlots: IConsumeClaimPacketLink[] | undefined =
+    dbTransaction?.type === 'consume'
+      ? ((dbTransaction.extraInputs?.claimPacketReclaimSlots as IConsumeClaimPacketLink[] | undefined) ??
+        (dbTransaction.extraInputs?.claimPacketClaim
+          ? [dbTransaction.extraInputs.claimPacketClaim as IConsumeClaimPacketLink]
+          : undefined))
+      : undefined;
+  const packetReclaim = Boolean(claimPacketSlots?.length && claimPacketSlots.every(slot => slot.isReclaim === true));
+  if (claimPacketSlots?.length) {
+    displayMessage = packetReclaim ? 'Red Packet reclaimed' : 'Red Packet claimed';
+  }
   const secondaryAccountId = reclaimed ? undefined : sender;
   const { resultBytes, deliveries } = await withCompletionStep('result_serialize', async () => keptOrThrow(bytes));
+  const landedNoteIds = packetReclaim
+    ? new Set(keptValue(deliveries)?.map(note => note.id.toLowerCase()) ?? [])
+    : undefined;
+  const settledPacketSlots = landedNoteIds
+    ? claimPacketSlots?.filter(slot => landedNoteIds.has(slot.noteId.toLowerCase()))
+    : claimPacketSlots;
+  const reclaimedSlot = packetReclaim ? settledPacketSlots?.[0] : undefined;
   // A GC purchase consumed the whole sale note, but received only what its fill bought; the rest went back out as
   // the remainder note. The row keeps the amount the fill was quoted at, which the PSWAP script's arithmetic fixes.
   const gcPurchase = dbTransaction?.type === 'consume' ? dbTransaction.extraInputs?.gcPurchase : undefined;
@@ -314,9 +437,29 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
       ...received,
       noteType: uniformNoteType,
       completedAt: Math.floor(Date.now() / 1000), // Convert to seconds.
+      ...(reclaimedSlot && {
+        extraInputs: {
+          ...dbTransaction?.extraInputs,
+          claimPacketReclaimSettlement: {
+            packId: reclaimedSlot.packId,
+            noteIds: [...new Set(settledPacketSlots?.map(slot => slot.noteId.toLowerCase()))]
+          }
+        }
+      }),
       resultBytes
     })
   );
+
+  // Sync ClaimPackets store and purge any ephemeral claim secret once settled.
+  if (claimPacketSlots?.length) deleteEphemeralClaimSecret(id);
+  if (settledPacketSlots?.length) {
+    await syncClaimPacketSlotRecords({
+      localTxId: id,
+      claimPacketSlots: settledPacketSlots,
+      targetStatus: packetReclaim ? 'reclaimed' : 'claimed',
+      recordedTxId: transactionId
+    });
+  }
 
   // A note parked by an EVM→Miden intent, or minted for a tracked deposit, settles its bridge row. Must never fail the
   // consume itself.
@@ -1092,13 +1235,35 @@ export const completeSendTransaction = async (tx: SendTransaction, result: Trans
     // Completed is correct even when the relay failed: the assets have left the
     // account, so Failed would be untrue and would offer a Retry that spends a
     // second time. But it must not read as an unqualified success either.
-    displayMessage: noteDelivery === 'undelivered' ? undeliveredDisplayMessage('Sent') : 'Sent',
+    displayMessage: tx.extraInputs?.claimPacket
+      ? 'Red Packet sent'
+      : noteDelivery === 'undelivered'
+        ? undeliveredDisplayMessage('Sent')
+        : 'Sent',
     transactionId: landedId(),
     outputNoteIds,
     noteDelivery,
     completedAt: Math.floor(Date.now() / 1000), // seconds
     resultBytes: keptValue(landed.resultBytes) ?? result.serialize()
   });
+
+  const packId = tx.extraInputs?.claimPacket?.packId;
+  if (packId) {
+    try {
+      await Repo.db.transaction('rw', Repo.claimPackets, async () => {
+        const packet = await Repo.claimPackets.get(packId);
+        if (!packet) return;
+        await Repo.claimPackets.put({
+          ...packet,
+          txId: landedId(),
+          updatedAt: Date.now(),
+          slots: packet.slots.map(slot => (slot.status === 'pending' ? { ...slot, status: 'unclaimed' } : slot))
+        });
+      });
+    } catch {
+      // Non-fatal UI sync update
+    }
+  }
 };
 
 /** The stored message of a landed bridged-send. A NEAR Intents send can go to a chain that is not EVM. */

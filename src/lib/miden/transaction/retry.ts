@@ -1,4 +1,5 @@
 import { earnWithdrawalRetryKind } from 'lib/epoch/earn-withdraw-policy';
+import { getMessage } from 'lib/i18n/core';
 import { claimFeeDecisions } from 'lib/miden/fees/spendable';
 import { inVerdictTurn } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
@@ -454,6 +455,12 @@ const planRequeue = async (
       throw retryRefusal(new Error(TRANSACTION_LANDING_PENDING_RETRY_ERROR), 'landing_pending');
     proven = check.kind === 'proven';
     baseline = check.baseline;
+  }
+
+  const packetClaim = tx.type === 'consume' ? tx.extraInputs?.claimPacketClaim : undefined;
+  if (tx.status === ITransactionStatus.Failed && packetClaim && packetClaim.isReclaim !== true) {
+    // Terminal failure discards the session's claim secret. The row only holds note metadata.
+    throw retryRefusal(new Error(getMessage('redPacketsSecretUnavailable')), 'not_retryable');
   }
 
   // Idempotency guard (resilience gap 2): a send/swap can be marked Failed by an
