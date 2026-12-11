@@ -1109,6 +1109,38 @@ describe('miden repo export/import', () => {
 });
 
 describe('Rewards receipt migration', () => {
+  it('adds Rewards evidence revisions to a populated main version 5 database', async () => {
+    const name = `rewards-main-v5-${crypto.randomUUID()}`;
+    const seed = new Dexie(name);
+    seed.version(4).stores({
+      [Table.RewardsReceipts]: 'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]',
+      [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE
+    });
+    seed.version(5).stores({});
+    const receipt = { id: 'existing-receipt', seasonId: 'season-1', creditedPoints: 10 };
+    const packet = { packId: 'existing-packet', role: 'sent', reclaimHeight: 100 };
+    await seed.table(Table.RewardsReceipts).put(receipt);
+    await seed.table(Table.ClaimPackets).put(packet);
+    seed.close();
+
+    const upgraded = createSchemaFor(name);
+    try {
+      await upgraded.open();
+      await expect(upgraded.table(Table.RewardsReceipts).get(receipt.id)).resolves.toEqual(receipt);
+      await expect(upgraded.table(Table.ClaimPackets).get(packet.packId)).resolves.toEqual(packet);
+      expect(upgraded.tables.map(table => table.name)).toEqual(
+        expect.arrayContaining([
+          'rewardsTransactionRevision',
+          'rewardsPerpsTransferRevision',
+          'rewardsPredictionTransferRevision'
+        ])
+      );
+    } finally {
+      upgraded.close();
+      await upgraded.delete();
+    }
+  });
+
   it('preserves populated Rewards receipts from a Rewards-only version 4 database', async () => {
     const name = `rewards-only-v4-${crypto.randomUUID()}`;
     const seed = new Dexie(name);
