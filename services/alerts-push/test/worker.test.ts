@@ -626,6 +626,111 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     }
   );
 
+  it('evaluates perp thresholds with the selected price basis and legacy mark fallback', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(75));
+    const deviceId = 'fixture_perp_price_basis';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const rule = (
+      id: string,
+      coin: string,
+      direction: 'above' | 'below',
+      targetPrice: string,
+      priceBasis?: 'mark' | 'mid' | 'oracle',
+      network = 'mainnet'
+    ) => ({
+      id,
+      kind: 'perps_price_target',
+      category: 'perps',
+      network,
+      status: 'active',
+      params: { coin, direction, targetPrice, ...(priceBasis ? { priceBasis } : {}) },
+      updatedAt: nowMs
+    });
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          rule('legacy_mid', 'ETH', 'below', '100'),
+          rule('explicit_mid', 'ETH', 'below', '100', 'mid'),
+          rule('explicit_mark', 'ETH', 'above', '100', 'mark'),
+          rule('explicit_oracle', 'ETH', 'above', '120', 'oracle'),
+          rule('legacy_fallback', 'BTC', 'above', '100'),
+          rule('missing_mid', 'BTC', 'above', '100', 'mid'),
+          rule('missing_oracle', 'BTC', 'above', '100', 'oracle'),
+          rule('testnet_oracle', 'ETH', 'above', '120', 'oracle', 'testnet')
+        ]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+
+    const provider = jest.fn<typeof fetch>(async (input, init) => {
+      const { type }: { type: string } = JSON.parse(String(init?.body));
+      if (type !== 'metaAndAssetCtxs') throw new Error('Unexpected perp provider request');
+      if (new URL(String(input)).hostname.includes('testnet')) {
+        return Response.json([
+          { universe: [{ name: 'ETH' }] },
+          [{ midPx: '110', markPx: '125', oraclePx: '80' }]
+        ]);
+      }
+      return Response.json([
+        { universe: [{ name: 'ETH' }, { name: 'BTC' }] },
+        [{ midPx: '90', markPx: '110', oraclePx: '125' }, { midPx: null, markPx: '110' }]
+      ]);
+    });
+    await evaluateActiveRules(d1, env, undefined, nowMs, transports, provider);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(
+      d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ? ORDER BY rule_id').all(profileId)
+    ).toEqual([
+      { rule_id: 'explicit_mark' },
+      { rule_id: 'explicit_mid' },
+      { rule_id: 'explicit_oracle' },
+      { rule_id: 'legacy_fallback' },
+      { rule_id: 'legacy_mid' }
+    ]);
+    expect(
+      d1.db
+        .prepare(
+          "SELECT rule_id, armed FROM rules WHERE profile_id = ? AND rule_id IN ('missing_mid', 'missing_oracle', 'testnet_oracle') ORDER BY rule_id"
+        )
+        .all(profileId)
+    ).toEqual([
+      { rule_id: 'missing_mid', armed: 1 },
+      { rule_id: 'missing_oracle', armed: 1 },
+      { rule_id: 'testnet_oracle', armed: 1 }
+    ]);
+  });
+
+  it('rejects an invalid explicit perp price basis', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(76));
+    const deviceId = 'fixture_invalid_price_basis';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const result = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          {
+            id: 'invalid_price_basis',
+            kind: 'perps_price_target',
+            category: 'perps',
+            network: 'mainnet',
+            params: { coin: 'ETH', direction: 'above', targetPrice: '100', priceBasis: 'last' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      accessToken
+    );
+    expect(result.status).toBe(400);
+    expect(result.json.error).toBe('invalid_params');
+    expect(d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ?').all(profileId)).toEqual([]);
+  });
+
   it('keeps zero spot and perp prices invalid for threshold alerts', async () => {
     const { accessToken, profileId } = await loginAs(makeIdentity(37));
     const deviceId = 'fixture_f37_prices';
@@ -3833,7 +3938,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
             category: 'perps',
             network: 'mainnet',
             status: 'active',
-            params: { coin: 'kPEPE', direction: 'above', targetPrice: '0.02' },
+            params: { coin: 'kPEPE', direction: 'above', targetPrice: '0.02', priceBasis: 'mark' },
             updatedAt: nowMs
           },
           {
