@@ -187,6 +187,7 @@ public final class AppGroupRedPacketStore {
     private func removeMatching(now: TimeInterval, matches: (StagedRedPacket) -> Bool) throws {
         let url = try storeFileURL()
         guard fileManager.fileExists(atPath: url.path) else { return }
+        defer { _ = notify_post(Self.shelfDidChange) }
         try coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
             let remaining = readValidUnlocked(from: coordinatedURL, now: now).filter { !matches($0) }
             if remaining.isEmpty {
@@ -195,7 +196,6 @@ public final class AppGroupRedPacketStore {
                 try persistUnlocked(remaining, to: coordinatedURL)
             }
         }
-        _ = notify_post(Self.shelfDidChange)
     }
 
     public func wipeAll() throws {
