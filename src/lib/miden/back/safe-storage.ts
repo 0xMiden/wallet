@@ -19,6 +19,14 @@ export async function isStored(storageKey: string) {
   return value !== undefined;
 }
 
+/** An in-memory identity for the installed vault, without returning the encrypted check record. */
+export async function readVaultMarkerFingerprint(): Promise<string | null> {
+  const marker = await getPlain<string>(await wrapStorageKey('vault_check'));
+  if (marker === undefined) return null;
+  const bytes = await crypto.subtle.digest('SHA-256', Buffer.from(marker, 'utf-8'));
+  return Buffer.from(bytes).toString('hex');
+}
+
 /** Fetch and decrypt one item stored as iv (32 hex) + AES-GCM ciphertext under the vault key. */
 export async function fetchAndDecryptOne<T>(storageKey: string, key: CryptoKey) {
   storageKey = await wrapStorageKey(storageKey);

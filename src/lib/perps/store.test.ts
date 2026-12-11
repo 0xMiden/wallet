@@ -19,7 +19,8 @@ jest.mock('lib/miden/back/safe-storage', () => {
     ...actual,
     isStored: jest.fn((key: string) =>
       key === 'vault_check' ? Promise.resolve(mockDurableWalletPresent) : actual.isStored(key)
-    )
+    ),
+    readVaultMarkerFingerprint: jest.fn(async () => (mockDurableWalletPresent ? 'synthetic-wallet-fingerprint' : null))
   };
 });
 
@@ -1330,19 +1331,19 @@ describe('usePerpsStore', () => {
       const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
       Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
       jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
-      const { isStored } = await import('lib/miden/back/safe-storage');
+      const { readVaultMarkerFingerprint } = await import('lib/miden/back/safe-storage');
       const actualSafeStorage = jest.requireActual<typeof import('lib/miden/back/safe-storage')>(
         'lib/miden/back/safe-storage'
       );
-      const mockIsStored = jest.mocked(isStored);
-      const originalIsStored = mockIsStored.getMockImplementation()!;
-      mockIsStored.mockImplementation(actualSafeStorage.isStored);
+      const mockReadWallet = jest.mocked(readVaultMarkerFingerprint);
+      const defaultReadWallet = mockReadWallet.getMockImplementation()!;
+      mockReadWallet.mockImplementation(actualSafeStorage.readVaultMarkerFingerprint);
 
       try {
         const { usePerpsStore: store } = await import('./store');
         const { useWalletStore: wallet } = await import('lib/store');
         wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-original' } as never });
-        expect(await isStored('vault_check')).toBe(true);
+        expect(await actualSafeStorage.isStored('vault_check')).toBe(true);
         if (mode === 'after hydration') {
           await store.getState().hydratePrefs();
           expect(store.getState().slippageBps).toBe(175);
@@ -1352,12 +1353,22 @@ describe('usePerpsStore', () => {
 
         delete disk[prefsKey];
         disk[walletKey] = 'synthetic-replacement-wallet';
-        expect(await isStored('vault_check')).toBe(true);
+        expect(await actualSafeStorage.isStored('vault_check')).toBe(true);
+        const staleHydration = store.getState().hydratePrefs();
         releaseTurn();
+        await staleHydration;
+
+        store.getState().setProMode(true);
         await store.getState().hydratePrefs();
 
         expect(storage.set).not.toHaveBeenCalled();
         expect(disk[prefsKey]).toBeUndefined();
+
+        wallet.setState({ status: WalletStatus.Locked, currentAccount: null });
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-replacement' } as never });
+        store.getState().setProMode(true);
+        await store.getState().hydratePrefs();
+        expect(disk[prefsKey]).toMatchObject({ proMode: true, slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS });
       } finally {
         releaseTurn();
         if (originalLocks) {
@@ -1365,7 +1376,7 @@ describe('usePerpsStore', () => {
         } else {
           Reflect.deleteProperty(navigator, 'locks');
         }
-        mockIsStored.mockImplementation(originalIsStored);
+        mockReadWallet.mockImplementation(defaultReadWallet);
         jest.dontMock('lib/platform/storage-adapter');
       }
     });
