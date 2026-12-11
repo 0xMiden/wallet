@@ -226,7 +226,9 @@ describe('postSolverOrders', () => {
     });
     expect(cancelSwapOrder).toHaveBeenCalledWith('swap-1');
 
-    await tick(NOW + 3600);
+    // The order is still open at the second tick (it expires at NOW + 3600), so only the once-per-realm guard
+    // stops a second cancel. The cancel mock stamps nothing, as a refused cancel does.
+    await tick(NOW + 60);
     expect(postOrderNote).toHaveBeenCalledTimes(1);
     expect(cancelSwapOrder).toHaveBeenCalledTimes(1);
   });

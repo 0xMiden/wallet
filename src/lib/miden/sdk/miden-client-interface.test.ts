@@ -4715,7 +4715,8 @@ describe('MidenClientInterface', () => {
       jest.dontMock('./miden-client');
       const client = await swapClientWithBuiltRequest(
         staged.executeRequest,
-        jest.fn(() => [builtOrderNote()])
+        // A single-key order's note reaches the row only through this stamp, and the solver post reads only the row.
+        jest.fn(() => [{ ...builtOrderNote(), serialize: () => new Uint8Array([1, 2, 3]) }])
       );
       const { withWasmClientLock } = await import('./miden-client');
 
@@ -4725,7 +4726,8 @@ describe('MidenClientInterface', () => {
         evidence: expect.objectContaining({
           transactionId: 'tx-hex',
           orderId: '42',
-          orderNoteId: BUILT_ORDER_NOTE.toLowerCase()
+          orderNoteId: BUILT_ORDER_NOTE.toLowerCase(),
+          orderNoteB64: 'AQID'
         })
       });
       expect(calls.indexOf('stamp:submitting')).toBeLessThan(calls.indexOf('submit'));
