@@ -155,7 +155,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       quietHours?: { enabled: boolean; startMin: number; endMin: number; timezone: string };
       categories?: { prices: boolean; perps: boolean; predictions: boolean; wallet: boolean };
     } = {}
-  ): Promise<void> {
+  ): Promise<string> {
     const { platform = 'ios', e2eePublicKey = makeDeviceE2eeKeyPair().publicKeyB64Url, ...deviceOptions } = options;
     const registration = await req(
       'PUT',
@@ -170,7 +170,131 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       accessToken
     );
     expect(registration.status).toBe(200);
+    const registrationId: unknown = registration.json.registrationId;
+    if (typeof registrationId !== 'string') throw new Error('Fixture device was not registered');
+    return registrationId;
   }
+
+  function pauseFixtureRule(id: string, symbol: string, targetPrice: string, nowMs: number) {
+    return {
+      id,
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      status: 'active',
+      params: { symbol, direction: 'above', targetPrice },
+      clientRevision: 5,
+      armRevision: 3,
+      cooldownSec: 120,
+      updatedAt: nowMs
+    };
+  }
+
+  it('pauses only the owned rule at the profile cap without replacing its snapshot', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(95));
+    const ownerId = 'fixture_pause_owner';
+    const siblingId = 'fixture_pause_sibling';
+    const ownerRegistration = await registerWorkerFixtureDevice(accessToken, ownerId);
+    const siblingRegistration = await registerWorkerFixtureDevice(accessToken, siblingId);
+    const target = pauseFixtureRule('pause_target', 'BTC', '100', nowMs);
+    const ownerRules = [
+      target,
+      ...Array.from({ length: 48 }, (_, i) => pauseFixtureRule(`pause_keep_${i}`, 'BTC', '1000', nowMs))
+    ];
+    const sync = (deviceId: string, registrationId: string, snapshotRevision: number, rules: unknown[]) =>
+      req('PUT', '/v1/rules/sync', { deviceId, registrationId, snapshotRevision, rules }, accessToken);
+    expect((await sync(ownerId, ownerRegistration, 1, ownerRules)).status).toBe(200);
+    expect(
+      (await sync(siblingId, siblingRegistration, 1, [pauseFixtureRule('sibling_alert', 'ETH', '100', nowMs)])).status
+    ).toBe(200);
+
+    const ruleRows = d1.db.prepare('SELECT * FROM rules WHERE profile_id = ? ORDER BY rule_id');
+    const before = ruleRows.all(profileId);
+    expect(before).toHaveLength(50);
+    nowMs += 1_000;
+    const pause = (clientRevision: number) =>
+      req(
+        'POST',
+        '/v1/rules/pause_target/pause',
+        { deviceId: ownerId, registrationId: ownerRegistration, clientRevision },
+        accessToken
+      );
+    const result = await pause(6);
+    expect(result.status).toBe(200);
+    expect(result.json).toEqual({ applied: true });
+    const after = before.map(row =>
+      row.rule_id === target.id ? { ...row, status: 'paused', client_rev: 6, updated_at: nowMs } : row
+    );
+    expect(ruleRows.all(profileId)).toEqual(after);
+
+    for (const revision of [6, 5]) {
+      const repeated = await pause(revision);
+      expect(repeated.status).toBe(200);
+      expect(repeated.json).toEqual({ applied: false });
+    }
+    expect(ruleRows.all(profileId)).toEqual(after);
+    expect((await sync(ownerId, ownerRegistration, 2, ownerRules)).status).toBe(200);
+    expect(
+      d1.db.prepare("SELECT status, client_rev, synced_client_rev, arm_rev FROM rules WHERE rule_id = 'pause_target'")
+        .get()
+    ).toEqual({ status: 'paused', client_rev: 6, synced_client_rev: 5, arm_rev: 3 });
+
+    const evaluated = await evaluateActiveRules(
+      d1,
+      env,
+      { spotPrices: { BTC: { price: 110 }, ETH: { price: 110 } } },
+      nowMs + 1_000,
+      transports
+    );
+    expect(evaluated.triggered).toBe(1);
+    expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([
+      { rule_id: 'sibling_alert' }
+    ]);
+  });
+
+  it('requires the exact current device registration and a versioned rule for pause', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(96));
+    const ownerId = 'fixture_pause_bound';
+    const siblingId = 'fixture_pause_other';
+    const registrationId = await registerWorkerFixtureDevice(accessToken, ownerId);
+    const siblingRegistration = await registerWorkerFixtureDevice(accessToken, siblingId);
+    const target = pauseFixtureRule('bound_alert', 'BTC', '100', nowMs);
+    const legacy = { ...pauseFixtureRule('legacy_alert', 'ETH', '100', nowMs), clientRevision: undefined };
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      { deviceId: ownerId, registrationId, snapshotRevision: 1, rules: [target, legacy] },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+
+    const pause = (id: string, body: unknown) => req('POST', `/v1/rules/${id}/pause`, body, accessToken);
+    const declined: Array<[ruleId: string, body: { deviceId: string; registrationId: string; clientRevision: number }]> = [
+      [target.id, { deviceId: siblingId, registrationId: siblingRegistration, clientRevision: 6 }],
+      [target.id, { deviceId: ownerId, registrationId: siblingRegistration, clientRevision: 6 }],
+      [legacy.id, { deviceId: ownerId, registrationId, clientRevision: 6 }],
+      ['missing_alert', { deviceId: ownerId, registrationId, clientRevision: 6 }]
+    ];
+    for (const [id, body] of declined) {
+      const result = await pause(id, body);
+      expect(result.status).toBe(200);
+      expect(result.json).toEqual({ applied: false });
+    }
+    for (const body of [
+      { registrationId, clientRevision: 6 },
+      { deviceId: ownerId, clientRevision: 6 },
+      { deviceId: ownerId, registrationId },
+      { deviceId: ownerId, registrationId, clientRevision: 1.5 }
+    ]) {
+      expect((await pause(target.id, body)).status).toBe(400);
+    }
+
+    expect(d1.db.prepare('SELECT rule_id, status, client_rev FROM rules WHERE profile_id = ? ORDER BY rule_id')
+      .all(profileId)).toEqual([
+      { rule_id: 'bound_alert', status: 'active', client_rev: 5 },
+      { rule_id: 'legacy_alert', status: 'active', client_rev: null }
+    ]);
+  });
 
   it('R5 worker continues inbox discovery behind a full unstageable page', async () => {
     const { accessToken, profileId } = await loginAs(makeIdentity(70));
