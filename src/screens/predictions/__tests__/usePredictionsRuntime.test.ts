@@ -3,7 +3,10 @@ import React, { StrictMode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { dispatchAlertEvent, registerPlatformNotificationSink } from 'lib/alerts/dispatcher';
 import { deterministicNotificationId } from 'lib/alerts/engine';
+import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePredictionsStore } from 'lib/predictions/store';
 
 import { usePredictionsRuntime } from '../usePredictionsRuntime';
@@ -234,6 +237,48 @@ describe('usePredictionsRuntime', () => {
     });
     expect(usePredictionsStore.getState().markets[0]?.outcomeId).toBe(101);
     expect(result.current.marketsError).toBe(false);
+  });
+
+  it('suppresses the on-tab settlement fallback after off-tab delivery in the same wallet scope', async () => {
+    mockAccountPublicKey = 'mid1settlement';
+    const network = getEffectiveNetworkName();
+    const scope = buildAlertScopeKey(mockAccountPublicKey, network);
+    const outcomeId = 101;
+    const identity = `predictions_settled:${mockAccountPublicKey}:${network}:${outcomeId}`;
+    const route = `/predictions/event/${outcomeId}`;
+    useAlertsStore.getState().reset();
+    registerPlatformNotificationSink(null);
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: '+1010', total: '5', hold: '0' }] });
+    mockFetchSettledOutcomes.mockResolvedValue({
+      [outcomeId]: { outcomeId, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+    });
+    const input = {
+      entityKey: identity,
+      dedupKey: identity,
+      kind: 'prediction_settled' as const,
+      category: 'predictions' as const,
+      severity: 'normal' as const,
+      accountPublicKey: mockAccountPublicKey,
+      network,
+      redactedTitle: 'Prediction market settled',
+      redactedBody: 'Open Bread to check the outcome',
+      detailedTitle: 'Outcome settled',
+      detailedBody: 'Review the settlement',
+      route,
+      cooldownMs: 365 * 24 * 60 * 60 * 1000
+    };
+    await expect(dispatchAlertEvent(input)).resolves.toMatchObject({ status: 'dispatched' });
+    const { unmount } = renderHook(() => usePredictionsRuntime());
+
+    try {
+      await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalled());
+      expect(usePredictionsStore.getState().settledOutcomes[outcomeId]?.outcomeId).toBe(outcomeId);
+      expect(useAlertsStore.getState().inboxByScope[scope]).toHaveLength(1);
+      expect(mockShowNotification).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      useAlertsStore.getState().reset();
+    }
   });
 
   it('notifies on held settlements and fresh fills, advancing the cursor without replaying older fills', async () => {
