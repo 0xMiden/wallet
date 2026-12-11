@@ -19,6 +19,7 @@ import {
 } from './validation';
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
+const MAX_SNOOZE_MS = 7 * 86_400_000;
 const REGISTRATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INBOX_DEVICE_IS_REGISTERED = `EXISTS (
   SELECT 1 FROM profiles AS p
@@ -774,6 +775,7 @@ export async function routeRequest(
       const ruleId = safeDecodeParam(path.slice('/v1/rules/'.length, -'/snooze'.length));
       const body = (await readJsonBody(req)) as {
         durationMs?: unknown;
+        snoozedUntil?: unknown;
         clientRevision?: unknown;
         expectedArmRevision?: unknown;
         expectedClientRevision?: unknown;
@@ -781,11 +783,18 @@ export async function routeRequest(
       const clientRevision = parseRuleRevision(body?.clientRevision);
       const expectedArmRevision = parseRuleRevision(body?.expectedArmRevision);
       const expectedClientRevision = parseRuleRevision(body?.expectedClientRevision);
+      const deadline = body?.snoozedUntil;
+      if (
+        deadline !== undefined &&
+        (typeof deadline !== 'number' || !Number.isSafeInteger(deadline) || deadline <= nowMs || deadline > nowMs + MAX_SNOOZE_MS)
+      ) {
+        throw new HttpError(400, 'invalid_snooze_deadline', 'Snooze deadline must be a future timestamp within seven days');
+      }
       const requestedDuration =
         typeof body?.durationMs === 'number' && Number.isFinite(body.durationMs) ? body.durationMs : null;
       const durationMs =
-        requestedDuration === null ? 24 * 60 * 60 * 1000 : Math.max(0, Math.min(7 * 86_400_000, requestedDuration));
-      const snoozedUntil = durationMs === 0 ? null : nowMs + Math.max(60_000, durationMs);
+        requestedDuration === null ? 24 * 60 * 60 * 1000 : Math.max(0, Math.min(MAX_SNOOZE_MS, requestedDuration));
+      const snoozedUntil = deadline ?? (durationMs === 0 ? null : nowMs + Math.max(60_000, durationMs));
       const update = await env.DB.prepare(
         `UPDATE rules SET snoozed_until = ?, updated_at = ?, client_rev = COALESCE(?, client_rev)
          WHERE profile_id = ? AND rule_id = ?
