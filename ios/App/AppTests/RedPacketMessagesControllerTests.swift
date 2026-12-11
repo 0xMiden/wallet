@@ -7,6 +7,12 @@ final class RedPacketMessagesControllerTests: XCTestCase {
     private static let tsGoldenGroupFragment =
         "#v=1&p=AT4DAAAAAGQAAAH0ERERERERERERERERERERIiIiIiIiIiIiIiIiIiIiMzMzMzMzMzMzMzMzMzMzAAAAAAAAAMgAAAAAAA9CQEREREREREREREREREREREQGBVVTREN4BEdpZnRtvg"
 
+    private final class RefusingUnlinkFileManager: FileManager, @unchecked Sendable {
+        override func removeItem(at URL: URL) throws {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+    }
+
     @MainActor
     func testActiveShelfReflectsStoredPacketChanges() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -26,7 +32,9 @@ final class RedPacketMessagesControllerTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 2), .completed, "The active shelf should show a new card")
         guard button("bread-extension-send-0", in: controller.view) != nil else { return }
 
-        try store.remove(id: packet.id)
+        let removingStore = AppGroupRedPacketStore(baseDirectory: directory, fileManager: RefusingUnlinkFileManager())
+        XCTAssertThrowsError(try removingStore.remove(id: packet.id))
+        XCTAssertTrue(store.listActive().isEmpty)
         let removed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             self.button("bread-extension-send-0", in: controller.view) == nil
         }, object: nil)

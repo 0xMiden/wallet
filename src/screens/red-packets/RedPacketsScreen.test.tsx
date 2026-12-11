@@ -3,8 +3,6 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { PageActiveContext } from 'app/layouts/page-active';
-
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
 
@@ -107,6 +105,7 @@ jest.mock('app/hooks/useNativeFeeFaucetId', () => () => '0xmiden');
 
 jest.mock('@capacitor/app', () => ({}));
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import { WalletMessageType } from 'lib/shared/types';
 
