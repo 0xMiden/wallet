@@ -401,9 +401,12 @@ describe('useAlertsCoordinator', () => {
         tokenPrices: { ...tokenPrices, ETH: { ...eth, observedAt: now } }
       });
       await act(async () => evaluateActiveSpotRules(scope, now, now));
-      expect(useAlertsStore.getState().inboxByScope[scope]?.map(item => item.ruleId).sort()).toEqual(
-        [price.id, move.id, legacy.id].sort()
-      );
+      expect(
+        useAlertsStore
+          .getState()
+          .inboxByScope[scope]?.map(item => item.ruleId)
+          .sort()
+      ).toEqual([price.id, move.id, legacy.id].sort());
     } finally {
       _setSwapTokensForTest(undefined);
     }

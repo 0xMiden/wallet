@@ -291,12 +291,13 @@ export function evaluateActiveSpotRules(scope: string, spotUpdatedAtMs: number, 
   const { tokenPrices, tokenPricesStatus } = useWalletStore.getState();
   if (tokenPricesStatus !== 'ready') return;
 
+  // Refreshing the price map can retain a quote from an earlier market observation.
   for (const rule of rules) {
     if (rule.kind === 'spot_price_target') {
       const quote = spotRuleQuote(tokenPrices, rule.params);
       const outcome = evaluateSpotPriceRule(
         rule,
-        quote ? { price: quote.price, updatedAtMs: spotUpdatedAtMs } : undefined,
+        quote ? { price: quote.price, updatedAtMs: quote.observedAt ?? spotUpdatedAtMs } : undefined,
         store.isRuleArmed(rule.id),
         nowMs
       );
@@ -306,7 +307,11 @@ export function evaluateActiveSpotRules(scope: string, spotUpdatedAtMs: number, 
       const outcome = evaluateSpotPctRule(
         rule,
         quote
-          ? { price: quote.price, percentageChange24h: quote.percentageChange24h, updatedAtMs: spotUpdatedAtMs }
+          ? {
+              price: quote.price,
+              percentageChange24h: quote.percentageChange24h,
+              updatedAtMs: quote.observedAt ?? spotUpdatedAtMs
+            }
           : undefined,
         nowMs
       );
@@ -657,7 +662,7 @@ export function useAlertsCoordinator(): void {
   }, [hydrated, isLocked, accountPublicKey, walletStatus, extensionFullpage]);
 
   useEffect(() => {
-    if (isLocked || !hydrated || !extensionFullpage || sawLockedRef.current) return;
+    if (isLocked || !hydrated || !extensionFullpage) return;
     const settleDirectLink = () => {
       const hash = window.location.hash;
       const route = hash.slice(1);
@@ -667,39 +672,6 @@ export function useAlertsCoordinator(): void {
         pending =>
           pending.route === route &&
           window.location.hash === hash &&
-          !sawLockedRef.current &&
-          useWalletStore.getState().status === WalletStatus.Ready
-      )
-        .then(pending => {
-          const account = useWalletStore.getState().currentAccount?.publicKey;
-          if (pending?.accountPublicKey && account && pending.accountPublicKey !== account) {
-            useAlertsStore.getState().setPendingMismatchAccount(pending.accountPublicKey);
-          }
-        })
-        .catch(() => {});
-    };
-
-    window.addEventListener('hashchange', settleDirectLink);
-    const stop = onStorageChanged<PendingAlertDeepLink | undefined>(ALERTS_PENDING_DEEP_LINK_KEY, pending => {
-      if (pending) settleDirectLink();
-    });
-    settleDirectLink();
-    return () => {
-      window.removeEventListener('hashchange', settleDirectLink);
-      stop();
-    };
-  }, [extensionFullpage, hydrated, isLocked]);
-
-  useEffect(() => {
-    if (isLocked || !hydrated || !isExtension() || !window.location.pathname.endsWith('/fullpage.html')) return;
-    const settleDirectLink = () => {
-      const route = window.location.hash.slice(1);
-      if (!route.startsWith('/')) return;
-      void consumePendingAlertDeepLink(
-        Date.now(),
-        pending =>
-          pending.route === route &&
-          window.location.hash === `#${route}` &&
           useWalletStore.getState().status === WalletStatus.Ready
       )
         .then(pending => {
@@ -715,11 +687,12 @@ export function useAlertsCoordinator(): void {
     const stop = onStorageChanged<PendingAlertDeepLink | undefined>(ALERTS_PENDING_DEEP_LINK_KEY, pending => {
       if (pending && window.location.hash === `#${pending.route}`) settleDirectLink();
     });
+    if (!sawLockedRef.current) settleDirectLink();
     return () => {
       window.removeEventListener('hashchange', settleDirectLink);
       stop();
     };
-  }, [hydrated, isLocked]);
+  }, [extensionFullpage, hydrated, isLocked]);
 
   useEffect(() => {
     spotPricesObservedAtRef.current = Date.now();
