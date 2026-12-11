@@ -71,10 +71,10 @@ it('masks a tracked position gain and costs without exact-value titles', () => {
     ['token-detail-pnl-value', '+$1.00'],
     ['token-detail-pnl-cost', '$4.00'],
     ['token-detail-pnl-average', '$2.00']
-  ]) {
+  ] as const) {
     const row = screen.getByTestId(testId);
     expect(row).toHaveTextContent('••••••');
-    expect(row).not.toHaveTextContent(amount!);
+    expect(row).not.toHaveTextContent(amount);
     expect(row.querySelector('[title]')).toBeNull();
   }
   expect(screen.getByTestId('token-detail-pnl-value')).not.toHaveTextContent('25.00%');
