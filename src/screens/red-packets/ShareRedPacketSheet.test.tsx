@@ -136,10 +136,9 @@ describe('ShareRedPacketSheet', () => {
       .getAllByRole('button')
       .find(button => button.dataset.testid?.startsWith('share-channel-'));
     expect(firstShareAction).toBe(screen.getByTestId(`share-channel-${primary}`));
-    if (!imessage) {
-      expect(screen.queryByRole('button', { name: /redPacketsStageIMessageCard/ })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /redPacketsSendIMessageLink/ })).not.toBeInTheDocument();
-    }
+    expect(
+      screen.queryAllByRole('button', { name: /redPacketsStageIMessageCard|redPacketsSendIMessageLink/ })
+    ).toHaveLength(imessage ? 2 : 0);
   });
 
   it('leaves the share sheet idle when the iMessage composer is cancelled', async () => {
