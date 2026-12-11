@@ -251,9 +251,9 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
     const waitUntil = jest.fn();
 
     click({ notification: { close: jest.fn() }, waitUntil });
-    const result = expect(waitUntil.mock.calls[0]![0]).rejects.toThrow('Wallet startup failed');
+    expect(waitUntil).toHaveBeenCalledTimes(1);
     startup.reject(new Error('Wallet startup failed'));
-    await result;
+    await expect(waitUntil.mock.calls[0]![0]).rejects.toThrow('Wallet startup failed');
     expectNoWindowWork(self.clients, navigate, focus);
   });
 });
