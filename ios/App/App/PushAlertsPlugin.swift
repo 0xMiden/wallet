@@ -416,19 +416,53 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc public func clearDeliveredAlerts(_ call: CAPPluginCall) {
         let center = UNUserNotificationCenter.current()
-        if let ids = call.getArray("identifiers", String.self), !ids.isEmpty {
+        let forWalletReset = call.getBool("forWalletReset") ?? false
+        if !forWalletReset, let ids = call.getArray("identifiers", String.self), !ids.isEmpty {
             center.removeDeliveredNotifications(withIdentifiers: ids)
             call.resolve()
             return
         }
-        center.getDeliveredNotifications { delivered in
-            let alertIds = delivered
-                .filter { ($0.request.content.userInfo[PushAlertsLogic.sourceKey] as? String) == PushAlertsLogic.sourceValue }
-                .map { $0.request.identifier }
-            if !alertIds.isEmpty {
-                center.removeDeliveredNotifications(withIdentifiers: alertIds)
+
+        let fallbackTypes: Set<String> = ["prices_alert", "perps_alert", "predictions_alert", "wallet_alert"]
+        func alertIDs(_ requests: [UNNotificationRequest]) -> [String] {
+            requests.compactMap { request in
+                let userInfo = request.content.userInfo
+                if (userInfo[PushAlertsLogic.sourceKey] as? String) == PushAlertsLogic.sourceValue {
+                    return request.identifier
+                }
+                if forWalletReset, let extra = userInfo["cap_extra"] as? [AnyHashable: Any],
+                   let type = extra["type"] as? String, fallbackTypes.contains(type) {
+                    return request.identifier
+                }
+                return nil
             }
-            call.resolve()
+        }
+
+        func clearDelivered() {
+            center.getDeliveredNotifications { delivered in
+                let ids = alertIDs(delivered.map(\.request))
+                if !ids.isEmpty {
+                    center.removeDeliveredNotifications(withIdentifiers: ids)
+                }
+                if forWalletReset {
+                    Self.instanceLock.lock()
+                    PushAlertsPendingStore.shared.clearForWalletReset()
+                    Self.instanceLock.unlock()
+                }
+                call.resolve()
+            }
+        }
+
+        if forWalletReset {
+            center.getPendingNotificationRequests { pending in
+                let ids = alertIDs(pending)
+                if !ids.isEmpty {
+                    center.removePendingNotificationRequests(withIdentifiers: ids)
+                }
+                clearDelivered()
+            }
+        } else {
+            clearDelivered()
         }
     }
 }
