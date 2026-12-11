@@ -2,12 +2,13 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-import { sharedAlertsApiClient } from 'lib/alerts/api-client';
-import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
+import { AlertsApiError, sharedAlertsApiClient } from 'lib/alerts/api-client';
+import { ALERTS_STORE_STORAGE_KEY, ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import { dispatchAlertEvent } from 'lib/alerts/dispatcher';
 import { buildAlertScopeKey, flushAlertsPersistence, useAlertsStore } from 'lib/alerts/store';
 import { usePerpsStore } from 'lib/perps/store';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
@@ -156,6 +157,152 @@ describe('AlertsHub', () => {
       ]
     });
   });
+
+  it.each([
+    { basis: 'mark', value: '102', preset: '107.1' },
+    { basis: 'mid', value: '100', preset: '105' },
+    { basis: 'oracle', value: '104', preset: '109.2' },
+    { basis: undefined, value: '100', preset: '105' }
+  ] as const)('edits a Perps $basis rule using and preserving its quote basis', async ({ basis, value, preset }) => {
+    usePerpsStore.setState(state => ({
+      markets: [{ ...state.markets[0]!, markPx: '102', midPx: '100', oraclePx: '104' }],
+      mids: { BTC: '100' }
+    }));
+    const rule = useAlertsStore.getState().addRule({
+      accountPublicKey: ACCOUNT_PUBKEY,
+      network: 'mainnet',
+      kind: 'perps_price_target',
+      category: 'perps',
+      params: { coin: 'BTC', direction: 'above', targetPrice: '110', ...(basis ? { priceBasis: basis } : {}) }
+    });
+
+    render(<AlertsRulesTab />);
+    fireEvent.click(within(screen.getByTestId(`alert-rule-row-${rule.id}`)).getByText('alertsEditRule'));
+    const drawer = within(await screen.findByTestId('quick-alert-drawer'));
+    const liveQuote = drawer.queryByText(`$${value}`);
+    fireEvent.click(drawer.getByTestId('quick-alert-preset-5'));
+    const presetInput = (drawer.getByTestId('quick-alert-target-input') as HTMLInputElement).value;
+    fireEvent.click(drawer.getByTestId('quick-alert-save-btn'));
+
+    const saved = useAlertsStore.getState().rulesByScope[SCOPE]?.find(item => item.id === rule.id);
+    expect({
+      quote: liveQuote?.textContent,
+      presetInput,
+      priceBasis: saved?.kind === 'perps_price_target' ? saved.params.priceBasis : null
+    }).toEqual({ quote: `$${value}`, presetInput: preset, priceBasis: basis });
+    expect(saved?.params).toMatchObject({ targetPrice: preset });
+  });
+
+  it.each([
+    { venue: 'perps', standalone: false },
+    { venue: 'predictions', standalone: true }
+  ] as const)('keeps restricted $venue controls available with current exposure', async ({ venue, standalone }) => {
+    mockRemoteSnapshot = {
+      ...mockRemoteSnapshot,
+      geo: { state: 'ready', allowed: { perps: false, predictions: false } }
+    };
+    useAlertsStore.getState().setPreferences({ remotePushOptIn: true, burnerWatchOptIn: true });
+    usePerpsStore.setState({ hasAnyExposure: venue === 'perps' });
+    usePredictionsStore.setState({ hasAnyExposure: venue === 'predictions' });
+
+    mockSearch = '?tab=settings';
+    const entry = standalone ? <AlertsSettingsSubPage /> : <AlertsHub />;
+    const view = render(entry);
+    await screen.findByTestId('alerts-os-permission-pill');
+    expect(screen.getByTestId(`alerts-category-toggle-${venue}`)).toBeInTheDocument();
+    expect(screen.queryByTestId(`alerts-category-toggle-${venue === 'perps' ? 'predictions' : 'perps'}`)).toBeNull();
+    const watch = screen.getByTestId('alerts-burner-watch-toggle');
+    expect(watch).toBeChecked();
+    fireEvent.click(watch);
+    expect(useAlertsStore.getState().preferences.burnerWatchOptIn).toBe(false);
+
+    act(() => {
+      usePerpsStore.setState({ hasAnyExposure: false });
+      usePredictionsStore.setState({ hasAnyExposure: false });
+    });
+    view.rerender(entry);
+    expect(screen.queryByTestId(`alerts-category-toggle-${venue}`)).toBeNull();
+    expect(screen.queryByTestId('alerts-burner-watch-toggle')).toBeNull();
+  });
+
+  it.each(['offline', 'rejected', 'cancelled', 'permanent error', 'changed scope', 'new revision'] as const)(
+    'persists the current Inbox snooze only after a retryable relay failure (%s)',
+    async scenario => {
+      const clickedAt = Date.UTC(2026, 5, 10, 12);
+      const time = jest.spyOn(Date, 'now').mockReturnValue(clickedAt);
+      let finish!: () => void;
+      const relay = jest.spyOn(sharedAlertsApiClient, 'snoozeRuleOutcome').mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () =>
+              scenario === 'rejected' || scenario === 'cancelled'
+                ? resolve(scenario)
+                : reject(
+                    scenario === 'permanent error'
+                      ? new AlertsApiError(403, 'access_denied', 'Access denied')
+                      : new TypeError('Network unavailable')
+                  );
+          })
+      );
+      try {
+        useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+        const rule = useAlertsStore.getState().addRule({
+          accountPublicKey: ACCOUNT_PUBKEY,
+          network: 'mainnet',
+          kind: 'spot_price_target',
+          category: 'prices',
+          params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+        });
+        useAlertsStore.getState().recordInboxItem(SCOPE, {
+          id: 'evt-offline-snooze',
+          notificationId: 887,
+          dedupKey: 'offline-snooze',
+          ruleId: rule.id,
+          ruleArmRev: rule.armRevision,
+          kind: 'price_target',
+          category: 'prices',
+          severity: 'normal',
+          network: 'mainnet',
+          redactedTitle: 'Bread',
+          redactedBody: 'Open Bread',
+          detailedTitle: 'BTC target',
+          detailedBody: 'BTC crossed the target',
+          route: '/alerts',
+          createdAt: clickedAt
+        });
+        mockSearch = '?tab=inbox';
+        render(<AlertsHub />);
+
+        fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-offline-snooze'));
+        expect(relay).toHaveBeenCalledWith(
+          expect.anything(),
+          rule.id,
+          ALERT_DEFAULT_SNOOZE_MS,
+          undefined,
+          rule.armRevision,
+          rule.clientRevision
+        );
+        await act(async () => {
+          if (scenario === 'changed scope') useWalletStore.setState({ currentAccount: null });
+          if (scenario === 'new revision') useAlertsStore.getState().updateRule(SCOPE, rule.id, { cooldownSec: 60 });
+          finish();
+          await flushAlertsPersistence();
+        });
+
+        const expected = scenario === 'offline' ? clickedAt + ALERT_DEFAULT_SNOOZE_MS : undefined;
+        expect(useAlertsStore.getState().rulesByScope[SCOPE]?.find(item => item.id === rule.id)?.snoozedUntilMs).toBe(
+          expected
+        );
+        const stored = (await getStorageProvider().get([ALERTS_STORE_STORAGE_KEY]))?.[ALERTS_STORE_STORAGE_KEY] as {
+          rulesByScope: Record<string, Array<{ id: string; snoozedUntilMs?: number }>>;
+        };
+        expect(stored.rulesByScope[SCOPE]?.find(item => item.id === rule.id)?.snoozedUntilMs).toBe(expected);
+      } finally {
+        relay.mockRestore();
+        time.mockRestore();
+      }
+    }
+  );
 
   it('defaults to Privacy Private mode, zero-egress remotePushOptIn=false, and updates live lockscreen preview across the 2 modes', async () => {
     mockSearch = '?tab=settings';
@@ -762,7 +909,6 @@ describe('AlertsHub', () => {
     // RulesTab remaining branches: null account, perps_pct_move_24h edit (with/without mid),
     // prediction_odds_target side=1 (with empty sideSpecs & missing market), and rapid picker switches
     const { usePerpsStore } = require('lib/perps/store');
-    const { usePredictionsStore } = require('lib/predictions/store');
     let mixedRuleId = '';
     act(() => {
       usePerpsStore.setState({ mids: { BTC: '90000', AVAX: '0', kPEPE: '123.45' }, hasAnyExposure: true });
