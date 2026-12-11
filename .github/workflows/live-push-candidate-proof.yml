@@ -11,14 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f80e5b777e960a5d6d7e536a5bc83d624180430d
+          ref: d4acdc47ca15b069014e15c704db7b12ef59dc9d
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - name: Verify release dispatch and Android receipt checks
         run: |
-          test "$(git rev-parse HEAD)" = f80e5b777e960a5d6d7e536a5bc83d624180430d
+          test "$(git rev-parse HEAD)" = d4acdc47ca15b069014e15c704db7b12ef59dc9d
           node --test scripts/ci/e2e-live-push.test.mjs scripts/ci/release-e2e-gate.test.mjs
       - name: Check live relay configuration prerequisites
         run: |
@@ -46,3 +46,5 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=7168
         run: yarn ts
+      - name: Verify Testnet pin and unchanged production onboarding
+        run: yarn jest --runInBand --runTestsByPath src/app/templates/OnboardingNetwork.test.tsx
