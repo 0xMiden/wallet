@@ -35,6 +35,14 @@ test('all-target build delegates to independent existing child producers instead
   assert.match(workflow, /inputs\.platform != 'all'/);
 });
 
+test('iOS release signing requires the extension profile and exported bundle only when the source has it', () => {
+  const workflow = readFileSync(new URL('.github/workflows/build-store-artifacts.yml', root), 'utf8');
+  assert.match(workflow, /if \[\[ -f source\/ios\/App\/BreadMessagesExtension\/BreadMessagesExtension\.entitlements \]\]; then/);
+  assert.match(workflow, /else\s+unset APPLE_MESSAGES_PROVISIONING_PROFILE_BASE64/);
+  assert.match(workflow, /if \[\[ -f "\$extension_entitlements" \]\]; then\s+verify_args\+=\(--extension-entitlements "\$extension_entitlements"\)/);
+  assert.match(workflow, /apple-profile\.py verify-ipa[\s\S]*?"\$\{verify_args\[@\]\}"/);
+});
+
 test('publication remains the exact individual proof workflow and exposes optional request correlation', () => {
   const workflow = readFileSync(new URL('.github/workflows/publish-stores.yml', root), 'utf8');
   assert.match(workflow, /request_token:/);

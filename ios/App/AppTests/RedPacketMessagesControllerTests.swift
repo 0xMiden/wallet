@@ -42,6 +42,26 @@ final class RedPacketMessagesControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testActiveShelfRemovesExpiredCardWithoutAnotherStoreWrite() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppGroupRedPacketStore(baseDirectory: directory)
+        let controller = ControllerProbe(store: store)
+        let conversation = MSConversation()
+        controller.loadViewIfNeeded()
+        try stagePacket("short-lived", in: store, ttl: 2)
+        controller.willBecomeActive(with: conversation)
+        defer { controller.willResignActive(with: conversation) }
+        XCTAssertNotNil(button("bread-extension-send-0", in: controller.view))
+
+        let expired = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            self.button("bread-extension-send-0", in: controller.view) == nil
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [expired], timeout: 4), .completed,
+                       "The shelf should remove an expired card without another store write")
+    }
+
+    @MainActor
     func testShelfButtonsInsertTheSelectedDraftAndSendingRemovesOnlyThatPacket() throws {
         for compact in [true, false] {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -115,12 +135,13 @@ final class RedPacketMessagesControllerTests: XCTestCase {
         XCTAssertEqual(write.options[.expirationDate] as? Date, controller.copyTime.addingTimeInterval(60))
     }
 
-    private func stagePacket(_ id: String, in store: AppGroupRedPacketStore) throws -> StagedRedPacket {
+    @discardableResult
+    private func stagePacket(_ id: String, in store: AppGroupRedPacketStore, ttl: TimeInterval = 60) throws -> StagedRedPacket {
         let now = Date().timeIntervalSince1970
         let packet = StagedRedPacket(
             id: id, packId: id, shareUrl: "https://example.invalid/claim#synthetic-\(id)", mode: "individual",
             network: "testnet", slotCount: 1, slotIndex: 0, amountDisplay: nil, symbol: nil, memo: nil,
-            hasFeeDust: false, createdAtEpochSec: now, expiresAtEpochSec: now + 60
+            hasFeeDust: false, createdAtEpochSec: now, expiresAtEpochSec: now + ttl
         )
         try store.stage(packet, now: now)
         return packet
