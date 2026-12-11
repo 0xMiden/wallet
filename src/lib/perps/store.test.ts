@@ -1299,7 +1299,7 @@ describe('usePerpsStore', () => {
     });
   });
 
-  it('does not carry a queued preference across a replacement wallet', async () => {
+  it.each(['after hydration', 'before hydration'])('does not carry a queued preference across a replacement wallet %s', async mode => {
     await jest.isolateModulesAsync(async () => {
       const prefsKey = PERPS_PREFS_STORAGE_KEY;
       const walletKey = createHash('sha256').update('vault_check').digest('hex');
@@ -1343,8 +1343,10 @@ describe('usePerpsStore', () => {
         const { useWalletStore: wallet } = await import('lib/store');
         wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-original' } as never });
         expect(await isStored('vault_check')).toBe(true);
-        await store.getState().hydratePrefs();
-        expect(store.getState().slippageBps).toBe(175);
+        if (mode === 'after hydration') {
+          await store.getState().hydratePrefs();
+          expect(store.getState().slippageBps).toBe(175);
+        }
         store.getState().setSlippageBps(450);
         await queued;
 
