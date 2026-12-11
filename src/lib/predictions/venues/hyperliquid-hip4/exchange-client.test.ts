@@ -295,6 +295,32 @@ describe('HIP-4 exchange client and order action construction', () => {
     ).rejects.toMatchObject({ code: 'NETWORK' });
     const journal = (storageData['predictions_pending_cloids_v1'] as Array<{ cloid: string }>) ?? [];
     expect(journal.some(entry => entry.cloid === cloid)).toBe(true);
+
+    const reopened = buildHip4ExchangeClient({ apiUrl: 'https://api.example', signer, infoClient, fetchImpl, storage });
+    const retryOrder = {
+      accountPublicKey: 'pk1',
+      burnerIndex: 1,
+      burnerAddress: BURNER,
+      outcomeId: 5,
+      side: 0,
+      isBuy: true,
+      price: '0.62',
+      shares: '10',
+      tif: 'Gtc',
+      closeOnly: false
+    } as const;
+    failOrder = false;
+    const dispatchCount = jest.mocked(fetchImpl).mock.calls.length;
+    await expect(reopened.placeOrder(retryOrder)).rejects.toMatchObject({
+      message: 'A previous order for this burner is still pending'
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(dispatchCount);
+
+    jest.mocked(infoClient.fetchFrontendOpenOrders).mockResolvedValueOnce([
+      { cloid, oid: 1 } as Awaited<ReturnType<typeof infoClient.fetchFrontendOpenOrders>>[number]
+    ]);
+    await expect(reopened.reconcilePendingOrders!(BURNER)).resolves.toMatchObject({ matched: [cloid] });
+    await expect(reopened.placeOrder(retryOrder)).resolves.toMatchObject({ ok: true });
   });
 
   it('preserves explicit pre-dispatch errors on user actions without flattening to UNKNOWN', async () => {
