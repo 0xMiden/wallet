@@ -18,12 +18,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify the merged wallet source
         run: |
-          test "$(git rev-parse HEAD^)" = 64b0fee5c4364672d4a531caac7a386aa6969200
-          test -z "$(git diff --name-only HEAD^ HEAD -- src public packages package.json yarn.lock)"
+          merged=64b0fee5c4364672d4a531caac7a386aa6969200
+          git merge-base --is-ancestor "$merged" HEAD
+          git diff --exit-code "$merged" HEAD -- . \
+            ':(exclude).github/workflows/mainnet-markets-walkthrough.yml' \
+            ':(exclude)playwright/e2e/tests/mainnet/mainnet-markets-walkthrough.spec.ts'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
@@ -60,6 +63,8 @@ jobs:
                 echo "Walkthrough stopped at $stage";;
               *) echo "Walkthrough stopped during runner setup";;
             esac
+            grep -Eo 'mainnet-markets-walkthrough\.spec\.ts:[0-9]+:[0-9]+' \
+              "$RUNNER_TEMP/markets-recording/playwright.private.log" | sort -u || true
             exit 1
           fi
       - name: Encode and encrypt the recording

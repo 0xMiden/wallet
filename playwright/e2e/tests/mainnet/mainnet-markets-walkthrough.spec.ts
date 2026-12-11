@@ -188,6 +188,8 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       await expect(search).toContainText('ETH', { timeout: 30_000 });
       await hold(3300);
       await page.keyboard.press('Escape');
+      await expect(searchInput).toHaveValue('');
+      await page.keyboard.press('Escape');
       await expect(search).not.toBeVisible();
 
       await stage('Spot and watchlist');
