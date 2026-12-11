@@ -231,7 +231,8 @@ th {
   padding: 4px 0;
 }
 
-.card table .num {
+.card table td + td,
+.card table th + th {
   padding-left: 12px;
 }
 
