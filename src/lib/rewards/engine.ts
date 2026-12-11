@@ -208,6 +208,34 @@ function randomSecondaryJitterMs(): number {
   return 1_500 + Math.floor(Math.random() * 2_500);
 }
 
+type PredictionOutcomeEvent = Extract<RewardsCandidateEvent, { kind: 'pred-outcome' }>;
+
+function readSettlementParts(encoded: string, outcomeId: number): PredictionOutcomeEvent[] {
+  try {
+    const parts: unknown = JSON.parse(encoded);
+    if (!Array.isArray(parts)) return [];
+    const isPart = (value: unknown): value is PredictionOutcomeEvent => {
+      if (!value || typeof value !== 'object') return false;
+      const row = value as Partial<PredictionOutcomeEvent>;
+      return (
+        row.kind === 'pred-outcome' &&
+        row.outcomeId === outcomeId &&
+        typeof row.accountId === 'string' &&
+        typeof row.burnerLower === 'string' &&
+        row.burnerLower !== 'wallet' &&
+        (row.id === `pred-outcome:${row.burnerLower}:${outcomeId}:0` ||
+          row.id === `pred-outcome:${row.burnerLower}:${outcomeId}:1`) &&
+        Number.isFinite(row.totalCostUsd) &&
+        Number.isFinite(row.netProfitUsd) &&
+        Number.isFinite(row.settledAt)
+      );
+    };
+    return parts.every(isPart) ? parts : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Reconstructs previously persisted HyperCore candidate events (`perps-fill`, `pred-fill`, `pred-outcome`)
  * from Dexie `Repo.rewardsReceipts` so lock/popup/extension restarts NEVER lose earned HyperCore receipts
@@ -254,6 +282,12 @@ export function reconstructHyperCoreEvents(receipts: readonly IRewardsReceipt[])
       typeof meta.totalCostUsd === 'number' &&
       typeof meta.netProfitUsd === 'number'
     ) {
+      const parts =
+        typeof meta.settlementParts === 'string' ? readSettlementParts(meta.settlementParts, meta.outcomeId) : [];
+      if (parts.length > 0) {
+        out.push(...parts);
+        continue;
+      }
       out.push({
         kind: 'pred-outcome',
         id: r.id,
@@ -711,30 +745,20 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
   }
 
   function mergeHyperCoreEvents(persistedReceipts: readonly IRewardsReceipt[]): RewardsCandidateEvent[] {
-    const livePredOutcomeIds = new Set<number>();
-    for (const list of polledSecondaryEvents.values()) {
-      for (const ev of list) {
-        if (ev.kind === 'pred-outcome') livePredOutcomeIds.add(ev.outcomeId);
-      }
-    }
-    for (const list of activeIngestedEvents.values()) {
-      for (const ev of list) {
-        if (ev.kind === 'pred-outcome') livePredOutcomeIds.add(ev.outcomeId);
-      }
-    }
-
+    const legacyOutcomeIds = new Set<number>();
     const byId = new Map<string, RewardsCandidateEvent>();
     for (const ev of reconstructHyperCoreEvents(persistedReceipts)) {
-      if (ev.kind === 'pred-outcome' && ev.id === `pred-win:${ev.outcomeId}` && livePredOutcomeIds.has(ev.outcomeId)) {
-        continue;
-      }
+      if (ev.kind === 'pred-outcome' && ev.burnerLower === 'wallet') legacyOutcomeIds.add(ev.outcomeId);
       byId.set(ev.id, ev);
     }
-    for (const list of polledSecondaryEvents.values()) {
-      for (const ev of list) byId.set(ev.id, ev);
-    }
-    for (const list of activeIngestedEvents.values()) {
-      for (const ev of list) byId.set(ev.id, ev);
+    for (const buckets of [polledSecondaryEvents, activeIngestedEvents]) {
+      for (const list of buckets.values()) {
+        for (const ev of list) {
+          // Older wallet totals cannot be split or combined with overlapping live evidence.
+          if (ev.kind === 'pred-outcome' && legacyOutcomeIds.has(ev.outcomeId)) continue;
+          byId.set(ev.id, ev);
+        }
+      }
     }
     return [...byId.values()];
   }

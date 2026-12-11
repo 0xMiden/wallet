@@ -10,6 +10,7 @@ import { encodeOutcome, outcomeCoin } from 'lib/predictions/venues/hyperliquid-h
 import { buildHip4InfoClient } from 'lib/predictions/venues/hyperliquid-hip4/info-client';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
+import { computeSeasonalRewards } from './calculator';
 import {
   advanceRewardsReplayCursor,
   createRewardsEngine,
@@ -518,8 +519,12 @@ describe('rewards/engine', () => {
     engine.stop();
   });
 
-  it.each([0, 25])('keeps a persisted wallet outcome at %s points after partial live refresh', async points => {
-    const persistedOutcomeReceipt = {
+  it.each([
+    { points: 0, detailed: false },
+    { points: 25, detailed: false },
+    { points: 25, detailed: true }
+  ])('preserves wallet outcome points after a partial refresh %j', async ({ points, detailed }) => {
+    const legacyReceipt: IRewardsReceipt = {
       id: 'pred-win:77',
       seasonId: 'season-1',
       accountId: 'acc1',
@@ -532,7 +537,37 @@ describe('rewards/engine', () => {
       creditedPoints: points,
       meta: { outcomeId: 77, totalCostUsd: points ? 10 : 5, netProfitUsd: points ? 2.5 : 1.5 }
     };
-    const latestReceipts: any[] = [];
+    const persistedOutcomeReceipt = detailed
+      ? computeSeasonalRewards({
+          events: [
+            {
+              kind: 'pred-outcome',
+              id: 'pred-outcome:0xb1:77:0',
+              accountId: 'acc1',
+              burnerLower: '0xb1',
+              outcomeId: 77,
+              totalCostUsd: 5,
+              netProfitUsd: 1.5,
+              settledAt: legacyReceipt.settledAt
+            },
+            {
+              kind: 'pred-outcome',
+              id: 'pred-outcome:0xb2:77:0',
+              accountId: 'acc1',
+              burnerLower: '0xb2',
+              outcomeId: 77,
+              totalCostUsd: 5,
+              netProfitUsd: 1,
+              settledAt: legacyReceipt.settledAt
+            }
+          ],
+          nowMs: SEASON_1_START_MS + 10_000,
+          highWaterNowMs: 0,
+          claimedQuestKeys: {},
+          questPointsInSeason: 0
+        }).receipts[0]!
+      : legacyReceipt;
+    const latestReceipts: IRewardsReceipt[] = [persistedOutcomeReceipt];
     const engine = createRewardsEngine({
       now: () => SEASON_1_START_MS + 10_000,
       isMainnet: () => true,
@@ -542,7 +577,7 @@ describe('rewards/engine', () => {
       getBridgeSnapshot: () => makeBridgeSnapshot(),
       readMidenEvents: async () => [],
       readPendingActivity: async () => [],
-      readPersistedSeasonReceipts: async () => [persistedOutcomeReceipt],
+      readPersistedSeasonReceipts: async () => latestReceipts,
       getSecondaryBurners: () => [],
       fetchBurnerFills: async () => [],
       canVerifyWasm: () => false,
@@ -572,12 +607,12 @@ describe('rewards/engine', () => {
           balanceCoin: '#770',
           coin: '#770',
           assetId: 77,
-          shares: '6.5',
+          shares: detailed ? '7' : '6.5',
           holdShares: '0',
-          availableShares: '6.5',
+          availableShares: detailed ? '7' : '6.5',
           markPx: '1',
           entryNtlUsd: '5',
-          marketValueUsd: '6.5'
+          marketValueUsd: detailed ? '7' : '6.5'
         }
       ],
       settledOutcomes: {
@@ -594,9 +629,16 @@ describe('rewards/engine', () => {
     expect(ingestion.settlementCandidates[0]?.sufficientEvidence).toBe(true);
     await engine.refresh();
 
-    const predWinReceipt = latestReceipts.find(r => r.id === 'pred-win:77');
-    expect(predWinReceipt?.creditedPoints).toBe(points);
-    expect(predWinReceipt?.meta?.netProfitUsd).toBe(persistedOutcomeReceipt.meta.netProfitUsd);
+    const currentReceipt = () => latestReceipts.find(r => r.id === 'pred-win:77');
+    const expectedProfit = detailed ? 3 : legacyReceipt.meta?.netProfitUsd;
+    expect(currentReceipt()?.creditedPoints).toBe(points);
+    expect(currentReceipt()?.meta?.netProfitUsd).toBe(expectedProfit);
+
+    engine.stop();
+    engine.start();
+    await engine.refresh();
+    expect(currentReceipt()?.creditedPoints).toBe(points);
+    expect(currentReceipt()?.meta?.netProfitUsd).toBe(expectedProfit);
     engine.stop();
   });
 

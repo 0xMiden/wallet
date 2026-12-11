@@ -87,6 +87,7 @@ export type RewardsCandidateEvent =
       totalCostUsd: number;
       netProfitUsd: number;
       settledAt: number;
+      settlementParts?: string;
     }
   | {
       kind: 'swap';
@@ -311,6 +312,7 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
       totalCostUsd: number;
       netProfitUsd: number;
       settledAt: number;
+      parts: Array<Extract<RewardsCandidateEvent, { kind: 'pred-outcome' }>>;
     }
   >();
   for (const ev of sortedEvents) {
@@ -323,6 +325,7 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
       prev.totalCostUsd += ev.totalCostUsd;
       prev.netProfitUsd += ev.netProfitUsd;
       prev.settledAt = Math.max(prev.settledAt, ev.settledAt);
+      prev.parts.push(ev);
     } else {
       predOutcomesByKey.set(key, {
         seasonId: evSeasonId,
@@ -330,7 +333,8 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
         accountId: ev.accountId,
         totalCostUsd: ev.totalCostUsd,
         netProfitUsd: ev.netProfitUsd,
-        settledAt: ev.settledAt
+        settledAt: ev.settledAt,
+        parts: [ev]
       });
     }
   }
@@ -385,7 +389,10 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
       outcomeId: outcome.outcomeId,
       totalCostUsd: outcome.totalCostUsd,
       netProfitUsd: outcome.netProfitUsd,
-      settledAt: outcome.settledAt
+      settledAt: outcome.settledAt,
+      ...(outcome.parts.some(part => part.burnerLower === 'wallet')
+        ? {}
+        : { settlementParts: JSON.stringify(outcome.parts) })
     });
   }
 
@@ -601,6 +608,12 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
       }
 
       case 'pred-outcome': {
+        const meta = {
+          outcomeId: ev.outcomeId,
+          totalCostUsd: ev.totalCostUsd,
+          netProfitUsd: ev.netProfitUsd,
+          ...(ev.settlementParts === undefined ? {} : { settlementParts: ev.settlementParts })
+        };
         const roi = ev.totalCostUsd > 0 ? ev.netProfitUsd / ev.totalCostUsd : 0;
         if (ev.netProfitUsd < MIN_NOTIONAL_USD.predWinProfit || roi < MIN_NOTIONAL_USD.predWinRoi) {
           workItems.push({
@@ -617,7 +630,7 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
             countsTowardStreak: false,
             penaltyFactor: 1,
             statusReason: 'roi-below-threshold',
-            meta: { outcomeId: ev.outcomeId, totalCostUsd: ev.totalCostUsd, netProfitUsd: ev.netProfitUsd }
+            meta
           });
           break;
         }
@@ -643,7 +656,7 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
           countsTowardStreak: raw > 0,
           penaltyFactor: 1,
           statusReason: eligible ? 'credited' : dayCount >= DAILY_BASE_CAPS.predWinCount ? 'daily-cap' : 'weekly-cap',
-          meta: { outcomeId: ev.outcomeId, totalCostUsd: ev.totalCostUsd, netProfitUsd: ev.netProfitUsd }
+          meta
         });
         break;
       }
