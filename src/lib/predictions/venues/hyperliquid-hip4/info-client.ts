@@ -25,11 +25,7 @@ import type {
 import type { PredictionMarketSnapshot } from 'lib/predictions/venue';
 
 import { encodeOutcome, outcomeAssetId, outcomeBalanceCoin, outcomeCoin } from './encoding';
-import {
-  buildUsdcSpotCtxMap,
-  readObservedYesProbability,
-  type RawSpotMetaAndAssetCtxsResponse
-} from './spot-context';
+import { buildUsdcSpotCtxMap, readObservedYesProbability, type RawSpotMetaAndAssetCtxsResponse } from './spot-context';
 import {
   extractScalarBounds,
   parsePipeVariables,

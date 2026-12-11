@@ -1450,14 +1450,16 @@ export class AlertsApiClient {
     expectedArmRevision?: number,
     expectedClientRevision?: number
   ): Promise<boolean> {
-    return (await this.snoozeRuleOutcome(
-      context,
-      ruleId,
-      durationMs,
-      clientRevision,
-      expectedArmRevision,
-      expectedClientRevision
-    )) === 'applied';
+    return (
+      (await this.snoozeRuleOutcome(
+        context,
+        ruleId,
+        durationMs,
+        clientRevision,
+        expectedArmRevision,
+        expectedClientRevision
+      )) === 'applied'
+    );
   }
 
   async snoozeRuleOutcome(
