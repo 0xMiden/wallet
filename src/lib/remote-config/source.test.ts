@@ -133,6 +133,24 @@ describe('bridgeConfigUrl', () => {
     expect(bridgeConfigCacheKey('devnet')).toBe('bridge_config_v1:devnet');
     expect(BRIDGE_CONFIG_FLOOR_KEY).toBe(FLOOR);
   });
+
+  // Every E2E build that serves its own document is a development build (`MODE_ENV` defaults to `development`), and
+  // the E2E suites read and clear the stored config under these plain keys.
+  it('keeps the same keys in a development build that serves its own document', () => {
+    const savedMode = process.env.MODE_ENV;
+    process.env.MODE_ENV = 'development';
+    setEnv('true', SERVED_BASE);
+    try {
+      jest.isolateModules(() => {
+        const fresh = jest.requireActual<typeof import('./source')>('./source');
+        expect(fresh.bridgeConfigCacheKey('testnet')).toBe('bridge_config_v1:testnet');
+        expect(fresh.BRIDGE_CONFIG_FLOOR_KEY).toBe(FLOOR);
+      });
+    } finally {
+      if (savedMode === undefined) delete process.env.MODE_ENV;
+      else process.env.MODE_ENV = savedMode;
+    }
+  });
 });
 
 describe('fetchAndStoreBridgeConfig', () => {
