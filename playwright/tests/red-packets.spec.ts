@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import type { BrowserContext } from '@playwright/test';
+
 import { SIDEBAR_SYNC_VAULT_KEY, sidebarVaultProof } from '../../src/lib/extension/sidebar-home-cache';
 import { encodeClaimLinkUrl, parseClaimLinkUrl } from '../../src/lib/miden/claim-links/payload';
 import type { IClaimPacketRecord } from '../../src/lib/miden/claim-links/types';
@@ -13,11 +15,24 @@ import { expect, test } from '../fixtures/extension';
 test.describe.configure({ mode: 'serial' });
 test.use({ actionTimeout: 20_000, extensionHeadless: true });
 
-test('Chrome CommandShell queues Red Packet creation and claim, previews the sealed envelope, and shares locally', async ({
-  extensionContext,
-  extensionId,
-  extensionPath
-}) => {
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`Chrome CommandShell creates, shares and claims a Red Packet (motion: ${reducedMotion})`, async ({
+    extensionContext,
+    extensionId,
+    extensionPath
+  }) => {
+    await exerciseRedPacket({ extensionContext, extensionId, extensionPath }, reducedMotion);
+  });
+}
+
+async function exerciseRedPacket(
+  {
+    extensionContext,
+    extensionId,
+    extensionPath
+  }: { extensionContext: BrowserContext; extensionId: string; extensionPath: string },
+  reducedMotion: 'no-preference' | 'reduce'
+): Promise<void> {
   test.setTimeout(240_000);
 
   // Sanity check that compiled claim_packet MASM asset is bundled cleanly inside the unpacked extension
@@ -322,6 +337,7 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
     const realClaimHash = new URL(copiedClaimUrl).hash;
     const claimPage = await extensionContext.newPage();
     await claimPage.setViewportSize({ width: 360, height: 680 });
+    await claimPage.emulateMedia({ reducedMotion });
     try {
       await claimPage.goto(`chrome-extension://${extensionId}/fullpage.html${realClaimHash}`, {
         waitUntil: 'domcontentloaded'
@@ -341,11 +357,24 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
       await expect(details).toHaveAttribute('aria-expanded', 'true');
       await expect(envelope).toHaveAttribute('data-open', 'false');
 
+      await envelope.evaluate(element => {
+        const observer = new MutationObserver(() => {
+          if (element.getAttribute('data-open') !== 'true') return;
+          element.setAttribute('data-e2e-starting-animations', String(element.getAnimations({ subtree: true }).length));
+          observer.disconnect();
+        });
+        observer.observe(element, { attributes: true, attributeFilter: ['data-open'] });
+      });
+
       await claimPage.getByTestId('claim-red-packet-submit').click();
       const queued = claimPage.getByTestId('claim-red-packet-success');
       await expect(queued).toBeVisible({ timeout: 30_000 });
       await expect(queued).toContainText('Claim queued locally');
       await expect(envelope).toHaveAttribute('data-open', 'true');
+      await expect(envelope).toHaveAttribute(
+        'data-e2e-starting-animations',
+        reducedMotion === 'reduce' ? '0' : /^[1-9]\d*$/
+      );
       await expect(envelope).toBeInViewport({ ratio: 0.85 });
 
       await claimPage.emulateMedia({ reducedMotion: 'reduce' });
@@ -393,4 +422,4 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
   } finally {
     await page.close();
   }
-});
+}
