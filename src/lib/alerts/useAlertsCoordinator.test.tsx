@@ -1970,6 +1970,44 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
+  it('settles a direct extension alert handoff in an already Ready tab', async () => {
+    const platform = globalThis as { __mockCoordIsExtension?: boolean };
+    platform.__mockCoordIsExtension = true;
+    const initialUrl = window.location.href;
+    const notifyRoute = '/perps/market/ETH';
+    window.history.replaceState(null, '', '#/markets/spot');
+    useAlertsStore.setState({ hydrated: true });
+    const { unmount } = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await setPendingAlertDeepLink({ route: notifyRoute, alertId: 'evt_ready_tab' });
+
+      act(() => {
+        window.history.replaceState(null, '', '#/settings');
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const stored = () => getStorageProvider().get([ALERTS_PENDING_DEEP_LINK_KEY]);
+      expect((await stored())[ALERTS_PENDING_DEEP_LINK_KEY]?.alertId).toBe('evt_ready_tab');
+
+      act(() => {
+        window.history.replaceState(null, '', `#${notifyRoute}`);
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      await waitFor(async () => expect((await stored())[ALERTS_PENDING_DEEP_LINK_KEY]).toBeUndefined());
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      platform.__mockCoordIsExtension = false;
+      window.history.replaceState(null, '', initialUrl);
+      await clearPendingAlertDeepLink();
+    }
+  });
+
   it('leaves a pending link for Unlock on a native Locked-to-Ready transition', async () => {
     useWalletStore.setState({
       status: WalletStatus.Locked,
