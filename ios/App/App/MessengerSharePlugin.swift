@@ -124,7 +124,9 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
         _ controller: MFMessageComposeViewController,
         didFinishWith result: MessageComposeResult
     ) {
-        finishMessageComposer(controller, result: result)
+        DispatchQueue.main.async { [weak self] in
+            self?.finishMessageComposer(controller, result: result)
+        }
     }
 
     @MainActor
