@@ -16,7 +16,8 @@ import {
   type RemoteAlertsEligibilityInput
 } from './api-client';
 import { ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
-import { registerPlatformNotificationSink } from './dispatcher';
+import { dispatchAlertEvent, registerPlatformNotificationSink } from './dispatcher';
+import { deterministicNotificationId } from './engine';
 import { clearPendingAlertDeepLink, consumePendingAlertDeepLink, setPendingAlertDeepLink } from './pending-deep-link';
 import { buildAlertScopeKey, useAlertsStore } from './store';
 import {
@@ -92,6 +93,7 @@ const mockPredFetchBurner = jest.fn(async () => ({
 let mockReady = true;
 let mockPerpsAvailState: 'available' | 'unavailable' = 'unavailable';
 let mockPredOpen = false;
+let mockNetwork: 'mainnet' | 'testnet' = 'mainnet';
 let mockPredIncludeDispose = true;
 const mockPredWsReset = jest.fn();
 let mockSnapshot: any = {
@@ -132,7 +134,7 @@ jest.mock('lib/miden/front', () => ({
   useMidenContext: () => ({ ready: mockReady })
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
-  getEffectiveNetworkName: () => 'mainnet'
+  getEffectiveNetworkName: () => mockNetwork
 }));
 jest.mock('lib/woozie', () => ({
   navigate: (...args: unknown[]) => mockNavigate(...args)
@@ -734,6 +736,196 @@ describe('useAlertsCoordinator', () => {
       unmount();
       expect(mockPredDispose).toHaveBeenCalled();
     } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('scopes an off-tab prediction settlement to account, network, and outcome', async () => {
+    jest.useFakeTimers();
+    const sink = jest.fn();
+    try {
+      mockPredOpen = true;
+      registerPlatformNotificationSink(null);
+      const network = 'mainnet';
+      const accountA = 'pk_coord';
+      const accountB = 'pk_other_settlement';
+      const outcomeId = 5;
+      const identityFor = (account: string) => `predictions_settled:${account}:${network}:${outcomeId}`;
+      const scopeA = buildAlertScopeKey(accountA, network);
+      const scopeB = buildAlertScopeKey(accountB, network);
+      const copyOf = (account: string) =>
+        useAlertsStore.getState().inboxByScope[account === accountA ? scopeA : scopeB] ?? [];
+      useAlertsStore.setState({ hydrated: true });
+      usePredictionsStore.setState({
+        hasAnyExposure: true,
+        burners: [{ index: 0, address: '0x0' } as any],
+        burnerSnapshots: {},
+        settledOutcomes: {},
+        wsStatus: 'disconnected'
+      });
+
+      const view = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(30_100);
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+
+      expect(copyOf(accountA)).toEqual([
+        expect.objectContaining({
+          accountPublicKey: accountA,
+          dedupKey: identityFor(accountA),
+          kind: 'prediction_settled',
+          network,
+          notificationId: deterministicNotificationId(identityFor(accountA))
+        })
+      ]);
+      const [first] = copyOf(accountA);
+      expect(
+        `${first!.redactedTitle}${first!.redactedBody}${first!.detailedTitle}${first!.detailedBody}`
+      ).not.toContain(accountA);
+      expect(copyOf(accountB)).toEqual([]);
+
+      registerPlatformNotificationSink(sink);
+      await act(async () => {
+        jest.advanceTimersByTime(30_100);
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+      expect(copyOf(accountA)).toHaveLength(1);
+      expect(sink).not.toHaveBeenCalled();
+
+      act(() => {
+        useWalletStore.setState({
+          status: WalletStatus.Ready,
+          currentAccount: { publicKey: accountB, name: 'Other' } as any,
+          tokenPricesStatus: 'ready'
+        });
+        usePredictionsStore.setState({
+          hasAnyExposure: true,
+          burners: [{ index: 0, address: '0x0' } as any],
+          burnerSnapshots: {},
+          settledOutcomes: {},
+          wsStatus: 'disconnected'
+        });
+      });
+      view.rerender(<CoordinatorHarness />);
+      sink.mockClear();
+      await act(async () => {
+        jest.advanceTimersByTime(30_100);
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+
+      expect(copyOf(accountA)).toHaveLength(1);
+      expect(copyOf(accountB)).toEqual([
+        expect.objectContaining({
+          accountPublicKey: accountB,
+          dedupKey: identityFor(accountB),
+          kind: 'prediction_settled',
+          network,
+          notificationId: deterministicNotificationId(identityFor(accountB))
+        })
+      ]);
+      expect(sink).toHaveBeenCalledTimes(1);
+      view.unmount();
+    } finally {
+      registerPlatformNotificationSink(null);
+      mockPredOpen = false;
+      jest.useRealTimers();
+    }
+  });
+
+  it('discards an off-tab settlement when the network switches before cleanup', async () => {
+    jest.useFakeTimers();
+    const sink = jest.fn();
+    mockPredOpen = true;
+    registerPlatformNotificationSink(sink);
+    useAlertsStore.setState({ hydrated: true });
+    usePredictionsStore.setState({
+      hasAnyExposure: true,
+      burners: [{ index: 0, address: '0x0', alias: 'Burner 1', createdAt: 0 }],
+      burnerSnapshots: {},
+      settledOutcomes: {},
+      wsStatus: 'disconnected'
+    });
+    const settlement = await mockPredFetchBurner();
+    let resolveSettlement!: (result: typeof settlement) => void;
+    mockPredFetchBurner.mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveSettlement = resolve;
+      })
+    );
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+      });
+      expect(mockPredFetchBurner).toHaveBeenCalledTimes(2);
+      mockNetwork = 'testnet';
+      await act(async () => {
+        resolveSettlement(settlement);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(usePredictionsStore.getState().burnerSnapshots).toEqual({});
+      expect(useAlertsStore.getState().inboxByScope[buildAlertScopeKey('pk_coord', 'mainnet')] ?? []).toEqual([]);
+      expect(sink).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      registerPlatformNotificationSink(null);
+      mockNetwork = 'mainnet';
+      mockPredOpen = false;
+      jest.useRealTimers();
+    }
+  });
+
+  it('suppresses the off-tab settlement when the same scoped delivery already landed', async () => {
+    jest.useFakeTimers();
+    try {
+      mockPredOpen = true;
+      registerPlatformNotificationSink(null);
+      const network = 'mainnet';
+      const account = 'pk_coord';
+      const outcomeId = 5;
+      const identity = `predictions_settled:${account}:${network}:${outcomeId}`;
+      const scope = buildAlertScopeKey(account, network);
+      useAlertsStore.setState({ hydrated: true });
+      usePredictionsStore.setState({
+        hasAnyExposure: true,
+        burners: [{ index: 0, address: '0x0' } as any],
+        burnerSnapshots: {},
+        settledOutcomes: {},
+        wsStatus: 'disconnected'
+      });
+      await expect(
+        dispatchAlertEvent({
+          entityKey: identity,
+          dedupKey: identity,
+          kind: 'prediction_settled',
+          category: 'predictions',
+          severity: 'normal',
+          accountPublicKey: account,
+          network,
+          redactedTitle: 'Prediction market settled',
+          redactedBody: 'Open Bread to check the outcome',
+          detailedTitle: 'Outcome settled',
+          detailedBody: 'Review the settlement',
+          route: `/predictions/event/${outcomeId}`,
+          cooldownMs: 365 * 24 * 60 * 60 * 1000
+        })
+      ).resolves.toMatchObject({ status: 'dispatched' });
+
+      const view = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(30_100);
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+
+      expect(mockPredFetchBurner).toHaveBeenCalled();
+      expect(useAlertsStore.getState().inboxByScope[scope]).toHaveLength(1);
+      expect(useAlertsStore.getState().inboxByScope[scope]?.[0]?.dedupKey).toBe(identity);
+      view.unmount();
+    } finally {
+      registerPlatformNotificationSink(null);
+      mockPredOpen = false;
+      useAlertsStore.getState().reset();
       jest.useRealTimers();
     }
   });

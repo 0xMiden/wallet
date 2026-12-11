@@ -35,6 +35,7 @@ const PREDICTIONS_POLL_INTERVAL_MS = 15_000;
 
 interface AlertRuntimeSession {
   accountPublicKey: string;
+  network: string;
   monitor: PredictionsAlertMonitor;
   alertSinceMs: number;
   inFlightFillBurners: Set<string>;
@@ -128,20 +129,23 @@ function disposeAlertSession(): void {
   const session = activeAlertSession;
   if (!session) return;
   activeAlertSession = null;
-  sharedFillCoalescer.clear(`predictions:${session.accountPublicKey || 'anon'}:${getEffectiveNetworkName()}`);
+  sharedFillCoalescer.clear(`predictions:${session.accountPublicKey || 'anon'}:${session.network}`);
   session.unregisterReset();
   session.monitor.reset();
 }
 
-function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession {
-  if (activeAlertSession && activeAlertSession.accountPublicKey === accountPublicKey) {
+function getOrCreateAlertSession(accountPublicKey: string, network: string): AlertRuntimeSession {
+  if (
+    activeAlertSession &&
+    activeAlertSession.accountPublicKey === accountPublicKey &&
+    activeAlertSession.network === network
+  ) {
     return activeAlertSession;
   }
   disposeAlertSession();
   const monitor = buildPredictionsAlertMonitor({
     notify: payload => {
       const nowMs = Date.now();
-      const network = getEffectiveNetworkName();
       const isSettled = payload.kind === 'settled';
 
       if (!isSettled) {
@@ -177,16 +181,13 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
       const outcomeId = payload.route.startsWith('/predictions/event/')
         ? payload.route.slice('/predictions/event/'.length).split('?')[0]
         : '';
-      const dedupKey = outcomeId
-        ? `predictions_settled:${outcomeId}`
-        : `predictions_runtime:${payload.kind}:${payload.route}:${payload.idOffset}`;
-      const entityKey = outcomeId
-        ? `predictions:settled:${outcomeId}`
-        : `predictions:${payload.kind}:${payload.idOffset}:${payload.route}`;
+      const identity = outcomeId
+        ? `predictions_settled:${accountPublicKey}:${network}:${outcomeId}`
+        : `predictions_runtime:${accountPublicKey}:${network}:${payload.kind}:${payload.route}:${payload.idOffset}`;
 
       const settledInput: AlertDispatchInput = {
-        entityKey,
-        dedupKey,
+        entityKey: identity,
+        dedupKey: identity,
         kind: 'prediction_settled',
         category: 'predictions',
         severity: 'normal',
@@ -203,22 +204,34 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
           fallbackLabel: 'View Market',
           route: payload.route
         },
-        bypassCooldown: true,
+        cooldownMs: 365 * 24 * 60 * 60 * 1000,
         isPublicMarketAlert: false
       };
 
-      const { preferences } = useAlertsStore.getState();
-      const shouldShowFallback =
-        !hasRegisteredPlatformSink() &&
-        preferences.enabled &&
-        preferences.categories.predictions &&
-        !isOsDeliverySuppressed(preferences, 'normal', false, nowMs);
-      if (shouldShowFallback) {
-        const osCopy = selectOsNotificationCopy(settledInput, preferences);
-        void showPredictionsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, payload.route);
-      }
-
-      void dispatchAlertEvent(settledInput, { nowMs });
+      void dispatchAlertEvent(settledInput, { nowMs }).then(dispatched => {
+        if (
+          dispatched.status !== 'dispatched' ||
+          dispatched.item === undefined ||
+          activeAlertSession !== session ||
+          getEffectiveNetworkName() !== network
+        ) {
+          return;
+        }
+        const latestPrefs = useAlertsStore.getState().preferences;
+        const gatesAllow =
+          !hasRegisteredPlatformSink() &&
+          latestPrefs.enabled &&
+          latestPrefs.categories.predictions &&
+          !isOsDeliverySuppressed(latestPrefs, settledInput.severity, false, Date.now());
+        if (!gatesAllow) return;
+        const osCopy = selectOsNotificationCopy(settledInput, latestPrefs);
+        void showPredictionsAlertNotification(
+          dispatched.item.notificationId % 1_000_000_000,
+          osCopy.title,
+          osCopy.body,
+          payload.route
+        );
+      });
     }
   });
   let session: AlertRuntimeSession;
@@ -229,6 +242,7 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
   });
   session = {
     accountPublicKey,
+    network,
     monitor,
     alertSinceMs: Date.now(),
     inFlightFillBurners: new Set<string>(),
@@ -454,6 +468,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
 
       let entry!: InFlightSnapshotEntry;
       const runPromise = (async () => {
+        const alertNetwork = getEffectiveNetworkName();
         try {
           const existingSnap = store.burnerSnapshots[burner.index];
           const prevSnapshot: PredictionBurnerAccountSnapshot | undefined =
@@ -480,6 +495,8 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
           const latestBurner = latestStore.burners.find(b => b.index === targetIndex);
           if (
             accountPublicKeyRef.current !== accountPublicKey ||
+            getEffectiveNetworkName() !== alertNetwork ||
+            latestStore.sessionEpoch !== store.sessionEpoch ||
             latestBurner?.address.toLowerCase() !== burner.address.toLowerCase()
           ) {
             return;
@@ -495,7 +512,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
           }
 
           if (result.snapshot?.activated) {
-            const session = getOrCreateAlertSession(accountPublicKey);
+            const session = getOrCreateAlertSession(accountPublicKey, alertNetwork);
             const heldOutcomeIds = result.snapshot.holdings.map(h => h.outcomeId);
             if (heldOutcomeIds.length > 0 && Object.keys(result.settledOutcomes).length > 0) {
               session.monitor.evaluateSettlements(result.settledOutcomes, heldOutcomeIds);
@@ -516,6 +533,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
                   sharedController.signal.aborted ||
                   activeAlertSession !== session ||
                   accountPublicKeyRef.current !== accountPublicKey ||
+                  getEffectiveNetworkName() !== session.network ||
                   venueEntry.snapshotGen.get(flightKey) !== gen
                 ) {
                   return;

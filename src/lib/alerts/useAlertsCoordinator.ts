@@ -695,38 +695,50 @@ export function useAlertsCoordinator(): void {
     });
     let cancelled = false;
     let inFlight = false;
+    const isCurrentScope = () => {
+      const wallet = useWalletStore.getState();
+      return (
+        !cancelled &&
+        wallet.status === WalletStatus.Ready &&
+        (wallet.currentAccount?.publicKey ?? null) === accountPublicKey &&
+        getEffectiveNetworkName() === network
+      );
+    };
 
     const pollOnce = async () => {
-      if (cancelled || inFlight) return;
+      if (inFlight || !isCurrentScope()) return;
       inFlight = true;
       try {
         const marketSnap = await client.fetchMarkets();
-        if (cancelled) return;
+        if (!isCurrentScope()) return;
         usePredictionsStore.getState().applyMarkets(marketSnap.outcomes, marketSnap.groups);
         const predStore = usePredictionsStore.getState();
         if (predictionsHasExposure && predStore.burners.length > 0) {
           for (const burner of predStore.burners.slice(0, MAX_OFF_TAB_BURNERS)) {
-            if (cancelled) break;
+            if (!isCurrentScope()) break;
             const snapRes = await fetchPredictionBurnerAccountSnapshot(
               client,
               burner,
               predStore.markets,
               predStore.burnerSnapshots[burner.index]
             );
-            if (cancelled || !snapRes.snapshot) continue;
+            if (!isCurrentScope()) break;
+            if (!snapRes.snapshot) continue;
             predStore.applyBurnerSnapshot(snapRes.snapshot);
             for (const holding of snapRes.snapshot.holdings) {
               const settled = holding.settled ?? predStore.settledOutcomes[holding.outcomeId];
               const shares = Number(holding.shares);
               if (!settled || !Number.isFinite(shares) || shares <= 0) continue;
+              if (!accountPublicKey || !isCurrentScope()) break;
               const route = `/predictions/event/${holding.outcomeId}`;
+              const settlementKey = `predictions_settled:${accountPublicKey}:${network}:${holding.outcomeId}`;
               void dispatchAlertEvent({
-                entityKey: `predictions:settled:${holding.outcomeId}`,
-                dedupKey: `predictions_settled:${holding.outcomeId}`,
+                entityKey: settlementKey,
+                dedupKey: settlementKey,
                 kind: 'prediction_settled',
                 category: 'predictions',
                 severity: 'normal',
-                accountPublicKey: accountPublicKey ?? undefined,
+                accountPublicKey,
                 network,
                 redactedTitle: tAlert('alertsEngineSettledRedactedTitle', 'Prediction market settled'),
                 redactedBody: tAlert('alertsEngineSettledRedactedBody', 'Open Bread to check your settled outcome.'),
