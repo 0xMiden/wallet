@@ -463,7 +463,7 @@ async function resolveCronMarketDataInternal(
     const signals = createLookupSignals();
     try {
       const { body: ch } = await boundedMarketJson<{
-        assetPositions?: Array<{ position?: { coin?: string; szi?: string; entryPx?: string; liquidationPx?: string | null } }>;
+        assetPositions?: Array<{ position?: { coin?: string; szi?: string; liquidationPx?: string | null } }>;
       }>(
         fetchImpl,
         signals,
@@ -480,15 +480,15 @@ async function resolveCronMarketDataInternal(
       for (const item of ch.assetPositions ?? []) {
         const pos = item.position;
         const coin = pos?.coin?.trim();
-        const upperCoin = coin?.toUpperCase();
+        if (!coin) continue;
         const szi = Number(pos?.szi);
         const liq = Number(pos?.liquidationPx);
-        const refPx = out.perpsMidsByNetwork?.[net]?.[upperCoin ?? ''] ?? Number(pos?.entryPx);
-        if (!coin || !Number.isFinite(szi) || szi === 0 || !Number.isFinite(liq) || liq <= 0 || !Number.isFinite(refPx) || refPx <= 0) {
+        const markPx = out.perpsPricesByNetwork?.[net]?.[coin.toUpperCase()]?.mark;
+        if (markPx === undefined || !Number.isFinite(szi) || szi === 0 || !Number.isFinite(liq) || liq <= 0) {
           continue;
         }
-        const diff = szi > 0 ? refPx - liq : liq - refPx;
-        list.push({ coin, distancePct: Math.max(0, (diff / refPx) * 100) });
+        const diff = szi > 0 ? markPx - liq : liq - markPx;
+        list.push({ coin, distancePct: Math.max(0, (diff / markPx) * 100) });
       }
       out.perpsPositionsByNetwork[net]![burner] = list;
     } catch (error) {

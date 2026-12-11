@@ -5124,7 +5124,10 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
           );
         }
         if (body.type === 'metaAndAssetCtxs') {
-          return new Response(JSON.stringify([{ universe: [{ name: 'ETH' }] }, [{ markPx: '3000', prevDayPx: '2500' }]]), { status: 200 });
+          return Response.json([
+            { universe: [{ name: 'ETH' }, { name: 'SOL' }] },
+            [{ markPx: '3000', prevDayPx: '2500' }, { markPx: '100' }]
+          ]);
         }
         if (body.type === 'clearinghouseState') {
           if (body.user?.startsWith('0xaaaa')) {
