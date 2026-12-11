@@ -19,8 +19,6 @@ import { MidenSharedStorageKey } from 'lib/miden/types';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
 import { getPlatformCredential } from 'lib/platform-auth/webauthn';
-import { WalletStatus } from 'lib/shared/types';
-import { useWalletStore } from 'lib/store';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 
@@ -34,12 +32,18 @@ const BrandIcon = () => {
   );
 };
 
+async function isWalletLocked(): Promise<boolean> {
+  const [{ useWalletStore }, { WalletStatus }] = await Promise.all([import('lib/store'), import('lib/shared/types')]);
+  return useWalletStore.getState().status === WalletStatus.Locked;
+}
+
 async function consumeAndBuildPostUnlockRoute(skipPendingAlert = false): Promise<string> {
   if (skipPendingAlert) return '/';
   const pendingLink = await consumePendingAlertDeepLink().catch(() => null);
   if (!pendingLink?.route || pendingLink.route === '/') return '/';
   if (pendingLink.accountPublicKey) {
     try {
+      const { useWalletStore } = await import('lib/store');
       const currentPub = useWalletStore.getState().currentAccount?.publicKey;
       if (currentPub && pendingLink.accountPublicKey !== currentPub) {
         const { useAlertsStore, flushAlertsPersistence } = await import('lib/alerts/store');
@@ -249,7 +253,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
 
           if (hasKey) {
             console.log('[Unlock] Attempting desktop hardware unlock (Touch ID)...');
-            const wasLocked = useWalletStore.getState().status === WalletStatus.Locked;
+            const wasLocked = await isWalletLocked();
             await unlock();
             setAttempt(1);
             if (wasLocked) {
@@ -275,7 +279,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
 
           if (hasKey) {
             console.log('[Unlock] Attempting mobile hardware unlock (biometric)...');
-            const wasLocked = useWalletStore.getState().status === WalletStatus.Locked;
+            const wasLocked = await isWalletLocked();
             await unlock();
             setAttempt(1);
             if (wasLocked) {
@@ -395,7 +399,8 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
           recordLockout(floorRef.current, 'timelock', provisionalStamp);
         }
 
-        const wasLocked = useWalletStore.getState().status === WalletStatus.Locked;
+        const extension = isExtension();
+        const wasLocked = !extension && (await isWalletLocked());
         await unlock(passcode);
 
         floorRef.current = { attempt: 0, timelock: 0 };
@@ -403,7 +408,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
         // On mobile/desktop, don't reload - the backend state is already updated in-process.
         // On extension, preserve any pending alert deep-link across reload without letting background observers race-consume it.
         // Home is only this Locked-to-Ready claim; an already-Ready startup keeps its current URL.
-        if (!isExtension()) {
+        if (!extension) {
           if (wasLocked) {
             await routeNativeUnlock();
           } else {
@@ -541,7 +546,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
     setBiometricError(false);
     let navigated = false;
     try {
-      const wasLocked = useWalletStore.getState().status === WalletStatus.Locked;
+      const wasLocked = await isWalletLocked();
       await unlock();
       setAttempt(1);
       if (wasLocked) {
