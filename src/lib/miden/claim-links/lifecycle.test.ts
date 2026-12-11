@@ -760,12 +760,13 @@ describe('claim-links lifecycle & transport', () => {
       await expect(first).resolves.toEqual([claimable.index]);
       expect(rpc.free).toHaveBeenCalledTimes(1);
 
-      mockRpcClientCtor.mockReturnValueOnce({
+      const unavailableRpc = {
         ...rpc,
         getNullifierCommitHeights: jest.fn(async () => {
           throw new Error('Nullifier status unavailable');
         })
-      });
+      };
+      mockRpcClientCtor.mockReturnValueOnce(unavailableRpc);
       await expect(listClaimablePacketSlotIndices(packetRecord)).resolves.toBeUndefined();
 
       process.env.MIDEN_USE_MOCK_CLIENT = 'true';

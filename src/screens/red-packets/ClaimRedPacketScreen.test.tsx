@@ -181,6 +181,7 @@ describe('ClaimRedPacketScreen', () => {
     fireEvent.click(submit);
     fireEvent.click(submit);
     expect(mockQueueClaim).toHaveBeenCalledTimes(1);
+    expect(envelope).toHaveAttribute('data-busy', 'true');
     expect(envelope).toHaveAttribute('data-open', 'false');
     expect(screen.queryByTestId('claim-red-packet-success')).not.toBeInTheDocument();
 
@@ -224,6 +225,7 @@ describe('ClaimRedPacketScreen', () => {
       expect(acceptClaimLink(incomingLink, 3_001)).toBe(true);
     });
     const nextPending = getPendingClaimLink();
+    expect(screen.getByTestId('red-packet-opening')).toHaveAttribute('data-busy', String(incomingLink === LINK));
     expect(nextPending?.url).toBe(incomingLink);
     expect(nextPending).not.toBe(original);
 

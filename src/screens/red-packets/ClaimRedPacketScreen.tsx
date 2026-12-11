@@ -55,7 +55,7 @@ export const ClaimRedPacketScreen: FC = () => {
   const restoreResultFocus = useRef(false);
   const resultButton = useRef<HTMLButtonElement>(null);
   const [inspection, setInspection] = useState<{ key: string; availability: ClaimPacketAvailability }>();
-  const [submitting, setSubmitting] = useState(false);
+  const [submittingKey, setSubmittingKey] = useState<string>();
   const [lastSubmission, setLastSubmission] = useState<ClaimSubmission>();
 
   useEffect(() => {
@@ -77,6 +77,7 @@ export const ClaimRedPacketScreen: FC = () => {
   const parsedPayload = parsedClaim?.payload ?? null;
   const claimKey = `${accountId}/${networkId}/${parsedClaim?.url ?? ''}`;
   const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, networkId) : false;
+  const submitting = submittingKey === claimKey;
   const availability = inspection?.key === claimKey ? inspection.availability : undefined;
   const submission = lastSubmission?.key === claimKey ? lastSubmission : undefined;
   const queuedClaim = submission?.state === 'queued' ? submission : undefined;
@@ -134,7 +135,7 @@ export const ClaimRedPacketScreen: FC = () => {
     const { payload } = parsedClaim;
     const verifiedDisplay = previewAmount?.unverified ? null : previewAmount;
     setLastSubmission(undefined);
-    setSubmitting(true);
+    setSubmittingKey(claimKey);
     try {
       const { txId } = await queueClaimRedPacketTransaction({
         accountId,
@@ -163,7 +164,7 @@ export const ClaimRedPacketScreen: FC = () => {
       }
     } finally {
       claimInFlight.current = false;
-      setSubmitting(false);
+      setSubmittingKey(undefined);
     }
   };
 
@@ -346,7 +347,7 @@ export const ClaimRedPacketScreen: FC = () => {
             size="lg"
             variant={ButtonVariant.Primary}
             isLoading={submitting}
-            disabled={!parsedPayload || networkMismatch || submitting || Boolean(blockedStatusErrorId)}
+            disabled={!parsedPayload || networkMismatch || submittingKey !== undefined || Boolean(blockedStatusErrorId)}
             data-testid="claim-red-packet-submit"
             onClick={event => void handleClaim(event.detail === 0)}
           >
