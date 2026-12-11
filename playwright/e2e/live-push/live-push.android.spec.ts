@@ -142,14 +142,12 @@ test('receives a real FCM test notification in the Android notification center',
       } finally {
         const registered = await wallet.evalJs('return Boolean(window.livePushProof.registrationId);');
         await wallet.click(remoteToggle);
-        if (registered) {
-          await expect
-            .poll(() => wallet.evalJs('return window.livePushProof.unregistered;'), {
-              timeout: 20_000,
-              message: 'The dedicated FCM token must be unregistered from the relay after the test'
-            })
-            .toBe(true);
-        }
+        await expect
+          .poll(() => !registered || wallet.evalJs('return window.livePushProof.unregistered;'), {
+            timeout: 20_000,
+            message: 'The dedicated FCM token must be unregistered from the relay after the test'
+          })
+          .toBe(true);
       }
     } finally {
       await cdp.close();
