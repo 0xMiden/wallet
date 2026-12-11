@@ -226,7 +226,7 @@ describe('RedPacketsScreen', () => {
         jest.advanceTimersByTime(30_000);
       });
       expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).toBeInTheDocument();
-      expect(mockUnstageIMessagePacket).toHaveBeenCalledTimes(1);
+      expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }
@@ -291,7 +291,7 @@ describe('RedPacketsScreen', () => {
         finishChain(PACKETS);
       });
     }
-    expect(mockUnstageIMessagePacket).toHaveBeenCalledWith('pack-sent-1');
+    expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
   });
 
   it('lists sent & received packets, loads Vault secret for Share, and submits permissionless Reclaim', async () => {
