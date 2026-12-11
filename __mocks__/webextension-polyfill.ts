@@ -13,19 +13,43 @@ const runtimeId = 'test-runtime-id';
 const onConnect = makeEvent<[any]>();
 
 const storageData: Record<string, any> = {};
+const onChanged = makeEvent<[Record<string, { newValue?: any; oldValue?: any }>, string]>();
 const storage = {
+  onChanged: {
+    addListener: onChanged.addListener,
+    removeListener: onChanged.removeListener
+  },
   local: {
-    async get(keys: string[] | Record<string, unknown>) {
+    async get(keys: string[] | Record<string, unknown> | null) {
+      if (keys === null) return { ...storageData };
       if (Array.isArray(keys)) {
         return keys.reduce<Record<string, any>>((acc, key) => {
-          acc[key] = storageData[key];
+          if (key in storageData) acc[key] = storageData[key];
           return acc;
         }, {});
       }
       return { ...storageData };
     },
     async set(obj: Record<string, any>) {
-      Object.assign(storageData, obj);
+      const changes: Record<string, { newValue?: any; oldValue?: any }> = {};
+      for (const [key, value] of Object.entries(obj)) {
+        changes[key] = { oldValue: storageData[key], newValue: value };
+        storageData[key] = value;
+      }
+      onChanged.emit(changes, 'local');
+    },
+    async remove(keys: string | string[]) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      const changes: Record<string, { newValue?: any; oldValue?: any }> = {};
+      for (const key of list) {
+        if (key in storageData) {
+          changes[key] = { oldValue: storageData[key] };
+          delete storageData[key];
+        }
+      }
+      if (Object.keys(changes).length > 0) {
+        onChanged.emit(changes, 'local');
+      }
     }
   }
 };

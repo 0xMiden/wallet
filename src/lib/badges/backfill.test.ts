@@ -121,6 +121,15 @@ it.each(['submitting', 'delivering', 'ready', 'failed', undefined])(
 
 it('awards a received deposit without claim links or submission nonce evidence', () => {
   expect(evaluate([row({ type: 'bridged-receive', extraInputs: { phase: 'received' } })])).toEqual(['first-deposit']);
+  expect(evaluate([row({ type: 'bridged-receive', extraInputs: { phase: 'received', provider: 'epoch' } })])).toEqual([
+    'first-deposit'
+  ]);
+});
+
+it('does not treat a NEAR Intents deposit receipt as a Stage-1 first-deposit badge', () => {
+  expect(
+    evaluate([row({ type: 'bridged-receive', extraInputs: { phase: 'received', provider: 'near-intents' } })])
+  ).toEqual([]);
 });
 
 it('waits for the requested swap amount and combines distinct completed claims', () => {

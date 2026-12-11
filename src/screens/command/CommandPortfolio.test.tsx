@@ -77,6 +77,7 @@ jest.mock('lib/miden/front/storage', () => {
   const actual = jest.requireActual<typeof import('lib/miden/front/storage')>('lib/miden/front/storage');
   return {
     ...actual,
+    inStorageTurn: async (_name: string, operation: () => Promise<unknown>) => operation(),
     useStorage: () => {
       if (store.pending)
         throw new Promise<void>(resolve => {

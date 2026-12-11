@@ -13,6 +13,7 @@ const mockPortfolioObservationsClear = jest.fn();
 const mockPositionEventsClear = jest.fn();
 const mockPerpsTransfersClear = jest.fn();
 const mockPredictionsTransfersClear = jest.fn();
+const mockRewardsReceiptsClear = jest.fn();
 const mockClaimPacketsClear = jest.fn();
 const mockClearMobileAlertsForWalletReset = jest.fn(async () => true);
 jest.mock('lib/mobile/native-notifications', () => ({
@@ -39,6 +40,9 @@ jest.mock('lib/miden/repo', () => ({
   },
   predictionsTransfers: {
     clear: () => mockPredictionsTransfersClear()
+  },
+  rewardsReceipts: {
+    clear: () => mockRewardsReceiptsClear()
   },
   claimPackets: {
     clear: () => mockClaimPacketsClear()
@@ -175,6 +179,8 @@ import {
   PLATFORM_RESET_STORAGE_KEY,
   PLATFORM_UNLOCK_STORAGE_KEY
 } from 'lib/platform-auth/types';
+import * as rewardsStore from 'lib/rewards/store';
+import { REWARDS_ALL_KV_KEYS, REWARDS_STATE_STORAGE_KEY } from 'lib/rewards/types';
 import { ACTIVITY_READ_STORAGE_KEY } from 'lib/settings/constants';
 import { onStorageCleared } from 'lib/storage-cleared';
 
@@ -230,6 +236,7 @@ beforeEach(() => {
     mockPositionEventsClear,
     mockPerpsTransfersClear,
     mockPredictionsTransfersClear,
+    mockRewardsReceiptsClear,
     mockClaimPacketsClear,
     mockBrowserStorageRemove,
     mockForgetDeveloperNetworkChoice,
@@ -336,10 +343,12 @@ describe('clearStorage', () => {
     await clearStorage(false);
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     await clearStorage();
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(2);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(2);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(2);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
@@ -358,6 +367,32 @@ describe('clearStorage', () => {
     // page Dexie connection unrecoverable — see commit message.
     expect(mockDbDelete).not.toHaveBeenCalled();
     expect(mockDbOpen).not.toHaveBeenCalled();
+  });
+
+  it('advances rewards lifecycle generation before clearing rewards receipts', async () => {
+    const getGen = (rewardsStore as { getRewardsLifecycleGeneration?: () => number }).getRewardsLifecycleGeneration;
+    expect(typeof getGen).toBe('function');
+
+    const before = getGen!();
+    let genAtClear: number | null = null;
+    let genAtDestructiveDelete: number | null = null;
+    mockRewardsReceiptsClear.mockImplementationOnce(async () => {
+      genAtClear = getGen!();
+    });
+    mockDbDelete.mockImplementationOnce(async () => {
+      genAtDestructiveDelete = getGen!();
+    });
+
+    await clearStorage();
+    expect(genAtClear).not.toBeNull();
+    expect(genAtClear!).toBeGreaterThan(before);
+    const afterClear = getGen!();
+    expect(afterClear).toBeGreaterThanOrEqual(genAtClear!);
+
+    await resetStorageDestructive();
+    expect(genAtDestructiveDelete).not.toBeNull();
+    expect(genAtDestructiveDelete!).toBeGreaterThan(afterClear);
+    expect(getGen!()).toBeGreaterThanOrEqual(genAtDestructiveDelete!);
   });
 
   it('skips the table clear when clearDb=false', async () => {
@@ -729,6 +764,7 @@ describe('resetStorageDestructive', () => {
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
   });
 
@@ -844,6 +880,7 @@ describe('clearClientStorage', () => {
     await clearClientStorage();
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
@@ -901,12 +938,90 @@ describe('clearClientStorage', () => {
 });
 
 describe('clearClientStorageAfterRestore', () => {
+  it.each(['succeeds', 'fails'])(
+    'continues a desktop Rewards purge after one key fails and keeps the original error when receipt cleanup %s',
+    async receiptCleanup => {
+      jest.mocked(isDesktop).mockReturnValue(true);
+      const keys = REWARDS_ALL_KV_KEYS.map(key => DESKTOP_STORAGE_PREFIX + key);
+      const failedKey = DESKTOP_STORAGE_PREFIX + REWARDS_STATE_STORAGE_KEY;
+      for (const key of keys) localStorage.setItem(key, 'old Rewards');
+      const vaultKey = DESKTOP_STORAGE_PREFIX + 'vault_check';
+      localStorage.setItem(vaultKey, 'restored vault');
+      const originalRemove = Storage.prototype.removeItem;
+      const removalError = new Error('Rewards state removal failed');
+      const remove = jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key) {
+        if (key === failedKey) throw removalError;
+        originalRemove.call(this, key);
+      });
+      if (receiptCleanup === 'fails') mockRewardsReceiptsClear.mockRejectedValueOnce(new Error('Receipt clear failed'));
+      const cleared = jest.fn();
+      const unsubscribe = onStorageCleared(cleared);
+
+      try {
+        const failure = await clearClientStorageAfterRestore().catch((error: unknown) => error);
+
+        expect({
+          attempted: remove.mock.calls.flat(),
+          retained: Object.keys(localStorage).sort(),
+          receiptClears: mockRewardsReceiptsClear.mock.calls.length,
+          rereads: mockReread.mock.calls.length,
+          announcements: cleared.mock.calls.length
+        }).toEqual({
+          attempted: keys,
+          retained: [failedKey, vaultKey].sort(),
+          receiptClears: 1,
+          rereads: 1,
+          announcements: 1
+        });
+        expect(localStorage.getItem(vaultKey)).toBe('restored vault');
+        expect(failure).toBe(removalError);
+      } finally {
+        unsubscribe();
+        remove.mockRestore();
+      }
+    }
+  );
+
+  it.each(['mobile', 'extension'] as const)(
+    'reports a failed Rewards state removal after attempting all Rewards keys and reconciling caches on %s',
+    async platform => {
+      const mobile = platform === 'mobile';
+      jest.mocked(isMobile).mockReturnValue(mobile);
+      jest.mocked(isExtension).mockReturnValue(!mobile);
+      const remove: jest.Mock = mobile ? _g.__resetTest.prefStub.remove : mockBrowserStorageRemove;
+      const removalError = new Error('Rewards state removal failed');
+      remove.mockImplementation(async (input: { key: string } | string[]) => {
+        const keys = Array.isArray(input) ? input : [input.key];
+        if (keys.includes(REWARDS_STATE_STORAGE_KEY)) throw removalError;
+      });
+
+      const cleared = jest.fn();
+      const unsubscribe = onStorageCleared(cleared);
+      try {
+        const result = await clearClientStorageAfterRestore().catch((error: unknown) => error);
+        const removalCalls = mobile ? REWARDS_ALL_KV_KEYS.map(key => [{ key }]) : [[REWARDS_ALL_KV_KEYS]];
+        expect(remove.mock.calls).toEqual(removalCalls);
+        expect(mockReread).toHaveBeenCalledTimes(1);
+        expect(cleared).toHaveBeenCalledTimes(1);
+        const rereadAt = mockReread.mock.invocationCallOrder[0]!;
+        expect(rereadAt).toBeGreaterThan(Math.max(...remove.mock.invocationCallOrder));
+        expect(cleared.mock.invocationCallOrder[0]!).toBeGreaterThan(rereadAt);
+        expect(result).toBe(removalError);
+      } finally {
+        unsubscribe();
+      }
+    }
+  );
+
   it('preserves miden_wallet_* desktop storage and preserved keys while clearing stale UI cache and session records when isDesktop() is true', async () => {
     (isDesktop as jest.Mock).mockReturnValue(true);
     localStorage.setItem('miden_wallet_endpoint_overrides', '{"rpcUrl":"https://rpc.custom"}');
     localStorage.setItem('miden_wallet_vault_key_password', 'new-pw-key');
     localStorage.setItem('miden_wallet_vault_check', 'new-check');
     localStorage.setItem('miden_wallet_accounts', 'new-accounts');
+    for (const rewardsKey of REWARDS_ALL_KV_KEYS) {
+      localStorage.setItem(`${DESKTOP_STORAGE_PREFIX}${rewardsKey}`, JSON.stringify({ leaked: true }));
+    }
     localStorage.setItem('ui_cache', 'stale-ui');
     sessionStorage.setItem('open-link:taken', '["com.miden.wallet://open?url=https%3A%2F%2Flive.example%2F"]');
     sessionStorage.setItem('open-link:pending', 'https://bread.miden.xyz/open#url=https%3A%2F%2Fheld.example%2F');
@@ -926,6 +1041,7 @@ describe('clearClientStorageAfterRestore', () => {
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
 
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(Object.keys(localStorage).sort()).toEqual([
       'miden_wallet_accounts',
@@ -969,6 +1085,7 @@ describe('clearClientStorageAfterRestore', () => {
     expect(sessionStorage.getItem('draft')).toBeNull();
     expect(mockPortfolioObservationsClear).toHaveBeenCalledTimes(1);
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
+    expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(mockReread).toHaveBeenCalledTimes(1);
     expect(cleared).toHaveBeenCalledTimes(1);

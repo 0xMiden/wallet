@@ -60,9 +60,11 @@ export function CommandWorkbench({
       ? t(route.action === 'bridge' ? 'commandBridge' : route.action)
       : route.kind === 'activity'
         ? t('activity')
-        : route.kind === 'alerts'
-          ? t('alertsTitle')
-          : t('commandOperation');
+        : route.kind === 'rewards'
+          ? t('rewardsTitle')
+          : route.kind === 'alerts'
+            ? t('alertsTitle')
+            : t('commandOperation');
   const title = activeTitle ?? defaultTitle;
   return (
     <Dialog.Root

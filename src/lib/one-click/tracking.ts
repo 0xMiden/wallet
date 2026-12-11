@@ -8,6 +8,7 @@ import {
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import type { SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
+import { provenBadgeNetwork } from 'lib/miden-chain/effective-endpoints';
 
 import {
   OneClickHttpError,
@@ -166,7 +167,7 @@ export async function persistNearIntentsDeposit(input: OneClickTrackingInput): P
   row.extraInputs.oneClick = tracking;
   row.extraInputs.phase = 'submitting';
   row.displayMessage = 'Receiving through NEAR Intents';
-  await Repo.transactions.add(row);
+  await Repo.transactions.add({ ...row, badgeNetwork: provenBadgeNetwork() });
   return row.id;
 }
 

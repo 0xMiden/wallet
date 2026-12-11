@@ -219,18 +219,26 @@ enum PushAlertsLogic {
     static func extractActionPayload(
         actionIdentifier: String,
         userInfo: [AnyHashable: Any],
-        notificationIdentifier: String? = nil
+        notificationIdentifier: String? = nil,
+        isLocalNotification: Bool = false
     ) -> PushAlertsActionEvent? {
         if actionIdentifier == PushAlertsActionIdentifier.dismiss {
             return nil
         }
 
         let isPushAlertsOrigin = (userInfo[sourceKey] as? String) == sourceValue
-        if !isPushAlertsOrigin, let capExtra = userInfo["cap_extra"] as? [AnyHashable: Any] {
+        if isLocalNotification, !isPushAlertsOrigin, let capExtra = userInfo["cap_extra"] as? [AnyHashable: Any] {
             let capType = capExtra["type"] as? String
             let legacyRoute = capType == "note_received"
                 ? "/history?filter=pending&view=list"
                 : (capExtra["navigateTo"] as? String)
+            if capType == "rewards_alert" {
+                // The web bridge validates the Rewards route after draining this event.
+                return PushAlertsActionEvent(
+                    type: "navigate", route: legacyRoute ?? "/rewards", alertId: nil, ruleId: nil,
+                    category: capType, notificationId: notificationIdentifier
+                )
+            }
             return PushAlertsActionEvent(
                 type: "navigate",
                 route: sanitizeAlertRoute(legacyRoute),
@@ -243,7 +251,7 @@ enum PushAlertsLogic {
 
         let alertId = (userInfo["alertId"] as? String) ?? (userInfo["eventId"] as? String)
         let ruleId = (userInfo["ruleId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        let category = userInfo["category"] as? String
+        let category: String? = (userInfo["category"] as? String).flatMap { $0 == "rewards_alert" ? nil : $0 }
 
         if actionIdentifier == PushAlertsActionIdentifier.snooze24h {
             return PushAlertsActionEvent(
