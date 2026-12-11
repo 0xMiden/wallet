@@ -99,7 +99,8 @@ it('keeps the Rewards evidence snapshot across transaction stage stamps', async 
   });
 
   const afterStamps = await readRewardsEvidence(Table.Transactions, before, read);
-  expect(afterStamps).toBe(before);
+  expect(afterStamps.revision).toBe(before.revision);
+  expect(afterStamps === before).toBe(true);
   expect(read).toHaveBeenCalledTimes(1);
 
   await transactions.update(id, { stage: 'confirming', amount: 2n });
