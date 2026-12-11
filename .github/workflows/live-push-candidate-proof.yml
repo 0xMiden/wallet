@@ -11,14 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 530e79963bc9d29a45f4018c079928e46a0863d6
+          ref: f80e5b777e960a5d6d7e536a5bc83d624180430d
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - name: Verify release dispatch and Android receipt checks
         run: |
-          test "$(git rev-parse HEAD)" = 530e79963bc9d29a45f4018c079928e46a0863d6
+          test "$(git rev-parse HEAD)" = f80e5b777e960a5d6d7e536a5bc83d624180430d
           node --test scripts/ci/e2e-live-push.test.mjs scripts/ci/release-e2e-gate.test.mjs
       - name: Check live relay configuration prerequisites
         run: |
@@ -42,3 +42,7 @@ jobs:
         run: yarn jest --runInBand --runTestsByPath playwright/e2e/harness/release-e2e-workflow.test.ts
       - name: Check the E2E harness conventions
         run: node scripts/lint-e2e-harness.mjs
+      - name: Type-check the Wallet and live push test
+        env:
+          NODE_OPTIONS: --max-old-space-size=7168
+        run: yarn ts
