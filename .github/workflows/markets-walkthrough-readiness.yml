@@ -11,7 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          fetch-depth: 2
           persist-credentials: false
+      - name: Check the recording source binding
+        run: |
+          git diff --exit-code HEAD^ HEAD -- src public packages package.json yarn.lock
+          grep -F "test \"\$(git rev-parse HEAD^)\" = $(git rev-parse HEAD^)" \
+            playwright/e2e/tests/mainnet/markets-walkthrough.workflow-sample.yml
       - name: Lint the recording workflow
         env:
           GH_TOKEN: ${{ github.token }}

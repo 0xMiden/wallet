@@ -1,4 +1,4 @@
-import { chromium, expect, test, type Locator, type Page } from '@playwright/test';
+import { chromium, expect, test, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,14 +19,9 @@ async function selectLens(page: Page, lens: string, content: string) {
 }
 
 async function returnToMarkets(page: Page) {
-  await page.getByRole('dialog').getByRole('button', { name: 'Back', exact: true }).first().click();
-}
-
-async function chooseMarket(rows: Locator, testId: string) {
-  const preferred = rows.filter({ hasText: 'BTC' }).first();
-  await expect(rows.first()).toBeVisible({ timeout: 30_000 });
-  await (await preferred.count() ? preferred : rows.first()).click();
-  await expect(rows.page().getByTestId(testId)).toBeVisible();
+  const workbench = page.getByTestId('command-workbench');
+  const toolbar = (await workbench.isVisible()) ? workbench : page;
+  await toolbar.getByRole('button', { name: 'Back', exact: true }).first().click();
 }
 
 async function configureMarketsWalkthrough() {
@@ -170,7 +165,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
           await page.getByTestId(`${venue}-${action}-amount`).fill('15');
         }
         await hold(3000);
-        if (await page.getByRole('dialog').getByRole('button', { name: 'Back', exact: true }).first().isVisible()) {
+        if (await page.getByRole('button', { name: 'Back', exact: true }).first().isVisible()) {
           await returnToMarkets(page);
         }
         const root = page.getByTestId(`${venue}-root`);
@@ -185,7 +180,9 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       await stage('Pulse and search');
       await hold(3500);
 
-      await page.getByTestId('markets-search-input').fill('ETH');
+      const searchInput = page.getByTestId('markets-search-input');
+      if (!(await searchInput.isVisible())) await page.getByTestId('markets-search-toggle').click();
+      await searchInput.fill('ETH');
       const search = page.getByTestId('markets-search-overlay');
       await expect(search).toBeVisible();
       await expect(search).toContainText('ETH', { timeout: 30_000 });
@@ -196,10 +193,10 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       await stage('Spot and watchlist');
       await selectLens(page, 'spot', 'markets-spot-view');
       const spot = page.getByTestId('markets-spot-view');
-      const spotRow = spot.getByTestId('markets-spot-row-ETH');
+      const spotRow = spot.getByTestId('markets-spot-row-ETH').first();
       await expect(spotRow).toBeVisible({ timeout: 30_000 });
       await hold(3200);
-      const star = spotRow.getByTestId(/^markets-spot-star-/);
+      const star = spot.getByTestId('markets-spot-star-ETH').first();
       await star.click();
       await expect(star).toHaveAttribute('aria-pressed', 'true');
       await page.getByTestId('markets-spot-filter-watchlist').click();
@@ -213,14 +210,18 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
 
       await stage('Perps markets and pro chart');
       await selectLens(page, 'perps', 'perps-root');
-      const perpsRows = page.getByTestId(/^perps-market-row-/);
-      await expect(perpsRows.first()).toBeVisible({ timeout: 30_000 });
+      const btc = page.getByTestId('perps-market-row-BTC');
+      await expect(btc).toBeVisible({ timeout: 30_000 });
       await hold(3200);
-      await chooseMarket(perpsRows, 'perps-market');
+      await btc.click();
+      const perpsDetail = page.getByTestId('perps-market');
+      await expect(perpsDetail.getByTestId('perps-simple-chart')).toBeVisible();
       await hold(3300);
+      await perpsDetail.getByRole('radio', { name: '4h', exact: true }).click();
+      await hold(2800);
       const perpsPro = page.getByTestId('perps-market-pro-toggle');
       await perpsPro.click();
-      await expect(page.getByTestId('perps-candlestick-chart')).toBeVisible();
+      await expect(page.getByTestId('perps-candlestick-chart').locator('canvas').first()).toBeVisible({ timeout: 15_000 });
       await hold(7500);
       const perpsBook = page.getByTestId('perps-order-book');
       if (!(await perpsBook.isVisible())) {
@@ -240,7 +241,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
         await perpsOnboarding.getByTestId('perps-onboarding-continue').click();
       }
       await expect(perpsForm).toBeVisible();
-      await perpsSize.fill('25');
+      await perpsSize.fill('0.001');
       await expect(page.getByTestId('perps-risk-ribbon')).toBeVisible();
       await hold(3800);
       await perpsForm.getByRole('radio', { name: 'Short', exact: true }).click();
@@ -248,6 +249,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       await page.getByTestId('perps-limit-price-input').fill('80000');
       await hold(3200);
       await returnToMarkets(page);
+      await expect(perpsDetail).toBeVisible();
       await returnToMarkets(page);
       await expect(page.getByTestId('perps-root')).toBeVisible();
       await stage('Perps funding and history');
@@ -258,12 +260,18 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       const eventRows = page.getByTestId(/^predictions-(market|group)-card-/);
       await expect(eventRows.first()).toBeVisible({ timeout: 30_000 });
       await hold(3300);
-      await chooseMarket(eventRows, 'predictions-event-detail');
+      const btcEvents = eventRows.filter({ hasText: /bitcoin|btc/i });
+      const event = (await btcEvents.count()) ? btcEvents.first() : eventRows.first();
+      await event.locator('button').first().click();
+      const predictionDetail = page.getByTestId('predictions-event-detail');
+      await expect(predictionDetail).toBeVisible();
       await hold(3500);
+      await predictionDetail.getByRole('radio', { name: '4H', exact: true }).click();
+      await hold(2800);
       const predictionsBook = page.getByTestId('predictions-order-book');
       await predictionsBook.scrollIntoViewIfNeeded();
       await hold(2800);
-      await page.getByTestId('predictions-event-detail').getByRole('radio', { name: 'Rules', exact: true }).click();
+      await predictionDetail.getByRole('radio', { name: 'Rules', exact: true }).click();
       await hold(2800);
       await stage('Predictions order form');
       await page.getByTestId('predictions-detail-buy-yes').click();
@@ -287,6 +295,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       await predictionForm.getByRole('radio', { name: 'Sell', exact: true }).click();
       await hold(3200);
       await returnToMarkets(page);
+      await expect(predictionDetail).toBeVisible();
       await returnToMarkets(page);
       await expect(page.getByTestId('predictions-root')).toBeVisible();
       await stage('Predictions positions, funding, and history');
