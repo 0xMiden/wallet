@@ -16,11 +16,15 @@ import {
 import { getMessage } from 'lib/i18n';
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
 import { PublicError } from 'lib/miden/back/defaults';
+import type { BuildClaimPacketCreateInput } from 'lib/miden/claim-links/types';
 import { SendTransaction } from 'lib/miden/db/types';
 import { planRelaySignature } from 'lib/miden/relay-key/sign-rules';
-import { spendingLimits, transactions } from 'lib/miden/repo';
+import { claimPackets, spendingLimits, transactions } from 'lib/miden/repo';
 import { clearStorage, PENDING_ADMISSION_STORAGE_KEY, SETUP_WIPE_KEPT_KEYS } from 'lib/miden/reset';
-import { SpendingLimitPriceUnavailableError } from 'lib/miden/spending-limits/types';
+import {
+  SpendingLimitAuthorizationRequiredError,
+  SpendingLimitPriceUnavailableError
+} from 'lib/miden/spending-limits/types';
 import { resolveSpendsUsd } from 'lib/miden/spending-limits/valuation';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
@@ -3527,6 +3531,64 @@ describe('handleReportTelemetryEvent', () => {
 });
 
 describe('Red Packets claim-link backend actions', () => {
+  const createInput: BuildClaimPacketCreateInput = {
+    accountId: `0x${'11'.repeat(15)}`,
+    faucetId: `0x${'22'.repeat(15)}`,
+    totalAmount: '100',
+    slotCount: 1,
+    distribution: 'equal',
+    mode: 'group',
+    network: 'testnet',
+    blocksUntilExpiry: 0
+  };
+  const buildFixture = (packId: string): Awaited<ReturnType<typeof midenClientProxy.buildClaimPacketCreateRequest>> => {
+    const noteId = `0x${'33'.repeat(32)}`;
+    const createdAt = 1_000;
+    return {
+      requestBytes: new Uint8Array([1, 2, 3]),
+      approvedOutputNoteIds: [noteId],
+      packetRecord: {
+        packId,
+        role: 'sent',
+        mode: createInput.mode,
+        network: createInput.network,
+        senderAccountId: createInput.accountId,
+        faucetId: createInput.faucetId,
+        totalAmount: createInput.totalAmount,
+        slotCount: createInput.slotCount,
+        createdAtBlock: 10,
+        reclaimHeight: 0,
+        createdAt,
+        updatedAt: createdAt,
+        slots: [
+          {
+            index: 0,
+            noteId,
+            nullifier: `0x${'44'.repeat(32)}`,
+            serialHex: `0x${'55'.repeat(32)}`,
+            digestHex: `0x${'66'.repeat(32)}`,
+            tag: 1,
+            amount: createInput.totalAmount,
+            status: 'pending'
+          }
+        ]
+      },
+      secretBundle: {
+        packId,
+        mode: createInput.mode,
+        network: createInput.network,
+        senderAccountIdHex: createInput.accountId,
+        faucetIdHex: createInput.faucetId,
+        amounts: [createInput.totalAmount],
+        slotKeysHex: ['77'.repeat(32)],
+        createdAtBlock: 10,
+        reclaimHeight: 0,
+        createdAt
+      },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=synthetic-fixture']
+    };
+  };
+
   beforeEach(() => {
     mockRunsWasmInThisRealm = true;
     mockAssertWasmHoldCurrent.mockClear();
@@ -3541,6 +3603,41 @@ describe('Red Packets claim-link backend actions', () => {
   afterEach(() => {
     clearEphemeralClaimSecrets();
     jest.restoreAllMocks();
+  });
+
+  it('requires spending authorization before saving a Red Packet secret', async () => {
+    const built = buildFixture('denied-create');
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(built);
+    mockedResolve.mockResolvedValueOnce(100n);
+    await spendingLimits.put({
+      accountId: createInput.accountId,
+      limit: '20',
+      revision: 'denied-create',
+      createdAt: 1,
+      updatedAt: 1
+    });
+
+    try {
+      const outcome = await buildClaimPacketCreate(createInput).then(
+        () => 'accepted',
+        (error: unknown) => error
+      );
+
+      expect({
+        outcome,
+        vaultWrites: mockVault.saveClaimPacketSecret.mock.calls.length,
+        packet: await claimPackets.get(built.packetRecord.packId),
+        transactionCount: await transactions.where('accountId').equals(createInput.accountId).count()
+      }).toEqual({
+        outcome: expect.any(SpendingLimitAuthorizationRequiredError),
+        vaultWrites: 0,
+        packet: undefined,
+        transactionCount: 0
+      });
+    } finally {
+      mockedResolve.mockReset();
+      await spendingLimits.delete(createInput.accountId);
+    }
   });
 
   it('validates & stages ephemeral claim secrets including fallback candidates', async () => {
