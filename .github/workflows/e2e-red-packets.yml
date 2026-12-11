@@ -95,7 +95,7 @@ jobs:
               -configuration Debug \
               -destination "id=$UDID" \
               -derivedDataPath ios/App/build \
-              CODE_SIGNING_ALLOWED=NO
+              CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
           }
           build_for_testing || {
             echo "::warning::iOS build-for-testing failed; clearing SwiftPM cache and retrying once"
@@ -109,7 +109,7 @@ jobs:
           UDID="${{ steps.sim.outputs.udid }}"
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl ui "$UDID" appearance light
-          xcrun simctl status_bar "$UDID" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl status_bar "$UDID" override --time "9:41" || true
           REC_PID=""
           stop_recording() {
             if [[ -n "$REC_PID" ]]; then
@@ -132,11 +132,11 @@ jobs:
             -derivedDataPath ios/App/build \
             -parallel-testing-enabled NO \
             -only-testing:BreadRedPacketUITests \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
           stop_recording
 
       - name: Upload iOS demo video
-        if: github.event_name == 'pull_request' || inputs.record_demo_mp4 == true
+        if: always() && (github.event_name == 'pull_request' || inputs.record_demo_mp4 == true)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ios-demo
