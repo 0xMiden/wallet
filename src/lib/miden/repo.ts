@@ -1323,10 +1323,23 @@ export async function importDb(dump: string): Promise<void> {
     ]);
   const purgeRewardsKv = async () => {
     invalidateRewardsLifecycle();
-    await rewardsReceipts.clear();
-    await getStorageProvider().remove([...REWARDS_ALL_KV_KEYS]);
-    await storageMod.rereadStorageCache?.();
-    if (!isExtension()) storageCleared();
+    let purged = false;
+    try {
+      await rewardsReceipts.clear();
+      await getStorageProvider().remove([...REWARDS_ALL_KV_KEYS]);
+      purged = true;
+    } finally {
+      // Removal can partially succeed, and the caller must still receive the original purge error.
+      await Promise.resolve()
+        .then(() => storageMod.rereadStorageCache?.())
+        .finally(() => {
+          if (!isExtension()) storageCleared();
+        })
+        .catch(error => {
+          if (purged) throw error;
+          console.warn('[rewards] Failed to reconcile storage after backup import:', error);
+        });
+    }
   };
   await (storageMod.inStorageTurn ? storageMod.inStorageTurn(BADGE_STORAGE_KEY, purgeRewardsKv) : purgeRewardsKv());
 }
