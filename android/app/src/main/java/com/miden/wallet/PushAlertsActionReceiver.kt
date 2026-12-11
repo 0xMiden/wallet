@@ -7,6 +7,7 @@ import android.content.Intent
 class PushAlertsActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != PushAlertsLogic.ACTION_SNOOZE_24H) return
+        val tappedAtMs = System.currentTimeMillis()
 
         val notificationId = intent.getIntExtra(PushAlertsLogic.EXTRA_NOTIFICATION_ID, 0)
         if (notificationId != 0) {
@@ -19,7 +20,8 @@ class PushAlertsActionReceiver : BroadcastReceiver() {
             alertId = intent.getStringExtra(PushAlertsLogic.EXTRA_ALERT_ID),
             ruleId = intent.getStringExtra(PushAlertsLogic.EXTRA_RULE_ID),
             category = intent.getStringExtra(PushAlertsLogic.EXTRA_CATEGORY),
-            notificationId = if (notificationId != 0) notificationId.toString() else null
+            notificationId = if (notificationId != 0) notificationId.toString() else null,
+            tappedAtMs = tappedAtMs
         )
         PushAlertsPlugin.dispatchOrBufferAction(event, context)
     }
