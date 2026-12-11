@@ -4,6 +4,7 @@ import { Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { SEASON_1_START_MS, SEASON_DURATION_MS } from 'lib/rewards/seasons';
 import type { RewardsPersistedState } from 'lib/rewards/types';
 
 import { SeasonShareDrawer } from '../SeasonShareCard';
@@ -163,17 +164,19 @@ describe('SeasonShareDrawer', () => {
     const privateAddress = '0xabcdef0123456789abcdef0123456789abcdef01';
     const privateUsd = '9876.54';
     const privateFee = '4321.09';
+    const seasonEnd = SEASON_1_START_MS + SEASON_DURATION_MS;
+    jest.setSystemTime(seasonEnd - 3_600_000);
     const populatedState = {
       version: 1,
       seasonId: 'season-1',
       totalPoints: 123456,
       receiptPoints: 123456,
       questPoints: 0,
-      tierId: 'gold',
-      feeTierId: 'gold',
+      tierId: 'obsidian',
+      feeTierId: 'obsidian',
       carryoverTierId: null,
       estimatedFeesSavedUsd: Number(privateFee),
-      highWaterNowMs: Date.UTC(2026, 11, 9, 12, 0, 0),
+      highWaterNowMs: seasonEnd - 3_600_000,
       streak: {
         currentWeeks: 7,
         longestWeeks: 7,
@@ -181,7 +184,7 @@ describe('SeasonShareDrawer', () => {
         shieldsHeld: 2,
         shieldsGrantedTiers: ['bronze', 'silver'],
         activeDaysThisWeek: ['2026-12-08'],
-        multiplierBps: 11_000,
+        multiplierBps: 17_000,
         atRisk: false,
         weekEndsInMs: 2 * 86_400_000
       },
@@ -212,10 +215,12 @@ describe('SeasonShareDrawer', () => {
       expect(writeText).toHaveBeenCalledTimes(1);
       const visibleSummary = writeText.mock.calls[0]?.[0] ?? '';
       const visibleCanvasText = fillText.mock.calls.map(([text]) => String(text)).join(' ');
+      expect(visibleSummary).toContain('season=1');
       expect(visibleSummary).toContain('points=123,456');
       expect(visibleSummary).toContain('weeks=7');
       expect(visibleCanvasText).toContain('123,456');
       expect(visibleCanvasText).toContain('rewardsWeeksShort(count=7)');
+      expect(visibleCanvasText).toContain('1.70x');
       for (const sensitiveValue of [privateAddress, privateUsd, privateFee]) {
         expect(visibleSummary).not.toContain(sensitiveValue);
         expect(visibleCanvasText).not.toContain(sensitiveValue);
@@ -223,6 +228,7 @@ describe('SeasonShareDrawer', () => {
 
       writeText.mockClear();
       fillText.mockClear();
+      jest.setSystemTime(seasonEnd + 3_600_000);
       rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden />);
 
       await act(async () => {
@@ -231,19 +237,26 @@ describe('SeasonShareDrawer', () => {
       expect(writeText).toHaveBeenCalledTimes(1);
       const maskedSummary = writeText.mock.calls[0]?.[0] ?? '';
       const maskedCanvasText = fillText.mock.calls.map(([text]) => String(text)).join(' ');
+      expect(maskedSummary).toContain('season=2');
       expect(maskedSummary).toContain('mask=••••');
       expect(maskedSummary).not.toContain('123,456');
       expect(maskedSummary).not.toContain('weeks=7');
       expect(maskedCanvasText).toContain('••••');
       expect(maskedCanvasText).not.toContain('123,456');
       expect(maskedCanvasText).not.toContain('rewardsWeeksShort');
+      expect(maskedCanvasText).not.toMatch(/\d+\.\d{2}x/);
       for (const sensitiveValue of [privateAddress, privateUsd, privateFee]) {
         expect(maskedSummary).not.toContain(sensitiveValue);
         expect(maskedCanvasText).not.toContain(sensitiveValue);
       }
 
       fillText.mockClear();
-      const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      const clickSpy = jest.fn();
+      const anchorClick = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement
+      ) {
+        clickSpy(this.download);
+      });
       const toDataUrlSpy = jest
         .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
         .mockReturnValue('data:image/png;base64,QUJD');
@@ -252,10 +265,12 @@ describe('SeasonShareDrawer', () => {
           fireEvent.click(screen.getByTestId('rewards-share-download-btn'));
         });
       } finally {
-        clickSpy.mockRestore();
+        anchorClick.mockRestore();
         toDataUrlSpy.mockRestore();
       }
+      expect(clickSpy).toHaveBeenCalledWith('bread-season-2-rewards.png');
       const downloadCanvasText = fillText.mock.calls.map(([text]) => String(text)).join(' ');
+      expect(downloadCanvasText).toContain('rewardsShareSeasonSubtitle(number=2,days=89)');
       expect(downloadCanvasText).toContain('••••');
       expect(downloadCanvasText).not.toContain('123,456');
       expect(downloadCanvasText).not.toContain('rewardsWeeksShort');

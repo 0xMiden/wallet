@@ -490,7 +490,25 @@ describe('native-notifications', () => {
   });
 
   describe('showRewardsAlertNotification', () => {
-    it('returns true when scheduling succeeds, clamps id/route, and returns false on rejection or non-mobile', async () => {
+    it.each([
+      [-1, 4001],
+      [1000, 5000]
+    ])('bounds offset %i and falls back from an invalid rewards route', async (offset, id) => {
+      mockIsMobile.mockReturnValue(true);
+      (LocalNotifications.schedule as jest.Mock).mockResolvedValueOnce(undefined);
+
+      await expect(showRewardsAlertNotification(offset, 'Title', 'Body', '/other')).resolves.toBe(true);
+      expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
+        notifications: [
+          expect.objectContaining({
+            id,
+            extra: { type: 'rewards_alert', navigateTo: '/rewards' }
+          })
+        ]
+      });
+    });
+
+    it('returns true when scheduling succeeds and false on rejection or non-mobile', async () => {
       mockIsMobile.mockReturnValue(false);
       await expect(showRewardsAlertNotification(0, 'Title', 'Body')).resolves.toBe(false);
       expect(LocalNotifications.schedule).not.toHaveBeenCalled();

@@ -398,6 +398,34 @@ beforeEach(() => {
 });
 
 describe('RewardsRoot & satellite components', () => {
+  it('shows the effective scoring multiplier for a six-week Obsidian streak', () => {
+    const state = makeState({ tierId: 'obsidian', totalPoints: 250_000 });
+    seedStore({ state: { ...state, streak: { ...state.streak, currentWeeks: 6, multiplierBps: 17_000 } } });
+
+    render(<RewardsRoot />);
+
+    expect(screen.getByTestId('rewards-multiplier-stat')).toHaveTextContent('1.70x');
+  });
+
+  it('advances the season countdown without a new trusted activity timestamp', () => {
+    const seasonEnd = SEASON_1_START_MS + SEASON_DURATION_MS;
+    const trustedAt = seasonEnd - 3_600_000;
+    jest.useFakeTimers({ now: trustedAt - 3_600_000 });
+    try {
+      seedStore({ state: makeState({ highWaterNowMs: trustedAt }) });
+      const { rerender } = render(<RewardsRoot />);
+      expect(screen.getByTestId('rewards-season-countdown')).toHaveTextContent(
+        'rewardsCountdownHoursMins(hours=1,minutes=0)'
+      );
+
+      jest.setSystemTime(seasonEnd + 3_600_000);
+      rerender(<RewardsRoot />);
+      expect(screen.getByTestId('rewards-season-countdown')).toHaveTextContent('rewardsSeasonNumber(number=2)');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('shows loading skeleton while unhydrated and hydrates on mount', () => {
     const hydrateSpy = jest.fn(async () => {});
     seedStore({ hydrated: false, state: null, receipts: [], quests: [] });
