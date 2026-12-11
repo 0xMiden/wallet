@@ -1,0 +1,47 @@
+name: Predictions screen privacy fixture static qualification
+run-name: Predictions screen privacy fixture static qualification 2e840778ce2c18cd0713139b7f946d23341de984
+on:
+  push:
+    branches: [ci/bread-predictions-fixture-discovery-20261211]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  storage-privacy:
+    name: storage-privacy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out frozen Markets source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 2e840778ce2c18cd0713139b7f946d23341de984
+          persist-credentials: false
+      - name: Verify frozen Markets source
+        run: test "$(git rev-parse HEAD)" = "2e840778ce2c18cd0713139b7f946d23341de984"
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+      - name: Lint the exact Predictions screen fixtures
+        run: yarn eslint src/screens/predictions/__tests__/PredictionsDepositWithdraw.test.tsx src/screens/predictions/__tests__/PredictionsEventDetail.test.tsx src/screens/predictions/__tests__/PredictionsHistoryRecovery.test.tsx src/screens/predictions/__tests__/PredictionsHomeStrip.test.tsx src/screens/predictions/__tests__/PredictionsOrderEntry.test.tsx src/screens/predictions/__tests__/PredictionsPositionDetail.test.tsx src/screens/predictions/__tests__/PredictionsRoot.test.tsx test/fixtures/predictions-screen-storage.ts
+      - name: Type-check the exact Predictions screen fixtures
+        run: |
+          cat > tsconfig.predictions-fixtures-proof.json <<'CONFIG'
+          {"extends": "./tsconfig.json", "include": ["src/*.d.ts", "src/screens/predictions/__tests__/PredictionsDepositWithdraw.test.tsx", "src/screens/predictions/__tests__/PredictionsEventDetail.test.tsx", "src/screens/predictions/__tests__/PredictionsHistoryRecovery.test.tsx", "src/screens/predictions/__tests__/PredictionsHomeStrip.test.tsx", "src/screens/predictions/__tests__/PredictionsOrderEntry.test.tsx", "src/screens/predictions/__tests__/PredictionsPositionDetail.test.tsx", "src/screens/predictions/__tests__/PredictionsRoot.test.tsx", "test/fixtures/predictions-screen-storage.ts"]}
+          CONFIG
+          yarn tsc --noEmit --project tsconfig.predictions-fixtures-proof.json
+      - name: Verify Jest discovers the seven suites and leaves out the fixture
+        run: |
+          set -euo pipefail
+          paths=(src/screens/predictions/__tests__/Predictions{DepositWithdraw,EventDetail,HistoryRecovery,HomeStrip,OrderEntry,PositionDetail,Root}.test.tsx)
+          yarn --silent jest --listTests --json --runInBand > "$RUNNER_TEMP/predictions-jest-tests.json"
+          node -e 'const a=require("node:assert/strict"), files=require(process.argv[1]); for (const path of process.argv.slice(2)) a(files.some(file=>file.endsWith(`/${path}`)), path); a(!files.some(file=>/predictionsScreenStorage[.]ts$|predictions-screen-storage[.]ts$/.test(file)));' "$RUNNER_TEMP/predictions-jest-tests.json" "${paths[@]}"
+          yarn --silent jest --runInBand --runTestsByPath --json --outputFile="$RUNNER_TEMP/predictions-jest-results.json" "${paths[@]}"
+          node -e 'const a=require("node:assert/strict"), r=require(process.argv[1]); a.equal(r.numPassedTestSuites,7); a.equal(r.numPassedTests,82); a.equal(r.numFailedTests,0);' "$RUNNER_TEMP/predictions-jest-results.json"
