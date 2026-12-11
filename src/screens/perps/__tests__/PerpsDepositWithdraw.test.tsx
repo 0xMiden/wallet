@@ -200,6 +200,38 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();
   });
 
+  describe.each([
+    ['deposit', PerpsDeposit, mockAdapter.quoteDeposit, mockAdapter.executeDeposit, '50'],
+    ['withdraw', PerpsWithdraw, mockAdapter.quoteWithdraw, mockAdapter.executeWithdraw, '25']
+  ] as const)('Perps %s quote preview', (direction, Screen, quote, execute, amount) => {
+    it('opens without requesting a quote for an amount the user has not entered', () => {
+      render(<Screen />);
+
+      expect(screen.getByTestId(`perps-${direction}-amount`)).toHaveValue('');
+      expect(screen.getByTestId(`perps-${direction}-submit`)).toBeDisabled();
+      expect(quote).not.toHaveBeenCalled();
+    });
+
+    it('retries a failed quote with the same amount without submitting a transfer', async () => {
+      quote.mockRejectedValueOnce(new Error('Quote unavailable'));
+      render(<Screen />);
+      const input = screen.getByTestId(`perps-${direction}-amount`);
+      const submit = screen.getByTestId(`perps-${direction}-submit`);
+      fireEvent.change(input, { target: { value: amount } });
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('perpsFundingQuoteFailed');
+      expect(submit).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+
+      expect(input).toHaveValue(amount);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      await waitFor(() => expect(submit).toBeEnabled());
+      expect(quote).toHaveBeenCalledTimes(2);
+      expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: amount }));
+      expect(execute).not.toHaveBeenCalled();
+    });
+  });
+
   it('PerpsDeposit shows burner activation badges, -$1.00 warning on unactivated burner, and submits deposit', async () => {
     render(<PerpsDeposit />);
 
