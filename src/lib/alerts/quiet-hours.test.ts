@@ -27,6 +27,17 @@ describe('alerts quiet hours evaluation', () => {
     expect(isWithinQuietHours(quiet, summerNightUtc)).toBe(true);
   });
 
+  it('uses the local timezone instead of UTC when Intl supplies a valid zone', () => {
+    const options = new Intl.DateTimeFormat().resolvedOptions();
+    const resolvedOptions = jest.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions');
+    try {
+      resolvedOptions.mockReturnValueOnce({ ...options, timeZone: 'Pacific/Auckland' });
+      expect(detectLocalTimezone()).toBe('Pacific/Auckland');
+    } finally {
+      resolvedOptions.mockRestore();
+    }
+  });
+
   it('handles same-day windows, full-day quiet mode, disabled mode, and invalid timezones safely', () => {
     expect(
       isWithinQuietHours({ enabled: false, startMin: 0, endMin: 1200, allowUrgent: true, timezone: 'UTC' }, 0)
@@ -47,7 +58,6 @@ describe('alerts quiet hours evaluation', () => {
     expect(isValidIanaTimezone('')).toBe(false);
     expect(isValidIanaTimezone('Invalid/Mars_Time')).toBe(false);
     expect(isValidIanaTimezone('UTC')).toBe(true);
-    expect(detectLocalTimezone()).toBeTruthy();
     expect(localMinutesInTimezone(Date.UTC(2026, 0, 1, 5, 15), 'Invalid/Zone')).toBe(5 * 60 + 15);
     expect(localMinutesInTimezone(Date.UTC(2026, 0, 1, 0, 5), 'UTC')).toBe(5);
 
