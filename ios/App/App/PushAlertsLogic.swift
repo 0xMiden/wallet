@@ -102,7 +102,7 @@ enum PushAlertsLogic {
         let path = String(parts[0])
         let query = parts.count > 1 ? String(parts[1]) : nil
 
-        guard isAllowedPath(path) else {
+        guard isAllowedPath(path), query?.contains("://") != true else {
             return fallbackRoute
         }
 
