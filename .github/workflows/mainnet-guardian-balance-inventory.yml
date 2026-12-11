@@ -1,0 +1,61 @@
+name: Mainnet Guardian read-only balance inventory
+on:
+  push:
+    branches: [ci/mainnet-nightly-balance-inventory-20261211]
+permissions:
+  contents: read
+concurrency:
+  group: e2e-mainnet-nightly
+  cancel-in-progress: false
+jobs:
+  inventory:
+    runs-on: warp-ubuntu-latest-x64-8x
+    timeout-minutes: 15
+    env:
+      E2E_NETWORK: mainnet
+      E2E_HEADLESS: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify Wallet source
+        run: test "$(git rev-parse HEAD^)" = 95905c6c01f9278ab1bbb3faa74dfd031c5f0a21
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - uses: ./.github/actions/start-eligibility-fixture
+      - name: Build the mainnet extension
+        env:
+          MIDEN_E2E_MAINNET_NIGHTLY: 'true'
+          WALLETCONNECT_PROJECT_ID: ${{ secrets.WALLETCONNECT_ONE_CLICK_E2E_PROJECT_ID }}
+        run: |
+          yarn test:e2e:blockchain:build
+          test -s dist/chrome_unpacked/manifest.json
+      - uses: ./.github/actions/apt-drop-unused-repos
+      - run: yarn playwright install --with-deps chromium
+      - name: Read and encrypt the Guardian vault balance
+        env:
+          E2E_MAINNET_GUARDIAN_KEY_PAIR: ${{ secrets.E2E_MAINNET_GUARDIAN_KEY_PAIR }}
+          E2E_PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/inventory/playwright
+          GUARDIAN_BALANCE_SNAPSHOT_FILE: ${{ runner.temp }}/inventory/guardian.json
+        run: |
+          umask 077
+          base="$RUNNER_TEMP/inventory"
+          mkdir -p "$base"
+          if ! yarn test:e2e:mainnet:run --workers=1 --reporter=dot mainnet-guardian-balance-inventory.spec.ts > "$base/runner.log" 2>&1; then
+            grep -Eo 'mainnet-guardian-balance-inventory\.spec\.ts:[0-9]+:[0-9]+' "$base/runner.log" | sort -u || true
+            exit 1
+          fi
+          test -s "$GUARDIAN_BALANCE_SNAPSHOT_FILE"
+          openssl cms -encrypt -binary -aes256 -outform DER -in "$GUARDIAN_BALANCE_SNAPSHOT_FILE" -out "$base/guardian.json.cms" scripts/nightly-inventory-certificate.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: guardian-balance-encrypted
+          path: ${{ runner.temp }}/inventory/guardian.json.cms
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove temporary data
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/inventory"
