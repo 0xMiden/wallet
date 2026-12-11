@@ -130,11 +130,7 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
     expect(loadServiceWorker().sanitizeSwAlertRoute!(raw)).toBe(expected);
   });
 
-  it.each([
-    '/alerts?tab=inbox&source=https://example.test',
-    '/alerts?tab=inbox&unknown=%25',
-    '/history-details/..'
-  ])(
+  it.each(['/alerts?tab=inbox&source=https://example.test', '/alerts?tab=inbox&unknown=%25', '/history-details/..'])(
     'keeps safe caller-specific defaults for invalid alert route %s',
     raw => {
       expect(sanitizeAlertRoute(raw)).toBe('/');
