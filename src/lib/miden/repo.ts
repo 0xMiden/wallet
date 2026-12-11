@@ -764,6 +764,7 @@ export const db = buildTridentDb('TridentMain');
 export const transactions = db.table<ITransaction, string>(Table.Transactions);
 
 export interface RewardsEvidenceSnapshot<T> {
+  database: IDBDatabase;
   revision?: number;
   value: T;
 }
@@ -774,10 +775,12 @@ export function readRewardsEvidence<T>(
   read: () => Promise<T>
 ): Promise<RewardsEvidenceSnapshot<T>> {
   const revisions = db.table<RewardsEvidenceRevision, number>(rewardsEvidenceStores[source]);
-  return db.transaction('r', [db.table(source), revisions], async () => {
+  return db.transaction('r', [db.table(source), revisions], async tx => {
+    // A deleted database starts a new key generator when a wallet view reopens it.
+    const database = tx.idbtrans.db;
     const revision = (await revisions.toCollection().last())?.revision;
-    if (previous && previous.revision === revision) return previous;
-    return { revision, value: await read() };
+    if (previous?.database === database && previous.revision === revision) return previous;
+    return { database, revision, value: await read() };
   });
 }
 

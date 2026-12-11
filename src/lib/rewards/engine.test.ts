@@ -1,3 +1,5 @@
+import type { Table, Transaction } from 'dexie';
+
 import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
@@ -1059,9 +1061,17 @@ describe('rewards/engine', () => {
       })
     })) as any);
     jest.spyOn(Repo.rewardsReceipts, 'bulkPut').mockImplementation(bulkPut as any);
-    jest
-      .spyOn(Repo.db, 'transaction')
-      .mockImplementation((async (_mode: any, _table: any, cb: () => Promise<unknown>) => cb()) as any);
+    const realTransaction = Repo.db.transaction.bind(Repo.db);
+    let beforeReceiptWrite: (() => void) | undefined;
+    jest.spyOn(Repo.db, 'transaction').mockImplementation((async (
+      mode: 'r' | 'rw',
+      tables: Table | Table[],
+      cb: (tx?: Transaction) => Promise<unknown>
+    ) => {
+      if (mode === 'r') return realTransaction(mode, Array.isArray(tables) ? tables : [tables], cb);
+      beforeReceiptWrite?.();
+      return cb();
+    }) as any);
 
     const perpsFetch = jest.fn(async () => []);
     const predFetch = jest.fn(async () => []);
@@ -1150,26 +1160,16 @@ describe('rewards/engine', () => {
 
       // Pre-delete invalidation inside Dexie rw tx handler also skips delete and bulkPut
       del.mockClear();
-      const origTxImpl = jest.mocked(Repo.db.transaction).getMockImplementation();
       let reachedReceiptWrite = false;
-      jest.mocked(Repo.db.transaction).mockImplementation((async (
-        mode: string,
-        _table: unknown,
-        cb: () => Promise<unknown>
-      ) => {
-        if (mode === 'rw') {
-          reachedReceiptWrite = true;
-          pureEngine.resetMemory();
-        }
-        return cb();
-      }) as any);
+      beforeReceiptWrite = () => {
+        reachedReceiptWrite = true;
+        pureEngine.resetMemory();
+      };
       await pureEngine.refresh();
       expect(reachedReceiptWrite).toBe(true);
       expect(del).not.toHaveBeenCalled();
       expect(bulkPut).not.toHaveBeenCalled();
-      if (origTxImpl) {
-        jest.mocked(Repo.db.transaction).mockImplementation(origTxImpl as any);
-      }
+      beforeReceiptWrite = undefined;
 
       // Stopped engine ignores ingest/claim
       pureEngine.stop();
@@ -1190,7 +1190,7 @@ describe('rewards/engine', () => {
       if (origDispatch) {
         jest.mocked(notificationsMod.dispatchRewardsNotifications).mockImplementation(origDispatch);
       }
-      await revisions.delete(Repo.Table.Transactions);
+      await revisions.clear();
       jest.restoreAllMocks();
     }
   });
