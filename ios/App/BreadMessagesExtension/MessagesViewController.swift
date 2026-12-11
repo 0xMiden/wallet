@@ -423,9 +423,13 @@ public class MessagesViewController: MSMessagesAppViewController {
             copyBtn.titleLabel?.adjustsFontForContentSizeCategory = true
             copyBtn.addAction(
                 UIAction { [weak self, weak copyBtn] _ in
-                    self?.writeClaimLinkToPasteboard(copyText, options: [:])
+                    guard let self else { return }
+                    self.writeClaimLinkToPasteboard(copyText, options: [
+                        .localOnly: true,
+                        .expirationDate: self.pasteboardNow().addingTimeInterval(60),
+                    ])
                     var updated = copyBtn?.configuration ?? copyConfig
-                    updated.title = self?.localized("red_packets_copied_claim_link")
+                    updated.title = self.localized("red_packets_copied_claim_link")
                     copyBtn?.configuration = updated
                 },
                 for: .touchUpInside

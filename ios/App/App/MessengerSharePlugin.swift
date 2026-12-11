@@ -11,7 +11,7 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
         CAPPluginMethod(name: "shareToMessenger", returnType: CAPPluginReturnPromise),
     ]
 
-    private var pendingMessageCall: CAPPluginCall?
+    private var pendingMessage: (controller: UIViewController, call: CAPPluginCall, dismissing: Bool)?
 
     static let smsBodyAllowedCharacters = CharacterSet.urlQueryAllowed.subtracting(
         CharacterSet(charactersIn: "&=+#")
@@ -73,8 +73,12 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
 
     @MainActor
     func presentMessageComposer(call: CAPPluginCall, body: String) -> Bool {
+        if pendingMessage != nil {
+            call.resolve(["opened": false, "busy": true])
+            return true
+        }
         guard let presenter = messagePresenter(), let composer = makeMessageComposer(body: body) else { return false }
-        pendingMessageCall = call
+        pendingMessage = (composer, call, false)
         presenter.present(composer, animated: true)
         return true
     }
@@ -123,11 +127,19 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
         finishMessageComposer(controller, result: result)
     }
 
+    @MainActor
     func finishMessageComposer(_ controller: UIViewController, result: MessageComposeResult) {
-        let call = pendingMessageCall
-        pendingMessageCall = nil
-        controller.dismiss(animated: true) {
-            call?.resolve(["opened": result != .failed])
+        guard let pendingMessage, pendingMessage.controller === controller else {
+            controller.dismiss(animated: true)
+            return
+        }
+        guard !pendingMessage.dismissing else { return }
+        self.pendingMessage?.dismissing = true
+        let call = pendingMessage.call
+        controller.dismiss(animated: true) { [weak self, weak controller] in
+            guard let self, let controller, self.pendingMessage?.controller === controller else { return }
+            self.pendingMessage = nil
+            call.resolve(["opened": result != .failed])
         }
     }
 }
