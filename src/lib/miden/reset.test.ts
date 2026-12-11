@@ -318,12 +318,22 @@ describe('clearStorage', () => {
     }
   });
 
-  it('rejects when listing the Preferences keys fails, and removes nothing', async () => {
+  it('preserves saved alerts when listing the Preferences keys fails', async () => {
     jest.mocked(isMobile).mockReturnValue(true);
     _g.__resetTest.prefStub.keys.mockRejectedValue(new Error('bridge down'));
+    const savedAlerts = { version: 1, storageEpoch: 'prior', rulesByScope: { private: ['price-rule'] } };
+    const data = { [ALERTS_STORE_STORAGE_KEY]: savedAlerts };
+    const write = jest.spyOn(CapacitorStorage.prototype, 'set').mockImplementation(async value => {
+      Object.assign(data, value);
+    });
 
-    await expect(clearStorage()).rejects.toThrow('bridge down');
-    expect(_g.__resetTest.prefStub.remove).not.toHaveBeenCalled();
+    try {
+      await expect(clearStorage()).rejects.toThrow('bridge down');
+      expect(_g.__resetTest.prefStub.remove).not.toHaveBeenCalled();
+      expect(data[ALERTS_STORE_STORAGE_KEY]).toEqual(savedAlerts);
+    } finally {
+      write.mockRestore();
+    }
   });
 
   it('rejects when a Preferences removal fails, having never offered a kept key for removal', async () => {
@@ -427,12 +437,22 @@ describe('clearStorage', () => {
     expect(mockBrowserStorageRemove.mock.calls).toEqual([[['endpoint_overrides', 'vault_key']]]);
   });
 
-  it('rejects when listing the extension keys fails, and removes nothing', async () => {
+  it('preserves saved alerts when listing the extension keys fails', async () => {
     jest.mocked(isExtension).mockReturnValue(true);
-    mockBrowserStorageGet.mockRejectedValue(new Error('storage down'));
+    const savedAlerts = { version: 1, storageEpoch: 'prior', rulesByScope: { private: ['price-rule'] } };
+    const data = { [ALERTS_STORE_STORAGE_KEY]: savedAlerts };
+    mockBrowserStorageGet.mockImplementation(async key => {
+      if (key === null) throw new Error('storage down');
+      return {};
+    });
+    mockBrowserStorageSet.mockImplementation(async value => {
+      Object.assign(data, value);
+    });
 
     await expect(clearStorage()).rejects.toThrow('storage down');
+    expect(mockBrowserStorageGet).toHaveBeenCalledWith(null);
     expect(mockBrowserStorageRemove).not.toHaveBeenCalled();
+    expect(data[ALERTS_STORE_STORAGE_KEY]).toEqual(savedAlerts);
   });
 
   // The key-value store holds the vault, so a wipe that stops partway never leaves a wallet that

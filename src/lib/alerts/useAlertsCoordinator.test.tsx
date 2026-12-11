@@ -708,6 +708,47 @@ describe('useAlertsCoordinator', () => {
     });
   });
 
+  it('delivers a zero-cooldown one-shot only once while its first banner is still pending', async () => {
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const now = Date.now();
+    const alerts = useAlertsStore.getState();
+    alerts.setPreferences({ enabled: true, remotePushOptIn: false });
+    const rule = alerts.addRule({
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      cooldownSec: 0,
+      params: { symbol: 'MIDEN', direction: 'above', targetPrice: '1.2' }
+    });
+    let finishBanner!: () => void;
+    const bannerPending = new Promise<void>(resolve => {
+      finishBanner = resolve;
+    });
+    const sink = jest.fn(() => bannerPending);
+    registerPlatformNotificationSink(sink);
+
+    try {
+      await flushAlertsPersistence();
+      await act(async () => evaluateActiveSpotRules(scope, now, now));
+      await waitFor(() => expect(sink).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        evaluateActiveSpotRules(scope, now + 1, now + 1);
+        await flushAlertsPersistence();
+      });
+      expect(sink).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().inboxByScope[scope]?.filter(item => item.ruleId === rule.id)).toHaveLength(1);
+      expect(useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === rule.id)).toMatchObject({
+        status: 'triggered',
+        triggerCount: 1
+      });
+    } finally {
+      await act(async () => finishBanner());
+      registerPlatformNotificationSink(null);
+    }
+  });
+
   it('delivers a reactivated one-shot inside the previous cooldown and keeps its notification id', async () => {
     const scope = buildAlertScopeKey('pk_coord', 'mainnet');
     const now = Date.now();
