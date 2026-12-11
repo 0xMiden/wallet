@@ -1879,101 +1879,108 @@ describe('rewards/engine', () => {
   });
 
   it.each([
-    ['expires', 4, false],
-    ['is removed early', 3, false],
-    ['expires after an upgrade', 4, true]
-  ])('resumes the scheduled season without reassigning events when an override %s', async (_reason, endDay, legacy) => {
-    const day = 24 * 60 * 60_000;
-    const scheduledStart = SEASON_1_START_MS + SEASON_DURATION_MS;
-    const resumeAt = scheduledStart + endDay * day;
-    const custom = {
-      id: 'season-custom-9',
-      number: 9,
-      startsAt: scheduledStart + 2 * day,
-      endsAt: scheduledStart + 4 * day
-    };
-    let now = scheduledStart + day;
-    let override: typeof custom | undefined;
-    const storage = new Map<string, unknown>();
-    const receipts = new Map<string, IRewardsReceipt[]>();
-    const events = [
-      { id: 'scheduled-swap', settledAt: now - 1_000 },
-      { id: 'custom-swap', settledAt: custom.startsAt + 1_000 },
-      { id: 'resumed-swap', settledAt: resumeAt }
-    ].map(event => ({
-      ...event,
-      kind: 'swap' as const,
-      accountId: 'acc1',
-      offeredFaucetId: '0xA',
-      requestedFaucetId: '0xB',
-      notionalUsd: 1_000
-    }));
+    ['expires', 4, false, false],
+    ['is removed early', 3, false, false],
+    ['expires after an upgrade', 4, true, false],
+    ['expires past the device clock', 4, false, true]
+  ])(
+    'resumes the scheduled season without reassigning events when an override %s',
+    async (_reason, endDay, legacy, clockLag) => {
+      const day = 24 * 60 * 60_000;
+      const scheduledStart = SEASON_1_START_MS + SEASON_DURATION_MS;
+      const resumeAt = scheduledStart + endDay * day;
+      const custom = {
+        id: 'season-custom-9',
+        number: 9,
+        startsAt: scheduledStart + 2 * day,
+        endsAt: scheduledStart + 4 * day
+      };
+      let now = scheduledStart + day;
+      let useStaleClock = false;
+      let override: typeof custom | undefined;
+      const storage = new Map<string, unknown>();
+      const receipts = new Map<string, IRewardsReceipt[]>();
+      const events = [
+        { id: 'scheduled-swap', settledAt: now - 1_000 },
+        { id: 'custom-swap', settledAt: custom.startsAt + 1_000 },
+        { id: 'resumed-swap', settledAt: resumeAt }
+      ].map(event => ({
+        ...event,
+        kind: 'swap' as const,
+        accountId: 'acc1',
+        offeredFaucetId: '0xA',
+        requestedFaucetId: '0xB',
+        notionalUsd: 1_000
+      }));
 
-    const deps: NonNullable<Parameters<typeof createRewardsEngine>[0]> = {
-      now: () => now,
-      isMainnet: () => true,
-      getAccounts: () => ['acc1'],
-      getAccountMetas: () => [{ publicKey: 'acc1' }],
-      getBridgeSnapshot: () => {
-        const snapshot = makeBridgeSnapshot();
-        snapshot.config.rewards = { enabled: true, season: override };
-        return snapshot;
-      },
-      readMidenEvents: async () => events.filter(event => event.settledAt <= now),
-      readPendingActivity: async () => [],
-      readPersistedSeasonReceipts: async id => receipts.get(id) ?? [],
-      getSecondaryBurners: () => [],
-      fetchStorage: async key => storage.get(key) ?? null,
-      putStorage: async (key, value) => {
-        storage.set(key, value);
-      },
-      inTurn: async (_key, op) => op(),
-      isWalletStored: async () => true,
-      replaceSeasonReceipts: async (id, seasonReceipts) => {
-        receipts.set(id, seasonReceipts);
-      },
-      notify: async () => ({})
-    };
+      const deps: NonNullable<Parameters<typeof createRewardsEngine>[0]> = {
+        now: () => (useStaleClock ? resumeAt - 1_000 : now),
+        isMainnet: () => true,
+        getAccounts: () => ['acc1'],
+        getAccountMetas: () => [{ publicKey: 'acc1' }],
+        getBridgeSnapshot: () => {
+          const snapshot = makeBridgeSnapshot();
+          snapshot.config.rewards = { enabled: true, season: override };
+          return snapshot;
+        },
+        readMidenEvents: async () => events.filter(event => event.settledAt <= now),
+        readPendingActivity: async () => [],
+        readPersistedSeasonReceipts: async id => receipts.get(id) ?? [],
+        getSecondaryBurners: () => [],
+        fetchStorage: async key => storage.get(key) ?? null,
+        putStorage: async (key, value) => {
+          storage.set(key, value);
+        },
+        inTurn: async (_key, op) => op(),
+        isWalletStored: async () => true,
+        replaceSeasonReceipts: async (id, seasonReceipts) => {
+          receipts.set(id, seasonReceipts);
+        },
+        notify: async () => ({})
+      };
 
-    const engine = createRewardsEngine(deps);
-    await engine.refresh();
-    expect(useRewardsStore.getState().state?.seasonId).toBe('season-2');
-    expect(receipts.get('season-2')?.map(receipt => receipt.id)).toEqual(['scheduled-swap']);
+      const engine = createRewardsEngine(deps);
+      await engine.refresh();
+      expect(useRewardsStore.getState().state?.seasonId).toBe('season-2');
+      expect(receipts.get('season-2')?.map(receipt => receipt.id)).toEqual(['scheduled-swap']);
 
-    now = custom.startsAt + 2_000;
-    override = custom;
-    await engine.refresh();
-    expect(useRewardsStore.getState().state?.seasonId).toBe(custom.id);
-    expect(receipts.get(custom.id)?.map(receipt => receipt.id)).toEqual(['custom-swap']);
-    engine.stop();
-    if (legacy) {
-      storage.set(REWARDS_STATE_STORAGE_KEY, {
-        ...useRewardsStore.getState().state,
-        seasonOverrideHistory: undefined
-      });
-    }
-
-    now = resumeAt;
-    override = undefined;
-    const restarted = createRewardsEngine(deps);
-    try {
-      await restarted.refresh();
-      const { state, archives } = useRewardsStore.getState();
-      expect(state?.seasonId).toBe('season-2');
-      expect(archives.map(archive => archive.seasonId)).toEqual([custom.id]);
-      expect(archives[0]?.endsAt).toBe(resumeAt);
-      expect(receipts.get('season-2')?.map(receipt => receipt.id)).toEqual(['scheduled-swap', 'resumed-swap']);
+      now = custom.startsAt + 2_000;
+      override = custom;
+      await engine.refresh();
+      expect(useRewardsStore.getState().state?.seasonId).toBe(custom.id);
       expect(receipts.get(custom.id)?.map(receipt => receipt.id)).toEqual(['custom-swap']);
-      const storedArchives = storage.get(REWARDS_ARCHIVES_STORAGE_KEY);
-      expect(storedArchives).toEqual(archives);
+      engine.stop();
+      if (legacy) {
+        storage.set(REWARDS_STATE_STORAGE_KEY, {
+          ...useRewardsStore.getState().state,
+          seasonOverrideHistory: undefined
+        });
+      }
 
-      now = scheduledStart + SEASON_DURATION_MS;
-      await restarted.refresh();
-      expect(useRewardsStore.getState().archives.map(archive => archive.seasonId)).toEqual([custom.id, 'season-2']);
-    } finally {
-      restarted.stop();
+      now = resumeAt;
+      if (!clockLag) override = undefined;
+      useStaleClock = clockLag;
+      const restarted = createRewardsEngine(deps);
+      try {
+        await restarted.refresh();
+        const { state, archives } = useRewardsStore.getState();
+        expect(state?.seasonId).toBe('season-2');
+        expect(archives.map(archive => archive.seasonId)).toEqual([custom.id]);
+        expect(archives[0]?.endsAt).toBe(resumeAt);
+        expect(receipts.get('season-2')?.map(receipt => receipt.id)).toEqual(['scheduled-swap', 'resumed-swap']);
+        expect(receipts.get(custom.id)?.map(receipt => receipt.id)).toEqual(['custom-swap']);
+        const storedArchives = storage.get(REWARDS_ARCHIVES_STORAGE_KEY);
+        expect(storedArchives).toEqual(archives);
+
+        useStaleClock = false;
+        now = scheduledStart + SEASON_DURATION_MS;
+        await restarted.refresh();
+        expect(useRewardsStore.getState().archives.map(archive => archive.seasonId)).toEqual([custom.id, 'season-2']);
+      } finally {
+        restarted.stop();
+      }
     }
-  });
+  );
 
   it('retains prior-season HyperCore-only streak continuity across rollover after engine restart', async () => {
     const w51Tue = Date.UTC(2026, 11, 15, 12, 0, 0);

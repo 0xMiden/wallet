@@ -1,5 +1,6 @@
+import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { isStored } from 'lib/miden/back/safe-storage';
-import { fetchFromStorage, onStorageChanged, putToStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, inStorageTurn, onStorageChanged, putToStorage } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
 import { onStorageCleared } from 'lib/storage-cleared';
 
@@ -134,6 +135,25 @@ describe('rewards/store', () => {
     jest.mocked(isStored).mockResolvedValueOnce(false);
     await useRewardsStore.getState().setNotificationsEnabled(false);
     expect(putToStorage).not.toHaveBeenCalled();
+  });
+
+  it('drops a Rewards preference write queued behind a wallet purge', async () => {
+    let releasePurge!: () => void;
+    const purgeCompleted = new Promise<void>(resolve => {
+      releasePurge = resolve;
+    });
+    jest.mocked(inStorageTurn).mockImplementationOnce(async (key, op) => {
+      if (key === BADGE_STORAGE_KEY) await purgeCompleted;
+      return op();
+    });
+
+    const queuedWrite = useRewardsStore.getState().setNotificationsEnabled(false);
+    useRewardsStore.getState().resetMemory();
+    releasePurge();
+    await queuedWrite;
+
+    expect(putToStorage).not.toHaveBeenCalled();
+    expect(useRewardsStore.getState().prefs).toEqual(DEFAULT_REWARDS_PREFS);
   });
 
   it('handles corrupted fields, Repo.rewardsReceipts errors, storage errors, and reset hooks cleanly', async () => {
