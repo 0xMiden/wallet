@@ -9,6 +9,7 @@ import {
   ALERTS_EXTENSION_POLLER_STATE_KEY,
   ALERTS_STORE_STORAGE_KEY
 } from 'lib/alerts/constants';
+import { dispatchAlertEvent } from 'lib/alerts/dispatcher';
 import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -20,6 +21,7 @@ import {
   getSyncMemoryNotificationTarget,
   handleExtensionAlertsAlarm,
   handleExtensionNotificationButtonClick,
+  registerExtensionAlertsBridge,
   resetExtensionAlertsForTests,
   resolveExtensionAlertClickRoute,
   saveNotificationTarget,
@@ -1123,6 +1125,34 @@ describe('extension MV3 alerts poller & notification action router', () => {
     expect(
       totalInboxItems.filter(i => i.id.includes('rem_single_1') || i.dedupKey.includes('rem_single_1'))
     ).toHaveLength(1);
+  });
+
+  it('redacts a browser fallback when privacy becomes private while the first post fails', async () => {
+    useAlertsStore.getState().setPreferences({ enabled: true, privacyMode: 'rich' });
+    registerExtensionAlertsBridge();
+    mockNotifCreate.mockImplementationOnce(() => {
+      useAlertsStore.getState().setPreferences({ privacyMode: 'private' });
+      throw new Error('initial notification failed');
+    });
+
+    await dispatchAlertEvent({
+      entityKey: 'extension-privacy',
+      dedupKey: 'extension-privacy',
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'normal',
+      network: getEffectiveNetworkName(),
+      redactedTitle: 'Price alert',
+      redactedBody: 'Open Bread',
+      detailedTitle: 'MIDEN crossed the threshold',
+      detailedBody: 'The public market price moved.',
+      route: '/alerts',
+      isPublicMarketAlert: true
+    });
+
+    expect(mockNotifCreate).toHaveBeenCalledTimes(2);
+    expect(mockNotifCreate.mock.calls[0]?.[1]).toMatchObject({ title: 'MIDEN crossed the threshold' });
+    expect(mockNotifCreate.mock.calls[1]?.[1]).toMatchObject({ title: 'Price alert', message: 'Open Bread' });
   });
 
   it('covers browserAction/99+ badge, browser.notifications fallback, setupPoller, missing targets, and alarm E2EE/errors', async () => {

@@ -860,6 +860,39 @@ describe('native-notifications', () => {
       expect(LocalNotifications.schedule).not.toHaveBeenCalled();
     });
 
+    it('redacts the fallback when privacy becomes private while PushAlerts is pending', async () => {
+      mockPushAlertsAvailable = true;
+      useAlertsStore.getState().setPreferences({ enabled: true, privacyMode: 'rich' });
+      mockPushShowLocalAlert.mockImplementationOnce(async () => {
+        useAlertsStore.getState().setPreferences({ privacyMode: 'private' });
+        throw new Error('native show failed');
+      });
+      await initNativeNotifications();
+
+      const result = await dispatchAlertEvent({
+        entityKey: 'native-fallback-privacy',
+        dedupKey: 'native-fallback-privacy',
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        network: 'mainnet',
+        redactedTitle: 'Price alert',
+        redactedBody: 'Open Bread',
+        detailedTitle: 'MIDEN crossed the threshold',
+        detailedBody: 'The public market price moved.',
+        route: '/alerts',
+        isPublicMarketAlert: true
+      });
+
+      expect(result.item?.detailedTitle).toBe('MIDEN crossed the threshold');
+      expect(mockPushShowLocalAlert).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'MIDEN crossed the threshold' })
+      );
+      expect(LocalNotifications.schedule).toHaveBeenCalledWith({
+        notifications: [expect.objectContaining({ title: 'Price alert', body: 'Open Bread' })]
+      });
+    });
+
     it('covers PushAlerts error fallbacks, non-mobile token guards, silent skip, dApp browser close, and deferred ready timer', async () => {
       jest.useFakeTimers();
       try {
