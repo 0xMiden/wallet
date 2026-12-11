@@ -43,7 +43,7 @@ import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import { PublicError } from 'lib/miden/back/defaults';
 import { isOffscreenAvailable, proveViaOffscreen } from 'lib/miden/back/offscreen-prover';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
-import { unpostablePrivateOrderError } from 'lib/miden/swap/order-note-type';
+import { UnpostablePrivateOrderError, unpostablePrivateOrderError } from 'lib/miden/swap/order-note-type';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
 import { ensureSdkWasmReady, isOtherNetworkGuardian } from 'lib/miden-chain/constants';
 import {
@@ -3349,6 +3349,8 @@ export async function proveWithFallback<T>(
     return result;
   } catch (err) {
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);
+    // A private order that can never be posted is refused on every build, so it takes no local fallback.
+    if (err instanceof UnpostablePrivateOrderError) throw markErrorBeforeSubmit(err);
     // A failed crossing write stopped the attempt before its submit, and no prover failed (#1081).
     if (isSubmitCrossingUnrecorded(err)) throw submitReached ? err : markErrorBeforeSubmit(err);
     // `submitReached` / `isApplyAfterSubmitError`: the attempt got far enough that

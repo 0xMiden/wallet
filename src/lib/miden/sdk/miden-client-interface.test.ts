@@ -4683,6 +4683,27 @@ describe('MidenClientInterface', () => {
       expect(hasErrorBeforeSubmit(rejection)).toBe(true);
     });
 
+    // The refusal recurs on every build, so a delegated attempt must not fall back to a local prover and build again.
+    it('a delegated private swap whose order note cannot be read builds once and does not fall back', async () => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const ownNotes = jest.fn(() => [unreadableOrderNote()]);
+      const client = await swapClientWithBuiltRequest(staged.executeRequest, ownNotes);
+      const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+
+      let rejection: unknown;
+      try {
+        rejection = await client
+          .swapTransaction({ ...swapTx, noteType: 'private', delegateTransaction: true } as any)
+          .catch((caught: unknown) => caught);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(ownNotes).toHaveBeenCalledTimes(1);
+      expect(staged.executeRequest).not.toHaveBeenCalled();
+      expect(hasErrorBeforeSubmit(rejection)).toBe(true);
+    });
+
     it('a public swap whose order note cannot be read still executes', async () => {
       const staged = stagedExecuteRequest();
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});

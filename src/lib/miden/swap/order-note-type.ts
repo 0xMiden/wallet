@@ -18,6 +18,17 @@ export const isPrivateSwapOrder = (row: { noteType?: NoteType | string }): boole
 export const SOLVER_ORDER_MAX_BYTES = 4096;
 
 /**
+ * The refusal of a private order that can never be posted. It has its own type because it recurs on every build of
+ * the same order: a delegated attempt must not fall back to a local prover for it.
+ */
+export class UnpostablePrivateOrderError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnpostablePrivateOrderError';
+  }
+}
+
+/**
  * The error that refuses a private order before its submit, or undefined when the order may go on. The solver gets a
  * private order only from its note bytes, so an order with no bytes, or with more bytes than the API takes, can never
  * be posted and its funds would stay locked. A public order needs no bytes and is never refused here.
@@ -25,13 +36,15 @@ export const SOLVER_ORDER_MAX_BYTES = 4096;
 export const unpostablePrivateOrderError = (
   privateOrder: boolean,
   orderNoteBytes: Uint8Array | undefined
-): Error | undefined => {
+): UnpostablePrivateOrderError | undefined => {
   if (!privateOrder) return undefined;
   if (orderNoteBytes === undefined) {
-    return new Error('The private swap order note could not be read. The swap was not sent.');
+    return new UnpostablePrivateOrderError('The private swap order note could not be read. The swap was not sent.');
   }
   if (orderNoteBytes.byteLength > SOLVER_ORDER_MAX_BYTES) {
-    return new Error('The private swap order note is too large for the solver. The swap was not sent.');
+    return new UnpostablePrivateOrderError(
+      'The private swap order note is too large for the solver. The swap was not sent.'
+    );
   }
   return undefined;
 };
