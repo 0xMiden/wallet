@@ -1017,13 +1017,17 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
         acceptedTermsVersion: '2026-12-01'
       }
     };
-    const getSpy = jest.spyOn(getStorageProvider(), 'get').mockImplementation(async keys => {
+    const readDisk = async (keys: string[]) => {
       const out: Record<string, unknown> = {};
-      for (const k of Array.isArray(keys) ? keys : [keys]) {
-        if (k in disk) out[k] = disk[k];
+      for (const key of keys) {
+        if (key in disk) out[key] = disk[key];
       }
       return out;
-    });
+    };
+    const readPreferences = jest.fn(readDisk);
+    const getSpy = jest
+      .spyOn(getStorageProvider(), 'get')
+      .mockImplementation(keys => (keys.includes(scopeKey) ? readPreferences(keys) : readDisk(keys)));
 
     const predictionsListBurners = jest.fn(async () => [
       { index: 0, address: BURNER.address, alias: 'Predictions 1', createdAt: 1 }
@@ -1087,14 +1091,13 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
           .getState()
           .hydratePrefs({ accountPublicKey: previousAccount, networkScope: 'mainnet' });
         useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: account } as never });
-        getSpy.mockClear();
       }
       const beforeRecovery = usePredictionsStore.getState().prefsRecoveryGeneration;
       let releaseFirstRead!: (value: Record<string, unknown>) => void;
       let releaseSecondRead: ((value: Record<string, unknown>) => void) | undefined;
       const deleting = recovery === 'concurrent deletion';
       if (recovery === 'concurrent read' || deleting) {
-        getSpy
+        readPreferences
           .mockImplementationOnce(
             () =>
               new Promise(resolve => {
@@ -1108,15 +1111,14 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
               })
           );
       } else {
-        getSpy.mockRejectedValueOnce(new Error('temporary wallet preference read failure'));
+        readPreferences.mockRejectedValueOnce(new Error('temporary wallet preference read failure'));
       }
       if (recovery === 'timer') {
-        getSpy.mockRejectedValueOnce(new Error('temporary wallet preference retry failure'));
+        readPreferences.mockRejectedValueOnce(new Error('temporary wallet preference retry failure'));
       }
-      const readPreferences = getSpy.getMockImplementation()!;
       if (recovery === 'exhausted retries' || recovery === 'locked retries') {
         jest.useFakeTimers();
-        getSpy.mockRejectedValue(new Error('preference storage is still unavailable'));
+        readPreferences.mockRejectedValue(new Error('preference storage is still unavailable'));
       }
       const { unmount, rerender } = renderHook(
         ({ ready }) => usePredictionsExposureBootstrap(ready, account, snapshot),
@@ -1126,14 +1128,14 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
         for (let i = 0; i < 10; i += 1) await Promise.resolve();
       });
 
-      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(readPreferences).toHaveBeenCalledTimes(1);
       expect(predictionsListBurners).not.toHaveBeenCalled();
       const prematureReady = usePredictionsStore.getState().prefsHydratedScopeKey;
       const writesPreferences = recovery === 'locked write' || recovery === 'rejected write';
       const exhausted = recovery === 'exhausted retries' || recovery === 'locked retries';
       let checkingBeforeCurrentRead: boolean | undefined;
       if (recovery === 'notification') {
-        getSpy.mockRejectedValue(new Error('preference reads still unavailable'));
+        readPreferences.mockRejectedValue(new Error('preference reads still unavailable'));
         const [notify] = jest.mocked(browser.storage.onChanged.addListener).mock.calls.at(-1)!;
         act(() => notify({ [scopeKey]: { newValue: disk[scopeKey] } }, 'local'));
       } else if (writesPreferences) {
@@ -1186,7 +1188,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       expect(predictionsListBurners).toHaveBeenCalledTimes(initialExposure ? 1 : 0);
 
       const locked = recovery === 'locked retries';
-      const readsBeforeRecovery = exhausted ? getSpy.mock.calls.length : undefined;
+      const readsBeforeRecovery = exhausted ? readPreferences.mock.calls.length : undefined;
       expect(readsBeforeRecovery).toBe(exhausted ? 5 : undefined);
       if (exhausted) {
         if (locked) {
@@ -1195,12 +1197,12 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
             rerender({ ready: false });
           });
         } else {
-          getSpy.mockImplementation(readPreferences);
+          readPreferences.mockImplementation(readDisk);
         }
         await act(async () => jest.advanceTimersByTimeAsync(60_000));
       } else if (!deleting) {
         if (recovery === 'notification') {
-          getSpy.mockResolvedValue({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
+          readPreferences.mockResolvedValue({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a' });
         }
         delete disk[scopeKey];
         await act(async () => {
@@ -1220,7 +1222,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       });
       expect(Object.keys(usePredictionsStore.getState().burnerSnapshots)).toEqual(recoveredExposure ? ['0'] : []);
       expect(predictionsListBurners).toHaveBeenCalledTimes(locked || deleting ? 0 : 1);
-      expect(locked ? getSpy.mock.calls.length : undefined).toBe(locked ? 5 : undefined);
+      expect(locked ? readPreferences.mock.calls.length : undefined).toBe(locked ? 5 : undefined);
 
       unmount();
     } finally {
