@@ -53,7 +53,6 @@ import type {
   IConsumeClaimPacketLink,
   QueuedClaimPacketCreateResult
 } from 'lib/miden/claim-links/types';
-import type { ISendExtraInputs } from 'lib/miden/db/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsBurnerEvmWithdrawTarget } from 'lib/miden/perps-key/sign-rules';
@@ -2130,11 +2129,11 @@ export function buildClaimPacketCreate(
       const { claimPackets, transactions } = await import('../repo');
       const transaction = await transactions.get(options.txId);
       if (!transaction) return;
-      const packId = (transaction.extraInputs as ISendExtraInputs | undefined)?.claimPacket?.packId;
+      const packId = transaction.type === 'send' ? transaction.extraInputs?.claimPacket?.packId : undefined;
       const packetRecord = packId ? await claimPackets.get(packId) : undefined;
       if (
-        !packetRecord ||
-        packetRecord.txId !== options.txId ||
+        !packetRecord?.txId ||
+        (packetRecord.txId !== transaction.id && packetRecord.txId !== transaction.transactionId) ||
         packetRecord.role !== 'sent' ||
         packetRecord.network !== input.network ||
         packetRecord.totalAmount !== input.totalAmount ||
