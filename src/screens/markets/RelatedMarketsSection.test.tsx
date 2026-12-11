@@ -19,23 +19,22 @@ jest.mock('lib/markets/hooks', () => ({
   useEnsurePublicMarketQuotes: jest.fn()
 }));
 
-const SPOT_ROWS = [
-  {
-    kind: 'spot' as const,
-    tokenId: 'faucet-eth',
-    canonicalTokenId: 'faucet-eth',
-    symbol: 'ETH',
-    title: 'Ethereum',
-    decimals: 8,
-    priceSymbol: 'ETH',
-    priceUsd: 3520,
-    change24hPct: 4.85,
-    balance: 0,
-    balanceUsd: 0,
-    verified: true,
-    swappable: true
-  }
-];
+const SPOT_ROW = {
+  kind: 'spot' as const,
+  tokenId: 'faucet-eth',
+  canonicalTokenId: 'faucet-eth',
+  symbol: 'ETH',
+  title: 'Ethereum',
+  decimals: 8,
+  priceSymbol: 'ETH',
+  priceUsd: 3520,
+  change24hPct: 4.85,
+  balance: 0,
+  balanceUsd: 0,
+  verified: true,
+  swappable: true
+};
+const SPOT_ROWS = [SPOT_ROW];
 
 describe('RelatedMarketsSection', () => {
   beforeEach(() => {
@@ -126,7 +125,7 @@ describe('RelatedMarketsSection', () => {
   it.each(['explicit', 'default'] as const)('uses verified spot identity before loading venues for %s rows', source => {
     const spotRows = [
       ...SPOT_ROWS,
-      { ...SPOT_ROWS[0], tokenId: 'faucet-other-eth', canonicalTokenId: 'faucet-other-eth', verified: false }
+      { ...SPOT_ROW, tokenId: 'faucet-other-eth', canonicalTokenId: 'faucet-other-eth', verified: false }
     ];
     jest.mocked(usePublicMarketsCatalog).mockReturnValue({
       spotRows,
@@ -149,7 +148,7 @@ describe('RelatedMarketsSection', () => {
   });
 
   it('refreshes a Spot detail from its verified catalog identity when explicit rows stay stale', () => {
-    const explicitRows = [{ ...SPOT_ROWS[0]!, verified: false }];
+    const explicitRows = [{ ...SPOT_ROW, verified: false }];
     const catalog = {
       spotRows: explicitRows,
       perpsMarkets: usePerpsStore.getState().markets,
