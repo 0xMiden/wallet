@@ -17,6 +17,7 @@ import {
   splitAlertScopeKey,
   syncOsSnoozes,
   useAlertsStore,
+  type LocalAlertRuleOutcome,
   type OsSnoozeEnqueue,
   type OsSnoozeRemoteClaim
 } from './store';
@@ -173,10 +174,21 @@ function syncUnreadBadge(scope: string): void {
 
 export async function dispatchAlertEvent(
   input: AlertDispatchInput & { ruleArmRev?: number },
-  options?: { nowMs?: number; fallbackSink?: PlatformNotificationSink }
+  options?: {
+    nowMs?: number;
+    fallbackSink?: PlatformNotificationSink;
+    ruleOutcome?: LocalAlertRuleOutcome;
+    canDeliver?: () => boolean;
+  }
 ): Promise<DispatchAlertResult> {
   const nowMs = options?.nowMs ?? Date.now();
   const runtime = getAlertsRuntimeContext();
+  const canCommit = () =>
+    runtime.accountPublicKey === runtimeAccountPublicKey &&
+    runtime.network === runtimeNetwork &&
+    runtime.locked === runtimeLocked &&
+    options?.canDeliver?.() !== false;
+  if (!canCommit()) return { status: 'suppressed_unavailable' };
 
   const accountPublicKey = input.accountPublicKey ?? runtimeAccountPublicKey ?? undefined;
   const network = input.network || runtimeNetwork;
@@ -213,14 +225,14 @@ export async function dispatchAlertEvent(
     createdAt: nowMs
   };
 
-  const claim = await claimLocalAlertDelivery(scope, item, input.cooldownMs ?? 0, Boolean(input.bypassCooldown));
+  const claim = await claimLocalAlertDelivery(scope, item, input.cooldownMs ?? 0, Boolean(input.bypassCooldown), {
+    ruleOutcome: options?.ruleOutcome,
+    canCommit
+  });
   if (claim.status !== 'claimed') return { status: claim.status };
 
   const isCurrent = () =>
-    runtime.accountPublicKey === runtimeAccountPublicKey &&
-    runtime.network === runtimeNetwork &&
-    runtime.locked === runtimeLocked &&
-    Boolean(useAlertsStore.getState().inboxByScope[scope]?.some(candidate => candidate.id === item.id));
+    canCommit() && Boolean(useAlertsStore.getState().inboxByScope[scope]?.some(candidate => candidate.id === item.id));
   const stillStored = await inCurrentAlertsStorageTurn(async () => isCurrent()).catch(() => false);
   if (!stillStored || !isCurrent()) return { status: 'suppressed_unavailable' };
 

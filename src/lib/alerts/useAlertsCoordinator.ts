@@ -255,8 +255,10 @@ function applyRuleEvaluationOutcome(
   scope: string,
   rule: AlertRule,
   outcome: ReturnType<typeof evaluateSpotPriceRule>,
-  nowMs: number
+  nowMs: number,
+  canDeliver?: () => boolean
 ): void {
+  if (canDeliver?.() === false) return;
   const status = outcome.nextStatus !== rule.status ? outcome.nextStatus : undefined;
   const patch = { ...(status ? { status } : {}), updatedAt: nowMs };
   if (!outcome.dispatch) {
@@ -267,25 +269,10 @@ function applyRuleEvaluationOutcome(
     return;
   }
 
-  void dispatchAlertEvent({ ...outcome.dispatch, ruleArmRev: rule.armRevision }, { nowMs })
-    .then(result => {
-      if (!result.item || (result.status !== 'dispatched' && result.status !== 'inbox_only_quiet')) return;
-      const store = useAlertsStore.getState();
-      const current = store.rulesByScope[scope]?.find(item => item.id === rule.id);
-      if (!current) return;
-      store.applyRuleOutcome(
-        scope,
-        rule,
-        {
-          ...patch,
-          updatedAt: Math.max(current.updatedAt, nowMs),
-          lastTriggeredAt: Math.max(current.lastTriggeredAt ?? nowMs, nowMs),
-          triggerCount: current.triggerCount + 1
-        },
-        outcome.nextArmed
-      );
-    })
-    .catch(() => undefined);
+  void dispatchAlertEvent(
+    { ...outcome.dispatch, ruleArmRev: rule.armRevision },
+    { nowMs, canDeliver, ruleOutcome: { observed: rule, nextStatus: status, nextArmed: outcome.nextArmed } }
+  ).catch(() => undefined);
 }
 
 export function evaluateActiveSpotRules(scope: string, spotUpdatedAtMs: number, nowMs = Date.now()): void {
