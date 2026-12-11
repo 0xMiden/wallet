@@ -240,7 +240,7 @@ export async function routeRequest(
              account_ref = excluded.account_ref,
              origin_network = excluded.origin_network,
              updated_at = excluded.updated_at
-           RETURNING registration_id`
+           RETURNING registration_id, account_ref, origin_network`
         ).bind(
           auth.profileId,
           dev.deviceId,
@@ -264,12 +264,23 @@ export async function routeRequest(
       );
 
       try {
-        const result = await env.DB.batch<{ registration_id: string }>(statements);
-        const registrationId = result[result.length - 1]?.results?.[0]?.registration_id;
-        if (!registrationId) {
+        const result = await env.DB.batch<{
+          registration_id: string;
+          account_ref: string | null;
+          origin_network: string | null;
+        }>(statements);
+        const registration = result[result.length - 1]?.results?.[0];
+        if (!registration?.registration_id) {
           throw new HttpError(401, 'stale_generation', 'Session invalidated by profile deletion');
         }
-        return reply({ ok: true, deviceId: dev.deviceId, registrationId });
+        return reply({
+          ok: true,
+          deviceId: dev.deviceId,
+          registrationId: registration.registration_id,
+          ...(registration.account_ref && registration.origin_network
+            ? { accountRef: registration.account_ref, network: registration.origin_network }
+            : {})
+        });
       } catch (err) {
         if (err instanceof Error && err.message.includes('device_limit_reached')) {
           throw new HttpError(400, 'device_limit_reached', 'Maximum devices per profile exceeded');
