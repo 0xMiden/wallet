@@ -61,6 +61,7 @@ final class BreadRedPacketUITests: XCTestCase {
     @MainActor
     func testDeepLinkSealedEnvelopeAndMessagesExtensionSurface() throws {
         let app = XCUIApplication()
+        app.launchArguments.append("--red-packet-demo")
         app.launch()
 
         // Allow WebView onboarding root to finish hydrating
@@ -85,6 +86,10 @@ final class BreadRedPacketUITests: XCTestCase {
         let memo = webView.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "iOS Bread Link")).firstMatch
         XCTAssertTrue(memo.exists, "The envelope must show the memo")
         attachScreenshot(name: "ios-sealed-envelope", app: app)
+        Thread.sleep(forTimeInterval: 3)
+        if #available(iOS 16.4, *) {
+            app.open(URL(string: "com.miden.wallet://demo-stage-packet")!)
+        }
 
         let discordPredicate = NSPredicate(format: "label CONTAINS[c] 'discord'")
         XCTAssertEqual(
@@ -178,9 +183,11 @@ final class BreadRedPacketUITests: XCTestCase {
             "Discord must never appear inside BreadMessagesExtension UI"
         )
 
-        // Return to Bread Wallet cleanly
-        app.activate()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
-        Thread.sleep(forTimeInterval: 1.0)
+        let stagedGift = messages.buttons["bread-extension-send-0"]
+        XCTAssertTrue(stagedGift.waitForExistence(timeout: 8), "The sample gift should appear on the Messages shelf")
+        Thread.sleep(forTimeInterval: 3)
+        stagedGift.tap()
+        Thread.sleep(forTimeInterval: 5)
+        attachScreenshot(name: "ios-red-packet-composer-draft", app: messages)
     }
 }
