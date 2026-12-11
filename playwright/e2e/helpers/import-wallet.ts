@@ -12,9 +12,14 @@ export async function openCreatePasswordForImport(page: Page, seed = SEED): Prom
   await openImportTypeScreen(page, 30_000, 15_000);
   await page.getByTestId('import-type-seed-phrase').click();
   await page.getByTestId('import-seed-phrase').waitFor({ timeout: 15_000 });
-  for (let i = 0; i < seed.length; i++) {
-    await page.locator(`#seed-phrase-input-${i}`).fill(seed[i]!);
-  }
+  const firstWord = page.locator('#seed-phrase-input-0');
+  await firstWord.waitFor({ state: 'visible', timeout: 15_000 });
+  // Fill logs its argument on failure. Keep the recovery phrase inside the paste event.
+  await firstWord.evaluate((input, phrase) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', phrase);
+    input.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  }, seed.join(' '));
   await page.getByRole('button', { name: /continue/i }).click();
   await expect(page).toHaveURL(/create-password/);
 }

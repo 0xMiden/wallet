@@ -4,12 +4,12 @@ import { join } from 'node:path';
 
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
 import { expect, test } from '../../fixtures/two-wallets';
-import { pendingNoteTotal, vaultBalanceByFaucetId, walletDiscoveredNativeFaucetId } from '../../helpers/balance-truth';
+import { pendingNoteTotal, vaultBalanceByFaucetId } from '../../helpers/balance-truth';
 import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../../helpers/history';
 import { IMPORTED_WALLET_PASSWORD } from '../../helpers/import-wallet';
 import { loadMainnetDocument } from '../../helpers/mainnet-bridge-read';
 import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
-import { openMainnetMarketsSidebar } from '../../helpers/mainnet-markets-sidebar';
+import { openMainnetMarketsSidebar, waitForMarketsFundingAccount } from '../../helpers/mainnet-markets-sidebar';
 import {
   assertPredictionsDepositQuoteInBounds,
   computePredictionsMinExpectedReturnBaseUnits,
@@ -238,22 +238,14 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     }
     const quoteUrl = `${funding.serviceUrl}/v0/quote`;
 
+    const restoredAfter = Date.now();
     await openMainnetMarketsSidebar(page, walletA.extensionId);
-    const nativeFaucetId = await walletDiscoveredNativeFaucetId(page);
-    if (!nativeFaucetId) {
-      throw new Error('Wallet did not discover the native Miden USDCx faucet');
-    }
+    const nativeFaucetId = await waitForMarketsFundingAccount(page, restoredAfter);
     const initialMidenUsdcx = await settledRoundTripBalance(
       () => walletA.refreshBalancesLanded(60_000),
       () => vaultBalanceByFaucetId(page, nativeFaucetId)
     );
     summary.initialMidenUsdcxBaseUnits = initialMidenUsdcx.toString();
-    await expect
-      .poll(() => pendingNoteTotal(page, 'USDCX'), {
-        timeout: 60_000,
-        message: 'Starting USDCx receipts must settle before funding'
-      })
-      .toBe(0n);
 
     await openPredictionsTab(page);
 

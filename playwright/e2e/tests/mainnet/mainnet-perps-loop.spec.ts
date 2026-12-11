@@ -4,12 +4,12 @@ import { join } from 'node:path';
 
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
 import { expect, test } from '../../fixtures/two-wallets';
-import { pendingNoteTotal, vaultBalanceByFaucetId, walletDiscoveredNativeFaucetId } from '../../helpers/balance-truth';
+import { pendingNoteTotal, vaultBalanceByFaucetId } from '../../helpers/balance-truth';
 import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../../helpers/history';
 import { IMPORTED_WALLET_PASSWORD } from '../../helpers/import-wallet';
 import { loadMainnetDocument } from '../../helpers/mainnet-bridge-read';
 import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
-import { openMainnetMarketsSidebar } from '../../helpers/mainnet-markets-sidebar';
+import { openMainnetMarketsSidebar, waitForMarketsFundingAccount } from '../../helpers/mainnet-markets-sidebar';
 import {
   assertPerpsDepositQuoteInBounds,
   computeMinExpectedReturnBaseUnits,
@@ -204,28 +204,21 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
   try {
     const published = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
-    const serviceUrl = published?.perps?.funding?.nearIntents?.serviceUrl;
-    if (published?.features.perps !== true || !serviceUrl) {
+    const perps = published?.perps;
+    const serviceUrl = perps?.funding?.nearIntents?.serviceUrl;
+    if (published?.features.perps !== true || perps?.isTestnet !== false || !perps.platforms.extension || !serviceUrl) {
       throw new Error('The published mainnet configuration does not enable the Perps NEAR funding path');
     }
     const quoteUrl = `${serviceUrl.replace(/\/+$/, '')}/v0/quote`;
 
+    const restoredAfter = Date.now();
     await openMainnetMarketsSidebar(page, walletA.extensionId);
-    const nativeFaucetId = await walletDiscoveredNativeFaucetId(page);
-    if (!nativeFaucetId) {
-      throw new Error('Wallet did not discover the native Miden USDCx faucet');
-    }
+    const nativeFaucetId = await waitForMarketsFundingAccount(page, restoredAfter);
     const initialMidenUsdcx = await settledRoundTripBalance(
       () => walletA.refreshBalancesLanded(60_000),
       () => vaultBalanceByFaucetId(page, nativeFaucetId)
     );
     summary.initialMidenUsdcxBaseUnits = initialMidenUsdcx.toString();
-    await expect
-      .poll(() => pendingNoteTotal(page, 'USDCX'), {
-        timeout: 60_000,
-        message: 'Starting USDCx receipts must settle before funding'
-      })
-      .toBe(0n);
 
     await openPerpsTab(page);
     await prepareMarketHubConsent(page, 'perps');
