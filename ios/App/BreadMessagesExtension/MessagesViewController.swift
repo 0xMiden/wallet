@@ -158,7 +158,16 @@ public class MessagesViewController: MSMessagesAppViewController {
     }
 
     func incomingSelectionURL(for conversation: MSConversation?) -> URL? {
-        (conversation ?? activeConversation)?.selectedMessage?.url
+        if let selected = (conversation ?? activeConversation)?.selectedMessage?.url {
+            return selected
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if let sample = UserDefaults(suiteName: AppGroupRedPacketStore.appGroupIdentifier)?
+            .string(forKey: "breadDemoSelectedPacket") {
+            return URL(string: sample)
+        }
+        #endif
+        return nil
     }
 
     func showsCompactShelf() -> Bool {
@@ -407,7 +416,13 @@ public class MessagesViewController: MSMessagesAppViewController {
         config.baseBackgroundColor = Self.accentCrimson
         config.cornerStyle = .capsule
 
-        let candidateUrls = parsed.handoffURLs(selectedMessageURL: url)
+        var candidateUrls = parsed.handoffURLs(selectedMessageURL: url)
+        #if DEBUG && targetEnvironment(simulator)
+        if UserDefaults(suiteName: AppGroupRedPacketStore.appGroupIdentifier)?
+            .string(forKey: "breadDemoSelectedPacket") == url.absoluteString {
+            candidateUrls = [url]
+        }
+        #endif
 
         let openBtn = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             self?.openHostApp(urls: candidateUrls, fallbackCopyText: parsed.canonicalUrl, feedbackStack: feedbackStack)

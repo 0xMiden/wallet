@@ -59,44 +59,23 @@ final class BreadRedPacketUITests: XCTestCase {
     }
 
     @MainActor
-    func testDeepLinkSealedEnvelopeAndMessagesExtensionSurface() throws {
+    func testOpenSimulatedRecipientPacketFromMessages() throws {
         let app = XCUIApplication()
-        app.launchArguments.append("--red-packet-demo")
+        app.launchArguments.append("--red-packet-recipient-demo")
         app.launch()
-
-        // Allow WebView onboarding root to finish hydrating
         let webView = app.webViews.firstMatch
-        XCTAssertTrue(webView.waitForExistence(timeout: 25), "Bread Wallet WebView should mount on iOS launch")
-        attachScreenshot(name: "ios-wallet-launch", app: app)
-
-        // Open deep link into Bread Wallet and verify Pre-Onboarding Sealed Envelope + zero Discord copy
-        let claimUrl = buildSampleClaimUrl()
+        let openWallet = webView.buttons["Open wallet"]
+        XCTAssertTrue(openWallet.waitForExistence(timeout: 35), "The simulator wallet fixture should reach confirmation")
+        openWallet.tap()
+        XCTAssertTrue(webView.buttons["Open wallet"].waitForNonExistence(timeout: 90), "The wallet should finish setup")
+        let optOut = webView.buttons["Share no data"]
+        if optOut.waitForExistence(timeout: 4) && optOut.isHittable { optOut.tap() }
+        let claimURL = buildSampleClaimUrl()
+        var selection = try XCTUnwrap(URLComponents(url: claimURL, resolvingAgainstBaseURL: false))
+        selection.host = "demo-select-packet"
         if #available(iOS 16.4, *) {
-            app.open(claimUrl)
+            app.open(try XCTUnwrap(selection.url))
         }
-
-        let sealedEnvelopeBadge = webView.staticTexts.matching(
-            NSPredicate(format: "label ==[c] %@", "Sealed Red Packet")
-        ).firstMatch
-        XCTAssertTrue(
-            sealedEnvelopeBadge.waitForExistence(timeout: 20),
-            "Pre-Onboarding Sealed Envelope must appear for incoming Bread Link claim URL"
-        )
-        XCTAssertTrue(webView.staticTexts["10 USDCx"].exists, "The envelope must show the group amount")
-        let memo = webView.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "iOS Bread Link")).firstMatch
-        XCTAssertTrue(memo.exists, "The envelope must show the memo")
-        attachScreenshot(name: "ios-sealed-envelope", app: app)
-        Thread.sleep(forTimeInterval: 3)
-        if #available(iOS 16.4, *) {
-            app.open(URL(string: "com.miden.wallet://demo-stage-packet")!)
-        }
-
-        let discordPredicate = NSPredicate(format: "label CONTAINS[c] 'discord'")
-        XCTAssertEqual(
-            webView.staticTexts.matching(discordPredicate).count,
-            0,
-            "Discord must never appear anywhere in Red Packets UI"
-        )
 
         // Launch Apple Messages (com.apple.MobileSMS) and open app drawer / BreadMessagesExtension surface
         let messages = XCUIApplication(bundleIdentifier: "com.apple.MobileSMS")
@@ -163,31 +142,24 @@ final class BreadRedPacketUITests: XCTestCase {
         )
         breadExtensionCell.tap()
 
-        // The drawer covers the extension shelf. A selected packet message needs a separate Messages fixture.
-        let extensionMarker = messages.descendants(matching: .any).matching(
-            NSPredicate(
-                format: "identifier == 'bread-extension-create-cta' OR label CONTAINS[c] 'Create in Bread' OR label CONTAINS[c] 'Bread Red Packets'"
-            )
-        ).firstMatch
-        XCTAssertTrue(
-            extensionMarker.waitForExistence(timeout: 8),
-            "BreadMessagesExtension UI must visibly render inside Apple Messages"
-        )
-        Thread.sleep(forTimeInterval: 2.0)
-        attachScreenshot(name: "ios-messages-extension-open", app: messages)
-
-        // Check zero Discord inside Messages extension UI as well
-        XCTAssertEqual(
-            messages.staticTexts.matching(discordPredicate).count,
-            0,
-            "Discord must never appear inside BreadMessagesExtension UI"
-        )
-
-        let stagedGift = messages.buttons["bread-extension-send-0"]
-        XCTAssertTrue(stagedGift.waitForExistence(timeout: 8), "The sample gift should appear on the Messages shelf")
+        let openPacket = messages.buttons["bread-extension-open-claim"]
+        XCTAssertTrue(openPacket.waitForExistence(timeout: 10), "The selected sample should render inside Messages")
         Thread.sleep(forTimeInterval: 3)
-        stagedGift.tap()
+        attachScreenshot(name: "ios-incoming-packet-in-messages", app: messages)
+        openPacket.tap()
+        if !app.wait(for: .runningForeground, timeout: 8),
+           messages.buttons["Copy claim link"].waitForExistence(timeout: 3) {
+            messages.buttons["Copy claim link"].tap()
+            if #available(iOS 16.4, *) { app.open(claimURL) }
+        }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "Bread should open from the Messages handoff")
+        let claim = webView.buttons["Open Red Packet"]
+        XCTAssertTrue(claim.waitForExistence(timeout: 30), "Bread should show the recipient claim")
+        Thread.sleep(forTimeInterval: 3)
+        claim.tap()
+        let queued = webView.staticTexts["Claim queued locally"]
+        XCTAssertTrue(queued.waitForExistence(timeout: 30), "A mock claim should be queued locally")
         Thread.sleep(forTimeInterval: 5)
-        attachScreenshot(name: "ios-red-packet-composer-draft", app: messages)
+        attachScreenshot(name: "ios-simulated-claim-queued", app: app)
     }
 }

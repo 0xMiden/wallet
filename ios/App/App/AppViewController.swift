@@ -16,6 +16,15 @@ class AppViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
     override open func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
         let configuration = super.webViewConfiguration(for: instanceConfiguration)
         WebKitFeature.disablePreferNear60FPS(in: configuration.preferences)
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--red-packet-recipient-demo") {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: "globalThis.__TEST_SKIP_ONBOARDING = true;",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+        }
+        #endif
         return configuration
     }
 

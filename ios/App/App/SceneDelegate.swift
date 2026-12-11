@@ -29,6 +29,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--red-packet-recipient-demo"),
+           URLContexts.count == 1,
+           let demoURL = URLContexts.first?.url,
+           demoURL.host == "demo-select-packet",
+           let fragment = demoURL.fragment,
+           let selected = URL(string: "com.miden.wallet://claim#" + fragment),
+           ClaimPayloadCodec.parseUrl(selected.absoluteString) != nil {
+            UserDefaults(suiteName: AppGroupRedPacketStore.appGroupIdentifier)?
+                .set(selected.absoluteString, forKey: "breadDemoSelectedPacket")
+            return
+        }
         if ProcessInfo.processInfo.arguments.contains("--red-packet-demo"),
            URLContexts.count == 1,
            URLContexts.first?.url.absoluteString == "com.miden.wallet://demo-stage-packet" {
