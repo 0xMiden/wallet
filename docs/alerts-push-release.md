@@ -30,3 +30,9 @@ Apply all numbered D1 migrations with `yarn migrate:remote` before deploying wit
 - `features.alertsPush: true`
 - `alerts.serviceUrl: "https://<your-alerts-worker>"`
 - `alerts.platforms`: per-platform enable flags (`extension`, `desktop`, `ios`, `android`).
+
+## Live Android delivery in Release E2E
+
+Release E2E dispatches the live Android push workflow for both mainnet and testnet. The workflow uses the published relay configuration and a fresh Google APIs emulator for each network. The test requires a scoped relay response and a new Android notification with the relay's distinct banner. It then disables push and checks that the relay removes the registration.
+
+The protected `wallet-live-push` environment needs the release eligibility URL, the Android Firebase client file as `ANDROID_FIREBASE_CONFIG_BASE64`, and `WALLET_PUSH_MAINNET_MNEMONIC` for a dedicated, admitted, unfunded mainnet single-key test wallet. Keep the FCM service account on the relay. This test submits no transactions and qualifies Android FCM only.

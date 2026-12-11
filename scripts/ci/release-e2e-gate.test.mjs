@@ -35,7 +35,7 @@ test('requires the Falcon rotation journey on Chrome and iOS', () => {
   assert.equal(suites.find(candidate => candidate.file === 'pr-e2e-guardian-lifecycle.yml')?.run, true);
 });
 
-test('selectSuitesForEvent skips cron-owned suites only on schedule and includes all 22 on dispatch/release', () => {
+test('selectSuitesForEvent skips cron-owned suites only on schedule and includes every suite on dispatch/release', () => {
   const scheduled = selectSuitesForEvent('schedule', 'release-e2e 1-1');
   const skippedFiles = scheduled.filter(item => !item.run).map(item => item.file);
   assert.deepEqual(skippedFiles, ['e2e-resilience.yml', 'e2e-stress.yml', 'e2e-usdcx-live.yml', 'nightly-e2e.yml']);
