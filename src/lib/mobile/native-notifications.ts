@@ -1,18 +1,19 @@
 import { Capacitor, type PluginListenerHandle, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
-
 import { InAppBrowser } from '@miden/dapp-browser';
+
 import { ACTIVITY_PENDING_PATH } from 'app/pages/activity-paths';
 import { ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
 import {
   getAlertsRuntimeContext,
   handleAlertNotificationTap,
+  settlePendingOsSnoozes,
   registerPlatformNotificationSink,
   registerUnreadBadgeUpdater,
   type PlatformNotificationPayload
 } from 'lib/alerts/dispatcher';
-import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
+import { buildAlertScopeKey, resolveOsSnoozeTarget, useAlertsStore } from 'lib/alerts/store';
 import { getMessage } from 'lib/i18n/core';
 import { hapticSuccess } from 'lib/mobile/haptics';
 import { isAndroid, isMobile } from 'lib/platform';
@@ -508,23 +509,26 @@ async function closeDappBrowserIfOpen(): Promise<void> {
 }
 
 export async function handlePushAlertsActionEvent(event: PushAlertsNativeAction): Promise<void> {
+  const tappedAt = Date.now();
   const store = useAlertsStore.getState();
   if (!store.hydrated) {
     await store.hydrate();
   }
   if (event.type === 'snooze') {
-    const match = findRuleScopeAndId(event.alertId, event.ruleId);
+    if (event.alertId) {
+      const target = resolveOsSnoozeTarget(event.alertId, event.ruleId);
+      const ruleId = target.ruleId ?? event.ruleId;
+      await settlePendingOsSnoozes({
+        eventId: event.alertId,
+        tappedAt,
+        ...(target.scope ? { scope: target.scope } : {}),
+        ...(ruleId ? { ruleId } : {})
+      });
+      return;
+    }
+    const match = findRuleScopeAndId(undefined, event.ruleId);
     if (match.ruleId) {
-      const current = useAlertsStore.getState();
-      if (event.alertId) {
-        current.snoozeInboxRule(match.scope, {
-          ruleId: match.ruleId,
-          ruleArmRev: match.inboxItem?.ruleArmRev,
-          createdAt: match.inboxItem?.createdAt ?? 0
-        });
-      } else {
-        current.snoozeRule(match.scope, match.ruleId, ALERT_DEFAULT_SNOOZE_MS);
-      }
+      useAlertsStore.getState().snoozeRule(match.scope, match.ruleId, ALERT_DEFAULT_SNOOZE_MS);
     }
     return;
   }
