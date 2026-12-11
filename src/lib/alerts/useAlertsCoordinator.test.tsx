@@ -8,6 +8,7 @@ import { usePerpsStore } from 'lib/perps/store';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
+import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
@@ -328,10 +329,9 @@ describe('useAlertsCoordinator', () => {
 
       const tappedAt = Date.now();
       await act(async () => {
-        const [context] = mockRegisterDevice.mock.calls[0] as [RemoteAlertsEligibilityInput, RegisterDeviceParams];
         store.setRemoteSyncState({
           registrationId: 'reg_snooze_fixture',
-          pushTokenHash: hashPushTokenForState(context.platform, pushToken)
+          pushTokenHash: hashPushTokenForState(detectPerpsPlatform(), pushToken)
         });
         store.recordInboxItem(scope, {
           id: eventId,
